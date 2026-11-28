@@ -286,7 +286,7 @@ class SyncCustomerAccountFromBrushCrazyAction
         );
 
         if ($existing !== null) {
-            return $creator->joinApp($existing);
+            return $this->agreeWithLogin($creator->joinApp($existing));
         }
 
         $user = $creator->execute();
@@ -433,6 +433,24 @@ class SyncCustomerAccountFromBrushCrazyAction
         foreach ($fingerprints as $key => $value) {
             $this->putSetting($user, $key, $value, false);
         }
+    }
+
+    /**
+     * A Kanvas user from another app joins with their own name and phone, so the agreed state is
+     * what their login holds, the way it is for a new one.
+     */
+    protected function agreeWithLogin(Users $user): Users
+    {
+        $profile = $user->getAppProfile($this->app);
+        $this->preloadedMembers[(int) $user->getKey()] = true;
+        $this->preloadedProfiles[(int) $user->getKey()] = $profile;
+
+        $this->rememberAgreed($user, array_filter([
+            CustomFieldEnum::BRUSHCRAZY_SYNCED_PASSWORD->value => AccountSync::passwordFingerprint(AccountSync::sitePasswordHash($user, $profile)),
+            CustomFieldEnum::BRUSHCRAZY_SYNCED_PROFILE->value => AccountSync::profileFingerprint(...AccountSync::siteProfile($user, $profile)),
+        ]));
+
+        return $user;
     }
 
     /**

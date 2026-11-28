@@ -158,6 +158,25 @@ final class SyncCustomerAccountFromBrushCrazyActionTest extends TestCase
         );
     }
 
+    /** Without an agreed state, a password changed later on the site would look stale and be put back. */
+    public function testAKanvasUserFromAnotherAppJoinsAgreeingWithTheirLogin(): void
+    {
+        $existing = Users::factory()->create(['email' => $this->email()]);
+
+        $user = $this->action()->fromRow($this->row());
+        $profile = $user->getAppProfile(app(Apps::class));
+
+        $this->assertSame($existing->getId(), $user->getId());
+        $this->assertSame(
+            AccountSync::passwordFingerprint(AccountSync::sitePasswordHash($user, $profile)),
+            $user->get(CustomFieldEnum::BRUSHCRAZY_SYNCED_PASSWORD->value)
+        );
+        $this->assertSame(
+            AccountSync::profileFingerprint(...AccountSync::siteProfile($user, $profile)),
+            $user->get(CustomFieldEnum::BRUSHCRAZY_SYNCED_PROFILE->value)
+        );
+    }
+
     public function testWithoutACustomersBranchNoLoginIsMade(): void
     {
         $this->assertNull(new SyncCustomerAccountFromBrushCrazyAction(app(Apps::class))->fromRow($this->row()));
