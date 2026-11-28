@@ -58,6 +58,23 @@ class AppendAssistantMessageDedupeTest extends TestCase
         $this->assertNull($this->append($session, '5 of 10 done', unlessJustRecorded: true));
     }
 
+    /** The delivery is the recorded reply as a person reads it, without the lead label it may carry. */
+    public function testALabelledReplyMatchesItsDeliveredText(): void
+    {
+        $session = $this->sessionWithReply('[Lead: Acme renewal] Done.');
+
+        $this->assertNull($this->append($session, 'Done.', unlessJustRecorded: true));
+    }
+
+    /** Stripped, both read "Done."; they are still two replies about two leads. */
+    public function testRepliesAboutDifferentLeadsAreBothRecorded(): void
+    {
+        $session = $this->sessionWithReply('[Lead: Acme renewal] Done.');
+
+        $this->assertNotNull($this->append($session, '[Lead: Beta pilot] Done.', unlessJustRecorded: true));
+        $this->assertSame(2, $this->assistantMessages($session));
+    }
+
     /** Plan announcements and scheduling confirmations never opted in, and keep writing every time. */
     public function testCallersThatDidNotOptInAlwaysWrite(): void
     {
