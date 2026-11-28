@@ -8,6 +8,7 @@ use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
@@ -97,10 +98,13 @@ class AgentReachOutAction
         // (won/lost/inactive) must not receive an outbound agent touch even if a
         // workflow rule re-fires CREATED on it.
         if (! $this->lead->isOpen()) {
-            $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $this->lead->set(AgentReachOutConfigEnum::REASON->value, 'lead_not_active');
+            return $this->skip('lead_not_active', 'Lead is not active');
+        }
 
-            return ['message' => 'Lead is not active', 'status' => 'skipped'];
+        // Whoever wrote in is answered in that conversation, by the agent that owns the number. A
+        // first message on top of it is a second answer, and by text whatever they wrote on.
+        if ((bool) $this->lead->get(LeadConfigurationEnum::OPENED_FROM_CONVERSATION->value)) {
+            return $this->skip('conversation_already_open', 'Lead was opened from a conversation');
         }
 
         $allowlist = (array) ($this->params['lead_source_allowlist'] ?? []);
@@ -125,19 +129,13 @@ class AgentReachOutAction
         if ((bool) $this->lead->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value)
             || (bool) $this->lead->people?->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value)
         ) {
-            $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $this->lead->set(AgentReachOutConfigEnum::REASON->value, 'do_not_contact');
-
-            return ['message' => 'Lead is flagged do-not-contact', 'status' => 'skipped'];
+            return $this->skip('do_not_contact', 'Lead is flagged do-not-contact');
         }
 
         // Humans also drop free-text like "do not reach out" / "no llamar" in the lead
         // description; honor it before spending an agent turn on the lead.
         if ($this->descriptionRequestsNoContact()) {
-            $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $this->lead->set(AgentReachOutConfigEnum::REASON->value, 'do_not_contact');
-
-            return ['message' => 'Lead description requests no contact', 'status' => 'skipped'];
+            return $this->skip('do_not_contact', 'Lead description requests no contact');
         }
 
         $agent = $this->agent ?? (
@@ -158,10 +156,10 @@ class AgentReachOutAction
 
         $channels = new ResolveLeadChannelPreferencesAction($this->lead)->execute();
         if ($channels === []) {
-            $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $this->lead->set(AgentReachOutConfigEnum::REASON->value, 'no_contact_info');
-
-            return ['message' => 'Lead has no usable contact info', 'status' => 'skipped', 'agent_id' => $agentId];
+            return [
+                ...$this->skip('no_contact_info', 'Lead has no usable contact info'),
+                'agent_id' => $agentId,
+            ];
         }
 
         $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_IN_PROGRESS);
@@ -247,5 +245,16 @@ class AgentReachOutAction
     private function descriptionRequestsNoContact(): bool
     {
         return ConsentKeywordService::matchesNoContactPhrase((string) $this->lead->description);
+    }
+
+    /**
+     * @return array{message: string, status: string}
+     */
+    private function skip(string $reason, string $message): array
+    {
+        $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
+        $this->lead->set(AgentReachOutConfigEnum::REASON->value, $reason);
+
+        return ['message' => $message, 'status' => 'skipped'];
     }
 }

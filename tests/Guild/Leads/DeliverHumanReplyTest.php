@@ -7,7 +7,9 @@ namespace Tests\Guild\Leads;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Queue;
+use Kanvas\Communication\Messages\DataTransferObject\Sender;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Guild\Leads\Actions\Communication\DeliverConversationMessageAction;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
@@ -103,6 +105,38 @@ final class DeliverHumanReplyTest extends TestCase
         $this->assertNull($activity->workflowStatus());
         $this->assertTrue($result['delivered']);
         $this->assertSame('+18095550710', $this->transport->sent[0]['to']);
+    }
+
+    /**
+     * A message a person sent through Communication (the inbox) is filed in its conversation after
+     * it left, as theirs. That filing is not a reply waiting to be delivered.
+     */
+    public function testAMessageThatAlreadyLeftThroughCommunicationIsNotSentAgain(): void
+    {
+        $this->defaultSmsConnection(number: '+18095550728');
+        $person = $this->personWithCellphone('+18095550729');
+        $this->leadOf($person);
+        Queue::fake();
+
+        $delivery = $this->communication()
+            ->send(
+                $person,
+                'hola',
+                channels: ['sms'],
+                from: Sender::user(auth()->user()),
+                sync: true
+            )
+            ->delivery(ChannelTypeEnum::SMS);
+        $filed = Message::getById($delivery->message_id);
+        $conversation = Channel::query()->where('slug', $delivery->conversation()->channelSlug)->sole();
+
+        $this->assertTrue($filed->isFromHuman());
+
+        [$activity, $result] = $this->runActivity($conversation, $filed);
+
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertFalse($result['delivered']);
+        $this->assertCount(1, $this->transport->sent, 'the customer got it once');
     }
 
     /**

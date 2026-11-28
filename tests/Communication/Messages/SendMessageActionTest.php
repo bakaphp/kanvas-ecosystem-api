@@ -98,9 +98,12 @@ final class SendMessageActionTest extends TestCase
         $userMessage = Message::query()->findOrFail($byUser->delivery(ChannelTypeEnum::SMS)->message_id);
 
         $this->assertTrue($agentMessage->message['from_ia']);
+        $this->assertFalse($agentMessage->isFromHuman());
         $this->assertSame($agent->getId(), $agentMessage->message['agent_id']);
         $this->assertNull($byAgent->request->users_id);
         $this->assertFalse($userMessage->message['from_ia']);
+        $this->assertTrue($userMessage->message['from_me']);
+        $this->assertTrue($userMessage->message['from_human'] ?? null, 'a person wrote it, not the agent');
         $this->assertSame(auth()->user()->getId(), (int) $byUser->request->users_id);
         $this->assertSame(auth()->user()->getId(), (int) $userMessage->users_id);
     }
