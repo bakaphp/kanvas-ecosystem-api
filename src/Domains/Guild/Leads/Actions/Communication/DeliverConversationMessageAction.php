@@ -50,6 +50,12 @@ final class DeliverConversationMessageAction
      */
     public function execute(?string $from = null, ?string $title = null): array
     {
+        // The ledger files a send in its conversation once it has left (a person's send from the
+        // inbox is filed as theirs): delivering that filing would reach the customer twice.
+        if (isset($this->message->message['communication']['delivery_id'])) {
+            return $this->skipped('The message already left through Communication');
+        }
+
         $content = (string) ($this->message->message['content'] ?? '');
         $files = $this->message->getFiles();
 

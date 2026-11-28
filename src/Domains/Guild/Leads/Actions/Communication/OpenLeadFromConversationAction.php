@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Actions\CreateLeadReceiverAction;
 use Kanvas\Guild\Leads\Actions\CreateLeadTypeByNameAction;
 use Kanvas\Guild\Leads\DataTransferObject\Lead as LeadData;
 use Kanvas\Guild\Leads\DataTransferObject\LeadReceiver as LeadReceiverData;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\LeadSources\Actions\CreateLeadSourceAction;
@@ -91,7 +92,10 @@ final class OpenLeadFromConversationAction
             status_id: 0,
             type_id: $leadType->getId(),
             source_id: $leadSource->getId(),
-            receiver_id: $leadReceiver->getId()
+            receiver_id: $leadReceiver->getId(),
+            // Written with the lead, ahead of its `created` event: the new-lead reach-out reads it,
+            // and that rule can run before the message that opened the lead is filed.
+            custom_fields: [ConfigurationEnum::OPENED_FROM_CONVERSATION->value => true]
         ))->execute();
     }
 
