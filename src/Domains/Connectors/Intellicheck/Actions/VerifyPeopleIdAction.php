@@ -34,6 +34,7 @@ use Throwable;
 class VerifyPeopleIdAction
 {
     protected const string REPORT_FILE_BASE = 'id-verification-report';
+    protected const string SELFIE_FIELD = 'face_image';
 
     public function __construct(
         protected People $people,
@@ -368,7 +369,7 @@ class VerifyPeopleIdAction
         bool $reuseExistingEngagement
     ): array {
         $fallback = $reuseExistingEngagement ? [] : $this->customFieldImages();
-        $resolved = ['face_image' => $images['face'] ?? null];
+        $resolved = [self::SELFIE_FIELD => $images['face'] ?? null];
 
         foreach (['front' => 'drivers_license_front', 'back' => 'drivers_license_back'] as $side => $fieldName) {
             $resolved[$fieldName] = $images[$side]
@@ -426,7 +427,7 @@ class VerifyPeopleIdAction
             $file->set('id_verification_msg', $verificationResults['message']);
             $file->set('id_verification_status', $verificationResults['status'] ?? 'unknown');
 
-            if ($fieldName === 'face_image') {
+            if ($fieldName === self::SELFIE_FIELD) {
                 $this->fillPhotoFromSelfie($file);
             }
         }
