@@ -22,6 +22,7 @@ use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Outreach\BootstrapChannelForLeadAction;
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\AgentFollowUpResult;
@@ -278,7 +279,7 @@ final class FollowUpLeadAction
 
         $sent = null;
         if ($result->shouldRespond && $result->message !== null) {
-            $resolvedBody = $this->resolveOutboundBody($template, $result->message);
+            $resolvedBody = $this->resolveOutboundBody($template, LeadLabel::strip($result->message));
             if ($resolvedBody === null) {
                 return $this->skipWithNote(FollowUpFailureReasonEnum::TEMPLATE_RENDER_FAILED->value, 'Follow-up not sent: its template failed to render.');
             }

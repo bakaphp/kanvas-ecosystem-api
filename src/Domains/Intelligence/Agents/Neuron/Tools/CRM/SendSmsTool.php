@@ -12,6 +12,7 @@ use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -61,7 +62,7 @@ class SendSmsTool extends Tool
         int $lead_id,
         string $message,
     ): array {
-        $message = trim($message);
+        $message = trim(LeadLabel::strip($message));
         if ($message === '') {
             return [
                 'status' => 'error',

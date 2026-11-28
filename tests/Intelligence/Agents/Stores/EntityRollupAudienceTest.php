@@ -1,0 +1,328 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Intelligence\Agents\Stores;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Queue;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\AIAssistAgentResponderAction;
+use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
+use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
+use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Sessions\Actions\PersistChatTurnToSocialAction;
+use Kanvas\Social\Channels\Enums\ChannelNameEnum;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
+use NeuronAI\Chat\Messages\Message as Turn;
+use ReflectionClass;
+use Tests\TestCase;
+use Tests\Traits\MakesLeadConversations;
+
+/**
+ * A customer-facing agent's history is the conversation with the customer. Real case: an AI Assist
+ * draft a teammate never approved ("Want me to send this text to her?") sat in that history as the
+ * agent's own reply, the customer texted "Yes" to something else, and the draft was sent to her.
+ */
+final class EntityRollupAudienceTest extends TestCase
+{
+    use DatabaseTransactions;
+    use MakesLeadConversations;
+
+    private const string SMS = 'twilio-sms';
+    private const string DRAFT = 'Here is a draft we can send her: Hi Jane, could you text a photo of the '
+        . 'VIN? Want me to send this text to her, or would you like to make any changes?';
+
+    protected $connectionsToTransact = [null, 'crm', 'social', 'workflow', 'intelligence'];
+
+    public function testAnAiAssistAnswerIsNotPartOfTheCustomerConversation(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $this->customerSays($lead, 'I want to stay at 500 a month');
+        $this->onChannel(
+            $this->channel($lead, ChannelNameEnum::AI_ASSIST->value),
+            $this->agentSays($lead, self::DRAFT, $this->verbWrittenBy(AIAssistAgentResponderAction::class)),
+        );
+        $this->agentSays($lead, 'Hi Jane, are you still interested?');
+        $this->customerSays($lead, 'Yes');
+
+        $this->assertSame(
+            [
+                'user | I want to stay at 500 a month',
+                'assistant | Hi Jane, are you still interested?',
+                'user | Yes',
+            ],
+            $this->read($lead),
+        );
+        $this->assertContains('assistant | ' . self::DRAFT, $this->read($lead, includeInternal: true));
+    }
+
+    public function testTheAiAssistWriterFilesWithAVerbTheHistoryKnowsIsInternal(): void
+    {
+        $this->assertContains(
+            $this->verbWrittenBy(AIAssistAgentResponderAction::class),
+            EntityRollupMessageStore::INTERNAL_VERBS,
+        );
+    }
+
+    public function testARowFiledUnderTheOldSpellingOfTheVerbIsStillInternal(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $this->customerSays($lead, 'Do you have it in blue?');
+        $this->agentSays($lead, self::DRAFT, 'ai_assist');
+
+        $this->assertSame(['user | Do you have it in blue?'], $this->read($lead));
+    }
+
+    public function testARowOnAnInternalChannelIsLeftOutWhateverItsVerb(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $notes = $this->channel($lead, ChannelNameEnum::NOTES->value);
+
+        $this->customerSays($lead, 'Do you have it in blue?');
+        $this->onChannel($notes, $this->agentSays($lead, 'She will not qualify at that payment.', 'agent'));
+        $this->onChannel($notes, $this->customerSays($lead, 'Tell her we only have red.', 'user'));
+
+        $this->assertSame(['user | Do you have it in blue?'], $this->read($lead));
+    }
+
+    public function testATeammatesChatWithAnInternalAgentIsNotACustomerConversation(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $chat = $this->verbWrittenBy(PersistChatTurnToSocialAction::class);
+        $internal = ['agent_id' => $this->agent($lead, SystemUserAgent::class)->getId()];
+        $customerFacing = ['agent_id' => $this->agent($lead, SalesAgent::class)->getId()];
+
+        $this->customerSays($lead, 'Text Jane the trade link', $chat, $internal);
+        $this->agentSays($lead, 'I have sent that text to Jane.', $chat, $internal);
+        $this->customerSays($lead, 'Is the red one still there?', $chat, $customerFacing);
+        $this->agentSays($lead, 'Yes, it is on the lot.', $chat, $customerFacing);
+
+        $this->assertSame(AgentMessageTypeEnum::CHAT->value, $chat);
+        $this->assertSame(
+            ['user | Is the red one still there?', 'assistant | Yes, it is on the lot.'],
+            $this->read($lead),
+        );
+    }
+
+    public function testACustomersChatOutlivesItsAgentAndItsAgentType(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $chat = AgentMessageTypeEnum::CHAT->value;
+        $assistant = $this->agent($lead, SalesAgent::class);
+        $with = ['agent_id' => $assistant->getId()];
+
+        $this->customerSays($lead, 'Is the red one still there?', $chat, $with);
+        $this->agentSays($lead, 'Yes, it is on the lot.', $chat, $with);
+        $assistant->type->delete();
+        $assistant->delete();
+
+        $this->assertSame(
+            ['user | Is the red one still there?', 'assistant | Yes, it is on the lot.'],
+            $this->read($lead),
+        );
+    }
+
+    public function testASecondLeadWithOnlyInternalRowsDoesNotBringTheLabelBack(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $other = $this->secondLeadOf($lead);
+
+        $this->customerSays($lead, 'Yes');
+        $this->onChannel(
+            $this->channel($other, ChannelNameEnum::AI_ASSIST->value),
+            $this->agentSays($other, self::DRAFT, $this->verbWrittenBy(AIAssistAgentResponderAction::class)),
+        );
+
+        $this->assertSame(['user | Yes'], $this->read($lead));
+    }
+
+    public function testOneLeadNeedsNoLeadLabel(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $this->customerSays($lead, 'Yes');
+        $this->agentSays($lead, 'Friday is available.');
+
+        foreach ([false, true] as $includeInternal) {
+            $history = implode("\n", $this->read($lead, $includeInternal));
+
+            $this->assertStringNotContainsString('[Lead:', $history);
+        }
+    }
+
+    public function testWithSeveralLeadsACustomerFacingAgentsOwnTurnsCarryNoLabel(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $other = $this->secondLeadOf($lead);
+
+        $this->customerSays($lead, 'Yes');
+        $this->agentSays($lead, 'Friday is available.');
+        $this->customerSays($other, 'And the truck?');
+
+        $label = '[Lead: ' . $lead->title . '] ';
+
+        $this->assertSame(
+            [
+                'user | ' . $label . 'Yes',
+                'assistant | Friday is available.',
+                'user | [Lead: Second deal (used)] And the truck?',
+            ],
+            $this->read($lead),
+        );
+        $this->assertContains(
+            'assistant | ' . $label . 'Friday is available.',
+            $this->read($lead, includeInternal: true),
+        );
+    }
+
+    public function testAStoredReplyThatCarriesTheLabelIsReadWithoutIt(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+        $label = '[Lead: ' . $lead->title . ']';
+
+        $this->customerSays($lead, 'Yes');
+        $this->agentSays($lead, $label . ' ' . $label . " Hi Jane.\n\n" . $label . ' <p>Sent.</p>');
+        $this->agentSays($lead, $label . "\n");
+
+        $this->assertSame(['user | Yes', "assistant | Hi Jane.\n\n<p>Sent.</p>"], $this->read($lead));
+    }
+
+    private function secondLeadOf(Lead $lead): Lead
+    {
+        return Lead::factory()
+            ->withAppId($lead->apps_id)
+            ->withCompanyId($lead->companies_id)
+            ->withPeopleId($lead->people_id)
+            ->create(['leads_status_id' => 1, 'title' => 'Second deal [used]']);
+    }
+
+    /**
+     * @return list<string> "role | content" per turn, without the tag that says who a user turn is from
+     */
+    private function read(Lead $lead, bool $includeInternal = false): array
+    {
+        $turns = new EntityRollupMessageStore(
+            app: $lead->app,
+            company: $lead->company,
+            user: auth()->user(),
+            entity: $lead->people,
+            includeInternal: $includeInternal,
+        )->loadActive('thread');
+
+        return array_map(
+            fn (Turn $turn): string => $turn->getRole() . ' | ' . preg_replace(
+                '/\[(Prospect|Owner|INTERNAL) - [^\]]*\] /',
+                '',
+                (string) $turn->getContent()
+            ),
+            $turns,
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function customerSays(
+        Lead $lead,
+        string $content,
+        string $verb = self::SMS,
+        array $payload = []
+    ): Message {
+        return $this->onLeadAndPerson($lead, $this->leadMessage(
+            $lead,
+            $content,
+            verb: $verb,
+            payload: $payload
+        ));
+    }
+
+    /**
+     * @param array<string, mixed> $payload
+     */
+    private function agentSays(
+        Lead $lead,
+        string $content,
+        string $verb = self::SMS,
+        array $payload = []
+    ): Message {
+        return $this->onLeadAndPerson($lead, $this->leadMessage(
+            $lead,
+            $content,
+            fromAgent: true,
+            verb: $verb,
+            payload: $payload
+        ));
+    }
+
+    private function onLeadAndPerson(Lead $lead, Message $message): Message
+    {
+        $message->addEntity($lead->people);
+
+        return $message;
+    }
+
+    private function onChannel(Channel $channel, Message $message): void
+    {
+        $channel->messages()->attach($message->getId(), ['users_id' => $message->users_id]);
+    }
+
+    private function channel(Lead $lead, string $name): Channel
+    {
+        return Channel::firstOrCreate(
+            [
+                'apps_id' => $lead->apps_id,
+                'companies_id' => $lead->companies_id,
+                'slug' => 'audience-' . $name . '-' . $lead->getId(),
+            ],
+            [
+                'name' => $name,
+                'description' => 't',
+                'users_id' => auth()->user()->getId(),
+                'entity_namespace' => Lead::class,
+                'entity_id' => $lead->getId(),
+            ]
+        );
+    }
+
+    /**
+     * @param class-string $handler
+     */
+    private function agent(Lead $lead, string $handler): Agent
+    {
+        $type = AgentType::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->create(['provider' => 'neuron', 'handler' => $handler]);
+
+        return Agent::factory()
+            ->withAppId($lead->apps_id)
+            ->withCompanyId($lead->companies_id)
+            ->create(['agent_type_id' => $type->getId()]);
+    }
+
+    /**
+     * Read off the class, so a writer that goes back to a literal the history does not know fails here.
+     *
+     * @param class-string $writer
+     */
+    private function verbWrittenBy(string $writer): string
+    {
+        return (string) new ReflectionClass($writer)->getDefaultProperties()['messageTypeVerb'];
+    }
+}

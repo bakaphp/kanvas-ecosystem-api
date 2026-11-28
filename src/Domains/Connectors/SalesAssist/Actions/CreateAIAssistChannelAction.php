@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -114,7 +115,7 @@ class CreateAIAssistChannelAction
             app: $this->app,
             company: $this->lead->company,
             user: $user,
-            type: MessageTypeService::getOrCreate($this->app, 'ai-assist'),
+            type: MessageTypeService::getOrCreate($this->app, LeadMessageTypeEnum::AI_ASSIST->value),
             message: AiChatMessagePayload::from([
                 'content' => $greeting,
                 'from_me' => true,
