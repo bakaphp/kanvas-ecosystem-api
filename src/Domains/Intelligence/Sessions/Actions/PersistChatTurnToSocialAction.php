@@ -14,6 +14,7 @@ use Kanvas\Guild\Leads\Actions\Communication\MarkLeadMessagesAsRespondedAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Enums\CaptionTargetEnum;
 use Kanvas\Intelligence\Agents\Jobs\DescribeMessageAttachmentsJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -39,7 +40,7 @@ use Throwable;
  */
 class PersistChatTurnToSocialAction
 {
-    protected string $messageTypeVerb = 'ai-chat';
+    protected string $messageTypeVerb = AgentMessageTypeEnum::CHAT->value;
 
     /**
      * Message count (user + assistant turns) at which we re-title the channel one final time from the

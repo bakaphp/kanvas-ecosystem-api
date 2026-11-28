@@ -54,6 +54,23 @@ class ContinueAgentTurnJobTest extends TestCase
         );
     }
 
+    /** The report is the next turn's prompt: without its lead labels it no longer says which lead is left. */
+    public function testTheReportHandedToTheNextTurnKeepsItsLeadLabels(): void
+    {
+        Bus::fake();
+        $report = "[Lead: Acme renewal] Done.\n[Lead: Beta pilot] Still needs the follow-up.";
+
+        ContinueAgentTurnJob::dispatchIfCutShort(
+            $this->kernelThatRanOutOfBudget(SystemUserAgent::class, ['create_workflow:a']),
+            $report,
+        );
+
+        Bus::assertDispatched(
+            ContinueAgentTurnJob::class,
+            fn (ContinueAgentTurnJob $job): bool => $job->previousReply === $report,
+        );
+    }
+
     /** A stranger could otherwise turn one message into several paid turns. */
     public function testACustomerFacingAgentIsNeverContinued(): void
     {

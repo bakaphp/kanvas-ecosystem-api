@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Stores;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -13,9 +14,12 @@ use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
@@ -49,10 +53,14 @@ class EntityRollupMessageStore extends KanvasMessageStore
     private const string AGENT_VERB = 'agent';
     private const string USER_VERB = 'user';
 
+    /** What LeadMessageTypeEnum::AI_ASSIST was until it matched its writers; a row may carry it. */
+    private const string LEGACY_AI_ASSIST_VERB = 'ai_assist';
+
     /** Rows the agent writes for itself on a record's channels; never history, never knowledge. */
     public const array INTERNAL_VERBS = [
         LeadMessageTypeEnum::NOTES->value,
         LeadMessageTypeEnum::AI_ASSIST->value,
+        self::LEGACY_AI_ASSIST_VERB,
         LeadMessageTypeEnum::INTERNAL->value,
         LeadMessageTypeEnum::CONVERSATION_SUMMARY->value,
         AgentMessageTypeEnum::AGENT_SUMMARY->value,
@@ -83,36 +91,22 @@ class EntityRollupMessageStore extends KanvasMessageStore
             ->orderBy('message_id', 'asc')
             ->get();
 
+        $customerFacingAgentIds = $this->includeInternal ? [] : $this->customerFacingAgentIds($rawRows);
+        $rows = $rawRows
+            ->filter(fn (AppModuleMessage $row): bool => $this->isInScope($row, $customerFacingAgentIds))
+            ->values();
+
+        // From the rows that stay: a second lead that only has rows left out is nothing to tell apart.
         $leadTitleByMessage = $this->buildLeadTitleByMessage(
-            $rawRows->pluck('message_id')->filter()->unique()->all(),
+            $rows->pluck('message_id')->filter()->unique()->all(),
         );
 
         $identity = $this->entityIdentityLabel();
 
-        return $rawRows
+        return $rows
             ->map(function (AppModuleMessage $appModuleMessage) use ($leadTitleByMessage, $identity): ?Message {
                 $socialMessage = $appModuleMessage->message;
-
-                if (! $socialMessage) {
-                    return null;
-                }
-
                 $stored = $socialMessage->getMessage();
-
-                // PersistChatTurnToSocialAction writes the session UUID under `session_id`; persist()
-                // writes it under `thread_id`. Both refer to the same value — accept either so
-                // promoted-session history loads the full pre-promote conversation.
-                $messageThreadId = $stored['thread_id'] ?? $stored['session_id'] ?? null;
-                if ($this->sessionThreadId !== null && $messageThreadId !== $this->sessionThreadId) {
-                    return null;
-                }
-
-                $verb = $socialMessage->messageType?->verb ?? self::USER_VERB;
-
-                if (! $this->includeInternal && in_array($verb, self::INTERNAL_VERBS, true)) {
-                    return null;
-                }
-
                 $text = (string) ($stored['content'] ?? $stored['text'] ?? '');
 
                 $fromIa = (bool) ($stored['from_ia'] ?? false);
@@ -127,14 +121,22 @@ class EntityRollupMessageStore extends KanvasMessageStore
                     return null;
                 }
 
-                $leadPrefix = $this->buildLeadPrefix(
-                    $leadTitleByMessage[$socialMessage->getId()] ?? null,
-                );
+                $leadPrefix = LeadLabel::for($leadTitleByMessage[$socialMessage->getId()] ?? '');
 
                 if ($fromIa) {
-                    $clean = preg_replace('/^(\[Assistant\]\s*)+/', '', $text) ?? $text;
+                    $clean = self::withoutHistoryMarks($text);
 
-                    return new AssistantMessage($leadPrefix . $clean)->setId('social:' . $socialMessage->getId());
+                    if (trim($clean) === '') {
+                        return null;
+                    }
+
+                    // A model writes its next reply in the shape of its past ones, so a customer-facing
+                    // agent's own turns carry no label. An internal agent's keep it: its replies about a
+                    // person with several deals need telling apart.
+                    $ownLabel = $this->includeInternal ? $leadPrefix : '';
+
+                    return new AssistantMessage($ownLabel . $clean)
+                        ->setId('social:' . $socialMessage->getId());
                 }
 
                 $text = self::withMarker($text, $marker);
@@ -271,8 +273,107 @@ class EntityRollupMessageStore extends KanvasMessageStore
     }
 
     /**
-     * Bulk-fetch the Lead title for each message_id so a People-scoped history can prefix every turn
-     * with [Lead: <title>] — lets the LLM separate cross-deal threads. No-op on Lead-scoped sessions.
+     * @param list<int> $customerFacingAgentIds
+     */
+    private function isInScope(AppModuleMessage $row, array $customerFacingAgentIds): bool
+    {
+        $message = $row->message;
+
+        if (! $message) {
+            return false;
+        }
+
+        $stored = $message->getMessage();
+
+        // PersistChatTurnToSocialAction writes the session UUID under `session_id`; persist()
+        // writes it under `thread_id`. Both refer to the same value — accept either so
+        // promoted-session history loads the full pre-promote conversation.
+        $messageThreadId = $stored['thread_id'] ?? $stored['session_id'] ?? null;
+        if ($this->sessionThreadId !== null && $messageThreadId !== $this->sessionThreadId) {
+            return false;
+        }
+
+        return $this->includeInternal || ! $this->isStaffSide(
+            $message,
+            $message->messageType?->verb ?? self::USER_VERB,
+            $stored,
+            $customerFacingAgentIds
+        );
+    }
+
+    /**
+     * A customer-facing history is the conversation with the customer and nothing else. The verb alone
+     * cannot tell: an AI Assist answer and a teammate's chat with another agent are linked to the same
+     * record, and would read back as this agent's own replies. A chat row that names no agent stays:
+     * rows older than the payload carry none.
+     *
+     * @param array<string, mixed> $stored
+     * @param list<int> $customerFacingAgentIds
+     */
+    private function isStaffSide(
+        SocialMessage $message,
+        string $verb,
+        array $stored,
+        array $customerFacingAgentIds
+    ): bool {
+        if (in_array($verb, self::INTERNAL_VERBS, true)) {
+            return true;
+        }
+
+        if ($message->channels->contains(fn (Channel $channel): bool => $channel->isInternalChannel())) {
+            return true;
+        }
+
+        return $verb === AgentMessageTypeEnum::CHAT->value
+            && isset($stored['agent_id'])
+            && ! in_array((int) $stored['agent_id'], $customerFacingAgentIds, true);
+    }
+
+    /**
+     * The agents whose in-app chats are a customer's own conversation (a shopping assistant, a public
+     * demo). Deleted agents and deleted types included: their past chats did not change audience.
+     *
+     * @param Collection<int, AppModuleMessage> $rows
+     * @return list<int>
+     */
+    private function customerFacingAgentIds(Collection $rows): array
+    {
+        $chat = AgentMessageTypeEnum::CHAT->value;
+        $agentIds = $rows
+            ->filter(fn (AppModuleMessage $row): bool => $row->message?->messageType?->verb === $chat)
+            ->map(fn (AppModuleMessage $row): int => (int) ($row->message->getMessage()['agent_id'] ?? 0))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($agentIds === []) {
+            return [];
+        }
+
+        return Agent::withTrashed()
+            ->fromApp($this->app)
+            ->whereIn('id', $agentIds)
+            ->with(['type' => fn ($type) => $type->withTrashed()])
+            ->get()
+            ->filter(fn (Agent $agent): bool => $agent->conversesWithCustomer())
+            ->modelKeys();
+    }
+
+    /**
+     * A reply stored with a label the model copied would otherwise come back as its own words.
+     */
+    private static function withoutHistoryMarks(string $text): string
+    {
+        $text = LeadLabel::strip($text);
+
+        return LeadLabel::strip(preg_replace('/^(\[Assistant\]\s*)+/', '', $text) ?? $text);
+    }
+
+    /**
+     * Bulk-fetch the Lead title for each message_id so a People-scoped history can prefix a turn with
+     * [Lead: <title>] and the LLM can separate cross-deal threads. No-op on Lead-scoped sessions, and
+     * when every message is about the same lead: there is nothing to tell apart.
      *
      * @param list<int> $messageIds
      * @return array<int, string> message_id => lead title
@@ -289,7 +390,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
             ->pluck('entity_id', 'message_id')
             ->all();
 
-        if ($messageToLeadId === []) {
+        if (count(array_unique($messageToLeadId)) < 2) {
             return [];
         }
 
@@ -306,15 +407,6 @@ class EntityRollupMessageStore extends KanvasMessageStore
         }
 
         return $out;
-    }
-
-    private function buildLeadPrefix(?string $leadTitle): string
-    {
-        if ($leadTitle === null || $leadTitle === '') {
-            return '';
-        }
-
-        return "[Lead: {$leadTitle}] ";
     }
 
     /**

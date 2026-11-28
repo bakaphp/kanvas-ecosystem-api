@@ -12,6 +12,7 @@ use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Helpers\ConversationStepsHelper;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
@@ -424,8 +425,29 @@ class KanvasConversationStore extends DatabaseConversationStore
 
         return $latest !== null
             && $latest->role === 'assistant'
-            && ChatHelper::extractTextFromResponse((string) $latest->content) === ChatHelper::extractTextFromResponse($content)
+            && $this->isTheSameReply((string) $latest->content, $content)
             && Carbon::parse($latest->created_at)->gte(now()->subMinutes(self::JUST_RECORDED_WINDOW_MINUTES));
+    }
+
+    /**
+     * A delivery carries the reply without the lead labels its recorded copy may still have, so the two
+     * match once they are stripped. Two labelled replies that differ are two replies: "[Lead: A] Done."
+     * and "[Lead: B] Done." are not one.
+     */
+    private function isTheSameReply(string $recorded, string $delivered): bool
+    {
+        $recorded = ChatHelper::extractReportFromResponse($recorded);
+        $delivered = ChatHelper::extractReportFromResponse($delivered);
+
+        if ($recorded === $delivered) {
+            return true;
+        }
+
+        $recordedText = LeadLabel::strip($recorded);
+        $deliveredText = LeadLabel::strip($delivered);
+
+        return $recordedText === $deliveredText
+            && ($recordedText === $recorded || $deliveredText === $delivered);
     }
 
     /**
