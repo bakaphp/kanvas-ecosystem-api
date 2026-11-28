@@ -11,6 +11,7 @@ use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesPersonForTool;
@@ -98,8 +99,8 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
         ?string $cc = null,
         ?bool $sign_as_me = null,
     ): array {
-        $subject = trim($subject);
-        $body = trim($body);
+        $subject = trim(LeadLabel::strip($subject));
+        $body = trim(LeadLabel::strip($body));
 
         if ($subject === '' || $body === '') {
             return $this->invalidArgs('Both subject and body are required — write the email before calling send_person_email.');

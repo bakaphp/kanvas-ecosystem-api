@@ -76,6 +76,6 @@ class DynamicSubAgentTool extends Tool
 
         $message = $agent->chat(new UserMessage($request))->getMessage();
 
-        return ChatHelper::extractTextFromResponse($message?->getContent() ?? '');
+        return ChatHelper::extractReportFromResponse($message?->getContent() ?? '');
     }
 }

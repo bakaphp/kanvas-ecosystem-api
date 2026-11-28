@@ -8,6 +8,7 @@ use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\Actions\CloneAgentForCompanyAction;
+use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
@@ -26,8 +27,6 @@ use Kanvas\Users\Models\Users;
  */
 final class ClaimAnonymousSessionAction
 {
-    private const string MESSAGE_VERB = 'ai-chat';
-
     public function __construct(
         private readonly Apps $app,
         private readonly Users $user,
@@ -99,7 +98,7 @@ final class ClaimAnonymousSessionAction
             return;
         }
 
-        $type = MessageTypeService::getOrCreate($this->app, self::MESSAGE_VERB);
+        $type = MessageTypeService::getOrCreate($this->app, AgentMessageTypeEnum::CHAT->value);
         $systemModule = SystemModulesRepository::getByModelName(Users::class, $this->app);
         $agentUser = $clone->user ?? $this->user;
 

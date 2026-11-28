@@ -80,7 +80,7 @@ class ContinueAgentTurnJob implements ShouldQueue
             agent: $kernel->agent(),
             session: $session,
             user: $kernel->user(),
-            previousReply: ChatHelper::extractTextFromResponse($reply),
+            previousReply: ChatHelper::extractReportFromResponse($reply),
             continuation: 1,
             executedCalls: $kernel->executedToolCalls(),
             since: now()->toIso8601String(),
@@ -112,7 +112,8 @@ class ContinueAgentTurnJob implements ShouldQueue
         try {
             // Extracted like every other surface does before posting — an agent can answer with a JSON
             // envelope, and the raw envelope would otherwise land in the Slack thread.
-            $reply = ChatHelper::extractTextFromResponse($kernel->execute());
+            $response = $kernel->execute();
+            $reply = ChatHelper::extractTextFromResponse($response);
         } catch (AgentReplySkippedException) {
             return;
         }
@@ -130,7 +131,7 @@ class ContinueAgentTurnJob implements ShouldQueue
             )->execute();
         }
 
-        $this->continueIfStillCutShort($kernel, $reply);
+        $this->continueIfStillCutShort($kernel, ChatHelper::extractReportFromResponse($response));
     }
 
     /**
@@ -148,7 +149,7 @@ class ContinueAgentTurnJob implements ShouldQueue
      * A turn that ran only calls already made has not moved the batch forward; stopping there keeps a
      * stuck agent from spending the rest of the cap on the same work.
      */
-    private function continueIfStillCutShort(AgentChatKernel $kernel, string $reply): void
+    private function continueIfStillCutShort(AgentChatKernel $kernel, string $report): void
     {
         if (! $kernel->endedOnToolBudget() || $this->continuation >= self::MAX_CONTINUATIONS) {
             return;
@@ -164,7 +165,7 @@ class ContinueAgentTurnJob implements ShouldQueue
             agent: $this->agent,
             session: $this->session,
             user: $this->user,
-            previousReply: $reply,
+            previousReply: $report,
             continuation: $this->continuation + 1,
             executedCalls: array_values([...$this->executedCalls, ...$newCalls]),
             since: $this->since,

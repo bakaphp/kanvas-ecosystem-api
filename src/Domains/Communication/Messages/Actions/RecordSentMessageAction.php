@@ -65,6 +65,11 @@ final class RecordSentMessageAction
 
         $payload['communication'] = $this->communicationPayload($conversation->thread);
 
+        // `from_me` alone reads as the agent's to whoever shows the conversation.
+        if ($sender->isUser()) {
+            $payload['from_human'] = true;
+        }
+
         $message = new CreateMessageAction(
             new MessageInput(
                 app: $app,

@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Actions;
 
 use Illuminate\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
@@ -14,7 +15,7 @@ use Override;
 
 class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
 {
-    protected string $messageTypeVerb = 'ai-assist';
+    protected string $messageTypeVerb = LeadMessageTypeEnum::AI_ASSIST->value;
     protected string $communicationChannel = 'ai-assist';
     protected bool $respectsLeadAiMode = false;
     protected bool $mirrorsReplyToLeadChannels = false;

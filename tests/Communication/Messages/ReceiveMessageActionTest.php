@@ -23,7 +23,11 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Jobs\FlushMessageBurstJob;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
@@ -35,6 +39,8 @@ use Kanvas\Workflow\Models\WorkflowAction;
 use LogicException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeInbound;
+use Tests\Communication\Fixtures\FakeTransport;
+use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
 
@@ -48,7 +54,7 @@ final class ReceiveMessageActionTest extends TestCase
     use DatabaseTransactions;
     use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
 
     private ReceiverWebhook $receiver;
 
@@ -364,6 +370,36 @@ final class ReceiveMessageActionTest extends TestCase
 
         $this->assertTrue($result['is_from_me']);
         Queue::assertNotPushed(FlushMessageBurstJob::class);
+    }
+
+    /**
+     * Whoever writes in is answered in that conversation. The lead their message opened is not a
+     * new lead to reach out to: a first message on top of the answer is a second one, by text.
+     */
+    public function testAPersonWhoWritesInIsNotAlsoSentANewLeadsFirstMessage(): void
+    {
+        $this->claim($this->connection('fake', '+18095550700'));
+        $this->defaultSmsConnection(number: '+18095550760');
+        $this->currentCompany()
+            ->set(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
+        $agent = Agent::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create([
+                'agent_type_id' => AgentType::factory()
+                    ->withAppId($this->currentApp()->getId())
+                    ->create(['provider' => 'neuron', 'handler' => SalesNeuronAgentStub::class])
+                    ->getId(),
+            ]);
+
+        $result = $this->receive($this->inbound('+18095550761', 'wamid.cold', 'Hola, sigue disponible?'));
+        $lead = Message::getById($result['message_id'])->entity(Lead::class);
+
+        $reachOut = new AgentReachOutAction($lead, agent: $agent)->execute();
+
+        $this->assertSame([], app(FakeTransport::class)->sent, 'nothing is sent on top of the answer');
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SKIPPED, $reachOut['status'] ?? null);
+        $this->assertSame('conversation_already_open', $lead->get(AgentReachOutConfigEnum::REASON->value));
     }
 
     public function testEveryMessageOfACounterpartLandsInOneConversation(): void

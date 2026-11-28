@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Jobs\Traits;
 
+use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Services\NativeChannelDeliveryService;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
@@ -99,7 +100,7 @@ trait AnnouncesPlanOutcome
             channel: $origin,
             // A chat thread renders by SESSION — same uuid, same `ai-chat` type — or it sits on the
             // channel outside the conversation. `plan-done-alert` is the board's verb, not this one's.
-            verb: $session !== null ? 'ai-chat' : $verb,
+            verb: $session !== null ? AgentMessageTypeEnum::CHAT->value : $verb,
             extraPayload: array_filter([
                 'plan_id' => $plan->getId(),
                 'from_ia' => true,
