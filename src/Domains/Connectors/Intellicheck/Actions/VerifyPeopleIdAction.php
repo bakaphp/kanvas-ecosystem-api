@@ -425,6 +425,10 @@ class VerifyPeopleIdAction
             $file->set('id_expired', (int) $isExpired);
             $file->set('id_verification_msg', $verificationResults['message']);
             $file->set('id_verification_status', $verificationResults['status'] ?? 'unknown');
+
+            if ($fieldName === 'face_image') {
+                $this->fillPhotoFromSelfie($file);
+            }
         }
 
         new DriverLicenseCombinedPdfService($engagement->message, $this->lead)->attach(
@@ -433,6 +437,19 @@ class VerifyPeopleIdAction
             (string) ($verificationResults['message'] ?? ''),
             (string) ($verificationResults['status'] ?? 'unknown'),
         );
+    }
+
+    /**
+     * Only an empty slot: `addFile` repoints an existing `photo`, which would replace one a rep uploaded
+     * by hand with a scan selfie.
+     */
+    protected function fillPhotoFromSelfie(Filesystem $selfie): void
+    {
+        if ($this->people->getFileByName('photo') !== null) {
+            return;
+        }
+
+        $this->people->addFile($selfie, 'photo');
     }
 
     /**
