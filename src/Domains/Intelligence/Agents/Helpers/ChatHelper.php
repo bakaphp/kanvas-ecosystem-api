@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Helpers;
 
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+
 class ChatHelper
 {
     private const array CONTENT_KEYS = [
@@ -23,7 +25,18 @@ class ChatHelper
     // array unparsed, so the caller published the model's raw JSON as its own body.
     private const string BARE_JSON = '/[\{\[].*[\}\]]/s';
 
+    /**
+     * The reply as a person reads it, on any channel: a history label the model copied is not part of it.
+     */
     public static function extractTextFromResponse(string $response): string
+    {
+        return LeadLabel::strip(self::extractReportFromResponse($response));
+    }
+
+    /**
+     * For a reader that is another agent: its report may open a line with a record label of its own.
+     */
+    public static function extractReportFromResponse(string $response): string
     {
         return self::collapseDuplicatedBody(self::resolveResponseText($response));
     }

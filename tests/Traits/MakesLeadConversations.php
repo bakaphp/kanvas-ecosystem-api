@@ -36,18 +36,23 @@ trait MakesLeadConversations
 
     /**
      * @param bool $attach false leaves the message in the lead's tenant but off the lead, to attach later
+     * @param string|null $verb the message type, when the test is about one (an SMS, an AI Assist answer)
+     * @param array<string, mixed> $payload more of the stored message, such as the agent a chat was with
      */
     protected function leadMessage(
         Lead $lead,
         string $content,
         bool $fromAgent = false,
-        bool $attach = true
+        bool $attach = true,
+        ?string $verb = null,
+        array $payload = []
     ): Message {
+        $type = MessageTypeService::getOrCreate($lead->app, $verb ?? ($fromAgent ? 'agent' : 'user'));
         $message = Message::factory()
             ->withAppId($lead->apps_id)
             ->withCompanyId($lead->companies_id)
-            ->withMessageType(MessageTypeService::getOrCreate($lead->app, $fromAgent ? 'agent' : 'user'))
-            ->create(['message' => ['content' => $content, 'from_ia' => $fromAgent]]);
+            ->withMessageType($type)
+            ->create(['message' => ['content' => $content, 'from_ia' => $fromAgent, ...$payload]]);
 
         if ($attach) {
             $message->addEntity($lead);

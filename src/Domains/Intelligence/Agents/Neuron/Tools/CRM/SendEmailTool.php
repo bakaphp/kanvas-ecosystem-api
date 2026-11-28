@@ -10,6 +10,7 @@ use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
@@ -97,8 +98,8 @@ class SendEmailTool extends Tool
         ?string $cc = null,
         ?bool $sign_as_me = null,
     ): array {
-        $subject = trim($subject);
-        $body = trim($body);
+        $subject = trim(LeadLabel::strip($subject));
+        $body = trim(LeadLabel::strip($body));
         $signAsMe = $sign_as_me ?? false;
 
         if ($subject === '' || $body === '') {
