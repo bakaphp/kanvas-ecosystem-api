@@ -47,7 +47,17 @@ protected function assembleBulkResults(
 ): array {
 ```
 
-This is the single most-violated rule in the codebase because the fixer is silent on it and a 4-argument call reads fine at 90 columns. Check **every** call and signature in the diff, including constructor calls (`new Foo(a, b, c, d)`), `dispatch(new Job(...))` payloads, DTO construction, and test arrange blocks.
+**A line over 120 characters goes vertical too, whatever the count** — a three-parameter constructor with promoted, typed, defaulted properties is 165 columns on one line.
+
+**Signatures are mechanical now.** Run the house rule on every PHP file in the diff before checking by eye; it leaves closures and already-vertical signatures alone, and the shared config stays clean afterwards:
+
+```bash
+php-cs-fixer fix --config=.php-cs-fixer.signatures.php path/to/File.php
+```
+
+It covers named function and method **signatures** only. **Calls are still yours to check.**
+
+This is the single most-violated rule in the codebase because the shared fixer config is silent on it and a 4-argument call reads fine at 90 columns. Check **every** call and signature in the diff, including constructor calls (`new Foo(a, b, c, d)`), `dispatch(new Job(...))` payloads, DTO construction, and test arrange blocks.
 
 Fix directly — it is pure formatting, zero blast radius. Do not reformat 4+ calls in code the diff did not touch; that buries the real findings.
 

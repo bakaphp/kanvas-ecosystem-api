@@ -269,8 +269,11 @@ final class AgentSkillLoadingTest extends TestCase
     /**
      * @param array<string, string> $files
      */
-    private function createSkill(string $description = 'A test skill.', string $instructions = 'Do the thing.', array $files = []): Skill
-    {
+    private function createSkill(
+        string $description = 'A test skill.',
+        string $instructions = 'Do the thing.',
+        array $files = []
+    ): Skill {
         return new CreateSkillAction(new SkillData(
             app: app(Apps::class),
             name: 'skill-' . uniqid(),

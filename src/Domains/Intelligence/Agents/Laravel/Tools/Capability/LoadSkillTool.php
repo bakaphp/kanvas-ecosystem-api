@@ -25,8 +25,11 @@ class LoadSkillTool extends LoadSkill
     /**
      * @param non-empty-list<Skill> $skills
      */
-    public function __construct(private readonly Agent $agent, array $skills, private readonly CapabilityFrameworkEnum $framework = CapabilityFrameworkEnum::LARAVEL)
-    {
+    public function __construct(
+        private readonly Agent $agent,
+        array $skills,
+        private readonly CapabilityFrameworkEnum $framework = CapabilityFrameworkEnum::LARAVEL
+    ) {
         parent::__construct($skills);
     }
 

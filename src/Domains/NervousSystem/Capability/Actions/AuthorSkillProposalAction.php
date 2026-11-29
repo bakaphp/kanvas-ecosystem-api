@@ -27,8 +27,10 @@ class AuthorSkillProposalAction
 
     private const int MAX_TRANSCRIPT_CHARS = 40000;
 
-    public function __construct(private readonly Agent $agent, private readonly SkillCandidate $candidate)
-    {
+    public function __construct(
+        private readonly Agent $agent,
+        private readonly SkillCandidate $candidate
+    ) {
     }
 
     /**

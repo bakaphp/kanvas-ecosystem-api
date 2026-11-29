@@ -229,8 +229,11 @@ final class ReleasedSkillsTest extends TestCase
     /**
      * @param array<string, string> $files
      */
-    private function release(?string $name = null, string $instructions = 'Confirm the product, then check stock.', array $files = []): string
-    {
+    private function release(
+        ?string $name = null,
+        string $instructions = 'Confirm the product, then check stock.',
+        array $files = []
+    ): string {
         $name ??= 'released-' . uniqid();
         $directory = $this->folder . '/' . $name;
         File::ensureDirectoryExists($directory);

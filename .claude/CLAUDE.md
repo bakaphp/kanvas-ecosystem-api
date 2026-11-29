@@ -8,7 +8,7 @@ Guidelines for working with the Kanvas Ecosystem API codebase.
 - **Domain-driven design**: Code is organized by domain under `src/Domains/{DomainName}/`
 - **GraphQL API**: Uses Lighthouse PHP framework with schema files in `graphql/schemas/`
 - **PHP 8.4**: Use modern syntax (e.g., `new Foo(...)->execute()` not `(new Foo(...))->execute()`)
-- **Method formatting — the rule of 4**: When a method **call** or **signature** has **4 or more** arguments/parameters, format vertically with one per line. 3 or fewer stays inline. Applies to our own methods; native functions (`str_replace`, `preg_replace`, ...) stay inline regardless.
+- **Method formatting — the rule of 4**: When a method **call** or **signature** has **4 or more** arguments/parameters, format vertically with one per line. 3 or fewer stays inline **only while the line fits in 120 characters**: a longer one goes vertical too, whatever the count. Applies to our own methods; native functions (`str_replace`, `preg_replace`, ...) stay inline regardless. Signatures are fixed for you: `php-cs-fixer fix --config=.php-cs-fixer.signatures.php <files>` (the shared config plus `scripts/code-style/VerticalSignatureFixer.php`; not in CI yet, so run it on the files you touch). Calls are still a manual check.
   ```php
   // 3 or fewer — inline is fine
   $this->doSomething($a, $b);

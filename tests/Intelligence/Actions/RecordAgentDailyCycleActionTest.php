@@ -29,8 +29,13 @@ class RecordAgentDailyCycleActionTest extends TestCase
             ]);
     }
 
-    private function seedEvent(Agent $agent, string $eventType, Carbon $at, array $payload = [], string $status = 'success'): void
-    {
+    private function seedEvent(
+        Agent $agent,
+        string $eventType,
+        Carbon $at,
+        array $payload = [],
+        string $status = 'success'
+    ): void {
         DB::connection('intelligence')->table('nervous_system_events')->insert([
             'uuid' => (string) Str::uuid(),
             'apps_id' => $agent->apps_id,

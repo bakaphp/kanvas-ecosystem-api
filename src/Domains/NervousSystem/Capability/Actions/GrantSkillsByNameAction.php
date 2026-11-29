@@ -18,8 +18,11 @@ class GrantSkillsByNameAction
     /**
      * @param list<string> $names
      */
-    public function __construct(private readonly Agent $agent, private readonly array $names, private readonly ?int $grantedByUserId = null)
-    {
+    public function __construct(
+        private readonly Agent $agent,
+        private readonly array $names,
+        private readonly ?int $grantedByUserId = null
+    ) {
     }
 
     /**
