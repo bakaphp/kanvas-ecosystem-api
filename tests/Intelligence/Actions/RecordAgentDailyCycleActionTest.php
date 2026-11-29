@@ -166,21 +166,41 @@ class RecordAgentDailyCycleActionTest extends TestCase
         $this->assertSame(0.0, $cycle->eventsPerHour());
     }
 
-    public function testSkillsAreExtractedFromLedger(): void
+    public function testARunAfterTheNightlySummaryKeepsWhatTheSummaryWrote(): void
     {
         $agent = $this->makeAgent();
         $today = Carbon::today();
+        $this->seedEvent($agent, 'agent.initiated.lead_assignment', $today->copy()->setTime(8, 0));
+        $cycle = new RecordAgentDailyCycleAction($agent, $today)->execute();
 
-        $this->seedEvent($agent, 'agent.skill.emerged', $today->copy()->setTime(4, 30), [
-            'name' => 'cold-lead re-engagement timing',
-            'confidence' => 0.04,
+        $cycle->update([
+            'morning_briefing' => 'Closed the quarter with the finance team.',
+            'proposed_actions' => ['Send the close checklist to Ana.'],
+            'skills_emerged' => [['name' => 'quarterly-close', 'confidence' => 0.8]],
+            'durable_facts' => [],
+            'self_improvement_score' => 0.3,
         ]);
+        $this->seedEvent($agent, 'agent.initiated.follow_up', $today->copy()->setTime(9, 0));
+
+        $rerun = new RecordAgentDailyCycleAction($agent, $today)->execute();
+
+        $this->assertSame('Closed the quarter with the finance team.', $rerun->morning_briefing);
+        $this->assertSame(['Send the close checklist to Ana.'], $rerun->proposed_actions);
+        $this->assertSame([['name' => 'quarterly-close', 'confidence' => 0.8]], $rerun->skills_emerged);
+        $this->assertSame(0.3, (float) $rerun->self_improvement_score);
+        $this->assertSame(2, $rerun->proactive_actions_count, 'The ledger counts still refresh.');
+    }
+
+    public function testADayNotYetSummarizedGetsTheLedgerBriefing(): void
+    {
+        $agent = $this->makeAgent();
+        $today = Carbon::today();
+        $this->seedEvent($agent, 'agent.initiated.lead_assignment', $today->copy()->setTime(8, 0));
 
         $cycle = new RecordAgentDailyCycleAction($agent, $today)->execute();
 
-        $this->assertCount(1, $cycle->skills_emerged);
-        $this->assertSame('cold-lead re-engagement timing', $cycle->skills_emerged[0]['name']);
-        $this->assertGreaterThan(0, (float) $cycle->self_improvement_score);
-        $this->assertStringContainsString('cold-lead re-engagement timing', (string) $cycle->morning_briefing);
+        $this->assertStringContainsString('processed 1 events', (string) $cycle->morning_briefing);
+        $this->assertSame([], $cycle->skills_emerged);
+        $this->assertSame([], $cycle->proposed_actions);
     }
 }

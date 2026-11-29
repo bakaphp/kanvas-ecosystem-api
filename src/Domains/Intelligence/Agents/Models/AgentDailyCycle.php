@@ -9,6 +9,7 @@ use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Kanvas\Intelligence\Models\BaseModel;
 use Override;
 
@@ -17,16 +18,16 @@ use Override;
  * @property int $apps_id
  * @property int $companies_id
  * @property int $agent_id
- * @property \Illuminate\Support\Carbon $cycle_date
- * @property \Illuminate\Support\Carbon|null $awake_started_at
- * @property \Illuminate\Support\Carbon|null $awake_ended_at
- * @property \Illuminate\Support\Carbon|null $sleep_started_at
- * @property \Illuminate\Support\Carbon|null $sleep_ended_at
+ * @property Carbon $cycle_date
+ * @property Carbon|null $awake_started_at
+ * @property Carbon|null $awake_ended_at
+ * @property Carbon|null $sleep_started_at
+ * @property Carbon|null $sleep_ended_at
  * @property int $awake_duration_minutes
  * @property int $sleep_duration_minutes
  * @property int $proactive_actions_count
  * @property int $events_processed_count
- * @property \Illuminate\Support\Carbon|null $last_action_at
+ * @property Carbon|null $last_action_at
  * @property string|null $last_action_label
  * @property string|null $morning_briefing
  * @property array|null $proposed_actions
@@ -84,6 +85,15 @@ class AgentDailyCycle extends BaseModel
     public function scopeForDate(Builder $query, string $date): Builder
     {
         return $query->where('cycle_date', $date);
+    }
+
+    /**
+     * `durable_facts` is written only by the nightly summary (SummarizeAgentDailyLearningAction), as a
+     * list even when empty, so a non-null value means the model has already written this day.
+     */
+    public function isSummarized(): bool
+    {
+        return $this->durable_facts !== null;
     }
 
     /**
