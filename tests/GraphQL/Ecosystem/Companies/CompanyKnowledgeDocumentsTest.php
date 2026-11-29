@@ -81,7 +81,7 @@ final class CompanyKnowledgeDocumentsTest extends TestCase
         $this->assertNotContains('returns.txt', $listed);
 
         Queue::assertPushed(PruneCompanyKnowledgeJob::class, fn (PruneCompanyKnowledgeJob $job): bool => $job->sourceType === CompanyKnowledgeService::SOURCE_TYPE_DOCUMENT
-            && $job->sourceName === $uuid);
+            && $job->sourceNames === [$uuid]);
     }
 
     public function testDeleteRefusesAFileThatIsNotCompanyKnowledge(): void
