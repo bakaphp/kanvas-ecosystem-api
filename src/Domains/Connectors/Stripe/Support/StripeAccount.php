@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Stripe\Enums\ConfigurationEnum;
+use Kanvas\Workflow\Models\ReceiverWebhook;
 use Stripe\StripeClient;
 
 /**
@@ -35,5 +36,14 @@ final class StripeAccount
     public function client(): StripeClient
     {
         return new StripeClient($this->secretKey);
+    }
+
+    /**
+     * A receiver registered on the app-level key serves every company on the app, so its own company
+     * only anchors it and the paying record decides the company.
+     */
+    public static function servesWholeApp(ReceiverWebhook $receiver): bool
+    {
+        return (bool) ($receiver->configuration[ConfigurationEnum::STRIPE_SHARED_APP_ACCOUNT->value] ?? false);
     }
 }

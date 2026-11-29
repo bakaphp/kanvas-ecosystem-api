@@ -18,4 +18,8 @@ enum CustomFieldEnum: string
     case STRIPE_PAYMENT_LINK_TAX_REVISION = 'STRIPE_PAYMENT_LINK_TAX_REVISION';
     case STRIPE_CHECKOUT_SESSION_ID = 'stripe_checkout_session_id';
     case STRIPE_CHECKOUT_SESSION_URL = 'stripe_checkout_session_url';
+    /** On a get-deposit message: the one submitted engagement its checkout and its receipt both land on. */
+    case STRIPE_DEPOSIT_ENGAGEMENT_ID = 'stripe_deposit_engagement_id';
+    /** On the record a receipt was filed to: the Stripe invoice ids already attached. */
+    case STRIPE_RECEIPT_INVOICE_IDS = 'stripe_receipt_invoice_ids';
 }
