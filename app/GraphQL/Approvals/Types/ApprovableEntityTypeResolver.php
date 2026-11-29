@@ -8,6 +8,7 @@ use App\GraphQL\Types\MappedUnionTypeResolver;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\NervousSystem\Capability\Models\Skill;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\Expenses\Models\Expense;
@@ -30,6 +31,7 @@ class ApprovableEntityTypeResolver extends MappedUnionTypeResolver
         Expense::class => 'ScribeExpense',
         PurchaseOrder::class => 'ScribePurchaseOrder',
         Task::class => 'NervousSystemTask',
+        Skill::class => 'NervousSystemSkill',
         Organization::class => 'Organization',
     ];
 }

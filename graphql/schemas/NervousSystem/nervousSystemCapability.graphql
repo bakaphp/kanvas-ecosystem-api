@@ -121,6 +121,8 @@ type NervousSystemAgentSkill {
     grantedBy: User @belongsTo(relation: "grantedBy")
     granted_at: DateTime!
     expires_at: DateTime
+    "When the agent last loaded this skill. Null until the first load."
+    last_used_at: DateTime
     is_active: Boolean!
     config: Mixed
     created_at: DateTime!
@@ -206,6 +208,8 @@ input GrantNervousSystemCapabilityInput {
 
 extend type Query @guard {
     nervousSystemSkills(
+        "false lists the inactive ones: deactivated skills and drafts an agent proposed."
+        is_active: Boolean = true @eq
         where: _
             @whereConditions(
                 columns: ["id", "uuid", "name", "skill_type", "is_active"]
@@ -217,7 +221,7 @@ extend type Query @guard {
     ): [NervousSystemSkill!]!
         @paginate(
             model: "Kanvas\\NervousSystem\\Capability\\Models\\Skill"
-            scopes: ["fromApp", "fromCompanyOrGlobal", "active"]
+            scopes: ["fromApp", "fromCompanyOrGlobal", "notDeleted"]
             defaultCount: 50
         )
 

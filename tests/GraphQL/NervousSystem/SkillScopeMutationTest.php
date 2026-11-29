@@ -9,6 +9,7 @@ use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\NervousSystem\Capability\Actions\CreateSkillAction;
+use Kanvas\NervousSystem\Capability\Approvals\SkillProposalPolicyService;
 use Kanvas\NervousSystem\Capability\DataTransferObject\Skill as SkillData;
 use Kanvas\NervousSystem\Capability\Models\Skill;
 use Kanvas\Users\Models\Users;
@@ -98,6 +99,57 @@ final class SkillScopeMutationTest extends TestCase
         $this->assertContains((string) $appWide->id, $ids);
         $this->assertContains((string) $mine->id, $ids);
         $this->assertNotContains((string) $theirs->id, $ids);
+    }
+
+    public function testAnInactiveSkillIsListedOnlyWhenAskedFor(): void
+    {
+        $user = $this->actingAsNonOwner();
+        $active = $this->skill($user->getCurrentCompany());
+        $inactive = $this->skill($user->getCurrentCompany());
+        $inactive->is_active = false;
+        $inactive->saveOrFail();
+
+        $this->assertSame([(string) $active->id], $this->listedAmong([$active, $inactive], ''));
+        $this->assertSame([(string) $inactive->id], $this->listedAmong([$active, $inactive], 'is_active: false, '));
+    }
+
+    public function testASkillProposalShowsItsSkillInTheApprovalsList(): void
+    {
+        $skill = $this->skill(auth()->user()->getCurrentCompany());
+        SkillProposalPolicyService::ensureFor($skill);
+        $request = $skill->requestApproval(
+            SkillProposalPolicyService::APPROVAL_TYPE,
+            payload: ['kind' => 'revision'],
+            requestedBy: auth()->user(),
+        );
+
+        $record = $this->graphQL('
+            query ($id: Mixed!) {
+                approvalRequests(where: { column: ID, operator: EQ, value: $id }) {
+                    data { entityRecord { ... on NervousSystemSkill { id name } } }
+                }
+            }
+        ', ['id' => $request->getId()])
+            ->assertGraphQLErrorFree()
+            ->json('data.approvalRequests.data.0.entityRecord');
+
+        $this->assertSame(['id' => (string) $skill->id, 'name' => $skill->name], $record);
+    }
+
+    /**
+     * @param list<Skill> $skills
+     * @return list<string> ids of those skills the list returned
+     */
+    private function listedAmong(array $skills, string $filter): array
+    {
+        $query = '{ nervousSystemSkills(' . $filter . 'first: 100, orderBy: [{ column: ID, order: DESC }]) { data { id } } }';
+        $listed = array_column(
+            $this->graphQL($query)->assertGraphQLErrorFree()->json('data.nervousSystemSkills.data'),
+            'id'
+        );
+        $wanted = array_map(fn (Skill $skill): string => (string) $skill->id, $skills);
+
+        return array_values(array_intersect($wanted, $listed));
     }
 
     private function actingAsNonOwner(): Users
