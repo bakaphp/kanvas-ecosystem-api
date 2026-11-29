@@ -143,7 +143,7 @@ class AttachStripeInvoiceReceiptAction
             return $this->result('No Kanvas record for this receiver for Stripe invoice ' . $this->invoiceId());
         }
 
-        return Cache::lock('stripe-receipt:' . $this->invoiceId(), 30)->block(
+        return Cache::lock('stripe-receipt:' . $this->invoiceId(), SubmitStripeDepositAction::LOCK_SECONDS)->block(
             15,
             function () use ($record, $pdfUrl): array {
                 if ($this->alreadyFiled($record)) {

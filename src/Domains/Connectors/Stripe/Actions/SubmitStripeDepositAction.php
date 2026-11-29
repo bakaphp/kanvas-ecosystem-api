@@ -21,6 +21,11 @@ use Kanvas\Social\Messages\Models\Message;
  */
 class SubmitStripeDepositAction
 {
+    /**
+     * The receipt is downloaded (up to 30s) and uploaded while the lock is held, so it has to outlive both.
+     */
+    public const int LOCK_SECONDS = 120;
+
     public function __construct(
         protected Engagement $sentEngagement,
         protected Message $sentMessage,
@@ -33,7 +38,7 @@ class SubmitStripeDepositAction
      */
     public static function lock(Message $sentMessage, callable $callback): mixed
     {
-        return Cache::lock('stripe-deposit:' . $sentMessage->getId(), 30)->block(15, $callback);
+        return Cache::lock('stripe-deposit:' . $sentMessage->getId(), self::LOCK_SECONDS)->block(15, $callback);
     }
 
     /**
@@ -62,6 +67,7 @@ class SubmitStripeDepositAction
         )->first();
 
         $taskId = $lead->get('check_list_status') ?? $lead->company->get('default_checklist_id');
+        $taskListId = is_array($taskId) && isset($taskId['activeTaskListId']) ? $taskId['activeTaskListId'] : $taskId;
 
         $submitted = new CreateEngagementAction(new EngagementData(
             app: $lead->app,
@@ -74,7 +80,7 @@ class SubmitStripeDepositAction
             status: ActionStatusEnum::SUBMITTED,
             people: $lead->people,
             receiverId: $lead->receiver?->getId(),
-            taskId: is_array($taskId) && isset($taskId['activeTaskListId']) ? (int) $taskId['activeTaskListId'] : (int) $taskId,
+            taskId: (int) $taskListId,
             via: 'webhook',
             data: $payload,
             files: $files,
