@@ -12,6 +12,14 @@ organization and vehicles of interest). Its messages are not: what a lead said i
 summary (`Guild/Leads/Summary/CLAUDE.md`). Rows indexed before that are removed per app with
 `intelligence:knowledge:prune-lead-messages {app_id} --force` (count first without `--force`).
 
+**Company URLs.** `addCompanyKnowledgeUrl` takes a scope. `PAGE` (default) indexes the URL alone. `SITE`
+indexes every page under the URL's path on the same host, up to `max_pages` (default 50, cap 300), and
+needs a Tavily key on the app (only Tavily can list a site). Each page is its own source named by its
+URL; the entry in the `company_knowledge_urls` setting keeps the list (`page_urls`), which is what lets a
+re-add prune pages that vanished and a removal prune them all. Point `SITE` at the section that holds the
+facts (`/normativas`), not at the root: a whole site is mostly news and navigation, and that is the flat,
+all-noise batch described below.
+
 **Pre-turn recall** (`HasKnowledgeRag`, every reply of a RAG agent):
 
 1. Customer-facing agents may rewrite the inbound message into a query first (`GatedQueryRewrite`). It is a

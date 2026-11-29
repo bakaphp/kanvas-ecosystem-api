@@ -9,6 +9,7 @@ use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Support\Arr;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Intelligence\Knowledge\Enums\KnowledgeUrlScopeEnum;
 use Kanvas\Intelligence\Knowledge\Services\CompanyKnowledgeService;
 
 final class CompanyKnowledgeMutation
@@ -45,10 +46,12 @@ final class CompanyKnowledgeMutation
         $ctx = $this->actingContext();
 
         return CompanyKnowledgeService::presentUrl(new CompanyKnowledgeService()->addUrl(
-            $this->company($ctx),
-            $ctx->app,
-            $ctx->user,
-            (string) $request['url'],
+            company: $this->company($ctx),
+            app: $ctx->app,
+            user: $ctx->user,
+            url: (string) $request['url'],
+            scope: KnowledgeUrlScopeEnum::tryFrom((string) ($request['scope'] ?? '')) ?? KnowledgeUrlScopeEnum::PAGE,
+            maxPages: isset($request['max_pages']) ? (int) $request['max_pages'] : null,
         ));
     }
 
