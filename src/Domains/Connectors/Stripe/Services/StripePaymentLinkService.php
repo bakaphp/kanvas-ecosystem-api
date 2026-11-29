@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Stripe\Services;
 
 use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Exception;
 use Illuminate\Validation\ValidationException;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Stripe\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Stripe\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Stripe\Support\StripeAccount;
 use Kanvas\Exceptions\ValidationException as KanvasValidationException;
@@ -101,7 +103,7 @@ class StripePaymentLinkService
             $paymentLinkData['discounts'] = [['coupon' => $couponId]];
         }
 
-        $paymentLink = $this->stripe()->paymentLinks->create($paymentLinkData);
+        $paymentLink = $this->createPaymentLink($paymentLinkData, $order->company);
 
         $order->addMetadata(CustomFieldEnum::STRIPE_PAYMENT_LINK_ID->value, $paymentLink->id);
         $order->addMetadata(CustomFieldEnum::STRIPE_PAYMENT_LINK_URL->value, $paymentLink->url);
@@ -154,7 +156,7 @@ class StripePaymentLinkService
             $paymentLinkData['after_completion'] = $afterCompletion;
         }
 
-        $paymentLink = $this->stripe()->paymentLinks->create($paymentLinkData);
+        $paymentLink = $this->createPaymentLink($paymentLinkData, $lead->company);
 
         $message->set(CustomFieldEnum::STRIPE_PAYMENT_LINK_ID->value, $paymentLink->id);
         $message->set(CustomFieldEnum::STRIPE_PAYMENT_LINK_URL->value, $paymentLink->url);
@@ -232,13 +234,30 @@ class StripePaymentLinkService
             $paymentLinkData['after_completion'] = $afterCompletion;
         }
 
-        $paymentLink = $this->stripe()->paymentLinks->create($paymentLinkData);
+        $paymentLink = $this->createPaymentLink($paymentLinkData, $invoice->company);
 
         $metadata[$key] = ['id' => $paymentLink->id, 'url' => $paymentLink->url, 'balance' => $balance];
         $invoice->metadata = $metadata;
         $invoice->saveOrFail();
 
         return $paymentLink;
+    }
+
+    /**
+     * Stripe makes no invoice for a payment link unless asked, and that invoice is the PDF the invoice.paid
+     * webhook files as the receipt. It carries the link's own metadata so the webhook finds the record the
+     * link was built for.
+     */
+    protected function createPaymentLink(array $paymentLinkData, ?CompanyInterface $company): PaymentLink
+    {
+        if ($company?->get(ConfigurationEnum::STRIPE_INVOICE_RECEIPTS->value)) {
+            $paymentLinkData['invoice_creation'] = [
+                'enabled' => true,
+                'invoice_data' => ['metadata' => $paymentLinkData['metadata'] ?? []],
+            ];
+        }
+
+        return $this->stripe()->paymentLinks->create($paymentLinkData);
     }
 
     /**
@@ -506,7 +525,7 @@ class StripePaymentLinkService
             $paymentLinkData['after_completion'] = $afterCompletion;
         }
 
-        $paymentLink = $this->stripe()->paymentLinks->create($paymentLinkData);
+        $paymentLink = $this->createPaymentLink($paymentLinkData, $snapshot->checkoutCompany());
 
         $snapshot->stripe_payment_link_id = $paymentLink->id;
         $snapshot->save();
