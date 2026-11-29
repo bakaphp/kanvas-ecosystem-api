@@ -947,6 +947,29 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 - Product recommendation tool (`Laravel/Tools/Inventory/ProductRecommendationLookupTool.php`, Neuron twin in `Neuron/Tools/Inventory/`) — both parse through `DiscoveryInputParser` into `RecommendProductsAction`; the search backend is resolved per tenant behind it. The agent passes the verbatim `request` AND what it understood (catalog-terms `search_query`, preferences, price, numeric limits) in ONE call; an invalid filter comes back as a correctable error. Usage, output shape and configuration: [`src/Domains/Inventory/Recommendations/CLAUDE.md`](../../Inventory/Recommendations/CLAUDE.md).
 - The shared responder's tests in [`tests/Communication/Messages/RespondToInboundMessageActionTest.php`](../../../../tests/Communication/Messages/RespondToInboundMessageActionTest.php) — copy-paste shape when adding a new connector
 
+## One-shot model calls: never pin a provider, ask for the app's (`KanvasLlm`)
+
+A one-shot laravel/ai call (`agent(...)->prompt()`: a summary, a classification, a draft) runs on what
+the app or agent is set to, never on a hardcoded `Lab::Gemini` and model id:
+
+```php
+$llm = AgentProviderService::llm($agent);        // or ::llmForApp($app) when there is no agent
+agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
+```
+
+- **One switch moves everything.** The app setting `kanvas-intelligence-ai-provider` (or an agent's own
+  LLM config) decides, from the same source a Neuron agent's provider is built from
+  (`AgentProviderService::resolveSource()`), so laravel/ai calls and Neuron agents agree.
+- **The tenant's key rides on the provider, not in global config.** `provider()` returns the platform
+  `Lab` when the tenant has no key, URL or region of its own, otherwise a provider built on demand
+  (`Ai::build`) around them. laravel/ai drops those between queue jobs and Octane requests, so a key
+  never outlives its work, and there is nothing to restore.
+- **A task may still choose a model** (`llm($agent, 'a-cheaper-model')`). On Bedrock a non-Bedrock id is
+  ignored, so a Gemini id set for a task cannot break an app moved to Bedrock.
+- **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
+  ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
+  converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 
 Gemini's Interactions API rejects the whole follow-up request when a `function_result` carries an empty
