@@ -23,6 +23,7 @@ use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasMistral;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOllama;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOpenAILike;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOpenAIResponses;
+use Kanvas\Intelligence\Agents\Support\KanvasLlm;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use NeuronAI\HttpClient\Guzzle\GuzzleHttpClient;
 use NeuronAI\Providers\AIProviderInterface;
@@ -139,13 +140,13 @@ class AgentProviderService
     {
         $app = $agent->app;
         $provider = self::providerFrom($source);
-        $model = self::modelFrom($source, $agent);
+        $model = self::modelFrom($source, $agent->app);
         $parameters = is_array($source['parameters'] ?? null) ? $source['parameters'] : [];
 
         if ($provider === AgentLlmProviderEnum::BEDROCK) {
             $region = Str::trimToNull((string) ($parameters['region'] ?? ''));
             unset($parameters['region']);
-            $key = self::tenantKey($source, $agent, $provider)
+            $key = self::tenantKey($source, $agent->app, $provider)
                 ?? BedrockClientService::platformKey()
                 ?? self::missingKey($provider);
 
@@ -179,7 +180,7 @@ class AgentProviderService
         }
 
         if ($provider === AgentLlmProviderEnum::GEMINI) {
-            $tenantKey = self::tenantKey($source, $agent, $provider);
+            $tenantKey = self::tenantKey($source, $agent->app, $provider);
             $trialKey = $tenantKey === null ? TrialLlmService::geminiKeyFor($app) : null;
 
             return new KanvasGemini(
@@ -289,7 +290,7 @@ class AgentProviderService
      */
     public static function resolveModel(Agent $agent): string
     {
-        return self::modelFrom(self::resolveSource($agent), $agent);
+        return self::modelFrom(self::resolveSource($agent), $agent->app);
     }
 
     /**
@@ -304,8 +305,26 @@ class AgentProviderService
                     'provider' => AgentLlmProviderEnum::BEDROCK->value,
                     'model' => self::resolveSource($agent)['model'],
                 ],
-                $agent,
+                $agent->app,
             );
+    }
+
+    /**
+     * What a laravel/ai call made for this agent should run on: the provider, model and key the agent
+     * itself resolves to. `$model` is a task's own choice (a cheaper model for a background job); on
+     * Bedrock one that is not a Bedrock model is ignored, so a Gemini id cannot break a Bedrock app.
+     */
+    public static function llm(Agent $agent, ?string $model = null): KanvasLlm
+    {
+        return self::llmFrom(self::resolveSource($agent), $agent->app, $model);
+    }
+
+    /**
+     * The same for work with no agent: the app's `kanvas-intelligence-ai-provider`, its model and key.
+     */
+    public static function llmForApp(Apps $app, ?string $model = null): KanvasLlm
+    {
+        return self::llmFrom(self::appSource($app), $app, $model);
     }
 
     /**
@@ -343,13 +362,45 @@ class AgentProviderService
             ];
         }
 
+        return self::appSource($agent->app, $config['model'] ?? null);
+    }
+
+    /**
+     * @return array{provider: ?string, base_uri: ?string, key: ?string, model: ?string, parameters: array}
+     */
+    private static function appSource(Apps $app, ?string $model = null): array
+    {
         return [
-            'provider' => $agent->app->get(ConfigurationEnum::AI_PROVIDER->value),
+            'provider' => $app->get(ConfigurationEnum::AI_PROVIDER->value),
             'base_uri' => null,
             'key' => null,
-            'model' => $config['model'] ?? null,
+            'model' => $model,
             'parameters' => [],
         ];
+    }
+
+    /**
+     * The key left null means the platform's own (laravel/ai's env config), which is what a one-shot
+     * call has always used; a tenant's key, URL or region is carried along.
+     *
+     * @param array{provider: ?string, base_uri: ?string, key: ?string, model: ?string, parameters: array} $source
+     */
+    private static function llmFrom(array $source, Apps $app, ?string $model): KanvasLlm
+    {
+        $provider = self::providerFrom($source);
+        $model = Str::trimToNull((string) $model);
+        $usesBaseUri = in_array($provider, [AgentLlmProviderEnum::OPENAI_LIKE, AgentLlmProviderEnum::OLLAMA], true);
+        $baseUri = $source['base_uri'] ?? $app->get(ConfigurationEnum::AI_PROVIDER_BASE_URI->value);
+
+        return new KanvasLlm(
+            name: $provider,
+            model: $provider === AgentLlmProviderEnum::BEDROCK
+                ? self::bedrockModel($model) ?? self::modelFrom($source, $app)
+                : $model ?? self::modelFrom($source, $app),
+            key: self::tenantKey($source, $app, $provider),
+            baseUri: $usesBaseUri ? Str::trimToNull((string) $baseUri) : null,
+            region: Str::trimToNull((string) ($source['parameters']['region'] ?? '')),
+        );
     }
 
     /**
@@ -439,10 +490,8 @@ class AgentProviderService
     /**
      * @param array{provider: ?string, model: ?string} $source
      */
-    private static function modelFrom(array $source, Agent $agent): string
+    private static function modelFrom(array $source, Apps $app): string
     {
-        $app = $agent->app;
-
         if (self::providerFrom($source) === AgentLlmProviderEnum::BEDROCK) {
             // The app's model belongs to the app's provider: a Bedrock agent in an app on another one
             // (a selected config, a fallback) must not inherit it.
@@ -547,15 +596,15 @@ class AgentProviderService
      */
     private static function requireKey(array $source, Agent $agent, AgentLlmProviderEnum $provider): string
     {
-        return self::tenantKey($source, $agent, $provider) ?? self::missingKey($provider);
+        return self::tenantKey($source, $agent->app, $provider) ?? self::missingKey($provider);
     }
 
     /**
      * @param array{key: ?string} $source
      */
-    private static function tenantKey(array $source, Agent $agent, AgentLlmProviderEnum $provider): ?string
+    private static function tenantKey(array $source, Apps $app, AgentLlmProviderEnum $provider): ?string
     {
-        $key = $source['key'] ?? $agent->app->get(self::appKeySetting($provider)->value);
+        $key = $source['key'] ?? $app->get(self::appKeySetting($provider)->value);
 
         return is_string($key) ? Str::trimToNull($key) : null;
     }

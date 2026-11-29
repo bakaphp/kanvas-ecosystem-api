@@ -56,8 +56,9 @@ final class ImpoundPayerRuleFlowTest extends TestCase
         ])->assertSuccessful()->assertGraphQLErrorFree();
 
         $order = $this->retention();
-        $before = $this->owner($order)->json('data.orders.data.0');
-        $this->assertSame((string) auth()->user()->getId(), (string) $before['user']['id']);
+        $operator = auth()->user();
+        $before = $this->owner($order, $operator)->json('data.orders.data.0');
+        $this->assertSame((string) $operator->getId(), (string) $before['user']['id']);
 
         $payer = $this->payer();
         $payment = new CreatePaymentAction($order, $payer);
@@ -68,7 +69,11 @@ final class ImpoundPayerRuleFlowTest extends TestCase
             'amount' => 100,
         ]);
 
-        $after = $this->owner($order)->json('data.orders.data.0');
+        // Read as the payer, whose order it is now. The operator only still sees it when their role may
+        // view every order, and the user the app-key request above leaves signed in has that role in
+        // some databases and not in a fresh one.
+        $after = $this->owner($order, $payer)->json('data.orders.data.0');
+        $this->assertNotNull($after, 'The payer cannot see the order that was moved to them.');
         $this->assertSame((string) $payer->getId(), (string) $after['user']['id']);
         $this->assertSame($payer->email, $after['user']['email']);
         $this->assertNotSame($before['people']['id'], $after['people']['id']);
@@ -99,8 +104,10 @@ final class ImpoundPayerRuleFlowTest extends TestCase
         return $payer;
     }
 
-    private function owner(Order $order): TestResponse
+    private function owner(Order $order, Users $viewer): TestResponse
     {
+        $this->actingAs($viewer, 'api');
+
         return $this->graphQL('
             query {
                 orders(where: { column: ID, operator: EQ, value: ' . $order->getId() . ' }) {
@@ -115,7 +122,7 @@ final class ImpoundPayerRuleFlowTest extends TestCase
             }
         ', [], [], [
             'X-Kanvas-App' => app(Apps::class)->key,
-            'X-Kanvas-Location' => auth()->user()->getCurrentCompany()->branch->uuid,
+            'X-Kanvas-Location' => $order->company->branch->uuid,
         ])->assertSuccessful()->assertGraphQLErrorFree();
     }
 }

@@ -74,4 +74,17 @@ return [
             ],
         )))),
     ],
+
+    'skills' => [
+        /*
+        | Agent skills shipped with the code, one folder each (SKILL.md plus files), installed into an
+        | app by `kanvas:nervous-system:sync-skills` and by company onboarding. Not `resources/skills`:
+        | laravel/ai's LoadSkill reads that folder when it is built with no sources.
+        */
+        'released_path' => resource_path('agent-skills'),
+
+        // Writes the procedure behind a recurring `skills_emerged` name (AuthorSkillProposalAction). Empty
+        // runs it on the agent app's own provider and model; a value pins a model for that provider.
+        'authoring_model' => env('SKILL_AUTHORING_MODEL'),
+    ],
 ];

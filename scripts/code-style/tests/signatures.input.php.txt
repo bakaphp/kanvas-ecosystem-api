@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Fixture;
+
+use function Fixture\Support\helper;
+
+#[SomeAttribute('first', 'second', 'third', 'fourth')]
+abstract class Signatures
+{
+    public function __construct(private readonly Agent $agent, array $skills, private readonly FrameworkEnum $framework = FrameworkEnum::LARAVEL_AGENTS)
+    {
+    }
+
+    public function threeShortStayInline(int $a, int $b, int $c): int
+    {
+        return helper($a, $b, $c, 4);
+    }
+
+    public function fourGoVertical(int $a, int $b, int $c, int $d): int
+    {
+        return $a;
+    }
+
+    public function defaultCommasAreNotParameters(array $items = ['a', 'b', 'c', 'd'], ?Closure $map = null): array
+    {
+        return array_map(fn (int $w, int $x, int $y, int $z): int => $w, $items);
+    }
+
+    abstract protected function declaredOnly(string $first, string $second, string $third, string $fourth): void;
+
+    public function list(int $a, int $b, int $c, int $d): array
+    {
+        return [];
+    }
+
+    public function &byReference(int $a, int $b, int $c, int $d): array
+    {
+        return $this->items;
+    }
+
+    public function closuresAreLeftAlone(): void
+    {
+        $closure = function (int $a, int $b, int $c, int $d): int {
+            return $a;
+        };
+    }
+
+    public function alreadyVertical(
+        int $a,
+        int $b,
+    ): void {
+    }
+}

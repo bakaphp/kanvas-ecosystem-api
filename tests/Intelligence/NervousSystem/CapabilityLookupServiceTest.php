@@ -6,10 +6,15 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Tavily\Enums\ConfigurationEnum as TavilyConfigurationEnum;
 use Kanvas\Intelligence\Agents\Laravel\Tools\Tavily\TavilyWebResearchTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\NervousSystem\Capability\Actions\CreateSkillAction;
+use Kanvas\NervousSystem\Capability\Actions\GrantSkillToAgentAction;
+use Kanvas\NervousSystem\Capability\DataTransferObject\Skill as SkillData;
+use Kanvas\NervousSystem\Capability\Models\Skill;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Services\CapabilityLookupService;
 use Tests\TestCase;
@@ -186,6 +191,103 @@ class CapabilityLookupServiceTest extends TestCase
         $result = new CapabilityLookupService($agent)->lookup('zzqq emails');
 
         $this->assertContains($tool->name, array_column($result['available'], 'name'));
+    }
+
+    public function test_a_matching_skill_the_agent_does_not_hold_is_offered_for_assignment(): void
+    {
+        $agent = $this->agent();
+        $skill = $this->skill('zzqq-parcel-returns', 'How to process a zzqq parcel return.');
+
+        $result = new CapabilityLookupService($agent)->lookup('parcel returns');
+
+        $this->assertFalse($result['not_found'], 'A skill match is a match even with no tool.');
+        $this->assertSame(
+            [['name' => $skill->name, 'description' => $skill->description, 'held' => false]],
+            $result['skills']
+        );
+        $this->assertStringContainsString('ask an admin to assign', $result['note']);
+    }
+
+    public function test_a_held_skill_is_marked_held_and_pointed_at_load_skill(): void
+    {
+        $agent = $this->agent();
+        $skill = $this->skill('zzqq-parcel-returns', 'How to process a zzqq parcel return.');
+        new GrantSkillToAgentAction($agent, $skill)->execute();
+
+        $result = new CapabilityLookupService($agent)->lookup('parcel returns');
+
+        $this->assertTrue($result['skills'][0]['held']);
+        $this->assertStringContainsString('load_skill', $result['note']);
+    }
+
+    public function test_another_companys_skill_is_never_offered(): void
+    {
+        $agent = $this->agent();
+        $this->skill('zzqq-parcel-returns', 'How to process a zzqqparcel return.', Companies::factory()->create());
+
+        $result = new CapabilityLookupService($agent)->lookup('zzqqparcel');
+
+        $this->assertSame([], $result['skills']);
+        $this->assertTrue($result['not_found']);
+    }
+
+    public function test_an_unassigned_company_skill_is_not_held_through_an_app_wide_namesake(): void
+    {
+        $agent = $this->agent();
+        $shared = $this->skill('zzqq-parcel-returns', 'The shared zzqq parcel procedure.');
+        $companySkill = $this->skill('zzqq-parcel-returns', 'Our zzqq parcel procedure.', $agent->company);
+        new GrantSkillToAgentAction($agent, $shared)->execute();
+
+        $result = new CapabilityLookupService($agent)->lookup('zzqq parcel');
+
+        $this->assertSame(
+            [['name' => $companySkill->name, 'description' => $companySkill->description, 'held' => false]],
+            $result['skills']
+        );
+        $this->assertStringContainsString('ask an admin to assign', $result['note']);
+    }
+
+    public function test_a_company_override_hides_a_shared_description_that_matches_on_its_own(): void
+    {
+        $agent = $this->agent();
+        $shared = $this->skill('zzqq-procedure', 'Process zzqqrefunds.');
+        $companySkill = $this->skill('zzqq-procedure', 'Process replacements.', $agent->company);
+        new GrantSkillToAgentAction($agent, $shared)->execute();
+        new GrantSkillToAgentAction($agent, $companySkill)->execute();
+
+        $result = new CapabilityLookupService($agent)->lookup('zzqqrefunds');
+
+        $this->assertSame([], $result['skills']);
+        $this->assertTrue($result['not_found']);
+    }
+
+    public function test_an_inactive_company_override_does_not_hide_the_shared_skill(): void
+    {
+        $agent = $this->agent();
+        $shared = $this->skill('zzqq-procedure', 'Process zzqqrefunds.');
+        $companySkill = $this->skill('zzqq-procedure', 'Process replacements.', $agent->company);
+        $companySkill->is_active = false;
+        $companySkill->saveOrFail();
+        new GrantSkillToAgentAction($agent, $shared)->execute();
+
+        $result = new CapabilityLookupService($agent)->lookup('zzqqrefunds');
+
+        $this->assertSame(
+            [['name' => $shared->name, 'description' => $shared->description, 'held' => true]],
+            $result['skills']
+        );
+    }
+
+    private function skill(string $name, string $description, ?Companies $company = null): Skill
+    {
+        return new CreateSkillAction(new SkillData(
+            app: app(Apps::class),
+            name: $name,
+            frameworks: ['neuron', 'laravel'],
+            description: $description,
+            definition: ['instructions' => 'Do the thing.'],
+            company: $company,
+        ))->execute();
     }
 
     private function agent(): Agent

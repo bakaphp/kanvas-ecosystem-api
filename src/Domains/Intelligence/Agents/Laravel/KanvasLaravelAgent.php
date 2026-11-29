@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\ChatHistory\LaravelHistoryBudgetTrimmer;
 use Kanvas\Intelligence\Agents\Contracts\AgentTypeHandler;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Laravel\Contracts\KanvasToolInterface;
+use Kanvas\Intelligence\Agents\Laravel\Tools\Capability\LoadSkillTool;
 use Kanvas\Intelligence\Agents\Laravel\Tools\Common\CurrentTimeTool;
 use Kanvas\Intelligence\Agents\Models\Agent as AgentRecord;
 use Kanvas\Intelligence\Agents\Models\AgentHistory;
@@ -22,6 +23,8 @@ use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Services\ModelContextWindowService;
 use Kanvas\Intelligence\Agents\Traits\HasEntityContext;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
+use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
 use Laravel\Ai\Contracts\Agent;
 use Laravel\Ai\Contracts\Conversational;
 use Laravel\Ai\Contracts\HasStructuredOutput;
@@ -47,6 +50,11 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
     protected ?Model $entity = null;
     protected ?string $externalReferenceId = null;
 
+    /** laravel/ai reads tools() on every step of a turn; the grants are read once per configuration. */
+    private ?LoadSkillTool $skillLoader = null;
+
+    private bool $skillLoaderResolved = false;
+
     public function setConfiguration(
         AgentRecord $agent,
         ?Model $entity = null,
@@ -55,6 +63,8 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
         ?Companies $company = null,
     ): void {
         $this->agentRecord = $agent;
+        $this->skillLoader = null;
+        $this->skillLoaderResolved = false;
         $this->entity = $entity;
         $this->app = $app ?? $agent->app;
         $this->company = $company ?? $agent->company;
@@ -70,7 +80,7 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
     {
         $selected = $this->selectedLlmConfig();
         if ($selected !== null) {
-            return self::labForProvider($selected->providerEnum());
+            return $selected->providerEnum()->lab();
         }
 
         // groq is the one laravel-ai provider AgentLlmProviderEnum has no case for.
@@ -81,13 +91,13 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
 
         $enum = AgentLlmProviderEnum::tryFrom((string) $provider);
         if ($enum !== null) {
-            return self::labForProvider($enum);
+            return $enum->lab();
         }
 
         // Fall back to the app default rather than null — a null provider leaves the
         // agent with a key but nothing to call, and it replies empty.
         return $this->agentRecord !== null
-            ? self::labForProvider(AgentProviderService::resolveProviderEnum($this->agentRecord))
+            ? AgentProviderService::resolveProviderEnum($this->agentRecord)->lab()
             : null;
     }
 
@@ -112,25 +122,6 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
         return $this->agentRecord !== null
             ? AgentProviderService::selectedConfig($this->agentRecord)
             : null;
-    }
-
-    /**
-     * Map the runtime-agnostic provider enum to a laravel-ai Lab. OPENAI_LIKE → OpenAICompatible,
-     * whose url + key we inject per-tenant in applyTenantProviderCredentials().
-     */
-    private static function labForProvider(AgentLlmProviderEnum $provider): Lab
-    {
-        return match ($provider) {
-            AgentLlmProviderEnum::GEMINI => Lab::Gemini,
-            AgentLlmProviderEnum::ANTHROPIC => Lab::Anthropic,
-            AgentLlmProviderEnum::OPENAI => Lab::OpenAI,
-            AgentLlmProviderEnum::OPENAI_LIKE => Lab::OpenAICompatible,
-            AgentLlmProviderEnum::MISTRAL => Lab::Mistral,
-            AgentLlmProviderEnum::DEEPSEEK => Lab::DeepSeek,
-            AgentLlmProviderEnum::XAI => Lab::xAI,
-            AgentLlmProviderEnum::OLLAMA => Lab::Ollama,
-            AgentLlmProviderEnum::BEDROCK => Lab::Bedrock,
-        };
     }
 
     /**
@@ -248,7 +239,7 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
      */
     private function applySelectedConfigCredentials(AgentLlmConfig $config): Closure
     {
-        $driver = self::labForProvider($config->providerEnum())->value;
+        $driver = $config->providerEnum()->lab()->value;
 
         $overrides = ["ai.providers.{$driver}.driver" => $driver];
         if ($config->api_key !== null && $config->api_key !== '') {
@@ -296,7 +287,29 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
             $tools[] = KanvasSubAgentTool::wrap($tool);
         }
 
+        $skills = $this->skillLoader();
+        if ($skills !== null) {
+            $tools[] = $skills;
+        }
+
         return $tools;
+    }
+
+    /**
+     * A structured-output agent gets none, with or without tools: it is one call answered in JSON, and
+     * Gemini refuses JSON output combined with function calling (see withUniversalTools()).
+     */
+    private function skillLoader(): ?LoadSkillTool
+    {
+        if ($this->skillLoaderResolved || $this->agentRecord === null || $this instanceof HasStructuredOutput) {
+            return $this->skillLoader;
+        }
+
+        $skills = new AgentSkillService()->skillsFor($this->agentRecord, CapabilityFrameworkEnum::LARAVEL);
+        $this->skillLoader = $skills === [] ? null : new LoadSkillTool($this->agentRecord, $skills);
+        $this->skillLoaderResolved = true;
+
+        return $this->skillLoader;
     }
 
     /**
