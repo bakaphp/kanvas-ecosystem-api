@@ -63,7 +63,9 @@ Spatie's Data already declares that static.
   body = instructions) plus files. Config `nervous-system.skills.released_path`.
 - `InstallReleasedSkillAction`: folder → app-wide row, **every file copied into the row** (`fromDirectory()`
   keeps none); unchanged content is a no-op, changed content updates and bumps the patch version.
-- `kanvas:nervous-system:sync-skills {--app=}` installs every folder into every app's catalog. **Catalog
+- `kanvas:nervous-system:sync-skills {--app=}` installs every folder into every app's catalog. Every
+  deploy runs it, next to `sync-tools` (the three `.github/workflows/*ec2-deploy.yaml`); with no folder
+  it exits before touching the database. **Catalog
   only**: a new skill reaches an existing company's agent by assignment. An update reaches every agent
   already holding the skill, by design (Max, 2026-11-28).
 - Company setup: an onboarding catalog agent item may list `skills: [...]`; `ProvisionOnboardingItemAction`
