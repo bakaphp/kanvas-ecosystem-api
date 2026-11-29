@@ -10,8 +10,16 @@ type NervousSystemSkill {
     version: String!
     is_active: Boolean!
     agents_using_count: Int!
+    "Null for an app-wide skill, shared by every company of the app."
+    company: Company @belongsTo(relation: "company")
     created_at: DateTime!
     updated_at: DateTime
+}
+
+"APP: every company of the app sees it (app owner only). COMPANY: the caller's company only."
+enum NervousSystemSkillScope {
+    APP
+    COMPANY
 }
 
 type NervousSystemTool {
@@ -149,6 +157,7 @@ input CreateNervousSystemSkillInput {
     version: String
     is_active: Boolean
     apps_id: Int
+    scope: NervousSystemSkillScope = COMPANY
 }
 
 input UpdateNervousSystemSkillInput {
@@ -208,7 +217,7 @@ extend type Query @guard {
     ): [NervousSystemSkill!]!
         @paginate(
             model: "Kanvas\\NervousSystem\\Capability\\Models\\Skill"
-            scopes: ["fromApp", "active"]
+            scopes: ["fromApp", "fromCompanyOrGlobal", "active"]
             defaultCount: 50
         )
 

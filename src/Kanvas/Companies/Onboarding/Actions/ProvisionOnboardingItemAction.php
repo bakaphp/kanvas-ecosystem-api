@@ -19,6 +19,7 @@ use Kanvas\Intelligence\Agents\Actions\ProvisionAgentUserAction;
 use Kanvas\Intelligence\Agents\DataTransferObject\Agent as AgentData;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\NervousSystem\Capability\Actions\GrantSkillsByNameAction;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -69,7 +70,7 @@ final class ProvisionOnboardingItemAction
         $sourceName = trim((string) ($this->item['source_agent'] ?? ''));
         $existing = DefaultAgentEnum::named($this->app, $this->company, $sourceName);
         if ($existing !== null) {
-            return $this->result(ProvisionStatusEnum::READY, $existing, $this->provisionMailbox($existing));
+            return $this->ready($existing);
         }
 
         $templates = new OnboardingAgentTemplateService();
@@ -83,7 +84,7 @@ final class ProvisionOnboardingItemAction
                 user: $this->agentUser($template->name),
             )->execute();
 
-            return $this->result(ProvisionStatusEnum::READY, $agent, $this->provisionMailbox($agent));
+            return $this->ready($agent);
         }
 
         $handler = (string) ($this->item['agent_type'] ?? '');
@@ -102,7 +103,7 @@ final class ProvisionOnboardingItemAction
 
         $agent = $this->createFromType($type, $sourceName);
 
-        return $this->result(ProvisionStatusEnum::READY, $agent, $this->provisionMailbox($agent));
+        return $this->ready($agent);
     }
 
     /**
@@ -147,6 +148,37 @@ final class ProvisionOnboardingItemAction
     private function agentUser(string $name): Users
     {
         return new ProvisionAgentUserAction($this->app, $this->company, $name)->execute();
+    }
+
+    /**
+     * The agent exists, so the item is ready; what its extras could not do is noted on it.
+     *
+     * @return array{status: string, agent_id: ?int, error: ?string}
+     */
+    private function ready(Agent $agent): array
+    {
+        $notes = array_filter([$this->provisionMailbox($agent), ...$this->grantSkills($agent)]);
+
+        return $this->result(ProvisionStatusEnum::READY, $agent, $notes === [] ? null : implode(' ', $notes));
+    }
+
+    /**
+     * Onboarding retries also grant missing skills to an agent created by an earlier run.
+     *
+     * @return list<string>
+     */
+    private function grantSkills(Agent $agent): array
+    {
+        $names = array_values(array_filter(
+            array_map(static fn (mixed $name): ?string => Str::trimToNull((string) $name), (array) ($this->item['skills'] ?? [])),
+            static fn (?string $name): bool => $name !== null,
+        ));
+
+        if ($names === []) {
+            return [];
+        }
+
+        return new GrantSkillsByNameAction($agent, $names, $this->owner->getId())->execute();
     }
 
     /**
