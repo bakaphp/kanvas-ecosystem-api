@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "8d35430704fde7da10f912760c410f40",
+    "content-hash": "9608abfbb7e120b385df3f5cbb19b359",
     "packages": [
         {
             "name": "algolia/algoliasearch-client-php",
@@ -6164,35 +6164,31 @@
         },
         {
             "name": "league/oauth2-client",
-            "version": "2.7.0",
+            "version": "2.9.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/thephpleague/oauth2-client.git",
-                "reference": "160d6274b03562ebeb55ed18399281d8118b76c8"
+                "reference": "8cedfef9d01a8d1fd2ecfabb41734b17592c4b71"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/thephpleague/oauth2-client/zipball/160d6274b03562ebeb55ed18399281d8118b76c8",
-                "reference": "160d6274b03562ebeb55ed18399281d8118b76c8",
+                "url": "https://api.github.com/repos/thephpleague/oauth2-client/zipball/8cedfef9d01a8d1fd2ecfabb41734b17592c4b71",
+                "reference": "8cedfef9d01a8d1fd2ecfabb41734b17592c4b71",
                 "shasum": ""
             },
             "require": {
-                "guzzlehttp/guzzle": "^6.0 || ^7.0",
-                "paragonie/random_compat": "^1 || ^2 || ^9.99",
-                "php": "^5.6 || ^7.0 || ^8.0"
+                "ext-json": "*",
+                "guzzlehttp/guzzle": "^6.5.8 || ^7.8.2 || ^8.0",
+                "guzzlehttp/psr7": "^1.9.1 || ^2.6.3 || ^3.0",
+                "php": "^7.1 || >=8.0.0 <8.6.0"
             },
             "require-dev": {
                 "mockery/mockery": "^1.3.5",
-                "php-parallel-lint/php-parallel-lint": "^1.3.1",
-                "phpunit/phpunit": "^5.7 || ^6.0 || ^9.5",
-                "squizlabs/php_codesniffer": "^2.3 || ^3.0"
+                "php-parallel-lint/php-parallel-lint": "^1.4",
+                "phpunit/phpunit": "^7 || ^8 || ^9 || ^10 || ^11",
+                "squizlabs/php_codesniffer": "^3.11"
             },
             "type": "library",
-            "extra": {
-                "branch-alias": {
-                    "dev-2.x": "2.0.x-dev"
-                }
-            },
             "autoload": {
                 "psr-4": {
                     "League\\OAuth2\\Client\\": "src/"
@@ -6228,9 +6224,10 @@
             ],
             "support": {
                 "issues": "https://github.com/thephpleague/oauth2-client/issues",
-                "source": "https://github.com/thephpleague/oauth2-client/tree/2.7.0"
+                "source": "https://github.com/thephpleague/oauth2-client/tree/2.9.1"
             },
-            "time": "2023-04-16T18:19:15+00:00"
+            "time": "2026-09-16T13:14:31+00:00",
+            "published-time": "2026-09-16T13:15:51+00:00"
         },
         {
             "name": "league/uri",
@@ -18006,21 +18003,21 @@
         },
         {
             "name": "weble/zohoclient",
-            "version": "4.3.1",
+            "version": "4.3.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Weble/ZohoClient.git",
-                "reference": "8bb57ee9df9d9375db07298d43c7fab874904186"
+                "reference": "8d775ee749100c4a35980483a8ad081aa9233f24"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Weble/ZohoClient/zipball/8bb57ee9df9d9375db07298d43c7fab874904186",
-                "reference": "8bb57ee9df9d9375db07298d43c7fab874904186",
+                "url": "https://api.github.com/repos/Weble/ZohoClient/zipball/8d775ee749100c4a35980483a8ad081aa9233f24",
+                "reference": "8d775ee749100c4a35980483a8ad081aa9233f24",
                 "shasum": ""
             },
             "require": {
                 "asad/oauth2-zoho": "^1.0",
-                "league/oauth2-client": "^2.6",
+                "league/oauth2-client": "^2.8.1",
                 "php": "^7.3 || ^8.0",
                 "psr/cache": "^1.0 || ^2.0 || ^3.0"
             },
@@ -18053,7 +18050,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Weble/ZohoClient/issues",
-                "source": "https://github.com/Weble/ZohoClient/tree/4.3.1"
+                "source": "https://github.com/Weble/ZohoClient/tree/4.3.2"
             },
             "funding": [
                 {
@@ -18061,7 +18058,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2024-12-19T08:16:01+00:00"
+            "time": "2025-02-27T15:40:43+00:00",
+            "published-time": "2025-02-27T15:40:50+00:00"
         },
         {
             "name": "webleit/zohocrmapi",
@@ -21335,5 +21333,5 @@
         "php": "^8.5"
     },
     "platform-dev": {},
-    "plugin-api-version": "2.9.0"
+    "plugin-api-version": "2.11.0"
 }
