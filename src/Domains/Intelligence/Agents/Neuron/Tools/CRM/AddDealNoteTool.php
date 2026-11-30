@@ -17,7 +17,8 @@ use Override;
 
 /**
  * Writes a note into the deal's thread. update_deal changes the deal's own fields and leaves no note,
- * so this is the only agent-facing path that records what happened on a deal for the team to read.
+ * and take_deal_message only relays what a customer asked for, so this is how an agent records its own
+ * account of what happened on a deal.
  */
 #[AgentTool(name: 'Add Deal Note', category: 'crm')]
 class AddDealNoteTool extends Tool
@@ -77,20 +78,13 @@ class AddDealNoteTool extends Tool
         }
         $deal = $result;
 
-        $recorded = new RecordDealNoteAction($deal)->execute(
-            $note,
-            'agent-note',
-            $this->contextUser(),
-            isPublic: true,
-        );
-
-        return $this->finalizeNote(
-            $recorded,
+        return $this->writeNote(
+            new RecordDealNoteAction($deal),
             $deal,
             $note,
             'deal_id',
             'the deal\'s thread',
-            $this->normalizeIds($filesystem_ids),
+            $filesystem_ids,
         );
     }
 }

@@ -73,7 +73,10 @@ class DeliverSignalToRecordActionTest extends TestCase
         $note = Message::query()->find($result->messageId);
         $this->assertNotNull($note);
         $this->assertStringContainsString('we need the pro plan by March', (string) $note->message['content']);
-        $this->assertStringStartsWith('meeting-' . $signal->source->value . '-deal-' . $deal->getId() . '-', (string) $note->slug);
+        $this->assertStringStartsWith(
+            'meeting-' . $signal->source->value . '-deal-' . $deal->getId() . '-',
+            (string) $note->slug
+        );
         $this->assertSame(Deal::class, $note->channels()->first()?->entity_namespace);
 
         Bus::assertDispatched(
@@ -83,6 +86,90 @@ class DeliverSignalToRecordActionTest extends TestCase
                 && str_contains($job->instruction, '(deal_id ' . $deal->getId() . ')')
                 && str_contains($job->instruction, 'add_deal_note')
                 && ! str_contains($job->instruction, 'add_lead_note')
+        );
+    }
+
+    public function testALeadWithAnAccountAlsoGetsItsSummarySavedOnTheAccount(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $organization = $this->organization($company, 'Acme');
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+        $lead->organization_id = $organization->getId();
+        $lead->saveQuietly();
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
+
+        $accountStep = '3. Save that same summary on the account "Acme" with '
+            . 'add_organization_note(organization_id: ' . $organization->getId() . ')';
+
+        Bus::assertDispatched(
+            WakeAgentInSessionJob::class,
+            fn (WakeAgentInSessionJob $job): bool => str_contains($job->instruction, $accountStep)
+                && str_contains($job->instruction, '2. Write ONE note with add_lead_note')
+                && str_contains($job->instruction, '4. Update the lead')
+        );
+    }
+
+    public function testADealWithAnAccountAlsoGetsItsSummarySavedOnTheAccount(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $organization = $this->organization($company, 'Globex');
+        $deal = $this->deal($company, $this->person($company, $this->uniqueEmail()));
+        $deal->organization_id = $organization->getId();
+        $deal->saveQuietly();
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forDeal($deal), $this->meetingSignal([]))->execute();
+
+        Bus::assertDispatched(
+            WakeAgentInSessionJob::class,
+            fn (WakeAgentInSessionJob $job): bool => str_contains(
+                $job->instruction,
+                'add_organization_note(organization_id: ' . $organization->getId() . '), opening with the deal'
+            )
+        );
+    }
+
+    public function testARecordWithNoAccountKeepsTheThreeSteps(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
+
+        Bus::assertDispatched(
+            WakeAgentInSessionJob::class,
+            fn (WakeAgentInSessionJob $job): bool => ! str_contains($job->instruction, 'add_organization_note')
+                && str_contains($job->instruction, '3. Update the lead')
+                && ! str_contains($job->instruction, '4. ')
+        );
+    }
+
+    public function testAnAccountOfAnotherCompanyIsNeverNamedToTheAgent(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $foreign = $this->organization($this->freshCompany(), 'Someone Else');
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+        $lead->organization_id = $foreign->getId();
+        $lead->saveQuietly();
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $this->meetingSignal([]))->execute();
+
+        Bus::assertDispatched(
+            WakeAgentInSessionJob::class,
+            fn (WakeAgentInSessionJob $job): bool => ! str_contains($job->instruction, 'add_organization_note')
+                && ! str_contains($job->instruction, 'Someone Else')
         );
     }
 

@@ -19,8 +19,9 @@ use Kanvas\Workflow\Models\WorkflowAction;
  *
  * The receiver is marked when this action wrote `destinations`. A marked receiver routes to every level
  * whatever the list says, so it is not rewritten when a level is added. A list someone set by hand
- * carries no mark, is read as written and is never touched, in either direction. Enabling provisions the orchestrator when the
- * company has none yet: the admin needs its receiver URL to point the webhook at.
+ * carries no mark, is read as written and is never touched, in either direction. Enabling provisions
+ * the orchestrator when the company has none yet: the admin needs its receiver URL to point the
+ * webhook at.
  */
 class SetMeetingRoutingAction
 {

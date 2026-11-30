@@ -340,7 +340,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         );
 
         // No LLM fake — the lead the deal came from is not a second candidate, so the deal forwards alone.
-        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))
+            ->execute();
 
         $this->assertSame('routed', $result['status']);
         $this->assertSame($deal->getId(), $result['deal_id']);
@@ -374,7 +375,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
             ],
         );
 
-        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))
+            ->execute();
 
         $this->assertSame('routed', $result['status']);
         $this->assertSame($deal->getId(), $result['deal_id']);
@@ -399,7 +401,8 @@ class ProcessOrchestratorSignalJobTest extends TestCase
             ],
         );
 
-        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))
+            ->execute();
 
         $this->assertArrayNotHasKey('deal_id', $result);
         Bus::assertNotDispatched(WakeAgentInSessionJob::class);

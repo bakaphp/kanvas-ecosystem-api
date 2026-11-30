@@ -36,6 +36,9 @@ use Kanvas\Social\Messages\Models\Message;
  * the agent pages through with read_file. Without a file the note carries the full text and the agent
  * reads it with read_message_content.
  *
+ * A deal's or a lead's note stops being read once it closes, and the next signal then goes to the
+ * organization, so the agent is also told to save its summary on the record's account.
+ *
  * Nothing is written when the company has no agent for the role: a signal nobody will read is
  * left in the webhook request and the routing log instead.
  */
@@ -170,18 +173,18 @@ class DeliverSignalToRecordAction
             RoutingTargetTypeEnum::DEAL => [
                 'deal',
                 'add_deal_note',
-                "3. Update the deal (stage, status, fields) only where the {$noun} clearly changed it.\n",
+                "Update the deal (stage, status, fields) only where the {$noun} clearly changed it.",
             ],
             RoutingTargetTypeEnum::LEAD => [
                 'lead',
                 'add_lead_note',
-                "3. Update the lead (status, description, fields) only where the {$noun} clearly changed it.\n",
+                "Update the lead (status, description, fields) only where the {$noun} clearly changed it.",
             ],
             default => [
                 'organization (customer account)',
                 'add_organization_note',
-                "3. This turn is about the account, not one of your projects; don't create or move project "
-                    . "work unless the {$noun} asked for it.\n",
+                "This turn is about the account, not one of your projects; don't create or move project "
+                    . "work unless the {$noun} asked for it.",
             ],
         };
 
@@ -202,24 +205,63 @@ class DeliverSignalToRecordAction
                 sprintf('read_message_content(message_id: %d)', (int) $note->getId()),
             ];
 
+        $account = $this->account();
+
+        $steps = array_values(array_filter([
+            "Read the whole {$body} with {$read}, paging until has_more is false.",
+            "Write ONE note with {$noteTool}: what was discussed, decisions, objections or risks, and the next "
+                . "steps with an owner and a date when the {$noun} gave one.",
+            $account !== null
+                ? sprintf(
+                    'Save that same summary on the account "%s" with add_organization_note(organization_id: %d), '
+                    . 'opening with the %s it came from, so the history stays with the customer after this %s closes.',
+                    $account->name,
+                    $account->getId(),
+                    $record,
+                    $record
+                )
+                : null,
+            $afterNote,
+        ]));
+
+        $numbered = array_map(
+            static fn (int $index, string $step): string => ($index + 1) . '. ' . $step,
+            array_keys($steps),
+            $steps
+        );
+
         return sprintf(
-            'A new %1$s was just routed to the %3$s "%4$s" (%5$s_id %6$d). %7$s' . "\n\n"
-            . "1. Read the whole %2\$s with %8\$s, paging until has_more is false.\n"
-            . '2. Write ONE note with %9$s: what was discussed, decisions, objections or risks, and the next steps '
-            . "with an owner and a date when the %1\$s gave one.\n"
-            . '%10$s'
+            'A new %s was just routed to the %s "%s" (%s_id %d). %s' . "\n\n%s\n"
             . 'Do not contact the customer from this turn. If a follow-up message is needed, draft it inside the '
             . 'note for a person to send.',
             $noun,
-            $body,
             $record,
             $this->target->label(),
             $this->target->type->value,
             $this->target->id(),
             $where,
-            $read,
-            $noteTool,
-            $afterNote,
+            implode("\n", $numbered),
         );
+    }
+
+    /**
+     * The customer account a deal or a lead belongs to. `organization_id` is a raw column that imports
+     * and merges write, so the account is checked against the record's tenant rather than trusted.
+     */
+    private function account(): ?Organization
+    {
+        $record = $this->target->record;
+        if ($record instanceof Organization || (int) $record->organization_id <= 0) {
+            return null;
+        }
+
+        $organization = $record->organization;
+
+        return $organization !== null
+            && (int) $organization->companies_id === (int) $record->companies_id
+            && (int) $organization->apps_id === (int) $record->apps_id
+            && ! $organization->is_deleted
+            ? $organization
+            : null;
     }
 }
