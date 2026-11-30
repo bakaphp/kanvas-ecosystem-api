@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\ActionEngine\Engagements\Support;
 
+use Baka\Support\Str;
+
 /**
  * Reads the files an uploading form submitted, from the `data` of a message:
  * `{typeId: {type: {id, name}, files: [{id|uuid, name}]}}`.
@@ -27,7 +29,7 @@ final class UploadedDocumentsPayload
             $typeName = (string) ($document['type']['name'] ?? 'Document ' . $typeId);
 
             foreach ($document['files'] ?? [] as $file) {
-                $uuid = isset($file['uuid']) ? (string) $file['uuid'] : null;
+                $uuid = Str::trimToNull((string) ($file['uuid'] ?? ''));
                 $id = (int) ($file['id'] ?? 0);
 
                 if ($id <= 0 && $uuid === null) {

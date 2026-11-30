@@ -19,9 +19,10 @@ use Kanvas\SystemModules\Repositories\SystemModulesRepository;
  * Attaches the files a submitted engagement uploaded (`data.{typeId}.files[]`) to the lead, so every
  * client (web, mobile, extension) gets them without each one calling attachFile.
  *
- * Every file is resolved and validated before anything is written. The writes span the `crm` and
- * `ecosystem` connections, which no single transaction can cover, so a failure here must happen
- * before the engagement is created and a retry must be safe: a file already on the lead is skipped.
+ * Every file is resolved and validated before anything is written. The lead is locked on `crm` and
+ * the rows are written on `ecosystem`, which the engagement's own transaction does not cover, so a
+ * failure here must happen before the engagement is created and a retry must be safe: a file already
+ * on the lead is skipped.
  */
 class AttachUploadedFilesToLeadAction
 {
@@ -50,7 +51,7 @@ class AttachUploadedFilesToLeadAction
 
         return DB::connection('crm')->transaction(function () use ($documents): Collection {
             // Two submits racing for the same lead would otherwise compute the same version number.
-            Lead::query()->whereKey($this->lead->getKey())->lockForUpdate()->firstOrFail();
+            Lead::query()->whereKey($this->lead->getKey())->lockForUpdate()->value('id');
 
             return DB::connection('ecosystem')->transaction(
                 fn (): Collection => $this->attach($documents)
@@ -70,7 +71,8 @@ class AttachUploadedFilesToLeadAction
                 ? Filesystem::getByUuidFromCompanyApp($file['uuid'], $this->lead->company, $this->lead->app)
                 : Filesystem::getByIdFromCompanyApp($file['id'], $this->lead->company, $this->lead->app);
 
-            if ((int) $filesystem->is_deleted === StateEnums::YES->getValue()) {
+            // Only the uuid lookup can return a deleted row; the id lookup already filters them.
+            if ($filesystem->isDeleted()) {
                 throw new ValidationException(
                     'The file ' . $filesystem->uuid . ' was deleted before the submission'
                 );
@@ -124,10 +126,10 @@ class AttachUploadedFilesToLeadAction
     }
 
     /**
-     * The file name as it arrives, and only when the lead already has it `{stem} (2).{ext}`, `(3)`...
-     * Without app-level duplicates the
-     * attach action replaces the file of an existing field_name, so every attachment needs its own.
-     * MySQL compares field_name case-insensitively, hence the lowercased `$usedNames`.
+     * The file name as it arrives; `{stem} (2).{ext}`, `(3)`... only when the lead already has it.
+     * Without app-level duplicates the attach action replaces the file of an existing field_name, so
+     * every attachment needs its own. MySQL compares field_name case-insensitively, hence the
+     * lowercased `$usedNames`.
      *
      * @param array<int, string> $usedNames
      */
