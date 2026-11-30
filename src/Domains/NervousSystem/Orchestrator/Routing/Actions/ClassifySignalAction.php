@@ -15,7 +15,7 @@ use function Laravel\Ai\agent;
 
 /**
  * Content classification: when the deterministic match is ambiguous or empty, ask the LLM which
- * candidate (a lead, an organization or a project) this signal is about, scoring its title + content
+ * candidate (a deal, a lead, an organization or a project) this signal is about, scoring its title + content
  * against each candidate's descriptor. The model may answer "none" (no record fits / no action). A
  * hallucinated key outside the candidate set is treated as none. Confidence banding is the caller's
  * job — this returns the raw classification.
@@ -100,8 +100,9 @@ class ClassifySignalAction
             . "Title: {$this->signal->title}\n"
             . "Content:\n" . Str::limit($this->signal->content, self::CONTENT_CHAR_CAP) . "\n\n"
             . "CANDIDATES\n" . implode("\n\n", $descriptors) . "\n\n"
-            . 'Pick the single candidate key this signal is about. A lead is one open sales opportunity, '
-            . 'an organization is a customer account, a project is internal work. If none of them fit, '
+            . 'Pick the single candidate key this signal is about. A deal is a sales opportunity already '
+            . 'being negotiated or closed, a lead is one that is still being qualified, an organization is a '
+            . 'customer account, a project is internal work. If none of them fit, '
             . 'or the signal needs no action (an internal FYI, spam, a duplicate), answer "' . self::NONE
             . '". Give a 0.0-1.0 confidence and a one-sentence reason.';
     }
