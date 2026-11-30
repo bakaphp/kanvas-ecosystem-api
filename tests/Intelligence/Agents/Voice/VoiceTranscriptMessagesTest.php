@@ -7,10 +7,13 @@ namespace Tests\Intelligence\Agents\Voice;
 use App\GraphQL\Intelligence\Mutations\VoiceAgentCallerMutation;
 use App\GraphQL\Intelligence\Queries\Agent\VoiceAgentTwilioQuery;
 use Bouncer;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Storage;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Support\Setup;
@@ -24,6 +27,7 @@ use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Mockery;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Tests\TestCase;
 use Tests\Traits\CreatesBareApps;
@@ -33,7 +37,8 @@ final class VoiceTranscriptMessagesTest extends TestCase
     use CreatesBareApps;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm', 'social'];
+    // ecosystem: the transcript file and its attachment rows.
+    protected $connectionsToTransact = [null, 'crm', 'social', 'ecosystem'];
 
     private const array TURNS = [
         ['role' => 'agent', 'text' => 'Hi, this is Sally from the dealership.'],
@@ -43,6 +48,189 @@ final class VoiceTranscriptMessagesTest extends TestCase
 
     private const string SUMMARY = '[voice inbound 2026-11-24 19:27 UTC, conversation] Rafael wants to see '
         . 'the 2021 Civic; booked for Tuesday at 4 PM.';
+
+    private FilesystemAdapter $disk;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Every recorded call uploads its transcript: keep it off the real storage.
+        $this->disk = Storage::fake('voice-transcripts');
+        $storage = Storage::partialMock();
+        $storage->shouldReceive('build')->andReturn($this->disk)->byDefault();
+        $storage->set(FilesystemServices::PLATFORM_DISK, $this->disk);
+    }
+
+    public function testTheSummaryIsFollowedByItsSections(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone);
+
+        $this->recordWithLists($agent, $phone, 'CAsections', [
+            'actionItems' => ['Agent: text the price of the Civic', 'Rafael: bring the trade-in title'],
+            'keyQuestions' => ['Do you finance?'],
+        ]);
+
+        $this->assertSame(
+            self::SUMMARY . "\n\n"
+            . "Action items:\n- Agent: text the price of the Civic\n- Rafael: bring the trade-in title\n\n"
+            . "Key questions:\n- Do you finance?",
+            $this->messagesOn($people)->first()->message['content'],
+        );
+    }
+
+    public function testListsAreCleanedAndCapped(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone);
+        $many = array_map(fn (int $i): string => "Topic {$i}", range(1, 15));
+
+        $this->recordWithLists($agent, $phone, 'CAclean', [
+            'actionItems' => ['  ', 'Agent: call back', 'Agent: call back', 42, str_repeat('x', 400)],
+            'topics' => $many,
+        ]);
+
+        $content = (string) $this->messagesOn($people)->first()->message['content'];
+        $this->assertStringContainsString(
+            "Action items:\n- Agent: call back\n- " . str_repeat('x', 300) . "\n\n",
+            $content
+        );
+        $this->assertSame(1, substr_count($content, 'Agent: call back'));
+        $this->assertStringContainsString('- Topic 10', $content);
+        $this->assertStringNotContainsString('- Topic 11', $content);
+        $this->assertStringNotContainsString('Key questions:', $content);
+    }
+
+    public function testListsWithoutASummaryAreLeftOut(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone);
+
+        $this->recordWithLists($agent, $phone, 'CAnosumlists', ['topics' => ['Civic']], summary: null);
+
+        $content = (string) $this->messagesOn($people)->first()->message['content'];
+        $this->assertStringStartsWith('Agent: Hi, this is Sally', $content);
+    }
+
+    public function testTheTranscriptIsAttachedAsAMarkdownFile(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone, name: 'Rafael White');
+
+        $this->recordWithLists($agent, $phone, 'CAfile', ['keyQuestions' => ['Do you finance?']]);
+
+        $files = $this->messagesOn($people)->first()->files()->get();
+        $this->assertCount(1, $files);
+        $this->assertSame('call-inbound-rafael-white-' . now('UTC')->format('Y-m-d') . '.md', $files->first()->name);
+
+        $paths = $this->disk->allFiles();
+        $this->assertCount(1, $paths);
+        $document = (string) $this->disk->get($paths[0]);
+        $this->assertStringStartsWith('Call (inbound) with Rafael White on ', $document);
+        $this->assertStringContainsString(
+            "Participants: Rafael White ({$phone}), {$agent->name} (AI agent)",
+            $document
+        );
+        $this->assertStringContainsString(self::SUMMARY . "\n\nKey questions:\n- Do you finance?", $document);
+        $this->assertStringContainsString(
+            "Transcript:\nAgent: Hi, this is Sally from the dealership.\n"
+            . 'Customer: I want to see the 2021 Civic tomorrow.',
+            $document
+        );
+    }
+
+    public function testACallerWithoutANameIsNamedByTheLastDigits(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        // Capture stores an unnamed caller with the phone as a placeholder first name.
+        $people = $this->capture($agent, $phone);
+
+        $this->record($agent, $phone, 'CAnoname');
+
+        $this->assertSame(
+            'call-inbound-' . substr($phone, -4) . '-' . now('UTC')->format('Y-m-d') . '.md',
+            $this->messagesOn($people)->first()->files()->first()->name
+        );
+    }
+
+    public function testACallerFiledAsUnknownIsUnnamed(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone);
+        $people->updateQuietly(['firstname' => 'Unknown', 'lastname' => '']);
+
+        $this->record($agent, $phone, 'CAunknown');
+
+        $file = $this->messagesOn($people)->first()->files()->first();
+        $document = (string) $this->disk->get($this->disk->allFiles()[0]);
+        $this->assertSame(
+            'call-inbound-' . substr($phone, -4) . '-' . now('UTC')->format('Y-m-d') . '.md',
+            $file->name
+        );
+        $this->assertStringStartsWith('Call (inbound) with the caller on ', $document);
+    }
+
+    public function testACallWithoutADirectionIsFiledAsVoice(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone, name: 'Ana');
+
+        new RecordVoiceTranscriptAction(
+            agent: $agent,
+            phone: $phone,
+            callSid: 'CAnodirection' . $phone,
+            turns: self::TURNS,
+            summary: self::SUMMARY,
+        )->execute();
+
+        $this->assertSame(
+            'call-voice-ana-' . now('UTC')->format('Y-m-d') . '.md',
+            $this->messagesOn($people)->first()->files()->first()->name
+        );
+    }
+
+    public function testResendingACallUploadsNoSecondFile(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone);
+
+        $this->record($agent, $phone, 'CAresendfile');
+        $this->record($agent, $phone, 'CAresendfile');
+
+        $this->assertCount(1, $this->disk->allFiles());
+        $this->assertSame(1, $this->messagesOn($people)->first()->files()->count());
+    }
+
+    public function testAStorageErrorStillSavesTheCall(): void
+    {
+        $refusing = Mockery::mock(FilesystemAdapter::class);
+        $refusing->shouldReceive('exists')->andReturn(false);
+        $refusing->shouldReceive('put', 'putFileAs')->andReturn(false);
+        $storage = Storage::partialMock();
+        $storage->shouldReceive('build')->andReturn($refusing);
+        $storage->set(FilesystemServices::PLATFORM_DISK, $refusing);
+
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->capture($agent, $phone);
+
+        $result = $this->record($agent, $phone, 'CAnostorage');
+
+        $this->assertSame('success', $result['status']);
+        $message = $this->messagesOn($people)->first();
+        $this->assertSame(self::SUMMARY, $message->message['content']);
+        $this->assertSame(self::TURNS, $message->message['transcript']);
+        $this->assertSame(0, $message->files()->count());
+    }
 
     public function testACallIsOneVoiceMessageOnThePerson(): void
     {
@@ -232,10 +420,16 @@ final class VoiceTranscriptMessagesTest extends TestCase
             'direction' => 'inbound',
             'turns' => self::TURNS,
             'summary' => self::SUMMARY,
+            'action_items' => ['Agent: confirm Tuesday at 4 PM'],
+            'topics' => ['2021 Civic'],
         ]);
 
         $this->assertSame('success', $result['status']);
         $this->assertSame(1, $result['saved']);
+        $this->assertStringEndsWith(
+            "Action items:\n- Agent: confirm Tuesday at 4 PM\n\nTopics:\n- 2021 Civic",
+            (string) Message::query()->where('slug', 'voice-CAruntime')->latest('id')->first()->message['content']
+        );
     }
 
     private function record(
@@ -254,11 +448,39 @@ final class VoiceTranscriptMessagesTest extends TestCase
         )->execute();
     }
 
-    private function capture(Agent $agent, string $phone, bool $wantsAppointment = false): People
-    {
+    /**
+     * @param array{actionItems?: list<mixed>, keyQuestions?: list<mixed>, topics?: list<mixed>} $lists
+     */
+    private function recordWithLists(
+        Agent $agent,
+        string $phone,
+        string $callSid,
+        array $lists,
+        ?string $summary = self::SUMMARY,
+    ): array {
+        return new RecordVoiceTranscriptAction(
+            agent: $agent,
+            phone: $phone,
+            callSid: $callSid . $phone,
+            turns: self::TURNS,
+            direction: 'inbound',
+            summary: $summary,
+            actionItems: $lists['actionItems'] ?? [],
+            keyQuestions: $lists['keyQuestions'] ?? [],
+            topics: $lists['topics'] ?? [],
+        )->execute();
+    }
+
+    private function capture(
+        Agent $agent,
+        string $phone,
+        bool $wantsAppointment = false,
+        ?string $name = null
+    ): People {
         $result = new CaptureVoiceCallerAction(
             agent: $agent,
             phone: $phone,
+            name: $name,
             direction: 'inbound',
             wantsAppointment: $wantsAppointment,
         )->execute();

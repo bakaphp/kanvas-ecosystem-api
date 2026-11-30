@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Actions\Voice;
 
 use Baka\Support\Str;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -13,6 +14,7 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
+use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\AiChatMessagePayload;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
@@ -26,16 +28,19 @@ use function Sentry\captureException;
 /**
  * Voice data plane: file a finished call as ONE `voice` Message on the caller's person and active
  * lead — the histories every channel's agent reads, the same way SMS is filed. Its content is the
- * runtime's summary of the call (what the next agent reads); the turns ride along in the payload's
- * `transcript`, for anyone who needs the whole conversation. Without a summary (an older runtime),
- * the content is the transcript itself as "Customer:/Agent:" lines.
+ * runtime's summary of the call (what the next agent reads), followed by its "Action items:",
+ * "Key questions:" and "Topics:" sections in the layout meeting notes use. The turns ride along in
+ * the payload's `transcript` and in an attached .md file, for anyone who needs the whole
+ * conversation. Without a summary (an older runtime), the content is the transcript itself as
+ * "Customer:/Agent:" lines.
  *
  * Every lookup and write takes the agent's app, so the runtime's app key never decides where the
  * call lands. Filing on the lead and person channels looks up a role under Bouncer's scope,
  * which the mutation sets to that app.
  *
  * Runs after capture, so the caller already has a person; a number with none is skipped, never
- * created here. The slug is the call's CallSid, so a re-sent call saves nothing twice. No Message
+ * created here. The slug is the call's CallSid, so a re-sent call saves nothing twice (and uploads no
+ * second file). A file the storage refuses is reported and left out: the message still saves. No Message
  * workflow fires: these are records of a call that already happened, not messages to answer.
  * Best-effort: returns a structured result; never throws.
  */
@@ -45,11 +50,16 @@ class RecordVoiceTranscriptAction
     public const int MAX_TURNS = 300;
     public const int MAX_TURN_CHARS = 2000;
     public const int MAX_SUMMARY_CHARS = 2000;
+    public const int MAX_LIST_ITEMS = 10;
+    public const int MAX_LIST_ITEM_CHARS = 300;
 
     private const array SPEAKERS = ['customer' => 'Customer', 'agent' => 'Agent'];
 
     /**
      * @param list<array{role: string, text: string}> $turns in call order
+     * @param array<mixed> $actionItems next steps, owner first ("Agent: text the price")
+     * @param array<mixed> $keyQuestions what the customer asked
+     * @param array<mixed> $topics what was discussed
      */
     public function __construct(
         private readonly Agent $agent,
@@ -58,6 +68,9 @@ class RecordVoiceTranscriptAction
         private readonly array $turns,
         private readonly ?string $direction = null,
         private readonly ?string $summary = null,
+        private readonly array $actionItems = [],
+        private readonly array $keyQuestions = [],
+        private readonly array $topics = [],
     ) {
     }
 
@@ -111,11 +124,12 @@ class RecordVoiceTranscriptAction
 
         if (! $saved) {
             $user = $company->getAiAgentUser() ?? $this->agent->user;
+            $notes = $summary !== null ? implode("\n\n", [$summary, ...$this->sections()]) : null;
             $message = $this->createCallMessage(
                 $user,
                 $company,
                 $people,
-                $summary ?? $this->transcriptText($turns),
+                $notes ?? $this->transcriptText($turns),
                 $turns,
             );
             $this->file(
@@ -123,6 +137,13 @@ class RecordVoiceTranscriptAction
                 $people,
                 $lead,
                 $user
+            );
+            $this->attachTranscriptFile(
+                $message,
+                $people,
+                $user,
+                $notes,
+                $turns
             );
         }
 
@@ -154,6 +175,122 @@ class RecordVoiceTranscriptAction
         }
 
         return $turns;
+    }
+
+    /**
+     * The summary's list sections, each list cleaned and capped. Empty ones are left out.
+     *
+     * @return list<string>
+     */
+    private function sections(): array
+    {
+        return SummarySections::render([
+            'Action items' => $this->cleanList($this->actionItems),
+            'Key questions' => $this->cleanList($this->keyQuestions),
+            'Topics' => $this->cleanList($this->topics),
+        ]);
+    }
+
+    /**
+     * @param array<mixed> $items
+     *
+     * @return list<string>
+     */
+    private function cleanList(array $items): array
+    {
+        $clean = [];
+
+        foreach ($items as $item) {
+            $text = is_string($item) ? Str::trimToNull(mb_substr($item, 0, self::MAX_LIST_ITEM_CHARS)) : null;
+            if ($text !== null && ! in_array($text, $clean, true)) {
+                $clean[] = $text;
+            }
+        }
+
+        return array_slice($clean, 0, self::MAX_LIST_ITEMS);
+    }
+
+    /**
+     * The whole call as a markdown file on the message, like a routed meeting's transcript: the
+     * activity feed shows the summary, the file holds everything. Best-effort: a storage error is
+     * reported and the message stays as it is.
+     *
+     * @param string|null $notes the message content: summary and sections, when there is a summary
+     * @param list<array{role: string, text: string}> $turns
+     */
+    private function attachTranscriptFile(
+        Message $message,
+        People $people,
+        Users $user,
+        ?string $notes,
+        array $turns
+    ): void {
+        if ($turns === []) {
+            return;
+        }
+
+        try {
+            $file = new FilesystemServices($this->agent->app, $this->agent->company)->uploadContents(
+                $this->transcriptDocument($people, $notes, $turns),
+                $this->transcriptFileName($people),
+                $user
+            );
+            // A record of a past call, like the message itself: no attach-file workflow fires.
+            $message->withoutWorkflows(fn () => $message->addFile($file, $file->name));
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * @param list<array{role: string, text: string}> $turns
+     */
+    private function transcriptDocument(People $people, ?string $notes, array $turns): string
+    {
+        $caller = $this->callerName($people);
+        $headline = sprintf(
+            'Call%s with %s on %s UTC',
+            $this->direction !== null ? " ({$this->direction})" : '',
+            $caller,
+            now('UTC')->format('Y-m-d H:i')
+        );
+
+        return implode("\n\n", array_filter([
+            $headline,
+            sprintf('Participants: %s (%s), %s (AI agent)', $caller, $this->phone, $this->agent->name),
+            $notes,
+            "Transcript:\n" . $this->transcriptText($turns),
+        ])) . "\n";
+    }
+
+    /**
+     * `call-<direction>-<caller>-<date>.md`; a caller with no name goes by the phone's last 4 digits.
+     */
+    private function transcriptFileName(People $people): string
+    {
+        $name = $this->knownName($people);
+        $caller = $name !== null ? Str::slug(Str::limit($name, 40, '')) : '';
+        if ($caller === '') {
+            $caller = substr(Str::digitsOnly($this->phone), -4);
+        }
+        $parts = ['call', Str::slug($this->direction ?? 'voice'), $caller, now('UTC')->format('Y-m-d')];
+
+        return implode('-', array_filter($parts)) . '.md';
+    }
+
+    private function callerName(People $people): string
+    {
+        return $this->knownName($people) ?? 'the caller';
+    }
+
+    /**
+     * The caller's name, or null while a placeholder (the phone, "Unknown") stands in for it.
+     */
+    private function knownName(People $people): ?string
+    {
+        $name = Str::trimToNull($people->getDisplayName());
+
+        return $name === null || VoiceCallerLookupService::isPlaceholderName($name) ? null : $name;
     }
 
     /**

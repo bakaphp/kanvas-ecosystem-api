@@ -6,6 +6,7 @@ namespace Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject;
 
 use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 
@@ -171,9 +172,7 @@ final readonly class InboundSignal
 
     private function listSection(string $label, string $key): ?string
     {
-        $items = (array) ($this->metadata[$key] ?? []);
-
-        return $items !== [] ? "{$label}:\n- " . implode("\n- ", $items) : null;
+        return SummarySections::section($label, (array) ($this->metadata[$key] ?? []));
     }
 
     /**

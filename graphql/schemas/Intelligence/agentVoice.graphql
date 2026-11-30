@@ -139,7 +139,7 @@ extend type Mutation @guardByAppKey {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@capture"
         )
-    "Data plane: file a finished call as one `voice` message on the caller's person and active lead: the summary as its content, the turns in its `transcript`. Voice runtime only (X-Voice-Runtime-Token). Re-sending a call saves nothing twice."
+    "Data plane: file a finished call as one `voice` message on the caller's person and active lead: the summary and its sections as its content, the turns in its `transcript` and in an attached .md file. Voice runtime only (X-Voice-Runtime-Token). Re-sending a call saves nothing twice."
     recordVoiceTranscript(
         agent_uuid: String!
         phone: String!
@@ -148,6 +148,12 @@ extend type Mutation @guardByAppKey {
         turns: [VoiceTranscriptTurnInput!]!
         "The call's summary, with its [voice <direction> <time> UTC, <outcome>] header. Without it the transcript is the content."
         summary: String
+        "Next steps, each with its owner first (\"Agent: text the price\"). Shown under Action items."
+        action_items: [String!]
+        "What the customer asked during the call. Shown under Key questions."
+        key_questions: [String!]
+        "What was discussed (product, budget, timeline...). Shown under Topics."
+        topics: [String!]
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@recordTranscript"

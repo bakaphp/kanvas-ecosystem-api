@@ -74,6 +74,9 @@ class VoiceAgentCallerMutation
             turns: $args['turns'],
             direction: $args['direction'] ?? null,
             summary: $args['summary'] ?? null,
+            actionItems: $args['action_items'] ?? [],
+            keyQuestions: $args['key_questions'] ?? [],
+            topics: $args['topics'] ?? [],
         )->execute();
     }
 }
