@@ -24,9 +24,7 @@ use Kanvas\Guild\LeadSources\Actions\CreateLeadSourceAction;
 use Kanvas\Guild\LeadSources\DataTransferObject\LeadSource;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
-use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
-use Kanvas\Intelligence\Sessions\Actions\UpdateLeadSessionsAction;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\DataCollection;
 use Throwable;
@@ -117,7 +115,6 @@ class CaptureVoiceCallerAction
                 direction: $this->direction,
                 summary: $this->buildContextInfo(),
             );
-            $this->refreshAgentSessions($lead);
         }
 
         return [
@@ -298,24 +295,6 @@ class CaptureVoiceCallerAction
             $this->summary,
             $this->appointmentNote(),
         ]));
-    }
-
-    /**
-     * Custom-field writes don't fire LeadObserver::updated, so the lead's SMS agent would
-     * keep a session state that predates the call. A refresh failure must not turn a
-     * saved capture into an error for the voice agent.
-     */
-    private function refreshAgentSessions(?Lead $lead): void
-    {
-        if ($lead === null || ! $lead->company->get(ConfigurationEnum::AI_ENABLE->value)) {
-            return;
-        }
-
-        try {
-            new UpdateLeadSessionsAction($lead)->execute();
-        } catch (Throwable $e) {
-            captureException($e);
-        }
     }
 
     /**
