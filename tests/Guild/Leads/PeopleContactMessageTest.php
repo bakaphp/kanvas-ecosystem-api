@@ -104,6 +104,31 @@ final class PeopleContactMessageTest extends TestCase
         );
     }
 
+    public function testAnEmailGoesToTheAddressNamedUnderItsSubjectWhateverVerbItWasFiledAs(): void
+    {
+        $this->defaultConnection(ChannelTypeEnum::EMAIL, 'fake', 'sales-0817@example.com');
+        $person = $this->personWithCellphone('+18095550817');
+        $this->leadOf($person);
+        $email = $this->contactOf($person, 'customer-0817@example.com', ContactTypeEnum::EMAIL);
+        Queue::fake();
+        $message = new CreatePeopleConversationMessageAction($person, $this->currentApp(), auth()->user())
+            ->execute(
+                channel: ChannelTypeEnum::EMAIL,
+                contactId: (int) $email->getId(),
+                text: 'The quote is attached',
+                subject: 'Your quote'
+            );
+
+        [, $result] = $this->runRule($message);
+
+        // The fake files every conversation as a text: only the mark says this one is an email.
+        $this->assertSame('fake-sms', $message->messageType->verb);
+        $this->assertTrue($result['delivered']);
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertSame('customer-0817@example.com', $this->transport->sent[0]['to']);
+        $this->assertSame('Your quote', $this->transport->sent[0]['content']->subject);
+    }
+
     public function testAMessageWhoseContactIsGoneIsNotSentToAnotherAddress(): void
     {
         $person = $this->personWithCellphone('+18095550807');
@@ -169,7 +194,12 @@ final class PeopleContactMessageTest extends TestCase
         $this->leadOf($person);
         Queue::fake();
 
-        $message = $this->write($person, $person->contacts()->sole(), 'Hola', $older);
+        $message = $this->write(
+            $person,
+            $person->contacts()->sole(),
+            'Hola',
+            $older
+        );
 
         $this->assertSame($older->getId(), $message->entity(Lead::class)?->getId());
         $this->assertTrue($this->channelHas('lead-channel-' . $older->getId(), $message));
@@ -200,7 +230,12 @@ final class PeopleContactMessageTest extends TestCase
         );
         $this->assertStringContainsString(
             'lead does not belong',
-            $refused(fn () => $this->write($person, $person->contacts()->first(), 'Hola', $strangersLead))
+            $refused(fn () => $this->write(
+                $person,
+                $person->contacts()->first(),
+                'Hola',
+                $strangersLead
+            ))
         );
         $this->assertStringContainsString(
             'cannot receive',
@@ -256,16 +291,13 @@ final class PeopleContactMessageTest extends TestCase
         string $text,
         ?Lead $lead = null
     ): Message {
-        return new CreatePeopleConversationMessageAction(
-            $person,
-            $this->currentApp(),
-            auth()->user()
-        )->execute(
-            channel: ChannelTypeEnum::SMS,
-            contactId: (int) $contact->getId(),
-            text: $text,
-            lead: $lead
-        );
+        return new CreatePeopleConversationMessageAction($person, $this->currentApp(), auth()->user())
+            ->execute(
+                channel: ChannelTypeEnum::SMS,
+                contactId: (int) $contact->getId(),
+                text: $text,
+                lead: $lead
+            );
     }
 
     private function contactOf(
