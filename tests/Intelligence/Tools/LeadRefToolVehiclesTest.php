@@ -6,6 +6,8 @@ namespace Tests\Intelligence\Tools;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
@@ -16,7 +18,7 @@ final class LeadRefToolVehiclesTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm'];
+    protected $connectionsToTransact = [null, 'crm', 'social'];
 
     public function testReturnsTheVehicleOfInterestAndTheTradeIn(): void
     {
@@ -38,6 +40,39 @@ final class LeadRefToolVehiclesTest extends TestCase
 
         $this->assertNull($result['vehicle_interest']);
         $this->assertNull($result['vehicle_trade_in']);
+    }
+
+    /**
+     * A fresh company: the rooftop map is a company setting, which lands in Redis and never rolls back.
+     */
+    public function testReturnsTheLotTheLeadIsAssignedTo(): void
+    {
+        /** @var Users $user */
+        $user = auth()->user();
+        $company = Companies::factory()->create();
+        $company->set(ConfigurationEnum::LEAD_DEALER_TAGS->value, [
+            ['tag' => 'Store North', 'stock_prefixes' => ['N']],
+            ['tag' => 'Store South', 'stock_prefixes' => ['S']],
+        ]);
+        $lead = Lead::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->create();
+        $tool = new LeadRefTool()->withContext(app(Apps::class), $company, $user);
+
+        $this->assertNull($tool->__invoke(lead_id: $lead->getId())['lot']);
+
+        $lead->addTags(['vip', 'Store South']);
+
+        $this->assertSame('Store South', $tool->__invoke(lead_id: $lead->getId())['lot']);
+    }
+
+    public function testACompanyWithoutRooftopsHasNoLot(): void
+    {
+        $lead = $this->createLead();
+        $lead->addTag('Store South');
+
+        $this->assertNull($this->tool()->__invoke(lead_id: $lead->getId())['lot']);
     }
 
     private function tool(): LeadRefTool
