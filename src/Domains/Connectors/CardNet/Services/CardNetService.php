@@ -59,6 +59,15 @@ class CardNetService
             ],
         );
 
+        $error = $response['Errors'][0] ?? null;
+
+        if ($error !== null) {
+            throw new CardNetException(
+                message: trim(($error['ErrorCode'] ?? '') . ' ' . ($error['Message'] ?? '')),
+                responseBody: $response,
+            );
+        }
+
         return $response['Response'] ?? $response;
     }
 

@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem;
 
+use Bouncer;
 use Illuminate\Support\Carbon;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentDailyCycle;
 use Kanvas\NervousSystem\DailyLearning\Actions\SummarizeAgentDailyLearningAction;
+use Kanvas\NervousSystem\DailyLearning\Jobs\SummarizeAgentDailyLearningJob;
 use Laravel\Ai\StructuredAnonymousAgent;
 use Tests\Intelligence\NervousSystem\Concerns\SeedsDailyLearningConversations;
 use Tests\TestCase;
@@ -18,6 +21,39 @@ use Tests\TestCase;
 class SummarizeAgentDailyLearningActionTest extends TestCase
 {
     use SeedsDailyLearningConversations;
+
+    public function testQueuedSummaryRebindsAppAndPermissionScopeBeforeInactiveAgentExit(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->make(['is_active' => false, 'agent_llm_config_id' => null, 'config' => []])
+            ->setRelation('app', $app);
+        $originalScope = clone Bouncer::scope();
+
+        try {
+            app()->instance(Apps::class, new Apps());
+            Bouncer::scope()->to('previous-worker-app');
+
+            new SummarizeAgentDailyLearningJob(
+                agent: $agent,
+                app: $app,
+                company: $company,
+                cycleDateIso: '2026-05-23',
+            )->handle();
+
+            $this->assertSame($app, app(Apps::class));
+            $this->assertSame(
+                'daily-learning-' . RolesEnums::getScope($app),
+                Bouncer::scope()->appendToCacheKey('daily-learning'),
+            );
+        } finally {
+            app()->instance(Apps::class, $app);
+            Bouncer::scope($originalScope);
+        }
+    }
 
     public function testReturnsNullWhenNoConversationsOnCycleDate(): void
     {

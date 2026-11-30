@@ -62,6 +62,8 @@ Auth is the receiver uuid in the path plus the presence of the three query param
 
 `face` has no caller-side source — **a selfie only ever comes from Intellicheck**, so no caller sends one, and it is always base64.
 
+The selfie is also linked to the verified person as `photo` (what `People.photo` returns), **only when the person has none** — a photo a rep uploaded is never replaced. A licence side is never used: we receive no cropped portrait, only the whole card.
+
 ### Where front and back come from, per caller
 
 | Caller | Source | Mechanism |

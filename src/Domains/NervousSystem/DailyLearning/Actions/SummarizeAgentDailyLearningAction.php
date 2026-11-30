@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\DailyLearning\Actions;
 
 use Baka\Contracts\AppInterface;
-use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Companies\Models\Companies;
@@ -13,16 +12,16 @@ use Kanvas\Intelligence\AgentRuntime\DataTransferObject\DailyLearningSummary;
 use Kanvas\Intelligence\AgentRuntime\Providers\AgentRuntimeProviderFactory;
 use Kanvas\Intelligence\AgentRuntime\Services\MemoryBlockBuilderService;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Agents\Models\AgentConversation;
-use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentDailyCycle;
 use Kanvas\Intelligence\Agents\Models\AgentDeployment;
-use Kanvas\NervousSystem\DailyLearning\Services\CycleWindowResolverService;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\KanvasLlm;
+use Kanvas\NervousSystem\Capability\Jobs\ProposeAgentSkillJob;
+use Kanvas\NervousSystem\DailyLearning\Repositories\AgentDayConversationsRepository;
 use Kanvas\NervousSystem\DailyLearning\Services\DailyLearningPromptBuilderService;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Throwable;
 
@@ -42,6 +41,11 @@ use function Laravel\Ai\agent;
  */
 class SummarizeAgentDailyLearningAction
 {
+    private readonly KanvasLlm $llm;
+
+    /**
+     * @param string|null $model a model on the provider the agent's app is set to; null uses the agent's own
+     */
     public function __construct(
         protected readonly Agent $agent,
         protected readonly AppInterface $app,
@@ -49,8 +53,9 @@ class SummarizeAgentDailyLearningAction
         protected readonly Carbon $cycleDate,
         protected readonly bool $dryRun = false,
         protected readonly bool $skipPush = false,
-        protected readonly string $model = 'gemini-3.8-flash',
+        ?string $model = null,
     ) {
+        $this->llm = AgentProviderService::llm($agent, $model);
     }
 
     public function execute(): ?DailyLearningSummary
@@ -60,7 +65,7 @@ class SummarizeAgentDailyLearningAction
             return null;
         }
 
-        $conversations = $this->loadConversations();
+        $conversations = AgentDayConversationsRepository::forDay($this->agent, $this->cycleDate);
         if ($conversations->isEmpty()) {
             return null;
         }
@@ -84,6 +89,7 @@ class SummarizeAgentDailyLearningAction
         }
 
         $this->persistCycle($summary);
+        ProposeAgentSkillJob::dispatch($this->agent, $this->cycleDate->toDateString());
 
         $pushed = false;
         if (! $this->skipPush) {
@@ -128,32 +134,6 @@ class SummarizeAgentDailyLearningAction
         }
     }
 
-    /**
-     * @return Collection<int, AgentConversation>
-     */
-    private function loadConversations(): Collection
-    {
-        $window = CycleWindowResolverService::resolve($this->app, $this->company, $this->cycleDate);
-        $dayStart = $window['dayStart'];
-        $dayEnd = $window['dayEnd'];
-
-        return AgentConversation::query()
-            ->where('agent_id', $this->agent->getId())
-            ->where('apps_id', (int) $this->app->getId())
-            ->where('companies_id', (int) $this->company->getId())
-            ->whereHas(
-                'messages',
-                fn ($q) => $q->whereBetween('created_at', [$dayStart, $dayEnd])
-                    ->where('status', AgentConversationMessage::STATUS_COMPLETED)
-            )
-            ->with([
-                'messages' => fn ($q) => $q->whereBetween('created_at', [$dayStart, $dayEnd])
-                    ->where('status', AgentConversationMessage::STATUS_COMPLETED),
-            ])
-            ->orderBy('created_at')
-            ->get();
-    }
-
     private function callLlm(string $prompt): DailyLearningSummary
     {
         /** @var StructuredAgentResponse $response */
@@ -180,8 +160,8 @@ class SummarizeAgentDailyLearningAction
             ],
         )->prompt(
             $prompt,
-            provider: Lab::Gemini,
-            model: $this->model,
+            provider: $this->llm->provider(),
+            model: $this->llm->model,
             timeout: 220,
         );
 
@@ -264,7 +244,7 @@ class SummarizeAgentDailyLearningAction
                 'durable_facts_count' => count($summary->durable_facts),
                 'skills_emerged_count' => count($summary->skills_emerged),
                 'self_improvement_score' => $summary->self_improvement_score,
-                'model' => $this->model,
+                'model' => $this->llm->model,
                 'pushed_to_runtime' => $pushed,
             ],
         ))->execute();

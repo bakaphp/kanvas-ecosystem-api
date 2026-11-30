@@ -32,32 +32,38 @@ class RecordAgentDailyCycleAction
         $stateTransitions = $this->stateTransitionTimestamps($events);
         $proactive = $this->countByPrefix($events, 'agent.initiated.');
         $eventsProcessed = $events->count();
-        $skills = $this->extractSkills($events);
 
-        $cycle = AgentDailyCycle::updateOrCreate(
-            [
-                'agent_id' => $this->agent->getId(),
-                'cycle_date' => $this->cycleDate->toDateString(),
-            ],
-            [
-                'apps_id' => $this->agent->apps_id,
-                'companies_id' => $this->agent->companies_id,
-                'awake_started_at' => $stateTransitions['woke_at'],
-                'awake_ended_at' => $stateTransitions['next_slept_at'],
-                'sleep_started_at' => $stateTransitions['slept_at'],
-                'sleep_ended_at' => $stateTransitions['woke_at'],
-                'awake_duration_minutes' => $stateTransitions['awake_minutes'],
-                'sleep_duration_minutes' => $stateTransitions['sleep_minutes'],
-                'proactive_actions_count' => $proactive,
-                'events_processed_count' => $eventsProcessed,
-                'morning_briefing' => $this->composeBriefing($eventsProcessed, $skills, $this->countSleepPhases($events)),
-                'proposed_actions' => $this->extractProposedActions($events),
-                'skills_emerged' => $skills,
-                'self_improvement_score' => $this->scoreImprovement($skills, $proactive),
+        $cycle = AgentDailyCycle::firstOrNew([
+            'agent_id' => $this->agent->getId(),
+            'cycle_date' => $this->cycleDate->toDateString(),
+        ]);
+        $cycle->fill([
+            'apps_id' => $this->agent->apps_id,
+            'companies_id' => $this->agent->companies_id,
+            'awake_started_at' => $stateTransitions['woke_at'],
+            'awake_ended_at' => $stateTransitions['next_slept_at'],
+            'sleep_started_at' => $stateTransitions['slept_at'],
+            'sleep_ended_at' => $stateTransitions['woke_at'],
+            'awake_duration_minutes' => $stateTransitions['awake_minutes'],
+            'sleep_duration_minutes' => $stateTransitions['sleep_minutes'],
+            'proactive_actions_count' => $proactive,
+            'events_processed_count' => $eventsProcessed,
+            'is_deleted' => false,
+        ]);
+
+        // The nightly summary owns these. Written here only as the stand-in for a day it has not
+        // reached (or will skip, having no conversations); a re-run must not wipe what it wrote.
+        if (! $cycle->isSummarized()) {
+            $cycle->fill([
+                'morning_briefing' => $this->composeBriefing($eventsProcessed, $this->countSleepPhases($events)),
+                'proposed_actions' => [],
+                'skills_emerged' => [],
+                'self_improvement_score' => $this->scoreImprovement($proactive),
                 'signed_by_text' => sprintf('— %s, signing in', $this->agent->name),
-                'is_deleted' => false,
-            ],
-        );
+            ]);
+        }
+
+        $cycle->saveOrFail();
 
         $this->rebuildSleepPhases($cycle, $events);
 
@@ -145,81 +151,28 @@ class RecordAgentDailyCycleAction
         return $events->filter(fn (Event $e): bool => $e->event_type === 'agent.sleep.phase_started')->count();
     }
 
-    /**
-     * @param  Collection<int, Event>  $events
-     * @return array<int, array{name: string, confidence: float}>
-     */
-    private function extractSkills(Collection $events): array
-    {
-        $skills = [];
-        foreach ($events as $event) {
-            if ($event->event_type !== 'agent.skill.emerged') {
-                continue;
-            }
-            $payload = is_array($event->payload) ? $event->payload : [];
-            $skills[] = [
-                'name' => (string) ($payload['name'] ?? 'unnamed'),
-                'confidence' => (float) ($payload['confidence'] ?? 0),
-            ];
-        }
-
-        return $skills;
-    }
-
-    /**
-     * @param  Collection<int, Event>  $events
-     * @return array<int, string>
-     */
-    private function extractProposedActions(Collection $events): array
-    {
-        $latestBriefing = $events
-            ->filter(fn (Event $e): bool => $e->event_type === 'agent.briefing.proposed')
-            ->last();
-
-        if ($latestBriefing === null) {
-            return [];
-        }
-
-        $items = is_array($latestBriefing->payload) ? ($latestBriefing->payload['actions'] ?? []) : [];
-
-        return is_array($items) ? array_map('strval', $items) : [];
-    }
-
-    /**
-     * @param array<int, array{name: string, confidence: float}> $skills
-     */
-    private function composeBriefing(int $eventsProcessed, array $skills, int $phaseCount): ?string
+    private function composeBriefing(int $eventsProcessed, int $phaseCount): ?string
     {
         // A null briefing is what keeps a quiet day out of the daily-learning digest.
         if ($eventsProcessed === 0) {
             return null;
         }
 
-        $skillLine = '';
-        if ($skills !== []) {
-            $first = $skills[0]['name'];
-            $skillLine = sprintf(' One new skill emerged: "%s".', $first);
-        }
-
         return sprintf(
-            'Good morning. Last cycle I processed %d events across %d sleep phase%s.%s',
+            'Good morning. Last cycle I processed %d events across %d sleep phase%s.',
             $eventsProcessed,
             $phaseCount,
             $phaseCount === 1 ? '' : 's',
-            $skillLine,
         );
     }
 
     /**
-     * @param array<int, array{name: string, confidence: float}> $skills
+     * Each proactive action is worth 0.001, bounded at 0.5 to keep daily deltas believable. Skills
+     * count only in the nightly summary's own score.
      */
-    private function scoreImprovement(array $skills, int $proactive): float
+    private function scoreImprovement(int $proactive): float
     {
-        // Light heuristic for v1: each emergent skill is worth 0.04, each proactive
-        // action 0.001. Bounded at 0.5 to keep daily deltas in a believable range.
-        $score = (count($skills) * 0.04) + ($proactive * 0.001);
-
-        return min(0.5, round($score, 3));
+        return min(0.5, round($proactive * 0.001, 3));
     }
 
     /**

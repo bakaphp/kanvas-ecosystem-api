@@ -19,6 +19,7 @@ use Kanvas\Communication\Messages\Exceptions\InboundNotAnsweredException;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -26,6 +27,8 @@ use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Approvals\AgentMessageApprovalHandler;
@@ -87,12 +90,15 @@ final class RespondToInboundMessageActionTest extends TestCase
     public function testTheAnswerLeavesThroughTheConversationsConnection(): void
     {
         $connection = $this->defaultSmsConnection(number: '+18095550600');
-        [$channel, $inbound] = $this->inboundOn($connection, '+18095550601');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550601');
 
         $result = $this->respond($channel, $inbound);
 
         $delivery = Delivery::query()->where('connection_id', $connection->getId())->sole();
         $reply = Message::query()->findOrFail($delivery->message_id);
+
+        $this->assertTrue($lead->is($reply->entity(Lead::class)), 'the reply is filed on the lead it answers');
+        $this->assertTrue($lead->people->is($reply->entity(People::class)), 'and on the person');
 
         // The first text to a number carries the opt-out clause.
         $this->assertSame("Hola Mundo\n\nReply STOP to opt out.", $result['response'] ?? null);
@@ -120,6 +126,24 @@ final class RespondToInboundMessageActionTest extends TestCase
         $this->assertSame('draft', $reply->message['response_json']['status'] ?? null);
     }
 
+    /**
+     * The session belongs to the person, so the mode has to be read off the message's lead: read
+     * off the session's entity it was never found, and an idle lead was answered.
+     */
+    public function testALeadOnIdleIsNotAnswered(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550690');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550691');
+        $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::IDLE->value);
+        $lead->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, true);
+        $this->assertTrue($lead->isAiMuted());
+
+        $result = $this->respond($channel, $inbound);
+
+        $this->assertSame([], $this->transport->sent, 'an idle lead is not answered');
+        $this->assertSame('agent_skipped', $result['reason'] ?? null);
+    }
+
     public function testAConnectionNobodyOwnsIsNotAnswered(): void
     {
         $connection = $this->defaultSmsConnection(number: '+18095550611');
@@ -130,6 +154,22 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $this->assertSame('No agent owns +18095550611', $result['message']);
         $this->assertSame('no_owner', $result['reason']);
+        $this->assertSame([], $this->transport->sent);
+    }
+
+    /**
+     * Applied to the person, the mode lands on their active lead and silences its conversation.
+     */
+    public function testAPersonSwitchedOffByHandIsNotAnswered(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550680');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550681');
+        new ApplyAiModeAction($lead->people, TriggersEnum::MANUAL_OFF->value)->execute();
+
+        $result = $this->respond($channel, $inbound);
+
+        $this->assertTrue($lead->refresh()->isAiMuted());
+        $this->assertSame('agent_skipped', $result['reason'] ?? null);
         $this->assertSame([], $this->transport->sent);
     }
 
@@ -602,6 +642,31 @@ final class RespondToInboundMessageActionTest extends TestCase
         $this->assertNull($this->transport->sent[1]['content']->email);
     }
 
+    public function testAnEmailToAnAgentsOwnMailboxReachesTheModelAsAnEmail(): void
+    {
+        $mailbox = $this->connection('fake', 'sofia@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+        [$channel, $inbound] = $this->emailOn($mailbox, 'luis@customer.test', 'Re: Lot address');
+
+        $this->respond($channel, $inbound);
+
+        $prompt = $this->lastPrompt();
+        $this->assertStringContainsString('email', $prompt);
+        $this->assertStringContainsString('sofia@kanvas.test', $prompt);
+        $this->assertStringContainsString('luis@customer.test', $prompt);
+        $this->assertStringContainsString('Re: Lot address', $prompt);
+        $this->assertStringEndsWith('Is it still available?', $prompt);
+    }
+
+    public function testAnEmailOnACompanyLineReachesTheModelAsItWasWritten(): void
+    {
+        $company = $this->connection('fake', 'sales@kanvas.test');
+        [$channel, $inbound] = $this->emailOn($company, 'ana@customer.test');
+
+        $this->respond($channel, $inbound);
+
+        $this->assertSame('Is it still available?', $this->lastPrompt());
+    }
+
     /**
      * An email can wait for a person to read it first; approving it sends the same draft in the
      * conversation it answers.
@@ -832,6 +897,13 @@ final class RespondToInboundMessageActionTest extends TestCase
         }
 
         return new RespondToInboundMessageAction($channel, $inbound)->execute();
+    }
+
+    private function lastPrompt(): string
+    {
+        $turns = FakeNeuronProvider::$lastMessages;
+
+        return (string) end($turns)->getContent();
     }
 
     private function attachPhoto(Message $message, string $name): void

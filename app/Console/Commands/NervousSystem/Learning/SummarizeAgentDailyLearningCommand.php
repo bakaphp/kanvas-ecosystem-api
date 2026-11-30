@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Console\Commands\NervousSystem\Learning;
 
+use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -38,7 +39,7 @@ class SummarizeAgentDailyLearningCommand extends Command
         {--app= : Restrict to a single apps_id}
         {--company= : Restrict to a single companies_id}
         {--date= : ISO date (Y-m-d) for the cycle to summarize. Defaults to yesterday.}
-        {--model=gemini-3.8-flash : LLM model id passed to Laravel AI}
+        {--model= : Model id on the provider the app is set to; empty uses the model of each agent}
         {--dry-run : Run LLM but skip DB write, runtime push, ledger emit}
         {--skip-push : Persist + emit ledger but skip runtime memory push}
         {--sync : Run inline instead of dispatching to queue}';
@@ -51,7 +52,7 @@ class SummarizeAgentDailyLearningCommand extends Command
         $dryRun = (bool) $this->option('dry-run');
         $skipPush = (bool) $this->option('skip-push');
         $sync = (bool) $this->option('sync');
-        $model = (string) $this->option('model');
+        $model = Str::trimToNull((string) $this->option('model'));
 
         $tuples = $this->resolveTenantTuples();
         if ($tuples === []) {

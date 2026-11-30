@@ -12,8 +12,8 @@ use Kanvas\NervousSystem\Capability\Models\AgentSkill;
 use Kanvas\NervousSystem\Capability\Models\Skill;
 
 /**
- * Invariant: the skill's `frameworks` array must include the agent's
- * `agent_type.provider`, otherwise the grant is rejected.
+ * Invariants: the skill's `frameworks` include the agent's `agent_type.provider`; the skill is
+ * app-wide or the agent's own company's; an agent holds at most AgentSkill::MAX_ACTIVE_PER_AGENT.
  */
 class GrantSkillToAgentAction
 {
@@ -29,35 +29,34 @@ class GrantSkillToAgentAction
     public function execute(): AgentSkill
     {
         $this->validateProviderCompatibility();
+        $this->validateAvailability();
 
         return DB::connection('intelligence')->transaction(function (): AgentSkill {
+            // The cap is a count, and two grants counting at once would both see room; the agent row
+            // serializes them. Agents live on this connection too.
+            Agent::query()->whereKey($this->agent->getId())->lockForUpdate()->first();
+
             $existing = AgentSkill::query()
                 ->where('agent_id', $this->agent->getId())
                 ->where('skill_id', $this->skill->getId())
                 ->where('is_deleted', 0)
                 ->first();
 
-            if ($existing instanceof AgentSkill) {
-                $existing->is_active = true;
-                $existing->granted_by_users_id = $this->grantedByUserId;
-                $existing->granted_at = Carbon::now();
-                $existing->expires_at = $this->expiresAt;
-                $existing->config = $this->config;
-                $existing->saveOrFail();
-                $grant = $existing;
-            } else {
-                $grant = new AgentSkill();
+            $this->validateRoomForAnotherSkill();
+
+            $grant = $existing instanceof AgentSkill ? $existing : new AgentSkill();
+            if (! $existing instanceof AgentSkill) {
                 $grant->apps_id = $this->agent->apps_id;
                 $grant->companies_id = $this->agent->companies_id;
                 $grant->agent_id = $this->agent->getId();
                 $grant->skill_id = $this->skill->getId();
-                $grant->granted_by_users_id = $this->grantedByUserId;
-                $grant->granted_at = Carbon::now();
-                $grant->expires_at = $this->expiresAt;
-                $grant->is_active = true;
-                $grant->config = $this->config;
-                $grant->saveOrFail();
             }
+            $grant->is_active = true;
+            $grant->granted_by_users_id = $this->grantedByUserId;
+            $grant->granted_at = Carbon::now();
+            $grant->expires_at = $this->expiresAt;
+            $grant->config = $this->config;
+            $grant->saveOrFail();
 
             $grant->emitLedgerEvent('skill.granted', payload: [
                 'agent_id' => $grant->agent_id,
@@ -87,6 +86,34 @@ class GrantSkillToAgentAction
                 $this->skill->name,
                 $provider,
                 implode(', ', $skillFrameworks),
+            ));
+        }
+    }
+
+    private function validateAvailability(): void
+    {
+        if (! $this->skill->isAvailableTo($this->agent)) {
+            throw new ValidationException(sprintf(
+                'Skill "%s" belongs to another company and cannot be granted to this agent.',
+                $this->skill->name,
+            ));
+        }
+    }
+
+    private function validateRoomForAnotherSkill(): void
+    {
+        $held = AgentSkill::query()
+            ->where('agent_id', $this->agent->getId())
+            ->where('skill_id', '!=', $this->skill->getId())
+            ->active()
+            ->notExpired()
+            ->count();
+
+        if ($held >= AgentSkill::MAX_ACTIVE_PER_AGENT) {
+            throw new ValidationException(sprintf(
+                'This agent already holds %d skills, the most it can. Revoke one before granting "%s".',
+                AgentSkill::MAX_ACTIVE_PER_AGENT,
+                $this->skill->name,
             ));
         }
     }

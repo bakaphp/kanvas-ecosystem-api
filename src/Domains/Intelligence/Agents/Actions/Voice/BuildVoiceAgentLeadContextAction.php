@@ -80,7 +80,7 @@ class BuildVoiceAgentLeadContextAction
 
         return [
             $person,
-            LeadsRepository::getPeopleActiveLead($person) ?? LeadsRepository::getPeopleLastLead($person),
+            LeadsRepository::getPeopleCurrentLead($person),
         ];
     }
 
@@ -126,7 +126,7 @@ class BuildVoiceAgentLeadContextAction
      */
     private function contactContext(People $person): array
     {
-        $name = $this->peopleName($person);
+        $name = VoiceCallerLookupService::knownName($person);
         $history = $this->historyText(new ContactHistoryService()->forPeople($person));
         $messages = $this->recentMessages($person);
         $summary = $name !== null
@@ -191,13 +191,6 @@ class BuildVoiceAgentLeadContextAction
         ])));
 
         return $text !== '' ? mb_substr($text, 0, self::CONTEXT_INFO_MAX) : null;
-    }
-
-    private function peopleName(People $person): ?string
-    {
-        $name = trim(($person->firstname ?? '') . ' ' . ($person->lastname ?? ''));
-
-        return VoiceCallerLookupService::isPlaceholderName($name) ? null : $name;
     }
 
     /**

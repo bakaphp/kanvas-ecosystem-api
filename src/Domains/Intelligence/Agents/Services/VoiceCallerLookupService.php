@@ -45,4 +45,15 @@ class VoiceCallerLookupService
             || preg_match('/^[\d\s+()\-]+$/', $name) === 1
             || preg_match('/^unknown(\s+(guest|caller|customer|contact|lead))?$/i', $name) === 1;
     }
+
+    /**
+     * The caller's name, or null while a placeholder stands in for it. Reads the display name: a
+     * connector import fills `name` and leaves the firstname/lastname parts empty.
+     */
+    public static function knownName(People $people): ?string
+    {
+        $name = $people->getDisplayName();
+
+        return self::isPlaceholderName($name) ? null : $name;
+    }
 }

@@ -28,6 +28,8 @@ the one company setting is `$company->set()`; unset means the default.
 | `agent_lead_summary_keys` | app, or **company** (wins) | `AgentRunConfigurationEnum::LEAD_SUMMARY_KEYS` | none | facts the lead summary tracks beyond its generic sections, named after lead custom fields; `Guild/Leads/Summary/CLAUDE.md` |
 | `agent_gemini_thinking` | app | `AgentRunConfigurationEnum::GEMINI_THINKING` | model default | `minimal` / `low` / `medium` / `high` sets Gemini's `thinkingLevel` on every chat step, an integer sets `thinkingBudget`; thought tokens land in the step's usage as `reasoning_tokens`, so compare before and after on one agent |
 | `agent_still_working_updates_enabled` | app | `AgentRunConfigurationEnum::STILL_WORKING_UPDATES` | off | a chat whose agent handed work to another agent (a PM's delegated plan, a factory stage) hears "⏳ Still working on it" after three silent minutes, from the per-minute `kanvas:nervous-system:post-still-working-updates`; the update lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there, so turn it on only where long delegated runs are the norm |
+| `agent_skill_proposals_enabled` | app | `SkillConfigurationEnum::PROPOSALS` | **on** | `0` stops the nightly pass proposing skills for the app's agents; proposals always wait for a person (`NervousSystem/Capability/CLAUDE.md`) |
+| `company_assistant_agent_id` | **company** | `CompanyAssistantSettingEnum::AGENT_ID` | oldest active Company Brain | which Company Brain is the company's assistant and owns its Operations board; only matters with more than one |
 
 Add a row here whenever a new `*ConfigurationEnum` case lands.
 
@@ -186,6 +188,12 @@ next turn folds onto it, and the cut never touches the live turn, so a project h
 a whole context bundle grew by one bundle per failed wake until Gemini refused it
 (KANVAS-ECOSYSTEM-6JD). Past the cap the newer turn replaces the older one and the orphan row is archived.
 
+The fold drops leading non-user turns, and the history archives what the fold dropped. So a
+conversation that opens with the agent speaking (a Slack DM or an email it sent first) loses that opening
+on the first reply: writing the message into the transcript is not enough. Slack hands it to the answering
+turn as prompt text instead (`Connectors/Slack/Services/SlackUnpromptedMessageService`).
+`SendEmailToUserTool` files an "Emailed you" row for a person who never chatted and still has this hole.
+
 Stores extend `Stores/KanvasMessageStore`: `loadActive()` reads rows, `persist()` writes one,
 `append()` dedupes by message id, `clear()` archives the thread, and the count-based `archive()` is a
 final no-op (see "Archive and summarize" below). Nothing is ever deleted: Social messages and
@@ -272,11 +280,20 @@ them again on every retrieval of the agent, so a per-run filter can narrow but n
 (`recallMemoryScope()`): a `ConversesWithCustomer` agent gets `recordMemoryScope()`, the record it is on
 (and a Lead's person, which every channel session of that prospect is keyed to), so it remembers and
 improves with its customer and never sees another prospect (`CustomerFacingAgentMemoryTest`); no record
-in scope on a customer surface means no recall at all. An internal agent recalls the raw conversations
+in scope on a customer surface means no recall at all. Of that record it reads only what a
+customer-facing agent wrote (`customerSurfaceMemoryScope()`, `agent_id` in
+`AgentsRepository::getCustomerFacingIds()`): a teammate's AI Assist chat about the lead and the ledger
+outcomes of staff-side automation carry the same record, and recalled on a customer's one-word text
+they read as the customer's own earlier conversation (a prospect was answered as if he were the
+salesperson, lead 842928, 2026-11-30). An entry with no writing agent stays out. An internal agent recalls the raw conversations
 **its own human** had with any agent, plus everything the company kept on purpose: saved memories
 (`remember`) and ledger outcomes. What Jenn told agent B is hers; a fact she asked an agent to remember,
 or a plan it approved, is the company's (`InternalAgentMemoryPrivacyTest`, Max's decision 2026-10-04).
-An internal turn with no human (a cron) recalls only the shared kinds. Recall also
+An internal turn with no human (a cron) recalls only the shared kinds. "Its own human" is
+`memoryOwner()`, not always who the turn runs as: an email a teammate writes to the agent's mailbox runs
+as the company AI user with the teammate as the session's record, and it is stamped and recalled under
+the teammate, so it follows them to Slack and the web chat (`TeammateEmailMemoryTest`). Rights still
+come from `requestingHuman()`. Recall also
 leaves out the turns the model is already reading: `CompanyMemoryRetrieval` takes the current thread and
 `KanvasMessageStore::activeWindowStartedAt()`, and skips that thread's documents written since then,
 while older turns of the same thread (archived by a trim or a summary) stay recallable. Neuron's own

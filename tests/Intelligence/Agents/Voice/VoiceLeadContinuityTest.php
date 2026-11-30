@@ -205,6 +205,20 @@ final class VoiceLeadContinuityTest extends TestCase
         }
     }
 
+    public function testAContactWithOnlyAFullNameIsKnownByIt(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $people = $this->captureName($agent, $phone, null);
+        // A connector import fills `name` and leaves the firstname/lastname parts empty.
+        $people->updateQuietly(['firstname' => '', 'lastname' => '', 'name' => 'Rafael Lopez']);
+
+        $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
+
+        $this->assertSame('Rafael Lopez', $context['name']);
+        $this->assertSame('Rafael Lopez', VoiceCallerLookupService::knownName($people));
+    }
+
     public function testAskingForAnAppointmentOnAnOutboundCallCreatesALead(): void
     {
         $result = new CaptureVoiceCallerAction(

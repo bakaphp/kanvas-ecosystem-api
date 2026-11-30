@@ -17,9 +17,11 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Traits\HasMutationUploadFiles;
+use Kanvas\Intelligence\Knowledge\Enums\KnowledgeUrlScopeEnum;
 use Kanvas\Intelligence\Knowledge\Jobs\IndexCompanyKnowledgeFilesJob;
 use Kanvas\Intelligence\Knowledge\Jobs\IndexCompanyKnowledgeUrlJob;
 use Kanvas\Intelligence\Knowledge\Jobs\PruneCompanyKnowledgeJob;
+use Kanvas\Intelligence\Knowledge\Research\Services\WebsitePageCollector;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -35,8 +37,14 @@ final class CompanyKnowledgeService
     public const string FIELD_PREFIX = 'company_knowledge:';
     public const string SOURCE_TYPE_DOCUMENT = 'company_document';
     public const string SOURCE_TYPE_URL = 'company_url';
-    /** Company setting: the added URLs keyed by URL, each `{url, status, chunks, added_at, indexed_at, error}`. */
+    /**
+     * Company setting: the added URLs keyed by URL, each `{url, scope, status, chunks, pages, page_urls,
+     * added_at, indexed_at, error}`. `page_urls` are the indexed sources, so a re-crawl can prune the
+     * pages that vanished and a removal can prune them all.
+     */
     public const string URLS_SETTING = 'company_knowledge_urls';
+    public const int SITE_DEFAULT_PAGES = 50;
+    public const int SITE_MAX_PAGES = 300;
 
     private const int LOCK_SECONDS = 10;
 
@@ -106,7 +114,7 @@ final class CompanyKnowledgeService
                 $app,
                 $company,
                 self::SOURCE_TYPE_DOCUMENT,
-                (string) $file->uuid,
+                [(string) $file->uuid],
             );
         }
 
@@ -121,11 +129,22 @@ final class CompanyKnowledgeService
         Apps $app,
         Users $user,
         string $url,
+        KnowledgeUrlScopeEnum $scope = KnowledgeUrlScopeEnum::PAGE,
+        ?int $maxPages = null,
     ): array {
         $url = WebsiteUrl::normalize($url);
+        if ($scope === KnowledgeUrlScopeEnum::SITE && ! new WebsitePageCollector($app)->canCollectSite()) {
+            throw new ValidationException('Indexing a whole site needs a Tavily API key on the app');
+        }
+
+        $maxPages = $scope === KnowledgeUrlScopeEnum::SITE
+            ? max(1, min($maxPages ?? self::SITE_DEFAULT_PAGES, self::SITE_MAX_PAGES))
+            : 1;
         $entry = $this->recordUrl($company, $url, [
+            'scope' => $scope->value,
             'status' => 'pending',
             'chunks' => 0,
+            'pages' => 0,
             'added_at' => Carbon::now()->toIso8601String(),
             'indexed_at' => null,
             'error' => null,
@@ -136,6 +155,8 @@ final class CompanyKnowledgeService
             $company,
             $user,
             $url,
+            $scope,
+            $maxPages,
         );
 
         return $entry;
@@ -144,19 +165,20 @@ final class CompanyKnowledgeService
     public function removeUrl(Companies $company, Apps $app, string $url): bool
     {
         $url = WebsiteUrl::normalize($url);
-        $removed = $this->withUrlLock($company, function () use ($company, $url): bool {
+        $removed = $this->withUrlLock($company, function () use ($company, $url): ?array {
             $urls = $this->urlMap($company);
             if (! isset($urls[$url])) {
-                return false;
+                return null;
             }
 
+            $entry = $urls[$url];
             unset($urls[$url]);
             $company->set(self::URLS_SETTING, $urls);
 
-            return true;
+            return $entry;
         });
 
-        if (! $removed) {
+        if ($removed === null) {
             return false;
         }
 
@@ -164,10 +186,18 @@ final class CompanyKnowledgeService
             $app,
             $company,
             self::SOURCE_TYPE_URL,
-            $url,
+            array_values(array_unique([$url, ...(array) ($removed['page_urls'] ?? [])])),
         );
 
         return true;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function findUrl(Companies $company, string $url): ?array
+    {
+        return $this->urlMap($company)[$url] ?? null;
     }
 
     /**
@@ -210,10 +240,14 @@ final class CompanyKnowledgeService
      */
     public static function presentUrl(array $entry): array
     {
+        $status = (string) ($entry['status'] ?? 'pending');
+
         return [
             'url' => (string) ($entry['url'] ?? ''),
-            'status' => strtoupper((string) ($entry['status'] ?? 'pending')),
+            'scope' => (string) ($entry['scope'] ?? KnowledgeUrlScopeEnum::PAGE->value),
+            'status' => strtoupper($status),
             'chunks' => (int) ($entry['chunks'] ?? 0),
+            'pages' => (int) ($entry['pages'] ?? ($status === 'indexed' ? 1 : 0)),
             'added_at' => $entry['added_at'] ?? null,
             'indexed_at' => $entry['indexed_at'] ?? null,
             'error' => $entry['error'] ?? null,

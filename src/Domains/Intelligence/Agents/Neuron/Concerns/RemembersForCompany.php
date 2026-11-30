@@ -13,8 +13,11 @@ use Kanvas\Intelligence\Agents\Neuron\Memory\ConversationMemoryNode;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Retrieval\CompanyMemoryRetrieval;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Services\RagComponents;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SearchKnowledgeTool;
+use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
 use Kanvas\Intelligence\Knowledge\Services\KnowledgeComponents;
 use Kanvas\Intelligence\Knowledge\Sources\LedgerKnowledgeSource;
+use Kanvas\Intelligence\Services\KanvasConversationStore;
+use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\Nodes\AgentEndNode;
 use NeuronAI\RAG\Embeddings\EmbeddingsProviderInterface;
 use NeuronAI\RAG\Retrieval\RetrievalInterface;
@@ -27,7 +30,7 @@ use Override;
 
 /**
  * Company memory: writing the turn that just ended and deciding what a turn may read back. Requires
- * the HasKanvasAgentBehavior properties and its requireAgent()/requestingHuman().
+ * the HasKanvasAgentBehavior properties and its requireAgent()/requestingHuman()/personAsking().
  */
 trait RemembersForCompany
 {
@@ -43,7 +46,8 @@ trait RemembersForCompany
 
     /**
      * What this turn may read back from company memory, decided by audience. A customer-facing agent
-     * recalls only the record it is on (recordMemoryScope). An internal agent recalls the raw
+     * recalls only the record it is on, and of that only what a customer-facing agent wrote
+     * (customerSurfaceMemoryScope). An internal agent recalls the raw
      * conversations its own human had, plus everything the company deliberately kept: saved memories
      * and what the agents did. A chat Jenn had with another agent is hers; a fact she asked an agent to
      * remember, or a plan it approved, is the company's. Null means no recall on this turn.
@@ -51,13 +55,33 @@ trait RemembersForCompany
     protected function recallMemoryScope(): ?FilterExpression
     {
         if ($this instanceof ConversesWithCustomer) {
-            return $this->recordMemoryScope();
+            return $this->customerSurfaceMemoryScope();
         }
 
         $shared = Filter::in('source_type', [LedgerKnowledgeSource::MEMORY_SOURCE_TYPE, LedgerKnowledgeSource::OUTCOME_SOURCE_TYPE]);
-        $human = $this->requestingHuman()?->getId();
+        $human = $this->memoryOwner()?->getId();
 
         return $human === null ? $shared : FilterGroup::or(Filter::eq('users_id', $human), $shared);
+    }
+
+    /**
+     * A teammate's email runs as an AI identity, but its memory belongs to the session's teammate.
+     * requestingHuman() still decides rights.
+     */
+    protected function memoryOwner(): ?Users
+    {
+        $human = $this->personAsking();
+
+        if ($human !== null) {
+            return $human;
+        }
+
+        $counterpart = $this->entity;
+        $onATeammate = $counterpart instanceof Users
+            && $this->agent !== null
+            && ! KanvasConversationStore::actsAsAi($counterpart, $this->agent);
+
+        return $onATeammate ? $counterpart : $this->requestingHuman();
     }
 
     /**
@@ -80,6 +104,28 @@ trait RemembersForCompany
         }
 
         return FilterGroup::or(...$records);
+    }
+
+    /**
+     * A teammate's chat with an internal agent about the lead, and what staff-side automation did, carry
+     * the same record. Recalled on a customer's message they read as the customer's own earlier words.
+     * An entry with no writing agent stays out.
+     */
+    private function customerSurfaceMemoryScope(): ?FilterExpression
+    {
+        $record = $this->recordMemoryScope();
+
+        if ($record === null) {
+            return null;
+        }
+
+        // This agent always: the turn is customer-facing by its handler, whatever its type row says.
+        $customerFacing = array_values(array_unique([
+            (int) $this->requireAgent()->getId(),
+            ...AgentsRepository::getCustomerFacingIds($this->requireApp(), $this->company),
+        ]));
+
+        return FilterGroup::and($record, Filter::in('agent_id', $customerFacing));
     }
 
     private function requireApp(): Apps
@@ -208,7 +254,7 @@ trait RemembersForCompany
             appId: $this->requireApp()->getId(),
             companyId: (int) $this->company?->getId(),
             agentId: $this->requireAgent()->getId(),
-            usersId: (int) $this->requestingHuman()?->getId(),
+            usersId: (int) $this->memoryOwner()?->getId(),
             entityType: $entity === null ? null : $entity::class,
             entityId: $entity === null ? null : (int) $entity->getKey(),
         );

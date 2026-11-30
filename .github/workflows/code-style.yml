@@ -20,3 +20,8 @@ jobs:
 
       - name: Check code style
         run: php-cs-fixer fix --config=.php-cs-fixer.php --dry-run --diff --using-cache=no
+
+      # The house signature rule is not applied to the tree yet (.php-cs-fixer.signatures.php), so
+      # this only proves the rule itself still formats its fixture the way it should.
+      - name: Check the vertical-signature rule
+        run: bash scripts/code-style/test-signatures.sh

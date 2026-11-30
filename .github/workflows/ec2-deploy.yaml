@@ -75,6 +75,7 @@ jobs:
             docker exec -i phpkanvas-ecosystem php artisan kanvas:workflow-ensure-app-default-rules
             docker exec -i phpkanvas-ecosystem php artisan kanvas:intelligence:sync-agent-types
             docker exec -i phpkanvas-ecosystem php artisan kanvas:nervous-system:sync-tools
+            docker exec -i phpkanvas-ecosystem php artisan kanvas:nervous-system:sync-skills
 
             # Recreate (not restart) every worker and the scheduler so they pick up new code AND start
             # from a fresh writable layer — `docker restart` keeps the layer, so every temp file a job

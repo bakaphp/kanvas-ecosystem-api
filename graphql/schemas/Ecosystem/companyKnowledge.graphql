@@ -1,12 +1,21 @@
-"A page added as company knowledge; indexing runs in the background and the status says where it is."
+"PAGE indexes the URL alone; SITE indexes every page under the URL's path on the same host."
+enum CompanyKnowledgeUrlScope {
+    PAGE @enum(value: "page")
+    SITE @enum(value: "site")
+}
+
+"A page or a site added as company knowledge; indexing runs in the background and the status says where it is."
 type CompanyKnowledgeUrl {
     url: String!
+    scope: CompanyKnowledgeUrlScope!
     "PENDING | INDEXED | FAILED"
     status: String!
     chunks: Int!
+    "Pages indexed: 1 for a PAGE, every crawled page for a SITE."
+    pages: Int!
     added_at: String
     indexed_at: String
-    "A code, never an internal message: knowledge_disabled | page_empty | page_not_reachable"
+    "A code, never an internal message: knowledge_disabled | page_empty | page_not_reachable | site_empty | site_crawl_unavailable"
     error: String
 }
 
@@ -34,9 +43,12 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyKnowledgeMutation@deleteDocument"
         )
-    "Adds one public page as company knowledge; it is fetched and indexed in the background."
+    "Adds a public page, or with scope SITE every page under its path (needs a Tavily key on the app), as company knowledge; it is fetched and indexed in the background. Re-adding a URL re-indexes it."
     addCompanyKnowledgeUrl(
         url: String! @rules(apply: ["max:2048"])
+        scope: CompanyKnowledgeUrlScope = PAGE
+        "SITE only: pages to index, default 50, capped at 300."
+        max_pages: Int
     ): CompanyKnowledgeUrl!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Companies\\CompanyKnowledgeMutation@addUrl"

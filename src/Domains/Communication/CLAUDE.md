@@ -63,6 +63,16 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - `file: false` (sync only) is for a caller that files the message itself and links the delivery to
   it afterwards with `LinkDeliveryMessageAction` — the lead send does. Everyone else lets the
   ledger file it.
+- **Who wrote a filed send is on the message.** The ledger files an agent's send with `from_ia` and
+  `agent_id`, and a user's (`Sender::user()`, what `communicationSend` passes) with `from_human`:
+  `from_me` alone reads as the agent's to the inbox. A message the ledger filed carries
+  `communication.delivery_id`, and `DeliverConversationMessageAction` skips it. It already left, and
+  the rule that delivers a person's reply would otherwise send it a second time.
+- **A customer message about a lead is linked to the lead and to its person, always both.** The
+  ledger (`RecordSentMessageAction`) files a send on the person and on the lead the email names,
+  else the one the person has (`LeadsRepository::getPeopleCurrentLead()`). A path that files its
+  own message links both with `Message::addLeadAndPerson()`. The lead's AI mode is read off the
+  message's lead, so a message linked to the person alone is answered whatever the lead says.
 
 ## What lives here and what lives in a connector
 
@@ -166,7 +176,8 @@ the account is a customer line: whoever writes is a person, and a person with no
 `InboundSenderPolicy::assistant()` is an agent's own address, which is not a lead form: a user of
 the company is filed as themselves (no person, no lead, no consent to settle), a person on file is
 left as found and gets no new lead, and a stranger is turned away (`unknown_sender`) unless the
-mailbox is open. Which accounts are which is the provider's knowledge — Mailgun reads it off the
+mailbox is open. A person who already has a lead is still filed on it — the one being worked, else
+their latest — so that lead's AI mode and history apply to the mailbox too. Which accounts are which is the provider's knowledge — Mailgun reads it off the
 agent's mailbox access — never a check on the provider's name in this domain.
 
 ## Who answers: the agent that owns the number or mailbox
@@ -214,6 +225,12 @@ email adds four things, all of them there and none in a connector:
 - **A failed turn sends nothing.** The kernel's fallback copy is written for staff; for an email the
   job fails instead (`fallbackOnFailure: false`).
 - **The agent can open what was attached**: file markers go into the prompt next to the native blocks.
+- **An email to an agent's own mailbox says it is one.** The body alone reads like a chat message, and
+  an agent written to at its own address answered that it had no inbox. `asEmailToOwnMailbox()` puts
+  one line ahead of the body: the sender, the address it reached, the subject, and that the answer is
+  emailed back. Only on `Connection::isPersonalAddressOf()`; a company line reaches the model as
+  written, its agents are tuned on the bare text. `Communication::ownAddress()` is how an agent's
+  prompt learns the address outside a turn; it never falls back to the default connection.
 - **The thread subject is the lead's** (`Lead::emailThreadSubject()` / `anchorEmailThread()`, first touch wins): the outreach
   writes it, a cold inbound gives it, the follow-up engine reads it. Without a lead the transport
   threads under the mail being answered.
@@ -276,6 +293,10 @@ starts no run at all; all of an entry's conditions must hold.
   it: eLead's `StopResponseClockActivity`, and SalesAssist's `RecordAgentReachOutActivity` (the
   legacy per-protocol channels) for every dealer CRM through `DeclaresSalesAssistPullRules`. The
   reach-out names no vendor.
+- A lead a conversation opened is never reached out to. `OpenLeadFromConversationAction` writes
+  `guild_opened_from_conversation` with the lead and `AgentReachOutAction` skips it
+  (`conversation_already_open`): whoever wrote in is answered in that conversation, and a first
+  message on top of that is a second answer, by text whatever they wrote on.
 - A company where no agent has reach-out on does not reach out. Setup switches it on for the
   first-message agent only when no agent of the company has a say yet; `false` is someone's choice.
 - The older activities (`SalesAssistAgentReachOutActivity`, `TriggerIntelligenceActivity`) remain

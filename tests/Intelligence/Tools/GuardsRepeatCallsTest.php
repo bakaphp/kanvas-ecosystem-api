@@ -6,8 +6,10 @@ namespace Tests\Intelligence\Tools;
 
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Capability\LoadSkillTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ReplyToHarnessPullRequestTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsRepeatCalls;
+use Laravel\Ai\Skills\Skill;
 use Mockery;
 use NeuronAI\Tools\TrackByInputs;
 use ReflectionClass;
@@ -25,7 +27,7 @@ class GuardsRepeatCallsTest extends TestCase
      *
      * @var list<class-string>
      */
-    private const array TOOLS_BUILT_EXPLICITLY = [ReplyToHarnessPullRequestTool::class];
+    private const array TOOLS_BUILT_EXPLICITLY = [ReplyToHarnessPullRequestTool::class, LoadSkillTool::class];
 
     public function test_the_second_identical_call_does_not_execute_the_work(): void
     {
@@ -190,6 +192,16 @@ class GuardsRepeatCallsTest extends TestCase
     public function test_the_pull_request_reply_tool_initialises_its_ledger(): void
     {
         $tool = new ReplyToHarnessPullRequestTool(Mockery::mock(Agent::class)->makePartial());
+
+        $this->assertTrue($this->repeatLedgerIsInitialised($tool));
+    }
+
+    public function test_the_skill_loader_initialises_its_ledger(): void
+    {
+        $tool = new LoadSkillTool(
+            Mockery::mock(Agent::class)->makePartial(),
+            [new Skill(name: 'quote-request', description: 'How to answer a quote request.', instructions: 'Do the thing.')],
+        );
 
         $this->assertTrue($this->repeatLedgerIsInitialised($tool));
     }

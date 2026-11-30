@@ -7,6 +7,7 @@ namespace Tests\GraphQL\Souk;
 use Illuminate\Http\UploadedFile;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Souk\Enums\ConfigurationEnum;
+use Kanvas\Souk\Orders\Jobs\ProcessOrderItemJob;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\TestCase;
 
@@ -580,6 +581,59 @@ class ImportOrderItemsCsvTest extends TestCase
 
         $this->assertStringContainsString('NOTFOUND123', $message);
         $this->assertStringContainsString('Product does not exist in our inventory', $message);
+    }
+
+    public function testQueuedImportAddsTheValidLinesToTheCart(): void
+    {
+        $user = auth()->user();
+        $app = app(Apps::class);
+
+        $regionResponse = $this->createRegion()->json()['data']['createRegion'];
+        $warehouseResponse = $this->createWarehouses($regionResponse['id'])->json()['data']['createWarehouse'];
+        $productResponse = $this->createProduct()->json()['data']['createProduct'];
+        $warehouseData = ['id' => $warehouseResponse['id']];
+        $channelResponse = $this->createChannel()->json()['data']['createChannel'];
+
+        $inStock = $this->createVariant(
+            productId: $productResponse['id'],
+            warehouseData: $warehouseData
+        )->json()['data']['createVariant'];
+        $shortOfStock = $this->createVariant(
+            productId: $productResponse['id'],
+            warehouseData: $warehouseData
+        )->json()['data']['createVariant'];
+
+        foreach ([[$inStock, 10], [$shortOfStock, 2]] as [$variant, $amount]) {
+            $this->addVariantToChannel(
+                variantId: $variant['id'],
+                channelId: $channelResponse['id'],
+                warehouseData: $warehouseData
+            );
+            $this->addVariantToWarehouse(
+                variantId: $variant['id'],
+                warehouseId: $warehouseResponse['id'],
+                amount: $amount
+            );
+        }
+
+        $sessionId = 'queued-import-' . uniqid();
+
+        new ProcessOrderItemJob(
+            app: $app,
+            user: $user,
+            currentUserCompany: $user->getCurrentCompany(),
+            orderItems: [
+                ['variant_ean' => $inStock['ean'], 'quantity' => 5, 'variant_id' => (int) $inStock['id']],
+                ['variant_ean' => $shortOfStock['ean'], 'quantity' => 5, 'variant_id' => (int) $shortOfStock['id']],
+            ],
+            channelId: (int) $channelResponse['id'],
+            sessionId: $sessionId,
+        )->handle();
+
+        $cartItems = app('cart')->session($sessionId)->getContent();
+
+        $this->assertCount(1, $cartItems);
+        $this->assertSame(5, (int) $cartItems->first()->quantity);
     }
 
     private function getProductsCsvContent($qty = 0): string

@@ -539,16 +539,25 @@ class CardNetProcessor implements PaymentProcessorInterface, TokenizationProcess
                 );
             }
 
+            try {
+                $profile = $this->paymentProfile($customerId, $token);
+            } catch (CardNetException $e) {
+                report($e);
+                $profile = null;
+            }
+
             return new TokenizeResult(
                 success: true,
                 message: 'Card tokenized successfully.',
                 token: $token,
                 lastFour: substr($cardNumber, -4),
                 brand: strtolower($tokenResponse['Brand'] ?? $cardDetails['brand'] ?? ''),
-                raw: array_merge($tokenResponse, [
+                raw: array_merge($tokenResponse, array_filter([
                     CustomFieldEnum::CUSTOMER_ID->value => $customerId,
                     CustomFieldEnum::TOKEN->value => $token,
-                ]),
+                    CustomFieldEnum::PAYMENT_PROFILE_ID->value => $profile['PaymentProfileId'] ?? null,
+                    CustomFieldEnum::REQUIRES_ACTIVATION->value => ($profile['Enabled'] ?? true) === false,
+                ], fn ($value) => $value !== null)),
             );
         } catch (CardNetException $e) {
             return new TokenizeResult(
@@ -602,28 +611,82 @@ class CardNetProcessor implements PaymentProcessorInterface, TokenizationProcess
         }
 
         try {
-            $response = $this->service->activatePaymentProfile($customerId, $token, $activationCode);
-
-            $paymentProfileId = (int) ($response['PaymentProfileId'] ?? 0);
-
-            if ($paymentProfileId > 0) {
-                $metadata = $paymentMethod->metadata ?? [];
-                $metadata[CustomFieldEnum::PAYMENT_PROFILE_ID->value] = $paymentProfileId;
-                $paymentMethod->update(['metadata' => $metadata]);
-            }
-
-            return new ActivateResult(
-                success: true,
-                message: 'Payment method activated successfully.',
-                raw: $response,
-            );
+            $customer = $this->service->activatePaymentProfile($customerId, $token, $activationCode);
         } catch (CardNetException $e) {
+            $this->disableWhenRemovedFromCardNet($paymentMethod, $customerId, $token);
+
+            return $this->activationFailed($e);
+        }
+
+        try {
+            $profile = $this->paymentProfile($customerId, $token, $customer['PaymentProfiles'] ?? null);
+        } catch (CardNetException $e) {
+            return $this->activationFailed($e);
+        }
+
+        if ($profile === null) {
+            $this->disable($paymentMethod);
+
             return new ActivateResult(
                 success: false,
-                message: $e->getMessage(),
-                raw: $e->responseBody,
+                message: 'CardNet no longer has this card. Add it again.',
             );
         }
+
+        if (($profile['Enabled'] ?? false) !== true) {
+            return new ActivateResult(
+                success: false,
+                message: 'CardNet did not activate this card.',
+                raw: $profile,
+            );
+        }
+
+        $metadata = $paymentMethod->metadata ?? [];
+        $metadata[CustomFieldEnum::REQUIRES_ACTIVATION->value] = false;
+        $metadata[CustomFieldEnum::PAYMENT_PROFILE_ID->value] = $profile['PaymentProfileId'] ?? null;
+        $paymentMethod->update(['metadata' => $metadata]);
+
+        return new ActivateResult(
+            success: true,
+            message: 'Payment method activated successfully.',
+            raw: $profile,
+        );
+    }
+
+    private function activationFailed(CardNetException $e): ActivateResult
+    {
+        return new ActivateResult(
+            success: false,
+            message: $e->getMessage(),
+            raw: $e->responseBody,
+        );
+    }
+
+    private function paymentProfile(int $customerId, string $token, ?array $profiles = null): ?array
+    {
+        $profiles ??= $this->service->getCustomer($customerId)['PaymentProfiles'] ?? [];
+
+        return collect($profiles)->firstWhere('Token', $token);
+    }
+
+    private function disableWhenRemovedFromCardNet(PaymentMethods $paymentMethod, int $customerId, string $token): void
+    {
+        try {
+            $profile = $this->paymentProfile($customerId, $token);
+        } catch (CardNetException) {
+            return;
+        }
+
+        if ($profile === null) {
+            $this->disable($paymentMethod);
+        }
+    }
+
+    private function disable(PaymentMethods $paymentMethod): void
+    {
+        $metadata = $paymentMethod->metadata ?? [];
+        $metadata[CustomFieldEnum::DISABLED->value] = true;
+        $paymentMethod->update(['metadata' => $metadata]);
     }
 
     private function getOrCreateCustomerId(UserInterface $user, array $cardDetails): int

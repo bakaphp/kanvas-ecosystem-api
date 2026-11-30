@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Capability\Services;
 
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Capability\Models\AgentSkill;
@@ -37,7 +38,7 @@ class CapabilityProvider
     {
         $framework = $framework ?? $agent->type?->provider;
 
-        /** @var \Illuminate\Database\Eloquent\Collection<int, AgentSkill> $grants */
+        /** @var EloquentCollection<int, AgentSkill> $grants */
         $grants = AgentSkill::query()
             ->with('skill')
             ->where('agent_id', $agent->getId())
@@ -50,7 +51,8 @@ class CapabilityProvider
         return $grants
             ->filter(fn (AgentSkill $g): bool => $g->skill !== null
                 && $g->skill->is_active
-                && ! $g->skill->is_deleted)
+                && ! $g->skill->is_deleted
+                && $g->skill->isAvailableTo($agent))
             ->filter(function (AgentSkill $g) use ($framework): bool {
                 if ($framework === null) {
                     return true;

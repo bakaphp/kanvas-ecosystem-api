@@ -28,4 +28,9 @@ trait MakesFilesystemRows
 
         return $file;
     }
+
+    protected function makeFilesystemRowForCurrentCompany(string $name): Filesystem
+    {
+        return $this->makeFilesystemRow(auth()->user()->getCurrentCompany()->getId(), $name);
+    }
 }

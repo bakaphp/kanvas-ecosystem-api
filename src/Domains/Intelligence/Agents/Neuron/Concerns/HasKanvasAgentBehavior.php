@@ -30,6 +30,7 @@ use Kanvas\Intelligence\Agents\Neuron\Observability\TurnSetupStage;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Stores\KanvasMessageStore;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Capability\SkillsToolkit;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\CurrentTimeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\RenderArtifactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\DynamicSubAgentTool;
@@ -40,7 +41,9 @@ use Kanvas\Intelligence\Agents\Support\AgentReadAccessCompanies;
 use Kanvas\Intelligence\Agents\Traits\HasTemporalContext;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\Tool;
+use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Scheduling\Services\ScheduledActionTimezoneResolver;
 use Kanvas\Users\Models\Users;
@@ -104,6 +107,7 @@ trait HasKanvasAgentBehavior
         'render_artifact',
         'build_admin_link',
         'capability_lookup',
+        'load_skill',
         'tool_search',
     ];
 
@@ -136,6 +140,7 @@ trait HasKanvasAgentBehavior
     /** @var list<string> Attachment URLs/paths (image/audio/PDF) on the current turn's user prompt. */
     protected array $turnMedia = [];
     protected bool $privateUserTurn = false;
+    protected bool $unattendedTurn = false;
     protected bool $rendersArtifacts = false;
     protected ?int $inboundMessageId = null;
     protected ?string $turnId = null;
@@ -153,6 +158,11 @@ trait HasKanvasAgentBehavior
 
     /** Decided once per configuration: instructions() and context() must agree on where the time goes. */
     private ?bool $timeWithTheQuestion = null;
+
+    /** Read once per configuration: getTools() runs more than once per turn. */
+    private ?SkillsToolkit $skillsToolkit = null;
+
+    private bool $skillsToolkitResolved = false;
 
     public function setConfiguration(Agent $agent, ?Model $entity = null, ?Users $user = null): void
     {
@@ -172,6 +182,8 @@ trait HasKanvasAgentBehavior
         $this->user = $user;
         $this->companyScope = null;
         $this->timeWithTheQuestion = null;
+        $this->skillsToolkit = null;
+        $this->skillsToolkitResolved = false;
     }
 
     protected function companyScope(): ?CompanyScope
@@ -347,6 +359,26 @@ trait HasKanvasAgentBehavior
         $this->privateUserTurn = $private;
     }
 
+    public function setUnattendedTurn(bool $unattended): void
+    {
+        $this->unattendedTurn = $unattended;
+    }
+
+    public function isUnattendedTurn(): bool
+    {
+        return $this->unattendedTurn;
+    }
+
+    /**
+     * personAsking() cannot tell a person who is here from one who is not: a scheduled action runs as
+     * its recipient and a project wake as the project's owner, both real people. This is null on those
+     * turns, which the callers mark as unattended.
+     */
+    public function personAtKeyboard(): ?Users
+    {
+        return $this->unattendedTurn ? null : $this->personAsking();
+    }
+
     public function setRendersArtifacts(bool $renders): void
     {
         $this->rendersArtifacts = $renders;
@@ -384,6 +416,11 @@ trait HasKanvasAgentBehavior
         // name, whichever the subclass's tools() lists last is kept.
         $tools = $this->dedupeByName([...$this->universalTools(), ...parent::getTools()]);
 
+        $skills = $this->skillsToolkit();
+        if ($skills !== null) {
+            $tools[] = $skills;
+        }
+
         if ($this->rendersArtifacts) {
             return $tools;
         }
@@ -395,6 +432,19 @@ trait HasKanvasAgentBehavior
                 fn (object $tool): bool => ! $tool instanceof RenderArtifactTool
             )
         );
+    }
+
+    private function skillsToolkit(): ?SkillsToolkit
+    {
+        if ($this->skillsToolkitResolved || $this->agent === null) {
+            return $this->skillsToolkit;
+        }
+
+        $skills = new AgentSkillService()->skillsFor($this->agent, CapabilityFrameworkEnum::NEURON);
+        $this->skillsToolkit = $skills === [] ? null : new SkillsToolkit($this->agent, $skills);
+        $this->skillsToolkitResolved = true;
+
+        return $this->skillsToolkit;
     }
 
     /**

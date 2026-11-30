@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Jobs\Traits;
 
+use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Services\NativeChannelDeliveryService;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
@@ -58,17 +59,20 @@ trait AnnouncesPlanOutcome
     /**
      * Also say it where the plan was asked for. The Activities channel has no subscribers, so a report
      * that lands only there reaches no one.
+     *
+     * Null when nothing was posted there (no origin, or the origin is the plan's own board), which a
+     * caller that must know the person was told can tell from a posted message.
      */
     protected function alsoPostToOriginConversation(
         Plan $plan,
         string $body,
         string $verb,
         bool $mention = true
-    ): void {
+    ): ?Message {
         $origin = $plan->originChannel;
 
         if ($origin === null) {
-            return;
+            return null;
         }
 
         // The plan's own channel can already be this one; posting to both would say it twice.
@@ -77,7 +81,7 @@ trait AnnouncesPlanOutcome
         );
 
         if ($ownsIt) {
-            return;
+            return null;
         }
 
         $session = $plan->originSession;
@@ -96,7 +100,7 @@ trait AnnouncesPlanOutcome
             channel: $origin,
             // A chat thread renders by SESSION — same uuid, same `ai-chat` type — or it sits on the
             // channel outside the conversation. `plan-done-alert` is the board's verb, not this one's.
-            verb: $session !== null ? 'ai-chat' : $verb,
+            verb: $session !== null ? AgentMessageTypeEnum::CHAT->value : $verb,
             extraPayload: array_filter([
                 'plan_id' => $plan->getId(),
                 'from_ia' => true,
@@ -106,6 +110,8 @@ trait AnnouncesPlanOutcome
         )->execute();
 
         $this->deliverToTheConversation($plan, $content, $posted);
+
+        return $posted;
     }
 
     /**
@@ -137,7 +143,9 @@ trait AnnouncesPlanOutcome
                 agentClass: (string) ($agent->type?->handler ?? $agent::class),
                 content: $content,
                 agentId: $agent->getId(),
-                userId: $this->asker($plan)?->getId(),
+                // A personal chat is its user's. A shared channel's transcript belongs to whoever the
+                // conversation was opened for, so it is found by session and agent, not by the asker.
+                userId: $plan->askedInASharedConversation() ? null : $this->asker($plan)?->getId(),
             );
         } catch (Throwable $e) {
             report($e);

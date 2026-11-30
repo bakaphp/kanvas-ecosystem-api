@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Communication\Messages;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -19,8 +20,14 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Jobs\FlushMessageBurstJob;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
@@ -32,6 +39,8 @@ use Kanvas\Workflow\Models\WorkflowAction;
 use LogicException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeInbound;
+use Tests\Communication\Fixtures\FakeTransport;
+use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
 
@@ -45,7 +54,7 @@ final class ReceiveMessageActionTest extends TestCase
     use DatabaseTransactions;
     use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
 
     private ReceiverWebhook $receiver;
 
@@ -363,6 +372,36 @@ final class ReceiveMessageActionTest extends TestCase
         Queue::assertNotPushed(FlushMessageBurstJob::class);
     }
 
+    /**
+     * Whoever writes in is answered in that conversation. The lead their message opened is not a
+     * new lead to reach out to: a first message on top of the answer is a second one, by text.
+     */
+    public function testAPersonWhoWritesInIsNotAlsoSentANewLeadsFirstMessage(): void
+    {
+        $this->claim($this->connection('fake', '+18095550700'));
+        $this->defaultSmsConnection(number: '+18095550760');
+        $this->currentCompany()
+            ->set(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
+        $agent = Agent::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create([
+                'agent_type_id' => AgentType::factory()
+                    ->withAppId($this->currentApp()->getId())
+                    ->create(['provider' => 'neuron', 'handler' => SalesNeuronAgentStub::class])
+                    ->getId(),
+            ]);
+
+        $result = $this->receive($this->inbound('+18095550761', 'wamid.cold', 'Hola, sigue disponible?'));
+        $lead = Message::getById($result['message_id'])->entity(Lead::class);
+
+        $reachOut = new AgentReachOutAction($lead, agent: $agent)->execute();
+
+        $this->assertSame([], app(FakeTransport::class)->sent, 'nothing is sent on top of the answer');
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SKIPPED, $reachOut['status'] ?? null);
+        $this->assertSame('conversation_already_open', $lead->get(AgentReachOutConfigEnum::REASON->value));
+    }
+
     public function testEveryMessageOfACounterpartLandsInOneConversation(): void
     {
         $first = $this->receive($this->inbound('+18095550717', 'wamid.18', 'Hola'));
@@ -370,6 +409,37 @@ final class ReceiveMessageActionTest extends TestCase
 
         $this->assertSame($first['channel_id'], $second['channel_id']);
         $this->assertSame(1, Channel::query()->where('slug', 'fake-whatsapp-18095550717')->count());
+    }
+
+    /**
+     * "Warm" is seeded by onboarding, which not every company went through.
+     */
+    public function testACompanyWithoutTheDefaultLeadTypeStillOpensALead(): void
+    {
+        $this->companyLeadTypes()->update(['is_deleted' => 1]);
+
+        $first = $this->receive($this->inbound('+18095550741', 'wamid.41', 'Hola'));
+        $second = $this->receive($this->inbound('+18095550742', 'wamid.42', 'Hola'));
+
+        $firstLead = Message::query()->findOrFail($first['message_id'])->entity(Lead::class);
+        $secondLead = Message::query()->findOrFail($second['message_id'])->entity(Lead::class);
+        $warm = $this->companyLeadTypes()->where('name', 'Warm')->sole();
+
+        $this->assertSame($warm->getId(), $firstLead->leads_types_id);
+        $this->assertSame($warm->getId(), $secondLead->leads_types_id);
+        $this->assertSame($this->currentApp()->getId(), $warm->apps_id);
+    }
+
+    public function testALeadTypeTheReceiverNamesIsOpenedWhenTheCompanyLacksIt(): void
+    {
+        $this->receiver->update(['configuration' => ['lead_type' => 'Walk-in ' . Str::uuid()]]);
+
+        $result = $this->receive($this->inbound('+18095550743', 'wamid.43', 'Hola'));
+
+        $lead = Message::query()->findOrFail($result['message_id'])->entity(Lead::class);
+
+        $this->assertSame($this->receiver->configuration['lead_type'], $lead->type->name);
+        $this->assertSame($this->currentCompany()->getId(), $lead->type->companies_id);
     }
 
     /**
@@ -472,6 +542,49 @@ final class ReceiveMessageActionTest extends TestCase
         $this->assertNull($message->entity(Lead::class));
     }
 
+    /**
+     * An agent's own address opens no lead, but a person who has one is written to about it: the
+     * one being worked, else their latest, so the lead's AI mode and history still apply.
+     */
+    public function testAMailboxFilesAPersonOnTheLeadTheyAlreadyHave(): void
+    {
+        $person = People::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create();
+        $person->contacts()->create([
+            'contacts_types_id' => ContactTypeEnum::EMAIL->value,
+            'value' => 'past@example.com',
+            'weight' => 0,
+        ]);
+        $lead = $this->leadOf($person);
+        $closed = LeadStatus::firstOrCreate(
+            [
+                'name' => 'Lost',
+                'apps_id' => $this->currentApp()->getId(),
+                'companies_id' => $this->currentCompany()->getId(),
+            ],
+            ['is_default' => 0]
+        );
+        $lead->leads_status_id = $closed->getId();
+        $lead->saveOrFail();
+        $this->assertNull(LeadsRepository::getPeopleActiveLead($person), 'nothing is being worked');
+        $leadsBefore = $person->leads()->count();
+
+        $result = $this->receive($this->email(
+            'past@example.com',
+            'e-13',
+            'Hello again',
+            policy: InboundSenderPolicy::assistant(acceptsStrangers: false)
+        ));
+
+        $message = Message::query()->findOrFail($result['message_id']);
+
+        $this->assertTrue($person->is($message->entity()), 'the person is the first link');
+        $this->assertTrue($lead->is($message->entity(Lead::class)));
+        $this->assertSame($leadsBefore, $person->leads()->count(), 'no lead is opened');
+    }
+
     public function testAChannelWithoutAnAddressBookIsNotReceivedHereYet(): void
     {
         $this->expectException(LogicException::class);
@@ -557,6 +670,13 @@ final class ReceiveMessageActionTest extends TestCase
             ->withAppId($this->currentApp()->getId())
             ->withCompanyId($this->currentCompany()->getId())
             ->create();
+    }
+
+    private function companyLeadTypes(): Builder
+    {
+        return LeadType::query()
+            ->fromCompany($this->currentCompany())
+            ->notDeleted();
     }
 
     private function assertNothingFiledFor(string $from): void

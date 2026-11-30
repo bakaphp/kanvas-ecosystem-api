@@ -12,4 +12,5 @@ namespace Kanvas\Intelligence\Agents\Enums;
 enum AgentMessageTypeEnum: string
 {
     case AGENT_SUMMARY = 'agent_summary';
+    case CHAT = 'ai-chat';
 }

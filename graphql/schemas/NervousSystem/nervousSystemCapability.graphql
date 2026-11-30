@@ -10,8 +10,16 @@ type NervousSystemSkill {
     version: String!
     is_active: Boolean!
     agents_using_count: Int!
+    "Null for an app-wide skill, shared by every company of the app."
+    company: Company @belongsTo(relation: "company")
     created_at: DateTime!
     updated_at: DateTime
+}
+
+"APP: every company of the app sees it (app owner only). COMPANY: the caller's company only."
+enum NervousSystemSkillScope {
+    APP
+    COMPANY
 }
 
 type NervousSystemTool {
@@ -113,6 +121,8 @@ type NervousSystemAgentSkill {
     grantedBy: User @belongsTo(relation: "grantedBy")
     granted_at: DateTime!
     expires_at: DateTime
+    "When the agent last loaded this skill. Null until the first load."
+    last_used_at: DateTime
     is_active: Boolean!
     config: Mixed
     created_at: DateTime!
@@ -149,6 +159,7 @@ input CreateNervousSystemSkillInput {
     version: String
     is_active: Boolean
     apps_id: Int
+    scope: NervousSystemSkillScope = COMPANY
 }
 
 input UpdateNervousSystemSkillInput {
@@ -197,6 +208,8 @@ input GrantNervousSystemCapabilityInput {
 
 extend type Query @guard {
     nervousSystemSkills(
+        "false lists the inactive ones: deactivated skills and drafts an agent proposed."
+        is_active: Boolean = true @eq
         where: _
             @whereConditions(
                 columns: ["id", "uuid", "name", "skill_type", "is_active"]
@@ -208,7 +221,7 @@ extend type Query @guard {
     ): [NervousSystemSkill!]!
         @paginate(
             model: "Kanvas\\NervousSystem\\Capability\\Models\\Skill"
-            scopes: ["fromApp", "active"]
+            scopes: ["fromApp", "fromCompanyOrGlobal", "notDeleted"]
             defaultCount: 50
         )
 

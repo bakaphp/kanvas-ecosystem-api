@@ -4,14 +4,19 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Payments;
 
+use DomainException;
 use Exception;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Payments\Actions\CreatePaymentMethodAction;
 use Kanvas\Payments\DataTransferObjet\PaymentMethod as PaymentMethodData;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Actions\CreatePaymentAction;
+use Kanvas\Souk\Payments\Actions\EnforceCardVelocityLimitAction;
+use Kanvas\Souk\Payments\Actions\SendPaymentReceiptAction;
 use Kanvas\Souk\Payments\Contracts\ThreeDSProcessorInterface;
+use Kanvas\Souk\Payments\DataTransferObject\ThreeDSResult;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
+use Kanvas\Souk\Payments\Exceptions\CardVelocityExceededException;
 use Kanvas\Souk\Payments\Models\Payments;
 use Kanvas\Souk\Payments\Processors\ProcessorFactory;
 use RuntimeException;
@@ -22,6 +27,7 @@ class PaymentProcessorMutation
     {
         $app = app(Apps::class);
         $user = auth()->user();
+        $payment = null;
 
         try {
             $payment = Payments::getForShopper((int) $request['paymentId'], $user, $app);
@@ -30,12 +36,17 @@ class PaymentProcessorMutation
                 return ['status' => 'error', 'message' => 'Payment is already paid'];
             }
 
-            $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+            $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
 
             if ($order->isPaid()) {
                 return ['status' => 'error', 'message' => 'Order is already paid'];
             }
 
+            new EnforceCardVelocityLimitAction($payment)->execute();
+
+            $processor = ProcessorFactory::make($payment->paymentMethod?->processor, $app, $payment->company);
+
+            $previousStatus = $payment->status;
             $payment->update(['status' => PaymentStatusEnum::PROCESSING->value]);
 
             // Explicit argument wins over the flag stored at addPaymentToOrder time.
@@ -46,7 +57,6 @@ class PaymentProcessorMutation
                 $context['use_hold'] = (bool) $payment->metadata['use_hold'];
             }
 
-            $processor = ProcessorFactory::make($payment->paymentMethod?->processor, $app, $payment->company);
             $result = $processor->authorize($payment, $order, $context);
 
             return [
@@ -55,6 +65,12 @@ class PaymentProcessorMutation
                 'payment' => $payment->fresh(),
                 'data' => $result->raw,
             ];
+        } catch (CardVelocityExceededException $e) {
+            throw $e;
+        } catch (DomainException $e) {
+            $payment->update(['status' => $previousStatus]);
+
+            return ['status' => 'error', 'message' => $e->getMessage(), 'data' => []];
         } catch (Exception $e) {
             $payment?->update(['status' => PaymentStatusEnum::FAILED->value]);
 
@@ -74,10 +90,10 @@ class PaymentProcessorMutation
                 return ['status' => 'error', 'message' => 'Payment is not in authorized status. Current status: ' . $payment->status];
             }
 
-            $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+            $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
             $amount = isset($request['amount']) ? (float) $request['amount'] : null;
 
-            $processor = ProcessorFactory::make($payment->paymentMethod?->processor ?? $payment->processor, $app, $payment->company);
+            $processor = ProcessorFactory::make($payment->processorName(), $app, $payment->company);
             $result = $processor->capture($payment, $order, $amount);
 
             return [
@@ -103,7 +119,7 @@ class PaymentProcessorMutation
                 return ['status' => 'error', 'message' => 'Payment cannot be refunded. Current status: ' . $payment->status];
             }
 
-            $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+            $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
             $amount = isset($request['amount']) ? (float) $request['amount'] : null;
 
             $processor = ProcessorFactory::make($payment->paymentMethod?->processor, $app, $payment->company);
@@ -132,9 +148,9 @@ class PaymentProcessorMutation
 
         try {
             $payment = Payments::getByIdFromCompanyApp((int) $request['paymentId'], $user->getCurrentCompany(), $app);
-            $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+            $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
 
-            $processor = ProcessorFactory::make($payment->paymentMethod?->processor ?? $payment->processor, $app, $payment->company);
+            $processor = ProcessorFactory::make($payment->processorName(), $app, $payment->company);
             $result = $processor->void($payment, $order);
 
             return [
@@ -160,14 +176,17 @@ class PaymentProcessorMutation
                 return ['success' => true, 'message' => 'Payment is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
             }
 
-            $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+            $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
 
             if ($order->isPaid()) {
                 return ['success' => true, 'message' => 'Order is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
             }
 
+            new EnforceCardVelocityLimitAction($payment)->execute();
+
             $context = ['browser_info' => $request['browserInfo'] ?? []];
             $result = $this->resolveThreeDSProcessor($payment, $app)->startChallenge($payment, $order, $context);
+            $this->sendReceiptWhenPaid($order, $payment, $result);
 
             return [
                 'success' => $result->success,
@@ -175,6 +194,8 @@ class PaymentProcessorMutation
                 'status' => $result->status,
                 'data' => array_merge($result->data, ['raw' => $result->raw]),
             ];
+        } catch (CardVelocityExceededException $e) {
+            throw $e;
         } catch (Exception $e) {
             return ['success' => false, 'message' => $e->getMessage(), 'status' => PaymentStatusEnum::FAILED->value, 'data' => null];
         }
@@ -223,7 +244,10 @@ class PaymentProcessorMutation
                 ],
             ];
 
+            new EnforceCardVelocityLimitAction($payment)->execute();
+
             $result = $this->resolveThreeDSProcessor($payment, $app)->startChallenge($payment, $order, $context);
+            $this->sendReceiptWhenPaid($order, $payment, $result);
 
             return [
                 'success' => $result->success,
@@ -235,6 +259,8 @@ class PaymentProcessorMutation
                     'payment_id' => $payment->id,
                 ],
             ];
+        } catch (CardVelocityExceededException $e) {
+            throw $e;
         } catch (Exception $e) {
             return [
                 'success' => false,
@@ -309,7 +335,7 @@ class PaymentProcessorMutation
                 return ['success' => true, 'message' => 'Payment is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
             }
 
-            $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+            $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
 
             if ($order->isPaid()) {
                 return ['success' => true, 'message' => 'Order is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
@@ -317,6 +343,7 @@ class PaymentProcessorMutation
 
             $context = is_array($request['metadata'] ?? null) ? $request['metadata'] : [];
             $result = $this->resolveThreeDSProcessor($payment, $app)->finalizeChallenge($payment, $order, $context);
+            $this->sendReceiptWhenPaid($order, $payment, $result);
 
             return [
                 'success' => $result->success,
@@ -337,7 +364,7 @@ class PaymentProcessorMutation
             if (isset($request['paymentId'])) {
                 $user = auth()->user();
                 $payment = Payments::getForShopper((int) $request['paymentId'], $user, $app);
-                $order = $payment->order ?? throw new RuntimeException('Order not found for this payment');
+                $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
             } else {
                 $order = Order::where([
                     'apps_id' => $app->getId(),
@@ -348,7 +375,7 @@ class PaymentProcessorMutation
                     ?? throw new RuntimeException('No payment found for this order');
             }
 
-            $processor = ProcessorFactory::make($payment->paymentMethod?->processor ?? $payment->processor, $app, $payment->company);
+            $processor = ProcessorFactory::make($payment->processorName(), $app, $payment->company);
             $result = $processor->verify($payment, $order);
 
             return [
@@ -363,9 +390,18 @@ class PaymentProcessorMutation
         }
     }
 
+    private function sendReceiptWhenPaid(Order $order, Payments $payment, ThreeDSResult $result): void
+    {
+        if ($result->status !== PaymentStatusEnum::PAID->value) {
+            return;
+        }
+
+        SendPaymentReceiptAction::trySend($order, $payment);
+    }
+
     private function resolveThreeDSProcessor(Payments $payment, Apps $app): ThreeDSProcessorInterface
     {
-        $processorName = $payment->paymentMethod?->processor ?? $payment->processor;
+        $processorName = $payment->processorName();
         $processor = ProcessorFactory::make($processorName, $app, $payment->company);
 
         if (! ($processor instanceof ThreeDSProcessorInterface)) {

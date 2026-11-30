@@ -19,4 +19,9 @@ enum ConfigurationEnum: string
     case STRIPE_SHARED_APP_ACCOUNT = 'stripe_shared_app_account';
     case STRIPE_SESSION_REQUIRE_DESTINATION = 'STRIPE_SESSION_REQUIRE_DESTINATION';
     case PAYMENT_LINK_RECEIVER_ID = 'stripe_payment_link_receiver_id';
+    case CASHIER_RECEIVER_ID = 'stripe_cashier_receiver_id';
+    /** On a receiver: the events its endpoint was last registered with, so re-registering can add new ones. */
+    case STRIPE_WEBHOOK_EVENTS = 'stripe_webhook_events';
+    /** Company opt-in: a payment link creates a Stripe invoice (Stripe bills a fee for each) whose PDF is kept as the receipt. */
+    case STRIPE_INVOICE_RECEIPTS = 'stripe_invoice_receipts';
 }

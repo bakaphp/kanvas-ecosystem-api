@@ -44,10 +44,16 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
 2. **System accounts are undeletable.** AR, AP, Cash, Sales Tax Payable, Retained Earnings, Due to Employees — marked `is_system=true` on `accounts`. Delete attempts throw.
 3. **Period close gates posting.** `PostJournalEntryAction` checks `fiscal_period.status='open'` for the posted_at date. Soft-closed requires `accounting.post_to_closed_period` Bouncer ability. Hard-closed rejects.
 4. **Externally-imported JEs are authoritative.** When QBO/NetSuite/Xero ship their own JournalEntry rows, the connector uses `CreateOrUpdateJournalEntryFromExternalAction` directly — never re-derives from sub-ledger Actions. The source's GL is the truth.
-5. **JE-line currency matches account currency when set.** Foreign-currency bank accounts post lines in their currency, never the company base.
+5. **Every JE line posts to an account of its own company, in a currency the account takes.** `PostJournalEntryAction` checks both for every sub-ledger. An account kept in the ledger's currency (`AccountResolverService::ledgerCurrency()`, the currency the chart was seeded with) takes a document in any currency, since the base amounts carry its value; an account kept in another currency (a foreign-currency bank account) only takes lines in that currency.
 6. **Billable + Vendor snapshots are immutable post-issue.** Customer renames/address changes don't propagate to historical invoices — the snapshot fields freeze at Issue. `AmendInvoiceAction` is the only post-issue mutator and emits an `accounting.invoice.amended` diff event.
 7. **Reversals preserve history.** Payment reversals flip `invoice_payment_allocations.status='reversed'` — never row-delete. JE reversals are mirror JEs (`is_reversal_of` set), never row-edit.
 8. **Money precision: `DECIMAL(18,4)`. FX precision: `DECIMAL(20,10)`.** Half-up rounding at display only — stored values keep full 4-decimal precision.
+9. **A document is posted, received or paid on its locked row.** Issue and receive post nothing when the copy in hand is older than the row (`lockedStatusIsUnchanged()`), and a payment is checked against the balance under the document's row lock (`LocksDocumentRow`), so a retry, a double click or two requests never post twice or pay past the balance. Recomputing what a document has paid (`PayableMarkAsPaidExecutorService`) takes the same lock before it sums: the sum and the save are two statements, and a payment committed between them would be overwritten. Editing a draft follows the same rule: `UpdateInvoiceAction` and `UpdateBillAction` refuse a copy whose row was issued or received meanwhile.
+10. **A payment never pays more than it is worth.** One recorded elsewhere (a bank match, a provider webhook) and allocated to several documents is capped at its own amount, in the ledger currency, across invoices and bills together, only pays documents of its company, and settles nothing once reversed or failed (`GuardsPaymentAllocation`). A payment only settles documents of its direction: money received settles invoices, money paid out settles bills. Its entry debits or credits the ledger account of the bank it names; the cash sub-type is only the fallback.
+11. **The `accounting` connection runs at READ COMMITTED** (`config/database.php`, `DB_ACCOUNTING_ISOLATION_LEVEL`). Every guard here is a row lock followed by reads, and under MySQL's default a read inside a caller's transaction answers from the snapshot that transaction took at its first read: the lock is held and the data is still stale. Reading committed rows on every statement is what makes a lock enough, and gap locks are left to foreign-key and duplicate-key checks. It does not make two statements one: a read followed by a write still needs the row lock. Do not rely on a repeatable snapshot inside a Scribe transaction, and never guard with a locking read over an index range.
+12. **Money is computed and printed through `Baka\Support\Money`** (`of()`, `sum()`, `stored()`, `toBase()`, `format()`); and every other number through `Baka\Support\Number` (Laravel's `Number` plus ours: `format()` for one shown to a person, `withoutTrailingZeros()` for a quantity with no separators). No `round()`, float sums or bare `number_format()` on an amount in new code. The exception is `number_format($x, 2, '.', '')` in `Banking/` and `SowConsistencyService`: those strings are compared or hashed (a statement line's dedup key), so their bytes must not change.
+13. **An imported invoice's paid amount is dated.** Its payments stay in the source system, so `ImportInvoiceFromExternalAction` notes each amount that system reports with its day (`Invoice::recordExternalPaid()`, `metadata.external_paid_history`); what the invoice already had paid before its first note is kept undated and counts as paid on every day. A past-day aging reads that history, not today's paid amount, and a refund that reopens the invoice clears `paid_at`.
+14. **No amount is booked at an assumed rate.** A document in another currency than the ledger needs the published rate (`FxRateService::conversionRate()`, the pair or its inverse); without one the action refuses. Recurring invoices follow it too.
 
 ## Cross-domain rules (the easiest ones to violate)
 
@@ -66,6 +72,8 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   the tenant edits them in the template UI; the two names share one file so an invoice restyle never
   touches quotes. `Scribe\Documents\Enums\ConfigurationEnum::{INVOICE,QUOTE}_PDF_TEMPLATE` naming any
   other stored template wins over the rows.
+  Both layouts take the company block (logo, address, contact) from `DocumentIssuerBlock`, which the payment
+  receipt layout shares too.
   One service, not two: the documents differ only in title, number field, due-vs-valid-until and
   amount-paid, and two layouts would drift. **Rendering is not sending.** Sending lives in
   `Scribe/Delivery/`: a document reaches a customer only as an ActionEngine engagement on the document
@@ -99,6 +107,16 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   Per tenant: `scribe:setup-document-actions {app_id} {company_id?}`. Links shorten through the
   company's short.io integration, else the app's; the page base URL is the company's
   `link_page_base_url`, else the app's `NEW_ACTION_PAGE_V4` (`ShortIoConfigurationService`).
+- **A payment receipt is the document for money received, one per confirmed customer payment.**
+  `CreatePaymentReceiptAction` (`Scribe/PaymentReceipts/`) numbers it from the company's own `payment_receipt`
+  sequence (7 digits by default) and freezes the invoices the payment covered; asking again for the same payment
+  returns the same receipt. Only a `cleared` inbound payment applied to invoices gets one. The one-page Spanish
+  PDF is the `scribe-payment-receipt` Twig row (packaged fallback `resources/views/pdf/scribe-payment-receipt.twig`),
+  labelled `RD$` / `US$` by currency. Per company: the name under "Recibido por" is the setting
+  `payment-receipt-received-by`; the signature and seal are company files named `payment_receipt_signature` and
+  `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
+  left out stays, an empty name clears it) and `scribePaymentReceiptSettings` reads them. The AR agent's `generate_payment_receipt` issues it right after
+  `apply_ar_payment`.
 - **A company's SOW layouts are named versions with a switchable default.** Company-level template rows
   `scribe-sow-{version}` (`CompanySowTemplateService`), the default a pointer in the company setting
   `scribe_sow_default_template` (none = the app's stock `scribe-sow`), so switching never overwrites a layout. The AR
@@ -118,7 +136,97 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   trait and `@cacheRedis` serves the pre-upload payload forever. Guarded by
   `ScribeGraphQLSurfaceTest::test_every_scribe_document_exposing_files_is_wired_for_cache_invalidation`.
   `JournalEntry` is deliberately out — it extends `EloquentModel` directly, not the Scribe `BaseModel`,
-  so it has no `HasFilesystemTrait`; `PurchaseOrder` and `BankTransaction` have no GraphQL type at all yet.
+  so it has no `HasFilesystemTrait`; `BankTransaction` has no GraphQL type at all yet.
+- **A purchase order is either mirrored from an ERP or issued by the company.** The mirror (`source` not `kanvas`,
+  `document_status` null) stays read-only reference data for bill matching. An order the company issues has
+  `source = kanvas`, a `document_status` (`PurchaseOrderStatusEnum`, gated by `PurchaseOrderStateMachineService`:
+  draft → pending_approval/approved → sent → partially_received → received, cancelled only before goods arrive) and a
+  number from its own `purchase_order` sequence (`PO-` prefix). `Create/Update/CancelPurchaseOrderAction` only touch
+  orders where `isIssuedByCompany()`; editing is draft-only and writes only the fields it was sent (the DTO's
+  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. The AP agent drives them
+  with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
+  `createScribePurchaseOrder`, `updateScribePurchaseOrder` and `cancelScribePurchaseOrder`. Approval runs on the
+  generic approvals engine: `SubmitPurchaseOrderForApprovalAction` opens an `approve_purchase_order` request with the
+  vendor's approvers (it refuses when the company has no policy, which `SeedScribeApprovalPoliciesAction` now seeds
+  with `ApprovePurchaseOrderHandler`: approving moves the order to approved, rejecting back to draft, and an expired
+  request returns it to draft; the reason goes to `internal_notes` (`PurchaseOrder::returnToDraft()`), never to
+  `notes`, which prints on the vendor's PDF). These actions lock the order row like the others. `SendPurchaseOrderAction` renders the PDF (`PurchaseOrderPdfService`, the
+  `scribe-purchase-order` Twig row with a packaged fallback), emails it to the given addresses through the company's
+  SMTP settings, and only then marks the order sent; a sent order can be sent again. The AP agent holds
+  `send_purchase_order` only while a person is asking, like its other tools that act on an inbound email's word,
+  and the tool sends only to the email on file of a person linked to the order's vendor (or an admin-allowed
+  domain): one address outside that refuses the whole send. The GraphQL mutation takes the addresses a user types. Tools
+  `submit_purchase_order_for_approval`, `send_purchase_order` and `generate_purchase_order_pdf` (approving is the
+  existing `approve_pending_item`); GraphQL `submitScribePurchaseOrderForApproval`, `approveScribePurchaseOrder`,
+  `rejectScribePurchaseOrder`, `sendScribePurchaseOrder` and `generateScribePurchaseOrderPdf`. Receiving:
+  `ReceivePurchaseOrderAction` records what arrived per order line on a `GR-` receipt (its own `goods_receipt`
+  sequence), keeps each line's received and open quantities, and moves a sent order to partially received and then
+  received; more than the open quantity is refused, within the company setting
+  `scribe-po-over-receipt-tolerance-percent` when it has one. `PurchaseOrderMatchService` is the three-way match of a
+  vendor bill with the order and what was received: same vendor and currency, every bill line on the order (paired by
+  SKU, else description), none billing more than was received, and unit prices within
+  `scribe-po-price-tolerance-percent`. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
+  (`bills.purchase_order_id`) only on a clean match, and a bill created or edited with `purchase_order_id` keeps the link only while it still matches (`KeepsPurchaseOrderLinkMatched`: a link that does not match is dropped with a staff note, an ERP-mirrored order keeps its link). One product on several order lines is matched as one quantity, grouped by the order line's own SKU (else description) so a bill naming it both ways draws on the same receipts, and units are billed at a price only as far as units arrived at that price, each received unit counted once even when the price tolerance lets two billed prices agree with it (billed units are placed cheapest first on the cheapest receipts their price agrees with). Quantities and prices are compared as exact decimals (`Baka\Support\Money::of()`), never as floats with an epsilon. What the other bills linked to the order already bill counts against what was received, so
+  the same goods are not billed twice. Receiving and linking run under the order's row lock. The AP agent holds
+  `receive_purchase_order` only while a person is asking: a receipt is what a bill is matched against, so a vendor's
+  own email saying the goods arrived must not record one.
+  Tools `receive_purchase_order` and `match_bill_to_purchase_order` (`find_purchase_order` now lists the receipts);
+  GraphQL `receiveScribePurchaseOrder`, `matchScribeBillToPurchaseOrder` and `linkScribeBillToPurchaseOrder`.
+- **A sales order is what a customer committed to buy, and it passes two gates before anything ships.** It is the
+  customer's own purchase order (`customer_po`) or our proforma returned signed and stamped (`signed_proforma`, which
+  takes its lines, currency and number from the quote). `RegisterCustomerPoAction` numbers it from its own `sales_order`
+  sequence (`SO-`) as `received`; `ReviewSalesOrderAction` compares it with its quote (lines matched by position: the product by SKU, else by
+  description, then quantity and price) and the agreed terms, and every difference stays open until `ResolveSalesOrderDifferenceAction` records how it was clarified.
+  Gate 1, `ConfirmSalesOrderAction`: a review with no open difference, a valid commitment
+  (`SalesOrderValidityService`: an authorized signer, plus stamp and date, matching legal identity and initialed pages
+  for a signed proforma) and Operations' word that it is feasible. Gate 2: `AcceptSalesOrderAction` with firm etd and
+  eta, or `ReturnSalesOrderAction` with a reason, which goes back to Commercial (editing a returned order puts it back
+  to `received` and voids the review; an edit can also attach the quote, which has to be the customer's own). An
+  action is refused on an order already in its target state (`SalesOrderStateMachineService::assertTransition`), so
+  nothing is accepted, shipped or delivered twice. Every order action re-reads the order under its row lock first
+  (`LocksDocumentRow`), so a copy loaded before another request moved the order is judged on what the order is now,
+  and an edit writes only the fields it was sent. The re-read is the locking read itself (a plain `refresh()` answers
+  from the transaction's snapshot, which can be older than the lock), and an action that depends on a second row
+  locks it too, order first and then invoice, before it reads anything else. Never guard with a locking read over an
+  index range instead: it gap-locks and deadlocks parallel writers. Cancel works until it ships. Shipping:
+  `CheckShippingDocumentsAction` cross-checks the order, the commercial invoice, the packing list and the draft bill of
+  lading (`ShippingDocumentsCheckService`, lines by position and by product; the invoice has to be a commercial invoice no
+  other order uses, and a different currency is a difference) and stores its differences in `documents_check` with
+  the invoice's fingerprint (customer, document type, currency, total and lines), resolved
+  with `ResolveSalesOrderDifferenceAction` and `DifferenceSourceEnum::DOCUMENTS`; `RecordShipmentAction` needs that
+  check with nothing open, the invoice unchanged since it (an edited invoice is checked again), the invoice issued
+  and the order's `payment_terms_days`. Goods ship against a final invoice: the check may run on a draft while it is
+  being corrected, but a draft is refused at the bill of lading, and from then on the invoice is frozen like any
+  issued invoice (`UpdateInvoiceAction` refuses it; a correction is a credit or debit note). The shipment locks the
+  invoice row before it reads it, ships the order, and moves the chosen invoice's due
+  date to the BL date plus the term (`SetInvoiceDueFromBlAction`, always an `AmendInvoiceAction` so the change is on the ledger with the BL as its
+  reason; an invoice paid before departure keeps its date, a voided one refuses the shipment). The documents package is due the earlier of 3 business days after the BL and 5 days before
+  the arrival. `ConfirmDeliveryAction` takes the proof-of-delivery reference and a date not before the bill
+  of lading, and `CloseSalesOrderAction` needs the
+  invoice paid. `SalesOrderCollectionPlanService` lists the follow-up days from the BL date (30, 40, 45, the due step,
+  55, 65, 80). The AR agent drives it with `register_customer_po`, `update_customer_order`, `review_customer_po`,
+  `resolve_po_difference`,
+  `confirm_customer_order`, `answer_customer_order`, `cancel_customer_order`, `find_customer_order`,
+  `list_customer_orders`, `check_shipping_documents`, `record_shipment`, `mark_documents_package_sent`,
+  `confirm_delivery`, `close_customer_order` and `get_collection_plan`; GraphQL is `registerScribeCustomerPo` and the
+  matching update, review, resolve, confirm, accept, return, cancel, check-documents, record-shipment, package-sent,
+  delivery and close mutations. Credit: a customer's limit is two organization settings
+  (`scribe-credit-limit-amount` and `-currency`, `CreditConfigurationEnum`; none means no limit is checked) and the
+  company setting `scribe-credit-hold-days` (80 by default). The hold counts from day 0 of the payment term (the bill
+  of lading date, or the invoice date without one) and only for an invoice already overdue (`firstHoldDay`: the hold days, never before the term plus one, so a
+  120-day term holds from day 121); the collection plan reads the same rule, so the day it names is the day the
+  gates start refusing. `CustomerCreditService` adds the open
+  invoices and the confirmed, accepted, shipped or delivered orders whose amount no invoice carries yet (none, a
+  draft or a voided one), converted to the limit's currency with the published FX rates; a missing rate refuses the
+  decision instead of guessing. Gate 1 (`ConfirmSalesOrderAction`) refuses a
+  customer on hold or an order that does not fit what is left, and the confirmations of one customer run one at a
+  time (`oneDecisionAtATime`), so two orders never both take the same remaining credit; gate 3 (`ReleaseDocumentsAction`, the original BL or
+  telex release) refuses overdue invoices, a limit exceeded or a hold. Releasing is recorded but does not block the
+  delivery. Margin checks are not in. `OrderKpiService` computes the order-to-cash indicators from the order
+  timestamps (acceptance in 72 hours, where an order still unanswered past them counts against it, returns, right first time, shipping, documents package, perfect delivery,
+  collection in the term and average days); the 4-hour hand-off is not measured because it has no event of its own.
+  Tools `set_customer_credit_limit`, `check_customer_credit`, `release_shipping_documents` and `order_kpis`; GraphQL
+  `setScribeCustomerCreditLimit` (admin), `scribeCustomerCredit`, `releaseScribeDocuments` and `scribeOrderKpis`.
 - **Regional compliance** (NCF for DR, CFDI for MX, NFE for BR, …) lives in a single `regional_compliance` JSON column on invoices/bills/quotes/sales_receipts, validated by per-country validator services in `Scribe/Regional/Validators/{Country}/{Code}Validator`. NOT custom fields (those are tenant-choice extensions); NOT dedicated DR-only columns (schema bloat).
 - **Electronic invoicing state is NOT in that JSON.** `regional_compliance.do_ecf` holds only the pre-issuance
   choices (`EcfCompliance::draftSettings()`: type, export, purchase order, withholding, foreign payment). From
