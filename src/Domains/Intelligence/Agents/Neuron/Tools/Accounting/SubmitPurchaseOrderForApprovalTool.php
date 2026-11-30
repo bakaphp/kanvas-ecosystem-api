@@ -73,6 +73,7 @@ class SubmitPurchaseOrderForApprovalTool extends Tool
 
         return [
             'submitted' => true,
+            'purchase_order_id' => $submitted->getId(),
             'order_number' => $submitted->order_number,
             'document_status' => $submitted->document_status->value,
             'approvers' => $submitted->pendingApproval()?->pendingApproverEmails() ?? [],
