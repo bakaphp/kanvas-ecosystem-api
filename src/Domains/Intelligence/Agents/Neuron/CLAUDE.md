@@ -280,7 +280,12 @@ them again on every retrieval of the agent, so a per-run filter can narrow but n
 (`recallMemoryScope()`): a `ConversesWithCustomer` agent gets `recordMemoryScope()`, the record it is on
 (and a Lead's person, which every channel session of that prospect is keyed to), so it remembers and
 improves with its customer and never sees another prospect (`CustomerFacingAgentMemoryTest`); no record
-in scope on a customer surface means no recall at all. An internal agent recalls the raw conversations
+in scope on a customer surface means no recall at all. Of that record it reads only what a
+customer-facing agent wrote (`customerSurfaceMemoryScope()`, `agent_id` in
+`AgentsRepository::getCustomerFacingIds()`): a teammate's AI Assist chat about the lead and the ledger
+outcomes of staff-side automation carry the same record, and recalled on a customer's one-word text
+they read as the customer's own earlier conversation (a prospect was answered as if he were the
+salesperson, lead 842928, 2026-11-30). An entry with no writing agent stays out. An internal agent recalls the raw conversations
 **its own human** had with any agent, plus everything the company kept on purpose: saved memories
 (`remember`) and ledger outcomes. What Jenn told agent B is hers; a fact she asked an agent to remember,
 or a plan it approved, is the company's (`InternalAgentMemoryPrivacyTest`, Max's decision 2026-10-04).
