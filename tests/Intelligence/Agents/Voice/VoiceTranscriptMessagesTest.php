@@ -68,10 +68,15 @@ final class VoiceTranscriptMessagesTest extends TestCase
         $phone = $this->uniquePhone();
         $people = $this->capture($agent, $phone);
 
-        $this->recordWithLists($agent, $phone, 'CAsections', [
-            'actionItems' => ['Agent: text the price of the Civic', 'Rafael: bring the trade-in title'],
-            'keyQuestions' => ['Do you finance?'],
-        ]);
+        $this->recordWithLists(
+            $agent,
+            $phone,
+            'CAsections',
+            [
+                'actionItems' => ['Agent: text the price of the Civic', 'Rafael: bring the trade-in title'],
+                'keyQuestions' => ['Do you finance?'],
+            ]
+        );
 
         $this->assertSame(
             self::SUMMARY . "\n\n"
@@ -88,10 +93,15 @@ final class VoiceTranscriptMessagesTest extends TestCase
         $people = $this->capture($agent, $phone);
         $many = array_map(fn (int $i): string => "Topic {$i}", range(1, 15));
 
-        $this->recordWithLists($agent, $phone, 'CAclean', [
-            'actionItems' => ['  ', 'Agent: call back', 'Agent: call back', 42, str_repeat('x', 400)],
-            'topics' => $many,
-        ]);
+        $this->recordWithLists(
+            $agent,
+            $phone,
+            'CAclean',
+            [
+                'actionItems' => ['  ', 'Agent: call back', 'Agent: call back', 42, str_repeat('x', 400)],
+                'topics' => $many,
+            ]
+        );
 
         $content = (string) $this->messagesOn($people)->first()->message['content'];
         $this->assertStringContainsString(
@@ -110,7 +120,13 @@ final class VoiceTranscriptMessagesTest extends TestCase
         $phone = $this->uniquePhone();
         $people = $this->capture($agent, $phone);
 
-        $this->recordWithLists($agent, $phone, 'CAnosumlists', ['topics' => ['Civic']], summary: null);
+        $this->recordWithLists(
+            $agent,
+            $phone,
+            'CAnosumlists',
+            ['topics' => ['Civic']],
+            summary: null
+        );
 
         $content = (string) $this->messagesOn($people)->first()->message['content'];
         $this->assertStringStartsWith('Agent: Hi, this is Sally', $content);
@@ -122,11 +138,19 @@ final class VoiceTranscriptMessagesTest extends TestCase
         $phone = $this->uniquePhone();
         $people = $this->capture($agent, $phone, name: 'Rafael White');
 
-        $this->recordWithLists($agent, $phone, 'CAfile', ['keyQuestions' => ['Do you finance?']]);
+        $this->recordWithLists(
+            $agent,
+            $phone,
+            'CAfile',
+            ['keyQuestions' => ['Do you finance?']]
+        );
 
         $files = $this->messagesOn($people)->first()->files()->get();
         $this->assertCount(1, $files);
-        $this->assertSame('call-inbound-rafael-white-' . now('UTC')->format('Y-m-d') . '.md', $files->first()->name);
+        $this->assertSame(
+            'call-inbound-rafael-white-' . now('UTC')->format('Y-m-d') . '.md',
+            $files->first()->name
+        );
 
         $paths = $this->disk->allFiles();
         $this->assertCount(1, $paths);
@@ -426,9 +450,13 @@ final class VoiceTranscriptMessagesTest extends TestCase
 
         $this->assertSame('success', $result['status']);
         $this->assertSame(1, $result['saved']);
+        $message = Message::query()
+            ->where('slug', 'voice-CAruntime')
+            ->latest('id')
+            ->first();
         $this->assertStringEndsWith(
             "Action items:\n- Agent: confirm Tuesday at 4 PM\n\nTopics:\n- 2021 Civic",
-            (string) Message::query()->where('slug', 'voice-CAruntime')->latest('id')->first()->message['content']
+            (string) $message->message['content']
         );
     }
 

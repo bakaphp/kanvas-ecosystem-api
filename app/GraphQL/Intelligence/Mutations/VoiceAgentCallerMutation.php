@@ -49,7 +49,7 @@ class VoiceAgentCallerMutation
     }
 
     /**
-     * @param array{agent_uuid: string, phone: string, call_sid: string, direction?: string|null, turns: list<array{role: string, text: string}>, summary?: string|null} $args
+     * @param array{agent_uuid: string, phone: string, call_sid: string, direction?: string|null, turns: list<array{role: string, text: string}>, summary?: string|null, action_items?: list<string>|null, key_questions?: list<string>|null, topics?: list<string>|null} $args
      *
      * @return array<string, mixed>
      */

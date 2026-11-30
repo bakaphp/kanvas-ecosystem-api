@@ -247,7 +247,7 @@ class RecordVoiceTranscriptAction
      */
     private function transcriptDocument(People $people, ?string $notes, array $turns): string
     {
-        $caller = $this->callerName($people);
+        $caller = VoiceCallerLookupService::knownName($people) ?? 'the caller';
         $headline = sprintf(
             'Call%s with %s on %s UTC',
             $this->direction !== null ? " ({$this->direction})" : '',
@@ -268,7 +268,7 @@ class RecordVoiceTranscriptAction
      */
     private function transcriptFileName(People $people): string
     {
-        $name = $this->knownName($people);
+        $name = VoiceCallerLookupService::knownName($people);
         $caller = $name !== null ? Str::slug(Str::limit($name, 40, '')) : '';
         if ($caller === '') {
             $caller = substr(Str::digitsOnly($this->phone), -4);
@@ -276,21 +276,6 @@ class RecordVoiceTranscriptAction
         $parts = ['call', Str::slug($this->direction ?? 'voice'), $caller, now('UTC')->format('Y-m-d')];
 
         return implode('-', array_filter($parts)) . '.md';
-    }
-
-    private function callerName(People $people): string
-    {
-        return $this->knownName($people) ?? 'the caller';
-    }
-
-    /**
-     * The caller's name, or null while a placeholder (the phone, "Unknown") stands in for it.
-     */
-    private function knownName(People $people): ?string
-    {
-        $name = Str::trimToNull($people->getDisplayName());
-
-        return $name === null || VoiceCallerLookupService::isPlaceholderName($name) ? null : $name;
     }
 
     /**
