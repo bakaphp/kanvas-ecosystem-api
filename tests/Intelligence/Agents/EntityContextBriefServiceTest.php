@@ -6,6 +6,8 @@ namespace Tests\Intelligence\Agents;
 
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -52,6 +54,26 @@ class EntityContextBriefServiceTest extends TestCase
         $this->assertSame('closed', $brief['state']);
         $this->assertStringContainsString('status: Lost', $text);
         $this->assertStringContainsString('state: closed', $text);
+    }
+
+    /**
+     * A fresh company: the rooftop map is a company setting, which lands in Redis and never rolls back.
+     */
+    public function testALeadBriefCarriesTheLotItIsAssignedTo(): void
+    {
+        $company = Companies::factory()->create();
+        $company->set(ConfigurationEnum::LEAD_DEALER_TAGS->value, [
+            ['tag' => 'Store North', 'stock_prefixes' => ['N']],
+            ['tag' => 'Store South', 'stock_prefixes' => ['S']],
+        ]);
+        $lead = Lead::factory()->withAppId(app(Apps::class)->getId())->withCompanyId($company->getId())->create();
+
+        $this->assertArrayNotHasKey('lot', new EntityContextBriefService()->brief($lead));
+
+        $lead->addTags(['vip', 'Store North']);
+
+        $this->assertSame('Store North', new EntityContextBriefService()->brief($lead)['lot']);
+        $this->assertStringContainsString('lot: Store North', new EntityContextBriefService()->renderText($lead));
     }
 
     public function testADealBriefCarriesItsNamedStatusAndWhetherItIsOpen(): void

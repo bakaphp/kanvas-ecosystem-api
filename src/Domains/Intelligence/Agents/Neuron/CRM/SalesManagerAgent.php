@@ -57,6 +57,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadContactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadCustomFieldsTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadLotTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadStatusTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetOrganizationAddressTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetOrganizationCustomFieldsTool;
@@ -139,6 +140,7 @@ class SalesManagerAgent extends SystemUserAgent
         $core[] = new SetLeadStatusTool()->withContext($app, $company, $user);
         $core[] = new AddLeadNoteTool()->withContext($app, $company, $user);
         $core[] = new TagLeadTool()->withContext($app, $company, $user);
+        $core[] = new SetLeadLotTool()->withContext($app, $company, $user);
         $core[] = new FindPersonTool()->withContext($app, $company, $user);
         $core[] = new FindPeopleBulkTool()->withContext($app, $company, $user);
         $core[] = new ListPeopleTool()->withContext($app, $company, $user);

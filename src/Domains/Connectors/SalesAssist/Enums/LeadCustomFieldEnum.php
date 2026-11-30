@@ -17,4 +17,5 @@ enum LeadCustomFieldEnum: string
     case DEALER_TAG_TRIGGER = 'dealer_tag_trigger';
     case DEALER_TAG_OWNER_ID = 'dealer_tag_owner_id';
     case DEALER_TAG_STOCK_NUMBER = 'dealer_tag_stock_number';
+    case DEALER_TAG_NOTED = 'dealer_tag_noted';
 }
