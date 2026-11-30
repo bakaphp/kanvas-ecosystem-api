@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event as EventFacade;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
@@ -2198,12 +2199,13 @@ class FollowUpLeadActionTest extends TestCase
         );
     }
 
-    public function testProviderErrorFallbackReachesOutcomeReasonWithoutLeakingRawException(): void
+    public function testFailedAgentTurnIsReportedOnceWithItsRealCause(): void
     {
-        // Force the provider to throw so RunNeuronChatAction's catch block fires and returns its
-        // humanized fallback. The follow-up action's invalid-JSON catch bubbles that fallback into
-        // outcome.reason — but the raw exception class/message must never appear in it, since that
-        // string is also what a live-chat channel would show a real user.
+        // The reply feeds a JSON parser, not a person: with the prose fallback a dead provider key reached
+        // Sentry as "Follow-up agent returned non-JSON. Raw: What do you mean?" and the turn was reported
+        // a second time by RunNeuronChatAction.
+        Exceptions::fake();
+
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             ['type' => 'sms', 'enabled' => true, 'template_name' => null],
@@ -2211,7 +2213,7 @@ class FollowUpLeadActionTest extends TestCase
         $lead = $this->seedLeadWithStageConfig($cfg);
         $this->seedSessionAndChannel($lead, 'sms');
 
-        FollowUpAgentStub::$throwOnChat = new \RuntimeException('Simulated Gemini timeout');
+        FollowUpAgentStub::$throwOnChat = new RuntimeException('Simulated Gemini timeout');
 
         try {
             $outcome = new FollowUpLeadAction(
@@ -2225,10 +2227,13 @@ class FollowUpLeadActionTest extends TestCase
         }
 
         $this->assertSame(FollowUpOutcomeKindEnum::SKIPPED, $outcome->kind);
-        $this->assertStringStartsWith('agent_call_failed: ', (string) $outcome->reason);
-        $this->assertStringContainsString('I ran into a hiccup processing that', (string) $outcome->reason);
-        $this->assertStringNotContainsString('RuntimeException', (string) $outcome->reason);
-        $this->assertStringNotContainsString('Simulated Gemini timeout', (string) $outcome->reason);
+        $this->assertSame('agent_call_failed: Simulated Gemini timeout', $outcome->reason);
+
+        Exceptions::assertReportedCount(1);
+        Exceptions::assertReported(
+            fn (RuntimeException $e): bool => str_contains($e->getMessage(), 'Error: Simulated Gemini timeout')
+                && ! str_contains($e->getMessage(), 'non-JSON')
+        );
 
         // Lead is NOT exhausted — retries next tick.
         $lead->refresh();

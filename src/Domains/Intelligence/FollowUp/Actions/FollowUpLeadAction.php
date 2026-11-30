@@ -238,6 +238,9 @@ final class FollowUpLeadAction
                 // The prompt is the follow-up template, not the lead's words. Kept out of memory so a
                 // later turn cannot recall it as a request; the sent follow-up is stored on the lead.
                 privateUserTurn: true,
+                // The reply is parsed, never read: the prose fallback would be reported as non-JSON
+                // and hide the provider error that failed the turn.
+                fallbackOnFailure: false,
             )->execute();
             $result = AgentFollowUpResult::fromKernelResponse($raw);
         } catch (AgentReplySkippedException $e) {
