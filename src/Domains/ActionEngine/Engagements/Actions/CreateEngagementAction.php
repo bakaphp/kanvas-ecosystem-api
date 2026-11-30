@@ -106,6 +106,10 @@ class CreateEngagementAction
             }
         }
 
+        // Before the transaction below, which does not cover `ecosystem`: a failed attach stops the
+        // submission, and a retry skips what is already on the lead.
+        $this->leadHooks?->attachUploadedFiles();
+
         return DB::transaction(function () {
             $this->createCompanyActionVisitor();
 
