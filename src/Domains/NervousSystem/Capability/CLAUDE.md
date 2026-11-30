@@ -32,8 +32,8 @@ load an app-wide skill, so a company admin writing one would be writing into oth
 
 ## Limits (`Skill::MAX_*`, checked by `SkillData::assertWithinLimits()` for every writer)
 
-Description 120, instructions 6,000, one file 20,000, 10 files, 60,000 for the whole package, relative
-file paths without `..`. One file stays far under `BoundToolResultsMiddleware`'s 150,000 per-result
+Description 120, instructions 6,000, one file 20,000, 10 files, 20 declared tools, 60,000 for the whole
+package, relative file paths without `..`. One file stays far under `BoundToolResultsMiddleware`'s 150,000 per-result
 cut, so a step is never truncated; the package stays inside the turn's 400,000. Not `validate()`:
 Spatie's Data already declares that static.
 
@@ -56,6 +56,14 @@ Spatie's Data already declares that static.
 - At most `AgentSkill::MAX_ACTIVE_PER_AGENT` (12) active grants, counted under a row lock on the agent.
 - No inactivity expiry for hand-granted skills; `expires_at` still works through
   `nervous-system:expire-capabilities`.
+
+## Skill-declared tools
+
+`definition.tools` is an optional list of tool catalog names. Create and update validate each name
+against the app's and global tool catalogs. Granting a skill enables its declared tools through
+`SetAgentToolAction`; missing or agent-incompatible tools are skipped, and already-selected tools are
+left alone. Revoking a skill leaves its tools enabled because a tool may also have been granted
+independently or by another skill.
 
 ## Released skills
 

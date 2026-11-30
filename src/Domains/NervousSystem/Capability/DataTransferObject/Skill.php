@@ -10,6 +10,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Enums\SkillTypeEnum;
 use Kanvas\NervousSystem\Capability\Models\Skill as SkillModel;
+use Kanvas\NervousSystem\Capability\Models\Tool;
 use Spatie\LaravelData\Data;
 
 /**
@@ -37,6 +38,11 @@ class Skill extends Data
 
     public static function fromMultiple(AppInterface $app, array $data, ?CompanyInterface $company = null): self
     {
+        $definition = $data['definition'] ?? null;
+        if (array_key_exists('tools', $data)) {
+            $definition = [...(array) $definition, 'tools' => $data['tools']];
+        }
+
         return new self(
             app: $app,
             name: (string) $data['name'],
@@ -46,7 +52,7 @@ class Skill extends Data
                 : SkillTypeEnum::SYSTEM,
             description: $data['description'] ?? null,
             handler: $data['handler'] ?? null,
-            definition: $data['definition'] ?? null,
+            definition: $definition,
             version: (string) ($data['version'] ?? '1.0.0'),
             isActive: (bool) ($data['is_active'] ?? true),
             company: $company,
@@ -59,6 +65,13 @@ class Skill extends Data
      */
     public static function forUpdate(SkillModel $skill, AppInterface $app, array $data): self
     {
+        $definition = $data['definition'] ?? $skill->definition;
+        if (array_key_exists('tools', $data)) {
+            $definition = [...(array) $definition, 'tools' => $data['tools']];
+        } elseif (! array_key_exists('tools', (array) $definition) && $skill->declaredTools() !== []) {
+            $definition = [...(array) $definition, 'tools' => $skill->declaredTools()];
+        }
+
         return new self(
             app: $app,
             name: (string) ($data['name'] ?? $skill->name),
@@ -70,7 +83,7 @@ class Skill extends Data
                 : SkillTypeEnum::from($skill->skill_type),
             description: $data['description'] ?? $skill->description,
             handler: $data['handler'] ?? $skill->handler,
-            definition: $data['definition'] ?? $skill->definition,
+            definition: $definition,
             version: (string) ($data['version'] ?? $skill->version),
             isActive: (bool) ($data['is_active'] ?? $skill->is_active),
         );
@@ -83,6 +96,7 @@ class Skill extends Data
     public function assertWithinLimits(): void
     {
         $this->validateFrameworks();
+        $this->validateTools();
 
         if (! preg_match(SkillModel::NAME_PATTERN, $this->name)) {
             $this->refuse('Skill name "%s" must be lowercase letters, digits and dashes, at most 64 characters.', $this->name);
@@ -115,6 +129,43 @@ class Skill extends Data
             if (! in_array($framework, $valid, true)) {
                 $this->refuse('Unknown framework "%s". Allowed: %s', $framework, implode(', ', $valid));
             }
+        }
+    }
+
+    private function validateTools(): void
+    {
+        $tools = $this->definition['tools'] ?? [];
+        if (! is_array($tools) || ! array_is_list($tools)) {
+            $this->refuse('Skill tools must be a list of tool names.');
+        }
+
+        if (count($tools) > SkillModel::MAX_TOOLS) {
+            $this->refuse('A skill declares at most %d tools.', SkillModel::MAX_TOOLS);
+        }
+
+        foreach ($tools as $tool) {
+            if (! is_string($tool) || trim($tool) === '') {
+                $this->refuse('Every declared skill tool must have a non-empty name.');
+            }
+        }
+
+        if ($tools === []) {
+            return;
+        }
+
+        $existing = Tool::query()
+            ->fromAppOrGlobal($this->app)
+            ->notDeleted()
+            ->whereIn('name', array_unique($tools))
+            ->pluck('name')
+            ->all();
+        $unknown = array_values(array_diff(array_unique($tools), $existing));
+
+        if ($unknown !== []) {
+            $this->refuse(
+                'Unknown tool(s) in skill definition: %s. Each tool must exist in this app or the global tool catalog.',
+                implode(', ', $unknown),
+            );
         }
     }
 

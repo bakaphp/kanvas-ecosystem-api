@@ -12,6 +12,7 @@ use Kanvas\NervousSystem\Capability\Actions\CreateSkillAction;
 use Kanvas\NervousSystem\Capability\Approvals\SkillProposalPolicyService;
 use Kanvas\NervousSystem\Capability\DataTransferObject\Skill as SkillData;
 use Kanvas\NervousSystem\Capability\Models\Skill;
+use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 use Tests\Traits\ActsAsAppOwner;
@@ -101,6 +102,29 @@ final class SkillScopeMutationTest extends TestCase
         $this->assertNotContains((string) $theirs->id, $ids);
     }
 
+    public function testSkillToolsCanBeWrittenAndReadThroughGraphQL(): void
+    {
+        $user = $this->actingAsNonOwner();
+        $tool = $this->createTool();
+
+        $created = $this->create([
+            'name' => $this->uniqueName(),
+            'tools' => [$tool->name],
+        ])
+            ->assertGraphQLErrorFree()
+            ->json('data.createNervousSystemSkill');
+
+        $this->assertSame([$tool->name], $created['tools']);
+
+        $skill = Skill::query()->findOrFail((int) $created['id']);
+        $updated = $this->update($skill, ['tools' => []])
+            ->assertGraphQLErrorFree()
+            ->json('data.updateNervousSystemSkill');
+
+        $this->assertSame([], $updated['tools']);
+        $this->assertSame($user->getCurrentCompany()->getId(), (int) $skill->companies_id);
+    }
+
     public function testAnInactiveSkillIsListedOnlyWhenAskedFor(): void
     {
         $user = $this->actingAsNonOwner();
@@ -178,6 +202,20 @@ final class SkillScopeMutationTest extends TestCase
         ))->execute();
     }
 
+    private function createTool(): Tool
+    {
+        return Tool::create([
+            'apps_id' => app(Apps::class)->getId(),
+            'name' => 'graphql-skill-tool-' . uniqid(),
+            'description' => 'A test tool.',
+            'tool_type' => 'system',
+            'frameworks' => ['neuron'],
+            'version' => '1.0.0',
+            'is_active' => true,
+            'is_deleted' => false,
+        ]);
+    }
+
     /**
      * @param array<string, mixed> $input
      */
@@ -185,7 +223,7 @@ final class SkillScopeMutationTest extends TestCase
     {
         return $this->graphQL(
             'mutation ($input: CreateNervousSystemSkillInput!) {
-                createNervousSystemSkill(input: $input) { id company { id } }
+                createNervousSystemSkill(input: $input) { id company { id } tools }
             }',
             ['input' => $input + [
                 'frameworks' => ['neuron', 'laravel'],
@@ -202,7 +240,7 @@ final class SkillScopeMutationTest extends TestCase
     {
         return $this->graphQL(
             'mutation ($id: ID!, $input: UpdateNervousSystemSkillInput!) {
-                updateNervousSystemSkill(id: $id, input: $input) { id }
+                updateNervousSystemSkill(id: $id, input: $input) { id tools }
             }',
             ['id' => $skill->id, 'input' => $input + ['name' => $skill->name, 'frameworks' => $skill->frameworks]],
         );

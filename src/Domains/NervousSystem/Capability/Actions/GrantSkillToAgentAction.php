@@ -10,6 +10,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Capability\Models\AgentSkill;
 use Kanvas\NervousSystem\Capability\Models\Skill;
+use Kanvas\NervousSystem\Capability\Models\Tool;
 
 /**
  * Invariants: the skill's `frameworks` include the agent's `agent_type.provider`; the skill is
@@ -31,7 +32,7 @@ class GrantSkillToAgentAction
         $this->validateProviderCompatibility();
         $this->validateAvailability();
 
-        return DB::connection('intelligence')->transaction(function (): AgentSkill {
+        $grant = DB::connection('intelligence')->transaction(function (): AgentSkill {
             // The cap is a count, and two grants counting at once would both see room; the agent row
             // serializes them. Agents live on this connection too.
             Agent::query()->whereKey($this->agent->getId())->lockForUpdate()->first();
@@ -65,8 +66,12 @@ class GrantSkillToAgentAction
                 'expires_at' => $this->expiresAt?->toIso8601String(),
             ]);
 
+            $this->enableDeclaredTools();
+
             return $grant;
         });
+
+        return $grant;
     }
 
     private function validateProviderCompatibility(): void
@@ -115,6 +120,39 @@ class GrantSkillToAgentAction
                 AgentSkill::MAX_ACTIVE_PER_AGENT,
                 $this->skill->name,
             ));
+        }
+    }
+
+    private function enableDeclaredTools(): void
+    {
+        $names = $this->skill->declaredTools();
+        if ($names === []) {
+            return;
+        }
+
+        $tools = Tool::query()
+            ->fromAppOrGlobal($this->agent->app)
+            ->notDeleted()
+            ->whereIn('name', $names)
+            ->orderByDesc('apps_id')
+            ->get()
+            ->keyBy('name');
+
+        foreach ($names as $name) {
+            $tool = $tools->get($name);
+            if ($tool === null || $this->agent->selectedTools()->whereKey($tool->getId())->exists()) {
+                continue;
+            }
+
+            try {
+                new SetAgentToolAction(
+                    agent: $this->agent,
+                    tool: $tool,
+                    enabled: true,
+                )->execute();
+            } catch (ValidationException) {
+                continue;
+            }
         }
     }
 }

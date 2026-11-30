@@ -6,6 +6,7 @@ type NervousSystemSkill {
     skill_type: String!
     handler: String
     definition: Mixed
+    tools: [String!]! @method(name: "declaredTools")
     frameworks: Mixed!
     version: String!
     is_active: Boolean!
@@ -156,6 +157,7 @@ input CreateNervousSystemSkillInput {
     description: String
     handler: String
     definition: Mixed
+    tools: [String!]
     version: String
     is_active: Boolean
     apps_id: Int
@@ -169,6 +171,7 @@ input UpdateNervousSystemSkillInput {
     description: String
     handler: String
     definition: Mixed
+    tools: [String!]
     version: String
     is_active: Boolean
 }

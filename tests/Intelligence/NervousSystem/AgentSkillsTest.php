@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
@@ -14,12 +15,15 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\NervousSystem\Capability\Actions\CreateSkillAction;
 use Kanvas\NervousSystem\Capability\Actions\GrantSkillToAgentAction;
+use Kanvas\NervousSystem\Capability\Actions\GrantSkillsByNameAction;
 use Kanvas\NervousSystem\Capability\Actions\RevokeSkillFromAgentAction;
 use Kanvas\NervousSystem\Capability\Actions\UpdateSkillAction;
 use Kanvas\NervousSystem\Capability\DataTransferObject\Skill as SkillData;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\AgentSkill;
+use Kanvas\NervousSystem\Capability\Models\AgentTool;
 use Kanvas\NervousSystem\Capability\Models\Skill;
+use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
 use Kanvas\NervousSystem\Capability\Services\CapabilityProvider;
 use Tests\TestCase;
@@ -265,6 +269,112 @@ final class AgentSkillsTest extends TestCase
         $this->assertSame(1, $live);
     }
 
+    public function testGrantingASkillEnablesItsDeclaredTools(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool();
+        $skill = $this->createSkill(tools: [$tool->name]);
+
+        new GrantSkillToAgentAction($agent, $skill)->execute();
+
+        $this->assertTrue($agent->selectedTools()->whereKey($tool->getId())->exists());
+        $this->assertSame(1, $this->toolGrants($agent)->where('tool_id', $tool->getId())->active()->count());
+    }
+
+    public function testOnboardingGrantByNameEnablesDeclaredTools(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool();
+        $skill = $this->createSkill(tools: [$tool->name]);
+
+        $notes = new GrantSkillsByNameAction($agent, [$skill->name])->execute();
+
+        $this->assertSame([], $notes);
+        $this->assertTrue($agent->selectedTools()->whereKey($tool->getId())->exists());
+    }
+
+    public function testGrantingASkillTwiceDoesNotReassignAnEnabledTool(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool();
+        $skill = $this->createSkill(tools: [$tool->name]);
+
+        Carbon::setTestNow(Carbon::parse('2026-11-30 12:00:00'));
+        try {
+            new GrantSkillToAgentAction($agent, $skill)->execute();
+            $grantedAt = $this->toolGrants($agent)->where('tool_id', $tool->getId())->value('granted_at');
+
+            Carbon::setTestNow(Carbon::parse('2026-11-30 12:01:00'));
+            new GrantSkillToAgentAction($agent, $skill)->execute();
+
+            $this->assertSame(1, $this->toolGrants($agent)->where('tool_id', $tool->getId())->active()->count());
+            $this->assertSame(
+                $grantedAt,
+                $this->toolGrants($agent)->where('tool_id', $tool->getId())->value('granted_at'),
+            );
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function testRevokingASkillLeavesItsDeclaredToolsEnabled(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool();
+        $skill = $this->createSkill(tools: [$tool->name]);
+        $grant = new GrantSkillToAgentAction($agent, $skill)->execute();
+
+        new RevokeSkillFromAgentAction($grant)->execute();
+
+        $this->assertTrue($agent->selectedTools()->whereKey($tool->getId())->exists());
+        $this->assertSame(1, $this->toolGrants($agent)->where('tool_id', $tool->getId())->active()->count());
+    }
+
+    public function testADeletedDeclaredToolDoesNotPreventGrantingTheSkill(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool();
+        $skill = $this->createSkill(tools: [$tool->name]);
+        $tool->is_deleted = true;
+        $tool->saveOrFail();
+
+        $grant = new GrantSkillToAgentAction($agent, $skill)->execute();
+
+        $this->assertTrue($grant->exists);
+        $this->assertSame(0, $this->toolGrants($agent)->count());
+    }
+
+    public function testAnUnknownToolIsRejectedWhenCreatingASkill(): void
+    {
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Unknown tool(s) in skill definition: missing-tool');
+
+        $this->createSkill(tools: ['missing-tool']);
+    }
+
+    public function testAnUnknownToolIsRejectedWhenUpdatingASkill(): void
+    {
+        $skill = $this->createSkill();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Unknown tool(s) in skill definition: missing-tool');
+
+        new UpdateSkillAction(
+            $skill,
+            SkillData::forUpdate($skill, $this->app(), ['tools' => ['missing-tool']]),
+        )->execute();
+    }
+
+    public function testGrantingASkillWithoutToolsDoesNotChangeToolAssignments(): void
+    {
+        $agent = $this->createAgent();
+
+        new GrantSkillToAgentAction($agent, $this->createSkill())->execute();
+
+        $this->assertSame(0, $this->toolGrants($agent)->count());
+        $this->assertSame(0, $agent->selectedTools()->count());
+    }
+
     public function testGrantedSkillsReachTheAgentAsLoadableSkills(): void
     {
         $agent = $this->createAgent();
@@ -370,6 +480,7 @@ final class AgentSkillsTest extends TestCase
         ?string $description = 'A test skill.',
         ?string $instructions = 'Do the thing.',
         array $files = [],
+        array $tools = [],
         array $frameworks = ['neuron', 'laravel'],
         ?Companies $company = null,
     ): Skill {
@@ -379,7 +490,9 @@ final class AgentSkillsTest extends TestCase
                 name: $name ?? $this->uniqueName(),
                 frameworks: $frameworks,
                 description: $description,
-                definition: $instructions === null ? null : ['instructions' => $instructions, 'files' => $files],
+                definition: $instructions === null
+                    ? ($tools === [] ? null : ['tools' => $tools])
+                    : ['instructions' => $instructions, 'files' => $files, 'tools' => $tools],
                 company: $company,
             ),
         )->execute();
@@ -395,5 +508,24 @@ final class AgentSkillsTest extends TestCase
             ->withAppId($this->app()->getId())
             ->withCompanyId($this->company()->getId())
             ->create(['agent_type_id' => $type->getId()]);
+    }
+
+    private function createTool(): Tool
+    {
+        return Tool::create([
+            'apps_id' => $this->app()->getId(),
+            'name' => 'skill-tool-' . uniqid(),
+            'description' => 'A test tool.',
+            'tool_type' => 'system',
+            'frameworks' => ['neuron'],
+            'version' => '1.0.0',
+            'is_active' => true,
+            'is_deleted' => false,
+        ]);
+    }
+
+    private function toolGrants(Agent $agent): Builder
+    {
+        return AgentTool::query()->where('agent_id', $agent->getId());
     }
 }
