@@ -25,6 +25,7 @@ use Kanvas\NervousSystem\Orchestrator\Routing\Services\MeetingAgentLocatorServic
 use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\Social\Messages\Models\Message;
+use Throwable;
 
 /**
  * Hands a routed signal to a deal or a lead (Sales Manager) or an organization (PM): it is written as an
@@ -36,8 +37,9 @@ use Kanvas\Social\Messages\Models\Message;
  * the agent pages through with read_file. Without a file the note carries the full text and the agent
  * reads it with read_message_content.
  *
- * A deal's or a lead's note stops being read once it closes, and the next signal then goes to the
- * organization, so the agent is also told to save its summary on the record's account.
+ * A deal's or a lead's thread stops being read once it closes, and the next signal then goes to the
+ * organization. So the same note is also written on the record's account, and the agent is told to
+ * save its summary there too.
  *
  * Nothing is written when the company has no agent for the role: a signal nobody will read is
  * left in the webhook request and the routing log instead.
@@ -75,29 +77,24 @@ class DeliverSignalToRecordAction
             );
         }
 
-        $slug = $this->noteSlug();
-
-        // Nothing in the schema refuses a second note with this slug, so the check and the write are
-        // serialized: two copies of one signal arriving together would otherwise both pass the check.
-        $note = Cache::lock('signal-delivery:' . $record->apps_id . ':' . $slug, self::LOCK_SECONDS)->block(
-            self::LOCK_WAIT_SECONDS,
-            fn (): Message|false|null => $this->alreadyDelivered($record, $slug)
-                ? false
-                : $this->recordNote($record, $slug)
-        );
-
-        if ($note === false) {
-            return new SignalDeliveryResult(
-                SignalDeliveryStatusEnum::DUPLICATE,
-                sprintf('Already delivered to %s.', $this->target->key()),
-                $agent
-            );
-        }
+        $note = $this->recordOnce($this->target);
 
         if ($note === null) {
             return new SignalDeliveryResult(
                 SignalDeliveryStatusEnum::FAILED,
                 sprintf('The note could not be written on %s.', $this->target->key()),
+                $agent
+            );
+        }
+
+        // Also on a resend: it is what fills in an account copy that failed or predates the copy.
+        $account = $this->copyToAccount();
+        $alsoOnAccount = $account !== null ? sprintf(' Also noted on %s.', $account->key()) : '';
+
+        if ($note === false) {
+            return new SignalDeliveryResult(
+                SignalDeliveryStatusEnum::DUPLICATE,
+                sprintf('Already delivered to %s.%s', $this->target->key(), $alsoOnAccount),
                 $agent
             );
         }
@@ -112,10 +109,66 @@ class DeliverSignalToRecordAction
 
         return new SignalDeliveryResult(
             SignalDeliveryStatusEnum::DELIVERED,
-            sprintf('Delivered to %s and woke agent #%d.', $this->target->key(), $agent->getId()),
+            sprintf(
+                'Delivered to %s and woke agent #%d.%s',
+                $this->target->key(),
+                $agent->getId(),
+                $alsoOnAccount
+            ),
             $agent,
             (int) $note->getId(),
         );
+    }
+
+    /**
+     * Nothing in the schema refuses a second note with this slug, so the check and the write are
+     * serialized: two copies of one signal arriving together would otherwise both pass the check.
+     *
+     * @return Message|false|null false when the signal is already on that record, null when the write failed
+     */
+    private function recordOnce(RoutingCandidate $target, ?string $origin = null): Message|false|null
+    {
+        /** @var Deal|Lead|Organization $record */
+        $record = $target->record;
+        $slug = $this->noteSlug($target);
+
+        return Cache::lock('signal-delivery:' . $record->apps_id . ':' . $slug, self::LOCK_SECONDS)->block(
+            self::LOCK_WAIT_SECONDS,
+            fn (): Message|false|null => $this->alreadyDelivered($record, $slug)
+                ? false
+                : $this->recordNote($record, $slug, $origin)
+        );
+    }
+
+    /**
+     * The account's copy carries the slug a direct delivery to that organization would, so a signal
+     * that reaches the account both ways is written there once. A failure here is reported and never
+     * undoes the delivery to the deal or the lead; resending the signal writes the missing copy.
+     */
+    private function copyToAccount(): ?RoutingCandidate
+    {
+        $organization = $this->account();
+        if ($organization === null) {
+            return null;
+        }
+
+        $account = RoutingCandidate::forOrganization($organization);
+
+        try {
+            $note = $this->recordOnce($account, sprintf(
+                'From the %s "%s" (%s_id %d).',
+                $this->target->type->value,
+                $this->target->label(),
+                $this->target->type->value,
+                $this->target->id()
+            ));
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+
+        return $note instanceof Message ? $account : null;
     }
 
     /**
@@ -123,14 +176,14 @@ class DeliverSignalToRecordAction
      * source's id is hashed to keep it inside the column, and a source with no id is keyed by its
      * content so a resend of the same text still dedups.
      */
-    private function noteSlug(): string
+    private function noteSlug(RoutingCandidate $target): string
     {
         return sprintf(
             '%s-%s-%s-%d-%s',
             $this->signal->kind->noun(),
             $this->signal->source->value,
-            $this->target->type->value,
-            $this->target->id(),
+            $target->type->value,
+            $target->id(),
             sha1($this->signal->externalId !== '' ? $this->signal->externalId : $this->signal->content),
         );
     }
@@ -144,7 +197,7 @@ class DeliverSignalToRecordAction
             ->exists();
     }
 
-    private function recordNote(Deal|Lead|Organization $record, string $slug): ?Message
+    private function recordNote(Deal|Lead|Organization $record, string $slug, ?string $origin): ?Message
     {
         $recorder = match (true) {
             $record instanceof Deal => new RecordDealNoteAction($record),
@@ -155,8 +208,10 @@ class DeliverSignalToRecordAction
         $kind = $this->signal->kind;
         $this->file = $this->archive?->execute();
 
+        $body = $this->file !== null ? $this->signal->digest($this->file) : $this->signal->document();
+
         return $recorder->execute(
-            body: $this->file !== null ? $this->signal->digest($this->file) : $this->signal->document(),
+            body: $origin !== null ? $origin . "\n\n" . $body : $body,
             tag: $kind->noun() . '-' . $kind->bodyLabel(),
             messageTypeVerb: LeadMessageTypeEnum::INTERNAL->value,
             slug: $slug,
@@ -207,31 +262,32 @@ class DeliverSignalToRecordAction
 
         $account = $this->account();
 
-        $steps = array_values(array_filter([
+        $steps = [
             "Read the whole {$body} with {$read}, paging until has_more is false.",
             "Write ONE note with {$noteTool}: what was discussed, decisions, objections or risks, and the next "
                 . "steps with an owner and a date when the {$noun} gave one.",
-            $account !== null
-                ? sprintf(
-                    'Save that same summary on the account "%s" with add_organization_note(organization_id: %d), '
-                    . 'opening with the %s it came from, so the history stays with the customer after this %s closes.',
-                    $account->name,
-                    $account->getId(),
-                    $record,
-                    $record
-                )
-                : null,
-            $afterNote,
-        ]));
+        ];
 
-        $numbered = array_map(
-            static fn (int $index, string $step): string => ($index + 1) . '. ' . $step,
-            array_keys($steps),
-            $steps
-        );
+        if ($account !== null) {
+            $steps[] = sprintf(
+                'Save that same summary on the account "%s" with add_organization_note(organization_id: %d), '
+                . 'opening with the %s it came from, so the history stays with the customer after this %s closes.',
+                $account->name,
+                $account->getId(),
+                $record,
+                $record
+            );
+        }
+
+        $steps[] = $afterNote;
+
+        $numbered = '';
+        foreach ($steps as $index => $step) {
+            $numbered .= ($index + 1) . '. ' . $step . "\n";
+        }
 
         return sprintf(
-            'A new %s was just routed to the %s "%s" (%s_id %d). %s' . "\n\n%s\n"
+            'A new %s was just routed to the %s "%s" (%s_id %d). %s' . "\n\n%s"
             . 'Do not contact the customer from this turn. If a follow-up message is needed, draft it inside the '
             . 'note for a person to send.',
             $noun,
@@ -240,7 +296,7 @@ class DeliverSignalToRecordAction
             $this->target->type->value,
             $this->target->id(),
             $where,
-            implode("\n", $numbered),
+            $numbered,
         );
     }
 

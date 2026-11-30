@@ -7,6 +7,7 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Kanvas\Guild\Deals\Models\Deal;
+use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
@@ -26,6 +27,19 @@ class DeliverSignalToRecordActionTest extends TestCase
     use MakesMeetingRoutingFixtures;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'intelligence', 'social', 'workflow'];
+
+    /**
+     * @return list<Message>
+     */
+    private function accountNotes(InboundSignal $signal, Organization $organization): array
+    {
+        $prefix = 'meeting-' . $signal->source->value . '-organization-' . $organization->getId() . '-';
+
+        return Message::query()
+            ->where('slug', 'like', $prefix . '%')
+            ->get()
+            ->all();
+    }
 
     public function testALeadMeetingIsWrittenAsANoteAndWakesTheSalesManager(): void
     {
@@ -89,7 +103,7 @@ class DeliverSignalToRecordActionTest extends TestCase
         );
     }
 
-    public function testALeadWithAnAccountAlsoGetsItsSummarySavedOnTheAccount(): void
+    public function testTheAgentIsToldToSaveItsSummaryOnALeadsAccount(): void
     {
         Bus::fake([WakeAgentInSessionJob::class]);
 
@@ -113,7 +127,7 @@ class DeliverSignalToRecordActionTest extends TestCase
         );
     }
 
-    public function testADealWithAnAccountAlsoGetsItsSummarySavedOnTheAccount(): void
+    public function testTheAgentIsToldToSaveItsSummaryOnADealsAccount(): void
     {
         Bus::fake([WakeAgentInSessionJob::class]);
 
@@ -171,6 +185,117 @@ class DeliverSignalToRecordActionTest extends TestCase
             fn (WakeAgentInSessionJob $job): bool => ! str_contains($job->instruction, 'add_organization_note')
                 && ! str_contains($job->instruction, 'Someone Else')
         );
+    }
+
+    public function testALeadMeetingIsAlsoWrittenOnItsAccount(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $organization = $this->organization($company, 'Acme');
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+        $lead->organization_id = $organization->getId();
+        $lead->saveQuietly();
+        $signal = $this->meetingSignal([]);
+
+        $result = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
+
+        $this->assertStringContainsString('Also noted on organization:' . $organization->getId(), $result->reason);
+
+        $copies = $this->accountNotes($signal, $organization);
+        $this->assertCount(1, $copies);
+
+        $content = (string) $copies[0]->message['content'];
+        $this->assertStringStartsWith('From the lead "Acme pro plan" (lead_id ' . $lead->getId() . ').', $content);
+        $this->assertStringContainsString('we need the pro plan by March', $content);
+        $this->assertSame(Organization::class, $copies[0]->channels()->first()?->entity_namespace);
+    }
+
+    public function testADealMeetingIsAlsoWrittenOnItsAccount(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $organization = $this->organization($company, 'Globex');
+        $deal = $this->deal($company, $this->person($company, $this->uniqueEmail()));
+        $deal->organization_id = $organization->getId();
+        $deal->saveQuietly();
+        $signal = $this->meetingSignal([]);
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forDeal($deal), $signal)->execute();
+
+        $copies = $this->accountNotes($signal, $organization);
+        $this->assertCount(1, $copies);
+        $this->assertStringStartsWith(
+            'From the deal "Acme pro plan contract" (deal_id ' . $deal->getId() . ').',
+            (string) $copies[0]->message['content']
+        );
+    }
+
+    public function testAMeetingAlreadyOnTheAccountIsNotWrittenThereAgain(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $this->agentOfType($company, ProjectManagerAgent::class);
+        $organization = $this->organization($company, 'Initech');
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+        $lead->organization_id = $organization->getId();
+        $lead->saveQuietly();
+        $signal = $this->meetingSignal([]);
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forOrganization($organization), $signal)->execute();
+        $result = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
+
+        $this->assertSame(SignalDeliveryStatusEnum::DELIVERED, $result->status);
+        $this->assertStringNotContainsString('Also noted', $result->reason);
+        $this->assertCount(1, $this->accountNotes($signal, $organization));
+    }
+
+    public function testResendingAMeetingWritesAnAccountCopyThatWasMissing(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $organization = $this->organization($company, 'Hooli');
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+        $signal = $this->meetingSignal([]);
+
+        new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
+        $this->assertCount(0, $this->accountNotes($signal, $organization));
+
+        $lead->organization_id = $organization->getId();
+        $lead->saveQuietly();
+
+        $again = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead->refresh()), $signal)->execute();
+
+        $this->assertSame(SignalDeliveryStatusEnum::DUPLICATE, $again->status);
+        $this->assertStringContainsString('Also noted on organization:' . $organization->getId(), $again->reason);
+        $this->assertCount(1, $this->accountNotes($signal, $organization));
+        Bus::assertDispatchedTimes(WakeAgentInSessionJob::class, 1);
+    }
+
+    public function testAnAccountOfAnotherCompanyGetsNoCopy(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $foreign = $this->organization($this->freshCompany(), 'Someone Else');
+        $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
+        $lead->organization_id = $foreign->getId();
+        $lead->saveQuietly();
+        $signal = $this->meetingSignal([]);
+
+        $result = new DeliverSignalToRecordAction(RoutingCandidate::forLead($lead), $signal)->execute();
+
+        $this->assertSame(SignalDeliveryStatusEnum::DELIVERED, $result->status);
+        $this->assertStringNotContainsString('Also noted', $result->reason);
+        $this->assertCount(0, $this->accountNotes($signal, $foreign));
     }
 
     public function testTheSameMeetingTwiceIsDeliveredOnce(): void
