@@ -6,8 +6,11 @@ namespace Kanvas\ActionEngine\Engagements\Support;
 
 use Baka\Support\Str;
 use Baka\Support\Url;
+use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Actions\Models\CompanyAction;
+use Kanvas\ActionEngine\Engagements\Actions\AttachUploadedFilesToLeadAction;
 use Kanvas\ActionEngine\Engagements\DataTransferObject\Engagement as EngagementData;
+use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -19,12 +22,17 @@ use Kanvas\Users\Models\Users;
 
 /**
  * Everything CreateEngagementAction does only because the reference is a lead: following it, its
- * receiver and branch, the legacy landing-page link built from lead params, the per-lead link memo
- * and the lead channel. An engagement on any other reference skips all of it.
+ * receiver and branch, the legacy landing-page link built from lead params, the per-lead link memo,
+ * the lead channel and the uploaded files. An engagement on any other reference skips all of it.
  */
 class LeadEngagementHooks
 {
     private const string PREVIOUS_LINK_KEY = 'engagement_previous_link';
+
+    /** Verbs whose submitted `data` carries uploaded files to attach to the lead. */
+    private const array VERBS_WITH_UPLOADED_FILES = [
+        ActionEnum::GET_DOCS->value,
+    ];
 
     public function __construct(
         protected readonly Lead $lead,
@@ -145,6 +153,17 @@ class LeadEngagementHooks
                 'ES' => $reasonSpanish !== null && Str::endsWith($reasonSpanish, '!') ? $messageSpanish : $messageSpanish . '. ',
             ],
         ];
+    }
+
+    public function attachUploadedFiles(): void
+    {
+        $submitted = $this->engagementData->status === ActionStatusEnum::SUBMITTED;
+
+        if (! $submitted || ! in_array($this->engagementData->action, self::VERBS_WITH_UPLOADED_FILES, true)) {
+            return;
+        }
+
+        new AttachUploadedFilesToLeadAction($this->lead, $this->engagementData->data)->execute();
     }
 
     public function channel(): ChannelModel
