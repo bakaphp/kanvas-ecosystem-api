@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
@@ -52,6 +53,36 @@ class DeliverSignalToRecordActionTest extends TestCase
             fn (WakeAgentInSessionJob $job): bool => $job->agent->getId() === $salesManager->getId()
                 && str_contains($job->instruction, 'read_message_content(message_id: ' . $result->messageId . ')')
                 && str_contains($job->instruction, 'add_lead_note')
+        );
+    }
+
+    public function testADealMeetingIsWrittenOnTheDealAndWakesTheSalesManagerWithTheDealNoteTool(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $salesManager = $this->agentOfType($company, SalesManagerAgent::class);
+        $deal = $this->deal($company, $this->person($company, $this->uniqueEmail()));
+        $signal = $this->meetingSignal([]);
+
+        $result = new DeliverSignalToRecordAction(RoutingCandidate::forDeal($deal), $signal)->execute();
+
+        $this->assertSame(SignalDeliveryStatusEnum::DELIVERED, $result->status);
+        $this->assertSame($salesManager->getId(), $result->agent?->getId());
+
+        $note = Message::query()->find($result->messageId);
+        $this->assertNotNull($note);
+        $this->assertStringContainsString('we need the pro plan by March', (string) $note->message['content']);
+        $this->assertStringStartsWith('meeting-' . $signal->source->value . '-deal-' . $deal->getId() . '-', (string) $note->slug);
+        $this->assertSame(Deal::class, $note->channels()->first()?->entity_namespace);
+
+        Bus::assertDispatched(
+            WakeAgentInSessionJob::class,
+            fn (WakeAgentInSessionJob $job): bool => $job->agent->getId() === $salesManager->getId()
+                && str_starts_with($job->instruction, 'A new meeting was just routed to the deal')
+                && str_contains($job->instruction, '(deal_id ' . $deal->getId() . ')')
+                && str_contains($job->instruction, 'add_deal_note')
+                && ! str_contains($job->instruction, 'add_lead_note')
         );
     }
 

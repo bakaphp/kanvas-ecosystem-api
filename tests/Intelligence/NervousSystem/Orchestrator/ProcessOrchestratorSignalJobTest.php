@@ -8,9 +8,11 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Approval\ProjectRoutingApprovalHandler;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
@@ -315,6 +317,92 @@ class ProcessOrchestratorSignalJobTest extends TestCase
             'source_entity_type' => Lead::class,
             'source_entity_id' => $lead->getId(),
         ], 'intelligence');
+    }
+
+    public function testADealMeetingIsRoutedToTheSalesManager(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class, WakeAgentForProjectJob::class]);
+
+        $company = $this->freshCompany();
+        $salesManager = $this->agentOfType($company, SalesManagerAgent::class);
+        $buyer = $this->uniqueEmail();
+        $person = $this->person($company, $buyer);
+        $deal = $this->deal($company, $person, convertedFrom: $this->lead($company, $person));
+
+        $receiver = $this->orchestratorReceiver(
+            app(Apps::class),
+            $company,
+            $this->testUser(),
+            [
+                'signal_source' => 'read_ai',
+                'destinations' => ['deal', 'lead', 'organization', 'project'],
+            ],
+        );
+
+        // No LLM fake — the lead the deal came from is not a second candidate, so the deal forwards alone.
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
+
+        $this->assertSame('routed', $result['status']);
+        $this->assertSame($deal->getId(), $result['deal_id']);
+        $this->assertSame($salesManager->getId(), $result['agent_id']);
+        Bus::assertDispatched(WakeAgentInSessionJob::class);
+
+        $this->assertDatabaseHas('nervous_system_events', [
+            'event_type' => 'orchestrator.signal.routed',
+            'source_entity_type' => Deal::class,
+            'source_entity_id' => $deal->getId(),
+        ], 'intelligence');
+    }
+
+    public function testAReceiverTheIntegrationSwitchedOnBeforeDealsExistedRoutesToADeal(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $buyer = $this->uniqueEmail();
+        $deal = $this->deal($company, $this->person($company, $buyer));
+
+        $receiver = $this->orchestratorReceiver(
+            app(Apps::class),
+            $company,
+            $this->testUser(),
+            [
+                'signal_source' => 'read_ai',
+                'destinations' => ['lead', 'organization', 'project'],
+                SetMeetingRoutingAction::SET_BY_INTEGRATION => true,
+            ],
+        );
+
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
+
+        $this->assertSame('routed', $result['status']);
+        $this->assertSame($deal->getId(), $result['deal_id']);
+    }
+
+    public function testAHandSetListWithoutDealsNeverRoutesToADeal(): void
+    {
+        Bus::fake([WakeAgentInSessionJob::class]);
+
+        $company = $this->freshCompany();
+        $this->agentOfType($company, SalesManagerAgent::class);
+        $buyer = $this->uniqueEmail();
+        $this->deal($company, $this->person($company, $buyer));
+
+        $receiver = $this->orchestratorReceiver(
+            app(Apps::class),
+            $company,
+            $this->testUser(),
+            [
+                'signal_source' => 'read_ai',
+                'destinations' => ['lead', 'organization', 'project'],
+            ],
+        );
+
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $this->meetingPayload([$buyer])))->execute();
+
+        $this->assertArrayNotHasKey('deal_id', $result);
+        Bus::assertNotDispatched(WakeAgentInSessionJob::class);
     }
 
     public function testALeadMeetingWithNoSalesManagerIsOnlyLogged(): void

@@ -17,6 +17,7 @@ use Kanvas\NervousSystem\Orchestrator\Routing\Actions\MatchSignalToRecordsAction
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\ResolveExternalAttendeesAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\RouteSignalAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SegmentSignalAction;
+use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
 use Kanvas\NervousSystem\Orchestrator\Routing\Approval\ProjectRoutingApprovalHandler;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingDecision;
@@ -41,10 +42,12 @@ use Throwable;
  * The company-level orchestrator endpoint: one `ReceiverWebhook` per company (NOT bound to a project)
  * receives unlabeled signals — meeting transcripts, emails, CRM events, … — and routes each to the
  * record that owns it. The receiver's `configuration.signal_source` selects the adapter, and
- * `configuration.destinations` which levels it routes to (`lead`, `organization`, `project`; default
- * projects only). The routing cascade (`RouteSignalAction`) decides forward / approval / triage / drop.
- * A project forward reuses `IngestToProjectAction` (which dedups and wakes the PM); a lead or
- * organization forward is `DeliverSignalToRecordAction`. Every outcome is recorded in the ledger.
+ * `configuration.destinations` which levels it routes to (`deal`, `lead`, `organization`, `project`;
+ * default projects only). A receiver the meeting-notes integration switched on routes to every level,
+ * so a level added later reaches it without the integration being saved again. The routing cascade
+ * (`RouteSignalAction`) decides forward / approval / triage / drop. A project forward reuses
+ * `IngestToProjectAction` (which dedups and wakes the PM); a deal, lead or organization forward is
+ * `DeliverSignalToRecordAction`. Every outcome is recorded in the ledger.
  *
  * Contrast with `ProcessProjectWebhookJob`, which is bound to ONE project via `configuration.project_id`.
  */
@@ -121,7 +124,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     }
 
     /**
-     * The leads and organizations an outside attendee belongs to, when the receiver routes to them.
+     * The deals, leads and organizations an outside attendee belongs to, when the receiver routes to them.
      *
      * @param array<string, mixed> $config
      *
@@ -153,10 +156,12 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
      */
     private function recordTypes(array $config): array
     {
-        $types = array_map(
-            static fn (mixed $type): ?RoutingTargetTypeEnum => RoutingTargetTypeEnum::tryFrom((string) $type),
-            (array) ($config[self::DESTINATIONS] ?? [RoutingTargetTypeEnum::PROJECT->value])
-        );
+        $types = ! empty($config[SetMeetingRoutingAction::SET_BY_INTEGRATION])
+            ? RoutingTargetTypeEnum::cases()
+            : array_map(
+                static fn (mixed $type): ?RoutingTargetTypeEnum => RoutingTargetTypeEnum::tryFrom((string) $type),
+                (array) ($config[self::DESTINATIONS] ?? [RoutingTargetTypeEnum::PROJECT->value])
+            );
 
         return array_values(array_filter(
             $types,

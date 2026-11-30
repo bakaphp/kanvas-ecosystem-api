@@ -7,6 +7,8 @@ namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 use Illuminate\Support\Facades\Cache;
 use InvalidArgumentException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Guild\Deals\Actions\RecordDealNoteAction;
+use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -17,6 +19,7 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\SignalDeliveryResult;
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\MeetingAgentEnum;
+use Kanvas\NervousSystem\Orchestrator\Routing\Enums\RoutingTargetTypeEnum;
 use Kanvas\NervousSystem\Orchestrator\Routing\Enums\SignalDeliveryStatusEnum;
 use Kanvas\NervousSystem\Orchestrator\Routing\Services\MeetingAgentLocatorService;
 use Kanvas\NervousSystem\Orchestrator\Signals\Actions\StoreSignalFileAction;
@@ -24,7 +27,7 @@ use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
- * Hands a routed signal to a lead (Sales Manager) or an organization (PM): it is written as an
+ * Hands a routed signal to a deal or a lead (Sales Manager) or an organization (PM): it is written as an
  * internal note on the record, and the agent is woken with a short instruction pointing at it. The
  * wording follows the signal's kind (meeting, email, ...), so nothing here is specific to transcripts.
  * The `internal` verb keeps the note out of a customer-facing agent's history.
@@ -49,13 +52,13 @@ class DeliverSignalToRecordAction
         private readonly ?StoreSignalFileAction $archive = null
     ) {
         if ($target->project() !== null) {
-            throw new InvalidArgumentException('Only a lead or an organization is delivered here.');
+            throw new InvalidArgumentException('Only a deal, a lead or an organization is delivered here.');
         }
     }
 
     public function execute(): SignalDeliveryResult
     {
-        /** @var Lead|Organization $record */
+        /** @var Deal|Lead|Organization $record */
         $record = $this->target->record;
 
         /** @var MeetingAgentEnum $role */
@@ -129,7 +132,7 @@ class DeliverSignalToRecordAction
         );
     }
 
-    private function alreadyDelivered(Lead|Organization $record, string $slug): bool
+    private function alreadyDelivered(Deal|Lead|Organization $record, string $slug): bool
     {
         return Message::query()
             ->withTrashed()
@@ -138,11 +141,13 @@ class DeliverSignalToRecordAction
             ->exists();
     }
 
-    private function recordNote(Lead|Organization $record, string $slug): ?Message
+    private function recordNote(Deal|Lead|Organization $record, string $slug): ?Message
     {
-        $recorder = $record instanceof Lead
-            ? new RecordLeadNoteAction($record)
-            : new RecordOrganizationNoteAction($record);
+        $recorder = match (true) {
+            $record instanceof Deal => new RecordDealNoteAction($record),
+            $record instanceof Lead => new RecordLeadNoteAction($record),
+            default => new RecordOrganizationNoteAction($record),
+        };
 
         $kind = $this->signal->kind;
         $this->file = $this->archive?->execute();
@@ -158,11 +163,27 @@ class DeliverSignalToRecordAction
 
     private function instruction(Message $note): string
     {
-        $isLead = $this->target->record instanceof Lead;
-        $record = $isLead ? 'lead' : 'organization (customer account)';
         $noun = $this->signal->kind->noun();
         $body = $this->signal->kind->bodyLabel();
-        $noteTool = $isLead ? 'add_lead_note' : 'add_organization_note';
+
+        [$record, $noteTool, $afterNote] = match ($this->target->type) {
+            RoutingTargetTypeEnum::DEAL => [
+                'deal',
+                'add_deal_note',
+                "3. Update the deal (stage, status, fields) only where the {$noun} clearly changed it.\n",
+            ],
+            RoutingTargetTypeEnum::LEAD => [
+                'lead',
+                'add_lead_note',
+                "3. Update the lead (status, description, fields) only where the {$noun} clearly changed it.\n",
+            ],
+            default => [
+                'organization (customer account)',
+                'add_organization_note',
+                "3. This turn is about the account, not one of your projects; don't create or move project "
+                    . "work unless the {$noun} asked for it.\n",
+            ],
+        };
 
         [$where, $read] = $this->file !== null
             ? [
@@ -198,10 +219,7 @@ class DeliverSignalToRecordAction
             $where,
             $read,
             $noteTool,
-            $isLead
-                ? "3. Update the lead (status, description, fields) only where the {$noun} clearly changed it.\n"
-                : "3. This turn is about the account, not one of your projects; don't create or move project "
-                    . "work unless the {$noun} asked for it.\n",
+            $afterNote,
         );
     }
 }

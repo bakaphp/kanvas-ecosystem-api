@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ReadMessageContentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddDealNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddOrganizationNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddPeopleToCampaignTool;
@@ -145,6 +146,7 @@ class SalesManagerAgent extends SystemUserAgent
         $core[] = new GetPersonTool()->withContext($app, $company, $user);
         $core[] = new AddPersonNoteTool()->withContext($app, $company, $user);
         $core[] = new AddOrganizationNoteTool()->withContext($app, $company, $user);
+        $core[] = new AddDealNoteTool()->withContext($app, $company, $user);
         $core[] = new ReadLeadActivityTool()->withContext($app, $company, $user, $agent);
         $core[] = new ReadPersonActivityTool()->withContext($app, $company, $user, $agent);
         $core[] = new ReadOrganizationActivityTool()->withContext($app, $company, $user, $agent);

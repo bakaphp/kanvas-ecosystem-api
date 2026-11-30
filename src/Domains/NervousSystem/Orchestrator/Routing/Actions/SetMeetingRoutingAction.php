@@ -13,12 +13,13 @@ use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
 
 /**
- * Turns lead and organization routing on or off for a company's orchestrator receivers. A meeting-notes
+ * Turns deal, lead and organization routing on or off for a company's orchestrator receivers. A meeting-notes
  * integration (Read.ai) calls it when it is connected, switched, or disconnected, so a company routes
  * meetings to its CRM only once it has said where its meetings come from.
  *
- * The receiver is marked when this action wrote `destinations`. A list someone set by hand carries no
- * mark and is never touched, in either direction. Enabling provisions the orchestrator when the
+ * The receiver is marked when this action wrote `destinations`. A marked receiver routes to every level
+ * whatever the list says, so it is not rewritten when a level is added. A list someone set by hand
+ * carries no mark, is read as written and is never touched, in either direction. Enabling provisions the orchestrator when the
  * company has none yet: the admin needs its receiver URL to point the webhook at.
  */
 class SetMeetingRoutingAction
