@@ -6,7 +6,7 @@ Loads when work touches `src/Domains/Connectors/InAppPurchase/`. A subscription 
 (`CreateOrderFromGoogleReceiptAction`), the two store webhooks (`Jobs/Process*SubscriptionWebhookJob`),
 and the RevenueCat webhook (`Jobs/ProcessRevenueCatWebhookJob`) for apps that buy through RevenueCat,
 which validates the receipt itself. A RevenueCat row has `provider = revenuecat`,
-`stripe_id = rc:<original_transaction_id>`, `type = revenuecat:<product>`, so `me.currentSubscription`
+`stripe_id = rc:<app id>:<original_transaction_id>`, `type = revenuecat:<product>`, so `me.currentSubscription`
 reads it like any store row. Receivers are created by `kanvas:iap-webhook:setup {app} {company} {user}
 [--provider=revenuecat] [--rotate-revenuecat-secret]`.
 Earlier fixes landed in one entry point and not the others, which reopened the same bugs. Every rule
@@ -28,10 +28,11 @@ below has **one** implementation; a new entry point calls it rather than restati
 | **Legacy receipts: bundle check when configured.** With `APPLE_BUNDLE_ID` set, the receipt's `bundle_id` must match; unset is accepted and `report()`ed. Switch to `assertBundle` once Sentry stops reporting it. | `verifyReceipt` answers valid for any genuine receipt, and a primary shared secret covers every app on the account. Failing closed would stop every live app's purchases on deploy. | `AppleSignedTransactionVerifier::assertReceiptBundle` |
 | **RevenueCat: the event is never trusted when the API is reachable.** With `REVENUECAT_SECRET_KEY` (a **v2** secret key) and `REVENUECAT_PROJECT_ID`, the job reads REST API v2 `GET /v2/projects/{project}/customers/{uuid}/subscriptions` and the event type only says that something changed; a failed call (including the 403 `code 7723` a v1 key gets) throws and writes nothing. Without both settings the event's fields are trusted, and an event older than (or the same id as) the last one applied to the lineage is ignored (`config.events[stripe_id]` on the customer row). | RevenueCat retries deliveries and does not order them. | `ProcessRevenueCatWebhookJob`, `Services/RevenueCatService` |
 | **RevenueCat: fail-closed Authorization.** The request's `Authorization` header must equal the receiver's `configuration.authorization` (`hash_equals`); a receiver without one refuses everything. The secret is `rc_…`, never a `Bearer …` value: the global `RefreshTokenMiddleware` 401s any Bearer header that is not a Kanvas JWT before the receiver runs. | It is the only proof the request came from RevenueCat. | `ProcessRevenueCatWebhookJob::authenticateRequest` |
+| **RevenueCat: a lineage belongs to one app.** Every `stripe_id` is `rc:<app id>:…` (`ProcessRevenueCatWebhookJob::lineagePrefix`). | `subscriptions.stripe_id` is unique across every app and a user keeps one uuid in all of them, while RevenueCat projects name things alike (`rc_promo_pro_…` grants, Test Store and sandbox transaction ids). Without the app id the second app's event would hit the first app's row and be refused as another account's purchase. | `ProcessRevenueCatWebhookJob::lineageId` |
 | **RevenueCat: the customer is a Kanvas user uuid.** `app_user_id`, `original_app_user_id` and `aliases` are matched by `users.uuid` among the app's users; `$RCAnonymousID…` ids never match. No user → skipped, nothing written. | The app logs RevenueCat in with the user's uuid. | `ProcessRevenueCatWebhookJob::findAppUsers` |
 | **RevenueCat status.** Event mode: refund (`CANCELLATION` + `CUSTOMER_SUPPORT`) → `expired`, `ends_at` = refund; billing issue → `active` until the grace period's end, then `past_due`; auto-renew off → `canceled` until expiry; paused → `paused`; otherwise `active`, or `expired` past `ends_at`. API mode (v2, which has no refund date): `gives_access` decides access — one that no longer gives access ends now at the latest (refund, revocation, billing retry); `in_grace_period` stays `active` with `ends_at` extended to the customer's latest active-entitlement expiry; `in_billing_retry` → `past_due`; `paused`/`will_pause` → `paused` (no end date = ends now); `will_not_renew`/`requires_price_increase_consent` → `canceled` until the period end; `trialing` sets `trial_ends_at`. | Same meaning as the Google path (grace keeps access, past_due is the only status Cashier treats as inactive). | `DataTransferObject/RevenueCatSubscriptionState` |
 | **RevenueCat v2: matching the lineage.** v2 lists subscriptions by RevenueCat's own `product_id` (`prod…`), so each one's product is read (`GET /v2/projects/{project}/products/{id}` → `store_identifier`, `productId:basePlanId` on Play) and must equal the event's store `product_id`, in the event's `store` and `environment`. Among several, the one whose `store_subscription_identifier` equals the event's `transaction_id`/`original_transaction_id` wins, else the one that gives access with the latest end. `store_subscription_identifier` alone is not the key: it is the *latest* transaction / renewal order and changes on every renewal. | A wrong match would write another lineage's state onto the row. | `RevenueCatService::getSubscriptionState` |
-| **RevenueCat promotional grants** (`store = PROMOTIONAL`) have no product in v2 (`product_id: null`): the `promotional` subscription is used, else the customer's latest active-entitlement expiry. A grant with no transaction id gets the lineage `rc:promotional:<uuid>:<product>`. | A grant must still produce an active row with its expiry. | `RevenueCatService::promotionalGrantState`, `ProcessRevenueCatWebhookJob::lineageId` |
+| **RevenueCat promotional grants** (`store = PROMOTIONAL`) have no product in v2 (`product_id: null`): the `promotional` subscription is used, else the customer's latest active-entitlement expiry. A grant with no transaction id gets the lineage `rc:<app id>:promotional:<uuid>:<product>`. | A grant must still produce an active row with its expiry. | `RevenueCatService::promotionalGrantState`, `ProcessRevenueCatWebhookJob::lineageId` |
 | **RevenueCat transfer** (the one exception to the ownership rule): every RevenueCat row the `transferred_from` users hold in the app moves to the `transferred_to` user; with the API, only if it lists the product on the new owner. A row ends (`expired`, `ends_at` = transfer time) when the new owner is not a user of the app or the API does not list it. | RevenueCat moves the purchases with the store account and the event names no lineage. | `ProcessRevenueCatWebhookJob::processTransfer` |
 | **One purchase at a time.** Find-or-create for a store purchase id runs under `Cache::lock`; the loser gets the winner's order. The RevenueCat job takes the same lock per lineage. | StoreKit 2 delivers one transaction to `purchase()` and `Transaction.updates` at once; RevenueCat retries a delivery it did not see answered. | `CreateOrderFromReceiptActionBase::withStorePurchaseLock`, `storePurchaseLockName` |
 
@@ -41,6 +42,23 @@ through the `laravel-purchases` `Product` facade, which sits on the library's de
 
 Statuses are `Enums/SubscriptionStatusEnum`; providers are `Enums/StoreProviderEnum`. Cashier only treats
 `past_due` as inactive — every other status keeps access until `ends_at`, so `ends_at` is the real gate.
+
+## Connecting an app to RevenueCat
+
+Nothing here is specific to one app: every app gets its own receiver, secret and settings.
+
+1. Receiver: `kanvas:iap-webhook:setup {app} {company} {user} --provider=revenuecat` prints the webhook
+   URL and the `rc_…` secret once. Without shell access, `createReceiverWebhook` does the same with
+   `configuration: { provider: "revenuecat", authorization: "rc_…" }` and the `action_id` of
+   `ProcessRevenueCatWebhookJob` (the action row exists once the command has run in that environment).
+2. Settings (`setAppSetting`): `REVENUECAT_SECRET_KEY` (v2, `secret: true`) and `REVENUECAT_PROJECT_ID`.
+3. RevenueCat dashboard › Integrations › Webhooks: the URL, and the secret as the Authorization header.
+   One RevenueCat project feeds one Kanvas app; filter the webhook by environment to keep sandbox out.
+4. The mobile app logs RevenueCat in with the Kanvas `user.uuid` before it sells anything: a purchase
+   made under an anonymous id is skipped until RevenueCat sends an event that names the uuid.
+
+Only purchases that expire are stored (subscriptions and timed grants). A lifetime or consumable
+purchase writes nothing, by the "No expiry, no subscription" rule.
 
 ## App settings
 

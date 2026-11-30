@@ -39,13 +39,22 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
     use FindsStoreSubscription;
 
     public const string AUTHORIZATION_CONFIG_KEY = 'authorization';
-    // stripe_id is unique across every app and the Apple/Google paths store raw store ids.
+    // The Apple/Google paths store raw store ids, so a RevenueCat row never shares one with them.
     public const string LINEAGE_PREFIX = 'rc:';
     private const string ANONYMOUS_ID_PREFIX = '$RCAnonymousID';
     private const int LOCK_SECONDS = 60;
     private const int LOCK_WAIT_SECONDS = 15;
     private const string SOURCE_API = 'revenuecat_api';
     private const string SOURCE_EVENT = 'event';
+
+    /**
+     * stripe_id is unique across every app, while one user (one uuid) can belong to several apps whose
+     * RevenueCat projects name products alike (`rc_promo_pro_…`), so a lineage carries its app's id.
+     */
+    public static function lineagePrefix(int $appId): string
+    {
+        return self::LINEAGE_PREFIX . $appId . ':';
+    }
 
     /**
      * RevenueCat sends the configured string verbatim as the Authorization header. No secret on the
@@ -234,7 +243,7 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
                     'product_id' => $productId,
                     'store' => $event['store'] ?? null,
                     'environment' => $event['environment'] ?? null,
-                    'original_transaction_id' => Str::after($stripeId, self::LINEAGE_PREFIX),
+                    'original_transaction_id' => Str::after($stripeId, $this->appLineagePrefix()),
                 ])
                 : null;
 
@@ -442,15 +451,20 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
         $transactionId = $event['original_transaction_id'] ?? $event['transaction_id'] ?? null;
 
         if (is_scalar($transactionId) && (string) $transactionId !== '') {
-            return self::LINEAGE_PREFIX . $transactionId;
+            return $this->appLineagePrefix() . $transactionId;
         }
 
         $isPromotional = strtolower((string) ($event['store'] ?? '')) === RevenueCatService::STORE_PROMOTIONAL;
         $productId = (string) ($event['product_id'] ?? '');
 
         return $isPromotional && $user instanceof Users && $productId !== ''
-            ? self::LINEAGE_PREFIX . RevenueCatService::STORE_PROMOTIONAL . ':' . $user->uuid . ':' . $productId
+            ? $this->appLineagePrefix() . RevenueCatService::STORE_PROMOTIONAL . ':' . $user->uuid . ':' . $productId
             : null;
+    }
+
+    private function appLineagePrefix(): string
+    {
+        return self::lineagePrefix($this->receiver->app->getId());
     }
 
     /**

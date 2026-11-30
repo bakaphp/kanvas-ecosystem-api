@@ -139,7 +139,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $customer = $subscription->owner;
         $this->assertSame('revenuecat', $customer->provider);
         $this->assertSame(0, (int) $customer->companies_id);
-        $this->assertSame('rc:' . $this->originalTransactionId, $customer->stripe_id);
+        $this->assertSame($this->lineage(), $customer->stripe_id);
         $this->assertSame('SANDBOX', $customer->config['environment']);
         $this->assertSame('APP_STORE', $customer->config['store']);
 
@@ -158,7 +158,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
             'data' => [
                 'me' => [
                     'currentSubscription' => [
-                        'stripe_id' => 'rc:' . $this->originalTransactionId,
+                        'stripe_id' => $this->lineage(),
                         'stripe_status' => 'active',
                         'provider' => 'revenuecat',
                         'is_active' => true,
@@ -312,7 +312,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertSame('RevenueCat webhook processed', $first['message']);
         $this->assertSame('Duplicate or older RevenueCat event, current access left unchanged', $second['message']);
         $this->assertSame($firstRow, $this->findSubscription()->toArray());
-        $this->assertSame(1, CashierSubscription::where('stripe_id', 'rc:' . $this->originalTransactionId)->count());
+        $this->assertSame(1, CashierSubscription::where('stripe_id', $this->lineage())->count());
     }
 
     public function testOlderEventDeliveredLateIsIgnored(): void
@@ -575,6 +575,36 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertTrue($subscription->active());
     }
 
+    public function testTheSameUsersGrantInAnotherAppDoesNotBlockThisApp(): void
+    {
+        $otherAppId = app(Apps::class)->getId() + 1000000;
+        $this->seedSubscription(auth()->user(), $otherAppId, $this->promotionalLineage($otherAppId));
+
+        $result = $this->dispatch($this->promotionalEvent());
+
+        $this->assertSame('RevenueCat webhook processed', $result['message']);
+        $this->assertSame($this->promotionalLineage(), $result['stripe_id']);
+        $ownRow = $this->findSubscription($this->promotionalLineage());
+        $this->assertSame(app(Apps::class)->getId(), (int) $ownRow->owner->apps_id);
+        $this->assertTrue($ownRow->active());
+        $this->assertSame($otherAppId, (int) $this->findSubscription($this->promotionalLineage($otherAppId))->owner->apps_id);
+    }
+
+    public function testTheSameTransactionIdInAnotherAppDoesNotBlockThisApp(): void
+    {
+        $otherAppId = app(Apps::class)->getId() + 1000000;
+        $otherUser = $this->createUser();
+        $this->seedSubscription($otherUser, $otherAppId, $this->lineage($otherAppId));
+
+        $result = $this->dispatch($this->event('INITIAL_PURCHASE'));
+
+        $this->assertSame('RevenueCat webhook processed', $result['message']);
+        $this->assertSame(auth()->user()->getId(), (int) $this->findSubscription()->owner->users_id);
+        $otherRow = $this->findSubscription($this->lineage($otherAppId));
+        $this->assertSame($otherAppId, (int) $otherRow->owner->apps_id);
+        $this->assertSame($otherUser->getId(), (int) $otherRow->owner->users_id);
+    }
+
     public function testTransferMovesTheRowToTheNewOwner(): void
     {
         $previousOwner = $this->createUser();
@@ -583,7 +613,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
         $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], [auth()->user()->uuid]));
 
-        $this->assertSame(['rc:' . $this->originalTransactionId], $result['moved']);
+        $this->assertSame([$this->lineage()], $result['moved']);
         $subscription = $this->findSubscription();
         $this->assertSame(auth()->user()->getId(), (int) $subscription->owner->users_id);
         $this->assertSame('active', $subscription->stripe_status);
@@ -604,7 +634,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], [auth()->user()->uuid]));
 
         $this->assertSame('revenuecat_api', $result['source']);
-        $this->assertSame(['rc:' . $this->originalTransactionId], $result['moved']);
+        $this->assertSame([$this->lineage()], $result['moved']);
         $subscription = $this->findSubscription();
         $this->assertSame(auth()->user()->getId(), (int) $subscription->owner->users_id);
         $this->assertSame($paidUntil->toDateTimeString(), $subscription->ends_at->toDateTimeString());
@@ -617,7 +647,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
         $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], ['$RCAnonymousID:' . Str::random(32)]));
 
-        $this->assertSame(['rc:' . $this->originalTransactionId], $result['ended']);
+        $this->assertSame([$this->lineage()], $result['ended']);
         $subscription = $this->findSubscription();
         $this->assertSame($previousOwner->getId(), (int) $subscription->owner->users_id);
         $this->assertSame('expired', $subscription->stripe_status);
@@ -708,9 +738,15 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         return $payload;
     }
 
-    private function promotionalLineage(): string
+    private function lineage(?int $appId = null, ?string $transactionId = null): string
     {
-        return 'rc:promotional:' . auth()->user()->uuid . ':' . self::PROMOTIONAL_PRODUCT_ID;
+        return ProcessRevenueCatWebhookJob::lineagePrefix($appId ?? app(Apps::class)->getId())
+            . ($transactionId ?? $this->originalTransactionId);
+    }
+
+    private function promotionalLineage(?int $appId = null): string
+    {
+        return $this->lineage($appId, 'promotional:' . auth()->user()->uuid . ':' . self::PROMOTIONAL_PRODUCT_ID);
     }
 
     /**
@@ -823,21 +859,22 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         );
     }
 
-    private function seedSubscription(Users $owner): void
+    private function seedSubscription(Users $owner, ?int $appId = null, ?string $stripeId = null): void
     {
+        $stripeId ??= $this->lineage();
         $customer = AppsStripeCustomer::create([
-            'apps_id' => app(Apps::class)->getId(),
+            'apps_id' => $appId ?? app(Apps::class)->getId(),
             'companies_id' => 0,
             'users_id' => $owner->getId(),
             'provider' => 'revenuecat',
-            'stripe_id' => 'rc:' . $this->originalTransactionId,
+            'stripe_id' => $stripeId,
             'config' => ['product_id' => self::PRODUCT_ID],
         ]);
 
         CashierSubscription::create([
             'apps_stripe_customer_id' => $customer->getId(),
             'type' => 'revenuecat:' . self::PRODUCT_ID,
-            'stripe_id' => 'rc:' . $this->originalTransactionId,
+            'stripe_id' => $stripeId,
             'stripe_price' => self::PRODUCT_ID,
             'stripe_status' => 'active',
             'quantity' => 1,
@@ -848,7 +885,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
     private function findSubscription(?string $stripeId = null): ?CashierSubscription
     {
         return CashierSubscription::with('owner')
-            ->where('stripe_id', $stripeId ?? 'rc:' . $this->originalTransactionId)
+            ->where('stripe_id', $stripeId ?? $this->lineage())
             ->first();
     }
 
