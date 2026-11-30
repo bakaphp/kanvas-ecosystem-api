@@ -9,6 +9,8 @@ type Contact {
     bounced_at: String
     is_deliverable: Boolean! @method(name: "isDeliverable")
     is_landline: Boolean @method(name: "isLandline")
+    "A nonFixedVoip line refused by Twilio Lookup: texts to this number are refused with \"Non Fixed Voip\"."
+    is_nonfixed_voip: Boolean!
 }
 
 type ContactType {
