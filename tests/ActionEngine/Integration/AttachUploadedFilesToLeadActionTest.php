@@ -14,11 +14,13 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Models\Lead;
 use RuntimeException;
 use Tests\TestCase;
-use Tests\Traits\CreatesFilesystemRecords;
+use Tests\Traits\MakesFilesystemRows;
+use Tests\Traits\ReadsAttachedFiles;
 
 final class AttachUploadedFilesToLeadActionTest extends TestCase
 {
-    use CreatesFilesystemRecords;
+    use MakesFilesystemRows;
+    use ReadsAttachedFiles;
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [null, 'crm', 'ecosystem'];
@@ -26,9 +28,9 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
     public function testAttachesEveryPayloadFileToTheLeadUnderItsOwnName(): void
     {
         $lead = $this->makeLead();
-        $paystub = $this->createFilesystemRecord('paystub.pdf');
-        $w2 = $this->createFilesystemRecord('w2.pdf');
-        $taxes = $this->createFilesystemRecord('1040.pdf');
+        $paystub = $this->makeFilesystemRowForCurrentCompany('paystub.pdf');
+        $w2 = $this->makeFilesystemRowForCurrentCompany('w2.pdf');
+        $taxes = $this->makeFilesystemRowForCurrentCompany('1040.pdf');
 
         $attached = new AttachUploadedFilesToLeadAction($lead, $this->payload([
             1 => [$paystub, $w2],
@@ -42,7 +44,7 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
     public function testAcceptsAFileReferencedByIdLikeTheMessagePayload(): void
     {
         $lead = $this->makeLead();
-        $file = $this->createFilesystemRecord('paystub.pdf');
+        $file = $this->makeFilesystemRowForCurrentCompany('paystub.pdf');
 
         $attached = new AttachUploadedFilesToLeadAction(
             $lead,
@@ -53,11 +55,24 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
         $this->assertSame(['paystub.pdf'], $this->attachedFieldNames($lead));
     }
 
+    public function testFallsBackToTheIdWhenTheUuidIsBlank(): void
+    {
+        $lead = $this->makeLead();
+        $file = $this->makeFilesystemRowForCurrentCompany('paystub.pdf');
+
+        $attached = new AttachUploadedFilesToLeadAction($lead, [
+            1 => ['files' => [['id' => $file->getId(), 'uuid' => '', 'name' => $file->name]]],
+        ])->execute();
+
+        $this->assertCount(1, $attached);
+        $this->assertSame(['paystub.pdf'], $this->attachedFieldNames($lead));
+    }
+
     public function testRejectsAFileFromAnotherCompanyAndWritesNothing(): void
     {
         $lead = $this->makeLead();
-        $own = $this->createFilesystemRecord('own.pdf');
-        $foreign = $this->createFilesystemRecord('foreign.pdf', companyOffset: 100000);
+        $own = $this->makeFilesystemRowForCurrentCompany('own.pdf');
+        $foreign = $this->makeFilesystemRow(auth()->user()->getCurrentCompany()->getId() + 100000, 'foreign.pdf');
 
         try {
             new AttachUploadedFilesToLeadAction($lead, $this->payload([1 => [$own, $foreign]]))->execute();
@@ -74,7 +89,7 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
     public function testRejectsADeletedFile(): void
     {
         $lead = $this->makeLead();
-        $file = $this->createFilesystemRecord('gone.pdf');
+        $file = $this->makeFilesystemRowForCurrentCompany('gone.pdf');
         $file->is_deleted = StateEnums::YES->getValue();
         $file->saveOrFail();
 
@@ -87,7 +102,10 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
     {
         $lead = $this->makeLead();
         $data = $this->payload([
-            1 => [$this->createFilesystemRecord('paystub.pdf'), $this->createFilesystemRecord('w2.pdf')],
+            1 => [
+                $this->makeFilesystemRowForCurrentCompany('paystub.pdf'),
+                $this->makeFilesystemRowForCurrentCompany('w2.pdf'),
+            ],
         ]);
 
         new AttachUploadedFilesToLeadAction($lead, $data)->execute();
@@ -104,7 +122,7 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
         $lead = $this->makeLead();
 
         foreach (['scan.pdf', 'scan.pdf', 'SCAN.pdf'] as $name) {
-            $data = $this->payload([1 => [$this->createFilesystemRecord($name)]]);
+            $data = $this->payload([1 => [$this->makeFilesystemRowForCurrentCompany($name)]]);
 
             new AttachUploadedFilesToLeadAction($lead, $data)->execute();
         }
@@ -121,7 +139,10 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
         $lead = $this->makeLead();
 
         new AttachUploadedFilesToLeadAction($lead, $this->payload([
-            1 => [$this->createFilesystemRecord('scan.pdf'), $this->createFilesystemRecord('scan.pdf')],
+            1 => [
+                $this->makeFilesystemRowForCurrentCompany('scan.pdf'),
+                $this->makeFilesystemRowForCurrentCompany('scan.pdf'),
+            ],
         ]))->execute();
 
         $this->assertEqualsCanonicalizing(['scan.pdf', 'scan (2).pdf'], $this->attachedFieldNames($lead));
@@ -133,7 +154,7 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
         $name = str_repeat('a', 80) . '.pdf';
 
         $data = $this->payload([
-            12 => [$this->createFilesystemRecord($name), $this->createFilesystemRecord($name)],
+            12 => [$this->makeFilesystemRowForCurrentCompany($name), $this->makeFilesystemRowForCurrentCompany($name)],
         ]);
 
         new AttachUploadedFilesToLeadAction($lead, $data)->execute();
@@ -151,7 +172,10 @@ final class AttachUploadedFilesToLeadActionTest extends TestCase
     {
         $lead = $this->makeLead();
         $data = $this->payload([
-            1 => [$this->createFilesystemRecord('first.pdf'), $this->createFilesystemRecord('second.pdf')],
+            1 => [
+                $this->makeFilesystemRowForCurrentCompany('first.pdf'),
+                $this->makeFilesystemRowForCurrentCompany('second.pdf'),
+            ],
         ]);
 
         $action = new class ($lead, $data) extends AttachUploadedFilesToLeadAction {

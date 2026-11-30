@@ -50,11 +50,6 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class CreateEngagementAction
 {
-    /** Verbs whose submitted `data` carries uploaded files to attach to the lead. */
-    protected const array VERBS_WITH_UPLOADED_FILES = [
-        ActionEnum::GET_DOCS->value,
-    ];
-
     protected ?Lead $lead = null;
     protected EngageableInterface $reference;
     protected ?LeadEngagementHooks $leadHooks = null;
@@ -111,7 +106,9 @@ class CreateEngagementAction
             }
         }
 
-        $this->attachUploadedFilesToLead();
+        // Before the transaction below, which does not cover `ecosystem`: a failed attach stops the
+        // submission, and a retry skips what is already on the lead.
+        $this->leadHooks?->attachUploadedFiles();
 
         return DB::transaction(function () {
             $this->createCompanyActionVisitor();
@@ -406,23 +403,6 @@ class CreateEngagementAction
     private function visitorLeadId(): mixed
     {
         return $this->lead !== null ? $this->lead->uuid : '';
-    }
-
-    /**
-     * Runs before the engagement transaction: attaching writes to `crm` and `ecosystem`, which that
-     * transaction does not cover. A failure stops the submission; a retry skips what is attached.
-     */
-    protected function attachUploadedFilesToLead(): void
-    {
-        if (
-            $this->lead === null
-            || $this->engagementData->status !== ActionStatusEnum::SUBMITTED
-            || ! in_array($this->actionSlug, self::VERBS_WITH_UPLOADED_FILES, true)
-        ) {
-            return;
-        }
-
-        new AttachUploadedFilesToLeadAction($this->lead, $this->engagementData->data)->execute();
     }
 
     protected function createMessage(): Message

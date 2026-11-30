@@ -12,11 +12,11 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\TestCase;
-use Tests\Traits\CreatesFilesystemRecords;
+use Tests\Traits\MakesFilesystemRows;
 
 final class AttachGetDocsFilesToMessageActionTest extends TestCase
 {
-    use CreatesFilesystemRecords;
+    use MakesFilesystemRows;
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [null, 'social', 'ecosystem'];
@@ -88,8 +88,8 @@ final class AttachGetDocsFilesToMessageActionTest extends TestCase
 
     public function testAttachesFilesReferencedByIdWithoutNeedingAnUpload(): void
     {
-        $income = $this->createFilesystemRecord('paystub.png');
-        $taxes = $this->createFilesystemRecord('1040.png');
+        $income = $this->makeFilesystemRowForCurrentCompany('paystub.png');
+        $taxes = $this->makeFilesystemRowForCurrentCompany('1040.png');
 
         $message = $this->makeGetDocsMessage([
             1 => ['name' => 'Income documents', 'files' => [$income]],

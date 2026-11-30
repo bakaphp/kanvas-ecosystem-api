@@ -20,11 +20,13 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
-use Tests\Traits\CreatesFilesystemRecords;
+use Tests\Traits\MakesFilesystemRows;
+use Tests\Traits\ReadsAttachedFiles;
 
 class EngagementTest extends TestCase
 {
-    use CreatesFilesystemRecords;
+    use MakesFilesystemRows;
+    use ReadsAttachedFiles;
 
     public function testEngagementByFilter()
     {
@@ -983,8 +985,8 @@ class EngagementTest extends TestCase
     {
         $rep = auth()->user();
         [$leadId, $peopleId] = $this->createLeadWithGetDocs($rep);
-        $paystub = $this->createFilesystemRecord('paystub.pdf');
-        $w2 = $this->createFilesystemRecord('w2.pdf');
+        $paystub = $this->makeFilesystemRowForCurrentCompany('paystub.pdf');
+        $w2 = $this->makeFilesystemRowForCurrentCompany('w2.pdf');
 
         $response = $this->continueEngagement(
             $this->getDocsInput($leadId, $peopleId, [1 => [$paystub, $w2]]),
@@ -1002,8 +1004,8 @@ class EngagementTest extends TestCase
     {
         $rep = auth()->user();
         [$leadId, $peopleId] = $this->createLeadWithGetDocs($rep);
-        $own = $this->createFilesystemRecord('own.pdf');
-        $foreign = $this->createFilesystemRecord('foreign.pdf', companyOffset: 100000);
+        $own = $this->makeFilesystemRowForCurrentCompany('own.pdf');
+        $foreign = $this->makeFilesystemRow(auth()->user()->getCurrentCompany()->getId() + 100000, 'foreign.pdf');
 
         $response = $this->graphQL('
             mutation($input: CreateEngagementInput!) {
@@ -1020,7 +1022,7 @@ class EngagementTest extends TestCase
     {
         $rep = auth()->user();
         [$leadId, $peopleId] = $this->createLeadWithGetDocs($rep);
-        $file = $this->createFilesystemRecord('paystub.pdf');
+        $file = $this->makeFilesystemRowForCurrentCompany('paystub.pdf');
 
         $input = $this->getDocsInput($leadId, $peopleId, [1 => [$file]]);
         $input['status'] = 'opened';
