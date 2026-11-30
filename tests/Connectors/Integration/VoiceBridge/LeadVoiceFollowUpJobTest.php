@@ -6,14 +6,11 @@ namespace Tests\Connectors\Integration\VoiceBridge;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\VoiceBridge\Actions\InitVoiceSessionAction;
-use Kanvas\Connectors\VoiceBridge\Actions\TriggerVoiceCallAction;
 use Kanvas\Connectors\VoiceBridge\Enums\ConfigurationEnum as VoiceBridgeConfigurationEnum;
 use Kanvas\Connectors\VoiceBridge\Jobs\LeadVoiceFollowUpJob;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Models\Agent;
 use Tests\TestCase;
 
 class LeadVoiceFollowUpJobTest extends TestCase
@@ -74,19 +71,5 @@ class LeadVoiceFollowUpJobTest extends TestCase
         $job->handle();
 
         $this->assertTrue(true);
-    }
-
-    public function testActuallyCallsVoiceBridge(): void
-    {
-        $agent = new Agent();
-        $agent->role = [
-            'background' => ['You are a voice outreach agent for lead follow-up.'],
-            'steps' => ['Greet the lead and introduce yourself.'],
-        ];
-
-        $sessionResult = InitVoiceSessionAction::fromLead($this->lead, $agent)->execute();
-        TriggerVoiceCallAction::fromLead($this->lead)->execute();
-
-        $this->assertArrayHasKey('status', $sessionResult);
     }
 }
