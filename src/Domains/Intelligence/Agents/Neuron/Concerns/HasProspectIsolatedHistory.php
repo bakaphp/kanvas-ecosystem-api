@@ -22,7 +22,7 @@ trait HasProspectIsolatedHistory
 
     /**
      * The agent remembers and improves with the customer: every turn is written to memory tagged with
-     * the record, and recall is limited to that record by recordMemoryScope().
+     * the record, and recall is limited to that record and to what customer-facing agents wrote on it.
      */
     #[Override]
     protected function remembersForCompany(): bool

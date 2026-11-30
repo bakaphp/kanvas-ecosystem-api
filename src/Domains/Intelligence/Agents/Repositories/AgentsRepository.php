@@ -5,12 +5,43 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Repositories;
 
 use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 
 class AgentsRepository
 {
+    /**
+     * The agents whose conversations are a customer's own. Deleted agents and deleted types included:
+     * what they said in the past did not change audience.
+     *
+     * @param list<int>|null $among only these agents, when the caller already holds its candidates
+     * @return list<int>
+     */
+    public static function getCustomerFacingIds(
+        AppInterface $app,
+        ?CompanyInterface $company = null,
+        ?array $among = null
+    ): array {
+        if ($among === []) {
+            return [];
+        }
+
+        // Ids, not models: an id names one tenant and is never widened by a bound app key.
+        return Agent::withTrashed()
+            ->select(['id', 'agent_type_id'])
+            ->fromApp($app->getId())
+            ->when($company !== null, fn (Builder $query): Builder => $query->fromCompany($company->getId()))
+            ->when($among !== null, fn (Builder $query): Builder => $query->whereIn('id', $among))
+            ->with(['type' => fn ($type) => $type->withTrashed()->select(['id', 'handler'])])
+            ->get()
+            ->filter(fn (Agent $agent): bool => $agent->conversesWithCustomer())
+            ->values()
+            ->modelKeys();
+    }
+
     /**
      * Resolve a single agent by uuid for the voice runtime's spec fetch
      * (server-to-server via app key).
