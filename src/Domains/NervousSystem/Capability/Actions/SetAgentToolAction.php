@@ -27,7 +27,7 @@ class SetAgentToolAction
         protected readonly Agent $agent,
         protected readonly Tool $tool,
         protected readonly bool $enabled,
-        protected readonly Users $actor,
+        protected readonly ?Users $actor,
         protected readonly ?array $config = null,
     ) {
     }
@@ -79,7 +79,7 @@ class SetAgentToolAction
             $grant = new GrantToolToAgentAction(
                 agent: $this->agent,
                 tool: $this->tool,
-                grantedByUserId: $this->actor->getId(),
+                grantedByUserId: $this->actor?->getId(),
                 config: $this->config,
             )->execute();
 
@@ -103,7 +103,7 @@ class SetAgentToolAction
                 'companies_id' => $this->agent->companies_id,
                 'agent_id' => $this->agent->getId(),
                 'tool_id' => $this->tool->getId(),
-                'granted_by_users_id' => $this->actor->getId(),
+                'granted_by_users_id' => $this->actor?->getId(),
                 'granted_at' => Carbon::now(),
                 'is_active' => false,
                 'is_deleted' => true,
@@ -113,7 +113,7 @@ class SetAgentToolAction
 
         return new RevokeToolFromAgentAction(
             grant: $existing,
-            actorUserId: $this->actor->getId(),
+            actorUserId: $this->actor?->getId(),
         )->execute();
     }
 }
