@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace App\GraphQL\Guild\Mutations\Peoples;
 
 use App\GraphQL\Concerns\RecordsEntityNotes;
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Users\Contracts\UserInterface;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Actions\Communication\CreatePeopleConversationMessageAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
@@ -18,6 +23,7 @@ use Override;
 class PeopleMessageMutation
 {
     use RecordsEntityNotes;
+    use ResolvesActingContext;
 
     public function addToNotesChannel(mixed $root, array $request): Message
     {
@@ -42,6 +48,31 @@ class PeopleMessageMutation
         return $this->resolveNotesChannel(
             $this->peopleFor((int) $request['people_id'], $user),
             $user
+        );
+    }
+
+    /**
+     * Written to the customer, not a note: posted in the person's conversation on that medium, where
+     * the rule that delivers a person's reply hears it.
+     */
+    public function sendToContact(mixed $root, array $request): Message
+    {
+        $ctx = $this->actingContext();
+        $input = $request['input'];
+        $people = $this->peopleFor((int) $input['people_id'], $ctx->user);
+
+        /** @var Lead|null $lead */
+        $lead = isset($input['lead_id'])
+            ? Lead::getByIdFromCompanyApp((int) $input['lead_id'], $people->company, $ctx->app)
+            : null;
+
+        return new CreatePeopleConversationMessageAction($people, $ctx->app, $ctx->user)->execute(
+            channel: ChannelTypeEnum::tryFrom(strtolower((string) $input['channel']))
+                ?? throw new ValidationException('Unknown channel ' . $input['channel']),
+            contactId: (int) $input['contact_id'],
+            text: (string) $input['message'],
+            lead: $lead,
+            subject: $input['subject'] ?? null
         );
     }
 
