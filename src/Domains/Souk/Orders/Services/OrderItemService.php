@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\Services;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -58,8 +59,15 @@ class OrderItemService
         $errors = [];
 
         foreach ($orderItems as $orderItem) {
-            $variant = Variants::where('ean', $orderItem['variant_ean'])
-                ->orWhere('barcode', $orderItem['variant_ean'])
+            // App scope only, not company: in B2B the catalog belongs to the supplier, not the buyer's company.
+            $variant = Variants::query()
+                ->fromApp($this->app)
+                ->notDeleted()
+                ->where(
+                    fn (Builder $query) => $query
+                        ->where('ean', $orderItem['variant_ean'])
+                        ->orWhere('barcode', $orderItem['variant_ean'])
+                )
                 ->first();
 
             if (empty($variant)) {
@@ -88,12 +96,17 @@ class OrderItemService
         $validateStock = ! (bool) $this->app->get(ConfigurationEnum::DISABLE_ORDER_ITEM_STOCK_VALIDATION->value);
 
         foreach ($orderItems as $orderItem) {
-            $variant = Variants::where('id', $orderItem['variant_id'])->first();
-            $channel = $variant->variantChannels()->where('channels_id', $channelId)->first();
+            $variant = Variants::query()
+                ->fromApp($this->app)
+                ->notDeleted()
+                ->where('id', $orderItem['variant_id'])
+                ->first();
 
-            if (empty($variant)) {
+            if ($variant === null) {
                 continue;
             }
+
+            $channel = $variant->variantChannels()->where('channels_id', $channelId)->first();
 
             $warehouse = $channel?->productVariantWarehouse()->first() ?? $variant->variantWarehouses()->first();
             // @TODO: if we want to validate client minimun quantity the use this
