@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Actions\Communication;
 
+use Baka\Support\Str;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Guild\Customers\DataTransferObject\MessageRecipient;
 use Kanvas\Guild\Leads\Actions\FollowLeadOnMessageAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
@@ -70,7 +73,27 @@ final class DeliverConversationMessageAction
             return $this->skipped('The conversation is not a lead\'s');
         }
 
-        $medium = $this->medium();
+        $recipient = $lead->people !== null
+            ? MessageRecipient::fromMessage($this->message, $lead->people)
+            : null;
+        $medium = $recipient?->channel->value ?? $this->medium();
+
+        // Addressed to one of the person's contacts that is no longer theirs: never to another address.
+        if ($recipient === null && MessageRecipient::isOn($this->message)) {
+            return $this->notDelivered(
+                $lead,
+                $medium,
+                $content,
+                'The contact the message was addressed to is no longer on the person'
+            );
+        }
+
+        // Nothing stamps `communication` on a message this action sends, so a rule run twice on an
+        // addressed message would reach the customer twice.
+        if ($recipient !== null && Delivery::query()->where('message_id', $this->message->getId())->exists()) {
+            return $this->skipped('The message was already handed to a provider');
+        }
+
         // A number the caller named is its choice; otherwise the conversation's own number.
         $connection = $from === null ? $this->conversationConnection($medium) : null;
 
@@ -122,9 +145,10 @@ final class DeliverConversationMessageAction
                 channel: $medium,
                 message: $body,
                 from: $from,
-                title: $title,
+                title: $title ?? Str::trimToNull($this->message->message['subject'] ?? null),
                 signature: false,
-                files: $files->isNotEmpty() ? $files : null
+                files: $files->isNotEmpty() ? $files : null,
+                to: $recipient?->address()
             );
         } catch (Throwable $exception) {
             $this->recordNotDeliveredNote(
