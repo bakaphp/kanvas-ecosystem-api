@@ -90,19 +90,11 @@ final class CreatePeopleConversationMessageAction
         new LeadChannelService()->recordOnLeadAndPerson($message, $lead, $this->user);
 
         // Posted: this is the event the delivery rule runs on.
-        new FindOrCreateConversationChannelAction(
-            $this->app,
-            $company,
-            $conversation->channelSlug
-        )
+        new FindOrCreateConversationChannelAction($this->app, $company, $conversation->channelSlug)
             ->forOutbound($conversation->thread, $this->user, (int) $this->people->getId())
             ->addMessage($message, $this->user);
 
-        $message->fireWorkflow(
-            WorkflowEnum::CREATED->value,
-            true,
-            ['app' => $this->app],
-        );
+        $message->fireWorkflow(WorkflowEnum::CREATED->value, true, ['app' => $this->app]);
 
         return $message;
     }
@@ -128,7 +120,8 @@ final class CreatePeopleConversationMessageAction
      */
     private function conversationWith(MessageRecipient $recipient): ConversationRef
     {
-        $connection = Communication::for($this->app, $this->people->company)->connectionFor($recipient->channel);
+        $connection = Communication::for($this->app, $this->people->company)
+            ->connectionFor($recipient->channel);
 
         // One that is switched off still exists: the rule would refuse the message after it was filed.
         if ($connection === null || $connection->unavailableReason() !== null) {

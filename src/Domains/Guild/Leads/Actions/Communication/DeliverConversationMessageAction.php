@@ -90,7 +90,9 @@ final class DeliverConversationMessageAction
 
         // Nothing stamps `communication` on a message this action sends, so a rule run twice on an
         // addressed message would reach the customer twice.
-        if ($recipient !== null && Delivery::query()->where('message_id', $this->message->getId())->exists()) {
+        if ($recipient !== null
+            && Delivery::query()->where('message_id', $this->message->getId())->exists()
+        ) {
             return $this->skipped('The message was already handed to a provider');
         }
 

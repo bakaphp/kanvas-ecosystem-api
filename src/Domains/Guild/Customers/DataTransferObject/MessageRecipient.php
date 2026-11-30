@@ -47,9 +47,12 @@ final readonly class MessageRecipient
             throw new ValidationException('The contact does not belong to this person');
         }
 
-        $kinds = $channel === ChannelTypeEnum::EMAIL ? Contact::EMAIL_TYPES : Contact::PHONE_TYPES;
+        $kind = (int) $contact->contacts_types_id;
+        $fitsChannel = $channel === ChannelTypeEnum::EMAIL
+            ? Contact::isEmailType($kind)
+            : Contact::isPhoneType($kind);
 
-        if (! in_array((int) $contact->contacts_types_id, $kinds, true)) {
+        if (! $fitsChannel) {
             throw new ValidationException('The contact cannot receive a message on ' . $channel->value);
         }
 
