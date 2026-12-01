@@ -12,6 +12,7 @@ use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Participants\Models\ParticipantPass;
 use Kanvas\Event\Passes\Actions\FindPassByCodeAction;
 use Kanvas\Event\Passes\Jobs\GenerateEventInviteCodesJob;
+use Kanvas\Event\Reports\Services\EventReportAccess;
 use Kanvas\Exceptions\ValidationException;
 
 class EventInviteCodeMutation
@@ -25,6 +26,7 @@ class EventInviteCodeMutation
     public function generate(mixed $root, array $request): array
     {
         $ctx = $this->actingContext();
+        EventReportAccess::authorizeManagement($ctx->user);
         $input = $request['input'];
         $quantity = (int) $input['quantity'];
 
@@ -73,6 +75,7 @@ class EventInviteCodeMutation
     public function revoke(mixed $root, array $request): ParticipantPass
     {
         $ctx = $this->actingContext();
+        EventReportAccess::authorizeManagement($ctx->user);
 
         $event = Event::getByIdFromCompanyApp((int) $request['event_id'], $ctx->company, $ctx->app);
         $pass = new FindPassByCodeAction($ctx->app, $ctx->company, (string) $request['code'])->execute();

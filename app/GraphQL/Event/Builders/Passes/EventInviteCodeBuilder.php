@@ -10,6 +10,7 @@ use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Participants\Models\ParticipantPass;
 use Kanvas\Event\Passes\Actions\FindPassByCodeAction;
 use Kanvas\Event\Passes\Enums\InviteCodeStatusEnum;
+use Kanvas\Event\Reports\Services\EventReportAccess;
 
 class EventInviteCodeBuilder
 {
@@ -18,6 +19,7 @@ class EventInviteCodeBuilder
     public function getInviteCodes(mixed $root, array $args): Builder
     {
         $ctx = $this->actingContext();
+        EventReportAccess::authorizeManagement($ctx->user);
 
         $event = Event::getByIdFromCompanyApp((int) $args['event_id'], $ctx->company, $ctx->app);
         $byCode = isset($args['code'])
