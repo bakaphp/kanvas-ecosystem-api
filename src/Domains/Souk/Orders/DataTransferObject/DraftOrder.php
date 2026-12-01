@@ -47,6 +47,7 @@ class DraftOrder extends Data
         public readonly ?string $phone = null,
         public readonly ?string $notes = null,
         public readonly mixed $metadata = null,
+        public readonly ?string $reference = null,
     ) {
     }
 
@@ -57,69 +58,19 @@ class DraftOrder extends Data
         Regions $region,
         array $request
     ): self {
-        $customer = $request['input']['customer'];
-        $customer['contacts'] = [
-            [
-                'value' => $request['input']['email'],
-                'contacts_types_id' => ContactTypeEnum::EMAIL->value,
-                'weight' => 0,
-            ],
-        ];
-
-        if (! empty($request['input']['phone'])) {
-            $customer['contacts'][] = [
-                'value' => $request['input']['phone'],
-                'contacts_types_id' => ContactTypeEnum::PHONE->value,
-                'weight' => 0,
-            ];
-        }
-
-        $people = People::from([
-            'app' => $app,
-            'branch' => $branch,
-            'user' => $user,
-            'firstname' => $customer['firstname'],
-            'middlename' => $customer['middlename'] ?? null,
-            'lastname' => $customer['lastname'] ?? null,
-            'contacts' => Contact::collect($customer['contacts'] ?? [], DataCollection::class),
-            'address' => Address::collect([], DataCollection::class),
-            'id' => $data['id'] ?? 0,
-            'dob' => $data['dob'] ?? null,
-            'facebook_contact_id' => $data['facebook_contact_id'] ?? null,
-            'google_contact_id' => $data['google_contact_id'] ?? null,
-            'apple_contact_id' => $data['apple_contact_id'] ?? null,
-            'linkedin_contact_id' => $data['linkedin_contact_id'] ?? null,
-            'tags' => $data['tags'] ?? [],
-            'custom_fields' => $data['custom_fields'] ?? [],
-        ]);
-
-        $people = (new CreatePeopleAction($people))->execute();
+        // A customer the storefront already knows is ordered for as they are: re-creating them
+        // would duplicate the People (or trip the duplicate-contact check) and lose their history.
+        $customerId = (int) ($request['input']['customer']['id'] ?? 0);
+        $people = $customerId > 0
+            ? ModelsPeople::getByIdFromCompanyApp($customerId, $branch->company, $app)
+            : self::createCustomer($app, $branch, $user, $request);
 
         $channel = isset($request['input']['channel_id'])
             ? Channels::getByIdFromCompanyApp($request['input']['channel_id'], $branch->company, $app)
             : Channels::getDefault($branch->company, $app);
 
-        $shippingAddress = ! empty($request['input']['shipping_address']['address1']) ?
-            $customer->addAddress(new Address(
-                address: $request['input']['shipping_address']['address1'] ?? '',
-                address_2: $request['input']['shipping_address']['address2'] ?? '',
-                city: $request['input']['shipping_address']['city'] ?? '',
-                state: $request['input']['shipping_address']['province'] ?? '',
-                country: $request['input']['shipping_address']['country'] ?? '',
-                zip: $request['input']['shipping_address']['zip'] ?? ''
-            ))
-            : null;
-
-        $billingAddress = ! empty($request['input']['billing_address']['address1']) ?
-            $customer->addAddress(new Address(
-                address: $request['input']['billing_address']['address1'],
-                address_2: $request['input']['billing_address']['address2'],
-                city: $request['input']['billing_address']['city'],
-                state: $request['input']['billing_address']['province'],
-                country: $request['input']['billing_address']['country'],
-                zip: $request['input']['billing_address']['zip']
-            ))
-            : null;
+        $shippingAddress = self::addressFor($people, $request['input']['shipping_address'] ?? null);
+        $billingAddress = self::addressFor($people, $request['input']['billing_address'] ?? null);
 
         $total = 0;
         $totalTax = 0;
@@ -151,9 +102,64 @@ class DraftOrder extends Data
             shippingAddress: $shippingAddress,
             billingAddress: $billingAddress,
             phone: $request['input']['phone'] ?? null,
-            notes: $request['input']['notes'] ?? null,
+            notes: $request['input']['note'] ?? null,
             metadata: $request['input']['metadata'] ?? null,
-            channel: $channel
+            channel: $channel,
+            reference: $request['input']['reference'] ?? null,
         );
+    }
+
+    protected static function createCustomer(
+        AppInterface $app,
+        CompaniesBranches $branch,
+        UserInterface $user,
+        array $request
+    ): ModelsPeople {
+        $customer = $request['input']['customer'];
+        $contacts = [
+            [
+                'value' => $request['input']['email'],
+                'contacts_types_id' => ContactTypeEnum::EMAIL->value,
+                'weight' => 0,
+            ],
+        ];
+
+        if (! empty($request['input']['phone'])) {
+            $contacts[] = [
+                'value' => $request['input']['phone'],
+                'contacts_types_id' => ContactTypeEnum::PHONE->value,
+                'weight' => 0,
+            ];
+        }
+
+        return new CreatePeopleAction(People::from([
+            'app' => $app,
+            'branch' => $branch,
+            'user' => $user,
+            'firstname' => $customer['firstname'],
+            'middlename' => $customer['middlename'] ?? null,
+            'lastname' => $customer['lastname'] ?? null,
+            'contacts' => Contact::collect($contacts, DataCollection::class),
+            'address' => Address::collect([], DataCollection::class),
+        ]))->execute();
+    }
+
+    /**
+     * @param  array<string, string|null>|null  $input  AddressInput / OrderBillingInput
+     */
+    protected static function addressFor(ModelsPeople $people, ?array $input): ?ModelsAddress
+    {
+        if (empty($input['address1'])) {
+            return null;
+        }
+
+        return $people->addAddress(new Address(
+            address: $input['address1'],
+            address_2: $input['address2'] ?? null,
+            city: $input['city'] ?? null,
+            state: $input['province'] ?? null,
+            country: $input['country'] ?? null,
+            zip: $input['zip'] ?? null,
+        ));
     }
 }

@@ -319,6 +319,8 @@ input DraftOrderInput {
     note: String
     metadata: Mixed
     channel_id: ID
+    "The storefront's own key for this order, so it can find the order again (stored as `reference`)."
+    reference: String
 }
 
 input OrderLineItemInput {

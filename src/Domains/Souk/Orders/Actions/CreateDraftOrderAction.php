@@ -47,6 +47,9 @@ class CreateDraftOrderAction
             $order->fulfillment_status = 'pending';
             $order->currency = $this->orderData->currency->code;
             $order->metadata = $this->orderData->metadata;
+            if ($this->orderData->reference !== null) {
+                $order->reference = $this->orderData->reference;
+            }
             $order->payment_gateway_names = $this->orderData->paymentGatewayName;
             //$order->language_code = $this->orderData->languageCode;
             $order->saveOrFail();
