@@ -44,9 +44,22 @@ class MappedCsvService
     }
 
     /**
-     * The likely header and a few rows under it, for a file no mapping recognises.
+     * Every row under the likely header, keyed by it, for a caller that names a column instead of a mapping.
      *
-     * @return array{header: list<string>, sample_rows: list<list<string>>}
+     * @return list<array<string, string>>
+     */
+    public function rowsUnderLikelyHeader(string $contents): array
+    {
+        $lines = $this->lines($contents);
+
+        return $lines === [] ? [] : $this->records(array_slice($lines, $this->widestLineIndex($lines)));
+    }
+
+    /**
+     * The likely header, a few rows under it and how many rows follow it, for a file no mapping recognises.
+     * Only the sampled lines are parsed, so this costs the same on a file of any length.
+     *
+     * @return array{header: list<string>, sample_rows: list<list<string>>, rows: int}
      */
     public function peek(string $contents): array
     {
@@ -60,6 +73,7 @@ class MappedCsvService
                 fn (array $record): array => array_map(fn ($cell): string => trim((string) $cell), $record),
                 array_slice($records, 1),
             ),
+            'rows' => max(0, count($lines) - $headerIndex - 1),
         ];
     }
 
@@ -150,12 +164,8 @@ class MappedCsvService
      */
     private function lines(string $contents): array
     {
-        $contents = Str::stripBom($contents);
-
         // Portals still export Windows-1252; a mapping written with "Descripción" must match it.
-        if (! mb_check_encoding($contents, 'UTF-8')) {
-            $contents = mb_convert_encoding($contents, 'UTF-8', 'Windows-1252');
-        }
+        $contents = Str::toUtf8(Str::stripBom($contents));
 
         return array_values(array_filter(
             preg_split('/\r\n|\r|\n/', $contents) ?: [],

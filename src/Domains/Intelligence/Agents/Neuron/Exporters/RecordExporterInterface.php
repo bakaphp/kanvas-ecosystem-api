@@ -19,6 +19,12 @@ use Kanvas\Companies\Support\CompanyScope;
  */
 interface RecordExporterInterface
 {
+    /**
+     * The filter a list read from an attached file (filesystem_id + column) arrives under. The tool reads
+     * the file, because only it knows whose file it may open, and it alone sets this key.
+     */
+    public const string FILE_VALUES_FILTER = 'file_values';
+
     /** The record_type token the agent passes (snake_case, e.g. "event_participants"). */
     public function type(): string;
 

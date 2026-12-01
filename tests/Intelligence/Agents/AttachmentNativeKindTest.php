@@ -193,4 +193,88 @@ class AttachmentNativeKindTest extends TestCase
         $this->assertStringContainsString('[truncated]', $wrapped);
         $this->assertLessThan(strlen($huge), strlen($wrapped));
     }
+
+    /**
+     * Sentry 7875223372: a Windows-1252 CSV export reached Bedrock byte for byte and the request died
+     * in json_encode with "Malformed UTF-8 characters", so the turn fell back to the hiccup reply.
+     */
+    public function testWindows1252CsvBecomesABlockTheProviderCanEncode(): void
+    {
+        $csv = "Nivel;Persona;Empresa;\xC1rea;Email;Estado;Rebot\xF3\n"
+            . "VIP;JENNIFER NU\xD1EZ;Asociaci\xF3n Cibao;VENTAS;jennifern@example.com;Rebote;2026-07-01\n";
+
+        $this->assertFalse(mb_check_encoding($csv, 'UTF-8'));
+
+        $block = AttachmentDescriptionService::contentBlockFor($csv, 'text/plain');
+
+        $this->assertInstanceOf(TextContent::class, $block);
+
+        $content = (string) $block->toArray()['content'];
+
+        $this->assertNotFalse(json_encode($content));
+        $this->assertStringContainsString('Área;Email;Estado;Rebotó', $content);
+        $this->assertStringContainsString('JENNIFER NUÑEZ;Asociación Cibao', $content);
+    }
+
+    /**
+     * The first 200 KB of a long sheet read like the whole sheet, so an answer from them is silently about
+     * part of the file (Sentry 7875223372: 1,543 of 5,800 rows). A table that does not fit is shown as its
+     * shape instead, and the rows stay on the server for a tool to read.
+     */
+    public function testATableOverTheCapBecomesAPreviewInsteadOfItsFirstRows(): void
+    {
+        $rows = 6000;
+        $csv = "Nivel;Persona;Empresa;\xC1rea;Email;Estado\n" . implode("\n", array_map(
+            fn (int $i): string => "VIP;PERSONA NU\xD1EZ {$i};Asociaci\xF3n Cibao;VENTAS;p{$i}@example.com;Rebote",
+            range(1, $rows),
+        ));
+
+        $this->assertGreaterThan(AttachmentDescriptionService::MAX_TEXT_ATTACHMENT_BYTES, strlen($csv));
+
+        $content = (string) AttachmentDescriptionService::contentBlockFor($csv, 'text/plain')
+            ->toArray()['content'];
+
+        $this->assertNotFalse(json_encode($content));
+        $this->assertLessThan(3000, strlen($content));
+        $this->assertStringContainsString('Rows: 6000.', $content);
+        $this->assertStringContainsString('Nivel | Persona | Empresa | Área | Email | Estado', $content);
+        $this->assertStringContainsString('PERSONA NUÑEZ 1 | Asociación Cibao', $content);
+        $this->assertStringContainsString('seeing 3 of 6000 rows', $content);
+        $this->assertStringContainsString('filesystem_id', $content);
+        $this->assertStringNotContainsString('p100@example.com', $content);
+        $this->assertStringNotContainsString('[truncated]', $content);
+    }
+
+    public function testATableUnderTheCapIsStillInlinedWhole(): void
+    {
+        $csv = "Name;Email\n" . implode("\n", array_map(
+            fn (int $i): string => "Person {$i};p{$i}@example.com",
+            range(1, 200),
+        ));
+
+        $content = (string) AttachmentDescriptionService::contentBlockFor($csv, 'text/plain')
+            ->toArray()['content'];
+
+        $this->assertStringContainsString('p200@example.com', $content);
+        $this->assertStringNotContainsString('PREVIEW', $content);
+    }
+
+    public function testProseOverTheCapKeepsItsHead(): void
+    {
+        $prose = str_repeat("The quick brown fox jumps over the lazy dog, again.\n\nNothing here is a table.\n", 3500);
+
+        $wrapped = AttachmentDescriptionService::wrapTextForBlock($prose, 'text/plain');
+
+        $this->assertStringContainsString('[truncated]', $wrapped);
+        $this->assertStringNotContainsString('PREVIEW', $wrapped);
+    }
+
+    public function testTruncationNeverSplitsAMultibyteCharacter(): void
+    {
+        $huge = 'a' . str_repeat('ñ', AttachmentDescriptionService::MAX_TEXT_ATTACHMENT_BYTES);
+        $wrapped = AttachmentDescriptionService::wrapTextForBlock($huge, 'text/plain');
+
+        $this->assertStringContainsString('[truncated]', $wrapped);
+        $this->assertNotFalse(json_encode($wrapped));
+    }
 }

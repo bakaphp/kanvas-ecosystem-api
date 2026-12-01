@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Services;
 
 use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Services\FileColumnReader;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
@@ -41,6 +42,8 @@ class AttachmentDescriptionService
      * window (and the token bill). Past this we truncate with a marker.
      */
     public const int MAX_TEXT_ATTACHMENT_BYTES = 200_000;
+
+    private const int PREVIEW_CELL_CHARS = 80;
 
     /**
      * Container key a test binds a fake transcriber to; production resolves it from the agent.
@@ -209,7 +212,17 @@ class AttachmentDescriptionService
             $text = $extension === null ? '' : new FileTextExtractor()->extractFrom($binary, $extension);
         }
 
-        return $text === '' ? null : new TextContent(self::wrapTextForBlock($text, $mimeType));
+        if ($text === '') {
+            return null;
+        }
+
+        // A spreadsheet's preview comes from the workbook, not from the text rendered out of it: that
+        // text stops at the extractor's row budget, so its row count would be the budget's, not the file's.
+        $preview = ! self::isPlainText($mimeType) && strlen($text) > self::MAX_TEXT_ATTACHMENT_BYTES
+            ? self::tablePreview($binary, $mimeType)
+            : null;
+
+        return new TextContent($preview ?? self::wrapTextForBlock($text, $mimeType));
     }
 
     /**
@@ -219,13 +232,64 @@ class AttachmentDescriptionService
      */
     public static function wrapTextForBlock(string $binary, string $mimeType): string
     {
-        $text = $binary;
+        // The provider request is JSON: one byte that is not UTF-8 (a Windows-1252 export, or a
+        // character cut in half by the cap) fails the whole turn, not just this attachment.
+        $text = Str::toUtf8($binary);
 
         if (strlen($text) > self::MAX_TEXT_ATTACHMENT_BYTES) {
-            $text = substr($text, 0, self::MAX_TEXT_ATTACHMENT_BYTES) . "\n… [truncated]";
+            $preview = self::tablePreview($text, $mimeType);
+
+            if ($preview !== null) {
+                return $preview;
+            }
+
+            $text = mb_strcut($text, 0, self::MAX_TEXT_ATTACHMENT_BYTES, 'UTF-8') . "\n… [truncated]";
         }
 
         return "Attached file ({$mimeType}):\n\n{$text}";
+    }
+
+    /**
+     * What a table too long to inline is shown as: its shape and a few rows, with the rest left on the
+     * server for a tool to read by filesystem_id. The first 200 KB of a 5,800-row sheet reads like the
+     * sheet — the model answers from a quarter of it and nobody can tell — and costs every token of it
+     * on every step of the turn. Null when the bytes are not a table; prose keeps its head.
+     */
+    private static function tablePreview(string $bytes, string $mimeType): ?string
+    {
+        $preview = new FileColumnReader()->preview($bytes);
+
+        if ($preview === null) {
+            return null;
+        }
+
+        $cell = fn (string $value): string => Str::limit($value, self::PREVIEW_CELL_CHARS);
+        $rows = array_map(
+            fn (array $row): string => implode(' | ', array_map($cell, $row)),
+            $preview['sample_rows'],
+        );
+
+        return sprintf(
+            "Attached file (%s) — a table too large to include, so this is a PREVIEW, not the file.\n"
+            . "Rows: %d. Columns: %s\n\nFirst %d rows:\n%s\n\n"
+            . 'You are seeing %d of %d rows. Do not answer about the file from this preview and do not retype '
+            . 'its rows. To use every row, pass this file\'s filesystem_id (in this message\'s attachment marker) '
+            . 'and the name of a column to a tool that reads a file column on the server — a bulk lookup, an '
+            . 'export, a report filter%s. If you have no such tool, say that you can only see a sample of the file.',
+            $mimeType,
+            $preview['rows'],
+            implode(' | ', array_map($cell, $preview['headers'])),
+            count($rows),
+            implode("\n", $rows),
+            count($rows),
+            $preview['rows'],
+            $preview['rows'] > FileColumnReader::MAX_ROWS
+                ? sprintf(
+                    ' (a column is read from files of up to %d rows, so this one has to be split first)',
+                    FileColumnReader::MAX_ROWS,
+                )
+                : '',
+        );
     }
 
     /**

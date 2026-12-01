@@ -63,6 +63,22 @@ class SendEmailTool extends Tool
   interface by hand (composition, see its docblock), so every interface addition lands there too or the
   class fatals at load; PHPStan level 0 is what catches it.
 
+## A list from a file: the server reads the column, the model never sees the rows
+
+A tool that takes a list the model types (names to match, values for an `IN`) must also take it from an
+attached file: `filesystem_id` + the column's header, read through
+`ResolvesFilesystemForTool::tenantFileColumn()` (`Kanvas\Filesystem\Services\FileColumnReader`: CSV with
+`;` or `,`, Windows-1252, xlsx/xls/ods, 50,000 rows). The model already has the id from the attachment
+marker. Retyping rows costs their tokens on every step of the turn and is capped by what the model was
+shown, and what it is shown of a table over 200 KB is a three-row preview
+(`AttachmentDescriptionService::tablePreview()`), not the first 200 KB: a truncated sheet reads like
+the whole sheet, and the answer is then silently about a quarter of it. Raising that cap is not the fix.
+
+The reply stays small too: counts for the whole list, at most 100 rows (`find_people_bulk`), and a file
+for the rest (`export_records` → `people_match`). Declare the two inputs as flat scalars; Gemini
+rejects a union on an existing param. In use: `find_people_bulk`, `export_records` (any exporter reads
+`RecordExporterInterface::FILE_VALUES_FILTER`), `run_report` (`file_id` + `file_column` on an `IN` filter).
+
 ## Tool search: granted tools are found, not carried
 
 Carrying every tool schema on every round costs ~35K tokens on an admin agent, 29K of them the Kernel

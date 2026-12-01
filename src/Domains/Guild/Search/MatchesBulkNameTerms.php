@@ -17,6 +17,7 @@ use Illuminate\Support\Str;
  */
 trait MatchesBulkNameTerms
 {
+    protected const string BULK_LIST_SEPARATORS = '/[,;\r\n]+/';
     protected const int BULK_MAX_TERMS = 100;
     protected const int BULK_MAX_BATCHED_TERMS = 1000;
     protected const int BULK_MAX_CANDIDATE_ROWS = 2000;
@@ -33,7 +34,7 @@ trait MatchesBulkNameTerms
         $terms = [];
         $seen = [];
 
-        foreach (preg_split('/[,;\r\n]+/', $input) ?: [] as $part) {
+        foreach (preg_split(static::BULK_LIST_SEPARATORS, $input) ?: [] as $part) {
             $query = trim($part);
             $tokens = $this->matchTokens($query);
 
@@ -50,17 +51,6 @@ trait MatchesBulkNameTerms
         }
 
         return $terms;
-    }
-
-    /**
-     * parseBulkTerms() caps silently, which is fine for a chat answer the model can narrate but not for
-     * a file — a 500-name export that quietly holds 100 rows reads as "these are the only matches".
-     */
-    protected function bulkTermsExceedLimit(string $input, ?int $limit = null): bool
-    {
-        $parts = preg_split('/[,;\r\n]+/', trim($input), -1, PREG_SPLIT_NO_EMPTY) ?: [];
-
-        return count($parts) > ($limit ?? static::BULK_MAX_TERMS);
     }
 
     /**

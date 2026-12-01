@@ -7,9 +7,11 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Common;
 use Kanvas\Connectors\Apollo\Services\CsvExportService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Exporters\RecordExporterInterface;
 use Kanvas\Intelligence\Agents\Neuron\Exporters\RecordExporterRegistry;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\DecodesJsonObjectParam;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesFilesystemForTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -32,6 +34,7 @@ class ExportRecordsTool extends Tool
 {
     use DecodesJsonObjectParam;
     use HasKanvasContext;
+    use ResolvesFilesystemForTool;
 
     protected string $name = 'export_records';
 
@@ -90,6 +93,15 @@ class ExportRecordsTool extends Tool
         }
 
         try {
+            unset($filters[RecordExporterInterface::FILE_VALUES_FILTER]);
+
+            if (isset($filters['filesystem_id'])) {
+                $filters[RecordExporterInterface::FILE_VALUES_FILTER] = $this->tenantFileColumn(
+                    (int) $filters['filesystem_id'],
+                    trim((string) ($filters['column'] ?? '')),
+                );
+            }
+
             $rows = $exporter->rows($this->app, $this->auditedReadScope(), $filters);
         } catch (ValidationException $e) {
             return ['error' => $e->getMessage()];

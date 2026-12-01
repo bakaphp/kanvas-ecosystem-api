@@ -259,6 +259,18 @@ class Str extends IlluminateStr
     }
 
     /**
+     * Text we did not write (an upload, a portal export) made safe for JSON and the database. What is
+     * not already UTF-8 is read as Windows-1252, the encoding Excel and bank portals still export in;
+     * scrubbing instead would turn every accented letter into "?".
+     */
+    public static function toUtf8(string $value): string
+    {
+        return mb_check_encoding($value, 'UTF-8')
+            ? $value
+            : mb_convert_encoding($value, 'UTF-8', 'Windows-1252');
+    }
+
+    /**
      * Drops what XML 1.0 cannot carry (control characters, invalid UTF-8). DOM writes such a character
      * as a "&#11;" reference that no parser will load back, so the saved document is corrupt.
      */
