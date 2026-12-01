@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 
+use Kanvas\Guild\Actions\RecordEntityNoteAction;
 use Kanvas\Guild\Models\BaseModel;
 use Kanvas\Intelligence\Agents\Traits\AttachesFileToEntity;
 use Kanvas\Social\Messages\Models\Message;
@@ -12,11 +13,12 @@ use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
 
 /**
- * Shared "write a note" logic for the lead, person and organization note tools: the empty-note
- * refusal, the not-saved refusal, the files handed over with the note and the success shape. Each
- * tool differs only in how it resolves its entity and which record action it writes with.
+ * Shared "write a note" logic for the lead, person, organization and deal note tools: the empty-note
+ * refusal, the write itself (tag, author, visibility), the not-saved refusal, the files handed over
+ * with the note and the success shape. Each tool differs only in how it resolves its entity and which
+ * record action it writes with.
  *
- * These strings are prompt text the model acts on, so they live in one place — three copies drift,
+ * These strings are prompt text the model acts on, so they live in one place — four copies drift,
  * and a model that is told "do not claim it was saved" by one tool but not another behaves
  * inconsistently for the same failure.
  */
@@ -60,11 +62,41 @@ trait WritesNoteForEntity
 
     /**
      * @param string $thread how to name the destination to the model, e.g. "the lead's activity thread"
-     * @param list<int> $filesystemIds files to hang on the saved note
+     * @param array<int, mixed>|int|string|null $filesystemIds files to hang on the note, as the model sent them
      *
      * @return array<string, mixed>
      */
-    protected function finalizeNote(
+    protected function writeNote(
+        RecordEntityNoteAction $recorder,
+        BaseModel $entity,
+        string $note,
+        string $idKey,
+        string $thread,
+        array|int|string|null $filesystemIds = null,
+    ): array {
+        $recorded = $recorder->execute(
+            $note,
+            'agent-note',
+            $this->contextUser(),
+            isPublic: true,
+        );
+
+        return $this->finalizeNote(
+            $recorded,
+            $entity,
+            $note,
+            $idKey,
+            $thread,
+            $this->normalizeIds($filesystemIds),
+        );
+    }
+
+    /**
+     * @param list<int> $filesystemIds
+     *
+     * @return array<string, mixed>
+     */
+    private function finalizeNote(
         ?Message $recorded,
         BaseModel $entity,
         string $note,

@@ -65,6 +65,8 @@ class SalesManagerAgentTest extends TestCase
             'get_person',
             'add_person_note',
             'add_organization_note',
+            // A meeting routed to a deal tells the model to write its note with this tool.
+            'add_deal_note',
             'upload_file_to_lead',
             'upload_file_to_message',
             // A sales manager keeps the CRM itself: full create/update/delete over leads, people,

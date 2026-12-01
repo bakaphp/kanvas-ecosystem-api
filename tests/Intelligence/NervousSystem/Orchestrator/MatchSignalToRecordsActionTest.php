@@ -32,7 +32,7 @@ class MatchSignalToRecordsActionTest extends TestCase
             app(Apps::class),
             $company,
             $emails,
-            $types ?? [RoutingTargetTypeEnum::LEAD, RoutingTargetTypeEnum::ORGANIZATION]
+            $types ?? [RoutingTargetTypeEnum::DEAL, RoutingTargetTypeEnum::LEAD, RoutingTargetTypeEnum::ORGANIZATION]
         )->execute();
 
         return array_map(static fn (RoutingCandidate $candidate): string => $candidate->key(), $matches);
@@ -45,6 +45,63 @@ class MatchSignalToRecordsActionTest extends TestCase
         $lead = $this->lead($company, $this->person($company, $email));
 
         $this->assertSame(['lead:' . $lead->getId()], $this->keys($company, [$email]));
+    }
+
+    public function testAnOpenDealOfTheAttendeeComesBeforeTheirOtherOpenLead(): void
+    {
+        $company = $this->freshCompany();
+        $email = $this->uniqueEmail();
+        $person = $this->person($company, $email);
+        $lead = $this->lead($company, $person);
+        $deal = $this->deal($company, $person);
+
+        $this->assertSame(['deal:' . $deal->getId(), 'lead:' . $lead->getId()], $this->keys($company, [$email]));
+    }
+
+    public function testTheLeadThatBecameAMatchedDealIsNotACompetingCandidate(): void
+    {
+        $company = $this->freshCompany();
+        $email = $this->uniqueEmail();
+        $person = $this->person($company, $email);
+        $lead = $this->lead($company, $person);
+        $deal = $this->deal($company, $person, convertedFrom: $lead);
+
+        $this->assertSame(['deal:' . $deal->getId()], $this->keys($company, [$email]));
+    }
+
+    public function testAClosedDealLeavesItsStillOpenLeadAsTheMatch(): void
+    {
+        $company = $this->freshCompany();
+        $email = $this->uniqueEmail();
+        $person = $this->person($company, $email);
+        $lead = $this->lead($company, $person);
+        $this->deal($company, $person, open: false, convertedFrom: $lead);
+
+        $this->assertSame(['lead:' . $lead->getId()], $this->keys($company, [$email]));
+    }
+
+    public function testTheOrganizationOfAMatchedDealIsNotACompetingCandidate(): void
+    {
+        $company = $this->freshCompany();
+        $email = $this->uniqueEmail('umbrella-test.io');
+        $organization = $this->organization($company, 'Umbrella', ['umbrella-test.io']);
+        $deal = $this->deal($company, $this->person($company, $email));
+        $deal->organization_id = $organization->getId();
+        $deal->saveQuietly();
+
+        $colleague = $this->uniqueEmail('umbrella-test.io');
+
+        $this->assertSame(['deal:' . $deal->getId()], $this->keys($company, [$email, $colleague]));
+    }
+
+    public function testAnotherCompanysDealIsNeverMatched(): void
+    {
+        $company = $this->freshCompany();
+        $other = $this->freshCompany();
+        $email = $this->uniqueEmail();
+        $this->deal($other, $this->person($other, $email));
+
+        $this->assertSame([], $this->keys($company, [$email]));
     }
 
     public function testAClosedLeadFallsThroughToThePersonsOrganization(): void
@@ -102,9 +159,12 @@ class MatchSignalToRecordsActionTest extends TestCase
     {
         $company = $this->freshCompany();
         $email = $this->uniqueEmail();
-        $this->lead($company, $this->person($company, $email));
+        $person = $this->person($company, $email);
+        $lead = $this->lead($company, $person);
+        $this->deal($company, $person);
 
         $this->assertSame([], $this->keys($company, [$email], [RoutingTargetTypeEnum::ORGANIZATION]));
+        $this->assertSame(['lead:' . $lead->getId()], $this->keys($company, [$email], [RoutingTargetTypeEnum::LEAD]));
     }
 
     public function testAnotherCompanysLeadIsNeverMatched(): void

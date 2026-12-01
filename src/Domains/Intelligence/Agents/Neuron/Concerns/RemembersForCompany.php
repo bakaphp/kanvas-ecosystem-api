@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Neuron\Memory\ConversationMemoryNode;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Retrieval\CompanyMemoryRetrieval;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Services\RagComponents;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SearchKnowledgeTool;
+use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
 use Kanvas\Intelligence\Knowledge\Services\KnowledgeComponents;
 use Kanvas\Intelligence\Knowledge\Sources\LedgerKnowledgeSource;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
@@ -45,7 +46,8 @@ trait RemembersForCompany
 
     /**
      * What this turn may read back from company memory, decided by audience. A customer-facing agent
-     * recalls only the record it is on (recordMemoryScope). An internal agent recalls the raw
+     * recalls only the record it is on, and of that only what a customer-facing agent wrote
+     * (customerSurfaceMemoryScope). An internal agent recalls the raw
      * conversations its own human had, plus everything the company deliberately kept: saved memories
      * and what the agents did. A chat Jenn had with another agent is hers; a fact she asked an agent to
      * remember, or a plan it approved, is the company's. Null means no recall on this turn.
@@ -53,7 +55,7 @@ trait RemembersForCompany
     protected function recallMemoryScope(): ?FilterExpression
     {
         if ($this instanceof ConversesWithCustomer) {
-            return $this->recordMemoryScope();
+            return $this->customerSurfaceMemoryScope();
         }
 
         $shared = Filter::in('source_type', [LedgerKnowledgeSource::MEMORY_SOURCE_TYPE, LedgerKnowledgeSource::OUTCOME_SOURCE_TYPE]);
@@ -102,6 +104,28 @@ trait RemembersForCompany
         }
 
         return FilterGroup::or(...$records);
+    }
+
+    /**
+     * A teammate's chat with an internal agent about the lead, and what staff-side automation did, carry
+     * the same record. Recalled on a customer's message they read as the customer's own earlier words.
+     * An entry with no writing agent stays out.
+     */
+    private function customerSurfaceMemoryScope(): ?FilterExpression
+    {
+        $record = $this->recordMemoryScope();
+
+        if ($record === null) {
+            return null;
+        }
+
+        // This agent always: the turn is customer-facing by its handler, whatever its type row says.
+        $customerFacing = array_values(array_unique([
+            (int) $this->requireAgent()->getId(),
+            ...AgentsRepository::getCustomerFacingIds($this->requireApp(), $this->company),
+        ]));
+
+        return FilterGroup::and($record, Filter::in('agent_id', $customerFacing));
     }
 
     private function requireApp(): Apps

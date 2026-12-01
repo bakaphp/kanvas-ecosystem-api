@@ -28,7 +28,7 @@ class MeetingRoutingIntegrationTest extends TestCase
 
     protected array $connectionsToTransact = ['mysql', 'workflow', 'intelligence'];
 
-    private const array ALL = ['lead', 'organization', 'project'];
+    private const array ALL = ['deal', 'lead', 'organization', 'project'];
 
     /**
      * @param array<string, mixed> $configuration

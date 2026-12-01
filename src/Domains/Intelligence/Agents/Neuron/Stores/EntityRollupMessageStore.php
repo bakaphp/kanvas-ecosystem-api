@@ -17,7 +17,7 @@ use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -331,7 +331,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
 
     /**
      * The agents whose in-app chats are a customer's own conversation (a shopping assistant, a public
-     * demo). Deleted agents and deleted types included: their past chats did not change audience.
+     * demo).
      *
      * @param Collection<int, AppModuleMessage> $rows
      * @return list<int>
@@ -347,17 +347,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
             ->values()
             ->all();
 
-        if ($agentIds === []) {
-            return [];
-        }
-
-        return Agent::withTrashed()
-            ->fromApp($this->app)
-            ->whereIn('id', $agentIds)
-            ->with(['type' => fn ($type) => $type->withTrashed()])
-            ->get()
-            ->filter(fn (Agent $agent): bool => $agent->conversesWithCustomer())
-            ->modelKeys();
+        return AgentsRepository::getCustomerFacingIds($this->app, among: $agentIds);
     }
 
     /**

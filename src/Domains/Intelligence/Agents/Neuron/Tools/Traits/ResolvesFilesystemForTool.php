@@ -7,7 +7,9 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 use Baka\Http\SafeUrlFetcher;
 use Baka\Support\Str;
 use Baka\Support\TempFile;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Services\FileColumnReader;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use RuntimeException;
 use Throwable;
@@ -30,6 +32,28 @@ trait ResolvesFilesystemForTool
             ->fromCompany($this->company)
             ->notDeleted()
             ->first();
+    }
+
+    /**
+     * Every value of one column of an uploaded table, read here so the list never passes through the
+     * prompt. Throws ValidationException with a message the model can act on.
+     *
+     * @return list<string>
+     */
+    protected function tenantFileColumn(int $filesystemId, string $column): array
+    {
+        $file = $this->findTenantFile($filesystemId);
+
+        if ($file === null) {
+            throw new ValidationException("No file with filesystem_id {$filesystemId} for this company.");
+        }
+
+        return new FileColumnReader()->column($this->tenantFileBytes($file), $column);
+    }
+
+    protected function tenantFileBytes(Filesystem $file): string
+    {
+        return new FileColumnReader()->bytesOf($file);
     }
 
     /**

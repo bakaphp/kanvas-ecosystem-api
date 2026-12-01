@@ -8,9 +8,9 @@ use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 
 /**
- * Who works a meeting routed to a lead or an organization, keyed by the company setting that names
- * the agent. The manager-facing Sales Manager takes leads, never the customer-facing SalesAgent: a
- * transcript is internal work. Projects already carry their own PM.
+ * Who works a meeting routed to a deal, a lead or an organization, keyed by the company setting that
+ * names the agent. The manager-facing Sales Manager takes deals and leads, never the customer-facing
+ * SalesAgent: a transcript is internal work. Projects already carry their own PM.
  */
 enum MeetingAgentEnum: string
 {
@@ -31,6 +31,7 @@ enum MeetingAgentEnum: string
     public static function forTarget(RoutingTargetTypeEnum $type): ?self
     {
         return match ($type) {
+            RoutingTargetTypeEnum::DEAL,
             RoutingTargetTypeEnum::LEAD => self::LEAD,
             RoutingTargetTypeEnum::ORGANIZATION => self::ORGANIZATION,
             RoutingTargetTypeEnum::PROJECT => null,

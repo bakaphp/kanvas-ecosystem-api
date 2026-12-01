@@ -449,4 +449,18 @@ class FileTextExtractorTest extends TestCase
 
         return $bytes;
     }
+
+    /**
+     * read_file hands this text back as a tool result, which is JSON like everything else sent to a
+     * provider: a Windows-1252 export returned byte for byte fails the turn it was read in.
+     */
+    public function testAWindows1252ExportIsReturnedAsUtf8(): void
+    {
+        $csv = "Persona;\xC1rea\nJENNIFER NU\xD1EZ;Direcci\xF3n\n";
+
+        $text = new FileTextExtractor()->extractFromBytes($csv);
+
+        $this->assertNotFalse(json_encode($text));
+        $this->assertStringContainsString('JENNIFER NUÑEZ;Dirección', $text);
+    }
 }
