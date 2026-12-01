@@ -142,6 +142,7 @@ class SyncSipgoRecordAction
             ),
             'sincronizado_en' => $syncedAt->toIso8601String(),
             'encontrado_en_kanvas' => $root !== null,
+            'eliminado_en_sipgo' => $plan->rootDeletedInSipgo,
         ];
     }
 
@@ -218,7 +219,7 @@ class SyncSipgoRecordAction
     {
         $participant = $this->client()->table('participants')
             ->where('id', $this->reference->legacyId)
-            ->first(['id', 'companies_id']);
+            ->first(['id', 'companies_id', 'is_deleted']);
 
         if ($participant === null) {
             throw new ValidationException(sprintf('%s no existe en SIPGO.', $this->reference->code()));
@@ -246,7 +247,8 @@ class SyncSipgoRecordAction
             $companyId > 0 ? [$companyId] : [],
             [(int) $participant->id],
             $registrations->map(fn (object $row): int => (int) $row->events_versions_id)->unique()->values()->all(),
-            $registrations->count()
+            $registrations->count(),
+            (bool) $participant->is_deleted
         );
     }
 
@@ -294,7 +296,8 @@ class SyncSipgoRecordAction
         array $companyIds,
         array $participantIds,
         array $versionIds,
-        int $registrationCount
+        int $registrationCount,
+        bool $rootDeletedInSipgo = false
     ): SipgoSyncPlan {
         $skipped = $this->participantsAwaitingApproval($participantIds);
 
@@ -306,6 +309,7 @@ class SyncSipgoRecordAction
             versionIds: $versionIds,
             registrationCount: $registrationCount,
             skippedParticipantIds: $skipped,
+            rootDeletedInSipgo: $rootDeletedInSipgo,
         );
     }
 

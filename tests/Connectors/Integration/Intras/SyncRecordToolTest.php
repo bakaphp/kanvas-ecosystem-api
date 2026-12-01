@@ -113,6 +113,24 @@ final class SyncRecordToolTest extends TestCase
         $this->assertSame($first['sincronizado_en'], $second['sincronizado_en']);
     }
 
+    public function testAParticipantDeletedInSipgoIsReportedAsDeletedNotAsRefreshed(): void
+    {
+        $versionId = random_int(9_000_000, 9_999_999);
+        $this->seedSipgoVersion($versionId, [
+            80239 => ['first' => 'Johanna', 'last' => 'Rodriguez', 'company' => 11608],
+        ]);
+        $this->tool(new SyncRecordTool())(referencia: 'VE' . $versionId);
+
+        $this->sipgo()->table('participants')->where('id', 80239)->update(['is_deleted' => 1]);
+
+        $result = $this->tool(new SyncRecordTool())(referencia: 'PA80239');
+
+        $this->assertSame('success', $result['status'], $result['message'] ?? '');
+        $this->assertTrue($result['eliminado_en_sipgo']);
+        $this->assertStringContainsString('eliminado en SIPGO', $result['note']);
+        $this->assertStringNotContainsString('intras_inscritos', $result['note']);
+    }
+
     /**
      * @template T of object
      *
