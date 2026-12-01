@@ -33,8 +33,8 @@ class RecordCustomerPrepaymentTool extends Tool
 
     protected ?string $description = 'Records money a customer paid BEFORE there is an invoice for it (a deposit, an '
         . 'advance). It is kept as the customer\'s money on account until apply_customer_money_on_account puts it on '
-        . 'an invoice. When the invoice already exists, use apply_ar_payment instead. Only call when the person tells you '
-        . 'real money came in, with the amount and currency they stated.';
+        . 'an invoice. When the invoice already exists, use apply_ar_payment instead. Only call when the person tells '
+        . 'you real money came in, with the amount and currency they stated.';
 
     public function __construct()
     {

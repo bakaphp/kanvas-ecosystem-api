@@ -56,6 +56,16 @@ class CustomerCreditService
         return AccountSubTypeEnum::from((string) $payment->metadata[self::METADATA_KEY]['account_sub_type']);
     }
 
+    /**
+     * The kind of credit, as the allocation it becomes on the invoice it pays.
+     */
+    public function sourceType(Payment $payment): AllocationSourceTypeEnum
+    {
+        return $this->account($payment) === AccountSubTypeEnum::CUSTOMER_PREPAYMENTS
+            ? AllocationSourceTypeEnum::PREPAYMENT
+            : AllocationSourceTypeEnum::OVERPAYMENT;
+    }
+
     public function refundedNative(Payment $payment): float
     {
         return (float) ($payment->metadata[self::METADATA_KEY]['refunded_native'] ?? 0.0);

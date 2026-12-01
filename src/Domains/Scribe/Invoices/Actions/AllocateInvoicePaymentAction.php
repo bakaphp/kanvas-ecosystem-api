@@ -190,7 +190,7 @@ class AllocateInvoicePaymentAction
         $balance = Money::of($invoice->balance_due_native ?? 0);
         $adjusted = $this->adjustedTotal();
 
-        if ($adjusted->isGreaterThan($balance->plus('0.0001'))) {
+        if (Money::exceeds($adjusted, $balance)) {
             throw new ValidationException(
                 'The write-off and withholdings (' . Money::format($adjusted) . ') exceed the remaining balance '
                 . "{$invoice->balance_due_native} on invoice {$invoice->id}."
@@ -200,8 +200,9 @@ class AllocateInvoicePaymentAction
         $this->assertWriteOffWithinLimit($fxRate);
 
         $openForMoney = $balance->minus($adjusted);
-        $excess = Money::of($this->amountNative)->minus($openForMoney);
-        $excessNative = $excess->isGreaterThan('0.0001') ? Money::stored($excess) : 0.0;
+        $excessNative = Money::exceeds($this->amountNative, $openForMoney)
+            ? Money::stored(Money::of($this->amountNative)->minus($openForMoney))
+            : 0.0;
 
         if ($excessNative > 0 && (! $this->keepExcessAsCredit || $this->payment !== null)) {
             throw new RuntimeException(

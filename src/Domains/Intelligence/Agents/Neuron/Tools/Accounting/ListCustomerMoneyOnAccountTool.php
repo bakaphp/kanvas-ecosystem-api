@@ -8,7 +8,6 @@ use Baka\Support\Money;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesOrganizationForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
-use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
 use Kanvas\Scribe\Payments\Services\CustomerCreditService;
 use NeuronAI\Tools\PropertyType;
@@ -69,9 +68,7 @@ class ListCustomerMoneyOnAccountTool extends Tool
             ->map(static fn (Payment $payment): array => [
                 'payment_id' => $payment->getId(),
                 'received_on' => $payment->payment_date?->toDateString(),
-                'kind' => $credits->account($payment) === AccountSubTypeEnum::CUSTOMER_PREPAYMENTS
-                    ? 'prepayment'
-                    : 'overpayment',
+                'kind' => $credits->sourceType($payment)->value,
                 'currency' => $payment->currency,
                 'paid' => (float) $payment->amount_native,
                 'left' => $credits->availableNative($payment),

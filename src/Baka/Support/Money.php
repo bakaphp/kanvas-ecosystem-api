@@ -116,6 +116,15 @@ final class Money
     }
 
     /**
+     * Whether an amount goes past a limit (a balance, what is left of a credit). One unit of the stored scale is
+     * let through, so an amount that drifted in its fifth decimal is not refused as an overpayment.
+     */
+    public static function exceeds(BigDecimal|string|int|float $amount, BigDecimal|string|int|float $limit): bool
+    {
+        return self::decimal($amount)->isGreaterThan(self::decimal($limit)->plus('0.0001'));
+    }
+
+    /**
      * brick/math 0.15 drops float input; a float goes through its string form, which is what 0.14 did itself.
      */
     private static function decimal(BigDecimal|string|int|float $value): BigDecimal

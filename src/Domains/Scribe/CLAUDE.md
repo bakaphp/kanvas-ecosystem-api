@@ -40,7 +40,10 @@ Key sections you'll touch most:
   prints and files its document through `Documents\Concerns\AttachesRenderedPdf` (`render()`, `fileName()`,
   `pdfDocument()`, a `FIELD_NAME` constant); a bill's vendor snapshot is `Bills\Actions\Concerns\FreezesVendorSnapshot`
   and an invoice's is `FreezesBillableSnapshot`; a report row is `ReportLineItem::forAccount()`. A resolver gets
-  app, user and company from `ResolvesActingContext`, never from `app(Apps::class)` / `auth()->user()`.
+  app, user and company from `ResolvesActingContext`, never from `app(Apps::class)` / `auth()->user()`, and a
+  payment input's method, day, bank account and proof file from `App\GraphQL\Scribe\Concerns\ReadsPaymentInput`
+  (the bank account and the file are looked up in the caller's company, never passed on as a bare id). An amount
+  is checked against a balance or a credit with `Money::exceeds()`, the one place the stored-scale tolerance lives.
 - **State machines** are per-entity (`InvoiceStateMachine`, `BillStateMachine`, `ExpenseStateMachine`) and gate every status transition. Direct `$invoice->document_status = 'paid'; save()` is banned via observer.
 - **Two-axis status**: every transaction has a `document_status` (the document state — draft/issued/sent/paid/voided) AND a `collection_state` (the collections lens — current/overdue/disputed/uncollectible) for AR/AP entities. Computed separately, refreshed by the daily aging job.
 

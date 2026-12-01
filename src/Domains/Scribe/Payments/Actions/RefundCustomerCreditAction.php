@@ -56,7 +56,7 @@ class RefundCustomerCreditAction
 
             $available = $this->credits->availableNative($credit);
 
-            if (Money::of($this->amountNative)->isGreaterThan(Money::of($available)->plus('0.0001'))) {
+            if (Money::exceeds($this->amountNative, $available)) {
                 throw new ValidationException(
                     'The customer has ' . Money::format($available) . " {$credit->currency} left on payment "
                     . "{$credit->getId()}: {$this->amountNative} cannot be refunded."

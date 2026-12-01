@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\GraphQL;
 
+use App\GraphQL\Scribe\Mutations\Invoices\InvoiceMutation;
 use Illuminate\Support\Carbon;
+use Kanvas\Apps\Models\AppKey;
+use Kanvas\Companies\Models\CompaniesBranches;
+use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Scribe\Banking\Models\BankAccount;
 use Kanvas\Scribe\Bills\Actions\CreateBillAction;
 use Kanvas\Scribe\Bills\Actions\ReceiveBillAction;
 use Kanvas\Scribe\Bills\DataTransferObject\Bill as BillData;
 use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
+use Kanvas\Scribe\Payments\Models\Payment;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Scribe\ScribeTestCase;
 
 /**
@@ -107,6 +114,94 @@ class PaymentAllocationGraphQLTest extends ScribeTestCase
             }', ['id' => $bill->getId(), 'input' => ['amount_native' => 100]])
             ->assertSuccessful()
             ->assertJsonPath('data.allocateScribeBillPayment.status', 'ACTIVE');
+    }
+
+    public function test_a_payment_is_not_recorded_against_another_companys_bank_account(): void
+    {
+        $customer = $this->seedTestOrganization('Bank Account Customer');
+        $invoice = $this->issueTestInvoice($customer, 100.0, 0.0);
+        $foreign = $this->bankAccountOfAnotherCompany();
+
+        $invoicePayment = $this->graphQL(self::PAY_INVOICE, [
+            'id' => $invoice->getId(),
+            'input' => ['amount_native' => 100, 'bank_account_id' => $foreign->getId()],
+        ]);
+
+        $prepayment = $this->graphQL('
+            mutation ($input: ScribeCustomerPrepaymentInput!) {
+                recordScribeCustomerPrepayment(input: $input) { id }
+            }', [
+            'input' => [
+                'customer_organization_id' => $customer->getId(),
+                'amount_native' => 50,
+                'currency' => 'USD',
+                'bank_account_id' => $foreign->getId(),
+            ],
+        ]);
+
+        foreach ([$invoicePayment, $prepayment] as $refused) {
+            $this->assertStringContainsString('BankAccount record found', (string) $refused->json('errors.0.message'));
+        }
+
+        $this->assertFalse(Payment::query()->where('bank_account_id', $foreign->getId())->exists());
+        $this->assertEqualsWithDelta(100.0, (float) $invoice->refresh()->balance_due_native, 0.001);
+    }
+
+    #[DataProvider('paymentReferences')]
+    public function test_an_app_key_cannot_widen_payment_input_lookups(string $field): void
+    {
+        $invoice = $this->issueTestInvoice($this->seedTestOrganization('App Key Payment Customer'), 100.0);
+        $foreign = $field === 'bank_account_id'
+            ? $this->bankAccountOfAnotherCompany()
+            : $this->createFilesystemRow(companiesId: $this->company->getId() + 900000);
+        $branch = app()->bound(CompaniesBranches::class) ? app(CompaniesBranches::class) : null;
+        $key = app()->bound(AppKey::class) ? app(AppKey::class) : null;
+        app()->instance(AppKey::class, new AppKey());
+        app()->offsetUnset(CompaniesBranches::class);
+
+        $this->expectException(ModelNotFoundException::class);
+
+        try {
+            new InvoiceMutation()->allocatePayment(null, [
+                'id' => $invoice->getId(),
+                'input' => ['amount_native' => 100, $field => $foreign->getId()],
+            ]);
+        } finally {
+            app()->forgetInstance(AppKey::class);
+
+            if ($key !== null) {
+                app()->instance(AppKey::class, $key);
+            }
+
+            if ($branch !== null) {
+                app()->instance(CompaniesBranches::class, $branch);
+            }
+        }
+    }
+
+    public static function paymentReferences(): array
+    {
+        return [
+            'bank account' => ['bank_account_id'],
+            'proof file' => ['proof_filesystem_id'],
+        ];
+    }
+
+    /**
+     * With no ledger account of its own, the payment's entry would fall back to this company's cash account and
+     * post cleanly, so nothing downstream would refuse it.
+     */
+    private function bankAccountOfAnotherCompany(): BankAccount
+    {
+        $account = new BankAccount();
+        $account->apps_id = $this->kanvasApp->getId();
+        $account->companies_id = $this->company->getId() + 900000;
+        $account->account_name = 'Another Company Operating';
+        $account->currency = 'USD';
+        $account->gl_account_id = 0;
+        $account->saveOrFail();
+
+        return $account;
     }
 
     /**

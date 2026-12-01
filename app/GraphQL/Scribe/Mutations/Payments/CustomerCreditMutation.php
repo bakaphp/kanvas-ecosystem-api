@@ -5,19 +5,18 @@ declare(strict_types=1);
 namespace App\GraphQL\Scribe\Mutations\Payments;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
-use Illuminate\Support\Carbon;
-use Kanvas\Filesystem\Models\Filesystem;
+use App\GraphQL\Scribe\Concerns\ReadsPaymentInput;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Invoices\Models\InvoicePaymentAllocation;
 use Kanvas\Scribe\Payments\Actions\ApplyCustomerCreditAction;
 use Kanvas\Scribe\Payments\Actions\RecordCustomerPrepaymentAction;
 use Kanvas\Scribe\Payments\Actions\RefundCustomerCreditAction;
-use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
 
 class CustomerCreditMutation
 {
+    use ReadsPaymentInput;
     use ResolvesActingContext;
 
     public function apply(mixed $rootValue, array $request): InvoicePaymentAllocation
@@ -50,18 +49,16 @@ class CustomerCreditMutation
             $ctx->app
         );
 
-        $proof = isset($input['proof_filesystem_id'])
-            ? Filesystem::getByIdFromCompanyApp((int) $input['proof_filesystem_id'], $ctx->company, $ctx->app)
-            : null;
+        $proof = $this->paymentProof($input, $ctx);
 
         $payment = new RecordCustomerPrepaymentAction(
             customer: $customer,
             amountNative: (float) $input['amount_native'],
             currency: (string) $input['currency'],
-            method: $this->method($input),
-            bankAccountId: isset($input['bank_account_id']) ? (int) $input['bank_account_id'] : null,
+            method: $this->paymentMethod($input),
+            bankAccountId: $this->paymentBankAccount($input, $ctx)?->getId(),
             reference: $input['reference'] ?? null,
-            paidAt: isset($input['paid_at']) ? Carbon::parse((string) $input['paid_at']) : null,
+            paidAt: $this->paidAt($input),
             user: $ctx->user,
             fxRateToBase: isset($input['fx_rate_to_base']) ? (float) $input['fx_rate_to_base'] : null,
         )->execute();
@@ -84,21 +81,11 @@ class CustomerCreditMutation
         return new RefundCustomerCreditAction(
             credit: $credit,
             amountNative: (float) $input['amount_native'],
-            method: $this->method($input),
-            bankAccountId: isset($input['bank_account_id']) ? (int) $input['bank_account_id'] : null,
+            method: $this->paymentMethod($input),
+            bankAccountId: $this->paymentBankAccount($input, $ctx)?->getId(),
             reference: $input['reference'] ?? null,
-            paidAt: isset($input['paid_at']) ? Carbon::parse((string) $input['paid_at']) : null,
+            paidAt: $this->paidAt($input),
             user: $ctx->user,
         )->execute();
-    }
-
-    /**
-     * @param array<string, mixed> $input
-     */
-    private function method(array $input): PaymentMethodEnum
-    {
-        return isset($input['method'])
-            ? PaymentMethodEnum::from((string) $input['method'])
-            : PaymentMethodEnum::MANUAL;
     }
 }

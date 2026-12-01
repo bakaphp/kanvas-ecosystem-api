@@ -87,9 +87,7 @@ class AllocateBillPaymentAction
                 throw new RuntimeException("Payment allocation amount must be positive (got {$this->amountNative}).");
             }
 
-            $balance = Money::of($this->bill->balance_due_native ?? 0);
-
-            if (Money::of($this->amountNative)->isGreaterThan($balance->plus('0.0001'))) {
+            if (Money::exceeds($this->amountNative, $this->bill->balance_due_native ?? 0)) {
                 throw new RuntimeException(
                     "Payment amount {$this->amountNative} exceeds remaining balance "
                     . "{$this->bill->balance_due_native} on bill {$this->bill->id}. "

@@ -6,6 +6,7 @@ namespace App\GraphQL\Scribe\Mutations\Invoices;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
 use App\GraphQL\Scribe\Concerns\ReadsLineChanges;
+use App\GraphQL\Scribe\Concerns\ReadsPaymentInput;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
@@ -30,7 +31,6 @@ use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Invoices\Models\InvoicePaymentAllocation;
 use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\Payments\DataTransferObject\PaymentAdjustment;
-use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentWithholdingTypeEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentWriteOffReasonEnum;
 use RuntimeException;
@@ -38,6 +38,7 @@ use RuntimeException;
 class InvoiceMutation
 {
     use ReadsLineChanges;
+    use ReadsPaymentInput;
     use ResolvesActingContext;
 
     public function create(mixed $rootValue, array $request): Invoice
@@ -115,19 +116,17 @@ class InvoiceMutation
         return new AllocateInvoicePaymentAction(
             invoice: $invoice,
             amountNative: (float) $input['amount_native'],
-            method: isset($input['method']) ? PaymentMethodEnum::from((string) $input['method']) : PaymentMethodEnum::MANUAL,
+            method: $this->paymentMethod($input),
             cashAccountSubType: isset($input['cash_account_sub_type'])
                 ? AccountSubTypeEnum::from((string) $input['cash_account_sub_type'])
                 : AccountSubTypeEnum::CASH_CHECKING,
-            bankAccountId: isset($input['bank_account_id']) ? (int) $input['bank_account_id'] : null,
+            bankAccountId: $this->paymentBankAccount($input, $ctx)?->getId(),
             reference: $input['reference'] ?? null,
             user: $ctx->user,
             source: $input['source'] ?? 'kanvas',
             metadata: $input['metadata'] ?? null,
-            paidAt: isset($input['paid_at']) ? Carbon::parse((string) $input['paid_at']) : null,
-            proof: isset($input['proof_filesystem_id'])
-                ? Filesystem::getByIdFromCompanyApp((int) $input['proof_filesystem_id'], $ctx->company, $ctx->app)
-                : null,
+            paidAt: $this->paidAt($input),
+            proof: $this->paymentProof($input, $ctx),
             adjustments: $this->paymentAdjustments($input),
             keepExcessAsCredit: (bool) ($input['keep_excess_as_credit'] ?? false),
             fxRateToBase: isset($input['fx_rate_to_base']) ? (float) $input['fx_rate_to_base'] : null,

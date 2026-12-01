@@ -45,7 +45,7 @@ class CreateSalesReceiptAction
     public function execute(): SalesReceipt
     {
         return DB::connection('accounting')->transaction(function (): SalesReceipt {
-            [$totals, $baseTotals] = $this->computeTotals();
+            [$totals, $baseTotals] = DocumentTotals::ofLines($this->data->lines->all(), $this->data->fx_rate_to_base);
             $fxRate = (float) $this->data->fx_rate_to_base;
 
             $receipt = new SalesReceipt();
@@ -152,13 +152,5 @@ class CreateSalesReceiptAction
     private function resolveAllocator(): DocumentNumberAllocatorService
     {
         return $this->allocator ?? new DocumentNumberAllocatorService();
-    }
-
-    /**
-     * @return array{0: array{subtotal: float, tax: float, discount: float, total: float}, 1: array{subtotal: float, tax: float, discount: float, total: float}}
-     */
-    private function computeTotals(): array
-    {
-        return DocumentTotals::ofLines($this->data->lines->all(), $this->data->fx_rate_to_base);
     }
 }

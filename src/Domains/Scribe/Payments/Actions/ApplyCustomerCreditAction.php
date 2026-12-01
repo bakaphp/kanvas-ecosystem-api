@@ -8,13 +8,11 @@ use Baka\Support\Money;
 use Baka\Users\Contracts\UserInterface;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Invoices\Actions\MarkInvoicePaidAction;
-use Kanvas\Scribe\Invoices\Enums\AllocationSourceTypeEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Invoices\Models\InvoicePaymentAllocation;
 use Kanvas\Scribe\Invoices\Services\InvoiceJournalEntryComposerService;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
 use Kanvas\Scribe\Ledger\Actions\PostJournalEntryAction;
-use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Payments\Actions\Concerns\GuardsPaymentAllocation;
 use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
@@ -50,9 +48,7 @@ class ApplyCustomerCreditAction
                 throw new ValidationException("The amount to apply must be positive (got {$this->amountNative}).");
             }
 
-            $balance = Money::of($invoice->balance_due_native ?? 0);
-
-            if (Money::of($this->amountNative)->isGreaterThan($balance->plus('0.0001'))) {
+            if (Money::exceeds($this->amountNative, $invoice->balance_due_native ?? 0)) {
                 throw new ValidationException(
                     "The amount {$this->amountNative} exceeds the remaining balance {$invoice->balance_due_native} "
                     . "on invoice {$invoice->id}."
@@ -74,9 +70,7 @@ class ApplyCustomerCreditAction
             $allocation = InvoicePaymentAllocation::record(
                 invoice: $invoice,
                 payment: $this->credit,
-                sourceType: $account === AccountSubTypeEnum::CUSTOMER_PREPAYMENTS
-                    ? AllocationSourceTypeEnum::PREPAYMENT
-                    : AllocationSourceTypeEnum::OVERPAYMENT,
+                sourceType: $this->credits->sourceType($this->credit),
                 amountNative: $this->amountNative,
                 user: $this->user,
             );
@@ -117,7 +111,7 @@ class ApplyCustomerCreditAction
 
         $available = $this->credits->availableNative($this->credit);
 
-        if (Money::of($this->amountNative)->isGreaterThan(Money::of($available)->plus('0.0001'))) {
+        if (Money::exceeds($this->amountNative, $available)) {
             throw new ValidationException(
                 'The customer has ' . Money::format($available) . " {$this->credit->currency} left on payment "
                 . "{$this->credit->getId()}: {$this->amountNative} does not fit."
