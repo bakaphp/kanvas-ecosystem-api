@@ -36,6 +36,11 @@ class KanvasBedrock extends BedrockRuntime
     /** Of the request last built, which is what the reply's reasoning is signed against. */
     private string $conversationFingerprint = '';
 
+    public static function isClaude(string $model): bool
+    {
+        return str_contains($model, 'anthropic.');
+    }
+
     /**
      * Claude on Bedrock caches only what the request marks, and Neuron marks nothing on its own. The
      * tools come first in the cached prefix and are the one part that never changes, so they get their
@@ -48,7 +53,7 @@ class KanvasBedrock extends BedrockRuntime
     {
         $payload = parent::createPayLoad($messages);
 
-        if (! str_contains($this->model, 'anthropic.')) {
+        if (! self::isClaude($this->model)) {
             return $payload;
         }
 
