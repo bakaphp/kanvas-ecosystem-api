@@ -94,7 +94,8 @@ class CustomerCreditService
     {
         return Payment::query()
             ->fromApp($app)
-            ->fromCompany($company)
+            // An explicit id prevents an app key from widening this customer's company scope.
+            ->fromCompany($company->getId())
             ->notDeleted()
             ->where('direction', PaymentDirectionEnum::INBOUND->value)
             ->where('status', PaymentStatusEnum::CLEARED->value)

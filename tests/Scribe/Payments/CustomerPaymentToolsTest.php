@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\Payments;
 
+use App\GraphQL\Scribe\Queries\Payments\CustomerCreditQuery;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApplyArPaymentTool;
@@ -12,10 +13,12 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindInvoiceTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListCustomerMoneyOnAccountTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RecordCustomerPrepaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RefundCustomerMoneyOnAccountTool;
+use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\Payments\Actions\CreateScribePaymentAction;
 use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Scribe\Payments\Services\CustomerCreditService;
 use NeuronAI\Tools\Tool;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Scribe\Payments\Concerns\ResetsWriteOffLimit;
@@ -246,6 +249,7 @@ final class CustomerPaymentToolsTest extends ScribeTestCase
 
     public function test_an_app_key_cannot_widen_accounting_lookups_to_another_company(): void
     {
+        $customer = $this->seedTestOrganization('Foreign App Key Customer');
         $payment = new CreateScribePaymentAction(
             app: $this->kanvasApp,
             company: $this->company,
@@ -253,10 +257,16 @@ final class CustomerPaymentToolsTest extends ScribeTestCase
             currency: 'USD',
             direction: PaymentDirectionEnum::INBOUND,
             method: PaymentMethodEnum::MANUAL,
+            metadata: [
+                CustomerCreditService::METADATA_KEY => CustomerCreditService::marker(
+                    $customer->getId(),
+                    AccountSubTypeEnum::CUSTOMER_PREPAYMENTS
+                ),
+            ],
         )->execute();
         $payment->companies_id = $this->company->getId() + 1_000_000;
         $payment->saveOrFail();
-        $invoice = $this->issueTestInvoice($this->seedTestOrganization('Foreign App Key Customer'), 100.0);
+        $invoice = $this->issueTestInvoice($customer, 100.0);
         $invoice->newQuery()->whereKey($invoice->getId())->update(['companies_id' => $payment->companies_id]);
 
         $branch = app()->bound(CompaniesBranches::class) ? app(CompaniesBranches::class) : null;
@@ -271,6 +281,7 @@ final class CustomerPaymentToolsTest extends ScribeTestCase
                 reference: 'FOREIGN-PAYMENT',
             );
             $found = $this->tool(FindInvoiceTool::class)->__invoke(invoice_number: $invoice->invoice_number);
+            $credits = new CustomerCreditQuery()->available(null, ['customer_organization_id' => $customer->getId()]);
         } finally {
             app()->forgetInstance(AppKey::class);
 
@@ -285,6 +296,7 @@ final class CustomerPaymentToolsTest extends ScribeTestCase
 
         $this->assertSame('not_found', $result['outcome']);
         $this->assertFalse($found['found']);
+        $this->assertCount(0, $credits, 'The customer-credit query must stay inside the acting company.');
     }
 
     public function test_the_tools_key_their_run_budget_by_inputs(): void
