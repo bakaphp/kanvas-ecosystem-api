@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Apollo\Services\CsvExportService;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Contracts\PeopleCandidateSourceInterface;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Search\PeopleSqlCandidateSource;
@@ -30,12 +31,15 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetPersonCustomFieldsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\TagPersonTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\UpdatePersonTool;
 use Kanvas\Users\Models\Users;
+use Override;
 use Tests\Stubs\Intelligence\CapturingCsvExportService;
 use Tests\TestCase;
+use Tests\Traits\MakesFilesystemRows;
 
 final class PeopleToolsTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesFilesystemRows;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem'];
 
@@ -477,6 +481,73 @@ final class PeopleToolsTest extends TestCase
 
         $this->assertArrayHasKey('error', $result);
         $this->assertStringContainsString('batches', $result['error']);
+    }
+
+    /** The file is what the customer joins the result back onto, so every one of its rows keeps its place. */
+    public function test_export_records_people_match_reads_a_file_column_and_keeps_a_row_per_file_row(): void
+    {
+        $capture = new CapturingCsvExportService();
+        $this->instance(CsvExportService::class, $capture);
+
+        $person = $this->makePerson('Filematchuniq', 'Exportuniq');
+        $email = 'filematch-' . uniqid() . '@x.test';
+        $person->addEmail($email, 0, 0);
+        $missing = 'filemissing-' . uniqid() . '@x.test';
+
+        $file = $this->makeFilesystemRow((int) $this->currentCompany->getId(), 'pendientes.csv');
+        $tool = new class () extends ExportRecordsTool {
+            public string $bytes = '';
+
+            #[Override]
+            protected function tenantFileBytes(Filesystem $file): string
+            {
+                return $this->bytes;
+            }
+        };
+        $tool->bytes = "Persona;Email\nAna;{$email}\nLuis;\nEva;{$missing}\nAna otra vez;" . strtoupper($email) . "\n";
+
+        $result = $this->tool($tool)->__invoke(
+            record_type: 'people_match',
+            filters: ['filesystem_id' => (int) $file->getId(), 'column' => 'Email'],
+        );
+
+        $this->assertSame(4, $result['row_count']);
+
+        $rows = array_map(str_getcsv(...), array_slice(explode("\n", trim($capture->content)), 1));
+
+        $this->assertSame([$email, 'Yes', (string) $person->getId()], array_slice($rows[0], 0, 3));
+        $this->assertSame(['', 'No', ''], array_slice($rows[1], 0, 3));
+        $this->assertSame([$missing, 'No', ''], array_slice($rows[2], 0, 3));
+        $this->assertSame('Yes', $rows[3][1]);
+        $this->assertSame((string) $person->getId(), $rows[3][2]);
+    }
+
+    public function test_export_records_refuses_a_file_of_another_company(): void
+    {
+        $foreign = $this->makeFilesystemRow((int) Companies::factory()->create()->getId(), 'theirs.csv');
+
+        $result = $this->tool(new ExportRecordsTool())->__invoke(
+            record_type: 'people_match',
+            filters: ['filesystem_id' => (int) $foreign->getId(), 'column' => 'Email'],
+        );
+
+        $this->assertStringContainsString('No file with filesystem_id', $result['error']);
+    }
+
+    /** A list of emails has no reason to stop at the ceiling names need. */
+    public function test_export_records_people_match_takes_more_emails_than_the_name_ceiling(): void
+    {
+        $this->fakeCsvUpload();
+
+        $emails = implode(',', array_map(fn (int $i): string => "ceiling{$i}-uniq@x.test", range(1, 1001)));
+
+        $result = $this->tool(new ExportRecordsTool())->__invoke(
+            record_type: 'people_match',
+            filters: ['names' => $emails],
+        );
+
+        $this->assertArrayNotHasKey('error', $result);
+        $this->assertSame(1001, $result['row_count']);
     }
 
     public function test_export_records_people_match_agrees_with_find_people_bulk(): void

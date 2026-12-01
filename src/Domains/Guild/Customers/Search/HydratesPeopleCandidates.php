@@ -13,7 +13,7 @@ use Kanvas\Guild\Customers\Models\People;
 
 trait HydratesPeopleCandidates
 {
-    /** What MatchesPeopleByName presents per match — both sources must load the same or they drift. */
+    /** What MatchesPeople presents per match — both sources must load the same or they drift. */
     private const array CANDIDATE_COLUMNS = ['id', 'firstname', 'middlename', 'lastname', 'name', 'companies_id'];
 
     protected function peopleCandidateQuery(Apps $app, Companies|CompanyScope $company): Builder

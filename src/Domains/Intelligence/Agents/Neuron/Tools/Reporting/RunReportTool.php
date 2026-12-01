@@ -9,8 +9,10 @@ use Kanvas\Analytics\Reporting\DataTransferObject\AggregateRequest;
 use Kanvas\Analytics\Reporting\DataTransferObject\ReportFilter;
 use Kanvas\Analytics\Reporting\Services\ReportQueryService;
 use Kanvas\Analytics\Reporting\Support\ReportRegistry;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesFilesystemForTool;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\ObjectProperty;
 use NeuronAI\Tools\PropertyType;
@@ -40,17 +42,23 @@ class RunReportTool extends Tool
 {
     use TrackByInputs;
     use HasKanvasContext;
+    use ResolvesFilesystemForTool;
 
     protected string $name = 'run_report';
 
     protected ?string $description = 'Query a reporting model with filters and get back rows plus counts. '
         . 'Call describe_report_model first to get the column names. Filters are ANDed. '
+        . 'To check a list from an ATTACHED FILE (e.g. "which of the emails in this sheet are inactive"), give an '
+        . 'IN filter file_id + file_column instead of value: the whole column is read on the server, however '
+        . 'long, so never retype rows from a file. '
         . 'On a person-per-event model, set distinct_column to count people rather than '
         . 'registrations. Set group_by to get a breakdown for a chart instead of rows; it '
         . 'takes several columns and date periods ("fecha_inicio:month"). Add aggregates '
         . 'to sum, average, min or max a column (revenue, satisfaction) per group.';
 
     private const int DEFAULT_GROUP_LIMIT = 200;
+
+    private const array FILE_LIST_OPERATORS = ['IN', 'NOT IN'];
 
     /**
      * @return array<int, ToolProperty>
@@ -96,6 +104,21 @@ class RunReportTool extends Tool
                             description: 'What to compare against. Omit for IS NULL / IS NOT NULL. For '
                                 . 'IN, NOT IN and BETWEEN pass a comma-separated list, e.g. '
                                 . '"CONFIRMADO, PROGRAMA" or "2025-01-01, 2025-12-31".',
+                            required: false,
+                        ),
+                        // Two flat scalars, not an object or a union on `value`: Gemini rejects both
+                        // and a rejected declaration takes the whole tool list down with it.
+                        new ToolProperty(
+                            name: 'file_id',
+                            type: PropertyType::INTEGER,
+                            description: 'IN / NOT IN only: take the list from this attached file (its '
+                                . 'filesystem_id) instead of value. Requires file_column.',
+                            required: false,
+                        ),
+                        new ToolProperty(
+                            name: 'file_column',
+                            type: PropertyType::STRING,
+                            description: 'With file_id: the header of the column to read, e.g. "Email".',
                             required: false,
                         ),
                     ],
@@ -202,10 +225,7 @@ class RunReportTool extends Tool
         try {
             $definition = new ReportRegistry()->find($this->app, $model);
             $service = new ReportQueryService();
-            $parsed = array_map(
-                fn ($f) => $f instanceof ReportFilter ? $f : ReportFilter::fromArray((array) $f),
-                $filters ?? []
-            );
+            [$parsed, $readFromFile] = $this->parseFilters($filters ?? []);
             $distinct = Str::trimToNull($distinct_column);
             $groupBy = Str::commaList($group_by);
             $counts = $service->count(
@@ -236,6 +256,7 @@ class RunReportTool extends Tool
                 return [
                     'model' => $model,
                     'grain' => $definition->grain()->description(),
+                    ...$this->fileNote($readFromFile),
                     'group_by' => array_map(ReportQueryService::groupingKey(...), $groupBy),
                     'total_rows' => $counts['rows'],
                     'total_distinct' => $counts['distinct'],
@@ -258,6 +279,7 @@ class RunReportTool extends Tool
             return [
                 'model' => $model,
                 'grain' => $definition->grain()->description(),
+                ...$this->fileNote($readFromFile),
                 'total_rows' => $counts['rows'],
                 'total_distinct' => $counts['distinct'],
                 'returned' => count($rows),
@@ -267,6 +289,81 @@ class RunReportTool extends Tool
         } catch (Throwable $e) {
             return ['error' => $e->getMessage()];
         }
+    }
+
+    /**
+     * @param array<int, mixed> $filters
+     *
+     * @return array{0: list<ReportFilter>, 1: array<string, int>} the filters, and how many distinct values
+     *                                                             each file-fed column was given
+     */
+    private function parseFilters(array $filters): array
+    {
+        $parsed = [];
+        $readFromFile = [];
+
+        foreach ($filters as $filter) {
+            if ($filter instanceof ReportFilter) {
+                $parsed[] = $filter;
+
+                continue;
+            }
+
+            $fromFile = $this->filterFromFile((array) $filter);
+
+            if ($fromFile !== null) {
+                $readFromFile[$fromFile->column] = count($fromFile->value);
+            }
+
+            $parsed[] = $fromFile ?? ReportFilter::fromArray((array) $filter);
+        }
+
+        return [$parsed, $readFromFile];
+    }
+
+    /**
+     * A filter whose list is a column of an attached file, read here so it never passes through the
+     * prompt. Null when the filter names no file.
+     *
+     * @param array<string, mixed> $filter
+     */
+    private function filterFromFile(array $filter): ?ReportFilter
+    {
+        $fileId = (int) ($filter['file_id'] ?? 0);
+
+        if ($fileId <= 0) {
+            return null;
+        }
+
+        $operator = strtoupper(trim((string) ($filter['operator'] ?? 'IN')));
+
+        if (! in_array($operator, self::FILE_LIST_OPERATORS, true)) {
+            throw new ValidationException('file_id only works with the IN and NOT IN operators.');
+        }
+
+        $values = array_values(array_unique(array_filter(
+            $this->tenantFileColumn($fileId, trim((string) ($filter['file_column'] ?? ''))),
+            fn (string $value): bool => $value !== '',
+        )));
+
+        if ($values === []) {
+            throw new ValidationException('That file column holds no values to filter by.');
+        }
+
+        return new ReportFilter((string) ($filter['column'] ?? ''), $operator, $values);
+    }
+
+    /**
+     * The model never sees the list, so it is told how long it was: "312 of the 5,610 emails in your
+     * file" is an answer, "312" alone is not.
+     *
+     * @param array<string, int> $readFromFile
+     *
+     * @return array{values_read_from_file?: array<string, int>}
+     */
+    private function fileNote(array $readFromFile): array
+    {
+        return $readFromFile === [] ? [] : ['values_read_from_file' => $readFromFile];
     }
 
     /**

@@ -197,10 +197,21 @@ final class FileTextExtractor
      */
     public function extractFromBytes(string $bytes): string
     {
-        $format = self::extensionForMimeType(FilesystemServices::detectMimeTypeFromBytes($bytes))
-            ?? $this->containerFormat($bytes);
+        $format = $this->formatOf($bytes);
 
         return $format === null ? '' : $this->extractFrom($bytes, $format);
+    }
+
+    /** The parser the bytes call for, as the extension `extractFrom()` keys on; null when nothing here reads them. */
+    public function formatOf(string $bytes): ?string
+    {
+        return self::extensionForMimeType(FilesystemServices::detectMimeTypeFromBytes($bytes))
+            ?? $this->containerFormat($bytes);
+    }
+
+    public static function isSpreadsheet(string $format): bool
+    {
+        return in_array($format, self::SPREADSHEET_EXTENSIONS, true);
     }
 
     /** Split from {@see extract()} so the per-format parsing is reachable without a network fetch. */
@@ -463,7 +474,7 @@ final class FileTextExtractor
 
     private function normalize(string $bytes): string
     {
-        return trim(Str::stripBom($bytes));
+        return trim(Str::toUtf8(Str::stripBom($bytes)));
     }
 
     private function extension(Filesystem $file): string

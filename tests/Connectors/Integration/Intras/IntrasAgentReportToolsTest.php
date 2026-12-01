@@ -18,11 +18,14 @@ use Kanvas\Connectors\Intras\Reporting\InscripcionDefinition;
 use Kanvas\Event\Events\Models\EventStatus;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Participants\Models\ParticipantType;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\RunReportTool;
+use Override;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\Integration\Intras\Concerns\SeedsIntrasFlatTables;
 use Tests\TestCase;
 use Tests\Traits\BuildsEventVersionFixtures;
+use Tests\Traits\MakesFilesystemRows;
 
 /**
  * The agent's reporting tools against real flat tables and real event versions — the questions
@@ -35,9 +38,13 @@ class IntrasAgentReportToolsTest extends TestCase
         createEventVersionWithParticipants as buildEventVersion;
         addParticipants as registerParticipants;
     }
+    use MakesFilesystemRows;
     use SeedsIntrasFlatTables;
 
     private const string MARKER = 'AGENT-TOOLS-TEST';
+
+    /** @var list<int> */
+    private array $fileIds = [];
 
     protected function setUp(): void
     {
@@ -48,6 +55,7 @@ class IntrasAgentReportToolsTest extends TestCase
 
     protected function tearDown(): void
     {
+        Filesystem::query()->whereIn('id', $this->fileIds)->forceDelete();
         $this->clearSeededFlatRows();
         $this->disableIntrasReporting();
 
@@ -182,6 +190,93 @@ class IntrasAgentReportToolsTest extends TestCase
         $this->assertSame('success', $result['status']);
         $this->assertSame(990078, $result['identidad']['evento_id']);
         $this->assertSame(2, $result['identidad']['versiones']);
+    }
+
+    /**
+     * The question that started this: a 5,800-row sheet of emails and "which of these are inactive or
+     * external". The sheet is read here, so its length never reaches the model.
+     */
+    public function test_run_report_filters_by_a_column_of_an_attached_file(): void
+    {
+        // [person, status, city, company]
+        $rows = $this->rowsFrom($this->personRow(...), [
+            [996001, 'INACTIVO', 'SANTO DOMINGO', 988001],
+            [996002, 'F. EXTERNO', 'SANTO DOMINGO', 988001],
+            [996003, 'ACTIVO', 'SANTO DOMINGO', 988001],
+            [996004, 'INACTIVO', 'SANTO DOMINGO', 988001],
+        ]);
+
+        foreach ($rows as $index => $row) {
+            $rows[$index]['email'] = sprintf('agent-tools-%d@example.test', $row['peoples_id']);
+        }
+
+        $this->seedFlatRows(new EjecutivoDefinition(), $rows);
+
+        $file = $this->reportFile($this->flatCompanyId());
+        $tool = new class () extends RunReportTool {
+            public string $bytes = '';
+
+            #[Override]
+            protected function tenantFileBytes(Filesystem $file): string
+            {
+                return $this->bytes;
+            }
+        };
+        // 996004 is inactive but not in the sheet; the last address is in the sheet but nobody's.
+        $tool->bytes = "Persona;Email\nA;agent-tools-996001@example.test\nB;AGENT-TOOLS-996002@example.test\n"
+            . "C;agent-tools-996003@example.test\nD;\nE;agent-tools-nobody@example.test\n";
+
+        $result = $tool->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [
+                ['column' => 'email', 'operator' => 'IN', 'file_id' => (int) $file->getId(), 'file_column' => 'email'],
+                ['column' => 'estatus', 'operator' => 'IN', 'value' => 'INACTIVO, F. EXTERNO'],
+            ],
+            select: 'peoples_id, estatus',
+            order_by: 'peoples_id',
+        );
+
+        $this->assertArrayNotHasKey('error', $result, (string) ($result['error'] ?? ''));
+        $this->assertSame(['email' => 4], $result['values_read_from_file']);
+        $this->assertSame(2, $result['total_rows']);
+        $this->assertSame(
+            [[996001, 'INACTIVO'], [996002, 'F. EXTERNO']],
+            array_map(fn (array $row): array => [(int) $row['peoples_id'], $row['estatus']], $result['rows']),
+        );
+    }
+
+    public function test_run_report_takes_a_file_list_only_for_in_filters(): void
+    {
+        $file = $this->reportFile($this->flatCompanyId());
+
+        $result = new RunReportTool()->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [[
+                'column' => 'email',
+                'operator' => '=',
+                'file_id' => (int) $file->getId(),
+                'file_column' => 'Email',
+            ]],
+        );
+
+        $this->assertStringContainsString('IN and NOT IN', $result['error']);
+    }
+
+    public function test_run_report_refuses_a_file_of_another_company(): void
+    {
+        $foreign = $this->reportFile($this->flatCompanyId() + 1);
+
+        $result = new RunReportTool()->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [[
+                'column' => 'email',
+                'operator' => 'IN',
+                'file_id' => (int) $foreign->getId(),
+                'file_column' => 'Email',
+            ]],
+        );
+
+        $this->assertStringContainsString('No file with filesystem_id', $result['error']);
     }
 
     /**
@@ -330,6 +425,14 @@ class IntrasAgentReportToolsTest extends TestCase
         ReportRefreshSuppressor::while(
             fn () => $this->registerParticipants($eventVersion, $count, $type, $registeredAt)
         );
+    }
+
+    private function reportFile(int $companyId): Filesystem
+    {
+        $file = $this->makeFilesystemRow($companyId, 'pendientes.csv');
+        $this->fileIds[] = (int) $file->getId();
+
+        return $file;
     }
 
     /**
