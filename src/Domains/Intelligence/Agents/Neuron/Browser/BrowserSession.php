@@ -16,6 +16,17 @@ use Throwable;
 
 class BrowserSession
 {
+    /** @var list<string> */
+    public const array ALLOWED_KEYS = [
+        'Enter',
+        'Escape',
+        'Tab',
+        'ArrowUp',
+        'ArrowDown',
+        'ArrowLeft',
+        'ArrowRight',
+    ];
+
     private ?PlaywrightClient $client = null;
     private ?BrowserInterface $browser = null;
     private ?BrowserContextInterface $context = null;
@@ -181,7 +192,11 @@ class BrowserSession
                     'maxElements' => $this->snapshotMaxElements,
                 ]);
         } catch (Throwable $exception) {
-            $this->throwLogged(BrowserErrorCode::SNAPSHOT_FAILED, 'The page snapshot could not be created.', $exception);
+            $this->throwLogged(
+                BrowserErrorCode::SNAPSHOT_FAILED,
+                'The page snapshot could not be created.',
+                $exception,
+            );
         }
 
         if (! is_array($snapshot)) {
@@ -217,14 +232,7 @@ class BrowserSession
             $this->settle($page);
         } catch (Throwable $exception) {
             if (! $this->isRecoverableClickInterception($exception)) {
-                $code = $exception instanceof TimeoutException
-                    ? BrowserErrorCode::ACTION_TIMEOUT
-                    : BrowserErrorCode::STALE_ELEMENT;
-                $message = $exception instanceof TimeoutException
-                    ? "Clicking element {$elementId} timed out."
-                    : "Element {$elementId} is no longer valid. Call browser_snapshot again.";
-
-                $this->throwLogged($code, $message, $exception);
+                $this->throwActionFailure($exception, $elementId, "Clicking element {$elementId} timed out.");
             }
 
             // Autocomplete and sticky-header overlays can cover an otherwise valid target.
@@ -262,10 +270,8 @@ class BrowserSession
 
         try {
             $locator->fill($text, ['timeout' => (float) $this->actionTimeout]);
-        } catch (TimeoutException $exception) {
-            $this->throwLogged(BrowserErrorCode::ACTION_TIMEOUT, "Typing into element {$elementId} timed out.", $exception);
         } catch (Throwable $exception) {
-            $this->throwLogged(BrowserErrorCode::STALE_ELEMENT, "Element {$elementId} is no longer valid. Call browser_snapshot again.", $exception);
+            $this->throwActionFailure($exception, $elementId, "Typing into element {$elementId} timed out.");
         }
 
         return ['success' => true];
@@ -274,8 +280,7 @@ class BrowserSession
     /** @return array{success: true, url: string} */
     public function press(int $elementId, string $key): array
     {
-        $allowedKeys = ['Enter', 'Escape', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-        if (! in_array($key, $allowedKeys, true)) {
+        if (! in_array($key, self::ALLOWED_KEYS, true)) {
             throw new BrowserToolException(
                 BrowserErrorCode::INVALID_KEY,
                 'Unsupported key. Use Enter, Escape, Tab, or an Arrow key.',
@@ -288,10 +293,8 @@ class BrowserSession
         try {
             $locator->press($key, ['timeout' => (float) $this->actionTimeout]);
             $this->settle($page);
-        } catch (TimeoutException $exception) {
-            $this->throwLogged(BrowserErrorCode::ACTION_TIMEOUT, "Pressing {$key} on element {$elementId} timed out.", $exception);
         } catch (Throwable $exception) {
-            $this->throwLogged(BrowserErrorCode::STALE_ELEMENT, "Element {$elementId} is no longer valid. Call browser_snapshot again.", $exception);
+            $this->throwActionFailure($exception, $elementId, "Pressing {$key} on element {$elementId} timed out.");
         }
 
         $this->invalidateSnapshot();
@@ -339,6 +342,10 @@ class BrowserSession
             );
         }
 
+        // The route closure below holds $this, so an overwritten client is only released by the cycle
+        // collector; a page that closed under us must take its connection with it explicitly.
+        $this->close();
+
         try {
             $this->client = PlaywrightFactory::create(new PlaywrightConfig(timeoutMs: $this->actionTimeout));
             $this->browser = $this->client->chromium()->connect($this->wsEndpoint, [
@@ -375,10 +382,7 @@ class BrowserSession
     private function resolveElement(int $elementId): LocatorInterface
     {
         if (! $this->snapshotValid) {
-            throw new BrowserToolException(
-                BrowserErrorCode::STALE_ELEMENT,
-                "Element {$elementId} is no longer valid. Call browser_snapshot again.",
-            );
+            throw new BrowserToolException(BrowserErrorCode::STALE_ELEMENT, $this->staleElementMessage($elementId));
         }
 
         $selector = $this->elements[$elementId] ?? null;
@@ -391,10 +395,7 @@ class BrowserSession
 
         $locator = $this->page()->locator($selector);
         if ($locator->count() !== 1 || ! $locator->isAttached()) {
-            throw new BrowserToolException(
-                BrowserErrorCode::STALE_ELEMENT,
-                "Element {$elementId} is no longer valid. Call browser_snapshot again.",
-            );
+            throw new BrowserToolException(BrowserErrorCode::STALE_ELEMENT, $this->staleElementMessage($elementId));
         }
 
         return $locator;
@@ -421,6 +422,20 @@ class BrowserSession
     {
         $this->elements = [];
         $this->snapshotValid = false;
+    }
+
+    private function staleElementMessage(int $elementId): string
+    {
+        return "Element {$elementId} is no longer valid. Call browser_snapshot again.";
+    }
+
+    private function throwActionFailure(Throwable $exception, int $elementId, string $timeoutMessage): never
+    {
+        if ($exception instanceof TimeoutException) {
+            $this->throwLogged(BrowserErrorCode::ACTION_TIMEOUT, $timeoutMessage, $exception);
+        }
+
+        $this->throwLogged(BrowserErrorCode::STALE_ELEMENT, $this->staleElementMessage($elementId), $exception);
     }
 
     private function throwLogged(BrowserErrorCode $code, string $message, Throwable $exception): never

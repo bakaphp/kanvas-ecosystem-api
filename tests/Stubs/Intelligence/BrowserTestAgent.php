@@ -2,13 +2,13 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Intelligence\Agents\Neuron\Browser;
+namespace Tests\Stubs\Intelligence;
 
+use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserToolkit;
 use NeuronAI\Agent\Agent;
 use NeuronAI\Providers\AIProviderInterface;
 use Override;
 
-/** Minimal agent used by integration tests to exercise Neuron's real tool loop. */
 class BrowserTestAgent extends Agent
 {
     public function __construct(

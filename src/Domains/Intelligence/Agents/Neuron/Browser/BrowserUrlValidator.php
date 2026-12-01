@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Browser;
 
+use Baka\Http\SafeUrl;
+
 class BrowserUrlValidator
 {
     /** @param list<string> $allowedHosts */
@@ -51,11 +53,7 @@ class BrowserUrlValidator
         }
 
         foreach ($addresses as $address) {
-            if (! filter_var(
-                $address,
-                FILTER_VALIDATE_IP,
-                FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE,
-            )) {
+            if (! SafeUrl::isPublicIp($address)) {
                 $this->rejectPrivateAddress();
             }
         }
@@ -66,7 +64,8 @@ class BrowserUrlValidator
     /** @return list<string> */
     protected function resolveAddresses(string $host): array
     {
-        $records = dns_get_record($host, DNS_A | DNS_AAAA);
+        // A resolver failure is a PHP warning, which Laravel turns into an ErrorException.
+        $records = @dns_get_record($host, DNS_A | DNS_AAAA);
         if ($records === false) {
             return [];
         }

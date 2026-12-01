@@ -8,9 +8,9 @@ use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserErrorCode;
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserToolException;
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserUrlValidator;
 use PHPUnit\Framework\Attributes\DataProvider;
-use PHPUnit\Framework\TestCase;
+use Tests\TestCaseUnit;
 
-class BrowserUrlValidatorTest extends TestCase
+class BrowserUrlValidatorTest extends TestCaseUnit
 {
     #[DataProvider('unsafeUrls')]
     public function testItRejectsUnsafeUrls(string $url): void
@@ -30,12 +30,18 @@ class BrowserUrlValidatorTest extends TestCase
         }
     }
 
-    public function testItRejectsAHostnameThatResolvesToAPrivateAddress(): void
+    #[DataProvider('nonPublicAddresses')]
+    public function testItRejectsAHostnameThatResolvesToANonPublicAddress(string $address): void
     {
-        $validator = new class () extends BrowserUrlValidator {
+        $validator = new class ($address) extends BrowserUrlValidator {
+            public function __construct(private readonly string $address)
+            {
+                parent::__construct();
+            }
+
             protected function resolveAddresses(string $host): array
             {
-                return ['10.0.0.25'];
+                return [$this->address];
             }
         };
 
@@ -73,6 +79,19 @@ class BrowserUrlValidatorTest extends TestCase
             ['data:text/plain,hello'],
             ['http://localhost/private'],
             ['http://user:password@example.com/'],
+            ['http://100.64.0.1/'],
+        ];
+    }
+
+    public static function nonPublicAddresses(): array
+    {
+        return [
+            'rfc1918' => ['10.0.0.25'],
+            'cgnat' => ['100.64.0.1'],
+            'benchmarking' => ['198.18.0.1'],
+            'nat64 embeds metadata' => ['64:ff9b::a9fe:a9fe'],
+            '6to4 embeds metadata' => ['2002:a9fe:a9fe::1'],
+            'teredo' => ['2001:0:a9fe:a9fe::1'],
         ];
     }
 }

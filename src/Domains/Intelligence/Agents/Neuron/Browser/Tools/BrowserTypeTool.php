@@ -21,8 +21,18 @@ class BrowserTypeTool extends AbstractBrowserTool
     protected function properties(): array
     {
         return [
-            new ToolProperty('element_id', PropertyType::INTEGER, 'Element ID from the latest snapshot.', true),
-            new ToolProperty('text', PropertyType::STRING, 'Text to place in the element.', true),
+            new ToolProperty(
+                name: 'element_id',
+                type: PropertyType::INTEGER,
+                description: 'Element ID from the latest snapshot.',
+                required: true,
+            ),
+            new ToolProperty(
+                name: 'text',
+                type: PropertyType::STRING,
+                description: 'Text to place in the element.',
+                required: true,
+            ),
         ];
     }
 

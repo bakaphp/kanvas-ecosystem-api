@@ -20,7 +20,14 @@ class BrowserClickTool extends AbstractBrowserTool
     #[Override]
     protected function properties(): array
     {
-        return [new ToolProperty('element_id', PropertyType::INTEGER, 'Element ID from the latest snapshot.', true)];
+        return [
+            new ToolProperty(
+                name: 'element_id',
+                type: PropertyType::INTEGER,
+                description: 'Element ID from the latest snapshot.',
+                required: true,
+            ),
+        ];
     }
 
     public function __invoke(int $element_id): array

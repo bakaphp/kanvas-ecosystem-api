@@ -20,7 +20,14 @@ class BrowserNavigateTool extends AbstractBrowserTool
     #[Override]
     protected function properties(): array
     {
-        return [new ToolProperty('url', PropertyType::STRING, 'Absolute public HTTP or HTTPS URL.', true)];
+        return [
+            new ToolProperty(
+                name: 'url',
+                type: PropertyType::STRING,
+                description: 'Absolute public HTTP or HTTPS URL.',
+                required: true,
+            ),
+        ];
     }
 
     public function __invoke(string $url): array

@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Browser;
 
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserSession;
-use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserTestAgent;
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserToolkit;
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserUrlValidator;
 use NeuronAI\Chat\Messages\AssistantMessage;
@@ -17,6 +16,7 @@ use NeuronAI\Providers\ProviderResponse;
 use NeuronAI\Tools\ToolCall;
 use Override;
 use RuntimeException;
+use Tests\Stubs\Intelligence\BrowserTestAgent;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\TestCase;
 

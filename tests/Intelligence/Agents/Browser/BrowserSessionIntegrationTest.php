@@ -77,11 +77,7 @@ class BrowserSessionIntegrationTest extends TestCase
             $this->markTestSkipped('BROWSER_WS_ENDPOINT is not configured.');
         }
 
-        $browser = new BrowserSession(
-            $endpoint,
-            new BrowserUrlValidator(['browser-fixture']),
-            actionTimeout: 500,
-        );
+        $browser = new BrowserSession($endpoint, new BrowserUrlValidator(['browser-fixture']), actionTimeout: 500);
 
         try {
             $browser->navigate('http://browser-fixture/');

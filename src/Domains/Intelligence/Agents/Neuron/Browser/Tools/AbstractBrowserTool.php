@@ -27,11 +27,11 @@ abstract class AbstractBrowserTool extends Tool
         } catch (Throwable $exception) {
             report($exception);
 
-            return (new BrowserToolException(
+            return new BrowserToolException(
                 BrowserErrorCode::BROWSER_NOT_CONNECTED,
                 'The browser action failed unexpectedly.',
                 $exception,
-            ))->toToolResponse();
+            )->toToolResponse();
         }
     }
 }

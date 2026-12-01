@@ -15,6 +15,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\DynamicSubAgentTool;
 use Kanvas\NervousSystem\Capability\Actions\CreateToolAction;
 use Kanvas\NervousSystem\Capability\DataTransferObject\Tool as ToolData;
 use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
+use Override;
+use Tests\Stubs\Intelligence\CapturingNeuronAgentStub;
 use Tests\TestCase;
 
 class NeuronDynamicSubAgentTest extends TestCase
@@ -61,6 +63,17 @@ class NeuronDynamicSubAgentTest extends TestCase
         ));
     }
 
+    public function testASubAgentReleasesItsToolResourcesWhenItsTurnEnds(): void
+    {
+        [, $subAgent] = $this->makeAgentPair(ToolResourceRecordingAgentStub::class);
+        ToolResourceRecordingAgentStub::$closed = 0;
+
+        $tool = new DynamicSubAgentTool($subAgent, null, auth()->user());
+        $tool('Draft the first message.');
+
+        $this->assertSame(1, ToolResourceRecordingAgentStub::$closed);
+    }
+
     /**
      * @return array{Agent, Agent}
      */
@@ -104,5 +117,17 @@ class NeuronDynamicSubAgentTest extends TestCase
         $mainAgent->selectedTools()->sync([$tool->getId()]);
 
         return [$mainAgent->refresh(), $subAgent];
+    }
+}
+
+class ToolResourceRecordingAgentStub extends CapturingNeuronAgentStub
+{
+    public static int $closed = 0;
+
+    #[Override]
+    public function closeToolResources(): void
+    {
+        self::$closed++;
+        parent::closeToolResources();
     }
 }
