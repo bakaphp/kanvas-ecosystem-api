@@ -4,26 +4,20 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Concerns;
 
-use Baka\Traits\DynamicSearchableTrait;
-use Baka\Users\Contracts\UserInterface;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Search\Concerns\SearchesWithinTenant;
 
 /**
- * Search for a Scribe document: its own index per app, and results kept to the app and, for anyone but the app
- * owner, to their current company. `@search` reads straight from the engine and skips every query scope, so
- * `search()` is the only place the tenant is enforced.
+ * A Scribe document in search: its own index per app, named after the document. The tenant scope of the search
+ * itself is the platform's (`SearchesWithinTenant`); a document names the fields a text search matches by
+ * defining `searchQueryBy()`.
  */
 trait IsSearchableDocument
 {
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use SearchesWithinTenant;
 
     /** The document's name inside its index name, e.g. `invoice` for `scribe_invoice_index`. */
     abstract protected static function searchIndexSlug(): string;
-
-    /** The fields a text search matches. Typesense refuses a search that names none. */
-    abstract protected static function searchQueryBy(): string;
 
     public function searchableAs(): string
     {
@@ -38,22 +32,5 @@ trait IsSearchableDocument
     public function shouldBeSearchable(): bool
     {
         return ! $this->isDeleted();
-    }
-
-    public static function search($query = '', $callback = null)
-    {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
-
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
-        }
-
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options(['query_by' => static::searchQueryBy()]);
-        }
-
-        return $searchQuery;
     }
 }

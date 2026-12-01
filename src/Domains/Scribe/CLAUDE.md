@@ -33,8 +33,9 @@ Key sections you'll touch most:
 - **Migrations** land in `database/migrations/Scribe/` (the folder name follows the domain namespace, not the DB name).
 - **GraphQL schemas** land in `graphql/schemas/Scribe/` per the convention enforced by `graphql/schemas/CLAUDE.md`.
 - **JE composer services** are per-sub-ledger: `InvoiceJournalEntryComposer`, `BillJournalEntryComposer`, `ExpenseJournalEntryComposer`, etc. They live in their sub-ledger folder (`Scribe/Invoices/Services/`, `Scribe/Bills/Services/`, etc.). Every sub-ledger Action that creates/issues/voids/refunds a transaction calls `PostJournalEntryAction($composer->compose($entity))` at the end. No exceptions — enforced by coverage test.
-- **Shared pieces a new document reuses, never copies:** search (index name, tenant scope, `query_by`) is
-  `Concerns\IsSearchableDocument` with two hooks, `searchIndexSlug()` and `searchQueryBy()`; a priced line DTO
+- **Shared pieces a new document reuses, never copies:** search is `Concerns\IsSearchableDocument` with two
+  hooks, `searchIndexSlug()` (the index name) and `searchQueryBy()`; the tenant scope itself is the platform's
+  `Kanvas\Search\Concerns\SearchesWithinTenant`, location-aware like the list queries; a priced line DTO
   uses `Support\Concerns\HasLineAmounts` and its header totals are `DocumentTotals::ofLines()`; a PDF service
   prints and files its document through `Documents\Concerns\AttachesRenderedPdf` (`render()`, `fileName()`,
   `pdfDocument()`, a `FIELD_NAME` constant); a bill's vendor snapshot is `Bills\Actions\Concerns\FreezesVendorSnapshot`

@@ -165,6 +165,14 @@ the second registered twice, under both types.
 
 Both `DatabaseSearchableTrait` and `DynamicSearchableTrait` alias `search as traitSearch`, so the pattern is the same.
 
+**A new `DynamicSearchableTrait` model does not write `search()` by hand.** It uses
+[`Kanvas\Search\Concerns\SearchesWithinTenant`](../../../src/Kanvas/Search/Concerns/SearchesWithinTenant.php) in place of
+`DynamicSearchableTrait`: app scope, the company `LocationContext::searchCompany()` names (location-aware), and
+`query_by` on Typesense from an optional `searchQueryBy()` hook. The Scribe documents are the reference
+(`Scribe\Concerns\IsSearchableDocument` adds only their index naming). The hand-written patterns below are what the
+older models carry, and the only option today for a `DatabaseSearchableTrait` model or one whose scope is
+deliberately different (a catalog that also returns `apps_id = 0` rows).
+
 ### Multi-Tenant Search Patterns
 
 **Standard pattern** (most models — Templates, simple entities):
