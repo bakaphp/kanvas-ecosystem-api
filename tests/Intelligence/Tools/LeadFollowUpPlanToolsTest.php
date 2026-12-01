@@ -229,6 +229,28 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->assertNotNull($this->ledger($lead, 'lead.follow_up.toggled'));
     }
 
+    /**
+     * Each read takes a fresh lead: systemNotes() filters on the lead's own uuid, so the eager reload
+     * refresh() runs resolves it against a blank model and finds nothing.
+     */
+    public function testTheSwitchLeavesTheSameNoteAsTheLeadView(): void
+    {
+        $lead = $this->seedLead();
+
+        $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false);
+        $this->assertSame('Follow-up disabled', $this->latestLeadNoteContent($lead->fresh()));
+
+        $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: true);
+        $this->assertSame('Follow-up enabled', $this->latestLeadNoteContent($lead->fresh()));
+
+        $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: true);
+        $this->assertSame(
+            1,
+            $this->leadNotesWithContent($lead->fresh(), 'Follow-up enabled'),
+            'A call that changes nothing must not leave a second note.',
+        );
+    }
+
     private function setTool(Users $actor): SetLeadFollowUpPlanTool
     {
         return new SetLeadFollowUpPlanTool()->withContext(app(Apps::class), $this->company(), $actor);
