@@ -98,6 +98,26 @@ class EjecutivoRefreshTest extends TestCase
         $this->assertSame(0, (int) $this->flatRow()->contacto_clave_axis);
     }
 
+    /**
+     * `apps_custom_fields.value` is cast, so a field holding a list arrives decoded. One person with
+     * such a field must not stop the rebuild for the whole company.
+     */
+    public function test_a_person_with_a_list_valued_custom_field_still_refreshes(): void
+    {
+        $this->person->set('eventos_interes', [101, 202]);
+
+        $written = $this->refresh->refresh(
+            $this->definition,
+            $this->kanvasApp,
+            $this->company,
+            [(int) $this->person->getId()]
+        );
+
+        $this->assertSame(1, $written);
+        $this->assertSame([101, 202], json_decode((string) $this->flatRow()->eventos_interes, true));
+        $this->assertSame('Gerencial', $this->flatRow()->nivel, 'scalar fields read as before');
+    }
+
     public function test_refreshing_twice_updates_in_place_rather_than_duplicating(): void
     {
         $this->refresh->refresh($this->definition, $this->kanvasApp, $this->company, [(int) $this->person->getId()]);
