@@ -77,6 +77,7 @@ class FindPurchaseOrderTool extends Tool
 
         return [
             'found' => true,
+            'purchase_order_id' => $po->getId(),
             'order_number' => $po->order_number,
             'order_type' => $po->order_type,
             'vendor_organization_id' => $po->vendor_organization_id,

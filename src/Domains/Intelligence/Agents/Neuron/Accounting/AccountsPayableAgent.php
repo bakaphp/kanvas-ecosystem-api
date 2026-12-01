@@ -268,7 +268,8 @@ class AccountsPayableAgent extends SystemUserAgent
             . '(it stays a draft, never approved or sent by you); "change that order" → update_purchase_order '
             . 'with the PO number; "cancel that order" → cancel_purchase_order with the PO number and the reason.',
             '- A purchase order goes draft → submit_purchase_order_for_approval → approved by the vendor\'s approver '
-            . '(approve_pending_item with target_type purchase_order, only when the approver says so) → '
+            . '(approve_pending_item with target_type purchase_order and target_id = the purchase_order_id from '
+            . 'find_purchase_order, never a guessed id; only when the approver says so) → '
             . 'send_purchase_order, which really emails the vendor: only to the email on file of a person linked '
             . 'to the vendor (list_organization_people; a new contact is added with create_person and '
             . 'link_person_to_organization first), never a guessed address. A rejection sends the order back to '
