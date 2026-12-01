@@ -263,6 +263,81 @@ class EventInviteCodesTest extends TestCase
         $this->assertSame('REDEEMED', $redeemedList->json('data.eventInviteCodes.data.0.status'));
     }
 
+    public function testGraphQLFindsACodeInAnyCase(): void
+    {
+        $this->runJob(3, 'SCOTIA');
+        $pass = $this->passes()->orderBy('id')->firstOrFail();
+
+        $found = $this->listQuery($this->eventVersion->event_id, code: strtolower($pass->plainCode()));
+        $unknown = $this->listQuery($this->eventVersion->event_id, code: 'SCOTIA-NOSUCH22');
+
+        $this->assertNull($found->json('errors'), (string) $found->getContent());
+        $this->assertSame([$pass->plainCode()], array_column($found->json('data.eventInviteCodes.data'), 'code'));
+        $this->assertSame(0, $unknown->json('data.eventInviteCodes.paginatorInfo.total'));
+    }
+
+    public function testGraphQLDoesNotFindACodeOfAnotherEvent(): void
+    {
+        $other = $this->createEventVersion($this->createEvent());
+        $this->runJob(1);
+        $pass = $this->passes()->firstOrFail();
+
+        $response = $this->listQuery($other->event_id, code: $pass->plainCode());
+
+        $this->assertSame(0, $response->json('data.eventInviteCodes.paginatorInfo.total'));
+    }
+
+    public function testGraphQLRevokesACodeAndItCanNoLongerBeRedeemed(): void
+    {
+        $this->runJob(1);
+        $pass = $this->passes()->firstOrFail();
+
+        $response = $this->revokeMutation($this->eventVersion->event_id, $pass->plainCode());
+        $again = $this->revokeMutation($this->eventVersion->event_id, $pass->plainCode());
+
+        $this->assertNull($response->json('errors'), (string) $response->getContent());
+        $this->assertSame('REVOKED', $response->json('data.revokeEventInviteCode.status'));
+        $this->assertNull($again->json('errors'), (string) $again->getContent());
+        $this->assertFalse($pass->refresh()->isRedeemable());
+        $this->assertSame(1, $this->listQuery($this->eventVersion->event_id, 'REVOKED')->json('data.eventInviteCodes.paginatorInfo.total'));
+    }
+
+    public function testRevokingKeepsTheBookingsAlreadyMade(): void
+    {
+        $this->runJob(1);
+        $pass = $this->passes()->firstOrFail();
+        $booking = $this->redeem($pass);
+
+        $this->revokeMutation($this->eventVersion->event_id, $pass->plainCode());
+
+        $this->assertSame(0, (int) $booking->refresh()->is_deleted);
+        $this->assertSame('revoked', $pass->refresh()->inviteStatus());
+    }
+
+    public function testGraphQLRefusesToRevokeACodeOfAnotherEvent(): void
+    {
+        $other = $this->createEventVersion($this->createEvent());
+        $this->runJob(1);
+        $pass = $this->passes()->firstOrFail();
+
+        $response = $this->revokeMutation($other->event_id, $pass->plainCode());
+
+        $this->assertSame('Invite code not found for this event.', $response->json('errors.0.message'));
+        $this->assertNull($pass->refresh()->revoked_at);
+    }
+
+    public function testGraphQLRevokeRejectsNonAdmin(): void
+    {
+        $this->runJob(1);
+        $pass = $this->passes()->firstOrFail();
+        $this->actingAs($this->createUser(), 'api');
+
+        $response = $this->revokeMutation($this->eventVersion->event_id, $pass->plainCode());
+
+        $this->assertNotNull($response->json('errors'));
+        $this->assertNull($pass->refresh()->revoked_at);
+    }
+
     public function testGraphQLDoesNotListCodesOfAnotherCompany(): void
     {
         $otherCompany = Companies::factory()->create();
@@ -319,15 +394,27 @@ class EventInviteCodesTest extends TestCase
         );
     }
 
-    private function listQuery(int $eventId, ?string $status = null): TestResponse
+    private function listQuery(int $eventId, ?string $status = null, ?string $code = null): TestResponse
     {
-        $statusArg = $status === null ? '' : ', status: ' . $status;
+        $filters = ($status === null ? '' : ', status: ' . $status) . ($code === null ? '' : ', code: "' . $code . '"');
 
         return $this->graphQL(
             'query {
-                eventInviteCodes(event_id: ' . $eventId . $statusArg . ', first: 100) {
+                eventInviteCodes(event_id: ' . $eventId . $filters . ', first: 100) {
                     data { code uses remaining_uses status created_at }
                     paginatorInfo { total }
+                }
+            }'
+        );
+    }
+
+    private function revokeMutation(int $eventId, string $code): TestResponse
+    {
+        return $this->graphQL(
+            'mutation {
+                revokeEventInviteCode(event_id: ' . $eventId . ', code: "' . $code . '") {
+                    code
+                    status
                 }
             }'
         );
