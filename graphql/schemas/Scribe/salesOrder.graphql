@@ -9,10 +9,12 @@ enum ScribeSalesOrderStatus {
     CANCELLED @enum(value: "cancelled")
 }
 
-"What the customer committed with: their own purchase order, or our proforma signed and stamped by them."
+"What the customer committed with: their own purchase order, our proforma signed and stamped by them, or our quote accepted on its page."
 enum ScribePoSource {
     CUSTOMER_PO @enum(value: "customer_po")
     SIGNED_PROFORMA @enum(value: "signed_proforma")
+    "Made by convertScribeQuoteToSalesOrder, never registered by hand."
+    ACCEPTED_QUOTE @enum(value: "accepted_quote")
 }
 
 "One thing the order says differently from its quote or the agreed terms. It stays open until it has a resolution."
@@ -106,6 +108,70 @@ type ScribeSalesOrderLine {
     quantity: Float!
     unit_price: Float!
     line_total: Money!
+    "Empty on a line the PO intake could not match, and on one typed by hand."
+    variant: Variant @belongsTo(relation: "variant")
+    "From the PO intake: the line as the customer wrote it, pack size, price asked, stock and flags."
+    match: Mixed
+}
+
+type ScribeCustomerPoIntake {
+    "email or chat."
+    source: String!
+    sender_email: String
+    "pdf, image, xlsx, csv, text."
+    format: String
+    "True when the PO carried no number of its own, so it has ours."
+    po_number_from_system: Boolean!
+    warnings: [String!]!
+    ship_to: Mixed
+    "Oldest first."
+    line_changes: [ScribeCustomerPoLineChange!]!
+}
+
+type ScribeCustomerPoLineChange {
+    op: ScribeLineOperation!
+    "The line's number on the PO (match.position)."
+    line: Int!
+    sku: String
+    description: String
+    quantity_from: Float
+    quantity_to: Float
+    by: String!
+    at: DateTime!
+    reason: String
+}
+
+"The price is never sent: it is the client's price for the product."
+input ScribeCustomerPoLineChangeInput {
+    op: ScribeLineOperation!
+    "For UPDATE and REMOVE: the line's number on the PO (match.position)."
+    line: Int
+    "For ADD."
+    variant_id: ID
+    "For ADD and UPDATE, in eaches."
+    quantity: Float
+}
+
+enum ScribeCustomerPoQuoteStatus {
+    PENDING @enum(value: "pending")
+    SENT @enum(value: "sent")
+    "The ERP refused it; error says why. resendScribeCustomerPoQuote sends it again."
+    FAILED @enum(value: "failed")
+}
+
+type ScribeCustomerPoQuote {
+    status: ScribeCustomerPoQuoteStatus!
+    number: String
+    error: String
+    "When the ERP answered."
+    at: DateTime
+}
+
+type ScribeSalesOrderStage {
+    document_status: ScribeSalesOrderStatus!
+    currency: String!
+    count: Int!
+    total: Money!
 }
 
 type ScribeSalesOrder {
@@ -114,6 +180,9 @@ type ScribeSalesOrder {
     order_number: String!
     document_status: ScribeSalesOrderStatus!
     po_source: ScribePoSource!
+    "email or chat when the PO came through the intake; empty when it was registered by hand."
+    intake_source: String
+    intake: ScribeCustomerPoIntake @method(name: "intake")
     customer: Organization! @belongsTo(relation: "customer")
     quote: ScribeQuote @belongsTo(relation: "quote")
     customer_po_number: String
@@ -129,9 +198,14 @@ type ScribeSalesOrder {
     notes: String
     "From the last review against the quote; empty until the order is reviewed."
     differences: [ScribePoDifference!]! @method(name: "differences")
+    open_differences_count: Int!
     reviewed_at: DateTime
     "The invoice chosen at the cross-check of the shipping documents; it falls due from the bill of lading date."
     invoice: ScribeInvoice @belongsTo(relation: "invoice")
+    "Made when a PO from the intake or an accepted quote is confirmed."
+    order: Order @belongsTo(relation: "order")
+    "Empty until the order is confirmed, and for a seller with no ERP. Its status is the filter column ERP_QUOTE_STATUS."
+    erp_quote: ScribeCustomerPoQuote @method(name: "erpQuote")
     "From the cross-check of the order, invoice, packing list and draft bill of lading."
     documents_differences: [ScribePoDifference!]! @method(name: "documentsDifferences")
     documents_checked_at: DateTime
@@ -149,6 +223,16 @@ type ScribeSalesOrder {
     cancel_reason: String
     company: Company! @belongsTo(relation: "company")
     lines: [ScribeSalesOrderLine!]! @hasMany(relation: "lines")
+    lines_count: Int! @count(relation: "lines")
+    "The first 3 lines by line number, for a list row: one query for the whole page, where lines loads every line."
+    first_lines: [ScribeSalesOrderLine!]! @hasMany(relation: "firstLines")
+    "The PO as the customer sent it, when it came as a file."
+    files: [Filesystem!]!
+        @cacheRedis
+        @paginate(
+            defaultCount: 25
+            builder: "App\\GraphQL\\Ecosystem\\Queries\\Filesystem\\FilesystemQuery@getFileByGraphType"
+        )
     created_at: DateTime!
     updated_at: DateTime!
 }
@@ -227,6 +311,14 @@ extend type Query @guard {
         @field(
             resolver: "App\\GraphQL\\Scribe\\Queries\\SalesOrders\\OrderKpiQuery@report"
         )
+    "One row per stage and currency; a stage with no order has no row."
+    scribeSalesOrderStages(
+        "Only the orders of the PO and quote flow: a PO that came through the PO mailbox or an agent, or a quote the customer accepted."
+        intake_only: Boolean = false
+    ): [ScribeSalesOrderStage!]!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Queries\\SalesOrders\\SalesOrderStageQuery@summary"
+        )
     scribeSalesOrders(
         where: _
             @whereConditions(
@@ -234,6 +326,9 @@ extend type Query @guard {
                     "order_number"
                     "document_status"
                     "po_source"
+                    "intake_source"
+                    "open_differences_count"
+                    "erp_quote_status"
                     "customer_po_number"
                     "customer_organization_id"
                     "currency"
@@ -251,6 +346,7 @@ extend type Query @guard {
                     "id"
                     "order_number"
                     "order_total"
+                    "open_differences_count"
                     "received_at"
                     "confirmed_at"
                     "accepted_at"
@@ -292,6 +388,45 @@ extend type Mutation @guard {
     ): ScribeSalesOrder!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resolveDifference"
+        )
+    "keys left out: every open difference an answer can settle. On a PO from the intake a line with no product is never settled this way."
+    resolveScribeSalesOrderDifferences(
+        id: ID!
+        keys: [String!]
+        resolution: String!
+        source: ScribeDifferenceSource = REVIEW
+    ): ScribeSalesOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resolveDifferences"
+        )
+    "Settles a line of a customer PO the catalog could not match or read: the product it is, or dropped. The line's match.candidates lists the products that share its code."
+    resolveScribeCustomerPoLine(
+        id: ID!
+        "The line number as the customer's PO numbers it: the N of the difference line_N_product."
+        line: Int!
+        variant_id: ID
+        "How many eaches one unit of the customer's line is."
+        units_per_pack: Int
+        "The line's quantity in eaches, only when the PO's own could not be read."
+        quantity: Float
+        drop: Boolean = false
+    ): ScribeSalesOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resolvePoLine"
+        )
+    "Only while the PO is in review. All operations apply or none."
+    adjustScribeCustomerPoLines(
+        id: ID!
+        operations: [ScribeCustomerPoLineChangeInput!]!
+        reason: String
+    ): ScribeSalesOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@adjustPoLines"
+        )
+    "Sends the quote of a confirmed customer PO to the ERP again, once what it was refused for is fixed. Never makes a second order or quote."
+    resendScribeCustomerPoQuote(id: ID!): ScribeSalesOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resendPoQuote"
         )
     "Gate 1: Commercial confirms the order. Needs a review with no open difference, a valid commitment and feasibility confirmed."
     confirmScribeSalesOrder(id: ID!, feasibility_confirmed: Boolean!): ScribeSalesOrder!

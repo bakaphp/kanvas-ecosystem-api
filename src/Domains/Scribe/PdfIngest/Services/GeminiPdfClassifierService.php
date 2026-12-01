@@ -116,6 +116,17 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
                         'bill_to_name' => $s->string()->description('For vendor_invoice / vendor_quote / expense_receipt: the party the document is addressed to, as printed under "Bill to" / "Cliente" / "Facturar a" / "Señor(es)". Never the vendor. Empty when not printed.'),
                         'bill_to_tax_id' => $s->string()->description('The tax id printed with the bill-to (RNC, cédula, EIN), digits and dashes as printed. Empty when not present.'),
                         'po_number' => $s->string()->description('Purchase order number on a customer_po. Empty otherwise.'),
+                        'customer_email' => $s->string()->description('On a customer_po: the customer\'s email as printed. Empty otherwise.'),
+                        'ship_to' => $s->object([
+                            'name' => $s->string(),
+                            'address' => $s->string(),
+                            'address_2' => $s->string(),
+                            'city' => $s->string(),
+                            'state' => $s->string(),
+                            'zip' => $s->string(),
+                            'country' => $s->string(),
+                            'phone' => $s->string(),
+                        ])->description('On a customer_po: where the goods go, when printed. Empty fields otherwise.'),
                         'payment_reference' => $s->string()->description('Transfer / check / payment reference on a remittance_advice. Empty otherwise.'),
                         'referenced_invoice_numbers' => $s->array()
                             ->description('On a remittance_advice: OUR invoice numbers the customer says this payment covers. Empty otherwise.')
@@ -127,6 +138,10 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
                                 'qty' => $s->number(),
                                 'unit_price' => $s->number(),
                                 'line_total' => $s->number(),
+                                'upc' => $s->string()->description('Barcode (UPC/EAN/GTIN) of the item when printed, digits only. Empty otherwise.'),
+                                'sku' => $s->string()->description('The supplier\'s item number when printed. Empty otherwise.'),
+                                'customer_code' => $s->string()->description('On a customer_po: the customer\'s own item code. Empty otherwise.'),
+                                'quantity_unit' => $s->string()->description('The unit of qty as printed ("each", "box", "2 boxes - 6 items"). Empty otherwise.'),
                             ])),
                     ]),
                 ],
@@ -201,6 +216,9 @@ Classification rules (apply STRICTLY in order — return the FIRST that matches)
        amounts paid. Put our invoice numbers in referenced_invoice_numbers, the amount paid in total.
      - customer_po — a purchase order the customer issues TO US: "Purchase Order", "Orden de compra",
        with us as the supplier/vendor. Never a vendor invoice that merely quotes our PO number.
+       Read every line: the barcode into upc, our item number into sku, the customer's own code
+       into customer_code, the quantity and its unit as printed (qty + quantity_unit), the price
+       and line total as printed. The PO date goes in issue_date, the delivery address in ship_to.
      - credit_request — a credit application or credit request form from a customer: "Credit
        Application", "Solicitud de crédito", trade references and requested credit limit.
      Put the customer's name in customer_name.

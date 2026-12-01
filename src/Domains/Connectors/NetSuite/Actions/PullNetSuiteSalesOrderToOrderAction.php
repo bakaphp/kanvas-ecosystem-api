@@ -72,7 +72,7 @@ class PullNetSuiteSalesOrderToOrderAction
             CustomFieldEnum::NET_SUITE_SALES_ORDER_ID->value,
             (string) $salesOrder->internalId,
             $this->company
-        );
+        ) ?? $this->orderQuotedAs($salesOrder);
         $people = $existing === null
             ? $this->customerAction->execute((string) $salesOrder->entity->internalId)
                 ->peoples()
@@ -112,6 +112,34 @@ class PullNetSuiteSalesOrderToOrderAction
         $order->set(CustomFieldEnum::NET_SUITE_LAST_SYNC->value, now()->toIso8601String());
 
         return $order;
+    }
+
+    /**
+     * A sales order NetSuite made from a quote we pushed is that same order, wherever it lives: an approved
+     * customer PO's order is on the client's company, not this one, so the lookup crosses companies and then
+     * only accepts an order this seller quoted.
+     */
+    protected function orderQuotedAs(SalesOrder $salesOrder): ?Order
+    {
+        $quoteId = Str::trimToNull((string) ($salesOrder->createdFrom->internalId ?? ''));
+
+        if ($quoteId === null) {
+            return null;
+        }
+
+        return Order::getByCustomFieldBuilderTransactionSafe(
+            CustomFieldEnum::NET_SUITE_QUOTE_ID->value,
+            $quoteId,
+            useCompanyFilter: false
+        )
+            ->where('apps_id', $this->app->getId())
+            ->get()
+            ->first(fn (Order $order): bool => $this->quotedBy($order) === $this->company->getId());
+    }
+
+    private function quotedBy(Order $order): int
+    {
+        return (int) ($order->metadata['customer_po']['seller_companies_id'] ?? $order->companies_id);
     }
 
     protected function netSuiteLineSource(): string

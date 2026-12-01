@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Scribe\Mutations\SalesOrders;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
+use App\GraphQL\Scribe\Concerns\ReadsLineChanges;
 use Illuminate\Support\Carbon;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\SalesOrders\Actions\AcceptSalesOrderAction;
@@ -18,16 +19,21 @@ use Kanvas\Scribe\SalesOrders\Actions\RecordShipmentAction;
 use Kanvas\Scribe\SalesOrders\Actions\RegisterCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Actions\ReleaseDocumentsAction;
 use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferenceAction;
+use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Actions\ReturnSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Actions\ReviewSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Actions\UpdateSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrder as SalesOrderData;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\AdjustCustomerPoLinesAction;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\CreateClientOrderFromSalesOrderAction;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\ResolveCustomerPoLineAction;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrderShipment;
 
 class SalesOrderMutation
 {
+    use ReadsLineChanges;
     use ResolvesActingContext;
 
     public function register(mixed $rootValue, array $request): SalesOrder
@@ -72,8 +78,53 @@ class SalesOrderMutation
             $this->order($request),
             (string) $request['key'],
             (string) $request['resolution'],
-            DifferenceSourceEnum::from((string) ($request['source'] ?? DifferenceSourceEnum::REVIEW->value)),
+            $this->differenceSource($request),
         )->execute();
+    }
+
+    public function resolveDifferences(mixed $rootValue, array $request): SalesOrder
+    {
+        return new ResolveSalesOrderDifferencesAction(
+            $this->order($request),
+            $request['keys'] ?? [],
+            (string) $request['resolution'],
+            $this->differenceSource($request),
+        )->execute();
+    }
+
+    public function resolvePoLine(mixed $rootValue, array $request): SalesOrder
+    {
+        $ctx = $this->actingContext();
+
+        return new ResolveCustomerPoLineAction(
+            salesOrder: $this->order($request),
+            position: (int) $request['line'],
+            user: $ctx->user,
+            variant: $this->catalogVariant($request, $ctx),
+            unitsPerPack: $request['units_per_pack'] ?? null,
+            quantity: $request['quantity'] ?? null,
+            drop: (bool) ($request['drop'] ?? false),
+        )->execute();
+    }
+
+    public function adjustPoLines(mixed $rootValue, array $request): SalesOrder
+    {
+        $ctx = $this->actingContext();
+
+        return new AdjustCustomerPoLinesAction(
+            salesOrder: $this->order($request),
+            user: $ctx->user,
+            changes: $this->customerPoLineChanges($request['operations'], $ctx),
+            reason: $request['reason'] ?? null,
+        )->execute();
+    }
+
+    public function resendPoQuote(mixed $rootValue, array $request): SalesOrder
+    {
+        $order = $this->order($request);
+        new CreateClientOrderFromSalesOrderAction($order)->execute();
+
+        return $order->fresh();
     }
 
     public function confirm(mixed $rootValue, array $request): SalesOrder
@@ -150,6 +201,11 @@ class SalesOrderMutation
     public function close(mixed $rootValue, array $request): SalesOrder
     {
         return new CloseSalesOrderAction($this->order($request))->execute();
+    }
+
+    private function differenceSource(array $request): DifferenceSourceEnum
+    {
+        return DifferenceSourceEnum::from((string) ($request['source'] ?? DifferenceSourceEnum::REVIEW->value));
     }
 
     private function order(array $request): SalesOrder

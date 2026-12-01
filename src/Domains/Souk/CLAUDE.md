@@ -37,6 +37,15 @@ and only later moved to the buyer by `B2BUpdateCompanyOrderActivity`; `Order::bu
 accessor that knows both states. Anything company-specific at order creation must ask the user, not
 `$order->company`. An order imported from an ERP stays on the global company.
 
+## A B2B client is an organization and a company
+
+A client that orders on the portal is a **company** of its own (users, prices, orders) and an **Organization**
+on the seller's books (invoices, sales orders, customer POs). `organizations.linked_companies_id` says they are
+the same client. Read it with `Organization::linkedCompany` / `Organization::forLinkedCompany()`; write it only
+with `LinkOrganizationToCompanyAction`. Never join them by name, email or an ERP customer id. The NetSuite
+customer syncs write it; the customer PO intake (`Scribe/SalesOrders/Intake`) reads it to reach the client's
+prices and place its order.
+
 ## Delivery orders
 
 The `delivery` order type is carrier-neutral: Cabinet ships some orders with DHL and others with INPOSDOM rate cards, and both walk the same statuses. It is set up per app by `SetupDeliveryOrderTypeAction` (`kanvas:souk-setup-delivery-order-type {app_id?} {--company=}`, also run by `DhlHandler::setup()`), never by a connector.

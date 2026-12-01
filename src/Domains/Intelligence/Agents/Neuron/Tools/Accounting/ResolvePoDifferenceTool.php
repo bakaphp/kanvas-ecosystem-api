@@ -19,8 +19,10 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
     protected string $name = 'resolve_po_difference';
 
     protected ?string $description = 'Records, in the person\'s words, how one difference found by review_customer_po '
-        . 'was clarified with the customer (for example "customer confirmed FOB by email on 20 Nov"). Use the key the '
-        . 'review returned. Only record a clarification the person actually reports: never invent one.';
+        . 'was clarified with the customer (for example "customer confirmed FOB by email on 20 Nov"). For an order '
+        . 'that came through the PO intake (compared with our catalog and prices, no quote), the person\'s own '
+        . 'decision on a price or quantity is the answer (for example "billed at our price"). Use the key the review '
+        . 'returned. Only record what the person actually reports: never invent one.';
 
     /**
      * @return array<int, ToolProperty>
@@ -44,7 +46,7 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
             new ToolProperty(
                 name: 'resolution',
                 type: PropertyType::STRING,
-                description: 'How it was clarified with the customer.',
+                description: 'How it was clarified with the customer, or what the person decided.',
                 required: true,
             ),
             new ToolProperty(

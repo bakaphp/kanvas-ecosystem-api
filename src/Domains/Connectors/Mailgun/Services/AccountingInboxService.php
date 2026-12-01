@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Kanvas\Connectors\Mailgun\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Mailgun\Enums\ReceiverConfigurationEnum;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\Webhooks\ScribePdfInboundWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
@@ -26,10 +27,11 @@ use Kanvas\Workflow\Models\WorkflowAction;
  */
 class AccountingInboxService
 {
-    public const string LOCAL_PART = 'accounting';
-
-    public function receiverFor(AppInterface $app, CompanyInterface $company): ?ReceiverWebhook
-    {
+    public function receiverFor(
+        AppInterface $app,
+        CompanyInterface $company,
+        ScribeInboxEnum $inbox = ScribeInboxEnum::ACCOUNTING
+    ): ?ReceiverWebhook {
         /** @var ReceiverWebhook|null $receiver */
         $receiver = ReceiverWebhook::query()
             ->fromApp($app->getId())
@@ -38,16 +40,34 @@ class AccountingInboxService
             ->forJob(ScribePdfInboundWebhookJob::class)
             ->orderBy('id')
             ->get()
-            ->first(fn (ReceiverWebhook $receiver): bool => self::isAccountingInbox($receiver));
+            ->first(fn (ReceiverWebhook $receiver): bool => self::inboxOf($receiver) === $inbox);
 
         return $receiver;
     }
 
-    public function storedAddress(AppInterface $app, CompanyInterface $company): ?string
-    {
-        $receiver = $this->receiverFor($app, $company);
+    public function storedAddress(
+        AppInterface $app,
+        CompanyInterface $company,
+        ScribeInboxEnum $inbox = ScribeInboxEnum::ACCOUNTING
+    ): ?string {
+        $receiver = $this->receiverFor($app, $company, $inbox);
 
         return $receiver !== null ? self::addressOn($receiver) : null;
+    }
+
+    /**
+     * Which inbox a receiver of ScribePdfInboundWebhookJob is, by its gate; null for any other Mailgun route
+     * pointed at the job, which must then do nothing.
+     */
+    public static function inboxOf(ReceiverWebhook $receiver): ?ScribeInboxEnum
+    {
+        foreach (ScribeInboxEnum::cases() as $inbox) {
+            if (filter_var($receiver->configuration[$inbox->gate()->value] ?? false, FILTER_VALIDATE_BOOLEAN)) {
+                return $inbox;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -56,10 +76,7 @@ class AccountingInboxService
      */
     public static function isAccountingInbox(ReceiverWebhook $receiver): bool
     {
-        return filter_var(
-            $receiver->configuration[ReceiverConfigurationEnum::SCRIBE_PDF_INBOX->value] ?? false,
-            FILTER_VALIDATE_BOOLEAN
-        );
+        return self::inboxOf($receiver) === ScribeInboxEnum::ACCOUNTING;
     }
 
     public static function addressOn(ReceiverWebhook $receiver): ?string
@@ -72,21 +89,25 @@ class AccountingInboxService
         return Str::trimToNull($receiver->configuration[ReceiverConfigurationEnum::ROUTE_ID->value] ?? null);
     }
 
-    public function proposedAddressFor(AppInterface $app, CompanyInterface $company): string
-    {
-        $slug = $this->companySlug($company);
+    public function proposedAddressFor(
+        AppInterface $app,
+        CompanyInterface $company,
+        ScribeInboxEnum $inbox = ScribeInboxEnum::ACCOUNTING
+    ): string {
+        $localPart = $inbox->localPart();
+        $slug = $this->companySlug($company, $localPart);
         $platformDomain = strtolower(trim((string) config('services.mailgun.accounting_inbox_domain')));
 
         if ($platformDomain !== '') {
-            return self::LOCAL_PART . '@' . $slug . '.' . $platformDomain;
+            return $localPart . '@' . $slug . '.' . $platformDomain;
         }
 
         $ownDomain = strtolower(trim((string) $company->get(ConfigurationEnum::DOMAIN->value)));
         if ($ownDomain !== '') {
-            return self::LOCAL_PART . '@' . $ownDomain;
+            return $localPart . '@' . $ownDomain;
         }
 
-        return self::LOCAL_PART . '-' . $slug . '@' . new AgentMailboxService()->domainForTenant($app, $company);
+        return $localPart . '-' . $slug . '@' . new AgentMailboxService()->domainForTenant($app, $company);
     }
 
     public function workflowAction(): ?WorkflowAction
@@ -101,14 +122,14 @@ class AccountingInboxService
      * A company name can be shared, an address cannot: the id rides along whenever another company's
      * inbox already claimed the plain slug.
      */
-    private function companySlug(CompanyInterface $company): string
+    private function companySlug(CompanyInterface $company, string $localPart): string
     {
         $slug = trim((string) Str::slug((string) $company->name));
         if ($slug === '') {
             return 'company-' . $company->getId();
         }
 
-        $prefixes = [self::LOCAL_PART . '@' . $slug . '.', self::LOCAL_PART . '-' . $slug . '@'];
+        $prefixes = [$localPart . '@' . $slug . '.', $localPart . '-' . $slug . '@'];
         $taken = ReceiverWebhook::query()
             ->where('companies_id', '!=', $company->getId())
             ->notDeleted()

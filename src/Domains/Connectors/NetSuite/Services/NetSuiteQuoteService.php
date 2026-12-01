@@ -6,24 +6,29 @@ namespace Kanvas\Connectors\NetSuite\Services;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Str;
 use Exception;
 use Kanvas\Connectors\NetSuite\Client;
 use Kanvas\Connectors\NetSuite\Enums\ConfigurationEnum;
-use Kanvas\Connectors\NetSuite\Enums\CustomFieldEnum;
 use Kanvas\Connectors\NetSuite\Enums\SavedSearchEnum;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Orders\Models\OrderItem;
 use NetSuite\Classes\AddRequest;
+use NetSuite\Classes\Address;
 use NetSuite\Classes\Estimate;
 use NetSuite\Classes\EstimateItem;
 use NetSuite\Classes\EstimateItemList;
+use NetSuite\Classes\GetRequest;
 use NetSuite\Classes\RecordRef;
 use NetSuite\Classes\RecordType;
 use NetSuite\NetSuiteService;
+use Throwable;
 
 class NetSuiteQuoteService
 {
     protected Client $client;
     protected NetSuiteProductSearchService $productSearchService;
+    protected NetSuiteLocationWarehouseService $locations;
 
     public function __construct(
         protected AppInterface $app,
@@ -31,14 +36,26 @@ class NetSuiteQuoteService
     ) {
         $this->client = new Client($app, $company);
         $this->productSearchService = new NetSuiteProductSearchService($app, $company);
+        $this->locations = new NetSuiteLocationWarehouseService($app, $company);
     }
 
     /**
      * Create a NetSuite quote (estimate) from a Kanvas order
      */
-    public function createQuoteFromOrder(Order $order, ?string $netsuiteCustomerId = null, bool $customRate = true): Estimate
-    {
+    public function createQuoteFromOrder(
+        Order $order,
+        ?string $netsuiteCustomerId = null,
+        bool $customRate = true
+    ): Estimate {
+        $externalId = $this->externalIdFor($order);
+        $alreadyQuoted = $this->findQuoteByExternalId($externalId);
+
+        if ($alreadyQuoted !== null) {
+            return $alreadyQuoted;
+        }
+
         $estimate = new Estimate();
+        $estimate->externalId = $externalId;
 
         // Set basic quote information
         $estimate->tranId = 'QUOTE-' . $order->getOrderNumber();
@@ -46,6 +63,8 @@ class NetSuiteQuoteService
         $orderMemo = $orderPONumber !== null ? 'Quote created from PO#' . $orderPONumber : 'Quote created from Order NO.:' . $order->getOrderNumber();
         $estimate->memo = $order->customer_note ?? $orderMemo;
         $estimate->tranDate = date('c', strtotime($order->created_at->toDateString()));
+        $estimate->otherRefNum = $orderPONumber;
+        $estimate->shippingAddress = $this->shippingAddressFor($order);
 
         // Set customer reference
         if ($netsuiteCustomerId) {
@@ -80,8 +99,7 @@ class NetSuiteQuoteService
                 throw new Exception("Product with barcode/SKU '{$barcode}' not found in NetSuite.");
             }
 
-            $variantWarehouse = $orderItem->variant->variantWarehouses()->firstOrFail();
-            $locationID = $variantWarehouse->get(CustomFieldEnum::NET_SUITE_LOCATION_ID->value) ?? 4;
+            $locationID = $this->locationFor($orderItem);
 
             $itemRef = new RecordRef();
             $itemRef->name = $orderItem->product_sku;
@@ -155,7 +173,10 @@ class NetSuiteQuoteService
             $response = $service->add($addRequest);
 
             if ($response->writeResponse->status->isSuccess) {
-                return $this->getQuoteById($response->writeResponse->baseRef->internalId);
+                return $this->readBackQuote(
+                    (string) $response->writeResponse->baseRef->internalId,
+                    $addRequest->record
+                );
             }
 
             $errorMessage = 'Error creating quote: ';
@@ -165,6 +186,87 @@ class NetSuiteQuoteService
 
             throw new Exception($errorMessage);
         });
+    }
+
+    /**
+     * Keyed on the order, so a quote NetSuite created but we never recorded (a worker killed after the
+     * add) is found on the retry instead of being created a second time.
+     */
+    public function externalIdFor(Order $order): string
+    {
+        return 'kanvas-order-' . $order->uuid;
+    }
+
+    public function findQuoteByExternalId(string $externalId): ?Estimate
+    {
+        $ref = new RecordRef();
+        $ref->externalId = $externalId;
+        $ref->type = RecordType::estimate;
+
+        $getRequest = new GetRequest();
+        $getRequest->baseRef = $ref;
+
+        return $this->client->executeWithRateLimit(function (NetSuiteService $service) use ($getRequest): ?Estimate {
+            $response = $service->get($getRequest);
+
+            return $response->readResponse->status->isSuccess ? $response->readResponse->record : null;
+        });
+    }
+
+    /**
+     * The quote exists once the add succeeded. A failed read-back must not turn that into an error, or
+     * the caller would record no quote id and try again.
+     */
+    protected function readBackQuote(string $internalId, Estimate $sent): Estimate
+    {
+        try {
+            return $this->getQuoteById($internalId);
+        } catch (Throwable $e) {
+            report($e);
+            $sent->internalId = $internalId;
+
+            return $sent;
+        }
+    }
+
+    /**
+     * The line ships from the warehouse the order took its stock from (`warehouses_id` on the item, which a
+     * confirmed customer PO sets), else from the variant's first warehouse row.
+     */
+    protected function locationFor(OrderItem $orderItem): string
+    {
+        $warehouseId = (int) ($orderItem->metadata['warehouses_id'] ?? 0);
+        $variantWarehouses = $orderItem->variant->variantWarehouses();
+        $fromOrder = $warehouseId > 0
+            ? (clone $variantWarehouses)->where('warehouses_id', $warehouseId)->first()
+            : null;
+        $variantWarehouse = $fromOrder ?? $variantWarehouses->firstOrFail();
+
+        return $this->locations->locationFor($variantWarehouse) ?? '4';
+    }
+
+    /**
+     * A ship-to the customer wrote on their PO. NetSuite takes the customer's default address otherwise,
+     * which is the wrong dock for a store that orders for several branches.
+     */
+    protected function shippingAddressFor(Order $order): ?Address
+    {
+        $shipTo = (array) ($order->metadata['customer_po']['ship_to'] ?? []);
+
+        if (Str::trimToNull($shipTo['address'] ?? null) === null) {
+            return null;
+        }
+
+        $address = new Address();
+        $address->addressee = Str::trimToNull($shipTo['name'] ?? null);
+        $address->addr1 = Str::trimToNull($shipTo['address'] ?? null);
+        $address->addr2 = Str::trimToNull($shipTo['address_2'] ?? null);
+        $address->city = Str::trimToNull($shipTo['city'] ?? null);
+        $address->state = Str::trimToNull($shipTo['state'] ?? null);
+        $address->zip = Str::trimToNull($shipTo['zip'] ?? null);
+        $address->addrPhone = Str::trimToNull($shipTo['phone'] ?? null);
+
+        return $address;
     }
 
     /**

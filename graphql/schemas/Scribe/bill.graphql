@@ -125,8 +125,7 @@ type ScribeBillPaymentAllocation {
     id: ID!
     payment: ScribePayment @belongsTo(relation: "payment")
     source_type: String!
-
-    status: String!
+    status: ScribeAllocationStatus!
     amount_native: Money!
     amount_base: Money!
     currency: String!

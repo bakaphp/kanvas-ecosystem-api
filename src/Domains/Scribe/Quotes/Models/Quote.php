@@ -14,10 +14,12 @@ use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\BillingSchedules\Models\BillingSchedule;
 use Kanvas\Scribe\Delivery\Concerns\IsEngageableDocument;
@@ -26,6 +28,8 @@ use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Quotes\Enums\QuoteStatusEnum;
 use Kanvas\Scribe\Quotes\Sow\DataTransferObject\StatementOfWork;
+use Kanvas\Scribe\SalesOrders\Enums\PoSourceEnum;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
 
@@ -184,6 +188,57 @@ class Quote extends BaseModel implements EngageableInterface
     public function revisions(): HasMany
     {
         return $this->hasMany(self::class, 'parent_quote_id', 'id');
+    }
+
+    /**
+     * The sales order an accepted quote of stocked products became.
+     */
+    public function salesOrder(): HasOne
+    {
+        return $this->hasOne(SalesOrder::class, 'quote_id', 'id')
+            ->where('po_source', PoSourceEnum::ACCEPTED_QUOTE->value);
+    }
+
+    /**
+     * One stocked product is enough: something has to be taken from stock and delivered, which an invoice
+     * alone does not do.
+     */
+    public function hasStockedProducts(): bool
+    {
+        return $this->catalogVariantIds() !== [];
+    }
+
+    /**
+     * The seller's own catalog products the lines sell. A line names its product in free metadata, so a product
+     * of another catalog, or one deleted since, does not count. Ids, not the models, scope the lookup: a company
+     * model is widened to every company under an app key.
+     *
+     * @return list<int>
+     */
+    public function catalogVariantIds(): array
+    {
+        $named = $this->lines
+            ->map(static fn (QuoteLine $line): ?int => $line->catalogVariantId())
+            ->filter()
+            ->unique();
+
+        if ($named->isEmpty()) {
+            return [];
+        }
+
+        return Variants::query()
+            ->whereKey($named->all())
+            ->fromApp((int) $this->apps_id)
+            ->fromCompany((int) $this->companies_id)
+            ->notDeleted()
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    public function isBilledBySchedule(): bool
+    {
+        return $this->billingSchedules()->notDeleted()->exists();
     }
 
     public function convertedInvoice(): BelongsTo

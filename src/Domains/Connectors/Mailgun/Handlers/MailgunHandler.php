@@ -19,6 +19,7 @@ use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Connectors\Mailgun\Client;
 use Kanvas\Connectors\Mailgun\EmailTransport;
 use Kanvas\Connectors\Mailgun\Enums\ConfigurationEnum;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\MailgunInbound;
 use Kanvas\Connectors\Mailgun\MailgunProvisioner;
 use Kanvas\Connectors\Mailgun\Services\AccountingInboxService;
@@ -139,10 +140,13 @@ class MailgunHandler extends BaseIntegration implements CommunicationProvider
             );
         }
 
-        // The accounting inbox turns attached PDFs into bills on its own receiver. It is not a
-        // conversation: as a connection its route would be moved here and the invoices filed as mail.
-        $accountingInbox = new AccountingInboxService()->storedAddress($app, $integrationCompany->company);
-        unset($accounts[strtolower((string) $accountingInbox)]);
+        // The accounting and customer PO inboxes turn attachments into bills and sales orders on their own
+        // receiver. They are not conversations: as a connection their route would be moved here and the
+        // documents filed as mail.
+        foreach (ScribeInboxEnum::cases() as $inbox) {
+            $inboxAddress = new AccountingInboxService()->storedAddress($app, $integrationCompany->company, $inbox);
+            unset($accounts[strtolower((string) $inboxAddress)]);
+        }
 
         return array_values($accounts);
     }
@@ -151,8 +155,10 @@ class MailgunHandler extends BaseIntegration implements CommunicationProvider
      * @return array<string, Agent> address => the agent whose mailbox it is; the oldest agent keeps
      *                              an address two of them were given
      */
-    private static function agentMailboxes(IntegrationsCompany $integrationCompany, AgentMailboxService $mailboxes): array
-    {
+    private static function agentMailboxes(
+        IntegrationsCompany $integrationCompany,
+        AgentMailboxService $mailboxes
+    ): array {
         $owners = [];
 
         $agents = Agent::query()->ofIntegration($integrationCompany)->get();
