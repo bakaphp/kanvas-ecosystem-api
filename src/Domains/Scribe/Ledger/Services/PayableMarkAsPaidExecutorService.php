@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Ledger\Services;
 
 use BackedEnum;
+use Baka\Support\Money;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
+use Kanvas\Scribe\Invoices\Enums\AllocationStatusEnum;
+use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
 
 /**
  * Shared recompute-and-transition workflow for "mark payable as paid" Actions on every Scribe
@@ -17,7 +19,8 @@ use Illuminate\Support\Facades\DB;
  * tracks allocations the same way (SalesReceipt-with-deposits, vendor-credits, etc.) reuses this
  * service instead of duplicating the workflow.
  *
- * Workflow per call (one accounting-DB transaction):
+ * Workflow per call (one accounting-DB transaction, on the document's locked row: the sum and the save are
+ * separate statements, and without the lock a payment committed between them is overwritten):
  *   1. Sum active allocations via PaymentAllocationSumService.
  *   2. Update entity.paid_native / paid_base / balance_due_native / balance_due_base.
  *   3. If balance hits zero AND current status is non-terminal AND state machine permits →
@@ -29,6 +32,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PayableMarkAsPaidExecutorService
 {
+    use LocksDocumentRow;
+
     public function __construct(
         protected readonly PaymentAllocationSumService $allocationSummer = new PaymentAllocationSumService(),
     ) {
@@ -62,7 +67,7 @@ class PayableMarkAsPaidExecutorService
         string $ledgerEventName,
         array $extraEventPayload = [],
     ): Model {
-        return DB::connection('accounting')->transaction(function () use (
+        return $this->withRowLocked($entity, function () use (
             $entity,
             $paidStatusEnum,
             $canTransitionToPaid,
@@ -81,8 +86,8 @@ class PayableMarkAsPaidExecutorService
 
             $entity->paid_native = $paidNative;
             $entity->paid_base = $paidBase;
-            $entity->balance_due_native = max(0.0, (float) $entity->total_native - $paidNative);
-            $entity->balance_due_base = max(0.0, (float) $entity->total_base - $paidBase);
+            $entity->balance_due_native = max(0.0, Money::stored(Money::of((float) $entity->total_native)->minus(Money::of($paidNative))));
+            $entity->balance_due_base = max(0.0, Money::stored(Money::of((float) $entity->total_base)->minus(Money::of($paidBase))));
 
             if ($entity->balance_due_native <= 0 && ! $entity->document_status->isTerminal()) {
                 if ($canTransitionToPaid($entity->document_status)) {
@@ -90,7 +95,7 @@ class PayableMarkAsPaidExecutorService
                     $entity->collection_state = null;
                     $entity->paid_at = $allocationModelClass::query()
                         ->where($allocationFkColumn, $entity->id)
-                        ->where('status', 'active')
+                        ->where('status', AllocationStatusEnum::ACTIVE->value)
                         ->max('allocated_at');
                 }
             }

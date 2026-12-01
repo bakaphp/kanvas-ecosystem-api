@@ -21,13 +21,12 @@ use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpValueEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Models\Session;
-use Kanvas\Intelligence\Triggers\Actions\ApplyLeadAiModeAction;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
+use Kanvas\Intelligence\Triggers\Actions\TriggerLeadIntelligenceAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
-use Kanvas\Intelligence\Triggers\Workflows\TriggerIntelligenceActivity;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\SystemModules\Models\SystemModules;
-use ReflectionClass;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\BufferedOutput;
 use Tests\TestCase;
@@ -141,9 +140,8 @@ class TriggerIntelligenceActivityTest extends TestCase
 
         $this->assertFalse(method_exists($type->handler, 'sendDataToAgent'));
 
-        /** @var TestableTriggerIntelligenceActivity $activity */
-        $activity = new ReflectionClass(TestableTriggerIntelligenceActivity::class)->newInstanceWithoutConstructor();
-        $activity->sendDataForTest($lead, IntelligenceModeEnum::FULL_ON->value);
+        new TriggerLeadIntelligenceAction($lead, TriggersEnum::NEW_LEAD->value)
+            ->sendModeToOrchestration(IntelligenceModeEnum::FULL_ON->value);
     }
 
     public function testOrchestrationSkipsSessionWithMissingAgent(): void
@@ -179,8 +177,8 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead = $this->createLead('Internet');
         $lead->setRelation('aiSession', collect([$broken, $this->healthySession()]));
 
-        $activity = new ReflectionClass(TestableTriggerIntelligenceActivity::class)->newInstanceWithoutConstructor();
-        $activity->sendDataForTest($lead, IntelligenceModeEnum::FULL_ON->value);
+        new TriggerLeadIntelligenceAction($lead, TriggersEnum::NEW_LEAD->value)
+            ->sendModeToOrchestration(IntelligenceModeEnum::FULL_ON->value);
 
         $this->assertSame(1, IntelligenceHandlerWithoutSendData::$constructed);
     }
@@ -210,7 +208,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::IDLE->value);
 
-        $result = new ApplyLeadAiModeAction($lead, TriggersEnum::AI_TAKEOVER->value)->execute();
+        $result = new ApplyAiModeAction($lead, TriggersEnum::AI_TAKEOVER->value)->execute();
 
         $this->assertFalse($result['changed']);
         $this->assertEquals(IntelligenceModeEnum::IDLE->value, $lead->get($aiModeKey));
@@ -222,7 +220,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::IDLE->value);
 
-        $result = new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        $result = new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertFalse($result['changed']);
         $this->assertEquals(IntelligenceModeEnum::IDLE->value, $lead->get($aiModeKey));
@@ -245,7 +243,7 @@ class TriggerIntelligenceActivityTest extends TestCase
             $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
             $lead->set($aiModeKey, IntelligenceModeEnum::IDLE->value);
 
-            $result = new ApplyLeadAiModeAction($lead, $trigger->value)->execute();
+            $result = new ApplyAiModeAction($lead, $trigger->value)->execute();
 
             $this->assertFalse($result['changed'], "Trigger {$trigger->name} should NOT override OFF mode");
             $this->assertEquals(
@@ -262,7 +260,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::IDLE->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::MANUAL_FON->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_FON->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::FULL_ON->value, $lead->get($aiModeKey));
     }
@@ -273,7 +271,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::IDLE->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::MANUAL_SUPPORT->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_SUPPORT->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::SUPPORT->value, $lead->get($aiModeKey));
     }
@@ -284,7 +282,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::IDLE->value, $lead->get($aiModeKey));
     }
@@ -294,7 +292,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead = $this->createLead('Internet');
         $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
     }
@@ -305,7 +303,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
         $lead->set($followUpKey, FollowUpValueEnum::ON()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::OFF()->value, $lead->get($followUpKey));
     }
@@ -316,7 +314,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::IDLE->value, $lead->get($aiModeKey));
     }
@@ -326,7 +324,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead = $this->createLead('Showroom');
         $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
     }
@@ -337,7 +335,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
         $lead->set($followUpKey, FollowUpValueEnum::ON()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::OFF()->value, $lead->get($followUpKey));
     }
@@ -348,7 +346,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
         $lead->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::IDLE->value, $lead->get($aiModeKey));
     }
@@ -358,7 +356,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead = $this->createLead('Phone');
         $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
     }
@@ -369,7 +367,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
         $lead->set($followUpKey, FollowUpValueEnum::ON()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::OFF()->value, $lead->get($followUpKey));
     }
@@ -382,7 +380,7 @@ class TriggerIntelligenceActivityTest extends TestCase
             $lead = $this->createLead($typeName);
             $followUpKey = new LeadConfigurationService()->getFollowUpModeKey($lead);
 
-            new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
+            new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
 
             $this->assertEquals(
                 FollowUpValueEnum::ON()->value,
@@ -390,7 +388,7 @@ class TriggerIntelligenceActivityTest extends TestCase
                 "{$typeName} lead should write to {$followUpKey}"
             );
 
-            new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+            new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
 
             $this->assertEquals(
                 FollowUpValueEnum::OFF()->value,
@@ -443,7 +441,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $this->setLeadTypeConfig($lead, [$aiModeDefaultKey => IntelligenceModeEnum::FULL_ON->value]);
         $lead->company->set($aiModeKey, IntelligenceModeEnum::SUPPORT->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::FULL_ON->value, $lead->get($aiModeKey));
     }
@@ -457,7 +455,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $this->setLeadTypeConfig($lead, [$aiModeDefaultKey => IntelligenceModeEnum::SUPPORT->value]);
         $lead->company->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::SUPPORT->value, $lead->get($aiModeKey));
     }
@@ -471,7 +469,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $this->setLeadTypeConfig($lead, [$aiModeDefaultKey => IntelligenceModeEnum::FULL_ON->value]);
         $lead->company->set($aiModeKey, IntelligenceModeEnum::SUPPORT->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::FULL_ON->value, $lead->get($aiModeKey));
     }
@@ -487,7 +485,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead->company->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
         $lead->company->set($followUpKey, FollowUpValueEnum::OFF()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
     }
@@ -503,7 +501,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead->company->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
         $lead->company->set($followUpKey, FollowUpValueEnum::OFF()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
     }
@@ -519,7 +517,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead->company->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
         $lead->company->set($followUpKey, FollowUpValueEnum::OFF()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
     }
@@ -533,7 +531,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead->company->set($aiModeKey, IntelligenceModeEnum::SUPPORT->value);
         $lead->company->set($followUpKey, FollowUpValueEnum::ON()->value);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
 
         $this->assertEquals(IntelligenceModeEnum::SUPPORT->value, $lead->get($aiModeKey));
         $this->assertEquals(FollowUpValueEnum::ON()->value, $lead->get($followUpKey));
@@ -549,7 +547,7 @@ class TriggerIntelligenceActivityTest extends TestCase
         $lead->set($aiModeKey, IntelligenceModeEnum::FULL_ON->value);
         $this->createLockedFirstMessageForLead($lead);
 
-        new ApplyLeadAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
         $this->assertEquals(IntelligenceModeEnum::IDLE->value, $lead->get($aiModeKey));
 
         $this->artisan('kanvas:intelligence:send-delay-message', ['app_id' => $app->getId()])
@@ -562,7 +560,7 @@ class TriggerIntelligenceActivityTest extends TestCase
             'Lead that was turned OFF must remain OFF after delay cron'
         );
 
-        $result = new ApplyLeadAiModeAction($lead, TriggersEnum::AI_TAKEOVER->value)->execute();
+        $result = new ApplyAiModeAction($lead, TriggersEnum::AI_TAKEOVER->value)->execute();
         $this->assertFalse($result['changed']);
         $this->assertEquals(
             IntelligenceModeEnum::IDLE->value,
@@ -602,14 +600,6 @@ class TriggerIntelligenceActivityTest extends TestCase
 
         $this->assertNull($command->sentContent);
         $this->assertTrue($message->fresh()->isLocked());
-    }
-}
-
-final class TestableTriggerIntelligenceActivity extends TriggerIntelligenceActivity
-{
-    public function sendDataForTest(Lead $lead, string $aiMode): void
-    {
-        $this->sendDataToOrchestration($lead, $aiMode);
     }
 }
 

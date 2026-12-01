@@ -4,13 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem;
 
+use Bouncer;
 use Illuminate\Support\Carbon;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Models\AgentDailyCycle;
 use Kanvas\NervousSystem\DailyLearning\Actions\SummarizeAgentDailyLearningAction;
+use Kanvas\NervousSystem\DailyLearning\Jobs\SummarizeAgentDailyLearningJob;
 use Laravel\Ai\StructuredAnonymousAgent;
 use Tests\Intelligence\NervousSystem\Concerns\SeedsDailyLearningConversations;
 use Tests\TestCase;
@@ -18,6 +21,39 @@ use Tests\TestCase;
 class SummarizeAgentDailyLearningActionTest extends TestCase
 {
     use SeedsDailyLearningConversations;
+
+    public function testQueuedSummaryRebindsAppAndPermissionScopeBeforeInactiveAgentExit(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->make(['is_active' => false, 'agent_llm_config_id' => null, 'config' => []])
+            ->setRelation('app', $app);
+        $originalScope = clone Bouncer::scope();
+
+        try {
+            app()->instance(Apps::class, new Apps());
+            Bouncer::scope()->to('previous-worker-app');
+
+            new SummarizeAgentDailyLearningJob(
+                agent: $agent,
+                app: $app,
+                company: $company,
+                cycleDateIso: '2026-05-23',
+            )->handle();
+
+            $this->assertSame($app, app(Apps::class));
+            $this->assertSame(
+                'daily-learning-' . RolesEnums::getScope($app),
+                Bouncer::scope()->appendToCacheKey('daily-learning'),
+            );
+        } finally {
+            app()->instance(Apps::class, $app);
+            Bouncer::scope($originalScope);
+        }
+    }
 
     public function testReturnsNullWhenNoConversationsOnCycleDate(): void
     {
@@ -143,6 +179,51 @@ class SummarizeAgentDailyLearningActionTest extends TestCase
             ],
             'intelligence',
         );
+    }
+
+    /**
+     * The schema requires only the briefing and the score, and a model with nothing to propose leaves a
+     * list out instead of sending it empty.
+     */
+    public function testASummaryWithoutItsOptionalListsIsStillSaved(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['name' => 'felix-sales']);
+
+        $cycleDate = Carbon::parse('2026-05-23');
+
+        $this->seedConversationOnCompanyTimezoneDay(
+            $agent,
+            $app,
+            $company,
+            $user->getId(),
+            $cycleDate,
+        );
+
+        StructuredAnonymousAgent::fake([[
+            'briefing' => 'A quiet day: one question answered, nothing left open.',
+            'self_improvement_score' => 0.05,
+        ]]);
+
+        $summary = new SummarizeAgentDailyLearningAction(
+            agent: $agent,
+            app: $app,
+            company: $company,
+            cycleDate: $cycleDate,
+            dryRun: true,
+        )->execute();
+
+        $this->assertNotNull($summary);
+        $this->assertSame([], $summary->proposed_actions);
+        $this->assertSame([], $summary->durable_facts);
+        $this->assertSame([], $summary->skills_emerged);
+        $this->assertSame(0.05, $summary->self_improvement_score);
     }
 
     public function testFullRunPersistsCycleAndEmitsLedgerWhenSkipPushIsTrue(): void

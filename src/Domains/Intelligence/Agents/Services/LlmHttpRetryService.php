@@ -6,9 +6,12 @@ namespace Kanvas\Intelligence\Agents\Services;
 
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Middleware;
+use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Support\Facades\Log;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Throwable;
 
 /**
  * Retry policy for Neuron LLM provider calls.
@@ -44,6 +47,20 @@ class LlmHttpRetryService
      */
     private const int MAX_RETRY_AFTER_SECONDS = 10;
 
+    private const int MODEL_TIMEOUT = 408;
+
+    private const int RATE_LIMITED = 429;
+
+    /**
+     * The provider's fault and not the request's, so another model or a later attempt answers it. Wider
+     * than RETRYABLE_STATUS_CODES on purpose: a 500 or Bedrock's 408 model timeout is worth a failover
+     * and an "ask again", not an immediate replay against the same model.
+     */
+    public static function isTransientStatus(int $status): bool
+    {
+        return $status === self::MODEL_TIMEOUT || $status === self::RATE_LIMITED || $status >= 500;
+    }
+
     /**
      * @param (callable(RequestInterface, array): PromiseInterface)|null $handler Underlying
      *        transport; tests pass a MockHandler.
@@ -58,7 +75,64 @@ class LlmHttpRetryService
         $retry = Middleware::retry(self::decider(), self::delay());
         $stack->push($retry);
 
+        // Pushed after the retry, so it wraps the transport alone and sees each attempt on its own.
+        $stack->push(self::attemptLog());
+
         return $stack;
+    }
+
+    /**
+     * Retries are otherwise invisible: three slow attempts read as one six-minute model call. Every
+     * failed attempt is logged, and a successful one only when it ran long.
+     */
+    private static function attemptLog(): callable
+    {
+        return static fn (callable $handler): callable => static function (
+            RequestInterface $request,
+            array $options
+        ) use ($handler): PromiseInterface {
+            $started = microtime(true);
+            $context = static fn (): array => [
+                'host' => $request->getUri()->getHost(),
+                'path' => $request->getUri()->getPath(),
+                'elapsed_ms' => (int) round((microtime(true) - $started) * 1000),
+            ];
+
+            return $handler($request, $options)->then(
+                static function (ResponseInterface $response) use ($context): ResponseInterface {
+                    $log = $context();
+                    $status = $response->getStatusCode();
+
+                    if ($status >= 400) {
+                        Log::warning('LLM provider call failed', [
+                            ...$log,
+                            'status' => $status,
+                            'retry_after' => $response->getHeaderLine('Retry-After'),
+                        ]);
+                    } elseif (self::isSlow($log['elapsed_ms'])) {
+                        Log::warning('LLM provider call was slow', [...$log, 'status' => $status]);
+                    }
+
+                    return $response;
+                },
+                static function (mixed $reason) use ($context): PromiseInterface {
+                    Log::warning('LLM provider call failed', [
+                        ...$context(),
+                        'exception' => $reason instanceof Throwable ? $reason::class : get_debug_type($reason),
+                        'error' => $reason instanceof Throwable ? self::withoutUrlQueries($reason->getMessage()) : null,
+                    ]);
+
+                    return Create::rejectionFor($reason);
+                }
+            );
+        };
+    }
+
+    private static function isSlow(int $elapsedMs): bool
+    {
+        $threshold = (int) config('kanvas.agents.slow_llm_call_log_ms', 30_000);
+
+        return $threshold > 0 && $elapsedMs >= $threshold;
     }
 
     private static function decider(): callable
@@ -97,6 +171,14 @@ class LlmHttpRetryService
             // march the whole fleet back to the provider in the same millisecond.
             return random_int((int) ($backoff / 2), $backoff);
         };
+    }
+
+    /**
+     * cURL repeats the full request URL in its messages, and Gemini carries the API key in the query string.
+     */
+    private static function withoutUrlQueries(string $message): string
+    {
+        return preg_replace('~(https?://[^\s?#]+)\?\S*~', '$1', $message) ?? $message;
     }
 
     private static function retryAfterMs(?ResponseInterface $response): ?int

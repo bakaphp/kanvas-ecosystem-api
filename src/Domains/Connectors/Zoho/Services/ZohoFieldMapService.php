@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Zoho\Services;
 
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Arr;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
@@ -25,6 +26,7 @@ final class ZohoFieldMapService
         'last_name' => 'Last_Name',
         'email' => 'Email',
         'phone' => 'Phone',
+        'mobile' => 'Mobile',
         'street' => 'Street',
         'city' => 'City',
         'state' => 'State',
@@ -50,13 +52,15 @@ final class ZohoFieldMapService
      * entity's values into a Zoho payload. Numbers and dates go through the caster because
      * settype('$50,000', 'double') is 0.0 and Carbon::parse(null) is today — both send Zoho a value
      * that is wrong rather than absent; the caster yields null instead and the field is skipped.
+     * Map keys find the entity's field ignoring case: `Nerdwallet_ID` reads `nerdwallet_id`.
      */
     public static function map(array $map, array $entity): array
     {
         $data = [];
 
         foreach ($map as $key => $name) {
-            $value = $entity[$key] ?? null;
+            $entityKey = Arr::keyIgnoringCase($entity, (string) $key);
+            $value = $entityKey !== null ? $entity[$entityKey] : null;
 
             if (is_array($name)) {
                 $type = (string) $name['type'];
@@ -131,6 +135,11 @@ final class ZohoFieldMapService
         return is_string($name) && $name !== '' ? $name : $fallback;
     }
 
+    public static function phoneIsMobile(CompanyInterface $company): bool
+    {
+        return (bool) $company->get(CustomFieldEnum::ZOHO_PHONE_IS_MOBILE->value);
+    }
+
     /**
      * @param string $key one of the PERSON_FIELDS keys
      */
@@ -190,6 +199,13 @@ final class ZohoFieldMapService
             3600,
             fn () => Schema::connection($connectionName)->getColumnListing($table)
         );
+    }
+
+    public static function leadMapFor(CompanyInterface $company): array
+    {
+        $map = $company->get(CustomFieldEnum::FIELDS_MAP->value);
+
+        return is_array($map) ? $map : [];
     }
 
     /**

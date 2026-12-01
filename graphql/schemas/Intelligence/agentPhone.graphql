@@ -20,6 +20,41 @@ type AgentAvailablePhoneNumber {
     provider_id: String!
 }
 
+"Where the agent number picker's list comes from: the acting company's Twilio account."
+type AgentPhoneNumberSource {
+    provider: String!
+    company_name: String
+    account_name: String
+    "Last 4 characters of the Twilio account SID."
+    account_sid_suffix: String
+    "Numbers on the account, including ones other agents hold."
+    number_count: Int!
+    "Why the list could not be loaded (missing credentials, Twilio refused), when it failed."
+    error: String
+}
+
+type VoiceAgentReadinessCheck {
+    "runtime | twilio | balance | phone_number | inbound | prompt | call_model | voice | greeting | test_call"
+    key: String!
+    label: String!
+    "ok | warning | error. error: calls fail until it is fixed."
+    status: String!
+    message: String!
+    "What fixes it: connect_twilio | pick_number | rewire_number | edit_prompt | edit_voice | test_call. Null when the admin can't fix it here."
+    action: String
+}
+
+type VoiceAgentDefaults {
+    "ElevenLabs voice for agents that don't pick one (VOICE_DEFAULT_VOICE_ID), or null when none is set."
+    voice_id: String
+}
+
+type VoiceAgentReadiness {
+    "No check is an error."
+    ready: Boolean!
+    checks: [VoiceAgentReadinessCheck!]!
+}
+
 type AgentTestCallResult {
     call_id: String
     twilio_sid: String
@@ -33,6 +68,21 @@ extend type Query @guard {
     agentAvailablePhoneNumbers(id: ID): [AgentAvailablePhoneNumber!]!
         @field(
             resolver: "App\\GraphQL\\Connector\\Twilio\\Queries\\TwilioPhoneNumbersQuery@available"
+        )
+    "Which Twilio account and company agentAvailablePhoneNumbers lists from, or why it is empty."
+    agentPhoneNumberSource: AgentPhoneNumberSource!
+        @field(
+            resolver: "App\\GraphQL\\Connector\\Twilio\\Queries\\TwilioPhoneNumbersQuery@source"
+        )
+    "Whether a voice agent can take and place calls, checked live against Twilio and the voice runtime, with what to fix."
+    voiceAgentReadiness(id: ID!): VoiceAgentReadiness!
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentReadinessQuery"
+        )
+    "Defaults the admin pre-fills on a voice agent."
+    voiceAgentDefaults: VoiceAgentDefaults!
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentDefaultsQuery"
         )
 }
 

@@ -2,6 +2,7 @@
 
 namespace Kanvas\Connectors\PasoRapido\Actions;
 
+use Baka\Support\Str;
 use Exception;
 use GuzzleHttp\Exception\RequestException;
 use Kanvas\Apps\Models\Apps;
@@ -9,6 +10,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\EchoPay\Enums\CustomFieldEnum as EchoPayCustomFieldEnum;
 use Kanvas\Connectors\PasoRapido\DataTransferObject\PaymentConfirmData;
 use Kanvas\Connectors\PasoRapido\Enums\CustomFieldEnum;
+use Kanvas\Connectors\PasoRapido\Jobs\StorePasoRapidoInvoicePdfJob;
 use Kanvas\Connectors\PasoRapido\Services\PasoRapidoService;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
@@ -20,6 +22,7 @@ class CreatePasoRapidoOrderAction
         protected Apps $app,
         protected Order $order,
         protected ?PasoRapidoService $pasoRapidoService = null,
+        protected ?string $bankTransaction = null,
     ) {
     }
 
@@ -78,8 +81,7 @@ class CreatePasoRapidoOrderAction
 
         try {
             $pasoRapidoService = $this->pasoRapidoService ?? new PasoRapidoService($this->app, $company);
-            $intentId = $this->order->get(EchoPayCustomFieldEnum::ECHO_PAY_PAYMENT_INTENT_ID->value);
-            $bankTransaction = explode(':', $intentId)[1];
+            $bankTransaction = $this->bankTransaction();
             $confirmPaymentResponse = $pasoRapidoService->confirmPayment(new PaymentConfirmData(
                 reference: $tag,
                 bankTransaction: $bankTransaction,
@@ -110,12 +112,14 @@ class CreatePasoRapidoOrderAction
                 ];
                 $this->order->saveQuietly();
 
+                $this->dispatchInvoicePdfStorage($invoice->pdf);
+
                 return [
                     'status' => 'success',
                     'message' => 'Payment confirmed',
                     'data' => [
                         'order' => $this->order->getId(),
-                        'tag' => $tag
+                        'tag' => $tag,
                     ],
                 ];
             }
@@ -152,5 +156,26 @@ class CreatePasoRapidoOrderAction
                 ],
             ];
         }
+    }
+
+    private function dispatchInvoicePdfStorage(string $pdf): void
+    {
+        if (Str::trimToNull($pdf) === null) {
+            return;
+        }
+
+        try {
+            StorePasoRapidoInvoicePdfJob::dispatch($this->order);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function bankTransaction(): string
+    {
+        $bankTransaction = Str::trimToNull($this->bankTransaction)
+            ?? Str::trimToNull(explode(':', (string) $this->order->get(EchoPayCustomFieldEnum::ECHO_PAY_PAYMENT_INTENT_ID->value))[1] ?? null);
+
+        return $bankTransaction ?? throw new Exception('No bank transaction for the authorized card payment');
     }
 }

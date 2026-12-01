@@ -22,4 +22,36 @@ enum ProjectIngestTypeEnum: string
             self::MENTION => 'project-mention',
         };
     }
+
+    /**
+     * What a person calls this kind of signal. Notes, agent instructions and routing logs are worded
+     * from it, so a new kind reads correctly everywhere without touching the routing code.
+     */
+    public function noun(): string
+    {
+        return match ($this) {
+            self::TRANSCRIPT => 'meeting',
+            self::EMAIL => 'email',
+            self::MENTION => 'mention',
+        };
+    }
+
+    public function bodyLabel(): string
+    {
+        return match ($this) {
+            self::TRANSCRIPT => 'transcript',
+            self::EMAIL => 'body',
+            self::MENTION => 'message',
+        };
+    }
+
+    /**
+     * A transcript is long enough to bury the thread it lands on and to be cut by any LLM step on the
+     * way, so its full text is kept as a file and the message only summarizes it. An email or a
+     * mention is the message.
+     */
+    public function isStoredAsFile(): bool
+    {
+        return $this === self::TRANSCRIPT;
+    }
 }

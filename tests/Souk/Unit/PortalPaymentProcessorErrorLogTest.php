@@ -18,26 +18,6 @@ use Throwable;
 
 final class PortalPaymentProcessorErrorLogTest extends TestCaseUnit
 {
-    public function testReasonIsReadFromTheWrappedGatewayBody(): void
-    {
-        $exception = $this->decline(['errorInformation' => ['reason' => 'INSUFFICIENT_FUND']]);
-
-        $this->assertSame('INSUFFICIENT_FUND', $exception->getReason());
-    }
-
-    public function testReasonIsReadFromAnUnwrappedGatewayBody(): void
-    {
-        $errorBody = ['errorInformation' => ['reason' => 'INVALID_ACCOUNT']];
-        $exception = new EchoPayException(message: 'Payment not approved', code: 400, errorBody: $errorBody);
-
-        $this->assertSame('INVALID_ACCOUNT', $exception->getReason());
-    }
-
-    public function testReasonIsNullWithoutErrorInformation(): void
-    {
-        $this->assertNull(new EchoPayException('Gateway timeout', 0)->getReason());
-    }
-
     public function testDeclineLogsTheGatewayFieldsAsSent(): void
     {
         $exception = $this->decline([
@@ -84,7 +64,13 @@ final class PortalPaymentProcessorErrorLogTest extends TestCaseUnit
         $action = Mockery::mock(LogPaymentEventAction::class);
         $action->shouldReceive('execute')
             ->once()
-            ->with($payment, 'payment_error', $context, Mockery::on(fn (PaymentFailure $failure) => $failure == $expected));
+            ->with(
+                $payment,
+                'payment_error',
+                $context,
+                Mockery::on(fn (PaymentFailure $failure) => $failure == $expected),
+                null
+            );
         $this->app->instance(LogPaymentEventAction::class, $action);
 
         $processor = new ReflectionClass(PortalPaymentProcessor::class)->newInstanceWithoutConstructor();

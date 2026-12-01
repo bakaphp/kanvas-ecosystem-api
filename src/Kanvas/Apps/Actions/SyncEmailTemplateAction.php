@@ -20,6 +20,7 @@ use Kanvas\Notifications\Templates\EmailVerification;
 use Kanvas\Notifications\Templates\Invite;
 use Kanvas\Notifications\Templates\ResetPassword;
 use Kanvas\Notifications\Templates\Welcome;
+use Kanvas\Scribe\Notifications\Enums\ScribeEmailTemplateEnum;
 use Kanvas\Social\Follows\Enums\NotificationTemplateEnum;
 use Kanvas\Social\Messages\Enums\NotificationTemplateEnum as EnumsNotificationTemplateEnum;
 use Kanvas\Souk\Orders\Enums\EmailTemplateEnum as EnumsEmailTemplateEnum;
@@ -83,6 +84,9 @@ class SyncEmailTemplateAction
                 'name' => EnumsEmailTemplateEnum::NEW_ORDER_STORE_OWNER->value,
                 'template' => File::get(resource_path('views/emails/newOrderStoreOwner.twig')),
             ], [
+                'name' => EnumsEmailTemplateEnum::PAYMENT_RECEIPT_AZUL->value,
+                'template' => File::get(resource_path('views/emails/paymentReceiptAzul.twig')),
+            ], [
                 'name' => LeadsEnumsEmailTemplateEnum::NEW_LEAD->value,
                 'template' => File::get(resource_path('views/emails/newLead.twig')),
             ], [
@@ -130,7 +134,14 @@ class SyncEmailTemplateAction
             ], [
                 'name' => ApprovalEmailTemplateEnum::DIGEST->value,
                 'template' => File::get(resource_path('views/emails/approvalDigest.twig')),
+            ], [
+                'name' => ApprovalEmailTemplateEnum::EXPIRED->value,
+                'template' => File::get(resource_path('views/emails/approvalExpired.twig')),
             ],
+            ...array_map(fn (ScribeEmailTemplateEnum $template): array => [
+                'name' => $template->value,
+                'template' => File::get(resource_path($template->file())),
+            ], ScribeEmailTemplateEnum::cases()),
         ];
 
         $dto = TemplateInput::from([

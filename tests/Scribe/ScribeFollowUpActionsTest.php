@@ -104,7 +104,12 @@ class ScribeFollowUpActionsTest extends TestCase
                 billable: $billable,
                 lines: new DataCollection(InvoiceLineData::class, [
                     new InvoiceLineData(description: 'New A', quantity: 1, unit_price_native: 250.0),
-                    new InvoiceLineData(description: 'New B', quantity: 1, unit_price_native: 75.0, tax_amount_native: 13.5),
+                    new InvoiceLineData(
+                        description: 'New B',
+                        quantity: 1,
+                        unit_price_native: 75.0,
+                        tax_amount_native: 13.5,
+                    ),
                 ]),
                 currency: 'USD',
                 fx_rate_to_base: 1.0,
@@ -226,7 +231,7 @@ class ScribeFollowUpActionsTest extends TestCase
 
     public function test_issue_standalone_credit_note_with_no_parent_debits_the_lines_own_accounts(): void
     {
-        $billable = $this->seedOrganization('Proshop');
+        $billable = $this->seedOrganization('Northwind');
         $controlAccountId = $this->accountIdBySubType(AccountSubTypeEnum::TRAVEL_AND_MEALS);
 
         $creditNote = new IssueCreditNoteAction(
@@ -245,7 +250,7 @@ class ScribeFollowUpActionsTest extends TestCase
                 ]),
                 currency: 'USD',
                 fx_rate_to_base: 1.0,
-                invoice_number: 'Proshop Superdays Sell-Out (22/05-07/06)',
+                invoice_number: 'Spring Sell-Out Rebate (22/05-07/06)',
                 issued_date: Carbon::parse('2026-06-20'),
             ),
             billable: $billable,
@@ -254,7 +259,7 @@ class ScribeFollowUpActionsTest extends TestCase
 
         $this->assertSame(DocumentTypeEnum::CREDIT_NOTE, $creditNote->document_type);
         $this->assertNull($creditNote->parent_invoice_id);
-        $this->assertSame('Proshop Superdays Sell-Out (22/05-07/06)', $creditNote->invoice_number);
+        $this->assertSame('Spring Sell-Out Rebate (22/05-07/06)', $creditNote->invoice_number);
         $this->assertSame($billable->getId(), $creditNote->customer_organization_id);
         $this->assertEquals(300.0, (float) $creditNote->total_native);
 
@@ -315,14 +320,14 @@ class ScribeFollowUpActionsTest extends TestCase
         $this->assertSame('2026-08-15', $amended->due_date->format('Y-m-d'));
         $this->assertSame('Approved by Maria', $amended->internal_notes);
 
-        $amendments = $amended->metadata['amendments'] ?? [];
+        $amendments = $amended->amendmentHistory();
         $this->assertCount(1, $amendments);
-        $this->assertSame('Customer requested 15-day extension', $amendments[0]['reason']);
+        $this->assertSame('Customer requested 15-day extension', $amendments[0]->reason);
         $this->assertSame(
             $originalDueDate?->format('Y-m-d'),
-            $amendments[0]['changes']['due_date']['from'] ?? null,
+            $amendments[0]->changes['due_date']['from'] ?? null,
         );
-        $this->assertSame('2026-08-15', $amendments[0]['changes']['due_date']['to']);
+        $this->assertSame('2026-08-15', $amendments[0]->changes['due_date']['to']);
     }
 
     public function test_amend_invoice_rejected_on_draft(): void

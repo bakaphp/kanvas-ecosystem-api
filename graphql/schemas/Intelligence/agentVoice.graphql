@@ -28,8 +28,11 @@ type VoiceAgentSttModel {
 }
 
 type VoiceAgentLlmModel {
+    "Kanvas LLM provider (gemini, openai, openai_like, …); google when the agent has no voice LLM config."
     provider: String
     model: String
+    "OpenAI-compatible endpoint (e.g. OpenRouter) from the voice LLM config, when it sets one."
+    base_url: String
 }
 
 type VoiceAgentTtsModel {
@@ -58,6 +61,14 @@ type VoiceAgentTool {
     description: String
     "JSON Schema for the tool's arguments: { type, properties, required }."
     parameters: Mixed
+    "True for tools with no side effects: the runtime runs them in the background while the agent keeps talking. False means a write (the agent waits; repeats are deduplicated)."
+    read_only: Boolean!
+}
+
+"The voice agent's company Twilio account, for the runtime to place and end that company's calls."
+type VoiceAgentTwilio {
+    account_sid: String!
+    auth_token: String!
 }
 
 type VoiceAgentByNumber {
@@ -82,6 +93,11 @@ extend type Query @guardByAppKey {
     voiceAgentSpec(uuid: String!): VoiceAgentSpec!
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentSpecQuery"
+        )
+    "The agent's company Twilio credentials. Besides the app key, needs the runtime's token in X-Voice-Runtime-Token."
+    voiceAgentTwilio(agent_uuid: String!): VoiceAgentTwilio!
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentTwilioQuery"
         )
     "Inbound routing: which agent owns this dialed number? Null if none."
     voiceAgentByNumber(phone_number: String!): VoiceAgentByNumber
@@ -123,4 +139,30 @@ extend type Mutation @guardByAppKey {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@capture"
         )
+    "Data plane: file a finished call as one `voice` message on the caller's person and active lead: the summary and its sections as its content, the turns in its `transcript` and in an attached .md file. Voice runtime only (X-Voice-Runtime-Token). Re-sending a call saves nothing twice."
+    recordVoiceTranscript(
+        agent_uuid: String!
+        phone: String!
+        call_sid: String!
+        direction: String
+        turns: [VoiceTranscriptTurnInput!]!
+        "The call's summary, with its [voice <direction> <time> UTC, <outcome>] header. Without it the transcript is the content."
+        summary: String
+        "Next steps, each with its owner first (\"Agent: text the price\"). Shown under Action items."
+        action_items: [String!]
+        "What the customer asked during the call. Shown under Key questions."
+        key_questions: [String!]
+        "What was discussed (product, budget, timeline...). Shown under Topics."
+        topics: [String!]
+    ): Mixed
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@recordTranscript"
+        )
+}
+
+"One line of a call, in order."
+input VoiceTranscriptTurnInput {
+    "customer or agent"
+    role: String!
+    text: String!
 }

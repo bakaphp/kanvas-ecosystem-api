@@ -307,6 +307,65 @@ final class IdVerificationEngagementReuseTest extends TestCase
         );
     }
 
+    public function testTheSelfieBecomesThePersonsPhoto(): void
+    {
+        $lead = $this->makeLead();
+        $engagement = $this->createEngagement($lead, $lead->people);
+        $this->assertNotNull($engagement);
+
+        $selfie = $this->makeFilesystem('face_image.jpg');
+        $this->invokeProcessDriverLicenseImages($lead, $engagement, ['face_image' => (string) $selfie->uuid]);
+
+        $this->assertSame($selfie->getId(), $lead->people->getFileByName('photo')?->filesystem?->getId());
+        $this->assertSame($selfie->getId(), $lead->people->getPhoto()?->filesystem?->getId());
+    }
+
+    public function testASelfieNeverReplacesAPhotoThePersonAlreadyHas(): void
+    {
+        $lead = $this->makeLead();
+        $engagement = $this->createEngagement($lead, $lead->people);
+        $this->assertNotNull($engagement);
+
+        $uploaded = $this->makeFilesystem('rep-upload.jpg');
+        $lead->people->addFile($uploaded, 'photo');
+
+        $selfie = $this->makeFilesystem('face_image.jpg');
+        $this->invokeProcessDriverLicenseImages($lead, $engagement, ['face_image' => (string) $selfie->uuid]);
+
+        $this->assertSame($uploaded->getId(), $lead->people->getFileByName('photo')?->filesystem?->getId());
+        $this->assertSame(
+            $selfie->getId(),
+            $engagement->message->getFileByName('face_image')?->filesystem?->getId(),
+            'the selfie still lands in the folder'
+        );
+    }
+
+    public function testALicenceSideIsNeverUsedAsThePhoto(): void
+    {
+        $lead = $this->makeLead();
+        $engagement = $this->createEngagement($lead, $lead->people);
+        $this->assertNotNull($engagement);
+
+        $front = $this->makeFilesystem('drivers_license_front.jpg');
+        $this->invokeProcessDriverLicenseImages($lead, $engagement, ['drivers_license_front' => (string) $front->uuid]);
+
+        $this->assertNull($lead->people->getFileByName('photo'));
+    }
+
+    private function invokeProcessDriverLicenseImages(Lead $lead, Engagement $engagement, array $imageFields): void
+    {
+        $action = new VerifyPeopleIdAction($lead->people, $lead);
+
+        new ReflectionMethod(VerifyPeopleIdAction::class, 'processDriverLicenseImages')
+            ->invoke(
+                $action,
+                $engagement,
+                $imageFields,
+                true,
+                ['message' => 'passed', 'status' => 'green']
+            );
+    }
+
     private function invokeResolveImageFields(
         Lead $lead,
         ?array $images,

@@ -16,7 +16,7 @@ use Kanvas\Intelligence\Knowledge\DataTransferObject\KnowledgeScope;
 use Kanvas\Intelligence\Knowledge\Services\KnowledgeComponents;
 
 /**
- * Drops one company knowledge source (a document by uuid, a page by URL) from the index.
+ * Drops company knowledge sources (a document by uuid, pages by URL) from the index.
  */
 final class PruneCompanyKnowledgeJob implements ShouldQueue
 {
@@ -32,7 +32,8 @@ final class PruneCompanyKnowledgeJob implements ShouldQueue
         public readonly Apps $app,
         public readonly Companies $company,
         public readonly string $sourceType,
-        public readonly string $sourceName,
+        /** @var list<string> */
+        public readonly array $sourceNames,
     ) {
         $this->onQueue(self::QUEUE);
     }
@@ -45,10 +46,10 @@ final class PruneCompanyKnowledgeJob implements ShouldQueue
             return;
         }
 
-        KnowledgeComponents::store($this->app)->deleteBySource(
-            KnowledgeScope::forTenant($this->app->getId(), $this->company->getId()),
-            $this->sourceType,
-            $this->sourceName,
-        );
+        $store = KnowledgeComponents::store($this->app);
+        $scope = KnowledgeScope::forTenant($this->app->getId(), $this->company->getId());
+        foreach ($this->sourceNames as $sourceName) {
+            $store->deleteBySource($scope, $this->sourceType, $sourceName);
+        }
     }
 }

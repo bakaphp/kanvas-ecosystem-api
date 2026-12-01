@@ -30,10 +30,11 @@ class CapabilityLookupTool extends Tool
     protected string $name = 'capability_lookup';
 
     protected ?string $description = 'Check whether Kanvas has a tool for something BEFORE you try it with a tool that only '
-        . 'roughly fits. Answers with three things: matching tools you already have, matching tools the '
-        . 'platform has that you were NOT granted (and which agents hold them), and whether nothing '
-        . 'matches at all. Use it whenever a request sounds like a capability you are not sure you have — '
-        . 'especially when the closest tool name is not quite what was asked for.';
+        . 'roughly fits. Answers with: matching tools you already have, matching tools the platform has '
+        . 'that you were NOT granted (and which agents hold them), this company\'s written procedures '
+        . '(skills) for it, and whether nothing matches at all. Use it whenever a request sounds like a '
+        . 'capability you are not sure you have — especially when the closest tool name is not quite what '
+        . 'was asked for.';
 
     public function __construct(
         private readonly ?Agent $executor = null,

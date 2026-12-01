@@ -17,6 +17,7 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Models\BaseModel;
+use Kanvas\Workflow\Rules\Actions\EnsureAppDefaultRulesAction;
 use Kanvas\Workflow\Rules\Factories\RuleFactory;
 use Kanvas\Workflow\Rules\Support\SafeExpression;
 use Override;
@@ -140,9 +141,25 @@ class Rule extends BaseModel
         return $this->belongsTo(SystemModules::class, 'systems_modules_id', 'id');
     }
 
+    /**
+     * Installed for every company of an app by EnsureAppDefaultRulesAction; a company's own rule for
+     * the same activity replaces it (RuleRepository).
+     */
+    public function isAppDefault(): bool
+    {
+        return (int) $this->companies_id === 0
+            && (bool) (($this->params ?? [])[EnsureAppDefaultRulesAction::PARAM] ?? false);
+    }
+
+    /**
+     * A step is retired by soft-deleting its row while the rule stays for its other steps, so a
+     * deleted row is not a step: the run, the copy command and the API all read this.
+     */
     public function workflowActivities(): HasMany
     {
-        return $this->hasMany(RuleAction::class, 'rules_id', 'id')->orderBy('weight', 'ASC');
+        return $this->hasMany(RuleAction::class, 'rules_id', 'id')
+            ->where('rules_actions.is_deleted', 0)
+            ->orderBy('weight', 'ASC');
     }
 
     public function getRulesConditions(): HasMany

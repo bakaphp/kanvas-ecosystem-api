@@ -10,6 +10,7 @@ use Kanvas\Communication\Setup\Enums\DefaultAgentEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Onboarding\Enums\ProvisionStatusEnum;
 use Kanvas\Companies\Onboarding\Services\OnboardingAgentTemplateService;
+use Kanvas\Companies\Onboarding\Services\OnboardingSetupHookRegistry;
 use Kanvas\Connectors\Mailgun\Jobs\ProvisionAgentMailboxJob;
 use Kanvas\Connectors\Mailgun\Services\AgentMailboxService;
 use Kanvas\Intelligence\Agents\Actions\CloneAgentForCompanyAction;
@@ -18,6 +19,7 @@ use Kanvas\Intelligence\Agents\Actions\ProvisionAgentUserAction;
 use Kanvas\Intelligence\Agents\DataTransferObject\Agent as AgentData;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\NervousSystem\Capability\Actions\GrantSkillsByNameAction;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -45,12 +47,13 @@ final class ProvisionOnboardingItemAction
      */
     public function execute(): array
     {
-        if (($this->item['kind'] ?? 'agent') === 'module') {
+        $kind = $this->item['kind'] ?? 'agent';
+        if ($kind === 'module') {
             return $this->result(ProvisionStatusEnum::READY);
         }
 
         try {
-            return $this->provisionAgent();
+            return $kind === 'setup' ? $this->runSetup() : $this->provisionAgent();
         } catch (Throwable $e) {
             report($e);
 
@@ -67,7 +70,7 @@ final class ProvisionOnboardingItemAction
         $sourceName = trim((string) ($this->item['source_agent'] ?? ''));
         $existing = DefaultAgentEnum::named($this->app, $this->company, $sourceName);
         if ($existing !== null) {
-            return $this->result(ProvisionStatusEnum::READY, $existing, $this->provisionMailbox($existing));
+            return $this->ready($existing);
         }
 
         $templates = new OnboardingAgentTemplateService();
@@ -81,7 +84,7 @@ final class ProvisionOnboardingItemAction
                 user: $this->agentUser($template->name),
             )->execute();
 
-            return $this->result(ProvisionStatusEnum::READY, $agent, $this->provisionMailbox($agent));
+            return $this->ready($agent);
         }
 
         $handler = (string) ($this->item['agent_type'] ?? '');
@@ -100,7 +103,26 @@ final class ProvisionOnboardingItemAction
 
         $agent = $this->createFromType($type, $sourceName);
 
-        return $this->result(ProvisionStatusEnum::READY, $agent, $this->provisionMailbox($agent));
+        return $this->ready($agent);
+    }
+
+    /**
+     * @return array{status: string, agent_id: ?int, error: ?string}
+     */
+    private function runSetup(): array
+    {
+        $setup = (string) ($this->item['setup'] ?? '');
+        $hook = OnboardingSetupHookRegistry::resolve($setup);
+        if ($hook === null) {
+            return $this->result(ProvisionStatusEnum::FAILED, error: "Unknown setup \"{$setup}\"");
+        }
+
+        $incomplete = $hook->run($this->app, $this->company, $this->owner);
+
+        return $this->result(
+            $incomplete === null ? ProvisionStatusEnum::READY : ProvisionStatusEnum::FAILED,
+            error: $incomplete,
+        );
     }
 
     private function createFromType(AgentType $type, string $name): Agent
@@ -126,6 +148,37 @@ final class ProvisionOnboardingItemAction
     private function agentUser(string $name): Users
     {
         return new ProvisionAgentUserAction($this->app, $this->company, $name)->execute();
+    }
+
+    /**
+     * The agent exists, so the item is ready; what its extras could not do is noted on it.
+     *
+     * @return array{status: string, agent_id: ?int, error: ?string}
+     */
+    private function ready(Agent $agent): array
+    {
+        $notes = array_filter([$this->provisionMailbox($agent), ...$this->grantSkills($agent)]);
+
+        return $this->result(ProvisionStatusEnum::READY, $agent, $notes === [] ? null : implode(' ', $notes));
+    }
+
+    /**
+     * Onboarding retries also grant missing skills to an agent created by an earlier run.
+     *
+     * @return list<string>
+     */
+    private function grantSkills(Agent $agent): array
+    {
+        $names = array_values(array_filter(
+            array_map(static fn (mixed $name): ?string => Str::trimToNull((string) $name), (array) ($this->item['skills'] ?? [])),
+            static fn (?string $name): bool => $name !== null,
+        ));
+
+        if ($names === []) {
+            return [];
+        }
+
+        return new GrantSkillsByNameAction($agent, $names, $this->owner->getId())->execute();
     }
 
     /**

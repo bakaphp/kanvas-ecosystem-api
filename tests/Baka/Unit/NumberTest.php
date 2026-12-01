@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Baka\Unit;
 
+use Baka\Support\Money;
 use Baka\Support\Number;
 use PHPUnit\Framework\TestCase;
 
@@ -35,5 +36,24 @@ class NumberTest extends TestCase
         $this->assertSame(0.0, Number::ratio(0, 7));
         $this->assertNull(Number::ratio(0, 0));
         $this->assertNull(Number::ratio(3, 0));
+    }
+
+    public function testWithoutTrailingZerosKeepsTheZerosOfAWholeNumber(): void
+    {
+        $this->assertSame('70.5', Number::withoutTrailingZeros(70.5, 8));
+        $this->assertSame('0.0141844', Number::withoutTrailingZeros(1 / 70.5, 8));
+        $this->assertSame('18', Number::withoutTrailingZeros(18.0));
+        $this->assertSame('100', Number::withoutTrailingZeros(100.0));
+        $this->assertSame('100', Number::withoutTrailingZeros(100, 0));
+        $this->assertSame('0', Number::withoutTrailingZeros(0.0));
+    }
+
+    public function testWithoutTrailingZerosTakesStoredDecimalsAndExactSums(): void
+    {
+        $this->assertSame('10', Number::withoutTrailingZeros('10.000000', 6));
+        $this->assertSame('1234567.25', Number::withoutTrailingZeros(1234567.25, 6));
+        $this->assertSame('0.3', Number::withoutTrailingZeros(0.1 + 0.2, 6));
+        $this->assertSame('1.2346', Number::withoutTrailingZeros('1.23455', 4));
+        $this->assertSame('30', Number::withoutTrailingZeros(Money::sum('10.5', '19.5'), 6));
     }
 }

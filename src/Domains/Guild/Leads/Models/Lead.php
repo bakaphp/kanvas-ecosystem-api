@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Models;
 
+use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Contracts\EngageableInterface;
 use Baka\Support\Str;
 use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
@@ -43,6 +45,7 @@ use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesAgentContext;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\FollowUp\Concerns\HasManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Traits\HasFollowUpState;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -81,7 +84,7 @@ use Throwable;
  * @property string $title
  * @property string $firstname
  * @property string $lastname
- * @property string $email
+ * @property string|null $email
  * @property string $phone
  * @property string|null $description
  * @property string $is_duplicate
@@ -90,7 +93,7 @@ use Throwable;
  * @property bool $is_deleted
  * @property Carbon|null $closed_at
  */
-class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext
+class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext, EngageableInterface
 {
     use HasAdminLink;
     use UuidTrait;
@@ -103,8 +106,11 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use HasLightHouseCache;
     use HasEventResources;
     use HasFollowUpState;
+    use HasManualFollowUpPlan;
     use EmitsLedgerEventsForEntity;
     use TracksClosedAt;
+
+    public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
 
     protected $observables = [
         'softDeleting',
@@ -135,6 +141,34 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function getGraphTypeName(): string
     {
         return 'Lead';
+    }
+
+    #[Override]
+    public function getEngagementApp(): AppInterface
+    {
+        return $this->app;
+    }
+
+    #[Override]
+    public function getEngagementCompany(): CompanyInterface
+    {
+        return $this->company;
+    }
+
+    #[Override]
+    public function getEngagementChannelSlug(): string
+    {
+        return (string) $this->uuid;
+    }
+
+    /**
+     * Exactly what PlainData rendered for a Lead before Lead implemented the contract, so every
+     * existing lead template keeps reading the same keys.
+     */
+    #[Override]
+    public function toTemplateData(): array
+    {
+        return array_merge($this->attributesToArray(), $this->getRelations());
     }
 
     #[Override]
@@ -616,12 +650,15 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function toSearchableArray(): array
     {
         $variantInterests = app(LeadVariantInterestProjectionService::class)->build($this);
+        $people = $this->people?->toSearchableArray();
         $lead = [
             'objectID' => "Kanvas\Guild\Leads\Models\Lead::{$this->id}",
             'id' => (string) $this->id,
             'uuid' => (string) $this->uuid,
-            'email' => (string) $this->email ?? $this->people?->email,
-            'phone' => (string) $this->phone ?? $this->people?->getAllPhones()->first()?->phone,
+            'email' => Str::trimToNull($this->email) ?? (string) ($people['email'] ?? ''),
+            'phone' => Str::trimToNull($this->phone) ?? (string) ($people['phone'] ?? ''),
+            'emails' => array_values(array_unique(array_filter([Str::lowerTrim($this->email), ...($people['emails'] ?? [])]))),
+            'phones' => array_values(array_unique([...Str::phoneSearchTerms($this->phone), ...($people['phones'] ?? [])])),
             'title' => (string) $this->title,
             'firstname' => (string) $this->firstname,
             'lastname' => (string) $this->lastname,
@@ -644,7 +681,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
             'status' => $this->status,
             'created_at' => $this->created_at ? $this->created_at->timestamp : null,
             'updated_at' => $this->updated_at ? $this->updated_at->timestamp : null,
-            'people' => $this->people ? $this->people->toSearchableArray() : null,
+            'people' => $people,
             'variant_interests' => $variantInterests['items'],
             'variant_search_text' => $variantInterests['search_text'],
         ];
@@ -768,6 +805,16 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
                     'type' => 'string',
                 ],
                 [
+                    'name' => 'emails',
+                    'type' => 'string[]',
+                    'optional' => true,
+                ],
+                [
+                    'name' => 'phones',
+                    'type' => 'string[]',
+                    'optional' => true,
+                ],
+                [
                     'name' => 'description',
                     'type' => 'string',
                     'optional' => true,
@@ -867,7 +914,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
 
     public function searchQueryBy(): string
     {
-        return 'title,firstname,lastname,email,description';
+        return $this->queryByLiveFields('title,firstname,lastname,email,phones,emails,description');
     }
 
     protected function makeAllSearchableUsing(Builder $query): Builder
@@ -894,7 +941,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
             ]
         );
 
-        $query = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
+        $query = self::traitSearch(Str::phoneSearchQuery((string) $query), $callback)->where('apps_id', $app->getId());
         $user = auth()->user();
 
         /*  if ($user instanceof UserInterface && ! auth()->user()->isAppOwner()) {
@@ -916,6 +963,24 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         }
 
         return $query;
+    }
+
+    /**
+     * LEAD_CONTEXT_INFO is the BDC pipeline's array context, but legacy voice captures left a
+     * plain string in it, which array_merge() and indexing readers can't take. A string comes
+     * back under `voice_context`.
+     *
+     * @return array<string, mixed>
+     */
+    public function getAiContextInfo(): array
+    {
+        $value = $this->get(EnumsConfigurationEnum::LEAD_CONTEXT_INFO->value);
+
+        return match (true) {
+            is_array($value) => $value,
+            is_string($value) && trim($value) !== '' => ['voice_context' => trim($value)],
+            default => [],
+        };
     }
 
     public function getCurrentPipelineStage(): ?PipelineStage
@@ -948,6 +1013,43 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
             $this->pipeline_stage_id = $nextStage->id;
             $this->saveOrFail();
         }
+    }
+
+    /**
+     * The subject every email of this lead threads under: the first outreach writes it, a cold
+     * inbound gives it, replies and follow-ups read it.
+     */
+    public function emailThreadSubject(): ?string
+    {
+        $subject = $this->get(ConfigurationEnum::EMAIL_THREAD_SUBJECT->value);
+
+        return is_string($subject) ? Str::trimToNull($subject) : null;
+    }
+
+    /**
+     * First touch wins: a later email never renames the thread.
+     */
+    public function anchorEmailThread(?string $subject): void
+    {
+        $subject = Str::trimToNull($subject);
+
+        if ($subject !== null && $this->emailThreadSubject() === null) {
+            $this->set(ConfigurationEnum::EMAIL_THREAD_SUBJECT->value, $subject);
+        }
+    }
+
+    /**
+     * The thread subject as a reply carries it, or null when the lead has no thread yet.
+     */
+    public function emailThreadReplySubject(): ?string
+    {
+        $subject = $this->emailThreadSubject();
+
+        if ($subject === null) {
+            return null;
+        }
+
+        return preg_match('/^\s*re:/i', $subject) === 1 ? $subject : 'Re: ' . $subject;
     }
 
     public function hasBeenContacted(): bool
@@ -1004,6 +1106,31 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function canRunAiAgent(): bool
     {
         return ! $this->isAiMuted();
+    }
+
+    /**
+     * Something happened that can change how the AI works this lead (`TriggersEnum` says what): the
+     * `trigger-ai` workflow event, whose app default rule applies the lead's AI mode.
+     *
+     * `$reachOutAppliesMode` is for a lead that was also announced with the `created` event: when an
+     * agent reaches out to the company's new leads, that reach-out gives the lead its mode right before
+     * reading it, so the rule leaves it alone. An import that announces only the trigger keeps the default.
+     *
+     * Fired even on a lead whose writes were switched off: an import that says its lead is new still
+     * means it.
+     */
+    public function announceAiTrigger(int $triggerType, bool $reachOutAppliesMode = false): void
+    {
+        $this->withWorkflows(fn () => $this->fireWorkflow(
+            WorkflowEnum::TRIGGER_AI->value,
+            true,
+            [
+                'app' => $this->app,
+                'company' => $this->company,
+                'trigger_type' => $triggerType,
+                ...($reachOutAppliesMode ? [self::REACH_OUT_APPLIES_MODE => true] : []),
+            ]
+        ));
     }
 
     public function isServiceLead(): bool

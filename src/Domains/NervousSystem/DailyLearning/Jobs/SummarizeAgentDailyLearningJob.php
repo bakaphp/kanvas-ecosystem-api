@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\DailyLearning\Jobs;
 
+use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -17,19 +18,14 @@ use Kanvas\NervousSystem\DailyLearning\Actions\SummarizeAgentDailyLearningAction
 use Throwable;
 
 /**
- * Fans the per-agent daily summarization out onto the agent-runtime queue.
- * Carbon is shipped as ISO-8601 to dodge any Spatie-Data-style serialization
- * surprises on Eloquent models nested in DTOs (we don't have one here, but
- * the discipline keeps job constructors trivially restorable).
- *
- * Retries cost a Gemini call so we don't retry on any LLM/SSH failure — let
- * the action's internal Log::warning paths capture it. Use `--tries=1`
- * implicitly via the framework default; do NOT increase retries casually.
+ * The date travels as ISO-8601 for queue serialization. A single attempt avoids
+ * paying for another LLM call when a later persistence or runtime push fails.
  */
 class SummarizeAgentDailyLearningJob implements ShouldQueue
 {
     use Dispatchable;
     use InteractsWithQueue;
+    use KanvasJobsTrait;
     use Queueable;
     use SerializesModels;
 
@@ -44,13 +40,14 @@ class SummarizeAgentDailyLearningJob implements ShouldQueue
         protected readonly string $cycleDateIso,
         protected readonly bool $dryRun = false,
         protected readonly bool $skipPush = false,
-        protected readonly string $model = 'gemini-3.8-flash',
+        protected readonly ?string $model = null,
     ) {
         $this->onQueue('agent-runtime');
     }
 
     public function handle(): void
     {
+        $this->overwriteAppService($this->app);
         $cycleDate = Carbon::parse($this->cycleDateIso);
 
         try {

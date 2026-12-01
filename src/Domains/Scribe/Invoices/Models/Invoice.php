@@ -5,30 +5,47 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Invoices\Models;
 
 use Baka\Casts\Json;
+use Baka\Contracts\EngageableInterface;
 use Baka\Contracts\PayableInterface;
 use Baka\Observers\ClearsLightHouseCacheObserver;
+use Baka\Support\Money;
 use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Contracts\DeliversApprovalNoticesInterface;
+use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
+use Kanvas\Approvals\Contracts\ReactsToApprovalExpiryInterface;
 use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\Intelligence\FollowUp\Traits\HasFollowUpState;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
+use Kanvas\Scribe\Approvals\Concerns\NotifiesApproversOnSlack;
+use Kanvas\Scribe\Approvals\Concerns\ReturnsToDraftOnApprovalExpiry;
+use Kanvas\Scribe\Approvals\Enums\ApprovalQueueStatusEnum;
+use Kanvas\Scribe\Approvals\Models\ApprovalQueueItem;
+use Kanvas\Scribe\Concerns\HasInternalNotes;
+use Kanvas\Scribe\Delivery\Concerns\IsEngageableDocument;
+use Kanvas\Scribe\Invoices\Actions\AmendInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\MarkInvoicePaidAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceAmendment;
 use Kanvas\Scribe\Invoices\Enums\AgingBucketEnum;
+use Kanvas\Scribe\Invoices\Enums\ConfigurationEnum;
 use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceCollectionStateEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
 use Throwable;
@@ -93,22 +110,30 @@ use Throwable;
  * @property Carbon|null $last_synced_at
  * @property JournalEntryOriginEnum $origin
  * @property int|null $quote_id
+ * @property int|null $order_id
  * @property int|null $parent_invoice_id
  * @property array|null $metadata
  * @property bool $is_deleted
  * @property int|null $users_id
  */
 #[ObservedBy([ClearsLightHouseCacheObserver::class])]
-class Invoice extends BaseModel implements PayableInterface
+class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNoticesInterface, DescribesApprovalDetailsInterface, ReactsToApprovalExpiryInterface, EngageableInterface
 {
     use HasApprovals;
+    use HasInternalNotes;
+    use NotifiesApproversOnSlack;
+    use ReturnsToDraftOnApprovalExpiry;
     use CanUseWorkflow;
     use DynamicSearchableTrait {
         search as public traitSearch;
     }
     use EmitsLedgerEventsForEntity;
+    use HasFollowUpState;
     use HasLightHouseCache;
+    use IsEngageableDocument;
     use UuidTrait;
+
+    public const string EXTERNAL_PAID_HISTORY = 'external_paid_history';
 
     protected $table = 'invoices';
     protected $guarded = [];
@@ -148,6 +173,16 @@ class Invoice extends BaseModel implements PayableInterface
         'metadata' => Json::class,
     ];
 
+    public function scopeOpen(Builder $query): Builder
+    {
+        return $query
+            ->whereIn('document_status', [
+                InvoiceDocumentStatusEnum::ISSUED->value,
+                InvoiceDocumentStatusEnum::SENT->value,
+            ])
+            ->where('balance_due_native', '>', 0);
+    }
+
     public function lines(): HasMany
     {
         return $this->hasMany(InvoiceLine::class, 'invoice_id', 'id')->orderBy('sort_order');
@@ -172,6 +207,12 @@ class Invoice extends BaseModel implements PayableInterface
     {
         return $this->hasMany(self::class, 'parent_invoice_id', 'id')
             ->where('document_type', DocumentTypeEnum::CREDIT_NOTE->value);
+    }
+
+    public function debitNotes(): HasMany
+    {
+        return $this->hasMany(self::class, 'parent_invoice_id', 'id')
+            ->where('document_type', DocumentTypeEnum::DEBIT_NOTE->value);
     }
 
     public function payments(): HasManyThrough
@@ -216,11 +257,58 @@ class Invoice extends BaseModel implements PayableInterface
         new MarkInvoicePaidAction(invoice: $this, user: $user)->execute();
     }
 
-    // ────────── helpers ──────────
-
     public function computeAgingBucket(?Carbon $today = null): AgingBucketEnum
     {
         return AgingBucketEnum::forInvoice($this->due_date, $today ?? Carbon::today());
+    }
+
+    /**
+     * An imported invoice's payments stay in the system it came from, so each time that system reports another
+     * paid amount it is noted here with the day: the only dated trace an as-of report has for them. What the
+     * invoice already had paid before its first note has no day, and is kept as paid on every day.
+     */
+    public function recordExternalPaid(float $paidBase): void
+    {
+        $metadata = $this->metadata ?? [];
+        $history = $metadata[self::EXTERNAL_PAID_HISTORY] ?? [];
+        $paidBefore = (float) $this->getOriginal('paid_base');
+
+        if ($history === [] && $paidBefore > 0) {
+            $history[] = [
+                'at' => null,
+                'paid_base' => $paidBefore,
+            ];
+        }
+
+        $history[] = [
+            'at' => Carbon::now()->toIso8601String(),
+            'paid_base' => $paidBase,
+        ];
+        $metadata[self::EXTERNAL_PAID_HISTORY] = $history;
+        $this->metadata = $metadata;
+    }
+
+    /**
+     * What the source system had reported as paid by then. Null when nothing was ever noted: an invoice imported
+     * before the history was kept.
+     */
+    public function externalPaidAsOf(Carbon $cutoff): ?float
+    {
+        $history = $this->metadata[self::EXTERNAL_PAID_HISTORY] ?? null;
+
+        if ($history === null) {
+            return null;
+        }
+
+        $paid = 0.0;
+
+        foreach ($history as $entry) {
+            if ($entry['at'] === null || Carbon::parse($entry['at'])->lte($cutoff)) {
+                $paid = (float) $entry['paid_base'];
+            }
+        }
+
+        return $paid;
     }
 
     public function isCreditNote(): bool
@@ -228,43 +316,62 @@ class Invoice extends BaseModel implements PayableInterface
         return $this->document_type === DocumentTypeEnum::CREDIT_NOTE;
     }
 
+    public function isDebitNote(): bool
+    {
+        return $this->document_type === DocumentTypeEnum::DEBIT_NOTE;
+    }
+
     /**
-     * Typed view of `metadata.amendments[]` written by AmendInvoiceAction. Returns newest-first.
-     *
-     * Empty array (not null) when the invoice has never been amended — callers can iterate without
-     * null-checks. Malformed entries are silently skipped so a hand-edit to metadata.json can't
-     * crash the operator UI.
+     * Every AmendInvoiceAction call that changed something, newest first. The record is the
+     * `scribe.invoice.amended` ledger event (one per amendment, its own diff only); `metadata.amendments`
+     * is read only for invoices amended before that, and a malformed legacy entry is skipped.
      *
      * @return list<InvoiceAmendment>
      */
     public function amendmentHistory(): array
     {
-        $raw = $this->metadata['amendments'] ?? [];
-        if (! is_array($raw)) {
-            return [];
+        $fromLedger = LedgerEvent::query()
+            ->where('apps_id', $this->apps_id)
+            ->where('companies_id', $this->companies_id)
+            ->where('source_entity_type', self::class)
+            ->where('source_entity_id', $this->getId())
+            ->where('event_type', AmendInvoiceAction::LEDGER_EVENT)
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (LedgerEvent $event): ?InvoiceAmendment => $this->toAmendment([
+                ...(array) $event->payload,
+                'amended_at' => $event->occurred_at?->toIso8601String(),
+            ]))
+            ->filter()
+            ->values()
+            ->all();
+
+        $legacy = $this->metadata['amendments'] ?? [];
+        $fromMetadata = is_array($legacy)
+            ? array_values(array_filter(array_map(
+                fn (mixed $entry): ?InvoiceAmendment => is_array($entry) ? $this->toAmendment($entry) : null,
+                array_reverse($legacy),
+            )))
+            : [];
+
+        return [...$fromLedger, ...$fromMetadata];
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     */
+    private function toAmendment(array $entry): ?InvoiceAmendment
+    {
+        try {
+            return new InvoiceAmendment(
+                amended_at: Carbon::parse((string) ($entry['amended_at'] ?? '')),
+                amended_by_users_id: isset($entry['amended_by_users_id']) ? (int) $entry['amended_by_users_id'] : null,
+                reason: (string) ($entry['reason'] ?? ''),
+                changes: is_array($entry['changes'] ?? null) ? $entry['changes'] : [],
+            );
+        } catch (Throwable) {
+            return null;
         }
-
-        $out = [];
-        foreach (array_reverse($raw) as $entry) {
-            if (! is_array($entry)) {
-                continue;
-            }
-
-            try {
-                $out[] = new InvoiceAmendment(
-                    amended_at: Carbon::parse((string) ($entry['amended_at'] ?? '')),
-                    amended_by_users_id: isset($entry['amended_by_users_id'])
-                        ? (int) $entry['amended_by_users_id']
-                        : null,
-                    reason: (string) ($entry['reason'] ?? ''),
-                    changes: is_array($entry['changes'] ?? null) ? $entry['changes'] : [],
-                );
-            } catch (Throwable) {
-                continue;
-            }
-        }
-
-        return $out;
     }
 
     public function hasBeenAmended(): bool
@@ -272,15 +379,82 @@ class Invoice extends BaseModel implements PayableInterface
         return $this->amendmentHistory() !== [];
     }
 
+    /**
+     * What a tenant with no approval policy waits on (RequestApprovalAction falls back to the legacy
+     * queue for it). `pendingApprovals()` never sees these rows.
+     *
+     * @return Builder<ApprovalQueueItem>
+     */
+    public function pendingLegacyApprovals(): Builder
+    {
+        return ApprovalQueueItem::query()
+            ->where('apps_id', $this->apps_id)
+            ->where('companies_id', $this->companies_id)
+            ->where('target_type', 'invoice')
+            ->where('target_id', $this->getId())
+            ->where('status', ApprovalQueueStatusEnum::PENDING->value);
+    }
+
+    /** The billing schedule that made this invoice, from the tag RunBillingScheduleAction leaves on it. */
+    public function billingScheduleId(): ?int
+    {
+        $id = $this->metadata['billing_schedule_id'] ?? null;
+
+        return $id !== null ? (int) $id : null;
+    }
+
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Organization::class, 'customer_organization_id', 'id');
+    }
+
+    /**
+     * The Souk order this invoice bills (B2B: one order, N invoices). Cross-connection, so never
+     * `whereHas('order')` — it is silently empty; filter on `order_id` instead.
+     */
+    public function order(): BelongsTo
+    {
+        return $this->belongsTo(Order::class, 'order_id', 'id');
     }
 
     #[Override]
     public function getGraphTypeName(): string
     {
         return 'ScribeInvoice';
+    }
+
+    protected function approvalNoun(): string
+    {
+        return 'invoice';
+    }
+
+    /**
+     * AR has its own Slack-connected agent; unset falls back to the AP notifier.
+     */
+    protected function approvalNotifierSettingKey(): string
+    {
+        return ConfigurationEnum::AR_SLACK_NOTIFIER_AGENT_ID->value;
+    }
+
+    #[Override]
+    public function approvalDetails(): array
+    {
+        return [
+            'party' => $this->billable_display_name ?? $this->customer?->name,
+            'amount' => (float) $this->total_native,
+            'currency' => $this->currency,
+            'due_date' => $this->due_date?->toDateString(),
+        ];
+    }
+
+    protected function approvalNoticeBody(): string
+    {
+        $customer = $this->approvalDetails()['party'] ?? 'Unknown customer';
+
+        return "You have an AR invoice pending approval:\nCustomer: {$customer}\nAmount: "
+            . Money::format((float) $this->total_native, $this->currency)
+            . ($this->notes !== null && $this->notes !== '' ? "\nMemo: {$this->notes}" : '')
+            . "\nInvoice ID (Kanvas): {$this->getKey()}";
     }
 
     protected function sourceDomainForLedger(): string
@@ -306,7 +480,7 @@ class Invoice extends BaseModel implements PayableInterface
     public function toSearchableArray(): array
     {
         return [
-            'objectID' => "Kanvas\Scribe\Invoices\Models\Invoice::{$this->id}",
+            'objectID' => self::class . "::{$this->id}",
             'id' => (string) $this->id,
             'uuid' => (string) $this->uuid,
             'apps_id' => $this->apps_id,

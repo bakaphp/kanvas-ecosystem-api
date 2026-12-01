@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Actions;
 
+use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Models\BaseModel;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction as CreateSocialMessageAction;
@@ -28,6 +30,7 @@ abstract class RecordEntityNoteAction
      *                               is private, so an audit note stays out of the feed); pass a value to override
      *                               it for this one note.
      * @param  string  $messageTypeVerb  Give a note kind its own verb when readers must filter it out of (or find it in) the activity.
+     * @param  list<Filesystem>  $files  Files already stored, attached to the note as they are.
      */
     public function execute(
         string $body,
@@ -35,7 +38,9 @@ abstract class RecordEntityNoteAction
         ?Users $actingUser = null,
         bool $fromIa = true,
         ?bool $isPublic = null,
-        string $messageTypeVerb = 'system'
+        string $messageTypeVerb = 'system',
+        ?string $slug = null,
+        array $files = []
     ): ?Message {
         try {
             $entity = $this->entity();
@@ -67,6 +72,7 @@ abstract class RecordEntityNoteAction
                 type: $messageType,
                 message: $messagePayload->toArray(),
                 is_public: (int) $isPublic,
+                slug: $slug,
             );
 
             $note = new CreateSocialMessageAction(
@@ -74,6 +80,10 @@ abstract class RecordEntityNoteAction
                 SystemModulesRepository::getByModelName($entity::class, $entity->app),
                 $entity->getId(),
             )->execute();
+
+            foreach ($files as $file) {
+                $note->addFile($file, $file->name);
+            }
 
             $channel->addMessage($note);
             $note->addTag($tag);
@@ -84,5 +94,16 @@ abstract class RecordEntityNoteAction
 
             return null;
         }
+    }
+
+    public function recordAiControl(string $body): ?Message
+    {
+        return $this->execute(
+            body: $body,
+            tag: LeadMessageTypeEnum::AI_CONTROL->value,
+            actingUser: $this->entity()->user,
+            fromIa: false,
+            messageTypeVerb: LeadMessageTypeEnum::AI_CONTROL->value,
+        );
     }
 }

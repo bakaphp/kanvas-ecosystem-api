@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\OpenCode;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\CodingHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
@@ -90,12 +91,14 @@ class OpenCodeHarness implements CodingHarness
         $turnOffset = (int) $session->turn_offset;
         $currentTurnIdle = array_slice($idle, $turnOffset);
         $questions = $this->mapForms($forms);
-        $error = $this->lastError($currentTurnIdle, $this->currentTurn($assistant, $idle, $turnOffset));
+        $currentTurn = $this->currentTurn($assistant, $idle, $turnOffset);
+        $settledIdle = $this->settledIdle($page['messages'], $currentTurnIdle);
+        $error = $this->lastError($settledIdle, $currentTurn);
 
         return new HarnessTick(
             status: $this->resolveStatus(
                 $assistant,
-                $currentTurnIdle,
+                $settledIdle,
                 $permissions,
                 $questions,
                 $error
@@ -110,7 +113,86 @@ class OpenCodeHarness implements CodingHarness
             error: $error,
             closedTurns: count($idle),
             lastSaid: $this->lastSaid($assistant),
+            turnReply: $this->lastSaid($currentTurn),
+            activity: $this->latestStep($currentTurn, $this->directory($session)),
+            turnStartedAt: $this->turnStartedAt($currentTurn),
         );
+    }
+
+    /**
+     * @param list<array<string, mixed>> $currentTurn
+     */
+    private function latestStep(array $currentTurn, ?string $directory): ?string
+    {
+        foreach (array_reverse($currentTurn) as $message) {
+            $content = is_array($message['content'] ?? null) ? $message['content'] : [];
+
+            foreach (array_reverse($content) as $part) {
+                if (is_array($part) && ($part['type'] ?? '') === 'tool') {
+                    return $this->describeStep($part, $directory);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * A 2.2 tool part is `{name, state: {input}}`. The patch tool names its file only inside the patch text.
+     *
+     * @param array<string, mixed> $part
+     */
+    private function describeStep(array $part, ?string $directory): string
+    {
+        $tool = is_string($part['name'] ?? null) ? $part['name'] : 'a tool';
+        $input = is_array($part['state']['input'] ?? null) ? $part['state']['input'] : [];
+        $patched = is_string($input['patchText'] ?? null)
+            && preg_match('/^\*\*\* (?:Add|Update|Delete) File: (.+)$/m', $input['patchText'], $match) === 1
+            ? trim($match[1])
+            : null;
+        $path = $input['filePath'] ?? $input['path'] ?? $patched;
+        $path = is_string($path) ? ($directory !== null ? Str::after($path, rtrim($directory, '/') . '/') : $path) : null;
+        $command = is_string($input['command'] ?? null) ? trim(strtok($input['command'], "\n") ?: '') : '';
+
+        return match (true) {
+            in_array($tool, ['shell', 'bash'], true) && $command !== '' => 'running `' . Str::limit($command, 80) . '`',
+            $tool === 'read' && $path !== null => 'reading `' . $path . '`',
+            in_array($tool, ['edit', 'write', 'patch', 'multiedit', 'apply_patch'], true) => 'editing ' . ($path !== null ? '`' . $path . '`' : 'files'),
+            in_array($tool, ['grep', 'glob', 'list', 'codesearch'], true) => 'searching the code',
+            default => 'using ' . $tool,
+        };
+    }
+
+    /**
+     * opencode writes `time.created` in milliseconds.
+     *
+     * @param list<array<string, mixed>> $currentTurn
+     */
+    private function turnStartedAt(array $currentTurn): ?int
+    {
+        $times = self::createdTimes($currentTurn);
+
+        return $times === [] ? null : intdiv(min($times), 1000);
+    }
+
+    /**
+     * @param array<string, mixed> $message
+     */
+    private static function createdAt(array $message): int
+    {
+        return (int) ($message['time']['created'] ?? 0);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $messages
+     * @return list<int>
+     */
+    private static function createdTimes(array $messages): array
+    {
+        return array_values(array_filter(
+            array_map(self::createdAt(...), $messages),
+            static fn (int $at): bool => $at > 0
+        ));
     }
 
     /**
@@ -124,9 +206,26 @@ class OpenCodeHarness implements CodingHarness
     {
         $messages = [];
         $cursor = null;
+        $restarted = false;
 
         for ($pages = 0; $pages < self::MAX_MESSAGE_PAGES; $pages++) {
-            $page = $this->client->messages($sessionId, $cursor, self::MESSAGE_PAGE_SIZE);
+            try {
+                $page = $this->client->messages($sessionId, $cursor, self::MESSAGE_PAGE_SIZE);
+            } catch (HarnessTransportException $e) {
+                // A cursor only goes stale between two pages of one read, when the runtime compacted
+                // or restarted in the gap. The history is still there; it just has to be read from the
+                // top again. Once — a second InvalidCursorError is a real fault.
+                if ($restarted || ! self::isApiError($e, 'InvalidCursor')) {
+                    throw $e;
+                }
+
+                $restarted = true;
+                $messages = [];
+                $cursor = null;
+
+                continue;
+            }
+
             $messages = [...$messages, ...$page['messages']];
 
             if (count($page['messages']) < self::MESSAGE_PAGE_SIZE || $page['cursor'] === $cursor) {
@@ -178,7 +277,7 @@ class OpenCodeHarness implements CodingHarness
         } catch (HarnessTransportException $e) {
             // Answering twice is PermissionNotFoundError. Someone else decided first, which is a race
             // we tolerate rather than an error worth surfacing.
-            if (! str_contains($e->getMessage(), 'PermissionNotFound')) {
+            if (! self::isApiError($e, 'PermissionNotFound')) {
                 throw $e;
             }
         }
@@ -217,7 +316,14 @@ class OpenCodeHarness implements CodingHarness
             );
         }
 
-        $this->client->replyForm($sessionId, $questionId, [$keys[0] => $answer]);
+        try {
+            $this->client->replyForm($sessionId, $questionId, [$keys[0] => $answer]);
+        } catch (HarnessTransportException $e) {
+            // The form's twin of PermissionNotFound: somebody answered first, the session has moved on.
+            if (! self::isApiError($e, 'FormAlreadySettled')) {
+                throw $e;
+            }
+        }
     }
 
     #[Override]
@@ -303,6 +409,27 @@ class OpenCodeHarness implements CodingHarness
     }
 
     /**
+     * The current turn's idles, or none while a prompt or step is newer than the last of them: a message
+     * that reaches the runtime after a turn's `idle` starts another turn, and that idle must not end it,
+     * or the chat delivers the old reply and stops polling the turn still running.
+     *
+     * @param list<array<string, mixed>> $messages
+     * @param list<array<string, mixed>> $currentTurnIdle
+     * @return list<array<string, mixed>>
+     */
+    private function settledIdle(array $messages, array $currentTurnIdle): array
+    {
+        $lastIdleAt = max([0, ...self::createdTimes($currentTurnIdle)]);
+        $workAfterIt = array_filter(
+            $messages,
+            static fn (array $message): bool => in_array($message['type'] ?? '', ['user', 'assistant'], true)
+                && self::createdAt($message) > $lastIdleAt
+        );
+
+        return $workAfterIt === [] ? $currentTurnIdle : [];
+    }
+
+    /**
      * @param list<array<string, mixed>> $assistant
      * @param list<array<string, mixed>> $idle
      * @param list<array<string, mixed>> $permissions
@@ -377,13 +504,13 @@ class OpenCodeHarness implements CodingHarness
         $ordered = $assistant;
         usort(
             $ordered,
-            static fn (array $a, array $b): int => ((int) ($a['time']['created'] ?? 0)) <=> ((int) ($b['time']['created'] ?? 0))
+            static fn (array $a, array $b): int => self::createdAt($a) <=> self::createdAt($b)
         );
 
         $narration = [];
 
         foreach ($ordered as $message) {
-            $createdAt = (int) ($message['time']['created'] ?? 0);
+            $createdAt = self::createdAt($message);
 
             if ($lastMessageAt !== null && $createdAt <= $lastMessageAt) {
                 continue;
@@ -426,17 +553,9 @@ class OpenCodeHarness implements CodingHarness
      */
     private function newestMessageAt(array $assistant): ?int
     {
-        $newest = null;
+        $times = self::createdTimes($assistant);
 
-        foreach ($assistant as $message) {
-            $createdAt = (int) ($message['time']['created'] ?? 0);
-
-            if ($createdAt > 0 && ($newest === null || $createdAt > $newest)) {
-                $newest = $createdAt;
-            }
-        }
-
-        return $newest;
+        return $times === [] ? null : max($times);
     }
 
     /**
@@ -479,11 +598,43 @@ class OpenCodeHarness implements CodingHarness
                 id: $id,
                 action: (string) ($permission['action'] ?? 'unknown'),
                 resources: is_array($resources) ? array_values(array_filter($resources, 'is_string')) : [],
-                callId: is_string($permission['source']['callID'] ?? null) ? $permission['source']['callID'] : null,
+                callId: $this->permissionCallId($permission),
             );
         }
 
         return $mapped;
+    }
+
+    /**
+     * The transport folds the API's `{_tag: "XError"}` body into the exception message, so the tag is
+     * the only stable thing to match on — status codes differ between the errors that mean "already
+     * decided" (404, 409) and the ones that mean "stop" (400).
+     */
+    private static function isApiError(HarnessTransportException $e, string $tag): bool
+    {
+        return str_contains($e->getMessage(), $tag);
+    }
+
+    /**
+     * `source.id` from 2.2.0; `source.callID` on 2.0.16.
+     *
+     * @param array<string, mixed> $permission
+     */
+    private function permissionCallId(array $permission): ?string
+    {
+        $source = $permission['source'] ?? null;
+
+        if (! is_array($source)) {
+            return null;
+        }
+
+        foreach (['id', 'callID'] as $key) {
+            if (is_string($source[$key] ?? null) && $source[$key] !== '') {
+                return $source[$key];
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -525,35 +676,36 @@ class OpenCodeHarness implements CodingHarness
      * v2 ends every turn with an `idle` message carrying its outcome, so a failure is a fact on the
      * conversation rather than something inferred.
      *
-     * The idle message may carry the error, but on 2.0.16 it does not: a provider that answers 402 leaves
-     * a bare `{outcome: "failed"}` idle and puts the structured error — type, message, HTTP status — on
-     * the assistant message it ended (`finish: "error"`). Without that fallback an out-of-credits run
-     * reads the same as any other failure.
+     * The idle message carries the error from 2.2.0 on; 2.0.16 left a bare `{outcome: "failed"}` idle and
+     * put the structured error — type, message, HTTP status — on the assistant message it ended
+     * (`finish: "error"`). Both are read, idle first, so an out-of-credits run never reads the same as
+     * any other failure on either version.
+     *
+     * `interrupted` is the outcome of a turn Kanvas itself cut short (the time or cost limit, a cancel):
+     * every caller that interrupts either stops polling or moves `turn_offset` past this idle, so it is
+     * reported like any other non-success here rather than special-cased on a guess about who did it.
      *
      * It is still not the whole story: a provider that cannot be resolved never reaches the API at all
      * and appears only in the container log. Absence of an error here is not evidence of health — the
      * poller's wall clock is what catches the rest.
+     *
+     * Only the newest idle decides: a turn the person stopped, followed by one that succeeded, succeeded.
      *
      * @param list<array<string, mixed>> $idle      the current turn's idle messages
      * @param list<array<string, mixed>> $assistant the current turn's assistant messages
      */
     private function lastError(array $idle, array $assistant): ?string
     {
-        $error = null;
+        $newest = $idle === [] ? [] : $idle[array_key_last($idle)];
+        $outcome = $newest['outcome'] ?? null;
 
-        foreach ($idle as $message) {
-            $outcome = $message['outcome'] ?? null;
-
-            if (! is_string($outcome) || $outcome === 'succeeded') {
-                continue;
-            }
-
-            $error = $this->describeError($message['error'] ?? null)
-                ?? $this->lastAssistantError($assistant)
-                ?? 'the run ended as "' . $outcome . '"';
+        if (! is_string($outcome) || $outcome === 'succeeded') {
+            return null;
         }
 
-        return $error;
+        return $this->describeError($newest['error'] ?? null)
+            ?? $this->lastAssistantError($assistant)
+            ?? 'the run ended as "' . $outcome . '"';
     }
 
     /**
@@ -600,11 +752,11 @@ class OpenCodeHarness implements CodingHarness
      */
     private function currentTurn(array $messages, array $idle, int $turnOffset): array
     {
-        $turnStartedAt = (int) ($idle[$turnOffset - 1]['time']['created'] ?? 0);
+        $turnStartedAt = self::createdAt($idle[$turnOffset - 1] ?? []);
 
         return array_values(array_filter(
             $messages,
-            static fn (array $message): bool => (int) ($message['time']['created'] ?? 0) > $turnStartedAt
+            static fn (array $message): bool => self::createdAt($message) > $turnStartedAt
         ));
     }
 }

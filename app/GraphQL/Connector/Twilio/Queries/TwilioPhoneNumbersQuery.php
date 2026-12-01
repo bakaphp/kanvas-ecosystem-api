@@ -7,7 +7,7 @@ namespace App\GraphQL\Connector\Twilio\Queries;
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Contracts\CompanyInterface;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\Twilio\Actions\ListCompanyPhoneNumbersAction;
+use Kanvas\Connectors\Twilio\Services\CompanyPhoneNumbersService;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
@@ -31,7 +31,7 @@ class TwilioPhoneNumbersQuery
         $ctx = $this->actingContext();
 
         try {
-            $numbers = new ListCompanyPhoneNumbersAction($ctx->company)->execute();
+            $numbers = new CompanyPhoneNumbersService($ctx->company)->list();
         } catch (Throwable) {
             return [];
         }
@@ -45,6 +45,42 @@ class TwilioPhoneNumbersQuery
                 $assigned[AgentsRepository::normalizePhoneNumber((string) $n['phone_number'])]
             ),
         ));
+    }
+
+    /**
+     * Where the number picker's list comes from, and why it is empty when it is — the picker
+     * itself stays best-effort and silent.
+     *
+     * @param array<string, mixed> $args
+     *
+     * @return array<string, mixed>
+     */
+    public function source(mixed $root, array $args): array
+    {
+        $ctx = $this->actingContext();
+        $source = [
+            'provider' => 'twilio',
+            'company_name' => $ctx->company->name,
+            'account_name' => null,
+            'account_sid_suffix' => null,
+            'number_count' => 0,
+            'error' => null,
+        ];
+
+        try {
+            $service = new CompanyPhoneNumbersService($ctx->company);
+            $account = $service->account();
+            $numbers = $service->list();
+        } catch (Throwable $e) {
+            return [...$source, 'error' => $e->getMessage()];
+        }
+
+        return [
+            ...$source,
+            'account_name' => $account['friendly_name'],
+            'account_sid_suffix' => $account['sid_suffix'],
+            'number_count' => count($numbers),
+        ];
     }
 
     /**

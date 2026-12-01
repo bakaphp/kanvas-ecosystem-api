@@ -11,6 +11,7 @@ use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
+use Tests\Traits\ManagesAppSettings;
 
 /**
  * Serial because it writes app settings, which live in Redis as well as `ecosystem` and are therefore
@@ -20,6 +21,7 @@ use Tests\TestCase;
 class SessionConfigBuilderTest extends TestCase
 {
     use DatabaseTransactions;
+    use ManagesAppSettings;
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
@@ -29,31 +31,14 @@ class SessionConfigBuilderTest extends TestCase
     private const string ENV_VAR = 'KANVAS_TEST_PROVIDER_KEY';
     private const string API_KEY = 'sk-test-never-written-to-disk-9f3a';
 
-    /** @var array<string, mixed> */
-    private array $originalAppSettings = [];
-
     protected function setUp(): void
     {
         parent::setUp();
 
-        $app = app(Apps::class);
-
-        // Only the `ecosystem` half of a setting is inside the test transaction, so whatever this app
-        // already had has to be put back by hand.
-        foreach ($this->managedSettings() as $setting) {
-            $this->originalAppSettings[$setting->value] = $app->get($setting->value);
-        }
-    }
-
-    protected function tearDown(): void
-    {
-        $app = app(Apps::class);
-
-        foreach ($this->originalAppSettings as $key => $value) {
-            $value === null ? $app->del($key) : $app->set($key, $value);
-        }
-
-        parent::tearDown();
+        $this->rememberAppSettings(...array_map(
+            static fn (ConfigurationEnum $setting): string => $setting->value,
+            $this->managedSettings()
+        ));
     }
 
     public function testInstructionsNameTheKanvasOwnedFilesAndTheRepositoryHouseRules(): void
@@ -71,6 +56,12 @@ class SessionConfigBuilderTest extends TestCase
 
         $this->assertSame('deny', $bash['*']);
         $this->assertSame('allow', $bash['git *']);
+
+        // A JavaScript repository's toolchain is whichever package manager it uses: a job on a yarn
+        // repository was denied `yarn test` while `npm test` would have run (job 2403, 2026-11-05).
+        foreach (['npm *', 'npx *', 'yarn *', 'pnpm *'] as $packageManager) {
+            $this->assertSame('allow', $bash[$packageManager], $packageManager);
+        }
     }
 
     public function testProviderIsDeclaredOpenAiCompatibleAndTheApiKeyNeverReachesTheFile(): void
@@ -81,6 +72,7 @@ class SessionConfigBuilderTest extends TestCase
         $app->set(ConfigurationEnum::PROVIDER_BASE_URL->value, self::BASE_URL);
         $app->set(ConfigurationEnum::PROVIDER_ENV_VAR->value, self::ENV_VAR);
         $app->set(ConfigurationEnum::PROVIDER_API_KEY->value, self::API_KEY);
+        $app->del(ConfigurationEnum::PROVIDER_NPM->value);
 
         $builder = new SessionConfigBuilder($app);
         $config = $builder->toArray();
@@ -114,6 +106,85 @@ class SessionConfigBuilderTest extends TestCase
         $this->assertSame('deny', $bash['* config/*']);
     }
 
+    public function testXcodeToolsExtendTheBashAllowListAndPreAnswerDotenvReads(): void
+    {
+        $permission = new SessionConfigBuilder(app(Apps::class), hostTools: ['xcode'])->toArray()['permission'];
+        $bash = $permission['bash'];
+
+        $this->assertSame('*', array_key_first($bash));
+        $this->assertSame('deny', $bash['*']);
+        $this->assertSame('allow', $bash['xcrun *']);
+        $this->assertSame('allow', $bash['xcodebuild *']);
+        $this->assertSame('allow', $bash['open -a *Device*Hub*']);
+        $this->assertSame('allow', $permission['read']['**/.xcode.env*']);
+
+        foreach (['brew *', 'sudo *', 'osascript *', 'launchctl *'] as $escape) {
+            $this->assertArrayNotHasKey($escape, $bash);
+        }
+    }
+
+    public function testAppStoreConnectExtendsTheAllowListWithoutTheAccountCommands(): void
+    {
+        $repository = new CodingRepository(
+            slug: 'quorum',
+            cloneUrl: 'https://git.example.test/acme/quorum.git',
+            protectedPaths: ['credentials/'],
+        );
+
+        $builder = new SessionConfigBuilder(app(Apps::class), $repository, hostTools: ['xcode', 'asc']);
+        $bash = $builder->toArray()['permission']['bash'];
+        $keys = array_keys($bash);
+
+        $this->assertSame('deny', $bash['*']);
+        $this->assertSame('allow', $bash['xcrun *']);
+        $this->assertSame(
+            ['asc *', 'asc web *', 'asc * web *', 'asc auth *', 'asc * auth *'],
+            array_values(array_filter($keys, static fn (string $key): bool => str_starts_with($key, 'asc ')))
+        );
+        $this->assertSame('allow', $bash['asc *']);
+
+        foreach (['asc web *', 'asc * web *', 'asc auth *', 'asc * auth *'] as $deny) {
+            $this->assertSame('deny', $bash[$deny], $deny);
+        }
+
+        $this->assertGreaterThan(array_search('asc *', $keys, true), array_search('* credentials/*', $keys, true));
+    }
+
+    public function testNoHostToolsLeavesPermissionsUnchanged(): void
+    {
+        $permission = new SessionConfigBuilder(app(Apps::class))->toArray()['permission'];
+
+        $this->assertArrayNotHasKey('read', $permission);
+        $this->assertArrayNotHasKey('xcrun *', $permission['bash']);
+        $this->assertArrayNotHasKey('asc *', $permission['bash']);
+    }
+
+    /**
+     * opencode takes the LAST matching rule, so a protected path's deny has to come after the allows
+     * a host tool set adds, or `xcrun … credentials/…` walks straight through.
+     */
+    public function testProtectedPathsStayDeniedWithXcodeTools(): void
+    {
+        $repository = new CodingRepository(
+            slug: 'quorum',
+            cloneUrl: 'https://git.example.test/acme/quorum.git',
+            protectedPaths: ['credentials/'],
+        );
+
+        $permission = new SessionConfigBuilder(app(Apps::class), $repository, hostTools: ['xcode'])->toArray()['permission'];
+        $bash = $permission['bash'];
+        $keys = array_keys($bash);
+
+        $this->assertSame('deny', $bash['* credentials/*']);
+        $this->assertGreaterThan(array_search('xcrun *', $keys, true), array_search('* credentials/*', $keys, true));
+
+        // The dotenv allow must not reopen `credentials/.env` to the read tool.
+        $read = $permission['read'];
+        $readKeys = array_keys($read);
+        $this->assertSame('deny', $read['*credentials/*']);
+        $this->assertGreaterThan(array_search('**/.env*', $readKeys, true), array_search('*credentials/*', $readKeys, true));
+    }
+
     /**
      * @return list<ConfigurationEnum>
      */
@@ -125,6 +196,7 @@ class SessionConfigBuilderTest extends TestCase
             ConfigurationEnum::PROVIDER_BASE_URL,
             ConfigurationEnum::PROVIDER_ENV_VAR,
             ConfigurationEnum::PROVIDER_API_KEY,
+            ConfigurationEnum::PROVIDER_NPM,
         ];
     }
 }

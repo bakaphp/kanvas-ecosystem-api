@@ -4,34 +4,29 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Providers;
 
-use NeuronAI\Chat\Messages\SystemMessage;
-use NeuronAI\Providers\AIProviderInterface;
+use Aws\BedrockRuntime\Exception\BedrockRuntimeException;
+use Kanvas\Intelligence\Agents\Services\LlmHttpRetryService;
 use NeuronAI\Router\RouterProvider;
 use Override;
+use Throwable;
 
-/**
- * neuron-core/router 2.1.0 accepts a SystemMessage in systemPrompt() but stores it in a `?string`
- * property, so the first turn through a failover chain dies with a TypeError once Neuron 4 hands it
- * the agent's SystemMessage. The prompt is kept here as given, message and all, and handed to each
- * provider the same way.
- */
 final class KanvasRouterProvider extends RouterProvider
 {
-    private SystemMessage|string|null $instructions = null;
-
+    /**
+     * Bedrock uses AWS SDK exceptions rather than Neuron's HttpException. A 408 is its
+     * ModelTimeoutException: the model had no capacity for the request, which the SDK does not retry
+     * and a second model answers at once (KANVAS-ECOSYSTEM-70B).
+     */
     #[Override]
-    public function systemPrompt(SystemMessage|string|null $prompt): AIProviderInterface
+    protected function defaultFallbackStrategy(Throwable $e): bool
     {
-        $this->instructions = $prompt;
+        if (! $e instanceof BedrockRuntimeException) {
+            return parent::defaultFallbackStrategy($e);
+        }
 
-        return $this;
-    }
+        $status = $e->getStatusCode();
 
-    #[Override]
-    protected function prepare(string $name): AIProviderInterface
-    {
-        return $this->providers[$name]
-            ->systemPrompt($this->instructions)
-            ->setTools($this->tools);
+        return $e->isConnectionError()
+            || ($status !== null && LlmHttpRetryService::isTransientStatus($status));
     }
 }

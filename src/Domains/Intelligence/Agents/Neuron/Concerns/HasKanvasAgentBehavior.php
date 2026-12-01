@@ -11,19 +11,28 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Summary\Actions\PrepareLeadTurnMemoryAction;
+use Kanvas\Guild\Leads\Summary\LeadSummaryRepository;
+use Kanvas\Guild\Leads\Summary\LeadTurnMemory;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasChatHistory;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
+use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
+use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserSession;
 use Kanvas\Intelligence\Agents\Neuron\Browser\BrowserSessionFactory;
+use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\CancelsOnRequestMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\KanvasToolSearchMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Middleware\PendingInboundHistoryMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Nodes\BoundedToolNode;
+use Kanvas\Intelligence\Agents\Neuron\Observability\TurnSetupStage;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Stores\KanvasMessageStore;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Capability\SkillsToolkit;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\CurrentTimeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\RenderArtifactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\DynamicSubAgentTool;
@@ -34,7 +43,9 @@ use Kanvas\Intelligence\Agents\Support\AgentReadAccessCompanies;
 use Kanvas\Intelligence\Agents\Traits\HasTemporalContext;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\Tool;
+use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Scheduling\Services\ScheduledActionTimezoneResolver;
 use Kanvas\Users\Models\Users;
@@ -44,8 +55,12 @@ use NeuronAI\Agent\Nodes\ToolNode;
 use NeuronAI\Agent\SystemPrompt;
 use NeuronAI\Chat\History\InMemoryMessageStore;
 use NeuronAI\Chat\History\MessageStoreInterface;
+use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
+use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Message;
+use NeuronAI\Chat\Messages\SystemMessage;
 use NeuronAI\Exceptions\ToolException;
+use NeuronAI\Exceptions\ToolRunsExceededException;
 use NeuronAI\Providers\AIProviderInterface;
 use NeuronAI\Tools\ProviderToolInterface;
 use NeuronAI\Tools\ToolCall;
@@ -94,6 +109,7 @@ trait HasKanvasAgentBehavior
         'render_artifact',
         'build_admin_link',
         'capability_lookup',
+        'load_skill',
         'tool_search',
     ];
 
@@ -127,12 +143,29 @@ trait HasKanvasAgentBehavior
     /** @var list<string> Attachment URLs/paths (image/audio/PDF) on the current turn's user prompt. */
     protected array $turnMedia = [];
     protected bool $privateUserTurn = false;
+    protected bool $unattendedTurn = false;
     protected bool $rendersArtifacts = false;
+    protected ?int $inboundMessageId = null;
+    protected ?string $turnId = null;
+
+    /** @var list<int> */
+    protected array $inboundMessageIds = [];
+
+    /** Set by resources() when the turn runs on a lead with the rolling summary on; read by the recall. */
+    protected ?LeadTurnMemory $leadTurnMemory = null;
 
     /**
      * Built lazily at tool wiring: the mention job names the human after setConfiguration().
      */
     private ?CompanyScope $companyScope = null;
+
+    /** Decided once per configuration: instructions() and context() must agree on where the time goes. */
+    private ?bool $timeWithTheQuestion = null;
+
+    /** Read once per configuration: getTools() runs more than once per turn. */
+    private ?SkillsToolkit $skillsToolkit = null;
+
+    private bool $skillsToolkitResolved = false;
 
     public function setConfiguration(Agent $agent, ?Model $entity = null, ?Users $user = null): void
     {
@@ -151,6 +184,9 @@ trait HasKanvasAgentBehavior
         $this->company = $agent->companyFor($user);
         $this->user = $user;
         $this->companyScope = null;
+        $this->timeWithTheQuestion = null;
+        $this->skillsToolkit = null;
+        $this->skillsToolkitResolved = false;
     }
 
     protected function companyScope(): ?CompanyScope
@@ -229,6 +265,22 @@ trait HasKanvasAgentBehavior
     }
 
     /**
+     * requestingHuman() falls back to the turn's actor, which on inbound-email and scheduled turns is the
+     * agent's own user or the company AI user. Tools that book money or answer DGII must not load on those
+     * turns, or an outside sender's email could trigger them; this returns null there.
+     */
+    public function personAsking(): ?Users
+    {
+        $human = $this->requestingHuman();
+
+        if ($human === null || $this->agent === null) {
+            return null;
+        }
+
+        return KanvasConversationStore::actsAsAi($human, $this->agent) ? null : $human;
+    }
+
+    /**
      * A cancelled turn leaves the person's message in the transcript but out of the model's window, so
      * the resend is the only copy the agent answers; the durable run is abandoned so the thread takes it.
      */
@@ -286,9 +338,48 @@ trait HasKanvasAgentBehavior
         $this->turnMedia = array_values($media);
     }
 
+    public function setInboundMessageId(?int $messageId, array $burstMessageIds = []): void
+    {
+        $this->inboundMessageId = $messageId;
+        $this->inboundMessageIds = array_values(array_unique(array_map('intval', array_filter([
+            $messageId,
+            ...$burstMessageIds,
+        ]))));
+    }
+
+    public function setTurnId(?string $turnId): void
+    {
+        $this->turnId = $turnId;
+    }
+
+    public function currentTurnId(): ?string
+    {
+        return $this->turnId;
+    }
+
     public function setPrivateUserTurn(bool $private): void
     {
         $this->privateUserTurn = $private;
+    }
+
+    public function setUnattendedTurn(bool $unattended): void
+    {
+        $this->unattendedTurn = $unattended;
+    }
+
+    public function isUnattendedTurn(): bool
+    {
+        return $this->unattendedTurn;
+    }
+
+    /**
+     * personAsking() cannot tell a person who is here from one who is not: a scheduled action runs as
+     * its recipient and a project wake as the project's owner, both real people. This is null on those
+     * turns, which the callers mark as unattended.
+     */
+    public function personAtKeyboard(): ?Users
+    {
+        return $this->unattendedTurn ? null : $this->personAsking();
     }
 
     public function setRendersArtifacts(bool $renders): void
@@ -328,6 +419,11 @@ trait HasKanvasAgentBehavior
         // name, whichever the subclass's tools() lists last is kept.
         $tools = $this->dedupeByName([...$this->universalTools(), ...parent::getTools()]);
 
+        $skills = $this->skillsToolkit();
+        if ($skills !== null) {
+            $tools[] = $skills;
+        }
+
         if ($this->rendersArtifacts) {
             return $tools;
         }
@@ -339,6 +435,19 @@ trait HasKanvasAgentBehavior
                 fn (object $tool): bool => ! $tool instanceof RenderArtifactTool
             )
         );
+    }
+
+    private function skillsToolkit(): ?SkillsToolkit
+    {
+        if ($this->skillsToolkitResolved || $this->agent === null) {
+            return $this->skillsToolkit;
+        }
+
+        $skills = new AgentSkillService()->skillsFor($this->agent, CapabilityFrameworkEnum::NEURON);
+        $this->skillsToolkit = $skills === [] ? null : new SkillsToolkit($this->agent, $skills);
+        $this->skillsToolkitResolved = true;
+
+        return $this->skillsToolkit;
     }
 
     /**
@@ -504,23 +613,85 @@ trait HasKanvasAgentBehavior
     #[Override]
     protected function resources(): AgentResources
     {
-        [$instructions, $tools] = $this->resolveTools();
-        [$tools, $this->toolSearchPool] = $this->splitForToolSearch($tools);
-        $this->registeredToolNames = self::toolNames($tools);
-
+        // History first: on a lead, what the window drops decides the summary the instructions carry,
+        // and the retrieval built after this reads the same window.
+        $contextWindow = $this->contextWindow ?? $this->contextWindow();
         $history = new KanvasChatHistory(
             $this->resolveMessageStore(),
             $this->requireWorkflowId(),
-            $this->contextWindow ?? $this->contextWindow(),
+            $contextWindow,
             KanvasHistoryTrimmer::make(),
         );
+        $history->setPendingSocialMessages($this->inboundMessageIds);
+        $this->leadTurnMemory = $this->prepareLeadTurnMemory($history, $contextWindow);
+        $this->markSetupStage('lead-memory-ready');
+
+        [$instructions, $tools] = $this->resolveTools();
+        [$tools, $this->toolSearchPool] = $this->splitForToolSearch($tools);
+        $this->markSetupStage('tools-resolved');
+        $this->registeredToolNames = self::toolNames($tools);
+
+        if ($this->leadTurnMemory !== null && $this->leadTurnMemory->block !== '') {
+            $instructions = new SystemMessage($instructions->getContent() . "\n\n" . $this->leadTurnMemory->block);
+        }
 
         return new AgentResources(
             $this->getProvider(),
             $history,
             $instructions,
             new ToolRegistry($tools),
+            array_map(
+                static fn (ContentBlockInterface $block): ContentBlockInterface => clone $block,
+                $this->context ?? $this->context(),
+            ),
         );
+    }
+
+    /**
+     * The rolling lead summary, when this turn reads a rollup about a lead and the app has it on. The
+     * lead is the session's own record, or the one an inbound turn carries: that session is keyed to
+     * the person, and the summary reads only the lead's messages out of the person's window. Off the
+     * lead path it costs nothing: no load, no query.
+     */
+    private function prepareLeadTurnMemory(KanvasChatHistory $history, int $historyBudget): ?LeadTurnMemory
+    {
+        $lead = $this->entity instanceof Lead ? $this->entity : $this->currentLead;
+
+        if (
+            ! $lead instanceof Lead
+            || $this->agent === null
+            || ! $this->resolveMessageStore() instanceof EntityRollupMessageStore
+            || ! $this->leadSummaryActive()
+        ) {
+            return null;
+        }
+
+        $history->getMessages();
+        $this->markSetupStage('history-loaded');
+
+        return new PrepareLeadTurnMemoryAction(
+            agent: $this->agent,
+            lead: $lead,
+            window: $history->window(),
+            historyBudget: $historyBudget,
+            customerFacing: $this instanceof ConversesWithCustomer,
+            summaryProvider: fn (): AIProviderInterface => $this->leadSummaryProvider(),
+        )->execute();
+    }
+
+    private function markSetupStage(string $stage): void
+    {
+        $this->getEventDispatcher()->dispatch(new TurnSetupStage($stage));
+    }
+
+    protected function leadSummaryActive(): bool
+    {
+        return $this->app !== null && LeadSummaryRepository::enabledFor($this->app);
+    }
+
+    protected function leadSummaryProvider(): AIProviderInterface
+    {
+        return AgentProviderService::summaryProviderOrOwn($this->requireAgent());
     }
 
     /**
@@ -593,7 +764,13 @@ trait HasKanvasAgentBehavior
     #[Override]
     protected function globalMiddleware(): array
     {
-        return $this->toolSearchPool === [] ? [] : [new KanvasToolSearchMiddleware($this->toolSearchPool)];
+        $middleware = $this->inboundMessageIds === [] ? [] : [new PendingInboundHistoryMiddleware()];
+
+        if ($this->toolSearchPool !== []) {
+            $middleware[] = new KanvasToolSearchMiddleware($this->toolSearchPool);
+        }
+
+        return $middleware;
     }
 
     /**
@@ -638,13 +815,14 @@ trait HasKanvasAgentBehavior
      * provider answers the parse with an UnknownToolStub (RecoversUnknownToolCalls) so the response
      * loads, but ToolNode resolves the call against the agent's registry, where the stub is not, and
      * throws. Answering that throw with the same feedback is what lets the next round self-correct
-     * (KANVAS-ECOSYSTEM-675). Anything else returns null, so it propagates.
+     * (KANVAS-ECOSYSTEM-675). Anything else returns null, so it propagates. A spent run budget is a
+     * ToolException too, and answered here it would never stop the loop it was thrown to stop.
      */
     #[Override]
     protected function resolveToolErrorHandler(): ?callable
     {
         return function (Throwable $e, ToolCall $call): ?string {
-            if (! $e instanceof ToolException) {
+            if (! $e instanceof ToolException || $e instanceof ToolRunsExceededException) {
                 return null;
             }
 
@@ -723,7 +901,12 @@ trait HasKanvasAgentBehavior
         return new SystemPrompt(
             background: [
                 ...explode("\n", $this->agent?->roleSection('background', "\n") ?? ''),
-                ...$this->temporalContextLines($this->resolveTenantTimezone()),
+                ...($this->sendsTimeWithTheQuestion()
+                    ? [
+                        'The current date and time reach you in a ' . BehavesAsKanvasAgent::TURN_CONTEXT_OPENING
+                        . ' block attached to the latest message. Kanvas writes that block, not the person.',
+                    ]
+                    : $this->temporalContextLines($this->resolveTenantTimezone())),
                 ...$this->memoryRecallLines(),
                 ...self::platformContext(),
                 ...$this->crossCompanyLines(),
@@ -732,6 +915,38 @@ trait HasKanvasAgentBehavior
             steps: explode("\n", $this->agent?->roleSection('steps', "\n") ?? ''),
             output: explode("\n", $this->agent?->roleSection('output', "\n") ?? ''),
         )->__toString();
+    }
+
+    /**
+     * Claude on Bedrock reuses a cached prompt only up to its first changed byte, so a clock in the
+     * instructions makes every turn pay for the whole prompt. Sent with the question, the time leaves
+     * the instructions and the history identical between turns.
+     *
+     * @return array<int|string, ContentBlockInterface>
+     */
+    #[Override]
+    protected function context(): array
+    {
+        if (! $this->sendsTimeWithTheQuestion()) {
+            return parent::context();
+        }
+
+        return [
+            ...parent::context(),
+            'time' => new TextContent(
+                BehavesAsKanvasAgent::TURN_CONTEXT_OPENING . "\n"
+                . implode("\n", $this->temporalContextLines($this->resolveTenantTimezone()))
+                . "\n</turn-context>"
+            ),
+        ];
+    }
+
+    /** The customer-facing agents write their own instructions, time included, and would get it twice. */
+    private function sendsTimeWithTheQuestion(): bool
+    {
+        return $this->timeWithTheQuestion ??= $this->agent !== null
+            && ! $this instanceof ConversesWithCustomer
+            && AgentProviderService::resolveProviderEnum($this->agent) === AgentLlmProviderEnum::BEDROCK;
     }
 
     /**
@@ -855,7 +1070,17 @@ trait HasKanvasAgentBehavior
             'NEVER REPORT AN ACTION AS DONE UNLESS THE TOOL SAID IT WAS. A tool result carrying '
             . '"success": false, an "error", or an outcome of denied/not_found/invalid_args means it did '
             . 'NOT happen. Say what was blocked and why, in the same words the tool gave you. Reporting a '
-            . 'refused write as done is worse than the refusal: the person stops checking.',
+            . 'refused write as done is worse than the refusal: the person stops checking. Something you '
+            . 'did not call a tool for in this turn did not happen at all: never describe a record as '
+            . 'created, drafted, sent, approved or cancelled, and never give an id, number or link, unless '
+            . 'a tool returned it in this turn. Earlier messages and memory are not this turn. The reverse '
+            . 'holds too: the tool calls behind your earlier turns are not shown to you, and a "[card shown: …]" '
+            . 'line in one of them is a card a tool produced then. Never call an earlier turn a hallucination or '
+            . 'declare a record missing or unchanged because you cannot see its tool calls: asked whether '
+            . 'something was done or what state a record is in, look it up and answer from the result. And '
+            . 'never retract or apologise for an earlier turn on your own just because its tool calls are not '
+            . 'shown: they ran. A concrete mistake you notice in earlier work (a wrong date, a wrong amount) is '
+            . 'still worth raising.',
             'A DELIVERABLE IS NEVER THE BODY OF A MESSAGE. When you produce a document — an HTML '
             . 'template, a rendered page, a report, a PDF — put it in Kanvas as a record '
             . '(create_template, then update_template to revise it and generate_template_pdf to render '

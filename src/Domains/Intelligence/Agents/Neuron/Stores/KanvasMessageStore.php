@@ -5,11 +5,16 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Stores;
 
 use Illuminate\Support\Str;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use NeuronAI\Chat\Enums\MessageRole;
 use NeuronAI\Chat\History\MessageStoreInterface;
 use NeuronAI\Chat\History\PaginatesMessages;
+use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
+use NeuronAI\Chat\Messages\ContentBlocks\ReasoningContent;
+use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Tools\ToolCall;
+use Override;
 
 /**
  * What every Kanvas store shares. A store is built with its context (app, company, user, entity, lead,
@@ -33,6 +38,27 @@ abstract class KanvasMessageStore implements MessageStoreInterface
      */
     private array $appended = [];
 
+    protected bool $resumesInterruptedTurn = false;
+
+    /**
+     * A durable resume continues a turn in the middle of its tool loop, so its loads have to hand the
+     * model the rounds the dead worker already ran. A store that cannot rebuild them ignores this.
+     */
+    public function resumeInterruptedTurn(bool $resuming = true): void
+    {
+        $this->resumesInterruptedTurn = $resuming;
+    }
+
+    /**
+     * Whether a load mid-turn hands back the prompt the turn was started with. A store that leaves the
+     * prompt to another writer does not, and a resumed worker then has it only as the turn's Social rows.
+     */
+    public function holdsTurnPrompt(): bool
+    {
+        return true;
+    }
+
+    #[Override]
     final public function append(string $threadId, Message $message): void
     {
         $id = $message->getId();
@@ -45,11 +71,37 @@ abstract class KanvasMessageStore implements MessageStoreInterface
         $this->persist($threadId, $message);
     }
 
+    /**
+     * What the model reads back. Cards become markers here, on freshly loaded rows only, so the stored transcript
+     * the person sees keeps them (ArtifactBlockService::asHistoryMarkers()).
+     */
+    #[Override]
     public function loadAll(string $threadId, ?int $limit = null, ?string $before = null): array
     {
-        return $this->paginate($this->loadActive($threadId), $limit, $before);
+        return $this->paginate(
+            array_map(self::withCardsAsMarkers(...), $this->loadActive($threadId)),
+            $limit,
+            $before
+        );
     }
 
+    private static function withCardsAsMarkers(Message $message): Message
+    {
+        if (! str_contains((string) $message->getContent(), ArtifactBlockService::FENCE)) {
+            return $message;
+        }
+
+        $cards = new ArtifactBlockService();
+
+        return $message->setContents(array_map(
+            fn (ContentBlockInterface $block): ContentBlockInterface => $block instanceof TextContent && ! $block instanceof ReasoningContent
+                ? new TextContent($cards->asHistoryMarkers($block->content))
+                : $block,
+            $message->getContentBlocks()
+        ));
+    }
+
+    #[Override]
     final public function archive(string $threadId, int $count): void
     {
     }
@@ -74,6 +126,7 @@ abstract class KanvasMessageStore implements MessageStoreInterface
      * Summarization flushes the thread and re-appends the summary plus the kept tail, so the ids seen
      * so far are forgotten with it or the kept tail would be skipped as already written.
      */
+    #[Override]
     final public function clear(string $threadId): void
     {
         $this->appended = [];

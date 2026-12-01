@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Bills\Actions;
 
+use Baka\Support\Money;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -61,14 +62,16 @@ class ImportBillFromExternalAction
     private function applyFinancialState(Bill $bill): void
     {
         $fxRate = (float) $this->data->fx_rate_to_base;
-        $paidNative = round($this->paidNative, 4);
-        $totalNative = (float) $bill->total_native;
-        $balanceNative = round(max($totalNative - $paidNative, 0.0), 4);
+        $paidNative = Money::stored($this->paidNative);
+        $balanceNative = max(
+            0.0,
+            Money::stored(Money::of((float) $bill->total_native)->minus(Money::of($paidNative)))
+        );
 
         $bill->paid_native = $paidNative;
-        $bill->paid_base = round($paidNative * $fxRate, 4);
+        $bill->paid_base = Money::toBase($paidNative, $fxRate);
         $bill->balance_due_native = $balanceNative;
-        $bill->balance_due_base = round($balanceNative * $fxRate, 4);
+        $bill->balance_due_base = Money::toBase($balanceNative, $fxRate);
 
         $isPaid = $balanceNative <= self::PAID_TOLERANCE;
         $bill->document_status = $isPaid
@@ -76,9 +79,8 @@ class ImportBillFromExternalAction
             : BillDocumentStatusEnum::RECEIVED;
         $bill->collection_state = $isPaid ? null : $this->collectionState($bill);
 
-        if ($isPaid && $bill->paid_at === null) {
-            $bill->paid_at = Carbon::now();
-        }
+        // A refund upstream reopens the bill: a paid day left behind would say it is still settled.
+        $bill->paid_at = $isPaid ? ($bill->paid_at ?? Carbon::now()) : null;
     }
 
     private function collectionState(Bill $bill): BillCollectionStateEnum

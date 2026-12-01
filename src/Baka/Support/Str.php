@@ -76,6 +76,15 @@ class Str extends IlluminateStr
         return $value === null ? '' : ((string) preg_replace('/\D+/', '', $value));
     }
 
+    /**
+     * Digits with nothing but punctuation around them. A value with a letter in it is something
+     * else (a name, a vendor's id), however many digits it carries.
+     */
+    public static function isPhoneLike(?string $value): bool
+    {
+        return self::digitsOnly($value) !== '' && preg_match('/\p{L}/u', (string) $value) !== 1;
+    }
+
     public static function sanitizePhoneNumber(?string $phone = null): string
     {
         return self::digitsOnly($phone);
@@ -89,6 +98,36 @@ class Str extends IlluminateStr
     public static function normalizePhoneNumber(string $phone): string
     {
         return (string) preg_replace('/^\+?1/', '', $phone);
+    }
+
+    /**
+     * Typesense matches whole tokens by prefix, so `18095551234` is never found by `8095551234`:
+     * an 11-digit NANP number is indexed in its national form too.
+     *
+     * @return list<string>
+     */
+    public static function phoneSearchTerms(?string $phone): array
+    {
+        $digits = self::digitsOnly($phone);
+
+        if ($digits === '') {
+            return [];
+        }
+
+        $national = strlen($digits) === 11 && str_starts_with($digits, '1') ? substr($digits, 1) : $digits;
+
+        return array_values(array_unique([$digits, $national]));
+    }
+
+    /**
+     * Typesense splits `809-555-1234` into three tokens that never match the digits-only phones in
+     * the index, so a query shaped like a phone number is searched as its digits.
+     */
+    public static function phoneSearchQuery(string $query): string
+    {
+        $digits = self::digitsOnly($query);
+
+        return preg_match('/^[\d\s().+-]+$/', trim($query)) === 1 && strlen($digits) >= 7 ? $digits : $query;
     }
 
     /**
@@ -125,6 +164,15 @@ class Str extends IlluminateStr
     }
 
     /**
+     * A value used literally inside a SQL LIKE pattern: its own `%` and `_` would otherwise match as
+     * wildcards, so "my_app" also finds "my-app".
+     */
+    public static function escapeLike(string $value): string
+    {
+        return addcslashes($value, '%_\\');
+    }
+
+    /**
      * Trim a value, treating a blank result as absent. Prefer this over `trim($x) ?: null`, which is
      * falsy-based and so turns the meaningful string "0" into null.
      */
@@ -133,6 +181,27 @@ class Str extends IlluminateStr
         $value = trim((string) $value);
 
         return $value === '' ? null : $value;
+    }
+
+    /**
+     * A number written with separators (`131-79432-1`, `12.345.678`) is stored as its digits so it matches
+     * however it was typed; anything carrying letters (`B12345678`, `GB123456789`) keeps its own form.
+     * All zeros is the placeholder imports type for "unknown" (thousands of `000000000` RNCs), not an id.
+     */
+    public static function normalizeTaxId(string|int|null $value): ?string
+    {
+        $value = self::trimToNull($value === null ? null : (string) $value);
+        if ($value === null) {
+            return null;
+        }
+
+        if (preg_match('/^[\d\s.\-]+$/', $value) !== 1) {
+            return $value;
+        }
+
+        $digits = self::digitsOnly($value);
+
+        return trim($digits, '0') === '' ? null : $digits;
     }
 
     /**
@@ -187,6 +256,19 @@ class Str extends IlluminateStr
     public static function stripBom(string $value): string
     {
         return str_starts_with($value, "\xEF\xBB\xBF") ? substr($value, 3) : $value;
+    }
+
+    /**
+     * Drops what XML 1.0 cannot carry (control characters, invalid UTF-8). DOM writes such a character
+     * as a "&#11;" reference that no parser will load back, so the saved document is corrupt.
+     */
+    public static function stripInvalidXmlChars(string $value): string
+    {
+        if (! mb_check_encoding($value, 'UTF-8')) {
+            $value = mb_scrub($value, 'UTF-8');
+        }
+
+        return (string) preg_replace('/[^\x{9}\x{A}\x{D}\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $value);
     }
 
     /**

@@ -44,6 +44,11 @@ type People {
             defaultCount: 25
             builder: "App\\GraphQL\\Social\\Builders\\Interactions\\EntityInteractionsBuilder@getAll"
         )
+    followers: [User!]!
+        @paginate(
+            defaultCount: 25
+            builder: "App\\GraphQL\\Social\\Builders\\Follows\\FollowBuilder@getEntityFollowers"
+        )
     tags: [Tag!]
         @paginate(
             defaultCount: 25
@@ -143,6 +148,19 @@ input PeopleMessageInput {
     message: Mixed!
     message_verb: String
     channel_id: ID
+}
+
+input PeopleContactMessageInput {
+    people_id: ID!
+    "Which of the person's contacts (phone or email) the message goes to."
+    contact_id: ID!
+    "sms, whatsapp or email."
+    channel: String!
+    message: String!
+    "The lead the message is about. Without one, the lead the person has."
+    lead_id: ID
+    "Email only."
+    subject: String
 }
 
 input PeopleParticipantInput {
@@ -294,6 +312,14 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleManagementMutation@create"
         )
+    followPeople(input: FollowInput!): Boolean
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleFollowerMutation@follow"
+        )
+    unFollowPeople(input: FollowInput!): Boolean
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleFollowerMutation@unFollow"
+        )
     updatePeople(id: ID!, input: PeopleInput!): People
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleManagementMutation@update"
@@ -313,6 +339,11 @@ extend type Mutation @guard {
     addMessageToPeopleChannel(input: PeopleMessageInput!): Message!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMessageMutation@addToNotesChannel"
+        )
+    "A message to the customer on one of their contacts: filed on the person and their lead, then delivered on the channel named."
+    sendMessageToPeopleContact(input: PeopleContactMessageInput!): Message!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMessageMutation@sendToContact"
         )
     createPeopleNotesChannel(people_id: ID!): SocialChannel!
         @field(

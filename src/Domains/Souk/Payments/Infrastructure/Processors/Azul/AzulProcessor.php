@@ -20,6 +20,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Payments\DataTransferObjet\PaymentMethod;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Contracts\PaymentProcessorInterface;
+use Kanvas\Souk\Payments\Contracts\ReleasesHoldInterface;
 use Kanvas\Souk\Payments\Contracts\ThreeDSProcessorInterface;
 use Kanvas\Souk\Payments\Contracts\TokenizationProcessorInterface;
 use Kanvas\Souk\Payments\DataTransferObject\AuthorizeResult;
@@ -31,7 +32,10 @@ use Kanvas\Souk\Payments\DataTransferObject\VerifyResult;
 use Kanvas\Souk\Payments\DataTransferObject\VoidResult;
 use Kanvas\Souk\Payments\Enums\CurrencyEnum;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
+use Kanvas\Souk\Payments\Infrastructure\Processors\Concerns\OpensProcessorRefunds;
 use Kanvas\Souk\Payments\Models\Payments;
+use Kanvas\Souk\Payments\Support\AutoSubmitChallengeForm;
+use Throwable;
 
 /**
  * Azul payment processor (Banco Popular, Dominican Republic).
@@ -52,9 +56,12 @@ use Kanvas\Souk\Payments\Models\Payments;
  *   - finalizeChallenge() : called after the cardholder completes the browser challenge; uses
  *                           VerifyPayment to confirm the final status.
  */
-class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorInterface, ThreeDSProcessorInterface
+class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface, TokenizationProcessorInterface, ThreeDSProcessorInterface
 {
+    use OpensProcessorRefunds;
+
     private const string THREE_DS_HOLD_KEY = 'three_ds_use_hold';
+    private const string METHOD_NOTIFICATION_NOT_RECEIVED = 'EXPECTED_BUT_NOT_RECEIVED';
 
     protected AzulService $service;
 
@@ -83,16 +90,16 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
      *            Call capture() within 7 days to settle, or void() to release.
      *
      * Mode resolution (first match wins):
-     *   1. $context['use_hold'] (per-transaction override)
-     *   2. AZUL_USE_HOLD app config (default for all transactions in the app)
+     *   1. Order type processor_use_hold (cannot be overridden by the caller)
+     *   2. $context['use_hold'] (per-transaction override)
+     *   3. Payment metadata use_hold
+     *   4. AZUL_USE_HOLD app config (default for all transactions in the app)
      */
     public function authorize(Payments $payment, Order $order, array $context = []): AuthorizeResult
     {
         $this->assertSupportedCurrency($order);
 
-        $useHold = array_key_exists('use_hold', $context)
-            ? (bool) $context['use_hold']
-            : (bool) $this->app->get(ConfigurationEnum::AZUL_USE_HOLD->value);
+        $useHold = $this->resolveHold($payment, $order, $context);
         $request = $this->buildSaleRequest($payment, $order);
         $start = hrtime(true);
 
@@ -179,16 +186,12 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 'request' => $this->sanitizeRequest($request->toArray()),
             ]);
 
-            $errorBody = $e->getErrorBody();
-            $detail = $errorBody['ErrorDescription'] ?? $errorBody['error_description'] ?? null;
-            $message = $e->getMessage() . ($detail ? ' | ' . $detail : '');
-
             return new AuthorizeResult(
                 success: false,
-                message: $message,
+                message: $this->failureMessage($e),
                 transactionId: '',
                 paymentStatus: PaymentStatusEnum::FAILED,
-                raw: $errorBody,
+                raw: $e->getErrorBody(),
             );
         }
     }
@@ -220,53 +223,23 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             );
         }
 
+        if (! $payment->claimForSettlement()) {
+            return new CaptureResult(
+                success: false,
+                message: 'Payment is already being captured or settled.',
+                transactionId: '',
+                skipped: true,
+            );
+        }
+
         $captureAmount = $amount ?? $order->getTotalDueAmount();
         $request = $this->buildCaptureRequest($azulOrderId, $captureAmount, $order);
         $start = hrtime(true);
 
         try {
             $response = $this->service->capture($request);
-            $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
-
-            $payment->authorization_code = $response->authorizationCode;
-            $payment->number = $response->ticket;
-
-            if (! empty($response->dateTime)) {
-                $payment->payment_date = Carbon::createFromFormat('YmdHis', $response->dateTime)->toDateString();
-            }
-
-            $payment->markAsPaid([
-                'data' => [
-                    'capture_azul_order_id' => $response->azulOrderId,
-                    'authorization_code' => $response->authorizationCode,
-                    'response_message' => $response->responseMessage,
-                    'response_code' => $response->responseCode,
-                    'iso_code' => $response->isoCode,
-                    'ticket' => $response->ticket,
-                    'rrn' => $response->rrn,
-                    'lot_number' => $response->lotNumber,
-                    'datetime' => $response->dateTime,
-                ],
-            ]);
-
-            $payment->addLog('capture_success', [
-                'processor' => $this->name(),
-                'order_id' => $order->id,
-                'hold_azul_order_id' => $azulOrderId,
-                'capture_azul_order_id' => $response->azulOrderId,
-                'amount' => $captureAmount,
-                'response_time_ms' => $responseTimeMs,
-                'request' => $request->toArray(),
-                'response' => $response->toArray(),
-            ]);
-
-            return new CaptureResult(
-                success: true,
-                message: $response->responseMessage,
-                transactionId: $response->azulOrderId,
-                raw: $response->raw,
-            );
         } catch (AzulException $e) {
+            $payment->releaseSettlementClaim();
             $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
 
             $payment->addLog('capture_failed', [
@@ -283,8 +256,58 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 message: $e->getMessage(),
                 transactionId: '',
                 raw: $e->getErrorBody(),
+                retryable: $e->getErrorBody() === [],
+            );
+        } catch (Throwable $e) {
+            $payment->releaseSettlementClaim();
+
+            throw $e;
+        }
+
+        $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
+
+        $payment->addLog('capture_success', [
+            'processor' => $this->name(),
+            'order_id' => $order->id,
+            'hold_azul_order_id' => $azulOrderId,
+            'capture_azul_order_id' => $response->azulOrderId,
+            'amount' => $captureAmount,
+            'response_time_ms' => $responseTimeMs,
+            'request' => $request->toArray(),
+            'response' => $response->toArray(),
+        ]);
+
+        $payment->authorization_code = $response->authorizationCode;
+        $payment->number = $response->ticket;
+        $payment->captured_amount = $captureAmount;
+
+        if (! empty($response->dateTime)) {
+            $payment->payment_date = rescue(
+                fn () => Carbon::createFromFormat('YmdHis', $response->dateTime)->toDateString(),
+                $payment->payment_date
             );
         }
+
+        $payment->markAsCaptured([
+            'data' => [
+                'capture_azul_order_id' => $response->azulOrderId,
+                'authorization_code' => $response->authorizationCode,
+                'response_message' => $response->responseMessage,
+                'response_code' => $response->responseCode,
+                'iso_code' => $response->isoCode,
+                'ticket' => $response->ticket,
+                'rrn' => $response->rrn,
+                'lot_number' => $response->lotNumber,
+                'datetime' => $response->dateTime,
+            ],
+        ]);
+
+        return new CaptureResult(
+            success: true,
+            message: $response->responseMessage,
+            transactionId: $response->azulOrderId,
+            raw: $response->raw,
+        );
     }
 
     public function refund(Payments $payment, Order $order, ?float $amount = null, array $context = []): RefundResult
@@ -299,32 +322,37 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             );
         }
 
-        $refundAmount = $amount ?? $order->getTotalDueAmount();
-        $request = $this->buildRefundRequest($azulOrderId, $refundAmount, $order);
+        $refund = $this->openRefund($payment, $amount, $context);
+
+        if ($refund instanceof RefundResult) {
+            return $refund;
+        }
+
+        $request = $this->buildRefundRequest($azulOrderId, (float) $refund->amount, $order);
         $start = hrtime(true);
 
         try {
             $response = $this->service->refund($request);
             $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
 
-            $payment->update(['status' => PaymentStatusEnum::REVERSED->value]);
-            $payment->addMetadata([
-                'data' => [
-                    'refund_azul_order_id' => $response->azulOrderId,
-                    'refund_ticket' => $response->ticket,
-                    'response_message' => $response->responseMessage,
-                ],
+            $refund->processor_refund_id = $response->azulOrderId ?: null;
+            $refund->markAsCompleted([
+                'refund_azul_order_id' => $response->azulOrderId,
+                'refund_ticket' => $response->ticket,
+                'response_message' => $response->responseMessage,
             ]);
 
             $payment->addLog('refund_success', [
                 'processor' => $this->name(),
                 'order_id' => $order->id,
+                'refund_id' => $refund->getId(),
+                'amount' => (float) $refund->amount,
                 'original_azul_order_id' => $azulOrderId,
                 'refund_azul_order_id' => $response->azulOrderId,
                 'response_time_ms' => $responseTimeMs,
                 'request' => $request->toArray(),
                 'response' => $response->toArray(),
-            ]);
+            ], actor: $refund->user);
 
             return new RefundResult(
                 success: true,
@@ -335,14 +363,20 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         } catch (AzulException $e) {
             $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
 
+            $refund->markAsFailed([
+                'error' => $e->getMessage(),
+                'error_body' => $e->getErrorBody(),
+            ]);
+
             $payment->addLog('refund_failed', [
                 'processor' => $this->name(),
                 'order_id' => $order->id,
+                'refund_id' => $refund->getId(),
                 'error' => $e->getMessage(),
                 'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
                 'request' => $request->toArray(),
-            ]);
+            ], actor: $refund->user);
 
             return new RefundResult(
                 success: false,
@@ -358,6 +392,15 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
      * - Hold (AUTHORIZED): no time limit.
      * - Sale or Post (PAID): within 20 minutes of approval only (Azul enforces this window).
      */
+    public function releaseHold(
+        Payments $payment,
+        Order $order,
+        float $amount,
+        string $reason
+    ): VoidResult {
+        return $this->void($payment, $order, ['reason' => $reason]);
+    }
+
     public function void(Payments $payment, Order $order, array $context = []): VoidResult
     {
         $azulOrderId = (string) ($payment->payment_intent_id ?? '');
@@ -367,6 +410,17 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 success: false,
                 message: 'AzulOrderId not found on payment. Cannot void.',
                 transactionId: '',
+            );
+        }
+
+        $releasesHold = $payment->status === PaymentStatusEnum::AUTHORIZED->value;
+
+        if ($releasesHold && ! $payment->claimForSettlement()) {
+            return new VoidResult(
+                success: false,
+                message: 'Payment is already being captured or settled.',
+                transactionId: '',
+                skipped: true,
             );
         }
 
@@ -403,6 +457,10 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 raw: $response->raw,
             );
         } catch (AzulException $e) {
+            if ($releasesHold) {
+                $payment->releaseSettlementClaim();
+            }
+
             $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
 
             $payment->addLog('void_failed', [
@@ -420,6 +478,12 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 transactionId: '',
                 raw: $e->getErrorBody(),
             );
+        } catch (Throwable $e) {
+            if ($releasesHold) {
+                $payment->releaseSettlementClaim();
+            }
+
+            throw $e;
         }
     }
 
@@ -503,7 +567,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
      *   redirect the cardholder to `data['acs_url']` with `data['pa_req']`.
      *
      * Context keys:
-     *   - use_hold (bool)                     : use Hold instead of Sale (default: payment metadata use_hold, then AZUL_USE_HOLD config)
+     *   - use_hold (bool)                     : use Hold instead of Sale (ignored when the order type forces Hold; default: payment metadata use_hold, then AZUL_USE_HOLD config)
      *   - requestor_challenge_indicator (string): Azul challenge preference (default: '01' = no preference)
      *   - card_holder_info (array)             : optional CardHolderInfo block (billing/shipping/contact)
      */
@@ -511,16 +575,11 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
     {
         $this->assertSupportedCurrency($order);
 
-        $useHold = $this->resolveChallengeHold($payment, $context);
+        $useHold = $this->resolveHold($payment, $order, $context);
         $payment->addMetadata(['data' => [self::THREE_DS_HOLD_KEY => $useHold]]);
 
-        $baseTermUrl = (string) ($this->app->get(ConfigurationEnum::AZUL_3DS_TERM_URL->value) ?? '');
-        $termUrl     = $baseTermUrl
-            ? $baseTermUrl . (str_contains($baseTermUrl, '?') ? '&' : '?') . 'payment_id=' . $payment->id
-            : '';
-
         $request = $this->build3DSSaleRequest($payment, $order, $context);
-        $start   = hrtime(true);
+        $start = hrtime(true);
 
         try {
             $response = $useHold
@@ -530,7 +589,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             $responseTimeMs = (int) round((hrtime(true) - $start) / 1e6);
 
             // Store the AzulOrderId immediately so finalizeChallenge / verify can use it
-            $payment->payment_intent_id  = $response->azulOrderId;
+            $payment->payment_intent_id = $response->azulOrderId;
             $payment->authorization_code = $response->authorizationCode;
 
             if ($response->is3DSMethod()) {
@@ -538,9 +597,9 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 $payment->update(['status' => PaymentStatusEnum::WAITING_DEVICE_DATA->value]);
 
                 $payment->addLog('3ds_method_required', [
-                    'processor'      => $this->name(),
-                    'order_id'       => $order->id,
-                    'azul_order_id'  => $response->azulOrderId,
+                    'processor' => $this->name(),
+                    'order_id' => $order->id,
+                    'azul_order_id' => $response->azulOrderId,
                     'response_time_ms' => $responseTimeMs,
                 ]);
 
@@ -550,7 +609,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                     status: PaymentStatusEnum::WAITING_DEVICE_DATA->value,
                     data: [
                         'azul_order_id' => $response->azulOrderId,
-                        'method_form'   => $response->methodForm,
+                        'method_form' => $response->methodForm,
                     ],
                     raw: $response->raw,
                 );
@@ -560,10 +619,10 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 // Card not enrolled — direct approval, no challenge needed
                 $responseData = [
                     'data' => [
-                        'azul_order_id'      => $response->azulOrderId,
+                        'azul_order_id' => $response->azulOrderId,
                         'authorization_code' => $response->authorizationCode,
-                        'response_message'   => $response->responseMessage,
-                        'iso_code'           => $response->isoCode,
+                        'response_message' => $response->responseMessage,
+                        'iso_code' => $response->isoCode,
                     ],
                 ];
 
@@ -577,9 +636,9 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 $this->persistVaultToken($payment, $response);
 
                 $payment->addLog('3ds_direct_approval', [
-                    'processor'      => $this->name(),
-                    'order_id'       => $order->id,
-                    'azul_order_id'  => $response->azulOrderId,
+                    'processor' => $this->name(),
+                    'order_id' => $order->id,
+                    'azul_order_id' => $response->azulOrderId,
                     'response_time_ms' => $responseTimeMs,
                 ]);
 
@@ -588,7 +647,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                     message: $response->responseMessage,
                     status: $settledStatus->value,
                     data: [
-                        'azul_order_id'    => $response->azulOrderId,
+                        'azul_order_id' => $response->azulOrderId,
                         'vault_token_data' => $this->buildVaultTokenData($response),
                     ],
                     raw: $response->raw,
@@ -596,43 +655,15 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             }
 
             if ($response->is3DSChallenge()) {
-                // 3DS challenge required — issuer demands cardholder authentication.
-                // This can happen in two ways:
-                //   (A) After the 3DS method (fingerprinting) step was completed first.
-                //   (B) Directly, when the issuer skips the method step entirely.
-                // In both cases, redirect the cardholder to acs_url with pa_req.
-                $payment->update(['status' => PaymentStatusEnum::PENDING_AUTHORIZATION->value]);
-
-                $payment->addLog('3ds_challenge_initiated', [
-                    'processor'        => $this->name(),
-                    'order_id'         => $order->id,
-                    'azul_order_id'    => $response->azulOrderId,
-                    'acs_url'          => $response->acsUrl,
-                    'response_time_ms' => $responseTimeMs,
-                ]);
-
-                return new ThreeDSResult(
-                    success: true,
-                    message: '3DS challenge required — redirect cardholder to acs_url',
-                    status: PaymentStatusEnum::PENDING_AUTHORIZATION->value,
-                    data: [
-                        'azul_order_id'     => $response->azulOrderId,
-                        'acs_url'           => $response->acsUrl,
-                        'pa_req'            => $response->paReq,
-                        'term_url'          => $termUrl,
-                        'three_ds_trans_id' => $response->threeDSTransId,
-                        'challenge_form'    => $this->buildChallengeForm($response->acsUrl, $response->paReq, $termUrl),
-                    ],
-                    raw: $response->raw,
-                );
+                return $this->challengeRequired($payment, $order, $response, ['response_time_ms' => $responseTimeMs]);
             }
 
             // Unrecognized response — treat as failure
             $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
             $payment->addLog('3ds_unrecognized_response', [
-                'processor'        => $this->name(),
-                'order_id'         => $order->id,
-                'iso_code'         => $response->isoCode,
+                'processor' => $this->name(),
+                'order_id' => $order->id,
+                'iso_code' => $response->isoCode,
                 'response_message' => $response->responseMessage,
                 'response_time_ms' => $responseTimeMs,
             ]);
@@ -648,25 +679,75 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
 
             $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
             $payment->addLog('3ds_challenge_failed', [
-                'processor'      => $this->name(),
-                'order_id'       => $order->id,
-                'error'          => $e->getMessage(),
-                'error_body'     => $e->getErrorBody(),
+                'processor' => $this->name(),
+                'order_id' => $order->id,
+                'error' => $e->getMessage(),
+                'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
-                'request'        => $this->sanitizeRequest($request->toArray()),
+                'request' => $this->sanitizeRequest($request->toArray()),
             ]);
 
             return new ThreeDSResult(
                 success: false,
-                message: $e->getMessage(),
+                message: $this->failureMessage($e),
                 status: PaymentStatusEnum::FAILED->value,
                 raw: $e->getErrorBody(),
             );
         }
     }
 
-    private function resolveChallengeHold(Payments $payment, array $context): bool
+    private function challengeRequired(
+        Payments $payment,
+        Order $order,
+        AzulPaymentResponse $response,
+        array $logContext
+    ): ThreeDSResult {
+        $payment->update(['status' => PaymentStatusEnum::PENDING_AUTHORIZATION->value]);
+
+        $payment->addLog('3ds_challenge_initiated', [
+            'processor' => $this->name(),
+            'order_id' => $order->id,
+            'azul_order_id' => $response->azulOrderId,
+            'acs_url' => $response->acsUrl,
+            ...$logContext,
+        ]);
+
+        $termUrl = $this->termUrl($payment);
+
+        return new ThreeDSResult(
+            success: true,
+            message: '3DS challenge required — redirect cardholder to acs_url',
+            status: PaymentStatusEnum::PENDING_AUTHORIZATION->value,
+            data: [
+                'azul_order_id' => $response->azulOrderId,
+                'acs_url' => $response->acsUrl,
+                'pa_req' => $response->paReq,
+                'term_url' => $termUrl,
+                'three_ds_trans_id' => $response->threeDSTransId,
+                'challenge_form' => AutoSubmitChallengeForm::render(
+                    $response->acsUrl,
+                    ['creq' => $response->paReq, 'TermUrl' => $termUrl]
+                ),
+            ],
+            raw: $response->raw,
+        );
+    }
+
+    private function termUrl(Payments $payment): string
     {
+        $baseTermUrl = (string) ($this->app->get(ConfigurationEnum::AZUL_3DS_TERM_URL->value) ?? '');
+
+        return $baseTermUrl
+            ? $baseTermUrl . (str_contains($baseTermUrl, '?') ? '&' : '?') . 'payment_id=' . $payment->id
+            : '';
+    }
+
+    private function resolveHold(Payments $payment, Order $order, array $context): bool
+    {
+        if ($order->orderType?->forcesProcessorHold()) {
+            return true;
+        }
+
         if (array_key_exists('use_hold', $context)) {
             return (bool) $context['use_hold'];
         }
@@ -701,7 +782,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
     public function finalizeChallenge(Payments $payment, Order $order, array $context = []): ThreeDSResult
     {
         $azulOrderId = $payment->payment_intent_id ?? '';
-        $cRes        = $payment->getMetadata('3ds_pa_res') ?? '';
+        $cRes = $payment->getMetadata('3ds_pa_res') ?? '';
         $sessionData = $payment->getMetadata('3ds_session_data');
 
         if (empty($azulOrderId)) {
@@ -714,6 +795,13 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
 
         $methodNotificationStatus = $payment->getMetadata('3ds_method_notification_status');
 
+        if (empty($methodNotificationStatus)
+            && $payment->status === PaymentStatusEnum::WAITING_DEVICE_DATA->value
+            && ($context['method_notification_status'] ?? null) === self::METHOD_NOTIFICATION_NOT_RECEIVED
+        ) {
+            $methodNotificationStatus = self::METHOD_NOTIFICATION_NOT_RECEIVED;
+        }
+
         if (empty($cRes) && empty($methodNotificationStatus)) {
             return new ThreeDSResult(
                 success: false,
@@ -723,7 +811,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         }
 
         $requestData = [
-            'azul_order_id'              => $azulOrderId,
+            'azul_order_id' => $azulOrderId,
             'method_notification_status' => $methodNotificationStatus,
         ];
 
@@ -734,14 +822,18 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 cRes: $cRes,
             );
 
+            if ($response->is3DSChallenge()) {
+                return $this->challengeRequired($payment, $order, $response, ['request' => $requestData]);
+            }
+
             $responseData = [
                 'data' => [
-                    'azul_order_id'      => $response->azulOrderId,
+                    'azul_order_id' => $response->azulOrderId,
                     'authorization_code' => $response->authorizationCode,
-                    'response_message'   => $response->responseMessage,
-                    'iso_code'           => $response->isoCode,
-                    'ticket'             => $response->ticket,
-                    'rrn'                => $response->rrn,
+                    'response_message' => $response->responseMessage,
+                    'iso_code' => $response->isoCode,
+                    'ticket' => $response->ticket,
+                    'rrn' => $response->rrn,
                 ],
             ];
 
@@ -750,6 +842,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             }
 
             $payment->number = $response->ticket;
+            $payment->authorization_code = $response->authorizationCode;
             $settledStatus = $this->settleApproval(
                 $payment,
                 $responseData,
@@ -759,10 +852,10 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             $this->persistVaultToken($payment, $response);
 
             $payment->addLog('3ds_finalize_success', [
-                'processor'     => $this->name(),
-                'order_id'      => $order->id,
+                'processor' => $this->name(),
+                'order_id' => $order->id,
                 'azul_order_id' => $response->azulOrderId,
-                'request'       => $requestData,
+                'request' => $requestData,
             ]);
 
             return new ThreeDSResult(
@@ -770,7 +863,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
                 message: $response->responseMessage,
                 status: $settledStatus->value,
                 data: [
-                    'azul_order_id'    => $response->azulOrderId,
+                    'azul_order_id' => $response->azulOrderId,
                     'vault_token_data' => $this->buildVaultTokenData($response),
                 ],
                 raw: $response->raw,
@@ -778,20 +871,30 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         } catch (AzulException $e) {
             $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
             $payment->addLog('3ds_finalize_failed', [
-                'processor'  => $this->name(),
-                'order_id'   => $order->id,
-                'error'      => $e->getMessage(),
+                'processor' => $this->name(),
+                'order_id' => $order->id,
+                'error' => $e->getMessage(),
                 'error_body' => $e->getErrorBody(),
-                'request'    => $requestData,
+                'request' => $requestData,
             ]);
 
             return new ThreeDSResult(
                 success: false,
-                message: $e->getMessage(),
+                message: $this->failureMessage($e),
                 status: PaymentStatusEnum::FAILED->value,
                 raw: $e->getErrorBody(),
             );
         }
+    }
+
+    private function failureMessage(AzulException $e): string
+    {
+        $errorBody = $e->getErrorBody();
+        $detail = $errorBody['ErrorDescription'] ?? $errorBody['error_description'] ?? null;
+
+        return $detail && $detail !== $e->getMessage()
+            ? $e->getMessage() . ' | ' . $detail
+            : $e->getMessage();
     }
 
     // -------------------------------------------------------------------------
@@ -829,7 +932,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         } catch (AzulException $e) {
             return new TokenizeResult(
                 success: false,
-                message: $e->getMessage(),
+                message: $this->failureMessage($e),
                 token: '',
                 lastFour: '',
                 brand: '',
@@ -919,7 +1022,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             store: (string) ($this->app->get(ConfigurationEnum::AZUL_STORE->value) ?? ''),
             trxType: TransactionTypeEnum::POST,
             amount: $this->toCents($captureAmount),
-            itbis: '000',
+            itbis: $this->toCents($order->getTotalTaxAmount()),
             customOrderId: (string) $order->id,
             azulOrderId: $azulOrderId,
         );
@@ -944,7 +1047,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             store: (string) ($this->app->get(ConfigurationEnum::AZUL_STORE->value) ?? ''),
             trxType: TransactionTypeEnum::REFUND,
             amount: $this->toCents($refundAmount),
-            itbis: '000',
+            itbis: $this->toCents($order->getTotalTaxAmount()),
             customOrderId: (string) $order->id,
             azulOrderId: $azulOrderId,
         );
@@ -952,32 +1055,29 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
 
     private function build3DSSaleRequest(Payments $payment, Order $order, array $context = []): AzulPaymentRequest
     {
-        $paymentMethod  = $payment->paymentMethod;
+        $paymentMethod = $payment->paymentMethod;
         $dataVaultToken = $paymentMethod->getMetadata(CustomFieldEnum::AZUL_DATA_VAULT_TOKEN->value);
 
         // Context card data (from startPaymentChallengeWithCard) takes priority — never stored in DB.
         // Fallback to saved PaymentMethod metadata for stored-card flows.
         $cardNumber = $context['card_number'] ?? ($dataVaultToken ? null : $paymentMethod->getMetadata('card_number'));
-        $cvc        = $context['cvc']         ?? ($dataVaultToken ? null : $paymentMethod->getMetadata('cvc'));
+        $cvc = $context['cvc'] ?? ($dataVaultToken ? null : $paymentMethod->getMetadata('cvc'));
 
         $expiration = $dataVaultToken ? null : (
             $paymentMethod->getMetadata('expiration')
             ?? $this->normalizeExpiration($paymentMethod->expiration_date ?? '')
         );
 
-        $baseTermUrl = (string) ($this->app->get(ConfigurationEnum::AZUL_3DS_TERM_URL->value) ?? '');
-        $termUrl     = $baseTermUrl
-            ? $baseTermUrl . (str_contains($baseTermUrl, '?') ? '&' : '?') . 'payment_id=' . $payment->id
-            : '';
+        $termUrl = $this->termUrl($payment);
         $baseMethodUrl = (string) ($this->app->get(ConfigurationEnum::AZUL_3DS_METHOD_NOTIFICATION_URL->value) ?? '');
-        $methodUrl     = $baseMethodUrl
+        $methodUrl = $baseMethodUrl
             ? $baseMethodUrl . (str_contains($baseMethodUrl, '?') ? '&' : '?') . 'payment_id=' . $payment->id
             : '';
 
         $threeDSAuth = [
-            'TermUrl'                      => $termUrl,
-            'MethodNotificationUrl'        => $methodUrl,
-            'RequestorChallengeIndicator'  => $context['requestor_challenge_indicator'] ?? '01',
+            'TermUrl' => $termUrl,
+            'MethodNotificationUrl' => $methodUrl,
+            'RequestorChallengeIndicator' => $context['requestor_challenge_indicator'] ?? '01',
         ];
 
         // On retry (after the 3DS method iframe step), the payment already has the azulOrderId stored.
@@ -994,7 +1094,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             posInputMode: 'E-Commerce',
             trxType: TransactionTypeEnum::SALE,
             amount: $this->toCents($order->getTotalDueAmount()),
-            itbis: '000',
+            itbis: $this->toCents($order->getTotalTaxAmount()),
             orderNumber: (string) $order->order_number,
             customOrderId: (string) $order->id,
             dataVaultToken: $dataVaultToken,
@@ -1012,50 +1112,34 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         $request = request();
 
         return array_filter([
-            'AcceptHeader'      => $input['accept_header'] ?? $request->header('Accept') ?? '*/*',
-            'IPAddress'         => $input['ip_address'] ?? IPInfo::getClientIp($request),
-            'Language'          => $input['language'] ?? $request->header('Accept-Language') ?? 'en-US',
-            'ColorDepth'        => $input['color_depth'] ?? '24',
-            'ScreenWidth'       => $input['screen_width'] ?? '1920',
-            'ScreenHeight'      => $input['screen_height'] ?? '1080',
-            'TimeZone'          => $input['time_zone'] ?? '0',
-            'UserAgent'         => $input['user_agent'] ?? $request->userAgent() ?? '',
+            'AcceptHeader' => $input['accept_header'] ?? $request->header('Accept') ?? '*/*',
+            'IPAddress' => $input['ip_address'] ?? IPInfo::getClientIp($request),
+            'Language' => $input['language'] ?? $request->header('Accept-Language') ?? 'en-US',
+            'ColorDepth' => $input['color_depth'] ?? '24',
+            'ScreenWidth' => $input['screen_width'] ?? '1920',
+            'ScreenHeight' => $input['screen_height'] ?? '1080',
+            'TimeZone' => $input['time_zone'] ?? '0',
+            'UserAgent' => $input['user_agent'] ?? $request->userAgent() ?? '',
             'JavaScriptEnabled' => $input['javascript_enabled'] ?? 'true',
         ], fn ($v) => $v !== null && $v !== '');
-    }
-
-    private function buildChallengeForm(string $acsUrl, string $creq, string $termUrl): string
-    {
-        $acsUrl  = htmlspecialchars($acsUrl, ENT_QUOTES, 'UTF-8');
-        $creq    = htmlspecialchars($creq, ENT_QUOTES, 'UTF-8');
-        $termUrl = htmlspecialchars($termUrl, ENT_QUOTES, 'UTF-8');
-
-        return <<<HTML
-            <html><body onload="document.forms[0].submit()">
-            <form name="frm" method="POST" action="{$acsUrl}">
-                <input type="hidden" name="creq" value="{$creq}">
-                <input type="hidden" name="TermUrl" value="{$termUrl}">
-            </form>
-            </body></html>
-            HTML;
     }
 
     private function buildCardHolderInfo(Payments $payment, Order $order): ?array
     {
         $meta = $payment->paymentMethod->metadata ?? [];
 
-        $city         = $meta['city'] ?? null;
-        $state        = $meta['state'] ?? null;
-        $country      = $meta['country'] ?? null;
-        $zip          = $meta['zip_code'] ?? null;
-        $address      = $meta['address'] ?? null;
-        $address2     = $meta['address2'] ?? null;
-        $address3     = $meta['address3'] ?? null;
-        $name         = trim(($meta['firstname'] ?? '') . ' ' . ($meta['lastname'] ?? ''));
-        $phoneMobile  = $meta['phone'] ?? $meta['phone_mobile'] ?? null;
-        $phoneHome    = $meta['phone_home'] ?? null;
-        $phoneWork    = $meta['phone_work'] ?? null;
-        $email        = $meta['email'] ?? $order->user_email ?? null;
+        $city = $meta['city'] ?? null;
+        $state = $meta['state'] ?? null;
+        $country = $meta['country'] ?? null;
+        $zip = $meta['zip_code'] ?? null;
+        $address = $meta['address'] ?? null;
+        $address2 = $meta['address2'] ?? null;
+        $address3 = $meta['address3'] ?? null;
+        $name = trim(($meta['firstname'] ?? '') . ' ' . ($meta['lastname'] ?? ''));
+        $phoneMobile = $meta['phone'] ?? $meta['phone_mobile'] ?? null;
+        $phoneHome = $meta['phone_home'] ?? null;
+        $phoneWork = $meta['phone_work'] ?? null;
+        $email = $meta['email'] ?? $order->user_email ?? null;
 
         if (! $city && ! $address && ! $name && ! $email) {
             return null;
@@ -1064,63 +1148,63 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         $info = [];
 
         if ($name) {
-            $info['Name']                  = $name;
+            $info['Name'] = $name;
         }
         if ($email) {
-            $info['Email']                 = $email;
+            $info['Email'] = $email;
         }
         if ($phoneMobile) {
-            $info['PhoneMobile']           = $phoneMobile;
+            $info['PhoneMobile'] = $phoneMobile;
         }
         if ($phoneHome) {
-            $info['PhoneHome']             = $phoneHome;
+            $info['PhoneHome'] = $phoneHome;
         }
         if ($phoneWork) {
-            $info['PhoneWork']             = $phoneWork;
+            $info['PhoneWork'] = $phoneWork;
         }
         if ($address) {
-            $info['BillingAddressLine1']   = $address;
+            $info['BillingAddressLine1'] = $address;
         }
         if ($address2) {
-            $info['BillingAddressLine2']   = $address2;
+            $info['BillingAddressLine2'] = $address2;
         }
         if ($address3) {
-            $info['BillingAddressLine3']   = $address3;
+            $info['BillingAddressLine3'] = $address3;
         }
         if ($city) {
-            $info['BillingAddressCity']    = $city;
+            $info['BillingAddressCity'] = $city;
         }
         if ($state) {
-            $info['BillingAddressState']   = $state;
+            $info['BillingAddressState'] = $state;
         }
         if ($country) {
             $info['BillingAddressCountry'] = $country;
         }
         if ($zip) {
-            $info['BillingAddressZip']     = $zip;
+            $info['BillingAddressZip'] = $zip;
         }
 
         // Mirror billing → shipping when no separate shipping address is provided
         if ($address) {
-            $info['ShippingAddressLine1']   = $address;
+            $info['ShippingAddressLine1'] = $address;
         }
         if ($address2) {
-            $info['ShippingAddressLine2']   = $address2;
+            $info['ShippingAddressLine2'] = $address2;
         }
         if ($address3) {
-            $info['ShippingAddressLine3']   = $address3;
+            $info['ShippingAddressLine3'] = $address3;
         }
         if ($city) {
-            $info['ShippingAddressCity']    = $city;
+            $info['ShippingAddressCity'] = $city;
         }
         if ($state) {
-            $info['ShippingAddressState']   = $state;
+            $info['ShippingAddressState'] = $state;
         }
         if ($country) {
             $info['ShippingAddressCountry'] = $country;
         }
         if ($zip) {
-            $info['ShippingAddressZip']     = $zip;
+            $info['ShippingAddressZip'] = $zip;
         }
 
         return $info;
@@ -1156,7 +1240,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             posInputMode: 'E-Commerce',
             trxType: TransactionTypeEnum::SALE,
             amount: $this->toCents($order->getTotalDueAmount()),
-            itbis: '000',
+            itbis: $this->toCents($order->getTotalTaxAmount()),
             orderNumber: (string) $order->order_number,
             customOrderId: (string) $order->id,
             dataVaultToken: $dataVaultToken,
@@ -1181,7 +1265,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
 
     private function toCents(float $amount): string
     {
-        return (string) (int) round($amount * 100);
+        return str_pad((string) (int) round($amount * 100), 3, '0', STR_PAD_LEFT);
     }
 
     /**
@@ -1209,7 +1293,7 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
 
         $paymentMethod = $payment->paymentMethod;
 
-        $paymentMethod->stripe_card_id        = $response->dataVaultToken;
+        $paymentMethod->stripe_card_id = $response->dataVaultToken;
         $paymentMethod->payment_methods_brand = $brand ?: $paymentMethod->payment_methods_brand;
 
         if ($lastFour) {
@@ -1224,9 +1308,9 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
             $paymentMethod->metadata ?? [],
             [
                 CustomFieldEnum::AZUL_DATA_VAULT_TOKEN->value => $response->dataVaultToken,
-                'brand'              => $brand ?: ($paymentMethod->metadata['brand'] ?? null),
+                'brand' => $brand ?: ($paymentMethod->metadata['brand'] ?? null),
                 'masked_card_number' => $response->maskedCardNumber ?: null,
-                'expiration'         => $response->expiration ?: ($paymentMethod->metadata['expiration'] ?? null),
+                'expiration' => $response->expiration ?: ($paymentMethod->metadata['expiration'] ?? null),
             ]
         );
 
@@ -1244,9 +1328,9 @@ class AzulProcessor implements PaymentProcessorInterface, TokenizationProcessorI
         }
 
         return [
-            'token'      => $response->dataVaultToken,
-            'brand'      => $response->brand,
-            'last_four'  => substr($response->maskedCardNumber, -4),
+            'token' => $response->dataVaultToken,
+            'brand' => $response->brand,
+            'last_four' => substr($response->maskedCardNumber, -4),
             'expiration' => $response->expiration,
         ];
     }

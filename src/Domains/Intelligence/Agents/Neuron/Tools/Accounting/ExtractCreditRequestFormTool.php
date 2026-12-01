@@ -11,15 +11,16 @@ use Kanvas\Scribe\Invoices\Services\CreditRequestFormParserFactory;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
+use NeuronAI\Tools\TrackByInputs;
 use Override;
 use Throwable;
 
-/** Reads a client's credit-request document already saved in Kanvas and parses it into the fields create_ar_credit_memo needs — CreditRequestFormParserFactory picks the right client-specific parser per app, this tool never hardcodes one. */
 #[AgentTool(name: 'Extract Credit Request Form', category: 'accounting')]
 class ExtractCreditRequestFormTool extends Tool
 {
     use HasKanvasContext;
     use ResolvesFilesystemForTool;
+    use TrackByInputs;
 
     protected string $name = 'extract_credit_request_form';
 
@@ -51,6 +52,17 @@ class ExtractCreditRequestFormTool extends Tool
      */
     public function __invoke(int $filesystem_id): array
     {
+        $parser = CreditRequestFormParserFactory::forApp($this->app);
+
+        if ($parser === null) {
+            return [
+                'success' => false,
+                'reason' => 'no_form_format_configured',
+                'message' => 'This company has no Credit Request Form format configured. Do not read the form by hand: '
+                    . 'use draft_credit_note on the invoice being credited instead.',
+            ];
+        }
+
         $file = $this->findTenantFile($filesystem_id);
 
         if ($file === null) {
@@ -66,7 +78,7 @@ class ExtractCreditRequestFormTool extends Tool
                 $file,
                 'cnr_',
                 'xlsx',
-                fn (string $path): array => CreditRequestFormParserFactory::forApp($this->app)->parse($path)
+                fn (string $path): array => $parser->parse($path)
             );
         } catch (Throwable $e) {
             return [

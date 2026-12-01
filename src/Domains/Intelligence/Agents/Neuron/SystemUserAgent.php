@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron;
 
 use Illuminate\Database\Eloquent\Model;
+use Kanvas\Communication\Communication;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\HumanResources\Employees\Services\EmployeeBriefService;
 use Kanvas\Intelligence\AgentRuntime\Enums\AgentChannelTokenEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithUser;
@@ -16,6 +19,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ChannelMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ReadFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\RenderArtifactTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AskRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AttachFileToNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\CancelScheduledActionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GetNervousSystemTaskTool;
@@ -41,6 +45,7 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\History\MessageStoreInterface;
 use Override;
+use Throwable;
 
 /**
  * A domain "system agent" that IS a Kanvas user and talks to people like a teammate.
@@ -68,11 +73,7 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
 
     private ?Channel $mentionChannel = null;
 
-    #[Override]
-    protected function usesOrganizationWideKnowledge(): bool
-    {
-        return true;
-    }
+    private ?bool $companyHasFactory = null;
 
     #[Override]
     protected function remembersForCompany(): bool
@@ -186,7 +187,34 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
             }
         }
 
+        $mailbox = $this->ownMailbox($agent);
+        if ($mailbox !== null) {
+            $lines[] = sprintf(
+                'You have your own email address, %s. It is already set up: mail sent there reaches you as a '
+                . 'message marked as an email, and what you answer is emailed back to the sender.',
+                $mailbox,
+            );
+        }
+
         return implode("\n", $lines) . "\n\n";
+    }
+
+    /**
+     * A lookup, never a reason to fail the turn: the agent answers the same without the line.
+     */
+    private function ownMailbox(Agent $agent): ?string
+    {
+        if ($this->app === null || $this->company === null) {
+            return null;
+        }
+
+        try {
+            return Communication::for($this->app, $this->company)->ownAddress(ChannelTypeEnum::EMAIL, $agent);
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 
     /**
@@ -258,21 +286,27 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
             return [];
         }
 
+        return $this->mergeRegisteredTools($this->baselineTools($agent), $agent, CapabilityFrameworkEnum::NEURON);
+    }
+
+    /**
+     * What every system agent holds before its registry grants are merged in. A subclass that adds tools
+     * of its own adds them to this list and merges once: tools appended after the merge skip the context
+     * fill, lose to a registry copy of the same class and escape the worker boundary.
+     *
+     * @return list<object>
+     */
+    protected function baselineTools(Agent $agent): array
+    {
         $core = $this->identityTools();
 
         $subject = $this->subjectEntity();
-        if ($subject !== null) {
+        if ($subject !== null && $this->app !== null && $this->company !== null) {
             $core[] = new ReadEntityContextTool($subject);
-            $core[] = new ReadUserActivityTool($app, $company, $subject);
+            $core[] = new ReadUserActivityTool($this->app, $this->company, $subject);
         }
 
-        $core = [...$core, ...$this->followThroughTools($agent)];
-
-        return $this->mergeRegisteredTools(
-            $core,
-            $agent,
-            CapabilityFrameworkEnum::NEURON
-        );
+        return [...$core, ...$this->followThroughTools($agent)];
     }
 
     /**
@@ -367,6 +401,12 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
             ...$this->scheduleTools($agent, $human),
         ];
 
+        // Only where a factory exists, which is the only place a repository can be read; a factory agent
+        // works in the repository itself.
+        if (! CodingChatSettingEnum::isEnabledFor($agent) && $this->companyHasFactory()) {
+            $tools[] = new AskRepositoryTool()->withContext($this->app, $this->company, $human);
+        }
+
         if ((string) ($agent->get(AgentChannelTokenEnum::SLACK_BOT_TOKEN->value) ?? '') !== '') {
             $tools[] = new SendSlackDirectMessageTool($agent, $this->session)->withContext(
                 $this->app,
@@ -395,6 +435,13 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
             new ListScheduledActionsTool($this->session)->withContext($this->app, $this->company, $human),
             new CancelScheduledActionTool($this->session)->withContext($this->app, $this->company, $human),
         ];
+    }
+
+    /** Read for every turn's toolset, and it loads every active agent of the company. */
+    protected function companyHasFactory(): bool
+    {
+        return $this->companyHasFactory ??= CodingChatSettingEnum::factoryAgentsOf($this->app, $this->company)
+            ->isNotEmpty();
     }
 
     /**

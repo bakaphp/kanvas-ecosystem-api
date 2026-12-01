@@ -9,10 +9,12 @@ use Baka\Helpers\GenerateQrCode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\UploadedFile;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\Movipass\Actions\ActivateEventBookingOrderAction;
 use Kanvas\Connectors\Movipass\Actions\ApplyFreeParkingTierAction;
 use Kanvas\Connectors\Movipass\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Movipass\Enums\MovipassOrderStatusEnum;
 use Kanvas\Connectors\Movipass\Enums\OrderTypeEnum;
+use Kanvas\Connectors\Movipass\Parking\Actions\DispatchParkingPaymentConfirmationAction;
 use Kanvas\Filesystem\Models\Filesystem as ModelsFilesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Souk\Discounts\Actions\ApplyDiscountToOrderAction;
@@ -54,7 +56,9 @@ class SyncMovipassActivity extends KanvasActivity implements WorkflowActivityInt
                 $eventName = $additionalParams['currentEventTypeName'] ?? null;
                 $toStatus = $params['to_status'] ?? null;
 
-                if ($eventName === WorkflowEnum::CREATED->value) {
+                if ($eventName === WorkflowEnum::CREATED->value && $order->isEventBacked()) {
+                    new ActivateEventBookingOrderAction($order)->execute();
+                } elseif ($eventName === WorkflowEnum::CREATED->value) {
                     if ($order->reference && ! str_contains($order->reference, '#' . $order->order_number)) {
                         $vehiclePlate = $order->metadata['data']['vehiclePlate'] ?? '';
                         $referenceParts = array_filter([$vehiclePlate, '#' . $order->order_number]);
@@ -98,6 +102,8 @@ class SyncMovipassActivity extends KanvasActivity implements WorkflowActivityInt
                 }
 
                 if ($eventName === WorkflowEnum::UPDATED->value) {
+                    new DispatchParkingPaymentConfirmationAction($order)->execute();
+
                     $endAt = $order->metadata['data']['end_at'] ?? null;
                     $isManual = $order->metadata['data']['is_manual'] ?? false;
 

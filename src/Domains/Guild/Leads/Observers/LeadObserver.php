@@ -15,12 +15,10 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
-use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\FollowUp\Actions\WriteLeadStageChangeThreadMessageAction;
 use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
 use Kanvas\Intelligence\Sessions\Actions\DeleteSessionAction;
-use Kanvas\Intelligence\Sessions\Actions\UpdateLeadSessionsAction;
-use Kanvas\Intelligence\Triggers\Actions\ApplyLeadAiModeAction;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel;
@@ -87,7 +85,9 @@ class LeadObserver
             $fromStageId = $lead->getOriginal('pipeline_stage_id');
             $toStageId = $lead->pipeline_stage_id;
 
-            $lead->resetFollowUpState();
+            if ($lead->getFollowUpPlan() === null) {
+                $lead->resetFollowUpState();
+            }
             $lead->emitLedgerEvent('lead.stage.changed', payload: [
                 'from_stage_id' => $fromStageId,
                 'to_stage_id' => $toStageId,
@@ -172,15 +172,11 @@ class LeadObserver
         LeadUpdateEvent::dispatch($lead);
         LeadCompanyUpdateEvent::dispatch($lead);
 
-        if ($lead->company->get(ConfigurationEnum::AI_ENABLE->value)) {
-            new UpdateLeadSessionsAction($lead)->execute();
-        }
-
         if ($lead->wasChanged('leads_status_id')) {
             SummarizeLeadConversationJob::dispatchIfEligible($lead);
 
             if ($this->movedToClosedStatus($lead)) {
-                new ApplyLeadAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+                new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
             }
         }
 

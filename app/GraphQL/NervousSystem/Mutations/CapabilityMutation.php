@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\NervousSystem\Mutations;
 
+use App\GraphQL\Concerns\ActingContext;
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
@@ -25,6 +26,7 @@ use Kanvas\NervousSystem\Capability\Models\AgentTool;
 use Kanvas\NervousSystem\Capability\Models\Skill;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Models\ToolCategory;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use RuntimeException;
 
 class CapabilityMutation
@@ -34,11 +36,14 @@ class CapabilityMutation
     public function createSkill(mixed $rootValue, array $request): Skill
     {
         $ctx = $this->actingContext();
+        $appWide = ($request['input']['scope'] ?? 'COMPANY') === 'APP';
+        if ($appWide) {
+            $this->assertMayWriteAppWideSkills($ctx);
+        }
 
-        return new CreateSkillAction(
-            SkillData::fromMultiple($ctx->app, $request['input']),
-            actorUserId: $ctx->user->getId(),
-        )->execute();
+        $data = SkillData::from($ctx->app, $request['input'], $appWide ? null : $ctx->company);
+
+        return new CreateSkillAction($data, actorUserId: $ctx->user->getId())->execute();
     }
 
     public function updateSkill(mixed $rootValue, array $request): Skill
@@ -49,13 +54,16 @@ class CapabilityMutation
         $skill = Skill::query()
             ->where('id', (int) $request['id'])
             ->fromApp($ctx->app)
+            ->fromCompanyOrGlobal($ctx->company)
             ->firstOrFail();
 
-        return new UpdateSkillAction(
-            $skill,
-            SkillData::forUpdate($skill, $ctx->app, $request['input']),
-            actorUserId: $ctx->user->getId(),
-        )->execute();
+        if ($skill->isAppWide()) {
+            $this->assertMayWriteAppWideSkills($ctx);
+        }
+
+        $data = SkillData::forUpdate($skill, $ctx->app, $request['input']);
+
+        return new UpdateSkillAction($skill, $data, actorUserId: $ctx->user->getId())->execute();
     }
 
     public function createTool(mixed $rootValue, array $request): Tool
@@ -97,6 +105,7 @@ class CapabilityMutation
         $skill = Skill::query()
             ->where('id', (int) $request['skill_id'])
             ->fromApp($ctx->app)
+            ->fromCompanyOrGlobal($ctx->company)
             ->firstOrFail();
 
         return new GrantSkillToAgentAction(
@@ -235,5 +244,16 @@ class CapabilityMutation
         }
 
         return $reloaded;
+    }
+
+    /**
+     * Every company's agents load an app-wide skill, so a company admin writing one would be writing
+     * instructions into other companies' agents.
+     */
+    private function assertMayWriteAppWideSkills(ActingContext $ctx): void
+    {
+        if (! $ctx->user->isOwnerOf($ctx->app)) {
+            throw new AuthorizationException('Only the app owner can write an app-wide skill.');
+        }
     }
 }

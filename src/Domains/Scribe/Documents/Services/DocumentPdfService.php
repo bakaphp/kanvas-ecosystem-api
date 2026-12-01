@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Documents\Services;
 
 use Baka\Support\Str;
-use Illuminate\Support\Facades\View;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -21,15 +20,18 @@ use Kanvas\Users\Models\Users;
  * Renders an invoice or a quote as a printable document and attaches the PDF to it.
  *
  * Both documents print the same way — issuer block, bill-to block, lines, totals, notes — so they
- * share one layout instead of two that drift; the handful of fields that genuinely differ (title,
- * number column, due-vs-valid-until, amount paid) are resolved here and handed to the view flat.
+ * share one packaged layout instead of two that drift; the handful of fields that genuinely differ (title,
+ * number column, due-vs-valid-until, amount paid) are resolved here and handed to the template flat.
  *
- * A tenant that wants its own branding sets the matching ConfigurationEnum key to the name of a
- * stored template; the packaged layout is the fallback, not the requirement.
+ * The layout is the `scribe-invoice` or `scribe-quote` Twig row (company, then app, then platform), so a
+ * tenant restyles each one without code; the packaged file is the fallback. An app setting naming any other
+ * stored template (ConfigurationEnum) wins over both.
  */
 final class DocumentPdfService
 {
-    public const string DEFAULT_VIEW = 'pdf.scribe-document';
+    public const string INVOICE_TEMPLATE_NAME = 'scribe-invoice';
+    public const string QUOTE_TEMPLATE_NAME = 'scribe-quote';
+    public const string PACKAGED_TEMPLATE = 'views/pdf/scribe-document.twig';
     public const string INVOICE_FIELD_NAME = 'invoice_pdf';
     public const string QUOTE_FIELD_NAME = 'quote_pdf';
 
@@ -56,15 +58,20 @@ final class DocumentPdfService
 
     public function render(): string
     {
-        $data = $this->viewData();
-        $templateName = $this->resolveTemplateName();
+        $renderer = new RenderTemplateAction($this->document->app, $this->document->company);
+        $context = array_merge(['entity' => $this->document], $this->viewData());
 
-        if ($templateName !== null) {
-            return new RenderTemplateAction($this->document->app, $this->document->company)
-                ->execute($templateName, array_merge(['entity' => $this->document], $data));
+        $configured = $this->resolveTemplateName();
+        if ($configured !== null) {
+            return $renderer->execute($configured, $context);
         }
 
-        return View::make(self::DEFAULT_VIEW, $data)->render();
+        return $renderer->renderNamedOrPackaged($this->templateName(), $context, self::PACKAGED_TEMPLATE);
+    }
+
+    public function templateName(): string
+    {
+        return $this->isQuote() ? self::QUOTE_TEMPLATE_NAME : self::INVOICE_TEMPLATE_NAME;
     }
 
     public function fieldName(): string
@@ -74,7 +81,7 @@ final class DocumentPdfService
 
     public function fileName(): string
     {
-        $kind = $this->isQuote() ? 'quote' : ($this->document->isCreditNote() ? 'credit-note' : 'invoice');
+        $kind = $this->isQuote() ? 'quote' : str_replace('_', '-', $this->document->document_type->value);
         $reference = $this->number() ?? ('draft-' . $this->document->getId());
 
         return $kind . '-' . (string) preg_replace('/[^A-Za-z0-9_-]+/', '-', $reference) . '.pdf';
@@ -92,7 +99,7 @@ final class DocumentPdfService
             'number' => $this->number(),
             'status' => $isQuote ? $this->document->status->value : $this->document->document_status->value,
             'currency' => $this->document->currency,
-            'issuer' => $this->issuerBlock(),
+            'issuer' => DocumentIssuerBlock::for($this->document->company),
             'customer' => $this->customerBlock(),
             'issued_date' => $this->document->issued_date?->toFormattedDateString(),
             'expiry_label' => $isQuote ? 'Valid until' : 'Due date',
@@ -111,13 +118,13 @@ final class DocumentPdfService
         return $this->document instanceof Quote;
     }
 
-    private function title(): string
+    public function title(): string
     {
         if ($this->isQuote()) {
             return 'Quote';
         }
 
-        return $this->document->isCreditNote() ? 'Credit Note' : 'Invoice';
+        return $this->document->document_type->label();
     }
 
     private function number(): ?string
@@ -125,22 +132,6 @@ final class DocumentPdfService
         $number = $this->isQuote() ? $this->document->quote_number : $this->document->invoice_number;
 
         return trim((string) $number) !== '' ? (string) $number : null;
-    }
-
-    /**
-     * @return array<string, mixed>
-     */
-    private function issuerBlock(): array
-    {
-        $company = $this->document->company;
-
-        return [
-            'name' => (string) $company->name,
-            'address_lines' => $this->addressLines(['address' => $company->address ?? null]),
-            'email' => $company->email ?? null,
-            'phone' => $company->phone ?? null,
-            'website' => $company->website ?? null,
-        ];
     }
 
     /**
@@ -168,7 +159,7 @@ final class DocumentPdfService
             'legal_name' => $this->document->billable_legal_name,
             'tax_id' => $this->document->billable_tax_id,
             'email' => $this->document->billable_email,
-            'address_lines' => $this->addressLines($address),
+            'address_lines' => DocumentIssuerBlock::addressLines($address),
             'attention' => $this->attentionName(),
         ];
     }
@@ -181,33 +172,6 @@ final class DocumentPdfService
         }
 
         return Str::trimToNull($this->document->contact?->getDisplayName());
-    }
-
-    /**
-     * @param array<array-key, mixed>|null $address
-     *
-     * @return list<string>
-     */
-    private function addressLines(?array $address): array
-    {
-        if ($address === null) {
-            return [];
-        }
-
-        $cityLine = implode(', ', array_filter([
-            trim((string) ($address['city'] ?? '')),
-            trim(implode(' ', array_filter([
-                trim((string) ($address['state'] ?? '')),
-                trim((string) ($address['zip'] ?? '')),
-            ]))),
-        ]));
-
-        return array_values(array_filter([
-            trim((string) ($address['address'] ?? '')),
-            trim((string) ($address['address_2'] ?? '')),
-            $cityLine,
-            trim((string) ($address['country'] ?? '')),
-        ], static fn (string $line): bool => $line !== ''));
     }
 
     /**
@@ -243,8 +207,9 @@ final class DocumentPdfService
 
     private function resolveTemplateName(): ?string
     {
-        if ($this->templateName !== null && trim($this->templateName) !== '') {
-            return trim($this->templateName);
+        $template = Str::trimToNull($this->templateName);
+        if ($template !== null) {
+            return $template;
         }
 
         $configured = $this->document->app->get(
@@ -253,6 +218,6 @@ final class DocumentPdfService
                 : ConfigurationEnum::INVOICE_PDF_TEMPLATE->value
         );
 
-        return $configured !== null && trim((string) $configured) !== '' ? trim((string) $configured) : null;
+        return Str::trimToNull((string) $configured);
     }
 }

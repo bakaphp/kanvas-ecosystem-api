@@ -7,6 +7,8 @@ namespace Tests\Communication;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
+use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Social\Messages\Models\Message;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeTransport;
@@ -63,6 +65,33 @@ final class CommunicationGraphQLTest extends TestCase
 
         $this->graphQL('query ($id: ID!) { communicationOperation(id: $id) { id deliveries { status } } }', ['id' => $sent['id']])
             ->assertJson(['data' => ['communicationOperation' => ['id' => $sent['id']]]]);
+    }
+
+    /**
+     * The inbox sends through this mutation, and reads who wrote a message off the message.
+     */
+    public function testAMessageAPersonSendsIsFiledOnceAsTheirs(): void
+    {
+        $this->defaultSmsConnection();
+        $person = $this->personWithCellphone('+18095550502');
+        $send = fn (): array => $this->graphQL('
+            mutation ($input: CommunicationSendInput!) { communicationSend(input: $input) { id } }
+        ', ['input' => [
+            'people_id' => $person->getId(),
+            'content' => ['text' => 'hola'],
+            'channels' => ['sms'],
+            'idempotency_key' => 'inbox-reply:1',
+        ]])->assertSuccessful()->json('data.communicationSend');
+
+        $sent = $send();
+        $this->assertSame($sent['id'], $send()['id'], 'a retry with the same key is the same send');
+
+        $message = Message::getById(Delivery::query()->where('request_id', $sent['id'])->sole()->message_id);
+
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertTrue($message->message['from_me']);
+        $this->assertTrue($message->isFromHuman());
+        $this->assertSame(auth()->user()->getId(), (int) $message->users_id);
     }
 
     public function testOnlyAFailedDeliveryIsRetried(): void

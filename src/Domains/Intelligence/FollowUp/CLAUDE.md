@@ -93,8 +93,8 @@ Bug surfaced 2026-06-08 on lead 25628: agent had 46 People-keyed message rows av
 
 ## The agent never terminally exhausts a lead
 
-The lead's `ai_follow_up` custom field (set by `TriggerIntelligenceActivity` via
-`ApplyLeadAiModeAction`) gates only once it exists. An absent value means the triggers
+The lead's `ai_follow_up` custom field (set by `TriggerLeadIntelligenceAction` via
+`ApplyAiModeAction`) gates only once it exists. An absent value means the triggers
 never configured the lead, so the remaining gates run. Once present it must be explicitly
 on per `Lead::isAiFollowUpEnabled()` — the shapes the legacy engine accepted — so OFF (`0`)
 and a `FollowUpTypeEnum::NO_FOLLOW_UP` (`3`) type both skip with `lead_follow_up_disabled`.
@@ -120,7 +120,7 @@ on the `status` integer column: no app code writes it (758k of 759k local rows s
 
 A dealer CRM without webhooks never tells us a lead was closed or sold, so the action asks it —
 **after every free gate has passed** (stage config, `ai_follow_up`, lead type, open status,
-exhaustion, hand-off, manual, mute, reachable channel, session, `too_soon`, template) and right
+exhaustion, hand-off, manual, mute, reachable channel, `too_soon`, session, template) and right
 before the agent call. CRM calls are billed per request (Elead), so a lead that would skip anyway
 must never cost one. `FollowUpLeadAction::syncLeadSource()` runs
 `SyncLeadSourceBeforeFollowUpAction` and then re-runs the three gates a pull can flip (open
@@ -134,7 +134,10 @@ mutation passes no synchronizer, so a manual click never pulls.
 - `canSync()` requires the company to run a pull-capable connector (Elead, VinSolutions,
   DealerSocket, DriveCentric — Reynolds is webhook-only) AND the lead to carry that connector's
   external id. Without the id the pull becomes a people search by phone, which can create or
-  close leads; an hourly cron must not trigger that.
+  close leads; an hourly cron must not trigger that. For Elead either id counts: leads imported
+  from Elead carry only `ELEAD_OPPORTUNITY_ID` (never the popup `ELEAD_LEAD_ID`), and those sync
+  on the opportunity directly. Checking the popup id alone skipped the pull for those leads, so a
+  lead already sold in Elead still got a "still available" nudge.
 - Throttle: the lead custom field `guild_follow_up_source_synced_at` is stamped after a pull and
   skips the next one for `lead_follow_up_sync_interval_minutes` (company setting, default 55) —
   one CRM call per lead per tick, forced runs in between share it.
@@ -193,6 +196,54 @@ remaining gates to run; explicit false values skip with
 `lead_type_follow_up_disabled`, even for forced runs. First-message defaults are
 independent. This veto does not override the engine's open-leads-only restriction.
 
+## A person's own plan on one lead (`follow_up_plan`)
+
+A rep can ask an internal agent "text this lead daily for 7 days until they answer". That is not a
+scheduled agent task: it is the follow-up engine with a per-lead config and a fixed body. Same fan-out,
+same `LeadFollowUpJob`, same `FollowUpLeadAction` send path (opt-out clause on the first SMS, filed on
+the channel it went through, `after-follow-up` workflow, `lead.follow_up.*` ledger).
+
+- **Data.** `ManualFollowUpPlan` (generic DTO) in two lead custom fields, read and written only through
+  `Concerns/HasManualFollowUpPlan`: `follow_up_plan` is the running one and is **deleted** when it ends,
+  `follow_up_plan_last` keeps the ended one with `done_reason` and `attempts_sent`. Two fields because the
+  fan-out finds active plans with `name = follow_up_plan` on `apps_custom_fields` alone; a JSON path on
+  that text column was the alternative and it is not indexable. Attempts stay in `follow_up_state`.
+- **Precedence.** `LeadFollowUpEligibilityService::configFor()` = `FollowUpConfig::fromPlan($plan) ??
+  fromStage($stage)`. The three readers (`DispatchAppLeadFollowUpsJob`, `dispatchSkipReason()`,
+  `FollowUpLeadAction::execute()`) use it; never call `fromStage` on a lead directly again.
+- **What a plan replaces:** `follow_up_disabled` (stage without config), `unsupported_mode_v1`, the
+  lead-type continued-follow-up default and `lead_follow_up_start_date`. Those are admin config for the
+  automatic follow-up; a plan is a person's explicit instruction for one lead.
+- **What a plan keeps:** the lead's follow-up toggle (`ai_follow_up`, the UI switch, **the master
+  switch**: off pauses the plan, on resumes it), `hasOpenLeadStatus`, the AI mute (`ai_mode_off`,
+  `ai_mode_manual`), the agent's active flag, opt-outs and `do_not_contact`, hand-off, the CRM pull before the send. Setting a plan
+  on a lead whose toggle is off turns the toggle on; the tool asks the person once before doing that.
+- **Timing.** First touch at `start_at` (default: the next hourly pass), then one interval after the
+  previous touch (`tooSoonReason`). Work hours are honoured for plans only, and only when the company
+  has `work_hours` configured: with none, `CompanyWorkHoursTool` answers "after hours" around the clock.
+  Stage follow-ups carry `respect_work_hours` too but never enforced it; switching that on would silence
+  every tenant's night sends, so it stays plan-only until someone decides otherwise.
+- **Progress.** A stage change preserves an active plan's count and last-touch time. A due plan opens
+  its first session when needed. A rejected or thrown send records `lead.follow_up.send_failed` and
+  returns an error without consuming an attempt or ending the plan; the next pass can retry it.
+- **Ending.** Every end goes through `EndLeadFollowUpPlanAction` (state reset, so the stage config
+  applies again from zero, ledger `lead.follow_up.plan.ended`, private note). Reasons: `replied` (a
+  stop-on-reply plan, judged against `set_at`, not `start_at`: a lead who answers before a delayed first
+  touch has answered; from the gate and from the inbound hook in `BaseAgentChannelReplyAction`),
+  `exhausted` (the last attempt ends it on the spot and notifies the person who set it,
+  `LeadFollowUpPlanEndedNotification`), `cancelled`, `replaced` (a new plan on the same lead),
+  `handed_off`. A plan never advances the stage.
+- **Tools** (internal agents only, `RequiresSystemAgent`): `set_lead_follow_up_plan`,
+  `get_lead_follow_up_plan`, `cancel_lead_follow_up_plan`, `set_lead_follow_up_enabled` (the UI toggle;
+  pauses, never cancels). Baseline on `SalesManagerAgent` only (`leadFollowUpPlanTools()`): a drip on a
+  lead is a sales-manager capability, not teammate plumbing, so no other system-user agent carries them
+  unless granted from the catalog.
+  The lead's owner or an admin (`GuardsLeadOwnerForTool`). The recipient is never a parameter: the
+  engine resolves the contact from the lead, so a prompt cannot redirect the message.
+- **UI.** `Lead.followUpPlan` (read only, `LeadFollowUpPlanService::status()`): channel, text, cadence,
+  attempts sent / max, next due, `paused_reason`, `done_reason`. No mutation yet; the toggle and the chat
+  are the controls.
+
 ## The fan-out runs the lead gates before queueing
 
 `DispatchAppLeadFollowUpsJob` calls `LeadFollowUpEligibilityService::dispatchSkipReason()` for every
@@ -209,6 +260,16 @@ is a cutoff: a lead created before it skips with `lead_created_before_follow_up_
 runs included, and the fan-out query never queues it. Unset, empty or unparseable means no cutoff, so
 a typo in the setting never silences every lead. Read through
 `LeadConfigurationService::getFollowUpStartDate()` in both places.
+
+**A person turning follow-up on pins it** (`ai_follow_up_manual`, `LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL`),
+the way `lead_ai_mode_is_manual` pins a hand-picked AI mode. The `FOLLOW_UP_ON` and `MANUAL_FON`
+triggers and the `set_lead_follow_up_enabled` tool set it through
+`LeadConfigurationService::setManualFollowUp()`; any "off" (a person, `MANUAL_OFF`, a closing lead)
+deletes the row. While it is set and `ai_follow_up` is on (`hasManualFollowUp()`), the start date and
+the lead-type default no longer hold the lead back, like a plan: an old lead someone switched on after
+the follow-up release is followed up. Without the pin the date governs. The fan-out finds pinned leads
+by the row's name alone (`leadIdsWithField()`), which is why "off" deletes it instead of writing false.
+Everything else still applies: open status, mute, `ai_mode_manual`, exhaustion, hand-off.
 
 `should_respond: false` + `advance_stage: false` from the LLM is treated as a **transient SKIP**, not a terminal exhaustion. The next cron tick re-evaluates the lead. The skip emits `lead.follow_up.skipped` with `reason: 'agent: <text>'` for ledger visibility — no `exhausted_at` set, no operator reset required.
 
@@ -360,18 +421,27 @@ Inbound agent **replies** are intentionally NOT gated on status — if a custome
 
 ## Email follow-ups thread under the original outreach (`title_email_follow_up`)
 
-Email follow-ups must land in the **same thread** as the agent's first outreach, not start a fresh one. The mechanism is a single lead custom field, `title_email_follow_up`, that all three email send-paths agree on:
+Every email of a lead lands in **one thread**. The mechanism is a single lead custom field,
+`title_email_follow_up` (`ConfigurationEnum::EMAIL_THREAD_SUBJECT`), read and written only through
+three methods on `Lead`:
+
+| Method | Does |
+|---|---|
+| `anchorEmailThread($subject)` | Writes the subject when the lead has none. First touch wins; a blank subject is ignored. |
+| `emailThreadSubject()` | The anchored subject, or null. |
+| `emailThreadReplySubject()` | The same with `Re: ` in front (never doubled), or null. |
 
 | Path | File | Role |
 |---|---|---|
-| Outreach (first touch) | [`AgentReachOutOnChannelAction`](../Agents/Actions/Outreach/AgentReachOutOnChannelAction.php) | **Writes** the anchor — persists the agent's email subject to `title_email_follow_up`. First touch wins (guarded by `! $lead->get(...)`) so later reach-outs don't clobber it. |
-| Inbound auto-reply | [`Mailgun/AgentChannelResponderAction`](../../Connectors/Mailgun/Actions/AgentChannelResponderAction.php) | **Reads** it as the outbound subject (falls back to `Re: <incoming subject>`). Read-only — never overwrites the anchor. |
-| Follow-up (cron, days later) | [`FollowUpLeadAction::resolveEmailTitle()`](Actions/FollowUpLeadAction.php) | **Reads** it, prefixes `Re: ` (idempotent — won't double-prefix). Falls back to the company name when no anchor exists. |
+| Outreach (first touch) | [`AgentReachOutOnChannelAction`](../Agents/Actions/Outreach/AgentReachOutOnChannelAction.php), `LeadAgentFirstMessageOutreachActivity`, `send_lead_email` | Anchor the subject they sent. |
+| Inbound auto-reply | [`DeliverAgentReplyAction`](../../Communication/Messages/Actions/DeliverAgentReplyAction.php) | Replies under the anchor; a lead that wrote in cold gets its own subject as the anchor. |
+| Follow-up (cron, days later) | [`FollowUpLeadAction::resolveEmailTitle()`](Actions/FollowUpLeadAction.php) | Reads the reply subject; falls back to the company name when no anchor exists. |
 
-Because all three read the same persisted field, the subject stays constant across outreach → customer reply → follow-up, and Gmail/Apple Mail group them into one thread (they strip `Re:` when threading). The anchor is a lead custom field, so it survives the multi-day gap between touches.
+Gmail and Apple Mail strip `Re:` when threading, so the constant subject keeps outreach, customer
+reply and follow-up together. The anchor is a lead custom field, so it survives the days between
+touches. Never read or write the field by name; a fourth spelling is how the copies drifted.
 
-**Known limitations (deferred, by decision):**
-- **Inbound-first leads have no anchor.** If a lead is created from a cold *inbound* email (no agent outreach ran), `AgentReachOutOnChannelAction` never fires, so `title_email_follow_up` is never persisted — the inbound responder uses `Re: <incoming subject>` but doesn't save it, so a later follow-up falls back to the company name and starts a new thread. Fix when cold-inbound becomes a real path: have the Mailgun inbound responder persist the anchor when it's not already set.
+**Known limitation (deferred, by decision):**
 - **No RFC threading headers.** Threading is subject-based only; `In-Reply-To` / `References` aren't emitted because the outbound `message_id` is hardcoded `'--'`. Works in Gmail/Apple Mail; strict header-only clients (some Outlook configs) may not thread. Capturing the real Mailgun Message-ID on send is a separate task.
 
 ## Channel resolution lives on the Lead, NOT the Session
