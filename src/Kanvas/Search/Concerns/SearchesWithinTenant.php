@@ -33,7 +33,10 @@ trait SearchesWithinTenant
 
     public static function search($query = '', $callback = null)
     {
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', app(Apps::class)->getId());
+        $searchQuery = self::traitSearch(
+            $query,
+            $callback
+        )->where('apps_id', app(Apps::class)->getId());
 
         $company = LocationContext::searchCompany(static::class, auth()->user());
         if ($company !== null) {

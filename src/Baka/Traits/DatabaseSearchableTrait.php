@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Baka\Traits;
 
+use Baka\Search\Concerns\ResolvesSearchIndex;
 use Laravel\Scout\EngineManager;
 use Laravel\Scout\Engines\Engine;
 use Laravel\Scout\Searchable;
 
 trait DatabaseSearchableTrait
 {
+    use ResolvesSearchIndex;
     use Searchable {
         search as public traitSearch;
     }

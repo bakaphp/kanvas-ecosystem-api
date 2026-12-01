@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Concerns;
 
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Search\Concerns\SearchesWithinTenant;
 
 /**
@@ -21,12 +20,9 @@ trait IsSearchableDocument
 
     public function searchableAs(): string
     {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
         $slug = static::searchIndexSlug();
-        $customIndex = $app->get("app_custom_scribe_{$slug}_index") ?? null;
 
-        return config('scout.prefix') . ($customIndex ?? "scribe_{$slug}_index");
+        return $this->searchIndexName("app_custom_scribe_{$slug}_index", "scribe_{$slug}_index");
     }
 
     public function shouldBeSearchable(): bool
