@@ -10,8 +10,9 @@ use Kanvas\Inventory\Variants\Models\Variants;
 use Tests\TestCase;
 
 /**
- * No DatabaseTransactions on purpose: the filter reads the ecosystem file tables from the inventory
- * connection, and a row still inside another connection's open transaction is invisible to it.
+ * No DatabaseTransactions on purpose. The filter reads the ecosystem file tables from the inventory
+ * connection: a file row inside an open ecosystem transaction is uncommitted to it, and an open
+ * inventory transaction pins a snapshot taken before the file row was committed.
  */
 final class ProductFilesRelationFilterTest extends TestCase
 {
@@ -42,7 +43,7 @@ final class ProductFilesRelationFilterTest extends TestCase
     }
 
     /**
-     * The exact request from Sentry KANVAS-ECOSYSTEM-71S.
+     * The `HAS` condition from Sentry KANVAS-ECOSYSTEM-71S, narrowed to this test's two products.
      */
     public function testProductsQueryCountsProductsWhoseVariantsHaveNoFiles(): void
     {
