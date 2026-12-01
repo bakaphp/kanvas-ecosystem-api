@@ -15,6 +15,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\DataTransferObject\MessageRecipient;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
+use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
@@ -29,10 +30,12 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 /**
  * A message someone on the team writes to a person, naming the medium and which of the person's
  * contacts it goes to. It is posted in the person's conversation on that medium with that address
- * (the channel the customer's answer arrives on), filed on the person's whole history and on their
- * lead's, and carries its destination (MessageRecipient). Nothing is sent here: posting it in the
- * conversation is what the rule that delivers a person's reply hears, and that rule reads the
- * destination off the message whatever vendor carries the medium.
+ * (the channel the customer's answer arrives on), filed on the person's whole history and, when
+ * they have a lead, on the lead's, and carries its destination (MessageRecipient). The person is
+ * who is written to: one with no lead at all is written to just the same, with nothing of a lead's
+ * filed. Nothing is sent here: posting it in the conversation is what the rule that delivers a
+ * person's reply hears, and that rule reads the destination off the message whatever vendor
+ * carries the medium.
  */
 final class CreatePeopleConversationMessageAction
 {
@@ -44,7 +47,8 @@ final class CreatePeopleConversationMessageAction
     }
 
     /**
-     * @param Lead|null $lead the lead the message is about; without one, the lead the person has
+     * @param Lead|null $lead the lead the message is about; without one, the lead the person has,
+     *                        when they have any
      */
     public function execute(
         ChannelTypeEnum $channel,
@@ -84,10 +88,7 @@ final class CreatePeopleConversationMessageAction
 
         // The person first, as an inbound message is filed: an unqualified entity() reads the first link.
         $message->addEntity($this->people);
-        $message->addEntity($lead);
-
-        // Attached, not posted: the lead's history and the person's deliver nothing.
-        new LeadChannelService()->recordOnLeadAndPerson($message, $lead, $this->user);
+        $this->recordOnHistories($message, $lead);
 
         // Posted: this is the event the delivery rule runs on.
         new FindOrCreateConversationChannelAction($this->app, $company, $conversation->channelSlug)
@@ -103,15 +104,36 @@ final class CreatePeopleConversationMessageAction
      * The rule would refuse these after the fact, with the writer already looking at a message that
      * reads as sent.
      */
-    private function guardCanBeSent(MessageRecipient $recipient, Lead $lead): void
+    private function guardCanBeSent(MessageRecipient $recipient, ?Lead $lead): void
     {
         $isEmail = $recipient->channel === ChannelTypeEnum::EMAIL;
 
-        if (ConsentGuard::isDoNotContact($this->people, $lead)
+        // With no lead in hand the question is the one the send asks, so both answer alike.
+        $doNotContact = $lead !== null
+            ? ConsentGuard::isDoNotContact($this->people, $lead)
+            : ConsentGuard::isPersonDoNotContact($this->people);
+
+        if ($doNotContact
             || ConsentGuard::isDestinationOptedOut($this->people, $recipient->address(), $isEmail)
         ) {
             throw new ValidationException('The person asked not to be contacted on ' . $recipient->address());
         }
+    }
+
+    /**
+     * Attached, not posted: the lead's history and the person's deliver nothing. A person with no
+     * lead has only their own history to be on.
+     */
+    private function recordOnHistories(Message $message, ?Lead $lead): void
+    {
+        if ($lead === null) {
+            new PeopleChannelService()->recordOnPerson($message, $this->people, $this->user);
+
+            return;
+        }
+
+        $message->addEntity($lead);
+        new LeadChannelService()->recordOnLeadAndPerson($message, $lead, $this->user);
     }
 
     /**
@@ -137,16 +159,15 @@ final class CreatePeopleConversationMessageAction
 
     /**
      * A lead the caller names must be this person's. Without one it is the lead being worked, else
-     * their latest, the same one a send through Communication is filed on.
+     * their latest, the same one a send through Communication is filed on. Null when the person has
+     * none: the message is theirs, a lead is not needed to write to them.
      */
-    private function leadFor(?Lead $lead): Lead
+    private function leadFor(?Lead $lead): ?Lead
     {
         if ($lead !== null && (int) $lead->people_id !== (int) $this->people->getId()) {
             throw new ValidationException('The lead does not belong to this person');
         }
 
-        return $lead
-            ?? LeadsRepository::getPeopleCurrentLead($this->people)
-            ?? throw new ValidationException('The person has no lead to file the message on');
+        return $lead ?? LeadsRepository::getPeopleCurrentLead($this->people);
     }
 }

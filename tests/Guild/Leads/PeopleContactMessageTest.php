@@ -16,10 +16,14 @@ use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Actions\Communication\DeliverConversationMessageAction;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Actions\CreateMessageAction;
+use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
@@ -27,8 +31,9 @@ use Tests\Communication\Fixtures\FakeTransport;
 use Tests\TestCase;
 
 /**
- * A message written to one of a person's contacts is filed on the person and their lead, and says
- * on itself where it goes: the rule that delivers it reads that, whatever vendor carries the medium.
+ * A message written to one of a person's contacts is filed on the person and, when they have one,
+ * their lead, and says on itself where it goes: the rule that delivers it reads that, whatever
+ * vendor carries the medium. A person with no lead is written to just the same.
  */
 final class PeopleContactMessageTest extends TestCase
 {
@@ -241,13 +246,260 @@ final class PeopleContactMessageTest extends TestCase
             'cannot receive',
             $refused(fn () => $this->write($person, $email, 'Hola'))
         );
-        $this->assertStringContainsString(
-            'no lead',
-            $refused(function (): void {
-                $alone = $this->personWithCellphone('+18095550812');
-                $this->write($alone, $alone->contacts()->sole(), 'Hola');
-            })
+    }
+
+    public function testAPersonWithNoLeadIsWrittenToJustTheSame(): void
+    {
+        $person = $this->personWithCellphone('+18095550812');
+        $second = $this->contactOf($person, '+18095550818');
+        Queue::fake();
+
+        $message = $this->write($person, $second, 'Hola');
+
+        $this->assertSame('fake-sms', $message->messageType->verb);
+        $this->assertTrue($message->isFromHuman());
+        $this->assertSame(
+            ['channel' => 'sms', 'contact_id' => $second->getId()],
+            $message->message[MessageRecipient::KEY]
         );
+        $this->assertSame($person->getId(), (int) $message->people_id);
+        $this->assertSame($person->getId(), $message->entity(People::class)?->getId());
+        $this->assertNull($message->entity(Lead::class), 'nothing of a lead is filed');
+        $this->assertTrue($this->channelHas('people-channel-' . $person->getId(), $message));
+        $this->assertSame(0, $person->leads()->count(), 'writing to them opens no lead');
+
+        $conversation = $this->conversationOf($message);
+        $this->assertSame('18095550818', $conversation->name, 'posted in the conversation with that number');
+        $this->assertSame(People::class, $conversation->entity_namespace);
+        $this->assertSame($person->getId(), (int) $conversation->entity_id);
+        $this->assertSame([], $this->transport->sent, 'writing it sends nothing: the rule does');
+    }
+
+    public function testTheRuleDeliversAMessageToAPersonWithNoLead(): void
+    {
+        $person = $this->personWithCellphone('+18095550819');
+        $second = $this->contactOf($person, '+18095550820');
+        Queue::fake();
+        $message = $this->write($person, $second, 'On my way');
+
+        [$activity, $result] = $this->runRule($message);
+
+        $this->assertNull($activity->workflowStatus());
+        $this->assertTrue($result['delivered']);
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertSame('+18095550820', $this->transport->sent[0]['to']);
+        $this->assertStringContainsString('Reply STOP', $this->transport->sent[0]['text']);
+
+        $delivery = Delivery::query()->where('message_id', $message->getId())->sole();
+        $this->assertSame($this->line->getId(), (int) $delivery->connection_id);
+        $this->assertSame(
+            $delivery->conversation()->channelSlug,
+            $this->conversationOf($message)->slug,
+            'it was written in the conversation the customer answers in'
+        );
+        $this->assertSame('accepted', $message->fresh()->message['delivery']['status'] ?? null);
+
+        [$activity, $again] = $this->runRule($message);
+
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertFalse($again['delivered']);
+        $this->assertCount(1, $this->transport->sent, 'a second run reaches them once');
+        $this->assertSame(0, $person->leads()->count());
+    }
+
+    public function testAnEmailReachesAPersonWithNoLeadUnderItsSubject(): void
+    {
+        $this->defaultConnection(ChannelTypeEnum::EMAIL, 'fake', 'sales-0821@example.com');
+        $person = $this->personWithCellphone('+18095550821');
+        $email = $this->contactOf($person, 'customer-0821@example.com', ContactTypeEnum::EMAIL);
+        Queue::fake();
+        $message = new CreatePeopleConversationMessageAction($person, $this->currentApp(), auth()->user())
+            ->execute(
+                channel: ChannelTypeEnum::EMAIL,
+                contactId: (int) $email->getId(),
+                text: 'The quote is attached',
+                subject: 'Your quote'
+            );
+
+        [, $result] = $this->runRule($message);
+
+        $this->assertTrue($result['delivered']);
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertSame('customer-0821@example.com', $this->transport->sent[0]['to']);
+        $this->assertSame('Your quote', $this->transport->sent[0]['content']->subject);
+    }
+
+    public function testAMessageToAPersonWithNoLeadWhoseContactIsGoneIsNotSentToAnotherAddress(): void
+    {
+        $person = $this->personWithCellphone('+18095550822');
+        $second = $this->contactOf($person, '+18095550823');
+        Queue::fake();
+        $message = $this->write($person, $second, 'On my way');
+        $second->delete();
+
+        [$activity, $result] = $this->runRule($message);
+
+        $this->assertSame(StatusEnum::FAILED, $activity->workflowStatus());
+        $this->assertFalse($result['delivered']);
+        $this->assertSame([], $this->transport->sent);
+    }
+
+    public function testAPersonWithNoLeadWhoAskedToStopAfterItWasWrittenIsNotReached(): void
+    {
+        $person = $this->personWithCellphone('+18095550824');
+        Queue::fake();
+        $message = $this->write($person, $person->contacts()->sole(), 'On my way');
+        $person->set(ConsentConfigurationEnum::DO_NOT_CONTACT->value, true);
+
+        [$activity, $result] = $this->runRule($message);
+
+        $this->assertSame(StatusEnum::FAILED, $activity->workflowStatus());
+        $this->assertFalse($result['delivered']);
+        $this->assertSame([], $this->transport->sent);
+        $this->assertSame('skipped', $message->fresh()->message['delivery']['status'] ?? null);
+    }
+
+    public function testAPersonWithNoLeadWhoAskedNotToBeContactedIsRefusedWhenWriting(): void
+    {
+        $person = $this->personWithCellphone('+18095550825');
+        $person->set(ConsentConfigurationEnum::DO_NOT_CONTACT->value, true);
+        Queue::fake();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('asked not to be contacted');
+
+        $this->write($person, $person->contacts()->sole(), 'Hola');
+    }
+
+    public function testAPersonWithNoLeadWhoseContactOptedOutIsRefusedWhenWriting(): void
+    {
+        $person = $this->personWithCellphone('+18095550827');
+        $contact = $person->contacts()->sole();
+        $contact->is_opt_out = 1;
+        $contact->saveOrFail();
+        Queue::fake();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('asked not to be contacted');
+
+        $this->write($person, $contact, 'Hola');
+    }
+
+    /**
+     * A conversation is found by its address alone: two people on one number share it, and it
+     * stays whose it was first.
+     */
+    public function testAPersonWithNoLeadIsReachedOnAConversationThatIsAnotherPersonsLeads(): void
+    {
+        $owner = $this->personWithCellphone('+18095550828');
+        $ownersLead = $this->leadOf($owner);
+        Queue::fake();
+        $conversation = $this->conversationOf($this->write($owner, $owner->contacts()->sole(), 'Hola'));
+        $conversation->entity_namespace = Lead::class;
+        $conversation->entity_id = $ownersLead->getId();
+        $conversation->saveOrFail();
+        $historyOfOwnersLead = fn (): int => Channel::query()
+            ->where('slug', 'lead-channel-' . $ownersLead->getId())
+            ->sole()
+            ->messages()
+            ->count();
+        $before = $historyOfOwnersLead();
+
+        $person = $this->personWithCellphone('+18095550828');
+        $message = $this->write($person, $person->contacts()->sole(), 'On my way');
+
+        $this->assertSame($conversation->getId(), $this->conversationOf($message)->getId());
+
+        [$activity, $result] = $this->runRule($message);
+
+        $this->assertNull($activity->workflowStatus());
+        $this->assertTrue($result['delivered']);
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertSame('+18095550828', $this->transport->sent[0]['to']);
+        $this->assertSame(
+            $person->getId(),
+            (int) Delivery::query()->where('message_id', $message->getId())->sole()->request->people_id
+        );
+
+        $this->assertNull($message->fresh()->entity(Lead::class));
+        $this->assertSame($before, $historyOfOwnersLead(), 'nothing is written on the other person\'s lead');
+        $this->assertSame(
+            0,
+            Message::query()
+                ->whereHas('tags', fn ($tags) => $tags->where('name', DeliverConversationMessageAction::NOT_DELIVERED_TAG))
+                ->whereHas('appModuleMessages', fn ($links) => $links
+                    ->where('system_modules', Lead::class)
+                    ->where('entity_id', $ownersLead->getId()))
+                ->count(),
+            'no undelivered note on the other person\'s lead'
+        );
+    }
+
+    public function testAnUnaddressedMessageOnAPersonsConversationIsStillNotDelivered(): void
+    {
+        $person = $this->personWithCellphone('+18095550829');
+        Queue::fake();
+        $conversation = $this->conversationOf($this->write($person, $person->contacts()->sole(), 'Hola'));
+
+        $create = new CreateMessageAction(new MessageInput(
+            app: $this->currentApp(),
+            company: $this->currentCompany(),
+            user: auth()->user(),
+            type: MessageTypeService::getOrCreate($this->currentApp(), 'fake-sms'),
+            message: ['content' => 'Written in the conversation', 'from_me' => true, 'from_human' => true],
+            people: $person,
+        ));
+        $create->runWorkflow = false;
+        $unaddressed = $create->execute();
+        $unaddressed->addEntity($person);
+        $conversation->addMessage($unaddressed);
+
+        $activity = new DeliverHumanReplyActivity(
+            0,
+            now()->toDateTimeString(),
+            new StoredWorkflow(),
+            []
+        );
+        $result = $activity->execute($conversation, $conversation->app, ['message' => $unaddressed]);
+
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertFalse($result['delivered']);
+        $this->assertSame('The conversation is not a lead\'s', $result['message']);
+        $this->assertSame([], $this->transport->sent);
+        $this->assertSame(0, Delivery::query()->where('message_id', $unaddressed->getId())->count());
+    }
+
+    public function testTheMutationWritesToAPersonWithNoLead(): void
+    {
+        $person = $this->personWithCellphone('+18095550826');
+        $contact = $person->contacts()->sole();
+        Queue::fake();
+
+        $response = $this->graphQL(
+            '
+            mutation ($input: PeopleContactMessageInput!) {
+                sendMessageToPeopleContact(input: $input) {
+                    id
+                    message
+                }
+            }',
+            [
+                'input' => [
+                    'people_id' => $person->getId(),
+                    'contact_id' => $contact->getId(),
+                    'channel' => 'sms',
+                    'message' => 'From the inbox',
+                ],
+            ]
+        )->assertSuccessful();
+
+        $this->assertNull($response->json('errors'));
+
+        $message = Message::getById((int) $response->json('data.sendMessageToPeopleContact.id'));
+
+        $this->assertSame('From the inbox', $message->message['content']);
+        $this->assertNull($message->entity(Lead::class));
+        $this->assertTrue($this->channelHas('people-channel-' . $person->getId(), $message));
     }
 
     public function testTheMutationFilesTheMessage(): void
