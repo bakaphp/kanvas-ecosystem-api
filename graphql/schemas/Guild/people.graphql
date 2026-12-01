@@ -157,7 +157,7 @@ input PeopleContactMessageInput {
     "sms, whatsapp or email."
     channel: String!
     message: String!
-    "The lead the message is about. Without one, the lead the person has."
+    "The lead the message is about. Without one, the lead the person has; a person with no lead is written to just the same."
     lead_id: ID
     "Email only."
     subject: String
@@ -340,7 +340,7 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMessageMutation@addToNotesChannel"
         )
-    "A message to the customer on one of their contacts: filed on the person and their lead, then delivered on the channel named."
+    "A message to the customer on one of their contacts: filed on the person and, when they have one, their lead, then delivered on the channel named."
     sendMessageToPeopleContact(input: PeopleContactMessageInput!): Message!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMessageMutation@sendToContact"
