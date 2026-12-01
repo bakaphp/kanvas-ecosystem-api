@@ -148,9 +148,17 @@ class EventVersion extends BaseModel implements ReadableAtLocation
         });
     }
 
-    public function addParticipant(Participant $participant): EventVersionParticipant
-    {
-        $participantType = ParticipantType::firstOrCreate(
+    /**
+     * A participation is reused per (participant, type) unless `$asNew`: a second booking by the
+     * same person (a storefront hold beside a booking synced from elsewhere) needs its own row, or
+     * it would take over, and later release, the first one.
+     */
+    public function addParticipant(
+        Participant $participant,
+        ?ParticipantType $participantType = null,
+        bool $asNew = false
+    ): EventVersionParticipant {
+        $participantType ??= ParticipantType::firstOrCreate(
             [
                 'name' => 'Attendee',
                 'apps_id' => $this->apps_id,
@@ -161,7 +169,7 @@ class EventVersion extends BaseModel implements ReadableAtLocation
             ]
         );
 
-        $eventVersionParticipant = EventVersionParticipant::withTrashed() // includes soft-deleted records
+        $eventVersionParticipant = $asNew ? null : EventVersionParticipant::withTrashed() // includes soft-deleted records
             ->where('event_version_id', $this->getId())
             ->where('participant_id', $participant->getId())
             ->where('participant_type_id', $participantType->getId())
@@ -185,10 +193,18 @@ class EventVersion extends BaseModel implements ReadableAtLocation
         return $eventVersionParticipant;
     }
 
-    public function removeParticipant(Participant $participant): bool
+    /**
+     * With `$eventVersionParticipantId`, exactly that participation goes: a person with two (see
+     * addParticipant()) otherwise loses whichever row the database returns first.
+     */
+    public function removeParticipant(Participant $participant, ?int $eventVersionParticipantId = null): bool
     {
         $eventVersionParticipant = EventVersionParticipant::where('event_version_id', $this->getId())
              ->where('participant_id', $participant->getId())
+             ->when(
+                 $eventVersionParticipantId !== null,
+                 fn ($query) => $query->whereKey($eventVersionParticipantId)
+             )
              ->first();
 
         if ($eventVersionParticipant) {

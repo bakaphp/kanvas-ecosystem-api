@@ -33,20 +33,19 @@ class EventParticipantManagementMutation
         $syncParticipant = new SyncPeopleWithParticipantAction($people, $user);
         $participant = $syncParticipant->execute();
 
-        $eventVersionParticipant = $eventVersion->addParticipant($participant);
+        // The type is part of what makes a participation the same one: given here, it finds or makes
+        // that row instead of turning the person's Attendee row into another type.
+        $participantType = ! empty($input['participant_type_id'])
+            ? ParticipantType::getByIdFromCompanyApp((int) $input['participant_type_id'], $company, $app)
+            : null;
 
-        // Apply optional pivot fields (ticket_price, discount, invoice_date, metadata, participant_type)
+        $eventVersionParticipant = $eventVersion->addParticipant(
+            $participant,
+            $participantType,
+            (bool) ($input['as_new_participation'] ?? false)
+        );
+
         $pivotDirty = false;
-
-        if (! empty($input['participant_type_id'])) {
-            $participantType = ParticipantType::getByIdFromCompanyApp(
-                (int) $input['participant_type_id'],
-                $company,
-                $app,
-            );
-            $eventVersionParticipant->participant_type_id = $participantType->getId();
-            $pivotDirty = true;
-        }
 
         foreach (['ticket_price', 'discount', 'invoice_date', 'payment_status'] as $key) {
             if (array_key_exists($key, $input)) {
@@ -84,7 +83,10 @@ class EventParticipantManagementMutation
         $syncParticipant = new SyncPeopleWithParticipantAction($people, $user);
         $participant = $syncParticipant->execute();
 
-        return $eventVersion->removeParticipant($participant);
+        return $eventVersion->removeParticipant(
+            $participant,
+            isset($input['event_version_participant_id']) ? (int) $input['event_version_participant_id'] : null
+        );
     }
 
     /**
