@@ -38,6 +38,7 @@ enum ConfigurationEnum: string
     case AGENT_EMAIL_CC_ALLOWED_DOMAINS = 'guild_agent_email_cc_allowed_domains';
     case EMAIL_THREAD_SUBJECT = 'title_email_follow_up';
     case CRM_DOWNLOAD_SERVICE_LEADS = 'guild_crm_download_service_leads';
+    case LEAD_LINKS = 'guild_lead_links';
 
     // App settings named when Twilio was the only carrier; the keys stay so saved values still apply.
     case SMS_MEDIA_BATCH_SIZE = 'twilio-mms-batch-size';

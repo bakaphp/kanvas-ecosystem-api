@@ -92,3 +92,19 @@ every product line to one URL (LendingTree: working capital and commercial real 
 template, rotation, source and name, and no match falls back to `receiver_id`. A route's `field` is read
 before any template, so it names the source's own key, not the Kanvas one. Prefer a second receiver uuid
 when the source can post to two URLs; that needs no route at all.
+
+## Links a company hands to its leads
+
+A URL an agent gives a lead (an application form, a portal) is never written into the agent's prompt
+around a uuid: the model would have to copy 36 characters into it, and the customer gets it long. The
+company sets `guild_lead_links`, a map of name to `https://` template with `{lead_uuid}` / `{lead_id}`:
+
+```json
+{"application": "https://apply.example.com?lead_uuid={lead_uuid}"}
+```
+
+[`LeadLinkService::linksFor()`](Services/LeadLinkService.php) fills each one for a lead and shortens it
+through the company's short.io (else the app's), and `get_lead_ref` returns the result as `links`, so the
+prompt only says "send `links.application` exactly as returned". A short link is cached per company and
+URL; a link that could not be shortened comes back long and is tried again on the next read. Without
+`guild_lead_links` the reference carries no `links` key at all.
