@@ -43,11 +43,12 @@ final class LeadRefToolLinksTest extends TestCase
         Http::fake(['api.short.io/links' => Http::response(['shortURL' => 'https://go.example.com/abc'])]);
         $this->company->set(ConfigurationEnum::LEAD_LINKS->value, ['application' => self::TEMPLATE]);
         $lead = $this->createLead();
+        $longUrl = 'https://apply.example.com?lead_uuid=' . $lead->uuid;
 
         $result = $this->refOf($lead);
 
         $this->assertSame(['application' => 'https://go.example.com/abc'], $result['links']);
-        Http::assertSent(fn (Request $request): bool => $request['originalURL'] === 'https://apply.example.com?lead_uuid=' . $lead->uuid
+        Http::assertSent(fn (Request $request): bool => $request['originalURL'] === $longUrl
             && $request['domain'] === 'go.example.com'
             && $request->hasHeader('Authorization', 'company-key'));
     }
@@ -90,11 +91,10 @@ final class LeadRefToolLinksTest extends TestCase
             'portal' => 'https://portal.example.com/leads/{lead_id}',
         ]);
         $lead = $this->createLead();
+        $portalUrl = 'https://portal.example.com/leads/' . $lead->getId();
 
         $this->assertSame(['portal' => 'https://go.example.com/abc'], $this->refOf($lead)['links']);
-        Http::assertSent(
-            fn (Request $request): bool => $request['originalURL'] === 'https://portal.example.com/leads/' . $lead->getId()
-        );
+        Http::assertSent(fn (Request $request): bool => $request['originalURL'] === $portalUrl);
     }
 
     public function testACompanyWithoutLinksAddsNothingToTheReference(): void

@@ -32,8 +32,8 @@ class LeadRefTool extends Tool
         lot (the dealership location the lead is assigned to, null when the company has one location or none is assigned yet),
         vehicle of interest, trade-in vehicle, company, contacts (emails, phones), address, photo, and whether this is a new or a
         returning customer (use get_past_opportunities for the details of a returning one).
-        `links`, present only when the company configured its own lead links, holds each one by name already filled in for
-        this lead and shortened.
+        `links`, present only when the company configured its own lead links, holds each one by name already filled
+        in for this lead and shortened.
         Call this once at the start of the conversation to know who you are talking to. Do not call it again.';
 
     #[Override]

@@ -108,3 +108,11 @@ through the company's short.io (else the app's), and `get_lead_ref` returns the 
 prompt only says "send `links.application` exactly as returned". A short link is cached per company and
 URL; a link that could not be shortened comes back long and is tried again on the next read. Without
 `guild_lead_links` the reference carries no `links` key at all.
+
+Connect the company's short.io **before** setting `guild_lead_links`. The cache does not know which
+short.io account made a link, so one made on the app's fallback domain stays on that domain for 30 days
+after the company connects its own.
+
+The placeholder names match the Zoho link fields (`ZohoFieldMapService::recordLinkFields()`, which adds
+`{zoho_lead_id}` and writes the URLs to Zoho instead of handing them to an agent). The two are separate on
+purpose; keep the names the same in both.
