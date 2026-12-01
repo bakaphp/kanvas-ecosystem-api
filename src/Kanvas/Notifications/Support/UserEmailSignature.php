@@ -6,7 +6,7 @@ namespace Kanvas\Notifications\Support;
 
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Facades\File;
-use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Notifications\Interfaces\EmailSignature;
 use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 
@@ -15,7 +15,7 @@ use Kanvas\Users\Models\Users;
  * approved HTML design (see SignatureHtml) sent as it was approved. `text` is kept either way — it is the
  * text/plain part of the email.
  */
-final readonly class UserEmailSignature
+final readonly class UserEmailSignature implements EmailSignature
 {
     public const string SETTING = 'email_signature';
 
@@ -57,25 +57,21 @@ final readonly class UserEmailSignature
             return new self(trim($setting['text']), html: $html);
         }
 
-        // getPhoto() can return an app-wide avatar: use only a photo attached to THIS user.
+        return new self(trim($setting['text']), self::photoUrlOf($user));
+    }
+
+    /**
+     * getPhoto() can return an app-wide avatar: only a photo attached to THIS user signs an email.
+     */
+    public static function photoUrlOf(Users $user): ?string
+    {
         $photoUrl = $user->getFileByName('photo')?->filesystem?->url;
-        $photoUrl = is_string($photoUrl)
+
+        return is_string($photoUrl)
             && filter_var($photoUrl, FILTER_VALIDATE_URL)
             && in_array(strtolower((string) parse_url($photoUrl, PHP_URL_SCHEME)), ['https', 'http'], true)
                 ? $photoUrl
                 : null;
-
-        return new self(trim($setting['text']), $photoUrl);
-    }
-
-    /**
-     * The owner's signature for a send, only when the sending agent was granted signing (see
-     * Agent::signsEmailsAsOwner()). Any other send — no agent, an agent without the grant, a
-     * customer-facing persona — goes out without it.
-     */
-    public static function forSender(?Users $owner, CompanyInterface $company, ?Agent $fromAgent): ?self
-    {
-        return ($fromAgent?->signsEmailsAsOwner() ?? false) ? self::fromUser($owner, $company) : null;
     }
 
     /**
@@ -137,6 +133,11 @@ final readonly class UserEmailSignature
                 'photo_url' => $this->photoUrl,
             ]
         ));
+    }
+
+    public function toText(): string
+    {
+        return "Best Regards,\n" . $this->text;
     }
 
     private static function enabledSetting(mixed $setting): ?array

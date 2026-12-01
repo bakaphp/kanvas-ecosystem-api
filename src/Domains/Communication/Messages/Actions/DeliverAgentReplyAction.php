@@ -17,6 +17,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Actions\Communication\RecordRecipientOptedOutNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Notifications\Support\CompanyEmailSignature;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
@@ -85,6 +86,10 @@ final class DeliverAgentReplyAction
                 companySignature: true,
                 leadId: $this->inbound->entity(Lead::class)?->getId()
             ));
+        } elseif ($medium === ChannelTypeEnum::EMAIL
+            && CompanyEmailSignature::signsAgentsOf($this->inbound->company, $this->inbound->app)
+        ) {
+            $content = $content->withEmail(new EmailOptions(companySignature: true));
         }
 
         $delivery = Communication::for($this->inbound->app, $this->inbound->company)

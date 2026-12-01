@@ -125,6 +125,12 @@ when the company has no default connection for email — a connected provider al
 
 - `EmailComposer` turns a delivery into the email (subject, template, signature, copies) for every
   email transport. A transport only decides how it leaves; never compose in one.
+- A company that keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`)
+  gets its signatures built by `CompanyEmailSignature` instead of typed: the lot is the first tag of
+  the email's lead that the map knows. The person named in `signatureUserId` signs; when the email
+  asks for `companySignature`, the member in `email_signature_agent_user_id` signs for the agents and
+  the template gets `signature = false`, so a template must gate its own sign-off on `signature`.
+  The SalesAssist clients preview the same signature, so the cascade must not drift from theirs.
 - `MailTransport` sends in the delivery's own process (`notifyNow`), so the outcome on the ledger is
   the server's answer. It fixes the Message-ID itself: that is what a host's later events carry.
 - `'all'` channels reads chosen defaults only, so it never starts emailing through the built-in.
