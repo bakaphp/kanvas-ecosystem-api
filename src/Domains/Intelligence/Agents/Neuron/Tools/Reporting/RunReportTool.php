@@ -5,12 +5,16 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Reporting;
 
 use Baka\Support\Str;
+use Kanvas\Analytics\Reporting\Contracts\ReportDefinitionInterface;
 use Kanvas\Analytics\Reporting\DataTransferObject\AggregateRequest;
+use Kanvas\Analytics\Reporting\DataTransferObject\ReportColumn;
 use Kanvas\Analytics\Reporting\DataTransferObject\ReportFilter;
 use Kanvas\Analytics\Reporting\Services\ReportQueryService;
 use Kanvas\Analytics\Reporting\Support\ReportRegistry;
+use Kanvas\Connectors\Apollo\Services\CsvExportService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Exporters\RecordExporterRegistry;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesFilesystemForTool;
 use NeuronAI\Tools\ArrayProperty;
@@ -51,6 +55,8 @@ class RunReportTool extends Tool
         . 'To check a list from an ATTACHED FILE (e.g. "which of the emails in this sheet are inactive"), give an '
         . 'IN filter file_id + file_column instead of value: the whole column is read on the server, however '
         . 'long, so never retype rows from a file. '
+        . 'When the user wants the LIST and it is longer than fits in a reply, set as_file=true: the same query '
+        . 'comes back as a CSV link holding every row. Hand over the link; never page a long list into chat. '
         . 'On a person-per-event model, set distinct_column to count people rather than '
         . 'registrations. Set group_by to get a breakdown for a chart instead of rows; it '
         . 'takes several columns and date periods ("fecha_inicio:month"). Add aggregates '
@@ -58,7 +64,18 @@ class RunReportTool extends Tool
 
     private const int DEFAULT_GROUP_LIMIT = 200;
 
+    /** Rows times columns: what bounds the memory a file costs, so a wide model is asked for fewer columns. */
+    protected const int MAX_FILE_CELLS = 500_000;
+
+    protected const int MAX_FILE_ROWS = RecordExporterRegistry::MAX_ROWS;
+
+    protected const int FILE_PAGE_ROWS = ReportQueryService::MAX_LIMIT;
+
+    private const int SUGGESTED_VALUES = 30;
+
     private const array FILE_LIST_OPERATORS = ['IN', 'NOT IN'];
+
+    private const array TYPED_VALUE_OPERATORS = ['=', 'IN'];
 
     /**
      * @return array<int, ToolProperty>
@@ -196,6 +213,14 @@ class RunReportTool extends Tool
                 description: 'Max rows or groups to return. Defaults to 50 rows / 200 groups, hard cap 1000.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'as_file',
+                type: PropertyType::BOOLEAN,
+                description: 'Rows only: return every matching row as a downloadable CSV link instead of listing '
+                    . 'them. Use it whenever the user wants the list and total_rows is more than a reply should '
+                    . 'carry. Pass select with the columns they need.',
+                required: false,
+            ),
             ...$this->tenantCompanyProperty(),
         ];
     }
@@ -216,6 +241,7 @@ class RunReportTool extends Tool
         ?bool $descending = null,
         ?string $select = null,
         ?int $limit = null,
+        ?bool $as_file = null,
         ?int $tenant_company_id = null
     ): array {
         if (($refusal = $this->narrowReadScope($tenant_company_id)) !== null) {
@@ -225,7 +251,7 @@ class RunReportTool extends Tool
         try {
             $definition = new ReportRegistry()->find($this->app, $model);
             $service = new ReportQueryService();
-            [$parsed, $readFromFile] = $this->parseFilters($filters ?? []);
+            [$parsed, $readFromFile, $typed] = $this->parseFilters($filters ?? []);
             $distinct = Str::trimToNull($distinct_column);
             $groupBy = Str::commaList($group_by);
             $counts = $service->count(
@@ -235,6 +261,12 @@ class RunReportTool extends Tool
                 $parsed,
                 $distinct
             );
+            $head = [
+                'model' => $model,
+                'grain' => $definition->grain()->description(),
+                ...($readFromFile === [] ? [] : ['values_read_from_file' => $readFromFile]),
+                ...$this->valuesNotFound($definition, $typed, $counts['rows']),
+            ];
 
             if ($groupBy !== [] || ($aggregates ?? []) !== []) {
                 $request = $this->aggregateRequest(
@@ -254,37 +286,62 @@ class RunReportTool extends Tool
                 );
 
                 return [
-                    'model' => $model,
-                    'grain' => $definition->grain()->description(),
-                    ...$this->fileNote($readFromFile),
+                    ...$head,
                     'group_by' => array_map(ReportQueryService::groupingKey(...), $groupBy),
                     'total_rows' => $counts['rows'],
                     'total_distinct' => $counts['distinct'],
                     'truncated' => count($breakdown) >= $request->limit,
                     'breakdown' => $breakdown,
+                    ...($as_file === true ? ['note' => 'No file was made: as_file returns rows, not a '
+                        . 'breakdown. Call again without group_by and aggregates to get the list as a file.'] : []),
                 ];
             }
 
-            $rows = $service->search(
+            $columns = Str::commaList($select);
+            $search = fn (int $limit, int $offset): array => $service->search(
                 $definition,
                 $this->app,
                 $this->auditedReadScope(),
                 $parsed,
-                select: Str::commaList($select) ?: null,
-                limit: $limit ?? 50,
+                select: $columns ?: null,
+                limit: $limit,
+                offset: $offset,
                 orderBy: Str::trimToNull($order_by),
                 descending: $descending ?? false,
             );
-
-            return [
-                'model' => $model,
-                'grain' => $definition->grain()->description(),
-                ...$this->fileNote($readFromFile),
+            $totals = [
                 'total_rows' => $counts['rows'],
                 'total_distinct' => $counts['distinct'],
+            ];
+
+            if ($as_file === true) {
+                return [
+                    ...$head,
+                    ...$totals,
+                    ...$this->rowsAsFile(
+                        $definition,
+                        $counts['rows'],
+                        $columns,
+                        $search,
+                    ),
+                ];
+            }
+
+            $rows = $search($limit ?? 50, 0);
+            $truncated = $counts['rows'] > count($rows);
+
+            return [
+                ...$head,
+                ...$totals,
                 'returned' => count($rows),
-                'truncated' => $counts['rows'] > count($rows),
+                'truncated' => $truncated,
                 'rows' => $rows,
+                ...($truncated ? ['note' => sprintf(
+                    'Listing %d of %d rows. If the user wants all of them, call again with the same arguments and '
+                    . 'as_file=true and give them the link; do not page the rest into chat.',
+                    count($rows),
+                    $counts['rows'],
+                )] : []),
             ];
         } catch (Throwable $e) {
             return ['error' => $e->getMessage()];
@@ -294,13 +351,14 @@ class RunReportTool extends Tool
     /**
      * @param array<int, mixed> $filters
      *
-     * @return array{0: list<ReportFilter>, 1: array<string, int>} the filters, and how many distinct values
-     *                                                             each file-fed column was given
+     * @return array{0: list<ReportFilter>, 1: array<string, array<string, int>>, 2: list<ReportFilter>} every
+     *         filter, what each file-fed column was given, and the list filters whose values the model typed
      */
     private function parseFilters(array $filters): array
     {
         $parsed = [];
         $readFromFile = [];
+        $typed = [];
 
         foreach ($filters as $filter) {
             if ($filter instanceof ReportFilter) {
@@ -312,22 +370,37 @@ class RunReportTool extends Tool
             $fromFile = $this->filterFromFile((array) $filter);
 
             if ($fromFile !== null) {
-                $readFromFile[$fromFile->column] = count($fromFile->value);
+                [$fileFilter, $fileCounts] = $fromFile;
+                $parsed[] = $fileFilter;
+                $readFromFile[$fileFilter->column] = $fileCounts;
+
+                continue;
             }
 
-            $parsed[] = $fromFile ?? ReportFilter::fromArray((array) $filter);
+            $typedFilter = ReportFilter::fromArray((array) $filter);
+            $parsed[] = $typedFilter;
+
+            if (in_array($typedFilter->operator, self::TYPED_VALUE_OPERATORS, true)) {
+                $typed[] = $typedFilter;
+            }
         }
 
-        return [$parsed, $readFromFile];
+        return [$parsed, $readFromFile, $typed];
     }
 
     /**
      * A filter whose list is a column of an attached file, read here so it never passes through the
-     * prompt. Null when the filter names no file.
+     * prompt, with what the column held. Null when the filter names no file.
+     *
+     * The counts are separate because the model never sees the list and otherwise explains the gap
+     * itself: given only "5,610 values" for a 5,800-row file, it says some rows had no usable email
+     * when the 190 are repeats.
      *
      * @param array<string, mixed> $filter
+     *
+     * @return array{0: ReportFilter, 1: array{rows: int, blank: int, repeated: int, distinct: int}}|null
      */
-    private function filterFromFile(array $filter): ?ReportFilter
+    private function filterFromFile(array $filter): ?array
     {
         $fileId = (int) ($filter['file_id'] ?? 0);
 
@@ -341,29 +414,188 @@ class RunReportTool extends Tool
             throw new ValidationException('file_id only works with the IN and NOT IN operators.');
         }
 
-        $values = array_values(array_unique(array_filter(
-            $this->tenantFileColumn($fileId, trim((string) ($filter['file_column'] ?? ''))),
-            fn (string $value): bool => $value !== '',
-        )));
+        $cells = $this->tenantFileColumn($fileId, trim((string) ($filter['file_column'] ?? '')));
+        $filled = array_filter($cells, fn (string $value): bool => $value !== '');
+        $distinct = [];
 
-        if ($values === []) {
+        // Folded as the report tables compare, so "A@x.com" and "a@x.com" are one value and one repeat.
+        foreach ($filled as $value) {
+            $distinct[Str::lowerTrim($value)] ??= $value;
+        }
+
+        if ($distinct === []) {
             throw new ValidationException('That file column holds no values to filter by.');
         }
 
-        return new ReportFilter((string) ($filter['column'] ?? ''), $operator, $values);
+        return [
+            new ReportFilter((string) ($filter['column'] ?? ''), $operator, array_values($distinct)),
+            [
+                'rows' => count($cells),
+                'blank' => count($cells) - count($filled),
+                'repeated' => count($filled) - count($distinct),
+                'distinct' => count($distinct),
+            ],
+        ];
     }
 
     /**
-     * The model never sees the list, so it is told how long it was: "312 of the 5,610 emails in your
-     * file" is an answer, "312" alone is not.
+     * A typed value no row holds, with the values the column does hold. A status spelled "F. EXTERNA"
+     * against a stored "F. EXTERNO" is an empty result like any other, so the model says "none" for it
+     * beside a real count for the value it got right. Only text columns, and a single value only when
+     * nothing matched at all: one that matched rows plainly exists.
      *
-     * @param array<string, int> $readFromFile
+     * @param list<ReportFilter> $typed
      *
-     * @return array{values_read_from_file?: array<string, int>}
+     * @return array{values_not_found?: array<string, array<string, list<string>>>, warning?: string}
      */
-    private function fileNote(array $readFromFile): array
+    private function valuesNotFound(ReportDefinitionInterface $definition, array $typed, int $totalRows): array
     {
-        return $readFromFile === [] ? [] : ['values_read_from_file' => $readFromFile];
+        $textColumns = array_filter(
+            $definition->columns(),
+            fn (ReportColumn $column): bool => ! $column->multiValued && str_contains($column->type, 'char'),
+        );
+        $textColumns = array_map(fn (ReportColumn $column): string => $column->name, $textColumns);
+        $service = new ReportQueryService();
+        $notFound = [];
+
+        foreach ($typed as $filter) {
+            $asked = array_values(array_filter(
+                array_map(strval(...), (array) $filter->value),
+                fn (string $value): bool => $value !== '',
+            ));
+            $plainlyExists = count($asked) === 1 && $totalRows > 0;
+
+            if (! in_array($filter->column, $textColumns, true) || $asked === [] || $plainlyExists) {
+                continue;
+            }
+
+            $matched = $service->breakdown(
+                $definition,
+                $this->app,
+                $this->auditedReadScope(),
+                $filter->column,
+                [new ReportFilter($filter->column, 'IN', $asked)],
+            );
+            $held = array_map(fn (array $row): string => Str::lowerTrim((string) $row[$filter->column]), $matched);
+            $missing = array_values(array_filter(
+                $asked,
+                fn (string $value): bool => ! in_array(Str::lowerTrim($value), $held, true),
+            ));
+
+            if ($missing === []) {
+                continue;
+            }
+
+            $notFound[$filter->column] = [
+                'asked' => $missing,
+                'existing_values' => $this->mostCommonValues($definition, $filter->column),
+            ];
+        }
+
+        if ($notFound === []) {
+            return [];
+        }
+
+        return [
+            'values_not_found' => $notFound,
+            'warning' => 'Some values you filtered by do not exist in that column, so they matched nothing. Pick '
+                . 'the value you meant from existing_values and run again. Do NOT tell the user there are none.',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function mostCommonValues(ReportDefinitionInterface $definition, string $column): array
+    {
+        $groups = new ReportQueryService()->aggregate(
+            $definition,
+            $this->app,
+            $this->auditedReadScope(),
+            new AggregateRequest(
+                groupBy: [$column],
+                aggregates: ['total' => ['COUNT', null]],
+                orderBy: 'total',
+                limit: self::SUGGESTED_VALUES,
+            ),
+        );
+
+        return array_values(array_filter(array_map(fn (array $group): string => (string) $group[$column], $groups)));
+    }
+
+    /**
+     * Every matching row as a CSV, for a list too long to say. Read a page at a time because one
+     * query is capped, and refused past the export ceiling or MAX_FILE_CELLS rather than cut short: a
+     * file missing its tail reads as the whole list.
+     *
+     * @param list<string> $select
+     * @param callable(int, int): array<int, array<string, mixed>> $search limit, offset
+     *
+     * @return array<string, mixed>
+     */
+    private function rowsAsFile(
+        ReportDefinitionInterface $definition,
+        int $totalRows,
+        array $select,
+        callable $search,
+    ): array {
+        if ($totalRows === 0) {
+            return ['note' => 'Nothing matched, so no file was made.'];
+        }
+
+        if ($totalRows > static::MAX_FILE_ROWS) {
+            throw new ValidationException(sprintf(
+                'That is %d rows; one file takes up to %d. Narrow the filters and export each part.',
+                $totalRows,
+                static::MAX_FILE_ROWS,
+            ));
+        }
+
+        $width = $select === [] ? count($definition->columns()) : count($select);
+
+        if ($totalRows * $width > static::MAX_FILE_CELLS) {
+            throw new ValidationException(sprintf(
+                'That is %d rows of %d columns, more than one file takes. Pass select with only the columns the '
+                . 'user needs, or narrow the filters.',
+                $totalRows,
+                $width,
+            ));
+        }
+
+        $rows = [];
+
+        for ($offset = 0; $offset < $totalRows; $offset += static::FILE_PAGE_ROWS) {
+            $page = $search(static::FILE_PAGE_ROWS, $offset);
+
+            if ($page === []) {
+                break;
+            }
+
+            array_push($rows, ...$page);
+        }
+
+        $labels = [];
+
+        foreach ($definition->columns() as $column) {
+            $labels[$column->name] = $column->label ?? $column->name;
+        }
+
+        $columns = array_keys($rows[0] ?? []);
+        $file = app(CsvExportService::class)->export(
+            $this->app,
+            $this->company,
+            $this->user,
+            'report-' . $definition->model(),
+            array_map(fn (string $column): string => $labels[$column] ?? $column, $columns),
+            array_map(array_values(...), $rows),
+        );
+
+        return [
+            'file_url' => $file['file_url'],
+            'row_count' => $file['row_count'],
+            'columns' => $columns,
+            'note' => 'Every matching row is in the file. Give the user the link; do not list the rows.',
+        ];
     }
 
     /**

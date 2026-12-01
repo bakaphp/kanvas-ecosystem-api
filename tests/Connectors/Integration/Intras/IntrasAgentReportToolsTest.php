@@ -8,6 +8,7 @@ use Carbon\Carbon;
 use Kanvas\Analytics\Reporting\Support\ReportRefreshSuppressor;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Apollo\Services\CsvExportService;
 use Kanvas\Connectors\Intras\Neuron\Tools\CommunicationStrategyTool;
 use Kanvas\Connectors\Intras\Neuron\Tools\EventTrackingTool;
 use Kanvas\Connectors\Intras\Neuron\Tools\ScorecardTool;
@@ -23,6 +24,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Reporting\RunReportTool;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\Integration\Intras\Concerns\SeedsIntrasFlatTables;
+use Tests\Stubs\Intelligence\CapturingCsvExportService;
 use Tests\TestCase;
 use Tests\Traits\BuildsEventVersionFixtures;
 use Tests\Traits\MakesFilesystemRows;
@@ -224,7 +226,8 @@ class IntrasAgentReportToolsTest extends TestCase
         };
         // 996004 is inactive but not in the sheet; the last address is in the sheet but nobody's.
         $tool->bytes = "Persona;Email\nA;agent-tools-996001@example.test\nB;AGENT-TOOLS-996002@example.test\n"
-            . "C;agent-tools-996003@example.test\nD;\nE;agent-tools-nobody@example.test\n";
+            . "C;agent-tools-996003@example.test\nD;\nE;agent-tools-nobody@example.test\n"
+            . "F;Agent-Tools-996001@example.test\n";
 
         $result = $tool->withContext(...$this->context())(
             model: 'ejecutivo',
@@ -237,12 +240,151 @@ class IntrasAgentReportToolsTest extends TestCase
         );
 
         $this->assertArrayNotHasKey('error', $result, (string) ($result['error'] ?? ''));
-        $this->assertSame(['email' => 4], $result['values_read_from_file']);
+        $this->assertSame(
+            ['email' => ['rows' => 6, 'blank' => 1, 'repeated' => 1, 'distinct' => 4]],
+            $result['values_read_from_file'],
+        );
         $this->assertSame(2, $result['total_rows']);
         $this->assertSame(
             [[996001, 'INACTIVO'], [996002, 'F. EXTERNO']],
             array_map(fn (array $row): array => [(int) $row['peoples_id'], $row['estatus']], $result['rows']),
         );
+    }
+
+    /**
+     * A status typed one letter off matches nothing, which reads as "none" beside a real count for the one
+     * spelled right. The tool names what it could not find and what the column holds.
+     */
+    public function test_run_report_names_a_typed_value_no_row_holds(): void
+    {
+        $this->seedStatuses();
+
+        $result = $this->runExecutives([
+            ['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER],
+            ['column' => 'estatus', 'operator' => 'IN', 'value' => 'INACTIVO, F. EXTERNA'],
+        ]);
+
+        $this->assertSame(2, $result['total_rows']);
+        $this->assertSame(['F. EXTERNA'], $result['values_not_found']['estatus']['asked']);
+        $this->assertContains('F. EXTERNO', $result['values_not_found']['estatus']['existing_values']);
+        $this->assertStringContainsString('do not exist', $result['warning']);
+    }
+
+    public function test_run_report_says_nothing_about_values_that_exist(): void
+    {
+        $this->seedStatuses();
+
+        $known = $this->runExecutives([
+            ['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER],
+            ['column' => 'estatus', 'operator' => 'IN', 'value' => 'inactivo, F. EXTERNO'],
+        ]);
+
+        $this->assertSame(3, $known['total_rows']);
+        $this->assertArrayNotHasKey('values_not_found', $known);
+
+        $unknownAlone = $this->runExecutives([['column' => 'estatus', 'operator' => '=', 'value' => 'F. EXTERNA']]);
+
+        $this->assertSame(0, $unknownAlone['total_rows']);
+        $this->assertSame(['F. EXTERNA'], $unknownAlone['values_not_found']['estatus']['asked']);
+    }
+
+    /** A list too long to say is handed over whole: every row, read a page at a time, under the column labels. */
+    public function test_run_report_returns_every_row_as_a_file(): void
+    {
+        $this->seedStatuses();
+        $capture = new CapturingCsvExportService();
+        $this->instance(CsvExportService::class, $capture);
+
+        $tool = new class () extends RunReportTool {
+            protected const int FILE_PAGE_ROWS = 2;
+        };
+
+        $result = $tool->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER]],
+            select: 'peoples_id, estatus',
+            order_by: 'peoples_id',
+            as_file: true,
+        );
+
+        $this->assertArrayNotHasKey('error', $result, (string) ($result['error'] ?? ''));
+        $this->assertArrayNotHasKey('rows', $result);
+        $this->assertSame(4, $result['total_rows']);
+        $this->assertSame(4, $result['row_count']);
+        $this->assertStringStartsWith('https://fake.test/report-ejecutivo', $result['file_url']);
+
+        $lines = array_map(str_getcsv(...), explode("\n", trim($capture->content)));
+
+        $this->assertSame('Estatus', $lines[0][1]);
+        $this->assertSame(
+            [['997001', 'INACTIVO'], ['997002', 'F. EXTERNO'], ['997003', 'ACTIVO'], ['997004', 'INACTIVO']],
+            array_map(fn (array $line): array => array_slice($line, 0, 2), array_slice($lines, 1)),
+        );
+    }
+
+    public function test_run_report_refuses_a_file_too_wide_to_build_and_says_how_to_narrow_it(): void
+    {
+        $this->seedStatuses();
+
+        $tool = new class () extends RunReportTool {
+            protected const int MAX_FILE_CELLS = 6;
+        };
+
+        $result = $tool->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER]],
+            select: 'peoples_id, estatus',
+            as_file: true,
+        );
+
+        $this->assertStringContainsString('Pass select', $result['error']);
+    }
+
+    public function test_run_report_refuses_a_file_longer_than_an_export_takes(): void
+    {
+        $this->seedStatuses();
+
+        $tool = new class () extends RunReportTool {
+            protected const int MAX_FILE_ROWS = 3;
+        };
+
+        $result = $tool->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER]],
+            select: 'peoples_id',
+            as_file: true,
+        );
+
+        $this->assertStringContainsString('Narrow the filters', $result['error']);
+    }
+
+    public function test_asking_for_a_breakdown_as_a_file_says_no_file_was_made(): void
+    {
+        $this->seedStatuses();
+
+        $result = new RunReportTool()->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER]],
+            group_by: 'estatus',
+            as_file: true,
+        );
+
+        $this->assertArrayNotHasKey('file_url', $result);
+        $this->assertStringContainsString('No file was made', $result['note']);
+    }
+
+    public function test_a_truncated_list_points_at_the_file(): void
+    {
+        $this->seedStatuses();
+
+        $result = new RunReportTool()->withContext(...$this->context())(
+            model: 'ejecutivo',
+            filters: [['column' => 'ciudad', 'operator' => '=', 'value' => self::MARKER]],
+            limit: 1,
+        );
+
+        $this->assertTrue($result['truncated']);
+        $this->assertStringContainsString('as_file=true', $result['note']);
     }
 
     public function test_run_report_takes_a_file_list_only_for_in_filters(): void
@@ -425,6 +567,31 @@ class IntrasAgentReportToolsTest extends TestCase
         ReportRefreshSuppressor::while(
             fn () => $this->registerParticipants($eventVersion, $count, $type, $registeredAt)
         );
+    }
+
+    private function seedStatuses(): void
+    {
+        // [person, status, city, company]
+        $this->seedFlatRows(new EjecutivoDefinition(), $this->rowsFrom($this->personRow(...), [
+            [997001, 'INACTIVO', self::MARKER, 988001],
+            [997002, 'F. EXTERNO', self::MARKER, 988001],
+            [997003, 'ACTIVO', self::MARKER, 988001],
+            [997004, 'INACTIVO', self::MARKER, 988001],
+        ]));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $filters
+     *
+     * @return array<string, mixed>
+     */
+    private function runExecutives(array $filters): array
+    {
+        $result = new RunReportTool()->withContext(...$this->context())(model: 'ejecutivo', filters: $filters);
+
+        $this->assertArrayNotHasKey('error', $result, (string) ($result['error'] ?? ''));
+
+        return $result;
     }
 
     private function reportFile(int $companyId): Filesystem

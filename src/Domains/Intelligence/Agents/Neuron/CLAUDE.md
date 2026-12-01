@@ -75,7 +75,11 @@ shown, and what it is shown of a table over 200 KB is a three-row preview
 the whole sheet, and the answer is then silently about a quarter of it. Raising that cap is not the fix.
 
 The reply stays small too: counts for the whole list, at most 100 rows (`find_people_bulk`), and a file
-for the rest (`export_records` → `people_match`). Declare the two inputs as flat scalars; Gemini
+for the rest (`export_records` → `people_match`; `run_report` with `as_file`, which returns every matching
+row as a CSV link and no rows). A long list is handed over as a file, never paged into chat. Since the
+model cannot see the list, say what it held (`values_read_from_file`: rows, blank, repeated, distinct) or
+it will explain the gap itself, and name a typed value no row holds (`values_not_found`) or a misspelt
+status is reported as "none". Declare the two inputs as flat scalars; Gemini
 rejects a union on an existing param. In use: `find_people_bulk`, `export_records` (any exporter reads
 `RecordExporterInterface::FILE_VALUES_FILTER`), `run_report` (`file_id` + `file_column` on an `IN` filter).
 
