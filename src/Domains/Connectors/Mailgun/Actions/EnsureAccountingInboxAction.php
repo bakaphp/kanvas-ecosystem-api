@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Kanvas\Connectors\Mailgun\Client;
 use Kanvas\Connectors\Mailgun\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Mailgun\Enums\ReceiverConfigurationEnum;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\Services\AccountingInboxService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Users\Models\Users;
@@ -18,8 +19,9 @@ use Kanvas\Workflow\Models\ReceiverWebhook;
 use Throwable;
 
 /**
- * The company accounting inbox, created once: a ScribePdfInboundWebhookJob receiver flagged
- * scribe_pdf_inbox, the address stored on it, and a Mailgun route forwarding that address to it.
+ * A company inbox, created once: a ScribePdfInboundWebhookJob receiver flagged with its gate (the accounting
+ * inbox by default, or the customer PO inbox), the address stored on it, and a Mailgun route forwarding that
+ * address to it.
  *
  * Idempotent: the receiver and its address are reused, the route is repointed (or adopted when one
  * already matches the address) instead of stacked. Without Mailgun credentials the receiver and the
@@ -31,6 +33,7 @@ class EnsureAccountingInboxAction
         private readonly AppInterface $app,
         private readonly CompanyInterface $company,
         private readonly Users $owner,
+        private readonly ScribeInboxEnum $inbox = ScribeInboxEnum::ACCOUNTING,
     ) {
     }
 
@@ -40,10 +43,10 @@ class EnsureAccountingInboxAction
     public function execute(): array
     {
         $inboxes = new AccountingInboxService();
-        $receiver = $inboxes->receiverFor($this->app, $this->company);
+        $receiver = $inboxes->receiverFor($this->app, $this->company, $this->inbox);
         // The address before the receiver: with no domain to receive on there is no inbox to create.
         $address = ($receiver !== null ? AccountingInboxService::addressOn($receiver) : null)
-            ?? $inboxes->proposedAddressFor($this->app, $this->company);
+            ?? $inboxes->proposedAddressFor($this->app, $this->company, $this->inbox);
         $receiver ??= $this->createReceiver($inboxes);
 
         $routeId = AccountingInboxService::routeOn($receiver);
@@ -57,7 +60,7 @@ class EnsureAccountingInboxAction
 
         $receiver->configuration = [
             ...(array) $receiver->configuration,
-            ReceiverConfigurationEnum::SCRIBE_PDF_INBOX->value => true,
+            $this->inbox->gate()->value => true,
             ReceiverConfigurationEnum::CAPTURE_FILES->value => true,
             ReceiverConfigurationEnum::INBOX_ADDRESS->value => $address,
             ReceiverConfigurationEnum::ROUTE_ID->value => $routeId,
@@ -87,10 +90,10 @@ class EnsureAccountingInboxAction
                 company: $this->company,
                 user: $this->owner,
                 action: $action,
-                name: 'Accounting inbox',
-                description: 'Supplier invoices and customer documents forwarded to the company accounting address',
+                name: $this->inbox->receiverName(),
+                description: $this->inbox->receiverDescription(),
                 configuration: [
-                    ReceiverConfigurationEnum::SCRIBE_PDF_INBOX->value => true,
+                    $this->inbox->gate()->value => true,
                     ReceiverConfigurationEnum::CAPTURE_FILES->value => true,
                 ],
                 is_active: true,
@@ -110,7 +113,7 @@ class EnsureAccountingInboxAction
         }
 
         $client = new Client($this->app);
-        $description = 'Kanvas accounting inbox — company ' . $this->company->getId();
+        $description = 'Kanvas ' . strtolower($this->inbox->receiverName()) . ' — company ' . $this->company->getId();
         $existing = $routeId === null ? $client->findRouteByRecipient($address) : null;
         $targetId = $routeId ?? ($existing !== null ? (string) $existing['id'] : null);
 

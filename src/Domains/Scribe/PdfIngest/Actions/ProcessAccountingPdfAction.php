@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\PdfIngest\Actions;
 
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +18,7 @@ use Kanvas\Scribe\Ledger\Enums\AccountTypeEnum;
 use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfContentHasherInterface;
+use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
@@ -24,6 +26,7 @@ use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
 use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
 use Throwable;
 
 /**
@@ -43,6 +46,9 @@ use Throwable;
  *   our_invoice/our_quote → log only, status=ignored_our_doc
  *   remittance_advice / customer_po / credit_request → RouteReceivablesDocumentAction, status=routed_to_ar
  *                          (the AR agent gets the task; a remittance is matched to open invoices, never applied)
+ *   (customer PO inbox)  customer_po, or any spreadsheet → RouteCustomerPoAction → sales order,
+ *                          status=entity_created or needs_review; anything else → rejected; the mailbox
+ *                          owner is told, no agent task
  *   unknown              → log only, status=rejected_unknown + rejected_reason
  *   (classifier throws)  → log only, status=failed + rejected_reason
  *
@@ -55,6 +61,8 @@ class ProcessAccountingPdfAction
     use ResolvesPdfClassifierTrait;
 
     public const string INGESTED_EVENT = 'scribe.document.ingested';
+
+    private const array CLASSIFIED_FILE_TYPES = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 
     /** Every `outcome` an ingested event can carry (outcomeOf()). */
     public const array OUTCOMES = [
@@ -85,7 +93,15 @@ class ProcessAccountingPdfAction
 
         $log = $this->process();
         $this->recordOutcome($log);
-        new InboxAgentHandOffService()->handOff($log);
+
+        if ($this->input->customerPoInbox) {
+            new CustomerPoIntakeNotifier()->fromLog(
+                $log,
+                $this->input->notifyUser ?? $this->input->company->user
+            );
+        } else {
+            new InboxAgentHandOffService()->handOff($log);
+        }
 
         return $log;
     }
@@ -117,7 +133,7 @@ class ProcessAccountingPdfAction
         }
 
         try {
-            $result = $this->resolveClassifier()->classify(
+            $result = $this->spreadsheetPo() ?? $this->resolveClassifier()->classify(
                 pdf: $this->input->pdf,
                 hints: [
                     'from_email' => $this->input->fromEmail,
@@ -177,6 +193,9 @@ class ProcessAccountingPdfAction
      * Path 2 — find a prior log row for this tenant with the same content hash that produced a
      * usable outcome (created an entity or logged as informational). FAILED + REJECTED_UNKNOWN
      * rows are NOT considered duplicates — re-processing them might succeed.
+     *
+     * On the PO inbox a prior ingest only counts when it made the sales order: a PO left for review (unknown
+     * client, unreadable) made nothing, and sending it again once that is fixed has to be read again.
      */
     private function findPriorWithSameHash(string $contentHash): ?PdfIngestLog
     {
@@ -189,6 +208,10 @@ class ProcessAccountingPdfAction
                 PdfIngestStatusEnum::REJECTED_UNKNOWN->value,
                 PdfIngestStatusEnum::PENDING->value,
             ])
+            ->when(
+                $this->input->customerPoInbox,
+                fn (Builder $query) => $query->where('linked_entity_type', RouteCustomerPoAction::LINKED_ENTITY_TYPE)
+            )
             ->orderBy('id')
             ->first();
     }
@@ -218,6 +241,12 @@ class ProcessAccountingPdfAction
      */
     private function routeByDocumentType(PdfIngestLog $log, array $extracted): void
     {
+        if ($this->input->customerPoInbox) {
+            $this->routeCustomerPoInbox($log, $extracted);
+
+            return;
+        }
+
         switch ($log->document_type) {
             case PdfIngestDocumentTypeEnum::EXPENSE_RECEIPT:
                 $this->routeExpenseReceipt($log, $extracted);
@@ -256,6 +285,49 @@ class ProcessAccountingPdfAction
 
                 return;
         }
+    }
+
+    /**
+     * The PO inbox acts on customer POs only: anything else sent there (an invoice, a statement) is logged and
+     * refused, never turned into a bill.
+     *
+     * @param  array<string, mixed>  $extracted
+     */
+    private function routeCustomerPoInbox(PdfIngestLog $log, array $extracted): void
+    {
+        if ($log->document_type !== PdfIngestDocumentTypeEnum::CUSTOMER_PO) {
+            $log->status = PdfIngestStatusEnum::REJECTED_UNKNOWN;
+            $log->rejected_reason = "This is not a customer PO ({$log->document_type->value}): "
+                . 'the PO inbox only takes purchase orders.';
+
+            return;
+        }
+
+        new RouteCustomerPoAction(
+            $log,
+            $this->input,
+            $extracted === [] ? null : $extracted,
+            $this->user
+        )->execute();
+    }
+
+    /**
+     * A spreadsheet or a CSV in the PO inbox is read as a PO by the intake's column map: the classifier reads
+     * PDFs and pictures only.
+     */
+    private function spreadsheetPo(): ?PdfClassificationResult
+    {
+        $type = strtolower((string) $this->input->pdf->file_type);
+
+        if (! $this->input->customerPoInbox || in_array($type, self::CLASSIFIED_FILE_TYPES, true)) {
+            return null;
+        }
+
+        return new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 1.0,
+            reasoning: "A {$type} file sent to the customer PO inbox is read as a PO.",
+        );
     }
 
     /**

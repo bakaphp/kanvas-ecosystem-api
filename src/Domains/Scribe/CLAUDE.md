@@ -226,7 +226,30 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   timestamps (acceptance in 72 hours, where an order still unanswered past them counts against it, returns, right first time, shipping, documents package, perfect delivery,
   collection in the term and average days); the 4-hour hand-off is not measured because it has no event of its own.
   Tools `set_customer_credit_limit`, `check_customer_credit`, `release_shipping_documents` and `order_kpis`; GraphQL
-  `setScribeCustomerCreditLimit` (admin), `scribeCustomerCredit`, `releaseScribeDocuments` and `scribeOrderKpis`.
+  `setScribeCustomerCreditLimit` (admin), `scribeCustomerCredit`, `releaseScribeDocuments`, `scribeOrderKpis` and
+  `scribeSalesOrderStages` (count and total per stage and currency, for the tiles above a list).
+  A customer PO can also arrive by email or be handed to an agent: the **intake** reads it, matches it to the
+  catalog and registers the sales order with its review already written, and confirming it makes the client's
+  own Souk order and the ERP quote (`SalesOrders/Intake/CLAUDE.md`). An ACCEPTED quote with a stocked product
+  converts to a sales order (`ConvertQuoteToSalesOrderAction`, `po_source = accepted_quote`) and joins the same
+  flow; a quote of services still converts to an invoice.
+- **A person changes lines one at a time through one shared piece.** `Support\Services\DocumentLineChangeService`
+  applies a list of add / update / remove (`DocumentLineChange`, `LineOperationEnum`, GraphQL
+  `ScribeDocumentLineChangeInput`) to the lines of a quote or a draft invoice, whose line data are the same shape:
+  all or nothing, a product priced for the customer unless a price is given, a changed line's discount and tax
+  keeping their share, the history in `metadata.line_changes`. What is done with the result stays per document:
+  `AdjustQuoteLinesAction` never rewrites a quote, it builds the next revision (`CreateQuoteRevisionAction`,
+  `QuoteData::forRevision()`); `AdjustInvoiceLinesAction` rewrites a draft in place (`InvoiceData::forUpdate()`).
+  A customer PO's lines follow other rules (the price list decides) and keep `AdjustCustomerPoLinesAction`. A draft's
+  notes are set alone with `UpdateQuoteNotesAction` / `UpdateInvoiceNotesAction` (`Concerns\SetsDocumentNotes`): the
+  invoice one rewrites no line and leaves a pending approval alone, since a note is not what an approver signs off. A tax rate is read as it is stored: 18 and 0.18 both mean 18%.
+- **A draft invoice's content changes only through `EditDraftInvoiceAction`.** `UpdateInvoiceAction` only knows a
+  draft may be rewritten; this adds what makes it safe: a draft holding a fiscal number or already approved keeps
+  its content, one made by a billing schedule keeps its total, and an approval it waits on is withdrawn before the
+  edit and asked again after it (also when the edit fails). `updateScribeInvoice`, `adjustScribeInvoiceLines` and the
+  agent's `update_draft_invoice` all call it; never call `UpdateInvoiceAction` on a draft from a new entry point.
+  The one exception is an issued e-CF, which `updateScribeInvoice` still hands to `UpdateInvoiceAction` to be
+  corrected with notes.
 - **Regional compliance** (NCF for DR, CFDI for MX, NFE for BR, …) lives in a single `regional_compliance` JSON column on invoices/bills/quotes/sales_receipts, validated by per-country validator services in `Scribe/Regional/Validators/{Country}/{Code}Validator`. NOT custom fields (those are tenant-choice extensions); NOT dedicated DR-only columns (schema bloat).
 - **Electronic invoicing state is NOT in that JSON.** `regional_compliance.do_ecf` holds only the pre-issuance
   choices (`EcfCompliance::draftSettings()`: type, export, purchase order, withholding, foreign payment). From
@@ -246,6 +269,13 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   rejection burns the number unless `secuenciaUtilizada` is explicitly false. Deploy: `scribe:dr-fiscal-preflight`
   → migrate → `scribe:dr-fiscal-backfill` (test data only); `scribe:fiscal-resolve-stuck-submissions` runs every
   10 minutes.
+- **A screen reads an invoice's fiscal document through `ScribeInvoice.fiscal_document`** (`Invoice::fiscalDocument()`,
+  a `morphOne` on the current issued row, so a page of invoices costs one query; the same row
+  `EcfCompliance::current()` reads). The type is country-neutral (`ScribeFiscalDocument`: number, status, security
+  code, verification link, messages, environment), read-only, and its three derived values live on the model
+  (`qrUrl()`, `authorityMessages()`, `signedAt()`), which `EcfCompliance::project()` reads too. `regional_compliance`
+  on the invoice stays the pre-issuance choices only. The legal PDF is one of the invoice's `files`: `ecf_pdf` (the
+  provider's) or `ecf_invoice_pdf` (ours); `generateScribeInvoicePdf` renders the ordinary layout.
 - **WebPOS mapping facts learned on the test host (2026-11-10), each pinned by a mapper test.** `fedo.totales.totalIsrRetenido`
   must be sent or DGII observes 11174 (WebPOS sums item ITBIS withholding into the header, not ISR). An `OtraMoneda`
   `addInfo` group makes WebPOS drop the document with `received: false` and no message; it builds that block itself
@@ -302,6 +332,10 @@ renewals (`AppliesAccountingReadiness::accountingSetupTools()`). The e-CF provid
 requirement (connect `webpos` with its `rnc`, or `alanube`); an agent never takes provider credentials in chat. A new
 setup thing is a readiness key + an onboarding step + an agent tool, never a command or a separate screen; the
 `kanvas-scribe:setup-accounting` / `kanvas-scribe:ecf-sequence` commands are for support only.
+
+The customer PO intake has its own card (`customer_purchase_orders`, `setup: "customer_po"`): it makes the
+`orders@` PO mailbox and records the company's ERP, with its own readiness keys (`po_inbox`, `po_erp`); see
+`SalesOrders/Intake/CLAUDE.md`.
 
 Rules: the accounting inbox needs a verified Mailgun domain on the company (the setup reports `inbox: failed`
 otherwise; everything else still runs). DR issuance refuses without the issuer RNC (`scribe-ecf-issuer-rnc`, written

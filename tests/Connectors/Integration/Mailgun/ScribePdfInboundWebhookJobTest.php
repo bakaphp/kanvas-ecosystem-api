@@ -17,6 +17,7 @@ use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Accounting\AccountsPayableAgent;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Scribe\PdfIngest\Jobs\ProcessAccountingPdfJob;
+use Kanvas\Scribe\SalesOrders\Intake\Jobs\ReceiveCustomerPoTextJob;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
 use Kanvas\Workflow\Models\ReceiverWebhook;
@@ -278,6 +279,70 @@ class ScribePdfInboundWebhookJobTest extends TestCase
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
+    public function test_the_po_inbox_takes_a_spreadsheet_and_tells_the_ingest_it_is_a_po(): void
+    {
+        $this->makePoInbox();
+        $csv = $this->seedFilesystemRow('po-3848.csv', 'csv');
+
+        $result = $this->runWebhookJob([
+            'Message-Id' => '<po-' . uniqid() . '@mailgun.example.test>',
+            'sender' => 'buyer@client.test',
+            'uploaded_files' => [
+                ['filesystem_id' => $csv->getId(), 'name' => $csv->name, 'content-type' => 'text/csv'],
+            ],
+        ]);
+
+        $this->assertSame(1, $result['dispatched']);
+        Queue::assertPushed(
+            ProcessAccountingPdfJob::class,
+            fn (ProcessAccountingPdfJob $job): bool => $job->customerPoInbox
+                && $job->notifyUser?->getId() === $this->receiver->users_id
+        );
+    }
+
+    public function test_the_po_inbox_reads_a_po_typed_in_the_email(): void
+    {
+        $this->makePoInbox();
+
+        $result = $this->runWebhookJob([
+            'Message-Id' => '<po-text-' . uniqid() . '@mailgun.example.test>',
+            'sender' => 'buyer@client.test',
+            'stripped-text' => 'Please send 3 black markers, PO 3848',
+        ]);
+
+        $this->assertSame('po_in_email_body', $result['reason']);
+        Queue::assertPushed(
+            ReceiveCustomerPoTextJob::class,
+            fn (ReceiveCustomerPoTextJob $job): bool => $job->text === 'Please send 3 black markers, PO 3848'
+                && $job->fromEmail === 'buyer@client.test'
+        );
+        Queue::assertNotPushed(ProcessAccountingPdfJob::class);
+    }
+
+    public function test_the_accounting_inbox_still_ignores_a_spreadsheet_and_an_email_body(): void
+    {
+        $csv = $this->seedFilesystemRow('statement.csv', 'csv');
+
+        $result = $this->runWebhookJob([
+            'Message-Id' => '<acc-' . uniqid() . '@mailgun.example.test>',
+            'sender' => 'billing@vendor.test',
+            'stripped-text' => 'See attached',
+            'uploaded_files' => [
+                ['filesystem_id' => $csv->getId(), 'name' => $csv->name, 'content-type' => 'text/csv'],
+            ],
+        ]);
+
+        $this->assertSame(0, $result['dispatched']);
+        Queue::assertNotPushed(ProcessAccountingPdfJob::class);
+        Queue::assertNotPushed(ReceiveCustomerPoTextJob::class);
+    }
+
+    private function makePoInbox(): void
+    {
+        $this->receiver->configuration = ['scribe_po_inbox' => true];
+        $this->receiver->saveOrFail();
+    }
+
     private function runWebhookJob(array $payload): array
     {
         $request = Request::create(

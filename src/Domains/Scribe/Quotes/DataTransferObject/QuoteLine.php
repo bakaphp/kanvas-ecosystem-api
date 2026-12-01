@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Quotes\DataTransferObject;
 
+use Kanvas\Scribe\Quotes\Models\QuoteLine as QuoteLineModel;
 use Spatie\LaravelData\Data;
 
 class QuoteLine extends Data
@@ -24,6 +25,30 @@ class QuoteLine extends Data
         public readonly ?int $department_id = null,
         public readonly ?array $metadata = null,
     ) {
+    }
+
+    /**
+     * A stored line as the data it was made from, to write it again on a revision. Reached through
+     * `::from($quoteLine)`.
+     */
+    public static function fromQuoteLine(QuoteLineModel $line): self
+    {
+        return new self(
+            description: (string) $line->description,
+            quantity: (float) $line->quantity,
+            unit_price_native: (float) $line->unit_price_native,
+            item_id: $line->item_id,
+            sku: $line->sku,
+            sort_order: (int) $line->sort_order,
+            discount_rate: $line->discount_rate,
+            discount_amount_native: (float) $line->discount_amount_native,
+            tax_rate: $line->tax_rate,
+            tax_amount_native: (float) $line->tax_amount_native,
+            tax_metadata: $line->tax_metadata,
+            class_id: $line->class_id,
+            department_id: $line->department_id,
+            metadata: $line->metadata,
+        );
     }
 
     public function lineSubtotalNative(): float

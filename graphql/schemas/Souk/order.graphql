@@ -40,7 +40,8 @@ type Order {
     order_number: String @method(name: "getOrderNumber")
     user_id: Int @deprecated(reason: "Use user field instead")
     user: User! @belongsTo
-    people: People! @belongsTo
+    "Empty when the person was deleted after the order was placed: the order outlives them."
+    people: People @belongsTo(relation: "people")
     company: Company! @belongsTo
     total_gross_amount: Float
     total_net_amount: Float

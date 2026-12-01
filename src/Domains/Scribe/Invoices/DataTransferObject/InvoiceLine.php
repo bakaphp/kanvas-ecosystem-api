@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Invoices\DataTransferObject;
 
+use Kanvas\Scribe\Invoices\Models\InvoiceLine as InvoiceLineModel;
+use Kanvas\Scribe\Quotes\DataTransferObject\QuoteLine as QuoteLineData;
+use Kanvas\Scribe\Quotes\Models\QuoteLine;
 use Spatie\LaravelData\Data;
 
 /**
@@ -29,6 +32,39 @@ class InvoiceLine extends Data
         public readonly ?int $department_id = null,
         public readonly ?array $metadata = null,
     ) {
+    }
+
+    /**
+     * A stored line as the data it was made from, to write it again when the draft is edited. Reached through
+     * `::from($invoiceLine)`.
+     */
+    public static function fromInvoiceLine(InvoiceLineModel $line): self
+    {
+        return new self(
+            description: (string) $line->description,
+            quantity: (float) $line->quantity,
+            unit_price_native: (float) $line->unit_price_native,
+            item_id: $line->item_id,
+            sku: $line->sku,
+            sort_order: (int) $line->sort_order,
+            account_id: $line->account_id,
+            discount_rate: $line->discount_rate,
+            discount_amount_native: (float) $line->discount_amount_native,
+            tax_rate: $line->tax_rate,
+            tax_amount_native: (float) $line->tax_amount_native,
+            tax_metadata: $line->tax_metadata,
+            class_id: $line->class_id,
+            department_id: $line->department_id,
+            metadata: $line->metadata,
+        );
+    }
+
+    /**
+     * A quote's line billed as it was quoted: same price, discount and tax. Reached through `::from($quoteLine)`.
+     */
+    public static function fromQuoteLine(QuoteLine $line): self
+    {
+        return new self(...QuoteLineData::from($line)->all());
     }
 
     public function lineSubtotalNative(): float

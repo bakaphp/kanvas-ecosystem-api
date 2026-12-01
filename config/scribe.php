@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Kanvas\Connectors\Alanube\AlanubeEcfProvider;
 use Kanvas\Connectors\AllRatesToday\AllRatesTodayCentralBankRateProvider;
 use Kanvas\Connectors\AllRatesToday\AllRatesTodayMarketRateProvider;
+use Kanvas\Connectors\NetSuite\SalesOrderIntake\NetSuiteErpCatalog;
 use Kanvas\Connectors\WebPos\Providers\WebPosEcfProvider;
 use Kanvas\Scribe\ElectronicInvoicing\Regimes\Dr\DrFiscalRegime;
 
@@ -50,4 +51,12 @@ return [
      * not listed here, has no parser.
      */
     'credit_request_form_parsers' => [],
+
+    /*
+     * The ERP behind the customer PO intake (Scribe/SalesOrders/Intake), by the app setting `customer_po_erp`.
+     * The intake depends on the ErpCatalog contract only; another ERP is a class in its connector and a line here.
+     */
+    'customer_po_erp_catalogs' => [
+        'netsuite' => NetSuiteErpCatalog::class,
+    ],
 ];

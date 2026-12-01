@@ -7,6 +7,7 @@ namespace Kanvas\Companies\Onboarding\Services;
 use Kanvas\Companies\Onboarding\Contracts\OnboardingSetupHookInterface;
 use Kanvas\Companies\Onboarding\Models\CompanyOnboarding;
 use Kanvas\Scribe\Setup\Onboarding\AccountingOnboardingSetupHook;
+use Kanvas\Scribe\Setup\Onboarding\CustomerPoOnboardingSetupHook;
 use Throwable;
 
 /**
@@ -17,6 +18,7 @@ final class OnboardingSetupHookRegistry
     /** @var array<string, class-string<OnboardingSetupHookInterface>> */
     private const array HOOKS = [
         'accounting' => AccountingOnboardingSetupHook::class,
+        'customer_po' => CustomerPoOnboardingSetupHook::class,
     ];
 
     public static function has(string $setup): bool

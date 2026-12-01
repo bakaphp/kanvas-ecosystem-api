@@ -10,6 +10,7 @@ use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
+use Kanvas\Scribe\Quotes\Models\Quote as QuoteModel;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\DataCollection;
 
@@ -50,5 +51,34 @@ class Quote extends Data
          */
         public readonly ?People $contact = null,
     ) {
+    }
+
+    /**
+     * The quote as it stands with its lines replaced, for its next revision: the same customer, terms and
+     * dates. The counterpart of Invoice::forUpdate(). The ids of an outside system stay with the quote they
+     * named.
+     *
+     * @param list<QuoteLine> $lines
+     * @param array<string, mixed> $metadata
+     */
+    public static function forRevision(QuoteModel $quote, array $lines, array $metadata): self
+    {
+        return new self(
+            app: $quote->app,
+            company: $quote->company,
+            billable: $quote->customer,
+            lines: new DataCollection(QuoteLine::class, $lines),
+            currency: $quote->currency,
+            fx_rate_to_base: (float) $quote->fx_rate_to_base,
+            issued_date: $quote->issued_date,
+            valid_until: $quote->valid_until,
+            notes: $quote->notes,
+            internal_notes: $quote->internal_notes,
+            terms: $quote->terms,
+            regional_compliance: $quote->regional_compliance,
+            metadata: $metadata,
+            tax_calculation_mode: $quote->tax_calculation_mode,
+            contact: $quote->contact,
+        );
     }
 }

@@ -48,6 +48,8 @@ final class ProcessAccountingPdfJob implements ShouldQueue
         public readonly ?string $subject = null,
         public readonly ?array $inboundMetadata = null,
         public readonly ?Users $actingUser = null,
+        public readonly bool $customerPoInbox = false,
+        public readonly ?Users $notifyUser = null,
     ) {
         $this->onQueue('scribe-pdf-ingest');
     }
@@ -66,6 +68,8 @@ final class ProcessAccountingPdfJob implements ShouldQueue
                 fromName: $this->fromName,
                 subject: $this->subject,
                 inboundMetadata: $this->inboundMetadata,
+                customerPoInbox: $this->customerPoInbox,
+                notifyUser: $this->notifyUser,
             ),
             user: $this->actingUser,
         )->execute();

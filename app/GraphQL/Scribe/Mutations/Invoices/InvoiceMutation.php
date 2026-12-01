@@ -4,18 +4,26 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\Invoices;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
+use App\GraphQL\Scribe\Concerns\ReadsLineChanges;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
+use Kanvas\Scribe\Invoices\Actions\AdjustInvoiceLinesAction;
 use Kanvas\Scribe\Invoices\Actions\AllocateInvoicePaymentAction;
 use Kanvas\Scribe\Invoices\Actions\AmendInvoiceAction;
+use Kanvas\Scribe\Invoices\Actions\CorrectIssuedInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\CreateInvoiceAction;
+use Kanvas\Scribe\Invoices\Actions\EditDraftInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\IssueCreditNoteAction;
 use Kanvas\Scribe\Invoices\Actions\IssueInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\MarkInvoicePaidAction;
 use Kanvas\Scribe\Invoices\Actions\UpdateInvoiceAction;
+use Kanvas\Scribe\Invoices\Actions\UpdateInvoiceNotesAction;
 use Kanvas\Scribe\Invoices\Actions\VoidInvoiceAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\AmendInvoice as AmendInvoiceData;
 use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
@@ -27,6 +35,9 @@ use RuntimeException;
 
 class InvoiceMutation
 {
+    use ReadsLineChanges;
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): Invoice
     {
         $app = app(Apps::class);
@@ -133,11 +144,44 @@ class InvoiceMutation
 
         /** @var Invoice $invoice */
         $invoice = Invoice::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $data = InvoiceData::from($app, $company, $request['input']);
 
-        return new UpdateInvoiceAction(
+        // An issued e-CF is not edited: UpdateInvoiceAction turns the change into credit and debit notes.
+        if (CorrectIssuedInvoiceAction::isLiveEcf($invoice)) {
+            return new UpdateInvoiceAction(
+                invoice: $invoice,
+                data: $data,
+                user: $user,
+            )->execute();
+        }
+
+        return new EditDraftInvoiceAction(
             invoice: $invoice,
-            data: InvoiceData::from($app, $company, $request['input']),
+            data: $data,
             user: $user,
+            origin: ApprovalOriginEnum::UI,
+        )->execute();
+    }
+
+    public function updateNotes(mixed $rootValue, array $request): Invoice
+    {
+        $ctx = $this->actingContext();
+
+        return new UpdateInvoiceNotesAction(
+            Invoice::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app),
+            Arr::except($request, 'id'),
+        )->execute();
+    }
+
+    public function adjustLines(mixed $rootValue, array $request): Invoice
+    {
+        $ctx = $this->actingContext();
+
+        return new AdjustInvoiceLinesAction(
+            invoice: Invoice::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app),
+            user: $ctx->user,
+            changes: $this->documentLineChanges($request['operations'], $ctx),
+            reason: $request['reason'] ?? null,
         )->execute();
     }
 

@@ -1,0 +1,197 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Scribe\SalesOrders\Intake;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Notification;
+use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Scribe\Bills\Models\Bill;
+use Kanvas\Scribe\PdfIngest\Actions\ProcessAccountingPdfAction;
+use Kanvas\Scribe\PdfIngest\Actions\RouteCustomerPoAction;
+use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
+use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
+use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
+use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
+use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
+use Kanvas\Scribe\SalesOrders\Intake\Notifications\CustomerPoIntakeNotification;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
+use PHPUnit\Framework\Attributes\Group;
+use Tests\Scribe\PdfIngest\Stubs\FakePdfClassifier;
+use Tests\Scribe\PdfIngest\Stubs\FakePdfContentHasher;
+use Tests\Scribe\SalesOrders\Intake\Concerns\BuildsCustomerPoTenant;
+use Tests\TestCase;
+
+/**
+ * The PO mailbox is the accounting inbox's pipeline with one job: a customer PO becomes its sales order and the
+ * mailbox's owner hears about it; anything else sent there is refused, never filed as a bill. Serial: the ERP
+ * choice is an app setting.
+ */
+#[Group('serial')]
+class CustomerPoInboxTest extends TestCase
+{
+    use BuildsCustomerPoTenant;
+    use DatabaseTransactions;
+
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'inventory', 'commerce', 'crm', 'accounting'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->buildCustomerPoTenant();
+        Notification::fake();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->tearDownCustomerPoTenant();
+        parent::tearDown();
+    }
+
+    public function testAPdfPoBecomesASalesOrderAndTheOwnerIsTold(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+
+        $log = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => $this->customer->name,
+                'po_number' => '3848',
+                'issue_date' => '2026-11-20',
+                'line_items' => [
+                    ['upc' => $black->barcode, 'description' => 'COPIC SKETCH BLACK', 'qty' => 2, 'quantity_unit' => 'boxes - 6 items', 'unit_price' => 2.90, 'line_total' => 17.40],
+                ],
+            ],
+        ));
+
+        $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $log->status, (string) $log->rejected_reason);
+        $this->assertSame(RouteCustomerPoAction::LINKED_ENTITY_TYPE, $log->linked_entity_type);
+
+        $salesOrder = SalesOrder::query()->whereKey($log->linked_entity_id)->firstOrFail();
+        $this->assertSame('3848', $salesOrder->customer_po_number);
+        $this->assertSame('2026-11-20', $salesOrder->customer_po_date->toDateString());
+        $this->assertSame(6.0, (float) $salesOrder->lines()->firstOrFail()->quantity, '"2 boxes - 6 items" is 6 eaches in all.');
+        $this->assertSame([], $salesOrder->openDifferenceKeys());
+        Notification::assertSentTo($this->user, CustomerPoIntakeNotification::class);
+    }
+
+    public function testAnInvoiceSentToThePoMailboxIsRefusedNotBilled(): void
+    {
+        $bills = Bill::query()->where('companies_id', $this->seller->getId())->count();
+
+        $log = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::VENDOR_INVOICE,
+            confidence: 0.95,
+            extracted: ['vendor_name' => 'Some Supplier', 'total' => 100],
+        ));
+
+        $this->assertSame(PdfIngestStatusEnum::REJECTED_UNKNOWN, $log->status);
+        $this->assertStringContainsString('only takes purchase orders', (string) $log->rejected_reason);
+        $this->assertSame($bills, Bill::query()->where('companies_id', $this->seller->getId())->count());
+        Notification::assertSentTo($this->user, CustomerPoIntakeNotification::class);
+    }
+
+    public function testASpreadsheetIsTakenAsAPoWithoutTheClassifier(): void
+    {
+        $log = $this->ingest('csv', null);
+
+        $this->assertSame(PdfIngestDocumentTypeEnum::CUSTOMER_PO, $log->document_type);
+        $this->assertStringContainsString('csv', (string) $log->classification_reasoning);
+    }
+
+    public function testAnUnknownClientIsFlaggedForTheOwner(): void
+    {
+        $log = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => 'Nobody We Know',
+                'line_items' => [['description' => 'Something', 'qty' => 1, 'unit_price' => 1.0]],
+            ],
+        ), from: 'someone@nowhere.test');
+
+        $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $log->status);
+        $this->assertStringContainsString('Nobody We Know', (string) $log->rejected_reason);
+        Notification::assertSentTo(
+            $this->user,
+            CustomerPoIntakeNotification::class,
+            fn (CustomerPoIntakeNotification $notification): bool => $notification->getData()['kind'] === CustomerPoIntakeNotification::NEEDS_REVIEW
+        );
+    }
+
+    public function testAPoLeftForReviewIsReadAgainWhenItIsSentAgain(): void
+    {
+        $black = $this->variant('4511338002490');
+        $file = $this->file('pdf');
+        $po = new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => 'Nobody We Know',
+                'line_items' => [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]],
+            ],
+        );
+
+        $first = $this->ingest(
+            'pdf',
+            $po,
+            from: 'someone@nowhere.test',
+            file: $file
+        );
+        $second = $this->ingest('pdf', $po, file: $file);
+
+        $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $first->status);
+        $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $second->status, (string) $second->rejected_reason);
+        $this->assertNotNull($second->linked_entity_id);
+    }
+
+    /**
+     * A spreadsheet never reaches the classifier: an empty fake throws if it is asked.
+     */
+    private function ingest(
+        string $fileType,
+        ?PdfClassificationResult $classified,
+        ?string $from = null,
+        ?Filesystem $file = null
+    ): PdfIngestLog {
+        $classifier = new FakePdfClassifier();
+
+        if ($classified !== null) {
+            $classifier->queue($classified);
+        }
+
+        return new ProcessAccountingPdfAction(
+            input: new PdfIngestInput(
+                app: $this->kanvasApp,
+                company: $this->seller,
+                pdf: $file ?? $this->file($fileType),
+                messageId: 'po-inbox-' . uniqid(),
+                fromEmail: $from ?? 'Buyer <' . $this->clientCompany->email . '>',
+                customerPoInbox: true,
+                notifyUser: $this->user,
+            ),
+            user: $this->user,
+            classifier: $classifier,
+            hasher: new FakePdfContentHasher(),
+        )->execute();
+    }
+
+    private function file(string $fileType): Filesystem
+    {
+        $file = new Filesystem();
+        $file->apps_id = $this->kanvasApp->getId();
+        $file->companies_id = $this->seller->getId();
+        $file->users_id = $this->user->getId();
+        $file->name = 'po-' . uniqid() . '.' . $fileType;
+        $file->path = 'inbound/' . $file->name;
+        $file->url = 'https://example.test/' . $file->path;
+        $file->size = '1234';
+        $file->file_type = $fileType;
+        $file->saveOrFail();
+
+        return $file;
+    }
+}

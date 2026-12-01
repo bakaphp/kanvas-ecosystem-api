@@ -48,7 +48,11 @@ class SyncNetSuiteCustomerWithOrganizationAction
             $this->company
         );
 
+        $link = new LinkNetSuiteClientCompanyAction($this->app, $this->company);
+
         if ($existing !== null) {
+            $link->fromOrganization($existing, (string) $customerId);
+
             return $existing;
         }
 
@@ -74,6 +78,7 @@ class SyncNetSuiteCustomerWithOrganizationAction
         $organization->set(CustomFieldEnum::NET_SUITE_CUSTOMER_ID->value, (string) $customerId);
 
         $this->syncBillingContact($organization, $customer, $address);
+        $link->fromOrganization($organization, (string) $customerId);
 
         return $organization;
     }

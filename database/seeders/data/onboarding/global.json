@@ -420,6 +420,65 @@
           "Go live"
         ]
       }
+    },
+    {
+      "slug": "customer_purchase_orders",
+      "label": "Customer purchase orders",
+      "title": "Turn my customers' POs into orders",
+      "description": "Purchase orders your customers email in (PDF, Excel, CSV or typed) read, matched to your catalog and priced for each customer, ready for you to confirm and quote in your ERP.",
+      "icon": "clipboard-list",
+      "is_available": true,
+      "display_order": 7,
+      "config": {
+        "agents": [],
+        "modules": [
+          {
+            "slug": "customer_po_intake",
+            "name": "Customer PO intake",
+            "description": "Reads each PO into a sales order to review; confirming it creates the customer's order and the quote.",
+            "requirements": ["customer_po_inbox", "po_erp"]
+          }
+        ],
+        "requirements": [
+          {
+            "slug": "customer_po_inbox",
+            "label": "Where your customers' POs arrive",
+            "description": "Have customers send their purchase orders here, or forward them. You get an email for every PO.",
+            "required": true,
+            "shared": false,
+            "options": [
+              { "label": "Kanvas email", "description": "Send POs to the orders address we give you", "mode": "kanvas_provided", "address_from": "customer_po_inbox" }
+            ],
+            "allow_not_used": false,
+            "allow_not_listed": false
+          },
+          {
+            "slug": "po_erp",
+            "label": "Your ERP",
+            "description": "Prices come from it, missing items are imported from it and confirmed POs become its quotes.",
+            "required": false,
+            "shared": false,
+            "options": [
+              { "label": "NetSuite", "integration_name": "netsuite", "mode": "connect" }
+            ],
+            "allow_not_used": true,
+            "allow_not_listed": true
+          }
+        ],
+        "capabilities": [
+          "PDF, Excel, CSV and typed POs",
+          "Catalog matching and customer pricing",
+          "Review before anything is confirmed",
+          "Quotes in your ERP"
+        ],
+        "setup_steps": [
+          { "title": "Send your customers' POs to the orders address", "readiness": "po_inbox" },
+          { "title": "Connect your ERP", "readiness": "po_erp" },
+          "Review the first PO together",
+          "Go live"
+        ],
+        "setup": "customer_po"
+      }
     }
   ]
 }

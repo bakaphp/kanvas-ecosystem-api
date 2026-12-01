@@ -4,6 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\GraphQL;
 
+use Illuminate\Support\Facades\DB;
+use Kanvas\Enums\AppEnums;
+use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Tests\Scribe\ScribeTestCase;
 use Tests\Traits\CreatesTestSalesOrder;
 
@@ -98,6 +104,167 @@ class SalesOrderGraphQLTest extends ScribeTestCase
             }')
             ->assertSuccessful()
             ->assertJsonFragment(['id' => $id]);
+    }
+
+    public function test_pos_from_the_intake_are_listed_by_how_they_came_in_and_what_is_left_to_settle(): void
+    {
+        $customer = $this->seedTestOrganization('Intake Customer');
+        $byHand = $this->createReviewedSalesOrder($customer);
+        $fromEmail = $this->createReviewedSalesOrder($customer);
+        $fromEmail->intake_source = 'email';
+        $fromEmail->review = [
+            'source' => CustomerPoReviewService::SOURCE,
+            'agreement' => [],
+            'differences' => [
+                ['key' => 'line_1_unit_price', 'field' => 'Line 1 unit price', 'po_value' => '3.2', 'quote_value' => '2.9', 'resolution' => null],
+                ['key' => 'line_2_product', 'field' => 'Line 2 product', 'po_value' => 'X', 'quote_value' => null, 'resolution' => 'Dropped'],
+            ],
+        ];
+        $fromEmail->saveOrFail();
+        $fromEmail->set(ReceiveCustomerPoAction::INTAKE_FIELD, [
+            'sender_email' => 'buyer@client.test',
+            'format' => 'xlsx',
+            'po_number_from_system' => true,
+        ]);
+
+        $listed = $this->graphQL('
+            query {
+                scribeSalesOrders(
+                    where: { AND: [
+                        { column: INTAKE_SOURCE, operator: IS_NOT_NULL }
+                        { column: OPEN_DIFFERENCES_COUNT, operator: GT, value: 0 }
+                    ] }
+                    orderBy: [{ column: OPEN_DIFFERENCES_COUNT, order: DESC }]
+                ) {
+                    data {
+                        id intake_source open_differences_count
+                        intake { source sender_email format po_number_from_system warnings }
+                        order { id }
+                        lines { variant { id } match }
+                        files { data { id } }
+                    }
+                }
+            }')->assertSuccessful()->json('data.scribeSalesOrders.data');
+
+        $ids = array_column($listed, 'id');
+        $this->assertContains((string) $fromEmail->getId(), $ids);
+        $this->assertNotContains((string) $byHand->getId(), $ids, 'An order registered by hand did not come through the intake.');
+
+        $row = $listed[array_search((string) $fromEmail->getId(), $ids, true)];
+        $this->assertSame(1, $row['open_differences_count'], 'A settled difference is not counted.');
+        $this->assertSame(
+            ['source' => 'email', 'sender_email' => 'buyer@client.test', 'format' => 'xlsx', 'po_number_from_system' => true, 'warnings' => []],
+            $row['intake'],
+        );
+        $this->assertNull($row['order'], 'The client order only exists once the PO is confirmed.');
+    }
+
+    public function test_the_stage_totals_keep_each_currency_apart_and_never_leave_the_company(): void
+    {
+        $template = $this->createReviewedSalesOrder($this->seedTestOrganization('Stage Customer'));
+        $place = function (array $values) use ($template): SalesOrder {
+            $order = $template->replicate(['uuid']);
+            $order->forceFill([
+                'order_number' => 'SO-T-' . uniqid(),
+                'customer_po_number' => 'PO-' . uniqid(),
+                ...$values,
+            ])->saveOrFail();
+
+            return $order;
+        };
+
+        // XTS and XXX are the ISO codes for testing and "no currency": no other test's order carries them.
+        $place(['currency' => 'XTS', 'order_total' => '100.5000', 'intake_source' => 'email']);
+        $place(['currency' => 'XTS', 'order_total' => '50.2500']);
+        $place(['currency' => 'XXX', 'order_total' => '10.0000']);
+        $place([
+            'currency' => 'XTS',
+            'order_total' => '7.0000',
+            'document_status' => SalesOrderStatusEnum::CONFIRMED,
+        ]);
+        $place(['currency' => 'XTS', 'order_total' => '999.0000', 'companies_id' => $this->company->getId() + 1]);
+
+        $query = '
+            query ($intake: Boolean) {
+                scribeSalesOrderStages(intake_only: $intake) { document_status currency count total }
+            }';
+        $ours = fn (array $stages): array => array_values(array_map(
+            static fn (array $stage): array => [...$stage, 'total' => (float) $stage['total']],
+            array_filter(
+                $stages,
+                static fn (array $stage): bool => in_array($stage['currency'], ['XTS', 'XXX'], true)
+            )
+        ));
+        $expected = [
+            ['document_status' => 'RECEIVED', 'currency' => 'XTS', 'count' => 2, 'total' => 150.75],
+            ['document_status' => 'RECEIVED', 'currency' => 'XXX', 'count' => 1, 'total' => 10.0],
+            ['document_status' => 'CONFIRMED', 'currency' => 'XTS', 'count' => 1, 'total' => 7.0],
+        ];
+
+        $this->assertSame(
+            $expected,
+            $ours($this->graphQL($query)->assertSuccessful()->json('data.scribeSalesOrderStages')),
+        );
+        $this->assertSame(
+            [['document_status' => 'RECEIVED', 'currency' => 'XTS', 'count' => 1, 'total' => 100.5]],
+            $ours($this->graphQL($query, ['intake' => true])->json('data.scribeSalesOrderStages')),
+        );
+
+        // Under an app key the caller is the key's owner, in whatever company that is: ours or none of these.
+        $appKey = [
+            AppEnums::KANVAS_APP_KEY_HEADER->getValue() => $this->kanvasApp->keys()->first()->client_secret_id,
+        ];
+        $underAppKey = $ours(
+            $this->graphQL($query, headers: $appKey)->assertSuccessful()->json('data.scribeSalesOrderStages')
+        );
+        $this->assertContains(
+            $underAppKey,
+            [$expected, []],
+            'An app key never widens a total to the other companies of the app.'
+        );
+    }
+
+    public function test_a_list_row_shows_its_first_lines_and_how_many_there_are_in_one_query_each(): void
+    {
+        $customer = $this->seedTestOrganization('Row Summary Customer');
+
+        foreach ([1, 2] as $ignored) {
+            $order = $this->createReviewedSalesOrder($customer);
+
+            foreach ([4, 3] as $number) {
+                $order->lines()->create([
+                    'line_number' => $number,
+                    'description' => "Line {$number}",
+                    'quantity' => 1,
+                    'unit_price' => 1,
+                    'line_total' => 1,
+                ]);
+            }
+        }
+
+        DB::connection('accounting')->enableQueryLog();
+
+        $rows = $this->graphQL('
+            query ($customer: Mixed) {
+                scribeSalesOrders(where: { column: CUSTOMER_ORGANIZATION_ID, value: $customer }) {
+                    data { lines_count first_lines { line_number } }
+                }
+            }', ['customer' => $customer->getId()])->assertSuccessful()->json('data.scribeSalesOrders.data');
+
+        $lineQueries = array_filter(
+            DB::connection('accounting')->getQueryLog(),
+            static fn (array $query): bool => str_contains($query['query'], 'sales_order_lines')
+        );
+        DB::connection('accounting')->disableQueryLog();
+
+        $this->assertCount(2, $rows);
+
+        foreach ($rows as $row) {
+            $this->assertSame(4, $row['lines_count']);
+            $this->assertSame([1, 2, 3], array_column($row['first_lines'], 'line_number'), 'Three of each order.');
+        }
+
+        $this->assertCount(2, $lineQueries, 'One count and one read of the first lines for the whole page.');
     }
 
     public function test_operations_can_return_a_confirmed_order_with_a_reason(): void

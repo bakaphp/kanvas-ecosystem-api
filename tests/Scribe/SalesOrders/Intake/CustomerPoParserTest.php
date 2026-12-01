@@ -1,0 +1,282 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Scribe\SalesOrders\Intake;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Filesystem\Models\FilesystemMapper;
+use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
+use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
+use Kanvas\Users\Models\Users;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Tests\Connectors\Traits\HasThrowawayCompany;
+use Tests\TestCase;
+
+/**
+ * The sample files keep the layout of real customer POs, with made-up prices: PO 3848 (pack-unit labels,
+ * customer codes), and excerpts of T1015 (HTML entities, a row without SKU, a grand total) and T1002 (every
+ * quantity a broken `#VALUE!` formula).
+ */
+class CustomerPoParserTest extends TestCase
+{
+    use DatabaseTransactions;
+    use HasThrowawayCompany;
+
+    protected array $connectionsToTransact = ['mysql', 'ecosystem'];
+
+    private const array PO_3848_MAP = [
+        'upc' => 'UPC',
+        'customer_code' => 'MFR ID',
+        'description' => 'Product',
+        'quantity' => 'Qty',
+        'quantity_unit' => 'Qty Label',
+        'unit_price' => 'Unit Cost',
+    ];
+
+    private const array T1015_MAP = [
+        'upc' => 'UPC',
+        'sku' => 'SKU',
+        'customer_code' => 'SSI SKU',
+        'description' => 'Name',
+        'quantity' => 'Qty',
+        'unit_price' => 'Price',
+        'line_total' => 'Total',
+    ];
+
+    private Companies $seller;
+    private Users $user;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        /** @var Users $user */
+        $user = auth()->user();
+        $this->user = $user;
+        $this->seller = $this->freshCompany();
+    }
+
+    public function testReadsPo3848AndRemembersItsLayout(): void
+    {
+        $this->fakeColumnMap(self::PO_3848_MAP);
+
+        $po = $this->parser()->parseBytes($this->fixture('po-3848.csv'));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(60, $po->lines);
+        $this->assertSame('CMI6SEA', $po->lines[0]->customerCode);
+        $this->assertSame('4511338053645', $po->lines[0]->upc);
+        $this->assertSame(13.0, $po->lines[0]->unitPrice);
+
+        $orange = $this->lineWithCode($po->lines, 'CMYR68-S');
+        $this->assertSame(1.0, $orange->quantity);
+        $this->assertSame(3, $orange->unitsStatedInLabel());
+        $this->assertSame(6, $this->lineWithCode($po->lines, 'CM0-S')->unitsStatedInLabel());
+        $this->assertNotNull($po->layoutId);
+
+        CustomerPoColumnMapAgent::fake(fn () => $this->fail('A known layout must not ask the model again.'));
+        CustomerPoDocumentAgent::fake(fn () => $this->fail('No preamble and no email: nothing for the model to read.'));
+
+        $again = $this->parser()->parseBytes($this->fixture('po-3848.csv'));
+
+        $this->assertTrue($again->isParsed());
+        $this->assertSame($po->layoutId, $again->layoutId);
+    }
+
+    public function testReadsT1015WithEntitiesMissingSkusAndATotalRow(): void
+    {
+        $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);
+
+        $po = $this->parser()->parseBytes($this->fixture('t1015-excerpt.csv'));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(8, $po->lines);
+        $this->assertSame("Copic - Sketch Marker - Robin's Egg Blue - B02", $po->lines[2]->description);
+        $this->assertSame('Copic - Sketch & Ciao - Medium Broad Nibs', $po->lines[3]->description);
+        $this->assertNull($po->lines[4]->sku);
+        $this->assertSame('I6PORTRAIT', $po->lines[4]->customerCode);
+        $this->assertSame(42.0, $po->lines[0]->quantity);
+        $this->assertSame(130.20, $po->lines[0]->lineTotal);
+    }
+
+    public function testT1002WithFormulaErrorsIsUnreadable(): void
+    {
+        $this->fakeColumnMap(
+            ['upc' => 'UPC', 'sku' => 'SKU', 'description' => 'Name', 'quantity' => 'Qty', 'unit_price' => 'Price', 'line_total' => 'Total'],
+        );
+
+        $po = $this->parser()->parseBytes($this->fixture('t1002-excerpt.csv'));
+
+        $this->assertSame(CustomerPoParseStatusEnum::UNREADABLE, $po->status);
+        $this->assertStringContainsString('#VALUE!', $po->warnings[0]);
+    }
+
+    public function testAMapThatFailsTheDataChecksIsDoubtfulAndNotSaved(): void
+    {
+        $this->fakeColumnMap([...self::T1015_MAP, 'quantity' => 'Total']);
+
+        $po = $this->parser()->parseBytes($this->fixture('t1015-excerpt.csv'));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertNull($po->layoutId);
+        $this->assertFalse($this->layoutSaved());
+    }
+
+    public function testAPersonCorrectionIsUsedAndSavedAsConfirmed(): void
+    {
+        CustomerPoColumnMapAgent::fake(fn () => $this->fail('A correction needs no model call for the map.'));
+
+        $po = $this->parser()->parseBytes($this->fixture('t1015-excerpt.csv'), columnMap: self::T1015_MAP);
+
+        $this->assertTrue($po->isParsed());
+        $layout = FilesystemMapper::query()->where('id', $po->layoutId)->firstOrFail();
+        $this->assertSame($this->user->getId(), $layout->configuration['confirmed_by_users_id']);
+    }
+
+    public function testReadsAnExcelFileWithTheSameLayout(): void
+    {
+        $this->fakeColumnMap(self::T1015_MAP, skip: ['GRAND TOTAL']);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom($this->fixture('t1015-excerpt.csv')));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame('xlsx', $po->format);
+        $this->assertSame('4511338002483', $po->lines[0]->upc);
+        $this->assertSame(42.0, $po->lines[0]->quantity);
+    }
+
+    public function testReadsAPoTypedInAnEmail(): void
+    {
+        CustomerPoDocumentAgent::fake([[
+            'po_number' => '3848',
+            'po_date' => '2026-10-29',
+            'buyer_name' => 'Art Supply Depo Sylvania',
+            'buyer_email' => 'orders@artsupplydepo.test',
+            'notes' => 'PLEASE CANCEL ALL BACKORDERS - IAMART MEMBER',
+            'lines' => [
+                [
+                    'customer_code' => 'CM0-S',
+                    'description' => 'COPIC SKETCH MARKER - 0 - COLORLESS BLENDER',
+                    'quantity' => 2,
+                    'quantity_unit' => 'boxes - 6 items',
+                    'unit_price' => 3.50,
+                    'line_total' => 21.00,
+                ],
+                ['customer_code' => 'CMRATE', 'description' => 'A line with no quantity'],
+            ],
+        ]]);
+
+        $po = $this->parser()->parseText("PO # 3848\n2 boxes - 6 items CM0-S COPIC SKETCH MARKER 3.50 21.00");
+
+        $this->assertTrue($po->isParsed());
+        $this->assertSame('3848', $po->poNumber);
+        $this->assertSame('orders@artsupplydepo.test', $po->buyerEmail);
+        $this->assertCount(2, $po->lines);
+        $this->assertSame(6, $po->lines[0]->unitsStatedInLabel());
+        $this->assertFalse($po->lines[1]->readable);
+    }
+
+    public function testReadsWhatTheInboxClassifierExtractedFromAPdf(): void
+    {
+        $po = $this->parser()->parseExtraction([
+            'customer_name' => 'The Art Supply Depo',
+            'customer_email' => 'julie@artsupplydepo.test',
+            'po_number' => '3848',
+            'issue_date' => '2026-11-20',
+            'ship_to' => ['name' => 'Branch 2', 'address' => '12 Dock Rd', 'city' => 'Sylvania'],
+            'line_items' => [
+                ['upc' => '4511338002490', 'customer_code' => 'CM100-S', 'description' => 'BLACK', 'qty' => 2, 'quantity_unit' => 'boxes - 6 items', 'unit_price' => 3.14, 'line_total' => 18.84],
+                ['description' => 'Smudged line', 'qty' => 0],
+            ],
+        ]);
+
+        $this->assertTrue($po->isParsed(), implode(' ', $po->warnings));
+        $this->assertSame('3848', $po->poNumber);
+        $this->assertSame('2026-11-20', $po->poDate);
+        $this->assertSame('julie@artsupplydepo.test', $po->buyerEmail);
+        $this->assertSame('12 Dock Rd', $po->shipTo['address']);
+        $this->assertSame('CM100-S', $po->lines[0]->customerCode);
+        $this->assertSame(6, $po->lines[0]->unitsStatedInLabel());
+        $this->assertFalse($po->lines[1]->readable, 'A line with no quantity is never given one.');
+    }
+
+    public function testAPdfIsReadFromItsStoredFileNotFromBytes(): void
+    {
+        $po = $this->parser()->parseBytes("%PDF-1.4\n%fake\n");
+
+        $this->assertFalse($po->isParsed());
+    }
+
+    public function testChecksTheBarcodeCheckDigit(): void
+    {
+        $this->assertTrue(CustomerPoParser::isValidGtin('4511338002483'));
+        $this->assertFalse(CustomerPoParser::isValidGtin('4511338002484'));
+        $this->assertFalse(CustomerPoParser::isValidGtin('CMSK14IP00'));
+    }
+
+    private function parser(): CustomerPoParser
+    {
+        return new CustomerPoParser(app(Apps::class), $this->seller, $this->user);
+    }
+
+    /**
+     * @param array<string, string> $mapping
+     * @param list<string> $skip
+     */
+    private function fakeColumnMap(array $mapping, array $skip = []): void
+    {
+        CustomerPoColumnMapAgent::fake([['mapping' => $mapping, 'skip_row_patterns' => $skip]]);
+    }
+
+    private function fixture(string $name): string
+    {
+        return (string) file_get_contents(base_path('tests/fixtures/customer-po/' . $name));
+    }
+
+    /**
+     * @param array<int, mixed> $lines
+     */
+    private function lineWithCode(array $lines, string $code): mixed
+    {
+        foreach ($lines as $line) {
+            if ($line->customerCode === $code) {
+                return $line;
+            }
+        }
+
+        $this->fail("No line with code {$code}.");
+    }
+
+    private function layoutSaved(): bool
+    {
+        return FilesystemMapper::query()
+            ->where('companies_id', $this->seller->getId())
+            ->where('name', 'like', 'customer-po:%')
+            ->exists();
+    }
+
+    private function xlsxFrom(string $csv): string
+    {
+        $book = new Spreadsheet();
+        $sheet = $book->getActiveSheet();
+
+        foreach (array_map('str_getcsv', explode("\n", trim($csv))) as $row => $cells) {
+            foreach ($cells as $column => $value) {
+                $sheet->setCellValue([$column + 1, $row + 1], is_numeric($value) ? (float) $value : $value);
+            }
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'po');
+        new Xlsx($book)->save($path);
+        $bytes = (string) file_get_contents($path);
+        @unlink($path);
+
+        return $bytes;
+    }
+}

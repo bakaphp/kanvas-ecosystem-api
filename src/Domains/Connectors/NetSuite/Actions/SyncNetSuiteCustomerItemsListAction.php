@@ -11,9 +11,11 @@ use Kanvas\Connectors\NetSuite\Enums\CustomFieldEnum;
 use Kanvas\Connectors\NetSuite\Services\NetSuiteCustomerService;
 use Kanvas\Inventory\Channels\Actions\CreateChannel;
 use Kanvas\Inventory\Channels\DataTransferObject\Channels;
+use Kanvas\Inventory\Channels\Models\Channels as ChannelModel;
 use Kanvas\Inventory\Variants\Actions\AddVariantToChannelAction;
 use Kanvas\Inventory\Variants\DataTransferObject\VariantChannel;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Inventory\Variants\Models\VariantsChannels;
 
 /**
  * This action handles the synchronization of the NetSuite Customer Items List,
@@ -51,6 +53,7 @@ class SyncNetSuiteCustomerItemsListAction
 
         $totalProcessed = 0;
         $missed = [];
+        $listedVariantIds = [];
 
         foreach ($listOrProductVariantsBarCodeIds as $item) {
             $barcode = $item['barcode'];
@@ -80,8 +83,11 @@ class SyncNetSuiteCustomerItemsListAction
                 ])
             );
             $addVariantToChannel->execute();
+            $listedVariantIds[] = $variant->getId();
             $totalProcessed++;
         }
+
+        $removed = $this->removePricesNoLongerListed($channel, $listedVariantIds);
 
         $this->buyerCompany->set(
             CustomFieldEnum::NET_SUITE_ITEMS_LAST_SYNC->value,
@@ -90,6 +96,7 @@ class SyncNetSuiteCustomerItemsListAction
                 'ns_items' => count($listOrProductVariantsBarCodeIds),
                 'processed' => $totalProcessed,
                 'not_found' => count($missed),
+                'removed' => $removed,
             ]
         );
 
@@ -100,8 +107,40 @@ class SyncNetSuiteCustomerItemsListAction
             'total_items' => count($listOrProductVariantsBarCodeIds),
             'total_processed' => $totalProcessed,
             'total_missed' => count($missed),
+            'total_removed' => $removed,
             'products_not_found' => $missed,
         ];
+    }
+
+    /**
+     * A price the customer no longer has in NetSuite must leave their channel, or it keeps winning over the
+     * default price forever. The rows are detached, not soft-deleted: `Variants::channels()` reads the pivot
+     * without the `is_deleted` filter, so a soft-deleted row would still price the variant.
+     */
+    protected function removePricesNoLongerListed(ChannelModel $channel, array $listedVariantIds): int
+    {
+        $dropped = VariantsChannels::withTrashed()
+            ->where('channels_id', $channel->getId())
+            ->whereNotIn('products_variants_id', $listedVariantIds)
+            ->pluck('products_variants_id')
+            ->unique()
+            ->all();
+
+        if ($dropped === []) {
+            return 0;
+        }
+
+        VariantsChannels::withTrashed()
+            ->where('channels_id', $channel->getId())
+            ->whereIn('products_variants_id', $dropped)
+            ->forceDelete();
+
+        Variants::query()
+            ->whereIn('id', $dropped)
+            ->get()
+            ->each(fn (Variants $variant) => $variant->product?->searchable());
+
+        return count($dropped);
     }
 
     public static function fetchRawItemPricingFromNetSuite(

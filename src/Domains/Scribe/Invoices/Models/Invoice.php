@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Contracts\DeliversApprovalNoticesInterface;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
@@ -34,6 +35,8 @@ use Kanvas\Scribe\Approvals\Enums\ApprovalQueueStatusEnum;
 use Kanvas\Scribe\Approvals\Models\ApprovalQueueItem;
 use Kanvas\Scribe\Concerns\HasInternalNotes;
 use Kanvas\Scribe\Delivery\Concerns\IsEngageableDocument;
+use Kanvas\Scribe\ElectronicInvoicing\Enums\FiscalDirectionEnum;
+use Kanvas\Scribe\ElectronicInvoicing\Models\FiscalDocument;
 use Kanvas\Scribe\Invoices\Actions\AmendInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\MarkInvoicePaidAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceAmendment;
@@ -45,6 +48,7 @@ use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
@@ -406,6 +410,29 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Organization::class, 'customer_organization_id', 'id');
+    }
+
+    /**
+     * The invoice as the tax authority knows it: its current fiscal document (an e-CF in the DR), null for an
+     * invoice that never got a fiscal number. The same row EcfCompliance::current() reads, as a relation so a
+     * list of invoices loads them in one query. A burned number stays readable here: it says why it was refused.
+     */
+    public function fiscalDocument(): MorphOne
+    {
+        return $this->morphOne(FiscalDocument::class, 'entity')->ofMany(
+            ['id' => 'max'],
+            static fn (Builder $documents) => $documents
+                ->where('direction', FiscalDirectionEnum::ISSUED->value)
+                ->whereNotNull('current_key')
+        );
+    }
+
+    /**
+     * The quote the invoice was made from, when it was made from one.
+     */
+    public function quote(): BelongsTo
+    {
+        return $this->belongsTo(Quote::class, 'quote_id', 'id');
     }
 
     /**
