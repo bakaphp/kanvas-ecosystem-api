@@ -60,7 +60,8 @@ class ApplyAiModeAction
 
         $this->replicateOnPeople();
 
-        if ($currentMode !== $previousMode) {
+        // Only a mode a person picked is noted: a new lead landing on its default is not news.
+        if ($currentMode !== $previousMode && TriggersEnum::tryFrom($this->triggerType)?->isManual()) {
             $this->logModeChangeNote($currentMode);
         }
 
