@@ -93,8 +93,9 @@ class ListWaitingCustomerPosTool extends Tool implements RequiresSystemAgent
                     ])
                     ->all(),
             ],
-            'Tell the person what each PO is waiting for. A PO is processed with submit_customer_po once they say '
-                . 'which customer it is from.'
+            'Tell the person what each PO is waiting for, naming it by its sender, subject and file name. '
+                . 'filesystem_id is for your call to submit_customer_po only: never show it to the person. A PO is '
+                . 'processed with submit_customer_po once they say which customer it is from.'
         );
     }
 }
