@@ -229,6 +229,19 @@ class AccountsPayableAgentToolsTest extends ScribeTestCase
         $this->assertNotEmpty($result['lines']);
     }
 
+    public function test_find_bill_names_the_vendor_of_a_bill_that_has_no_name_snapshot_yet(): void
+    {
+        $bill = $this->receivedBill('Snapshotless Supply');
+        $bill->vendor_display_name = null;
+        $bill->saveOrFail();
+
+        $result = new FindBillTool()
+            ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
+            ->__invoke(bill_number: (string) $bill->bill_number);
+
+        $this->assertSame('Snapshotless Supply', $result['vendor']);
+    }
+
     public function test_add_bill_note_reports_not_found_for_unknown_bill(): void
     {
         $result = new AddBillNoteTool()
