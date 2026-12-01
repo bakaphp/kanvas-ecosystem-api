@@ -64,12 +64,17 @@ extend type Mutation @guardByAdmin {
         @field(
             resolver: "App\\GraphQL\\Event\\Mutations\\Passes\\EventInviteCodeMutation@generate"
         )
+    revokeEventInviteCode(event_id: ID!, code: String!): EventInviteCode!
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Passes\\EventInviteCodeMutation@revoke"
+        )
 }
 
 extend type Query @guardByAdmin {
     eventInviteCodes(
         event_id: ID!
         status: EventInviteCodeStatus
+        code: String
     ): [EventInviteCode!]!
         @paginate(
             defaultCount: 100
