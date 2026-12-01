@@ -138,22 +138,36 @@ class SyncRecordTool extends Tool implements RequiresSystemAgent
             return $this->failure(sprintf('La sincronización de %s falló: %s', $reference->code(), $e->getMessage()));
         }
 
-        $skipped = $result['omitidos_por_aprobacion'];
-
         return [
             'status' => 'success',
             'success' => true,
             'referencia' => $reference->code(),
             ...$result,
-            'note' => sprintf(
-                'Kanvas refleja SIPGO a las %s para %s. Ahora llama a intras_version o intras_inscritos con la misma referencia '
-                . 'para leer los datos actualizados.%s',
-                $result['sincronizado_en'],
-                $reference->code(),
-                $skipped === [] ? '' : ' No se actualizaron ' . implode(', ', $skipped)
-                    . ' porque tienen cambios hechos en Kanvas pendientes de aprobación; dilo si preguntan por ellos.'
-            ),
+            'note' => $result['eliminado_en_sipgo']
+                ? sprintf(
+                    '%s está eliminado en SIPGO, y Kanvas ya lo refleja: quedó marcado como eliminado y deja de '
+                    . 'aparecer en búsquedas y listados. Dilo así; no lo busques de nuevo ni lo incluyas en envíos.',
+                    $reference->code()
+                )
+                : $this->refreshedNote($reference, $result),
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     */
+    private function refreshedNote(SipgoReference $reference, array $result): string
+    {
+        $skipped = $result['omitidos_por_aprobacion'];
+
+        return sprintf(
+            'Kanvas refleja SIPGO a las %s para %s. Ahora llama a intras_version o intras_inscritos con la misma referencia '
+            . 'para leer los datos actualizados.%s',
+            $result['sincronizado_en'],
+            $reference->code(),
+            $skipped === [] ? '' : ' No se actualizaron ' . implode(', ', $skipped)
+                . ' porque tienen cambios hechos en Kanvas pendientes de aprobación; dilo si preguntan por ellos.'
+        );
     }
 
     /**

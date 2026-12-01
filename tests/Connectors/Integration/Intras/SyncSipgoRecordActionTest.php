@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\Intras;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
+use Kanvas\Connectors\Intras\Actions\PullParticipantsFromIntrasAction;
 use Kanvas\Connectors\Intras\Actions\SyncSipgoRecordAction;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Intras\Enums\PeopleIntrasSyncApprovalTypeEnum;
@@ -179,6 +181,62 @@ final class SyncSipgoRecordActionTest extends TestCase
         $this->assertSame(['PA80239'], $result['omitidos_por_aprobacion']);
         $this->assertSame('Subgerente de Negocios', $this->person(80239)->get('position'), 'her pending Kanvas edit is not overwritten');
         $this->assertSame('Cambiado en SIPGO', $this->person(72761)->get('position'), 'everyone else refreshes');
+    }
+
+    public function testAParticipantDeletedInSipgoAfterTheirFirstImportIsFlaggedHere(): void
+    {
+        $versionId = $this->legacyId();
+        $this->seedSipgoVersion($versionId, [
+            80239 => ['first' => 'Johanna', 'last' => 'Rodriguez', 'company' => 11608],
+            72761 => ['first' => 'Laura', 'last' => 'Ortega', 'company' => 11608],
+        ]);
+        $this->action('VE' . $versionId)->execute();
+        $johannaId = $this->person(80239)->getId();
+
+        $this->assertFalse($this->action('PA80239')->execute()['eliminado_en_sipgo']);
+
+        $this->sipgo()->table('participants')->where('id', 80239)->update(['is_deleted' => 1]);
+
+        $result = $this->action('PA80239')->execute();
+
+        $this->assertTrue($result['eliminado_en_sipgo']);
+        $this->assertFalse($result['encontrado_en_kanvas'], 'a deleted person no longer resolves as a live record');
+        $this->assertSame(1, (int) People::withTrashed()->where('id', $johannaId)->value('is_deleted'));
+        $this->assertSame(0, (int) $this->person(72761)->is_deleted, 'only the deleted participant is flagged');
+
+        $this->action('PA80239')->execute();
+
+        $johannas = People::withTrashed()
+            ->fromApp($this->kanvasApp)
+            ->fromCompany($this->company)
+            ->where('firstname', 'Johanna')
+            ->where('lastname', 'Rodriguez')
+            ->count();
+
+        $this->assertSame(1, $johannas, 'flagged in place, not re-created on the next sync');
+    }
+
+    public function testADeleteThatDidNotMoveUpdatedAtStillArrivesOnAnIncrementalRun(): void
+    {
+        $versionId = $this->legacyId();
+        $this->seedSipgoVersion($versionId, [
+            80239 => ['first' => 'Johanna', 'last' => 'Rodriguez', 'company' => 11608],
+        ]);
+        $this->action('VE' . $versionId)->execute();
+        $johannaId = $this->person(80239)->getId();
+
+        $this->sipgo()->table('participants')->where('id', 80239)->update(['is_deleted' => 1]);
+
+        $pulled = new PullParticipantsFromIntrasAction(
+            $this->kanvasApp,
+            $this->company,
+            static::$cachedUser,
+            lastSyncAt: Carbon::now()->addDay()->toDateTimeString(),
+            agencyId: self::AGENCY_ID,
+        )->execute();
+
+        $this->assertSame(0, $pulled, 'precondition: the incremental window pulled no participant rows');
+        $this->assertSame(1, (int) People::withTrashed()->where('id', $johannaId)->value('is_deleted'));
     }
 
     private function action(string $reference): SyncSipgoRecordAction
