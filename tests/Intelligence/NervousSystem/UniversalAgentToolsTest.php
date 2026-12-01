@@ -91,11 +91,17 @@ class UniversalAgentToolsTest extends TestCase
     /**
      * A rep's drip on a lead is a sales-manager capability (Max, 2026-11-06): the plan tools are
      * baseline on SalesManagerAgent only, and every other system-user agent gets them by catalog
-     * grant, never from the follow-through set.
+     * grant, never from the follow-through set. Switching the AI off on a lead rides with them.
      */
     public function testOnlyTheSalesManagerCarriesTheLeadFollowUpPlanToolsByDefault(): void
     {
-        $planTools = ['set_lead_follow_up_plan', 'get_lead_follow_up_plan', 'cancel_lead_follow_up_plan', 'set_lead_follow_up_enabled'];
+        $planTools = [
+            'set_lead_follow_up_plan',
+            'get_lead_follow_up_plan',
+            'cancel_lead_follow_up_plan',
+            'set_lead_follow_up_enabled',
+            'set_lead_ai_mode',
+        ];
 
         foreach ($this->systemUserHandlers() as $handler) {
             $names = $this->toolNames($handler);

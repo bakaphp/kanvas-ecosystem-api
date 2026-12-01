@@ -240,6 +240,14 @@ the channel it went through, `after-follow-up` workflow, `lead.follow_up.*` ledg
   unless granted from the catalog.
   The lead's owner or an admin (`GuardsLeadOwnerForTool`). The recipient is never a parameter: the
   engine resolves the contact from the lead, so a prompt cannot redirect the message.
+- **"Stop messaging this customer" is `set_lead_ai_mode`, not the follow-up toggle.** The toggle only
+  stops follow-ups; the agent still answers the customer's next text. `set_lead_ai_mode`
+  (`off` / `support` / `full_on`, same guard, baseline on `SalesManagerAgent`) runs the lead view's
+  manual triggers through `TriggerLeadIntelligenceAction`, so `off` pins IDLE and turns follow-up off
+  in one call, and `full_on` takes it back. The only other tool matching those words is
+  `mark_person_do_not_contact`, which opts the person out of every channel and cannot be undone from
+  a chat. A hand-picked mode pauses the stage follow-up (`ai_mode_manual`), `full_on` included, so
+  the tool returns `follow_up_paused_reason` for the agent to report.
 - **UI.** `Lead.followUpPlan` (read only, `LeadFollowUpPlanService::status()`): channel, text, cadence,
   attempts sent / max, next due, `paused_reason`, `done_reason`. No mutation yet; the toggle and the chat
   are the controls.
