@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\PaymentReceipts;
 
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApplyArPaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GeneratePaymentReceiptTool;
 use Kanvas\Scribe\Invoices\Models\Invoice;
@@ -89,13 +88,6 @@ final class GeneratePaymentReceiptToolTest extends ScribeTestCase
     public function test_the_receipt_tool_keys_its_run_budget_by_inputs(): void
     {
         $this->assertRunKeyFollowsInputs(new GeneratePaymentReceiptTool());
-    }
-
-    private function requirePdfBinary(): void
-    {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
     }
 
     private function tool(): GeneratePaymentReceiptTool

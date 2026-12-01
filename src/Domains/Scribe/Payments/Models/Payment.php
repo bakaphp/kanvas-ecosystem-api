@@ -10,13 +10,16 @@ use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Kanvas\Scribe\Banking\Models\BankAccount;
 use Kanvas\Scribe\Models\BaseModel;
+use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentRecordedViaEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentStatusEnum;
+use Kanvas\Scribe\Payments\Services\CustomerCreditService;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
@@ -59,6 +62,9 @@ class Payment extends BaseModel
     use HasLightHouseCache;
     use UuidTrait;
 
+    /** The payer's own proof (transfer slip, cheque photo, card receipt), not the receipt we issue. */
+    public const string PROOF_FILE = 'receipt';
+
     protected $table = 'payments';
     protected $guarded = [];
 
@@ -94,6 +100,16 @@ class Payment extends BaseModel
     public function reversedBy(): BelongsTo
     {
         return $this->belongsTo(Users::class, 'reversed_by_users_id', 'id');
+    }
+
+    public function receipt(): HasOne
+    {
+        return $this->hasOne(PaymentReceipt::class, 'payment_id', 'id')->where('is_deleted', 0);
+    }
+
+    public function customerCreditAvailable(): float
+    {
+        return new CustomerCreditService()->availableNative($this);
     }
 
     #[Override]

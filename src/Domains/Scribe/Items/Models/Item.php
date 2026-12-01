@@ -17,6 +17,7 @@ use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\TaxCodes\Models\TaxCode;
 use Override;
+use RuntimeException;
 
 /**
  * Scribe.Items is the canonical catalog of "things you can put on an invoice/bill/quote line."
@@ -90,6 +91,29 @@ class Item extends BaseModel
     public function defaultTaxCode(): BelongsTo
     {
         return $this->belongsTo(TaxCode::class, 'default_tax_code_id', 'id');
+    }
+
+    /**
+     * An item number names one item in a company's catalog. `$except` is the item being renamed, which may keep
+     * its own number.
+     */
+    public static function assertNumberIsFree(
+        int $appsId,
+        int $companiesId,
+        string $itemNumber,
+        ?self $except = null
+    ): void {
+        $taken = self::query()
+            ->where('apps_id', $appsId)
+            ->where('companies_id', $companiesId)
+            ->where('item_number', $itemNumber)
+            ->where('is_deleted', false)
+            ->when($except !== null, fn ($query) => $query->where('id', '!=', $except->id))
+            ->exists();
+
+        if ($taken) {
+            throw new RuntimeException("Item number '{$itemNumber}' is already used in this company's catalog.");
+        }
     }
 
     #[Override]

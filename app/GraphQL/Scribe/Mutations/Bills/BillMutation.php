@@ -6,6 +6,7 @@ namespace App\GraphQL\Scribe\Mutations\Bills;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Illuminate\Support\Carbon;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Banking\Models\BankAccount;
 use Kanvas\Scribe\Bills\Actions\ApproveBillAction;
@@ -120,6 +121,9 @@ class BillMutation
             method: isset($input['method']) ? PaymentMethodEnum::from((string) $input['method']) : PaymentMethodEnum::MANUAL,
             bankAccount: $bankAccount,
             user: $ctx->user,
+            receipt: isset($input['proof_filesystem_id'])
+                ? Filesystem::getByIdFromCompanyApp((int) $input['proof_filesystem_id'], $ctx->company, $ctx->app)
+                : null,
             cashAccountSubType: isset($input['cash_account_sub_type'])
                 ? AccountSubTypeEnum::from((string) $input['cash_account_sub_type'])
                 : null,

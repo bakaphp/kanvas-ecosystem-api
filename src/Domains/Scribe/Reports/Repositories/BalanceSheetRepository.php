@@ -13,6 +13,7 @@ use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\Reports\DataTransferObject\BalanceSheetData;
 use Kanvas\Scribe\Reports\DataTransferObject\ReportLineItem;
 use Kanvas\Scribe\Reports\DataTransferObject\ReportSection;
+use Kanvas\Scribe\Reports\Repositories\Concerns\LoadsChartAccounts;
 use Spatie\LaravelData\DataCollection;
 
 /**
@@ -31,6 +32,8 @@ use Spatie\LaravelData\DataCollection;
  */
 class BalanceSheetRepository
 {
+    use LoadsChartAccounts;
+
     public function __construct(
         protected readonly AccountActivityRepository $activity = new AccountActivityRepository(),
     ) {
@@ -90,19 +93,6 @@ class BalanceSheetRepository
     }
 
     /**
-     * @return Collection<int, Account>
-     */
-    private function loadActiveAccounts(AppInterface $app, CompanyInterface $company): Collection
-    {
-        return Account::query()
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted()
-            ->orderBy('account_number')
-            ->get();
-    }
-
-    /**
      * @param  Collection<int, Account>  $accounts
      * @param  array<int, float>         $balances
      */
@@ -120,7 +110,7 @@ class BalanceSheetRepository
             if ($balance === 0.0) {
                 continue;
             }
-            $lines[] = $this->toLineItem($account, $balance);
+            $lines[] = ReportLineItem::forAccount($account, $balance);
             $total += $balance;
         }
 
@@ -148,7 +138,7 @@ class BalanceSheetRepository
             if ($balance === 0.0) {
                 continue;
             }
-            $lines[] = $this->toLineItem($account, $balance);
+            $lines[] = ReportLineItem::forAccount($account, $balance);
             $total += $balance;
         }
 
@@ -175,7 +165,7 @@ class BalanceSheetRepository
             if ($balance === 0.0) {
                 continue;
             }
-            $lines[] = $this->toLineItem($account, $balance);
+            $lines[] = ReportLineItem::forAccount($account, $balance);
         }
 
         return $lines;
@@ -208,17 +198,5 @@ class BalanceSheetRepository
         }
 
         return $netIncome;
-    }
-
-    private function toLineItem(Account $account, float $amount): ReportLineItem
-    {
-        return new ReportLineItem(
-            account_id: (int) $account->id,
-            account_number: (string) $account->account_number,
-            name: (string) $account->name,
-            account_type: $account->account_type->value,
-            account_sub_type: $account->account_sub_type?->value,
-            amount: $amount,
-        );
     }
 }

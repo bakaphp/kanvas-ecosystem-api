@@ -1,5 +1,6 @@
 enum ScribeBillDocumentStatus {
     DRAFT @enum(value: "draft")
+    PENDING_APPROVAL @enum(value: "pending_approval")
     RECEIVED @enum(value: "received")
     PAID @enum(value: "paid")
     VOIDED @enum(value: "voided")

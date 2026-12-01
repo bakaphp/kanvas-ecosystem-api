@@ -8,6 +8,7 @@ use Baka\Contracts\PayeeInterface;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Scribe\Bills\Actions\Concerns\FreezesVendorSnapshot;
 use Kanvas\Scribe\Bills\Enums\BillCollectionStateEnum;
 use Kanvas\Scribe\Bills\Enums\BillDocumentStatusEnum;
 use Kanvas\Scribe\Bills\Models\Bill;
@@ -33,6 +34,7 @@ use Kanvas\Scribe\Ledger\Actions\PostJournalEntryAction;
  */
 class ReceiveBillAction
 {
+    use FreezesVendorSnapshot;
     use LocksDocumentRow;
 
     public function __construct(
@@ -102,16 +104,6 @@ class ReceiveBillAction
         $this->stateMachine->assertTransition($this->bill, BillDocumentStatusEnum::RECEIVED);
 
         return $this->bill;
-    }
-
-    private function freezeVendorSnapshot(Bill $bill, PayeeInterface $vendor): void
-    {
-        $bill->vendor_organization_id = $vendor->getPayeeId();
-        $bill->vendor_display_name = $bill->vendor_display_name ?? $vendor->getPayeeDisplayName();
-        $bill->vendor_legal_name = $bill->vendor_legal_name ?? $vendor->getPayeeLegalName();
-        $bill->vendor_tax_id = $bill->vendor_tax_id ?? $vendor->getPayeeTaxId();
-        $bill->vendor_email = $bill->vendor_email ?? $vendor->getPayeeEmail();
-        $bill->vendor_address_snapshot = $bill->vendor_address_snapshot ?? $vendor->getPayeeAddressArray();
     }
 
     private function allocateBillNumberIfMissing(Bill $bill): void

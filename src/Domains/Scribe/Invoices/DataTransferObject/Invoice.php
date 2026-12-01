@@ -68,17 +68,7 @@ class Invoice extends Data
      */
     public function totals(): array
     {
-        return DocumentTotals::compute(
-            array_map(
-                static fn (InvoiceLine $line): array => [
-                    'subtotal' => $line->lineSubtotalNative(),
-                    'tax' => $line->tax_amount_native,
-                    'discount' => $line->discount_amount_native,
-                ],
-                $this->lines->all(),
-            ),
-            $this->fx_rate_to_base,
-        );
+        return DocumentTotals::ofLines($this->lines->all(), $this->fx_rate_to_base);
     }
 
     /**

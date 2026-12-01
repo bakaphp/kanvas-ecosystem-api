@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\SalesReceipts;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\SalesReceipts\Actions\CreateSalesReceiptAction;
 use Kanvas\Scribe\SalesReceipts\Actions\VoidSalesReceiptAction;
@@ -17,11 +17,11 @@ use Spatie\LaravelData\DataCollection;
 
 class SalesReceiptMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): SalesReceipt
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
         $input = $request['input'];
 
         if (! isset($input['customer_organization_id'])) {
@@ -31,8 +31,8 @@ class SalesReceiptMutation
         /** @var Organization $billable */
         $billable = Organization::getByIdFromCompanyApp(
             (int) $input['customer_organization_id'],
-            $company,
-            $app,
+            $ctx->company,
+            $ctx->app,
         );
 
         $lines = new DataCollection(SalesReceiptLineData::class, array_map(
@@ -55,8 +55,8 @@ class SalesReceiptMutation
 
         return new CreateSalesReceiptAction(
             data: new SalesReceiptData(
-                app: $app,
-                company: $company,
+                app: $ctx->app,
+                company: $ctx->company,
                 billable: $billable,
                 lines: $lines,
                 receipt_date: isset($input['receipt_date'])
@@ -74,23 +74,21 @@ class SalesReceiptMutation
                 tax_metadata: $input['tax_metadata'] ?? null,
                 metadata: $input['metadata'] ?? null,
             ),
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 
     public function void(mixed $rootValue, array $request): SalesReceipt
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var SalesReceipt $receipt */
-        $receipt = SalesReceipt::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $receipt = SalesReceipt::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new VoidSalesReceiptAction(
             salesReceipt: $receipt,
             voidReasonCode: (string) $request['void_reason_code'],
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 }

@@ -7,12 +7,11 @@ namespace Kanvas\Scribe\Purchasing\Services;
 use Baka\Support\Money;
 use Baka\Support\Number;
 use Baka\Support\Str;
-use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Filesystem\Services\PdfService;
+use Kanvas\Scribe\Documents\Concerns\AttachesRenderedPdf;
 use Kanvas\Scribe\Documents\Services\DocumentIssuerBlock;
+use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
 use Kanvas\Templates\Actions\RenderTemplateAction;
-use Kanvas\Users\Models\Users;
 
 /**
  * Renders a purchase order as the document the vendor receives, and attaches the PDF to it.
@@ -22,6 +21,8 @@ use Kanvas\Users\Models\Users;
  */
 final class PurchaseOrderPdfService
 {
+    use AttachesRenderedPdf;
+
     public const string TEMPLATE_NAME = 'scribe-purchase-order';
     public const string PACKAGED_TEMPLATE = 'views/pdf/scribe-purchase-order.twig';
     public const string FIELD_NAME = 'purchase_order_pdf';
@@ -31,19 +32,9 @@ final class PurchaseOrderPdfService
     ) {
     }
 
-    public function generate(Users $user): Filesystem
+    protected function pdfDocument(): BaseModel
     {
-        $file = PdfService::htmlToPdf(
-            app: $this->order->app,
-            user: $user,
-            html: $this->render(),
-            fileName: $this->fileName(),
-            company: $this->order->company,
-        );
-
-        $this->order->addFile($file, self::FIELD_NAME);
-
-        return $file;
+        return $this->order;
     }
 
     public function render(): string

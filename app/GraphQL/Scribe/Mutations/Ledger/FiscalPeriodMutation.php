@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\Ledger;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Scribe\Ledger\Actions\CloseFiscalPeriodAction;
 use Kanvas\Scribe\Ledger\Actions\OpenFiscalPeriodAction;
 use Kanvas\Scribe\Ledger\Actions\ReopenFiscalPeriodAction;
@@ -17,52 +17,48 @@ use RuntimeException;
 
 class FiscalPeriodMutation
 {
+    use ResolvesActingContext;
+
     public function open(mixed $rootValue, array $request): FiscalPeriod
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
         $input = $request['input'];
 
         return new OpenFiscalPeriodAction(
-            app: $app,
-            company: $company,
+            app: $ctx->app,
+            company: $ctx->company,
             periodStart: Carbon::parse((string) $input['period_start']),
             periodEnd: Carbon::parse((string) $input['period_end']),
-            user: $user,
+            user: $ctx->user,
             metadata: $input['metadata'] ?? null,
         )->execute();
     }
 
     public function close(mixed $rootValue, array $request): FiscalPeriod
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
-        $period = $this->findPeriod((int) $request['id'], $app, $company);
+        $period = $this->findPeriod((int) $request['id'], $ctx->app, $ctx->company);
 
         $hard = (bool) ($request['hard'] ?? false);
 
         return new CloseFiscalPeriodAction(
             period: $period,
             targetStatus: $hard ? FiscalPeriodStatusEnum::HARD_CLOSED : FiscalPeriodStatusEnum::SOFT_CLOSED,
-            user: $user,
+            user: $ctx->user,
             closeNotes: $request['close_notes'] ?? null,
         )->execute();
     }
 
     public function reopen(mixed $rootValue, array $request): FiscalPeriod
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
-        $period = $this->findPeriod((int) $request['id'], $app, $company);
+        $period = $this->findPeriod((int) $request['id'], $ctx->app, $ctx->company);
 
         return new ReopenFiscalPeriodAction(
             period: $period,
-            user: $user,
+            user: $ctx->user,
             reopenNotes: $request['reopen_notes'] ?? null,
         )->execute();
     }

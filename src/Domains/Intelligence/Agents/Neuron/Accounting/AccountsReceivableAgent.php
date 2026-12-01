@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AddOrganizationApproverTo
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AnswerCustomerOrderTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AnswerQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApplyArPaymentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApplyCustomerMoneyOnAccountTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AttachInvoiceFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AttachQuoteFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CancelCustomerOrderTool;
@@ -48,6 +49,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GetQuoteSowTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GetSowTemplateTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ImportIssuedEcfExportTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListBillingSchedulesTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListCustomerMoneyOnAccountTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListCustomerOrdersTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListOverdueInvoicesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListPaymentTermsTool;
@@ -57,15 +59,19 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\OrderKpisTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\QueryArAgingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\QueryDataFreshnessTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RecentInboxArrivalsTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RecordCustomerPrepaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RecordShipmentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RefundCustomerMoneyOnAccountTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RegisterCustomerPoTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReleaseShippingDocumentsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResendInvoiceAttachmentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolvePoDifferenceTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReversePaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviewCustomerPoTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SaveSowTemplateTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ScheduleBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendInvoiceTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendPaymentReceiptTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SetCustomerCreditLimitTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SetDefaultSowTemplateTool;
@@ -174,6 +180,9 @@ class AccountsReceivableAgent extends SystemUserAgent
             new DiscardDraftInvoiceTool(),
             new UpdateDraftInvoiceTool(),
             new ApplyArPaymentTool(),
+            new ListCustomerMoneyOnAccountTool(),
+            new ApplyCustomerMoneyOnAccountTool(),
+            new RecordCustomerPrepaymentTool(),
             new CreateArCreditMemoTool(),
             new DraftCreditNoteTool(),
             new DraftDebitNoteTool(),
@@ -257,6 +266,9 @@ class AccountsReceivableAgent extends SystemUserAgent
             $tools[] = new SendPersonEmailTool()->withContext($this->app, $this->company, $person, $this->agent);
             $tools[] = new SaveSowTemplateTool()->withContext($this->app, $this->company, $person);
             $tools[] = new SetDefaultSowTemplateTool()->withContext($this->app, $this->company, $person);
+            $tools[] = new SendPaymentReceiptTool()->withContext($this->app, $this->company, $person);
+            $tools[] = new ReversePaymentTool()->withContext($this->app, $this->company, $person);
+            $tools[] = new RefundCustomerMoneyOnAccountTool()->withContext($this->app, $this->company, $person);
         }
 
         // Ranges get renewed and new e-CF types get authorized long after onboarding, by the agent that issues them.

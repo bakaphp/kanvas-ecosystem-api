@@ -49,6 +49,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RecordCompanyCardExpenseT
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RecordExpenseReimbursementTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResendBillAttachmentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RespondToVendorEcfTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReversePaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendPurchaseOrderTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SettleFromSuspenseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitApBillTool;
@@ -206,6 +207,7 @@ class AccountsPayableAgent extends SystemUserAgent
             $tools[] = new SendPersonEmailTool()->withContext($this->app, $this->company, $person, $this->agent);
             $tools[] = new SendPurchaseOrderTool()->withContext($this->app, $this->company, $person);
             $tools[] = new ReceivePurchaseOrderTool()->withContext($this->app, $this->company, $person);
+            $tools[] = new ReversePaymentTool()->withContext($this->app, $this->company, $person);
         }
 
         // Ranges get renewed and new e-CF types get authorized long after onboarding, by the agent that issues them.
