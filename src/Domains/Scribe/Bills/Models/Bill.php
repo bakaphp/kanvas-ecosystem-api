@@ -182,6 +182,11 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
         return $this->belongsTo(Organization::class, 'vendor_organization_id', 'id');
     }
 
+    public function partyName(): ?string
+    {
+        return $this->vendor_display_name ?? $this->vendor?->name;
+    }
+
     /** Why the accounting inbox left this bill in draft; null for a bill it did not hold back. */
     public function inboxReviewReason(): ?string
     {
@@ -202,7 +207,7 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
     public function approvalDetails(): array
     {
         return [
-            'party' => $this->vendor_display_name ?? $this->vendor?->name,
+            'party' => $this->partyName(),
             'amount' => (float) $this->total_native,
             'currency' => $this->currency,
             'due_date' => $this->due_date?->toDateString(),

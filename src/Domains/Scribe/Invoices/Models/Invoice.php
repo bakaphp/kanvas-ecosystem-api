@@ -412,6 +412,11 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
         return $this->belongsTo(Organization::class, 'customer_organization_id', 'id');
     }
 
+    public function partyName(): ?string
+    {
+        return $this->billable_display_name ?? $this->customer?->name;
+    }
+
     /**
      * The invoice as the tax authority knows it: its current fiscal document (an e-CF in the DR), null for an
      * invoice that never got a fiscal number. The same row EcfCompliance::current() reads, as a relation so a
@@ -467,7 +472,7 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
     public function approvalDetails(): array
     {
         return [
-            'party' => $this->billable_display_name ?? $this->customer?->name,
+            'party' => $this->partyName(),
             'amount' => (float) $this->total_native,
             'currency' => $this->currency,
             'due_date' => $this->due_date?->toDateString(),
