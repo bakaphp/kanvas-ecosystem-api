@@ -202,6 +202,14 @@ class AccountingReadinessService
         ];
     }
 
+    /**
+     * Having the PO mailbox is what turning the intake on means; there is no other switch.
+     */
+    public function takesCustomerPos(Apps $app, Companies $company): bool
+    {
+        return new AccountingInboxService()->receiverFor($app, $company, ScribeInboxEnum::CUSTOMER_PO) !== null;
+    }
+
     private function inbox(Apps $app, Companies $company): ReadinessItem
     {
         return $this->inboxReadiness(

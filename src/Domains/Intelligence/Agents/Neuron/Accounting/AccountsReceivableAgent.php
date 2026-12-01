@@ -256,7 +256,7 @@ class AccountsReceivableAgent extends SystemUserAgent
             new ReplyToEmailTool(),
         ]));
 
-        $tools = [...$tools, ...$this->accountingApprovalTools()];
+        $tools = [...$tools, ...$this->accountingApprovalTools(), ...$this->customerPoIntakeTools()];
 
         // Books sales and journal entries from a file, and this agent reads inbound email: a forged export must not
         // land on its own, so it loads only when a real person is asking.

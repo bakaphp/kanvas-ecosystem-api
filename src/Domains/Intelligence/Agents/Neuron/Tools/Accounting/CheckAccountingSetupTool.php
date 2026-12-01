@@ -55,7 +55,7 @@ class CheckAccountingSetupTool extends Tool
             return $this->failed('The accounting setup could not be checked right now.', guidance: 'Say so and do not guess what is ready.');
         }
 
-        $items = array_values(array_map(fn (ReadinessItem $item): array => $item->toArray(), $readiness));
+        $items = ReadinessItem::describe($readiness);
         $notReady = array_values(array_filter(
             $readiness,
             fn (ReadinessItem $item): bool => ! $item->isReady() && ! $item->optional,

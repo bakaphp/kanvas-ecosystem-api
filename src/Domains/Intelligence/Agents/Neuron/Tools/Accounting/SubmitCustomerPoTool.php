@@ -12,6 +12,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesFilesystemForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\Scribe\PdfIngest\Actions\RouteCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoSubmission;
@@ -155,7 +156,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 text: $file === null ? $text : null,
                 client: $client,
                 notes: Str::trimToNull($notes),
-                senderEmail: Str::trimToNull($sender_email),
+                senderEmail: RouteCustomerPoAction::emailAddress($sender_email),
                 sourceReference: $message_id !== null ? (string) $message_id : null,
                 columnMap: is_array($columnMap) ? $columnMap : null,
                 notify: $this->contextUser(),

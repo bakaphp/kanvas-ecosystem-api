@@ -54,6 +54,35 @@ class ReceiveCustomerPoAction
     public function execute(): CustomerPoIntakeResult
     {
         $hash = $this->contentHash();
+        $result = $this->receive($hash);
+
+        if ($result->salesOrder !== null) {
+            $this->settleWaiting($result->salesOrder, $hash);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Best-effort: the sales order is made, and a list that failed to update must not be reported back as a PO
+     * that could not be received.
+     */
+    private function settleWaiting(SalesOrder $salesOrder, ?string $hash): void
+    {
+        try {
+            new SettleWaitingCustomerPoAction(
+                $salesOrder,
+                $hash,
+                $this->submission->file,
+                $this->submission->submittedBy
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function receive(?string $hash): CustomerPoIntakeResult
+    {
         $received = $hash !== null ? $this->receivedWithHash($hash) : null;
 
         if ($received !== null) {

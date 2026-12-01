@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoLineMatcher;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
+use Kanvas\Scribe\SalesOrders\Services\SalesOrderValidityService;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Scribe\SalesOrders\Intake\Concerns\BuildsCustomerPoTenant;
 use Tests\Scribe\SalesOrders\Intake\Fakes\FakeErpCatalog;
@@ -198,6 +199,24 @@ class CustomerPoToolsTest extends TestCase
         $this->assertSame(['line_1_quantity'], array_column($submitted['open_differences'], 'key'));
         $this->assertSame('3 units', $submitted['open_differences'][0]['customer_wrote']);
         $this->assertSame('3 each, sold in multiples of 6', $submitted['open_differences'][0]['we_have']);
+    }
+
+    public function testASenderHandedOverWithItsNameStillFindsTheClient(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoDocumentAgent::fake([[
+            'lines' => [['upc' => $black->barcode, 'quantity' => 3, 'quantity_unit' => 'units', 'unit_price' => 2.90]],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(
+            po_text: 'three black',
+            sender_email: 'The Buyer <' . $this->clientCompany->email . '>',
+        );
+
+        $this->assertTrue($submitted['success'], json_encode($submitted));
+        $received = SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail();
+        $this->assertSame($this->customer->getId(), (int) $received->customer_organization_id);
+        $this->assertTrue($received->signature_checklist[SalesOrderValidityService::AUTHORIZED_SIGNER]);
     }
 
     public function testAnOrderFromTheIntakeIsDescribedWithoutAQuote(): void
