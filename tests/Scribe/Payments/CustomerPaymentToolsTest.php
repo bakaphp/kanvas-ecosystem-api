@@ -299,6 +299,51 @@ final class CustomerPaymentToolsTest extends ScribeTestCase
         $this->assertCount(0, $credits, 'The customer-credit query must stay inside the acting company.');
     }
 
+    public function test_an_app_key_cannot_book_a_prepayment_on_another_companys_customer(): void
+    {
+        $customer = $this->seedTestOrganization('Foreign Prepayment Customer');
+        $customer->newQuery()
+            ->whereKey($customer->getId())
+            ->update(['companies_id' => $this->company->getId() + 1_000_000]);
+
+        $branch = app()->bound(CompaniesBranches::class) ? app(CompaniesBranches::class) : null;
+        $key = app()->bound(AppKey::class) ? app(AppKey::class) : null;
+        app()->instance(AppKey::class, new AppKey());
+        app()->offsetUnset(CompaniesBranches::class);
+
+        try {
+            $byId = $this->tool(RecordCustomerPrepaymentTool::class)->__invoke(
+                amount: 75,
+                currency: 'USD',
+                reference: 'FOREIGN-DEP-1',
+                customer_id: $customer->getId(),
+            );
+            $byName = $this->tool(RecordCustomerPrepaymentTool::class)->__invoke(
+                amount: 75,
+                currency: 'USD',
+                reference: 'FOREIGN-DEP-2',
+                customer_name: 'Foreign Prepayment Customer',
+            );
+        } finally {
+            app()->forgetInstance(AppKey::class);
+
+            if ($key !== null) {
+                app()->instance(AppKey::class, $key);
+            }
+
+            if ($branch !== null) {
+                app()->instance(CompaniesBranches::class, $branch);
+            }
+        }
+
+        $this->assertStringContainsString('No organization found with id', $byId['error']);
+        $this->assertStringContainsString('No organization found matching', $byName['error']);
+        $this->assertFalse(
+            Payment::query()->whereIn('reference', ['FOREIGN-DEP-1', 'FOREIGN-DEP-2'])->exists(),
+            'No prepayment is booked for a customer of another company.'
+        );
+    }
+
     public function test_the_tools_key_their_run_budget_by_inputs(): void
     {
         $this->assertRunKeyFollowsInputs(new ListCustomerMoneyOnAccountTool());
