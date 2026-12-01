@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Baka\Support\DateHelper;
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
@@ -117,8 +118,27 @@ class CreateApBillTool extends Tool
                         new ToolProperty(
                             name: 'amount',
                             type: PropertyType::NUMBER,
-                            description: 'This line\'s amount.',
-                            required: true,
+                            description: 'This line\'s total. Give it, or give quantity and unit_price instead.',
+                            required: false,
+                        ),
+                        new ToolProperty(
+                            name: 'quantity',
+                            type: PropertyType::NUMBER,
+                            description: 'Units billed on this line, exactly as printed on the invoice. Needs unit_price. '
+                                . 'Always give it for a bill from a purchase order, so it can be matched to the order.',
+                            required: false,
+                        ),
+                        new ToolProperty(
+                            name: 'unit_price',
+                            type: PropertyType::NUMBER,
+                            description: 'Price of one unit, exactly as printed on the invoice. Needs quantity.',
+                            required: false,
+                        ),
+                        new ToolProperty(
+                            name: 'sku',
+                            type: PropertyType::STRING,
+                            description: 'The product code printed on the invoice line, when there is one.',
+                            required: false,
                         ),
                         new ToolProperty(
                             name: 'description',
@@ -247,7 +267,7 @@ class CreateApBillTool extends Tool
     }
 
     /**
-     * @param array<int, array{gl_account_number?: string, amount?: float|int|string, description?: string, subaccount?: string}>|null $lines
+     * @param array<int, array{gl_account_number?: string, amount?: float|int|string, quantity?: float|int|string, unit_price?: float|int|string, sku?: string, description?: string, subaccount?: string}>|null $lines
      *
      * @return array<string, mixed>
      */
@@ -308,7 +328,7 @@ class CreateApBillTool extends Tool
     }
 
     /**
-     * @param array<int, array{gl_account_number?: string, amount?: float|int|string, description?: string, subaccount?: string}>|null $lines
+     * @param array<int, array{gl_account_number?: string, amount?: float|int|string, quantity?: float|int|string, unit_price?: float|int|string, sku?: string, description?: string, subaccount?: string}>|null $lines
      *
      * @return array<string, mixed>
      */
@@ -562,7 +582,7 @@ class CreateApBillTool extends Tool
      * history, the item catalog, then an AI suggestion the approver checks): a model picking a number off another
      * bill is how a software subscription landed on Bank Fees.
      *
-     * @param array<int, array{gl_account_number?: string, amount?: float|int|string, description?: string, subaccount?: string}> $lineInputs
+     * @param array<int, array{gl_account_number?: string, amount?: float|int|string, quantity?: float|int|string, unit_price?: float|int|string, sku?: string, description?: string, subaccount?: string}> $lineInputs
      *
      * @return array{lines: list<BillLineData>, total: float, gl_account_numbers: list<string>, coding: ExpenseAccountCoding|null}|array{error: array<string, mixed>}
      */
@@ -594,16 +614,20 @@ class CreateApBillTool extends Tool
 
         foreach ($lineInputs as $line) {
             $lineGlAccount = trim((string) ($line['gl_account_number'] ?? ''));
-            $lineAmount = (float) ($line['amount'] ?? 0);
             $description = (string) ($line['description'] ?? $fallbackDescription);
+            $priced = $this->quantityAndUnitPrice($line);
 
-            if ($lineAmount <= 0) {
+            if ($priced === null) {
                 return ['error' => [
                     'created' => false,
                     'reason' => 'line_invalid',
-                    'message' => 'Every line needs a positive amount.',
+                    'message' => 'Every line needs a positive amount, or a quantity and a unit_price '
+                        . '(which must agree with the amount when both are given).',
                 ]];
             }
+
+            [$quantity, $unitPrice] = $priced;
+            $lineAmount = Money::stored(Money::of($quantity)->multipliedBy(Money::of($unitPrice)));
 
             if ($lineGlAccount === '' && $codedAccount === null) {
                 return ['error' => [
@@ -631,8 +655,9 @@ class CreateApBillTool extends Tool
 
             $lines[] = new BillLineData(
                 description: $description,
-                quantity: 1.0,
-                unit_price_native: $lineAmount,
+                quantity: $quantity,
+                unit_price_native: $unitPrice,
+                sku: Str::trimToNull($line['sku'] ?? null),
                 expense_account_id: $account->getId(),
                 subaccount_id: $this->resolveSubaccountId($lineSubaccount),
             );
@@ -641,6 +666,33 @@ class CreateApBillTool extends Tool
         }
 
         return ['lines' => $lines, 'total' => $total, 'gl_account_numbers' => $numbers, 'coding' => $coding];
+    }
+
+    /**
+     * A line is a total (billed as one unit) or a quantity at a unit price, and when it gives both they must agree.
+     *
+     * @param array{amount?: float|int|string, quantity?: float|int|string, unit_price?: float|int|string} $line
+     *
+     * @return array{0: float, 1: float}|null
+     */
+    private function quantityAndUnitPrice(array $line): ?array
+    {
+        $amount = (float) ($line['amount'] ?? 0);
+        $quantity = (float) ($line['quantity'] ?? 0);
+        $unitPrice = (float) ($line['unit_price'] ?? 0);
+
+        if ($quantity <= 0 && $unitPrice <= 0) {
+            return $amount > 0 ? [1.0, $amount] : null;
+        }
+
+        if ($quantity <= 0 || $unitPrice <= 0) {
+            return null;
+        }
+
+        $total = Money::of($quantity)->multipliedBy(Money::of($unitPrice));
+        $agrees = $amount <= 0 || Money::cents($total) === Money::cents($amount);
+
+        return $agrees ? [$quantity, $unitPrice] : null;
     }
 
     /**
