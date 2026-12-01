@@ -57,7 +57,7 @@ type EventInviteStats {
     days: [EventInviteDayBookings!]!
 }
 
-extend type Mutation @guardByAdmin {
+extend type Mutation @guard {
     generateEventInviteCodes(
         input: GenerateEventInviteCodesInput!
     ): GenerateEventInviteCodesResponse!
@@ -70,7 +70,7 @@ extend type Mutation @guardByAdmin {
         )
 }
 
-extend type Query @guardByAdmin {
+extend type Query @guard {
     eventInviteCodes(
         event_id: ID!
         status: EventInviteCodeStatus

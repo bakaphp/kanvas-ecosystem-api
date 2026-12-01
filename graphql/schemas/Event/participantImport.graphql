@@ -17,7 +17,7 @@ type ImportEventParticipantsResponse {
     message: String!
 }
 
-extend type Mutation @guardByAdmin {
+extend type Mutation @guard {
     importEventParticipants(
         input: ImportEventParticipantsInput!
     ): ImportEventParticipantsResponse!

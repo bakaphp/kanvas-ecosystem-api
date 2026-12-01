@@ -12,6 +12,7 @@ class EventReportAccess
 {
     public const string VIEW_ABILITY = 'view-event-reports';
     public const string GATE_ABILITY = 'validate-pass';
+    public const string MANAGE_ABILITY = 'manage-events';
 
     public static function authorizeBookings(UserInterface $user): void
     {
@@ -21,6 +22,11 @@ class EventReportAccess
     public static function authorizeStats(UserInterface $user): void
     {
         self::authorize($user, [self::VIEW_ABILITY]);
+    }
+
+    public static function authorizeManagement(UserInterface $user): void
+    {
+        self::authorize($user, [self::MANAGE_ABILITY]);
     }
 
     private static function authorize(UserInterface $user, array $abilities): void

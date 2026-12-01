@@ -8,6 +8,7 @@ use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Support\Str;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Participants\Jobs\ImportEventParticipantsJob;
+use Kanvas\Event\Reports\Services\EventReportAccess;
 use Kanvas\Exceptions\ValidationException;
 
 class ParticipantImportMutation
@@ -22,6 +23,7 @@ class ParticipantImportMutation
     public function import(mixed $root, array $request): array
     {
         $ctx = $this->actingContext();
+        EventReportAccess::authorizeManagement($ctx->user);
         $input = $request['input'];
 
         $eventVersion = EventVersion::getByIdFromCompanyApp(

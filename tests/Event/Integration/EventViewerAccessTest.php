@@ -164,6 +164,51 @@ class EventViewerAccessTest extends TestCase
         $this->assertSame(5, $this->days[0]['slot']->refresh()->initial_capacity);
     }
 
+    public function testTheParkingManagerManagesTheEventWithoutBeingAdmin(): void
+    {
+        Queue::fake();
+        Artisan::call('kanvas:movipass-setup-roles', ['app_id' => $this->apps->getId()]);
+        $manager = $this->makeUserWithRole(MovipassRolesEnum::PARKING_MANAGER->value);
+        $this->company->associateUser($manager, true, $this->company->defaultBranch);
+        $manager->default_company = $this->company->getId();
+        $manager->saveOrFail();
+        $this->actingAs($manager, 'api');
+
+        $capacity = $this->graphQL(
+            'mutation { updateTimeSlotCapacity(id: ' . $this->days[0]['slot']->id . ', capacity: 9) { id initial_capacity } }'
+        );
+        $generate = $this->graphQL(
+            'mutation { generateEventInviteCodes(input: { event_id: ' . $this->gatedEvent->getId() . ', quantity: 5 }) { queued } }'
+        );
+        $codes = $this->graphQL(
+            'query { eventInviteCodes(event_id: ' . $this->gatedEvent->getId() . ', first: 10) { paginatorInfo { total } } }'
+        );
+
+        $this->assertFalse($manager->isAdmin());
+        $this->assertNull($capacity->json('errors'), (string) $capacity->getContent());
+        $this->assertSame(9, $this->days[0]['slot']->refresh()->initial_capacity);
+        $this->assertNull($generate->json('errors'), (string) $generate->getContent());
+        $this->assertNull($codes->json('errors'), (string) $codes->getContent());
+    }
+
+    public function testTheViewerCannotListOrImportGuests(): void
+    {
+        Queue::fake();
+        Artisan::call('kanvas:movipass-setup-roles', ['app_id' => $this->apps->getId()]);
+        $viewer = $this->makeUserWithRole(MovipassRolesEnum::EVENT_VIEWER->value);
+        $this->actingAs($viewer, 'api');
+
+        $codes = $this->graphQL(
+            'query { eventInviteCodes(event_id: ' . $this->gatedEvent->getId() . ', first: 10) { paginatorInfo { total } } }'
+        );
+        $import = $this->graphQL(
+            'mutation { importEventParticipants(input: { event_version_id: ' . $this->days[0]['version']->getId() . ', rows: [{ email: "guest@example.test" }] }) { queued } }'
+        );
+
+        $this->assertNotNull($codes->json('errors'));
+        $this->assertNotNull($import->json('errors'));
+    }
+
     private function makeUserWithRole(?string $role): Users
     {
         $user = Users::factory()->create(['email' => 'viewer-' . uniqid() . '@example.test']);
