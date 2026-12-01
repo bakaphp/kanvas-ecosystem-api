@@ -90,6 +90,37 @@ class CotizacionRefreshTest extends TestCase
     }
 
     /**
+     * MySQL refuses the whole upsert when one list element is longer than its multi-valued index
+     * casts to (error 3907), so a single long theme would stop the rebuild for the company.
+     */
+    public function test_a_list_element_longer_than_its_index_is_clipped_not_refused(): void
+    {
+        $long = str_repeat('Metodología propia para sistemas CRM ', 5);
+        $lead = $this->seedQuote('Aprobada', ['temas' => ['COACHING', $long]]);
+
+        $written = $this->refresh->refresh(
+            $this->definition,
+            $this->kanvasApp,
+            $this->company,
+            [(int) $lead->getId()]
+        );
+
+        $this->assertSame(1, $written);
+        $this->assertGreaterThan(128, mb_strlen($long), 'precondition: longer than the CHAR(128) index');
+        $this->assertSame(
+            ['COACHING', mb_substr($long, 0, 128)],
+            json_decode((string) $this->flatRow($lead)->temas, true)
+        );
+        $this->assertTrue(
+            $this->flatRows()
+                ->where('cotizacion_id', $lead->getId())
+                ->whereRaw('CAST(? AS CHAR(128)) MEMBER OF (`temas`)', [$long])
+                ->exists(),
+            'a filter naming the full value still finds the row'
+        );
+    }
+
+    /**
      * The catalog mixes casing and gender across the two approved states — "Aprobada" and
      * "APROBADO PLAN" — so an exact-match list would silently drop the 12 plan approvals.
      */
