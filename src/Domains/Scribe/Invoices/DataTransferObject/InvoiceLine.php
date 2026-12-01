@@ -7,6 +7,7 @@ namespace Kanvas\Scribe\Invoices\DataTransferObject;
 use Kanvas\Scribe\Invoices\Models\InvoiceLine as InvoiceLineModel;
 use Kanvas\Scribe\Quotes\DataTransferObject\QuoteLine as QuoteLineData;
 use Kanvas\Scribe\Quotes\Models\QuoteLine;
+use Kanvas\Scribe\Support\Concerns\HasLineAmounts;
 use Spatie\LaravelData\Data;
 
 /**
@@ -14,6 +15,8 @@ use Spatie\LaravelData\Data;
  */
 class InvoiceLine extends Data
 {
+    use HasLineAmounts;
+
     public function __construct(
         public readonly string $description,
         public readonly float $quantity,
@@ -65,15 +68,5 @@ class InvoiceLine extends Data
     public static function fromQuoteLine(QuoteLine $line): self
     {
         return new self(...QuoteLineData::from($line)->all());
-    }
-
-    public function lineSubtotalNative(): float
-    {
-        return $this->quantity * $this->unit_price_native;
-    }
-
-    public function lineTotalNative(): float
-    {
-        return $this->lineSubtotalNative() - $this->discount_amount_native + $this->tax_amount_native;
     }
 }

@@ -18,6 +18,7 @@ use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\Payments\DataTransferObject\RecordedBillPayment;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentRecordedViaEnum;
+use Kanvas\Scribe\Payments\Models\Payment;
 
 /**
  * "This bill is paid" from outside the bank feed — a person in the UI, a person telling the agent
@@ -74,7 +75,7 @@ class RecordBillPaymentAction
         }
 
         if ($this->receipt !== null) {
-            $allocation->payment->addFile($this->receipt, 'receipt');
+            $allocation->payment->addFile($this->receipt, Payment::PROOF_FILE);
         }
 
         $this->bill->emitLedgerEvent('accounting.bill.payment_recorded', payload: [

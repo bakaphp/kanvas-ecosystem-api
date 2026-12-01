@@ -140,6 +140,8 @@ enum ScribeAllocationSourceType {
     OVERPAYMENT @enum(value: "overpayment")
     WALLET @enum(value: "wallet")
     MANUAL @enum(value: "manual")
+    WRITE_OFF @enum(value: "write_off")
+    WITHHOLDING @enum(value: "withholding")
 }
 
 type ScribeInvoicePaymentAllocation {

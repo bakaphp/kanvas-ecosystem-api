@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Quotes\DataTransferObject;
 
 use Kanvas\Scribe\Quotes\Models\QuoteLine as QuoteLineModel;
+use Kanvas\Scribe\Support\Concerns\HasLineAmounts;
 use Spatie\LaravelData\Data;
 
 class QuoteLine extends Data
 {
+    use HasLineAmounts;
+
     public function __construct(
         public readonly string $description,
         public readonly float $quantity,
@@ -49,15 +52,5 @@ class QuoteLine extends Data
             department_id: $line->department_id,
             metadata: $line->metadata,
         );
-    }
-
-    public function lineSubtotalNative(): float
-    {
-        return $this->quantity * $this->unit_price_native;
-    }
-
-    public function lineTotalNative(): float
-    {
-        return $this->lineSubtotalNative() - $this->discount_amount_native + $this->tax_amount_native;
     }
 }

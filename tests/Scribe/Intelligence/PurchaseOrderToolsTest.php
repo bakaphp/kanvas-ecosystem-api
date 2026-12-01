@@ -406,7 +406,7 @@ class PurchaseOrderToolsTest extends ScribeTestCase
 
     public function test_the_agent_renders_the_order_as_a_pdf(): void
     {
-        $this->skipWithoutPdfBinary();
+        $this->requirePdfBinary();
 
         $order = $this->createPurchaseOrderFor($this->seedTestOrganization('Pdf Tool Vendor'));
 

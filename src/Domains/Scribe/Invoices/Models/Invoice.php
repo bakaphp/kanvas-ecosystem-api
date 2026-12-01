@@ -9,7 +9,6 @@ use Baka\Contracts\EngageableInterface;
 use Baka\Contracts\PayableInterface;
 use Baka\Observers\ClearsLightHouseCacheObserver;
 use Baka\Support\Money;
-use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
@@ -24,7 +23,6 @@ use Kanvas\Approvals\Contracts\DeliversApprovalNoticesInterface;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Contracts\ReactsToApprovalExpiryInterface;
 use Kanvas\Approvals\Traits\HasApprovals;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\FollowUp\Traits\HasFollowUpState;
 use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
@@ -34,6 +32,7 @@ use Kanvas\Scribe\Approvals\Concerns\ReturnsToDraftOnApprovalExpiry;
 use Kanvas\Scribe\Approvals\Enums\ApprovalQueueStatusEnum;
 use Kanvas\Scribe\Approvals\Models\ApprovalQueueItem;
 use Kanvas\Scribe\Concerns\HasInternalNotes;
+use Kanvas\Scribe\Concerns\IsSearchableDocument;
 use Kanvas\Scribe\Delivery\Concerns\IsEngageableDocument;
 use Kanvas\Scribe\ElectronicInvoicing\Enums\FiscalDirectionEnum;
 use Kanvas\Scribe\ElectronicInvoicing\Models\FiscalDocument;
@@ -52,6 +51,7 @@ use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -128,9 +128,7 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
     use NotifiesApproversOnSlack;
     use ReturnsToDraftOnApprovalExpiry;
     use CanUseWorkflow;
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use IsSearchableDocument;
     use EmitsLedgerEventsForEntity;
     use HasFollowUpState;
     use HasLightHouseCache;
@@ -489,21 +487,6 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
         return 'Scribe';
     }
 
-    public function searchableAs(): string
-    {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
-        $customIndex = $app->get('app_custom_scribe_invoice_index') ?? null;
-
-        return config('scout.prefix') . ($customIndex ?? 'scribe_invoice_index');
-    }
-
-    #[Override]
-    public function shouldBeSearchable(): bool
-    {
-        return ! $this->isDeleted();
-    }
-
     public function toSearchableArray(): array
     {
         return [
@@ -576,22 +559,25 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
         ];
     }
 
-    public static function search($query = '', $callback = null)
+    public function assertTakesPayments(): void
     {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
+        $open = [InvoiceDocumentStatusEnum::ISSUED, InvoiceDocumentStatusEnum::SENT];
 
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
+        if (! in_array($this->document_status, $open, true)) {
+            throw new RuntimeException(
+                "Invoice {$this->id} must be ISSUED or SENT to allocate a payment "
+                . "(current status: {$this->document_status->value}). Issue it first."
+            );
         }
+    }
 
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options([
-                'query_by' => 'invoice_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id',
-            ]);
-        }
+    protected static function searchIndexSlug(): string
+    {
+        return 'invoice';
+    }
 
-        return $searchQuery;
+    protected static function searchQueryBy(): string
+    {
+        return 'invoice_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id';
     }
 }

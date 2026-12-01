@@ -144,7 +144,7 @@ class PurchaseOrderGraphQLTest extends ScribeTestCase
 
     public function test_the_order_renders_as_a_pdf_attached_to_it(): void
     {
-        $this->skipWithoutPdfBinary();
+        $this->requirePdfBinary();
 
         $order = $this->createPurchaseOrderFor($this->seedTestOrganization('Pdf Graph Vendor'));
 

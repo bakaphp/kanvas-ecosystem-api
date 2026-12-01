@@ -6,17 +6,15 @@ namespace Kanvas\Scribe\SalesReceipts\Models;
 
 use Baka\Casts\Json;
 use Baka\Observers\ClearsLightHouseCacheObserver;
-use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
-use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
+use Kanvas\Scribe\Concerns\IsSearchableDocument;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\Models\BaseModel;
@@ -72,9 +70,7 @@ use Override;
 #[ObservedBy([ClearsLightHouseCacheObserver::class])]
 class SalesReceipt extends BaseModel
 {
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use IsSearchableDocument;
     use EmitsLedgerEventsForEntity;
     use HasLightHouseCache;
     use UuidTrait;
@@ -123,21 +119,6 @@ class SalesReceipt extends BaseModel
     protected function sourceDomainForLedger(): string
     {
         return 'Scribe';
-    }
-
-    public function searchableAs(): string
-    {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
-        $customIndex = $app->get('app_custom_scribe_sales_receipt_index') ?? null;
-
-        return config('scout.prefix') . ($customIndex ?? 'scribe_sales_receipt_index');
-    }
-
-    #[Override]
-    public function shouldBeSearchable(): bool
-    {
-        return ! $this->isDeleted();
     }
 
     public function toSearchableArray(): array
@@ -198,28 +179,19 @@ class SalesReceipt extends BaseModel
         ];
     }
 
-    public static function search($query = '', $callback = null)
-    {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
-
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
-        }
-
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options([
-                'query_by' => 'receipt_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id',
-            ]);
-        }
-
-        return $searchQuery;
-    }
-
     #[Override]
     public function getGraphTypeName(): string
     {
         return 'ScribeSalesReceipt';
+    }
+
+    protected static function searchIndexSlug(): string
+    {
+        return 'sales_receipt';
+    }
+
+    protected static function searchQueryBy(): string
+    {
+        return 'receipt_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id';
     }
 }

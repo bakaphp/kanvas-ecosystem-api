@@ -10,7 +10,6 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -41,24 +40,20 @@ class QuoteMutation
 
     public function create(mixed $rootValue, array $request): Quote
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new CreateQuoteAction(
-            data: $this->buildQuoteData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildQuoteData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
     public function send(mixed $rootValue, array $request): Quote
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $quote */
-        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         if ($quote->customer_organization_id === null) {
             throw new RuntimeException(
@@ -69,86 +64,76 @@ class QuoteMutation
         /** @var Organization $billable */
         $billable = Organization::getByIdFromCompanyApp(
             (int) $quote->customer_organization_id,
-            $company,
-            $app,
+            $ctx->company,
+            $ctx->app,
         );
 
         return new SendQuoteAction(
             quote: $quote,
             billable: $billable,
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 
     public function accept(mixed $rootValue, array $request): Quote
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $quote */
-        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
-        return new AcceptQuoteAction(quote: $quote, user: $user)->execute();
+        return new AcceptQuoteAction(quote: $quote, user: $ctx->user)->execute();
     }
 
     public function reject(mixed $rootValue, array $request): Quote
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $quote */
-        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new RejectQuoteAction(
             quote: $quote,
             lostReason: $request['reason'] ?? null,
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 
     public function expire(mixed $rootValue, array $request): Quote
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $quote */
-        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
-        return new ExpireQuoteAction(quote: $quote, user: $user)->execute();
+        return new ExpireQuoteAction(quote: $quote, user: $ctx->user)->execute();
     }
 
     public function createRevision(mixed $rootValue, array $request): Quote
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $originalQuote */
-        $originalQuote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $originalQuote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new CreateQuoteRevisionAction(
             originalQuote: $originalQuote,
-            newRevisionData: $this->buildQuoteData($request['input'], $app, $company),
-            user: $user,
+            newRevisionData: $this->buildQuoteData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
     public function convertToInvoice(mixed $rootValue, array $request): Invoice
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $quote */
-        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new ConvertQuoteToInvoiceAction(
             quote: $quote,
             netTermsDays: isset($request['net_terms_days']) ? (int) $request['net_terms_days'] : 30,
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 
@@ -186,14 +171,12 @@ class QuoteMutation
 
     public function generatePdf(mixed $rootValue, array $request): Filesystem
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Quote $quote */
-        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $quote = Quote::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
-        return new DocumentPdfService($quote, $request['template_name'] ?? null)->generate($user);
+        return new DocumentPdfService($quote, $request['template_name'] ?? null)->generate($ctx->user);
     }
 
     private function buildQuoteData(

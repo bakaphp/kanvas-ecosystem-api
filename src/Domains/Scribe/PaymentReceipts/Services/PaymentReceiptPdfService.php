@@ -8,8 +8,9 @@ use Baka\Support\AmountInWords;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Filesystem\Services\PdfService;
+use Kanvas\Scribe\Documents\Concerns\AttachesRenderedPdf;
 use Kanvas\Scribe\Documents\Services\DocumentIssuerBlock;
+use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\PaymentReceipts\Enums\ConfigurationEnum;
 use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
@@ -24,6 +25,8 @@ use Kanvas\Users\Models\Users;
  */
 final class PaymentReceiptPdfService
 {
+    use AttachesRenderedPdf;
+
     public const string TEMPLATE_NAME = 'scribe-payment-receipt';
     public const string PACKAGED_TEMPLATE = 'views/pdf/scribe-payment-receipt.twig';
     public const string FIELD_NAME = 'payment_receipt_pdf';
@@ -34,19 +37,14 @@ final class PaymentReceiptPdfService
     {
     }
 
-    public function generate(Users $user): Filesystem
+    public function existingOrGenerate(Users $user): Filesystem
     {
-        $file = PdfService::htmlToPdf(
-            app: $this->receipt->app,
-            user: $user,
-            html: $this->render(),
-            fileName: $this->fileName(),
-            company: $this->receipt->company,
-        );
+        return $this->receipt->getFileByName(self::FIELD_NAME)?->filesystem ?? $this->generate($user);
+    }
 
-        $this->receipt->addFile($file, self::FIELD_NAME);
-
-        return $file;
+    protected function pdfDocument(): BaseModel
+    {
+        return $this->receipt;
     }
 
     public function render(): string
@@ -108,7 +106,16 @@ final class PaymentReceiptPdfService
             $this->receipt->invoices
         );
 
-        return (count($numbers) === 1 ? 'Pago fact. No. ' : 'Pago facts. No. ') . implode(', ', $numbers);
+        $concept = (count($numbers) === 1 ? 'Pago fact. No. ' : 'Pago facts. No. ') . implode(', ', $numbers);
+        $withheld = Money::sum(0, ...array_map(
+            static fn (array $invoice): float => (float) ($invoice['withheld'] ?? 0),
+            $this->receipt->invoices
+        ));
+
+        // The sum received is the net: without this line it would not add up to the invoices it names.
+        return $withheld->isPositive()
+            ? $concept . '. Retenciones: ' . $this->currencyLabel($this->receipt->currency) . Money::format($withheld)
+            : $concept;
     }
 
     /**

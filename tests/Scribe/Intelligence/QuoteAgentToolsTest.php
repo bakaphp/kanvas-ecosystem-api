@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\Intelligence;
 
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Organizations\Models\OrganizationPeople;
@@ -479,9 +478,7 @@ class QuoteAgentToolsTest extends ScribeTestCase
 
     public function test_quote_and_invoice_pdf_tools_attach_the_file(): void
     {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $customer = $this->seedTestOrganization('Pdf Wanted Co');
         $created = $this->createQuote('Pdf Wanted Co', [['description' => 'Work', 'unit_price' => 640.0]]);

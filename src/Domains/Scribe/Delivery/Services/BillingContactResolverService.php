@@ -81,23 +81,34 @@ class BillingContactResolverService
     }
 
     /**
+     * The people of a customer tagged as its billing contacts, for a document that has no contact rules of
+     * its own (a payment receipt).
+     *
      * @return list<People>
      */
-    private function taggedContacts(Invoice|Quote $document, ?Organization $customer): array
+    public function billingContactsOf(Organization $customer): array
     {
-        if ($customer === null) {
-            return [];
-        }
-
         // Tags live on the social connection, so the tag check runs per person instead of a whereHas.
         return $customer->peoples()
             ->get()
-            ->filter(fn (People $person): bool => (int) $person->companies_id === (int) $document->companies_id
+            ->filter(fn (People $person): bool => (int) $person->companies_id === (int) $customer->companies_id
                 && ! $person->is_deleted
                 && $this->isBillingContact($person))
             ->sortBy(fn (People $person): int => $person->getId())
             ->values()
             ->all();
+    }
+
+    /**
+     * @return list<People>
+     */
+    private function taggedContacts(Invoice|Quote $document, ?Organization $customer): array
+    {
+        if ($customer === null || (int) $customer->companies_id !== (int) $document->companies_id) {
+            return [];
+        }
+
+        return $this->billingContactsOf($customer);
     }
 
     private function personWithBillingEmail(Invoice|Quote $document, ?Organization $customer): ?People

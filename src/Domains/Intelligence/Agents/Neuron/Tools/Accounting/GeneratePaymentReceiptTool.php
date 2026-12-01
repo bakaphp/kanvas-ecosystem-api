@@ -8,6 +8,7 @@ use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTenantRecordForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
@@ -23,6 +24,7 @@ use Throwable;
 #[AgentTool(name: 'Generate Payment Receipt', category: 'accounting')]
 class GeneratePaymentReceiptTool extends Tool
 {
+    use FindsTenantRecordForTool;
     use HasKanvasContext;
     use TrackByInputs;
 
@@ -85,12 +87,7 @@ class GeneratePaymentReceiptTool extends Tool
             );
         }
 
-        $payment = Payment::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereKey($payment_id)
-            ->first();
+        $payment = $this->findTenantRecordById(Payment::class, $payment_id);
 
         if ($payment === null) {
             return $this->failure(
@@ -121,8 +118,7 @@ class GeneratePaymentReceiptTool extends Tool
                 )
             )->execute();
 
-            $file = $receipt->getFileByName(PaymentReceiptPdfService::FIELD_NAME)?->filesystem
-                ?? new PaymentReceiptPdfService($receipt)->generate($user);
+            $file = new PaymentReceiptPdfService($receipt)->existingOrGenerate($user);
         } catch (ValidationException $e) {
             return $this->failure('not_receivable', $e->getMessage());
         } catch (Throwable $e) {

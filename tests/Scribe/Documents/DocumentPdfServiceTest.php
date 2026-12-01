@@ -10,7 +10,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Imagick;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Documents\Enums\ConfigurationEnum;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
@@ -143,9 +142,7 @@ class DocumentPdfServiceTest extends ScribeTestCase
 
     public function test_generating_the_pdf_attaches_it_to_the_document(): void
     {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $customer = $this->seedTestOrganization('Attachment Test Co');
         $quote = $this->draftQuote($customer);

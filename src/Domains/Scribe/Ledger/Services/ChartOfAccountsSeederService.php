@@ -69,6 +69,27 @@ class ChartOfAccountsSeederService
     }
 
     /**
+     * Adds accounts that joined the canonical chart after a company was set up, in the currency its books are
+     * kept in. An account number the company already uses is left alone.
+     *
+     * @param list<AccountSubTypeEnum> $subTypes
+     */
+    public function seedMissing(
+        int $appsId,
+        int $companiesId,
+        string $ledgerCurrency,
+        array $subTypes
+    ): int {
+        return $this->seed(
+            appsId: $appsId,
+            companiesId: $companiesId,
+            defaultCurrency: $ledgerCurrency,
+            userId: null,
+            subTypes: $subTypes,
+        );
+    }
+
+    /**
      * @param list<AccountSubTypeEnum> $subTypes
      * @return int Number of new accounts inserted (skipped existing rows are not counted).
      */

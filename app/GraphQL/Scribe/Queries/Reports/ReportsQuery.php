@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Queries\Reports;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Scribe\Reports\DataTransferObject\ArAgingData;
 use Kanvas\Scribe\Reports\DataTransferObject\BalanceSheetData;
 use Kanvas\Scribe\Reports\DataTransferObject\ProfitAndLossData;
@@ -20,14 +20,15 @@ use Kanvas\Scribe\Reports\Repositories\TrialBalanceRepository;
 
 class ReportsQuery
 {
+    use ResolvesActingContext;
+
     public function balanceSheet(mixed $rootValue, array $request): BalanceSheetData
     {
-        $app = app(Apps::class);
-        $company = auth()->user()->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new BalanceSheetRepository()->generate(
-            app: $app,
-            company: $company,
+            app: $ctx->app,
+            company: $ctx->company,
             asOf: Carbon::parse((string) $request['as_of']),
             currency: (string) ($request['currency'] ?? 'USD'),
         );
@@ -35,12 +36,11 @@ class ReportsQuery
 
     public function profitAndLoss(mixed $rootValue, array $request): ProfitAndLossData
     {
-        $app = app(Apps::class);
-        $company = auth()->user()->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new ProfitAndLossRepository()->generate(
-            app: $app,
-            company: $company,
+            app: $ctx->app,
+            company: $ctx->company,
             periodStart: Carbon::parse((string) $request['period_start']),
             periodEnd: Carbon::parse((string) $request['period_end']),
             currency: (string) ($request['currency'] ?? 'USD'),
@@ -49,12 +49,11 @@ class ReportsQuery
 
     public function trialBalance(mixed $rootValue, array $request): TrialBalanceData
     {
-        $app = app(Apps::class);
-        $company = auth()->user()->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new TrialBalanceRepository()->generate(
-            app: $app,
-            company: $company,
+            app: $ctx->app,
+            company: $ctx->company,
             asOf: Carbon::parse((string) $request['as_of']),
             currency: (string) ($request['currency'] ?? 'USD'),
         );
@@ -62,12 +61,11 @@ class ReportsQuery
 
     public function arAging(mixed $rootValue, array $request): ArAgingData
     {
-        $app = app(Apps::class);
-        $company = auth()->user()->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new ArAgingRepository()->generate(
-            app: $app,
-            company: $company,
+            app: $ctx->app,
+            company: $ctx->company,
             asOf: Carbon::parse((string) $request['as_of']),
             currency: (string) ($request['currency'] ?? 'USD'),
         );
@@ -75,16 +73,15 @@ class ReportsQuery
 
     public function revenue(mixed $rootValue, array $request): RevenueReportData
     {
-        $app = app(Apps::class);
-        $company = auth()->user()->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         $groupBy = isset($request['group_by'])
             ? RevenueGroupByEnum::from((string) $request['group_by'])
             : RevenueGroupByEnum::CUSTOMER;
 
         return new RevenueRepository()->generate(
-            app: $app,
-            company: $company,
+            app: $ctx->app,
+            company: $ctx->company,
             periodStart: Carbon::parse((string) $request['period_start']),
             periodEnd: Carbon::parse((string) $request['period_end']),
             groupBy: $groupBy,

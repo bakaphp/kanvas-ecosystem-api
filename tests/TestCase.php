@@ -15,6 +15,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAction;
 use Kanvas\Auth\DataTransferObject\RegisterInput as RegisterPostDataDto;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Support\Setup;
 use Kanvas\Inventory\Support\Setup as SupportSetup;
 use Kanvas\Roles\Models\Roles;
@@ -40,6 +41,13 @@ class TestCase extends BaseTestCase
 
         if (static::$cachedUser) {
             $this->actingAs(static::$cachedUser, 'api');
+        }
+    }
+
+    protected function requirePdfBinary(): void
+    {
+        if (! is_executable(PdfService::BINARY_PATH)) {
+            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
         }
     }
 

@@ -4,25 +4,16 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Ledger\Services;
 
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryStatusEnum;
 use Kanvas\Scribe\Ledger\Models\JournalEntry;
 
-/**
- * Reusable JournalEntry lookups that the sub-ledger Void / Refund / Amend actions all need.
- *
- * Before this service existed, every `VoidXAction` repeated the same `JournalEntry::query()->where(...)`
- * lookup with only the `source_type` constant changing. Centralizing lets us add scope-aware behavior
- * (e.g. period-close awareness, multi-revision selection) in one place when we need it.
- */
 class JournalEntryLookupService
 {
     /**
-     * Find the original (non-reversal, POSTED) journal entry for a given sub-ledger source row.
-     * Used by every `Void*Action` to locate the JE to mirror via ReverseJournalEntryAction.
-     *
-     * Multiple posted JEs against the same source row are valid (a single Invoice posts ApplyPayment
-     * JEs in addition to its Issue JE) — this returns the FIRST posted, non-reversal JE by id, which
-     * is by construction the Issue / Receive JE.
+     * The earliest posted, non-reversal entry of a source row: Void actions mirror the original Issue / Receive
+     * entry. Use allPosted() when reversing a payment that posted entries for several documents.
      */
     public function findOriginalPosted(
         int $appsId,
@@ -30,14 +21,54 @@ class JournalEntryLookupService
         string $sourceType,
         int $sourceId,
     ): ?JournalEntry {
+        return $this->postedQuery(
+            $appsId,
+            $companiesId,
+            [$sourceType],
+            $sourceId
+        )->first();
+    }
+
+    /**
+     * Every posted, non-reversal entry of a source row, oldest first. A payment spread over several documents
+     * posts one entry per document, all under the payment's id.
+     *
+     * @param list<string> $sourceTypes
+     *
+     * @return Collection<int, JournalEntry>
+     */
+    public function allPosted(
+        int $appsId,
+        int $companiesId,
+        array $sourceTypes,
+        int $sourceId,
+    ): Collection {
+        return $this->postedQuery(
+            $appsId,
+            $companiesId,
+            $sourceTypes,
+            $sourceId
+        )->get();
+    }
+
+    /**
+     * @param list<string> $sourceTypes
+     *
+     * @return Builder<JournalEntry>
+     */
+    private function postedQuery(
+        int $appsId,
+        int $companiesId,
+        array $sourceTypes,
+        int $sourceId
+    ): Builder {
         return JournalEntry::query()
             ->where('apps_id', $appsId)
             ->where('companies_id', $companiesId)
-            ->where('source_type', $sourceType)
+            ->whereIn('source_type', $sourceTypes)
             ->where('source_id', $sourceId)
             ->where('status', JournalEntryStatusEnum::POSTED->value)
             ->whereNull('is_reversal_of')
-            ->orderBy('id')
-            ->first();
+            ->orderBy('id');
     }
 }

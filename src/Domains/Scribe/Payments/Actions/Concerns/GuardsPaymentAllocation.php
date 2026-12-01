@@ -7,6 +7,7 @@ namespace Kanvas\Scribe\Payments\Actions\Concerns;
 use Baka\Support\Money;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Scribe\Bills\Models\BillPaymentAllocation;
+use Kanvas\Scribe\Invoices\Enums\AllocationSourceTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\AllocationStatusEnum;
 use Kanvas\Scribe\Invoices\Models\InvoicePaymentAllocation;
 use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
@@ -75,6 +76,8 @@ trait GuardsPaymentAllocation
                 $allocations::on($payment->getConnectionName())
                     ->where('payment_id', $payment->getKey())
                     ->where('status', AllocationStatusEnum::ACTIVE->value)
+                    // A write-off or a withholding settles the document without drawing on the money.
+                    ->whereNotIn('source_type', AllocationSourceTypeEnum::nonCashValues())
                     ->sum('amount_base')
             ));
         }

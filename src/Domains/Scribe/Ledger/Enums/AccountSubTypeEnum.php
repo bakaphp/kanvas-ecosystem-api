@@ -39,6 +39,9 @@ enum AccountSubTypeEnum: string
     case SUSPENSE = 'suspense';
     // DR-extension (input tax on Bills)
     case DR_ITBIS_RECEIVABLE = 'dr_itbis_receivable';
+    // Tax a customer kept back when paying: a credit against what we declare, backed by their certificate.
+    case SALES_TAX_WITHHELD_BY_CUSTOMERS = 'sales_tax_withheld_by_customers';
+    case INCOME_TAX_WITHHELD_BY_CUSTOMERS = 'income_tax_withheld_by_customers';
 
     // ── Liabilities (2xxx) ───────────────────────────────────────────────
     case ACCOUNTS_PAYABLE = 'accounts_payable';
@@ -100,6 +103,8 @@ enum AccountSubTypeEnum: string
             self::UNDEPOSITED_FUNDS => '1500',
             self::INPUT_TAX_RECEIVABLE => '1600',
             self::DR_ITBIS_RECEIVABLE => '1610',
+            self::SALES_TAX_WITHHELD_BY_CUSTOMERS => '1620',
+            self::INCOME_TAX_WITHHELD_BY_CUSTOMERS => '1630',
             self::SUSPENSE => '1900',
             self::ACCOUNTS_PAYABLE => '2000',
             self::CREDIT_CARD_LIABILITY => '2100',
@@ -151,6 +156,8 @@ enum AccountSubTypeEnum: string
             self::UNDEPOSITED_FUNDS => 'Undeposited Funds',
             self::INPUT_TAX_RECEIVABLE => 'Input Tax Receivable',
             self::DR_ITBIS_RECEIVABLE => 'ITBIS Receivable (Input)',
+            self::SALES_TAX_WITHHELD_BY_CUSTOMERS => 'Sales Tax Withheld by Customers',
+            self::INCOME_TAX_WITHHELD_BY_CUSTOMERS => 'Income Tax Withheld by Customers',
             self::SUSPENSE => 'Suspense — Unclassified',
             self::ACCOUNTS_PAYABLE => 'Accounts Payable',
             self::CREDIT_CARD_LIABILITY => 'Credit Card Liability',
@@ -202,6 +209,8 @@ enum AccountSubTypeEnum: string
             self::UNDEPOSITED_FUNDS,
             self::INPUT_TAX_RECEIVABLE,
             self::SUSPENSE,
+            self::SALES_TAX_WITHHELD_BY_CUSTOMERS,
+            self::INCOME_TAX_WITHHELD_BY_CUSTOMERS,
             self::DR_ITBIS_RECEIVABLE => AccountTypeEnum::ASSET,
 
             self::ACCOUNTS_PAYABLE,
@@ -264,6 +273,8 @@ enum AccountSubTypeEnum: string
             self::DR_ISR_WITHHOLDING_PAYABLE,
             self::INPUT_TAX_RECEIVABLE,
             self::DR_ITBIS_RECEIVABLE,
+            self::SALES_TAX_WITHHELD_BY_CUSTOMERS,
+            self::INCOME_TAX_WITHHELD_BY_CUSTOMERS,
             self::SUSPENSE,
             self::CUSTOMER_PREPAYMENTS,
             self::CUSTOMER_OVERPAYMENTS,

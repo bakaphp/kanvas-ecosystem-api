@@ -6,14 +6,13 @@ namespace Kanvas\Scribe\Quotes\Sow\Services;
 
 use Baka\Support\Money;
 use Illuminate\Support\Carbon;
-use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Filesystem\Services\PdfService;
+use Kanvas\Scribe\Documents\Concerns\AttachesRenderedPdf;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
+use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Scribe\Quotes\Sow\DataTransferObject\StatementOfWork;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Actions\RenderTemplateAction;
-use Kanvas\Users\Models\Users;
 
 /**
  * Template + SOW message + quote → HTML → PDF, attached to the quote as `quote_sow`.
@@ -26,6 +25,8 @@ use Kanvas\Users\Models\Users;
  */
 final class QuoteSowPdfService
 {
+    use AttachesRenderedPdf;
+
     public const string TEMPLATE_NAME = 'scribe-sow';
     public const string FIELD_NAME = 'quote_sow';
     public const string PACKAGED_TEMPLATE = 'views/pdf/scribe-sow.twig';
@@ -36,19 +37,9 @@ final class QuoteSowPdfService
     ) {
     }
 
-    public function generate(Users $user): Filesystem
+    protected function pdfDocument(): BaseModel
     {
-        $file = PdfService::htmlToPdf(
-            app: $this->quote->app,
-            user: $user,
-            html: $this->render(),
-            fileName: $this->fileName(),
-            company: $this->quote->company,
-        );
-
-        $this->quote->addFile($file, self::FIELD_NAME);
-
-        return $file;
+        return $this->quote;
     }
 
     /**

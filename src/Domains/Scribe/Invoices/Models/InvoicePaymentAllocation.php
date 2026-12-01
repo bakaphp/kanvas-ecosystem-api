@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Invoices\Models;
 
 use Baka\Casts\Json;
+use Baka\Support\Money;
 use Baka\Traits\UuidTrait;
+use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
@@ -94,5 +96,42 @@ class InvoicePaymentAllocation extends EloquentModel
     public function isActive(): bool
     {
         return $this->status === AllocationStatusEnum::ACTIVE;
+    }
+
+    /**
+     * One settled amount on an invoice, valued at the invoice's own rate so receivables clear at what they
+     * were booked at.
+     */
+    public static function record(
+        Invoice $invoice,
+        Payment $payment,
+        AllocationSourceTypeEnum $sourceType,
+        float $amountNative,
+        ?UserInterface $user = null,
+        ?Carbon $allocatedAt = null,
+        string $source = 'kanvas',
+        ?array $metadata = null,
+    ): self {
+        $fxRate = (float) $invoice->fx_rate_to_base;
+
+        $allocation = new self();
+        $allocation->apps_id = (int) $invoice->apps_id;
+        $allocation->companies_id = (int) $invoice->companies_id;
+        $allocation->invoice_id = (int) $invoice->id;
+        $allocation->payment_id = (int) $payment->id;
+        $allocation->source_type = $sourceType;
+        $allocation->status = AllocationStatusEnum::ACTIVE;
+        $allocation->amount_native = $amountNative;
+        $allocation->amount_base = Money::toBase($amountNative, $fxRate);
+        $allocation->currency = $invoice->currency;
+        $allocation->fx_rate_to_base = $fxRate;
+        $allocation->fx_rate_at = $invoice->fx_rate_at ?? Carbon::now();
+        $allocation->allocated_at = $allocatedAt ?? Carbon::now();
+        $allocation->allocated_by_users_id = $user?->getId();
+        $allocation->source = $source;
+        $allocation->metadata = $metadata;
+        $allocation->save();
+
+        return $allocation;
     }
 }

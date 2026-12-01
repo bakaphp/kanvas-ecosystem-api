@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Scribe\Quotes;
 
 use Illuminate\Support\Carbon;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AttachQuoteFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CreateQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindQuoteTool;
@@ -233,9 +232,7 @@ class QuoteSowTest extends ScribeTestCase
 
     public function test_generate_quote_sow_attaches_the_pdf_as_quote_sow(): void
     {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $quote = $this->draftQuote('Sow Pdf Co');
 

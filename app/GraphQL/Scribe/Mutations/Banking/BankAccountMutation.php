@@ -4,24 +4,24 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\Banking;
 
-use Kanvas\Apps\Models\Apps;
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Scribe\Banking\Actions\CreateBankAccountAction;
 use Kanvas\Scribe\Banking\DataTransferObject\BankAccount as BankAccountData;
 use Kanvas\Scribe\Banking\Models\BankAccount;
 
 class BankAccountMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): BankAccount
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
         $input = $request['input'];
 
         return new CreateBankAccountAction(
             data: new BankAccountData(
-                app: $app,
-                company: $company,
+                app: $ctx->app,
+                company: $ctx->company,
                 account_name: (string) $input['account_name'],
                 gl_account_id: (int) $input['gl_account_id'],
                 currency: (string) $input['currency'],
@@ -33,7 +33,7 @@ class BankAccountMutation
                 external_id: $input['external_id'] ?? null,
                 metadata: $input['metadata'] ?? null,
             ),
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 }

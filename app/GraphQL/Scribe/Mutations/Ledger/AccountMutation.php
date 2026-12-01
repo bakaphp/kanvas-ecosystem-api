@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\Ledger;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Scribe\Ledger\Actions\CreateAccountAction;
 use Kanvas\Scribe\Ledger\Actions\UpdateAccountAction;
 use Kanvas\Scribe\Ledger\DataTransferObject\Account as AccountData;
@@ -16,31 +16,29 @@ use Kanvas\Scribe\Ledger\Models\Account;
 
 class AccountMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): Account
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new CreateAccountAction(
-            data: $this->buildData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
     public function update(mixed $rootValue, array $request): Account
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Account $account */
-        $account = Account::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $account = Account::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new UpdateAccountAction(
             account: $account,
-            data: $this->buildData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
