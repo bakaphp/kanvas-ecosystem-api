@@ -15,6 +15,7 @@ use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
+use Kanvas\Intelligence\Agents\Exceptions\AgentReplyCutOffException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
 use Kanvas\Intelligence\Agents\Exceptions\ProviderContentBlockedException;
 use Kanvas\Intelligence\Agents\Exceptions\UnknownToolRunsExceededException;
@@ -66,6 +67,15 @@ class RunNeuronChatAction
      * lease ending within this many seconds waits for it instead of failing.
      */
     private const int DEAD_LEASE_RECOVERY_SECONDS = 300;
+
+    /** Claude and Gemini name it `max_tokens`, the OpenAI-shaped providers `length`. */
+    private const array OUTPUT_LIMIT_STOP_REASONS = [
+        'max_tokens',
+        'length',
+    ];
+
+    public const string CUT_OFF_FALLBACK = 'My answer got too long and was cut off before I could send any of '
+        . 'it. Ask me for it in smaller parts, or as a file.';
 
     /** 401 and 403 are a key Bedrock will not take, 404 a model it does not serve to this account. */
     private const array BEDROCK_SETUP_FAULT_STATUSES = [
@@ -213,6 +223,13 @@ class RunNeuronChatAction
             [$toolCalls, $toolResults, $usage] = $this->extractTurnTelemetry($state, $responseMessage);
             $this->endedOnToolBudget = BoundToolResultsMiddleware::exhausted($state);
             $this->executedToolCalls = BoundToolResultsMiddleware::executedCalls($state);
+
+            if ($this->cutOffBeforeAnyText($responseMessage)) {
+                throw new AgentReplyCutOffException(
+                    (string) $responseMessage->getMetadata('stop_reason'),
+                    $responseMessage->getUsage()?->outputTokens,
+                );
+            }
         } catch (AgentTurnCancelledException $e) {
             // The person stopped it: no fallback, no report, no turn logged. The message row is kept
             // for the transcript but leaves the model's window, so the resend is answered alone.
@@ -529,6 +546,14 @@ class RunNeuronChatAction
         }
     }
 
+    private function cutOffBeforeAnyText(Message $reply): bool
+    {
+        $stopReason = strtolower((string) $reply->getMetadata('stop_reason'));
+
+        return in_array($stopReason, self::OUTPUT_LIMIT_STOP_REASONS, true)
+            && trim((string) $reply->getContent()) === '';
+    }
+
     /**
      * A record the reply still names, or a denial or completion it still states, after the correction is flagged
      * where a staff member reads it, and logged; a customer never sees the flag.
@@ -621,6 +646,11 @@ class RunNeuronChatAction
         if ($e instanceof ToolRunsExceededException) {
             return 'I kept retrying the same lookup without getting anywhere. Could you narrow it down for me — '
                 . 'an exact name, email, or date range — and ask again?';
+        }
+
+        // Asking again in the same words is cut at the same place; a smaller ask or a file is what fits.
+        if ($e instanceof AgentReplyCutOffException) {
+            return self::CUT_OFF_FALLBACK;
         }
 
         // Rephrasing doesn't help: the blocked content stays in the history and every later turn is refused too.

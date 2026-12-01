@@ -33,6 +33,9 @@ class AgentProviderService
 
     private const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
+    /** Gemini's output ceiling, so an answer that fits on one provider fits on the other. */
+    public const int DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS = 65_536;
+
     private const array KEYED_PROVIDER_CLASSES = [
         AgentLlmProviderEnum::ANTHROPIC->value => KanvasAnthropic::class,
         AgentLlmProviderEnum::OPENAI->value => KanvasOpenAIResponses::class,
@@ -149,7 +152,11 @@ class AgentProviderService
                 ?? BedrockClientService::platformKey()
                 ?? self::missingKey($provider);
 
-            return new KanvasBedrock(BedrockClientService::make($key, $region), $model, $parameters);
+            return new KanvasBedrock(
+                BedrockClientService::make($key, $region),
+                $model,
+                self::withClaudeOutputLimit($parameters, $model, $app),
+            );
         }
 
         $httpClient = new GuzzleHttpClient(
@@ -476,6 +483,26 @@ class AgentProviderService
         return $model === null || str_starts_with($model, 'gemini')
             ? null
             : $model;
+    }
+
+    /**
+     * With no limit in the request Bedrock stops Claude at 4,096 output tokens, thinking included, and a
+     * turn cut there before any text arrives as an empty reply. Other Bedrock models keep their own
+     * default: Nova refuses this one.
+     *
+     * @param array<string, mixed> $parameters
+     * @return array<string, mixed>
+     */
+    private static function withClaudeOutputLimit(array $parameters, string $model, Apps $app): array
+    {
+        if (isset($parameters['maxTokens']) || ! KanvasBedrock::isClaude($model)) {
+            return $parameters;
+        }
+
+        $setting = (int) $app->get(AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS->value);
+        $parameters['maxTokens'] = $setting > 0 ? $setting : self::DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS;
+
+        return $parameters;
     }
 
     /**
