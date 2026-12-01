@@ -25,6 +25,7 @@ final readonly class SipgoSyncPlan
         public array $versionIds,
         public int $registrationCount,
         public array $skippedParticipantIds = [],
+        public bool $rootDeletedInSipgo = false,
     ) {
     }
 
