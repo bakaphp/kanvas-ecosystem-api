@@ -55,6 +55,29 @@ Customer item codes a person taught the intake are remembered on that Organizati
 No agent task is made. The mailbox's owner gets a mail (`CustomerPoIntakeNotifier`): a sales order to review,
 a PO that needs a person (unreadable, unknown client), or a quote the ERP refused.
 
+## A PO that made no sales order waits on the inbox log
+
+Unknown client, unreadable file or a failed intake: no sales order, so the record is the `pdf_ingest_log` row
+(`customer_po`, `needs_review` or `failed`, nothing linked). `PdfIngestLog::scopeWaitingCustomerPo()` is the one
+definition of "waiting": the screen (`scribeCustomerPosWaiting`) and the agent (`list_customer_pos_waiting`) both
+read it, so never rebuild the filter beside it.
+
+- **A person finishes one by telling the agent the client.** `list_customer_pos_waiting` gives the row's file and
+  sender, `submit_customer_po` reads that file again with `customer_organization_id`. There is no mutation.
+- **The row closes itself.** `ReceiveCustomerPoAction` ends by running `SettleWaitingCustomerPoAction` whenever it
+  has a sales order (made, or already there): the company's waiting rows for that file are linked to it and
+  become `entity_created`, with what they waited for kept in `inbound_metadata.settled`. It matches by file row
+  as well as by content hash, because the inbox and the agent hash a file separately. A new door into the intake
+  gets this for free; a write that makes a customer-PO sales order around `ReceiveCustomerPoAction` does not.
+- **Who holds the tools.** The AR agent, and only for a company with the PO mailbox
+  (`AppliesAccountingReadiness::customerPoIntakeTools()`, `AccountingReadinessService::takesCustomerPos()`): the
+  list tool, `submit_customer_po`, `resolve_customer_po_line`, `adjust_customer_po_lines`,
+  `send_customer_po_quote`. They load together because each description sends the model to the others.
+- **Not covered:** a PO typed in the email with an unknown client writes no log row (the owner's email is its
+  only trace), and a row that is not a PO at all cannot be dismissed yet.
+
+Frontend handoff: `docs/accounting/customer-po-waiting-frontend-handoff.md`.
+
 ## Scribe's confirmation is the approval
 
 The intake writes the review itself (`CustomerPoReviewService`, `review.source = customer_po_intake`), in the
@@ -195,9 +218,11 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`). The inbox log's
   hash is used when there is one, so the file is not read twice.
 
-## Setup: the onboarding card, nothing else
+## Setup: opt-in, never part of the accounting setup
 
-The mailbox is a `receiver_webhooks` row (`scribe_po_inbox`, `inbox_address`, `route_id`), not a setting. A
+The mailbox is a `receiver_webhooks` row (`scribe_po_inbox`, `inbox_address`, `route_id`), not a setting. It is
+a second inbox beside the accounting one, and a PO sent to the accounting inbox only becomes an AR agent task
+(the two are compared in `src/Domains/Scribe/CLAUDE.md`, "The two company inboxes"). A
 company gets it by picking the **Customer purchase orders** card in onboarding (`global.json`, slug
 `customer_purchase_orders`, `config.setup: "customer_po"`). Completing onboarding runs
 `CustomerPoOnboardingSetupHook` → `SetupCustomerPoIntakeAction`:
@@ -209,6 +234,10 @@ company gets it by picking the **Customer purchase orders** card in onboarding (
 There is no setup mutation and nothing at company creation. The card's two steps close on its own readiness keys,
 `po_inbox` and `po_erp` (`AccountingReadinessService::customerPoIntake()`, through
 `SyncAccountingSetupPlanAction(setup: 'customer_po')`), never through the AP/AR `check()`. A missing Mailgun route
-leaves `po_inbox` degraded without failing the setup, as for the accounting inbox. A company already past
-onboarding (Copic) is set up by running the action once.
+leaves `po_inbox` degraded without failing the setup, as for the accounting inbox.
+
+A company already past onboarding runs the same action by asking for it: `run_accounting_setup` with
+`customer_po: true` (the person asking owns the mailbox), or
+`kanvas-scribe:setup-accounting {app} {company} --customer-po` for support (the approver owns it). The owner is
+set when the mailbox is created and a later run never changes it.
 

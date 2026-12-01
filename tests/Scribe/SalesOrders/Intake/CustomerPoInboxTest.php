@@ -7,6 +7,8 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosTool;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\PdfIngest\Actions\ProcessAccountingPdfAction;
 use Kanvas\Scribe\PdfIngest\Actions\RouteCustomerPoAction;
@@ -15,6 +17,9 @@ use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoSubmission;
 use Kanvas\Scribe\SalesOrders\Intake\Notifications\CustomerPoIntakeNotification;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use PHPUnit\Framework\Attributes\Group;
@@ -146,6 +151,125 @@ class CustomerPoInboxTest extends TestCase
         $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $first->status);
         $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $second->status, (string) $second->rejected_reason);
         $this->assertNotNull($second->linked_entity_id);
+        $this->assertSame([], $this->waitingIds(), 'The first email stops waiting once the second is processed.');
+        $this->assertSame($second->linked_entity_id, $first->refresh()->linked_entity_id);
+    }
+
+    public function testAWaitingPoIsListedAndLeavesTheListOnceItsClientIsNamed(): void
+    {
+        $black = $this->variant('4511338002490');
+        $file = $this->file('pdf');
+        $extracted = ['line_items' => [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]]];
+        $log = $this->ingest(
+            'pdf',
+            new PdfClassificationResult(
+                document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+                confidence: 0.95,
+                extracted: $extracted,
+            ),
+            from: 'Rep <rep@elsewhere.test>',
+            file: $file
+        );
+        $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::VENDOR_INVOICE,
+            confidence: 0.95,
+            extracted: ['vendor_name' => 'Some Supplier', 'total' => 100],
+        ));
+
+        $this->assertSame([$log->getKey()], $this->waitingIds(), 'A refused invoice is not a PO waiting for a person.');
+        $this->assertStringContainsString('no name on the PO', (string) $log->rejected_reason);
+
+        $listed = $this->waitingTool()->__invoke();
+        $this->assertTrue($listed['success']);
+        $this->assertSame(1, $listed['count']);
+        $this->assertSame($file->getKey(), $listed['waiting'][0]['filesystem_id']);
+        $this->assertSame('Rep <rep@elsewhere.test>', $listed['waiting'][0]['sender_email']);
+        $this->assertStringContainsString('Which client is it?', $listed['waiting'][0]['waiting_for']);
+
+        $onScreen = $this->graphQL(
+            '{ scribeCustomerPosWaiting { data { id rejected_reason filesystem { id } } } }',
+            headers: ['X-Kanvas-Location' => $this->seller->defaultBranch->uuid]
+        )->json('data.scribeCustomerPosWaiting.data');
+        $this->assertSame([(string) $log->getKey()], array_column($onScreen, 'id'));
+
+        $result = $this->nameTheClient($file, $extracted, 'hashed-by-the-agent-' . uniqid());
+
+        $this->assertSame(CustomerPoIntakeResult::CREATED, $result->outcome, implode(' ', $result->problems));
+        $log->refresh();
+        $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $log->status);
+        $this->assertSame(RouteCustomerPoAction::LINKED_ENTITY_TYPE, $log->linked_entity_type);
+        $this->assertSame($result->salesOrder->getId(), (int) $log->linked_entity_id);
+        $this->assertNull($log->rejected_reason);
+        $this->assertStringContainsString('Which client is it?', $log->inbound_metadata['settled']['waited_for']);
+        $this->assertSame($this->user->getId(), $log->inbound_metadata['settled']['users_id']);
+        $this->assertSame([], $this->waitingIds());
+        $this->assertSame(ToolOutcomeEnum::NOOP->value, $this->waitingTool()->__invoke()['outcome']);
+    }
+
+    public function testAnotherCompanysWaitingPoIsNeverListedOrSettled(): void
+    {
+        $file = $this->file('pdf');
+        $theirs = $this->ingest(
+            'pdf',
+            new PdfClassificationResult(
+                document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+                confidence: 0.95,
+                extracted: ['line_items' => [['description' => 'Something', 'qty' => 1, 'unit_price' => 1.0]]],
+            ),
+            from: 'rep@elsewhere.test',
+            file: $file
+        );
+        $theirs->companies_id = $this->clientCompany->getId();
+        $theirs->saveOrFail();
+
+        $this->assertSame(ToolOutcomeEnum::NOOP->value, $this->waitingTool()->__invoke()['outcome']);
+
+        $black = $this->variant('4511338002490');
+        $this->nameTheClient(
+            $file,
+            ['line_items' => [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]]],
+            (string) $theirs->content_sha256
+        );
+
+        $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $theirs->refresh()->status);
+        $this->assertNull($theirs->linked_entity_id);
+    }
+
+    /**
+     * What the agent does once a person says which client a waiting PO is from: the same file, read for them.
+     *
+     * @param array<string, mixed> $extracted
+     */
+    private function nameTheClient(Filesystem $file, array $extracted, string $contentHash): CustomerPoIntakeResult
+    {
+        return new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'chat',
+            file: $file,
+            client: $this->customer,
+            extracted: $extracted,
+            contentHash: $contentHash,
+        ))->execute();
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function waitingIds(): array
+    {
+        return PdfIngestLog::query()
+            ->where('companies_id', $this->seller->getId())
+            ->waitingCustomerPo()
+            ->pluck('id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    private function waitingTool(): ListWaitingCustomerPosTool
+    {
+        return new ListWaitingCustomerPosTool()->withContext($this->kanvasApp, $this->seller, $this->user);
     }
 
     /**

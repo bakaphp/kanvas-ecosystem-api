@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\SetupCustomerPoIntakeAction;
 use Kanvas\Scribe\Setup\Actions\SetUpAccountingAgentAction;
 use Kanvas\Scribe\Setup\DataTransferObject\ReadinessItem;
 use Kanvas\Scribe\Setup\Services\AccountingReadinessService;
@@ -40,7 +41,9 @@ class RunAccountingSetupTool extends Tool
         . 'something was connected, or to change who approves bills and invoices when no vendor or customer approver is named '
         . '(pass that person as the approver). Only a company admin can run it. It does not connect the e-CF provider, the '
         . 'bank or the accounting software, and never takes passwords, API keys or certificates; those are connected by the '
-        . 'person in the integration connect step. Answers with each step and the readiness checklist afterwards.';
+        . 'person in the integration connect step. Answers with each step and the readiness checklist afterwards. The '
+        . 'accounting inbox never makes a sales order from a customer\'s PO; the separate customer PO mailbox does, '
+        . 'and it is created only when customer_po is true.';
 
     /**
      * @return array<int, ToolProperty>
@@ -69,6 +72,15 @@ class RunAccountingSetupTool extends Tool
                     . 'the company\'s own country.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'customer_po',
+                type: PropertyType::BOOLEAN,
+                description: 'True to also create the customer PO mailbox: the orders address customers send their '
+                    . 'purchase orders to (PDF, Excel, CSV, a photo or typed in the email), each one becoming a sales '
+                    . 'order to review. Only when the person asked for it: they own the mailbox and get an email for '
+                    . 'every PO. Leave out for the accounting setup alone.',
+                required: false,
+            ),
         ];
     }
 
@@ -79,6 +91,7 @@ class RunAccountingSetupTool extends Tool
         ?string $approver_email = null,
         ?int $approver_user_id = null,
         ?string $country_code = null,
+        ?bool $customer_po = null,
     ): array {
         $denied = $this->requireAdminOrError();
         if ($denied !== null) {
@@ -102,24 +115,56 @@ class RunAccountingSetupTool extends Tool
                 approver: $approver,
                 countryCode: $country !== null ? strtoupper($country) : null,
             )->execute();
-            $readiness = new AccountingReadinessService()->check($this->app, $this->company);
+            $readiness = new AccountingReadinessService();
+            $result = [
+                'country' => $state['country'],
+                'approver_users_id' => $state['approver_users_id'],
+                'steps' => array_map(
+                    fn (string $step, array $detail): array => [
+                        'step' => $step,
+                        'status' => $detail['status'],
+                        'error' => $detail['error'] ?? null,
+                    ],
+                    array_keys($state['steps']),
+                    $state['steps'],
+                ),
+                'readiness' => ReadinessItem::describe($readiness->check($this->app, $this->company)),
+            ];
+
+            if ($customer_po === true) {
+                $result['customer_po'] = $this->setUpCustomerPo($readiness);
+            }
         } catch (Throwable $e) {
             report($e);
 
             return $this->failed('The accounting setup could not run: ' . $e->getMessage(), guidance: 'Say it did not run; do not retry in this turn.');
         }
 
-        $steps = [];
-        foreach ($state['steps'] as $step => $detail) {
-            $steps[] = ['step' => $step, 'status' => $detail['status'], 'error' => $detail['error'] ?? null];
-        }
+        return $this->ok(
+            $result,
+            'Tell the person what is set up now and walk them through what the readiness list still shows as not ready.'
+        );
+    }
 
-        return $this->ok([
-            'country' => $state['country'],
-            'approver_users_id' => $state['approver_users_id'],
-            'steps' => $steps,
-            'readiness' => array_values(array_map(fn (ReadinessItem $item): array => $item->toArray(), $readiness)),
-        ], 'Tell the person what is set up now and walk them through what the readiness list still shows as not ready.');
+    /**
+     * The person asking owns the PO mailbox, as the admin who completes the onboarding card does.
+     *
+     * @return array<string, mixed>
+     */
+    private function setUpCustomerPo(AccountingReadinessService $readiness): array
+    {
+        $state = new SetupCustomerPoIntakeAction(
+            $this->app,
+            $this->company,
+            $this->requestingUser ?? $this->user
+        )->execute();
+
+        return [
+            'address' => $state['inbox']['address'] ?? null,
+            'error' => $state['inbox_error'],
+            'erp' => $state['erp'],
+            'readiness' => ReadinessItem::describe($readiness->customerPoIntake($this->app, $this->company)),
+        ];
     }
 
     /**

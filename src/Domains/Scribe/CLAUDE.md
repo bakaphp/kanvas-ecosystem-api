@@ -397,7 +397,38 @@ setup thing is a readiness key + an onboarding step + an agent tool, never a com
 
 The customer PO intake has its own card (`customer_purchase_orders`, `setup: "customer_po"`): it makes the
 `orders@` PO mailbox and records the company's ERP, with its own readiness keys (`po_inbox`, `po_erp`); see
-`SalesOrders/Intake/CLAUDE.md`.
+`SalesOrders/Intake/CLAUDE.md`. The accounting setup never creates it by itself. A company already past
+onboarding gets it by asking for it: `run_accounting_setup` with `customer_po: true` (the person asking owns the
+mailbox) or `kanvas-scribe:setup-accounting {app} {company} --customer-po` (the approver owns it; with `--check`
+it only prints the PO readiness).
+
+### The two company inboxes
+
+Both are `receiver_webhooks` rows on one job (`ScribePdfInboundWebhookJob`), told apart by a flag in the
+receiver's configuration (`ScribeInboxEnum`). Each has its own address and its own Mailgun route. They are not
+interchangeable: which one a document is sent to decides what it becomes.
+
+| | Accounting inbox | Customer PO inbox |
+|---|---|---|
+| Address | `accounting@…` / `accounting-<company>@…` | `orders@…` / `orders-<company>@…` |
+| Receiver flag | `scribe_pdf_inbox` | `scribe_po_inbox` |
+| Created by | the accounting setup, always | the customer purchase orders card, or the setup when asked (above) |
+| Reads | PDF attachments only; the email body and every other file type are ignored (`no_pdf_attachments`) | PDF, photo, CSV, Excel, or a PO typed in the email with nothing attached |
+| Supplier invoice | a bill submitted for approval | refused |
+| Expense receipt | a draft expense | refused |
+| Bank statement | imported | refused |
+| Customer PO | a task for the AR agent, **no sales order** | a sales order to review, matched to the catalog and priced |
+| Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
+| Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
+
+The routing per document type is the matrix on `ProcessAccountingPdfAction`. An agent's own mailbox is a third
+thing: a conversation the agent answers through Communication, never this pipeline
+(`Connectors/Mailgun/CLAUDE.md`).
+
+An inbox address is stored on its receiver the first time and never recomputed, because vendors and the Mailgun
+route already use it. So an address made while `MAILGUN_DOMAIN` held something that is not a domain stays wrong
+after the setting is fixed, and the readiness still says `ready`: remove `inbox_address` from the receiver's
+configuration, keep `route_id`, and run the setup again, which repoints the same route.
 
 Rules: the accounting inbox needs a verified Mailgun domain on the company (the setup reports `inbox: failed`
 otherwise; everything else still runs). DR issuance refuses without the issuer RNC (`scribe-ecf-issuer-rnc`, written

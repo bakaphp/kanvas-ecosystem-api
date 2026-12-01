@@ -9,6 +9,8 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Onboarding\Models\CompanyOnboarding;
 use Kanvas\Companies\Onboarding\Models\OnboardingSection;
 use Kanvas\Companies\Onboarding\Services\OnboardingStateService;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
+use Kanvas\Connectors\Mailgun\Services\AccountingInboxService;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Accounting\AccountsPayableAgent;
@@ -26,6 +28,7 @@ use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\Scribe\Delivery\DataTransferObject\DunningSchedule;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\SetupCustomerPoIntakeAction;
 use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
 use Kanvas\Users\Models\Users;
 use ReflectionMethod;
@@ -95,6 +98,40 @@ final class AccountingSetupToolsTest extends ScribeTestCase
 
         $again = $this->tool(new RunAccountingSetupTool(), $company)->__invoke();
         $this->assertTrue($again['success']);
+    }
+
+    public function test_run_setup_creates_the_customer_po_mailbox_only_when_asked(): void
+    {
+        $company = $this->freshCompany();
+        $inboxes = new AccountingInboxService();
+
+        $plain = $this->tool(new RunAccountingSetupTool(), $company)->__invoke();
+
+        $this->assertTrue($plain['success']);
+        $this->assertArrayNotHasKey('customer_po', $plain);
+        $this->assertNotNull($inboxes->receiverFor($this->kanvasApp, $company));
+        $this->assertNull($inboxes->receiverFor($this->kanvasApp, $company, ScribeInboxEnum::CUSTOMER_PO));
+
+        $result = $this->tool(new RunAccountingSetupTool(), $company)->__invoke(customer_po: true);
+
+        $this->assertTrue($result['success']);
+        $this->assertMatchesRegularExpression(
+            '/^orders-[a-z0-9-]+@mg\.kanvas\.test$/',
+            $result['customer_po']['address']
+        );
+        $this->assertSame(
+            ['po_inbox', 'po_erp'],
+            array_column($result['customer_po']['readiness'], 'key')
+        );
+        $this->assertNotContains('po_inbox', array_column($result['readiness'], 'key'));
+
+        $receiver = $inboxes->receiverFor($this->kanvasApp, $company, ScribeInboxEnum::CUSTOMER_PO);
+        $this->assertSame($result['customer_po']['address'], AccountingInboxService::addressOn($receiver));
+        $this->assertSame(static::$cachedUser->getId(), (int) $receiver->users_id);
+        $this->assertNotSame(
+            $result['customer_po']['address'],
+            $inboxes->storedAddress($this->kanvasApp, $company)
+        );
     }
 
     public function test_run_setup_refuses_a_non_admin_an_outsider_approver_and_a_bad_country(): void
@@ -244,10 +281,37 @@ final class AccountingSetupToolsTest extends ScribeTestCase
         $this->assertNotContains('list_ecf_ranges', $usAp);
     }
 
+    public function test_ar_holds_the_po_intake_tools_only_for_a_company_with_the_po_mailbox(): void
+    {
+        $intake = [
+            'list_customer_pos_waiting',
+            'submit_customer_po',
+            'resolve_customer_po_line',
+            'adjust_customer_po_lines',
+            'send_customer_po_quote',
+        ];
+        $company = $this->freshCompany();
+        $agent = $this->accountingAgent($company, AccountsReceivableAgent::class, Users::factory()->create());
+
+        $before = $this->toolNames($this->handler(new AccountsReceivableAgent(), $agent));
+        $this->assertSame([], array_intersect($intake, $before));
+
+        new SetupCustomerPoIntakeAction($this->kanvasApp, $company, static::$cachedUser)->execute();
+
+        $ar = $this->handler(new AccountsReceivableAgent(), $agent);
+        $names = $this->toolNames($ar);
+        $this->assertSame($intake, array_values(array_intersect($intake, $names)));
+        $this->assertSame(count($names), count(array_unique($names)));
+        $this->assertSame([], $this->danglingToolNames(
+            $ar,
+            $intake,
+            'get|search|find|create|update|set|add|send|list|submit|resolve|adjust|confirm'
+        ));
+    }
+
     public function test_ar_can_set_up_a_billing_contact_and_share_a_document_link_without_dangling_tool_names(): void
     {
         $ar = $this->handler(new AccountsReceivableAgent(), $this->accountingAgent($this->freshCompany(), AccountsReceivableAgent::class, Users::factory()->create()));
-        $tools = new ReflectionMethod($ar, 'tools')->invoke($ar);
         $names = $this->toolNames($ar);
 
         $added = ['get_document_link', 'create_person', 'link_person_to_organization', 'tag_person', 'list_organization_people'];
@@ -255,9 +319,26 @@ final class AccountingSetupToolsTest extends ScribeTestCase
             $this->assertContains($name, $names);
         }
 
+        $this->assertSame([], $this->danglingToolNames(
+            $ar,
+            [...$added, 'send_invoice', 'send_quote'],
+            'get|search|find|create|update|set|add|send|list|upload|cancel|reschedule|reassign|stop|read|link|tag'
+        ));
+
+        $this->assertNotContains('get_document_link', $this->toolNames($this->handler(new AccountsPayableAgent(), $this->accountingAgent($this->freshCompany(), AccountsPayableAgent::class, Users::factory()->create()))));
+    }
+
+    /**
+     * Tool names the descriptions of `$of` send the model to that the agent does not hold.
+     *
+     * @param list<string> $of
+     * @return list<string>
+     */
+    private function danglingToolNames(object $handler, array $of, string $verbs): array
+    {
         $prose = '';
-        foreach ($tools as $tool) {
-            if (! in_array($tool->getName(), [...$added, 'send_invoice', 'send_quote'], true)) {
+        foreach (new ReflectionMethod($handler, 'tools')->invoke($handler) as $tool) {
+            if (! in_array($tool->getName(), $of, true)) {
                 continue;
             }
             $prose .= ' ' . $tool->getDescription();
@@ -266,10 +347,9 @@ final class AccountingSetupToolsTest extends ScribeTestCase
             }
         }
 
-        preg_match_all('/\b(?:get|search|find|create|update|set|add|send|list|upload|cancel|reschedule|reassign|stop|read|link|tag)_[a-z0-9_]+\b/', $prose, $matches);
-        $this->assertSame([], array_values(array_diff(array_unique($matches[0]), $names)));
+        preg_match_all('/\b(?:' . $verbs . ')_[a-z0-9_]+\b/', $prose, $matches);
 
-        $this->assertNotContains('get_document_link', $this->toolNames($this->handler(new AccountsPayableAgent(), $this->accountingAgent($this->freshCompany(), AccountsPayableAgent::class, Users::factory()->create()))));
+        return array_values(array_diff(array_unique($matches[0]), $this->toolNames($handler)));
     }
 
     /**
