@@ -45,6 +45,15 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **A message can say where it goes.** `sendMessageToPeopleContact` (`CreatePeopleConversationMessageAction`)
+  posts a teammate's message in the person's conversation on that medium with that contact's
+  address (the transport's `conversation()` slug, the channel the answer arrives on), attaches it
+  to the person's channel and their lead's, and puts `recipient: {channel, contact_id}` on it
+  (`MessageRecipient`). It sends nothing itself: posting it is the `updated` event
+  `DeliverHumanReplyActivity` runs on. `DeliverConversationMessageAction` reads the mark ahead of
+  the message's verb and the person's first contact, so the medium and the address are the ones
+  named whatever vendor carries them. A mark whose contact is gone fails the delivery; it is never
+  sent to another address.
 - `send()` returns an `Operation`: the request, and one delivery per channel with its status. A
   channel with no connection, a switched-off connection and a recipient who asked not to be
   contacted are **failed or skipped deliveries on the operation, not exceptions**.
