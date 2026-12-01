@@ -74,7 +74,11 @@ class DynamicSubAgentTool extends Tool
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
 
-        $message = $agent->chat(new UserMessage($request))->getMessage();
+        try {
+            $message = $agent->chat(new UserMessage($request))->getMessage();
+        } finally {
+            $agent->closeToolResources();
+        }
 
         return ChatHelper::extractReportFromResponse($message?->getContent() ?? '');
     }
