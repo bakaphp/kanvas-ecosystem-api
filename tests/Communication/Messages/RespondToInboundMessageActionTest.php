@@ -22,6 +22,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
@@ -664,7 +665,7 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $this->respond($channel, $inbound);
 
-        $this->assertSame('Is it still available?', $this->lastPrompt());
+        $this->assertSame('Is it still available?', SentAt::unprefix($this->lastPrompt()));
     }
 
     /**
