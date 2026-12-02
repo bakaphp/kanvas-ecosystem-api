@@ -1,0 +1,243 @@
+# Customer PO intake
+
+Loads when work touches `src/Domains/Scribe/SalesOrders/Intake/`. A customer's purchase order (PDF, photo, CSV,
+Excel, or typed in an email) becomes the seller's **sales order** for it. Once confirmed, it becomes the client's
+own order and the ERP's quote. Plan and decisions: `docs/accounting/customer-po-intake-plan.md`.
+
+## The record is a Scribe sales order
+
+The document the customer sends is their purchase order. The record we keep is a `SalesOrder` with
+`po_source = customer_po`, never a Scribe `PurchaseOrder`: that one is what *we* issue to vendors, and bill
+matching reads it. The screen labels it "Customer PO 3848 (SO-000123)".
+
+| | Sales order | Order |
+|---|---|---|
+| Company | the **seller** (Copic) | the **client's own company** (Art Supply Depo) when it has one, else the **seller's** |
+| Made by | `ReceiveCustomerPoAction` | `CreateClientOrderFromSalesOrderAction`, after confirm |
+| Holds | per line the variant and the `match` (pack size, price asked vs ours, stock, flags), the review, the source file | lines at the confirmed prices, `poNumber`, `ship_to`, item `warehouses_id` |
+| Link | `sales_orders.order_id` | `metadata.customer_po.sales_order_id` + `seller_companies_id` |
+
+**One rule decides what a portal changes, for a PO and for an accepted quote alike** (Max, 2026-11-30):
+
+| The customer's organization | Price | Where the order lives |
+|---|---|---|
+| Linked to a company (a portal client) | that client's own price list | the client's company |
+| Not linked | the seller's catalog price (`price_source = default`) | the seller's company, for the customer's person |
+
+Nothing stops because a customer has no company, and nothing here ever creates one: a client company comes from
+the approval process or the ERP customer sync. The sales order, the invoice, the taxes (`tax_id` is on the
+organization) and the ERP document are the seller's either way. `CustomerPoClientResolver` tries the portal
+clients first, then the seller's other customers by a targeted query (a company can have 40,000 organizations:
+never load them to search).
+
+The customer is the client's **Organization** on the seller's books, linked to its company through
+`organizations.linked_companies_id`. That link is the platform standard for "this organization is that company":
+read it with `Organization::linkedCompany` / `forLinkedCompany()` and write it only with
+`LinkOrganizationToCompanyAction`. Never match by name, email or an ERP id. The NetSuite customer syncs write it.
+Customer item codes a person taught the intake are remembered on that Organization
+(`customer_po_item_references`), never on the client's company: that belongs to another tenant.
+
+## Two doors, one action
+
+- **PO mailbox.** A second receiver on `ScribePdfInboundWebhookJob` (`scribe_po_inbox`, see Setup below), so
+  the accounting inbox's pipeline runs on it: stored attachments,
+  `ProcessAccountingPdfJob`, the classifier, the ingest log and its dedupe. On this mailbox:
+  - A PDF or picture is read by the classifier, and its extraction is the PO. There is no second PDF reader.
+  - A spreadsheet or CSV skips the classifier and is read by the column map.
+  - A document that is not a `customer_po` is refused, never filed as a bill.
+  - An email with nothing attached is the PO text (`ReceiveCustomerPoTextJob`).
+- **Agents.**
+  - `submit_customer_po` runs the same action for a file or text handed over in Slack, the console or chat.
+  - `resolve_customer_po_line` settles a line the catalog could not match or read.
+  - `adjust_customer_po_lines` adds a product, changes a quantity or removes a line.
+  - `send_customer_po_quote` re-sends a refused quote.
+
+No agent task is made. The mailbox's owner gets a mail (`CustomerPoIntakeNotifier`): a sales order to review,
+a PO that needs a person (unreadable, unknown client), or a quote the ERP refused.
+
+## A PO that made no sales order waits on the inbox log
+
+Unknown client, unreadable file or a failed intake: no sales order, so the record is the `pdf_ingest_log` row
+(`customer_po`, `needs_review` or `failed`, nothing linked). `PdfIngestLog::scopeWaitingCustomerPo()` is the one
+definition of "waiting": the screen (`scribeCustomerPosWaiting`) and the agent (`list_customer_pos_waiting`) both
+read it, so never rebuild the filter beside it.
+
+- **A person finishes one by telling the agent the client.** `list_customer_pos_waiting` gives the row's file and
+  sender, `submit_customer_po` reads that file again with `customer_organization_id`. There is no mutation.
+- **The row closes itself.** `ReceiveCustomerPoAction` ends by running `SettleWaitingCustomerPoAction` whenever it
+  has a sales order (made, or already there): the company's waiting rows for that file are linked to it and
+  become `entity_created`, with what they waited for kept in `inbound_metadata.settled`. It matches by file row
+  as well as by content hash, because the inbox and the agent hash a file separately. A new door into the intake
+  gets this for free; a write that makes a customer-PO sales order around `ReceiveCustomerPoAction` does not.
+- **Who holds the tools.** The AR agent, and only for a company with the PO mailbox
+  (`AppliesAccountingReadiness::customerPoIntakeTools()`, `AccountingReadinessService::takesCustomerPos()`): the
+  list tool, `submit_customer_po`, `resolve_customer_po_line`, `adjust_customer_po_lines`,
+  `send_customer_po_quote`. They load together because each description sends the model to the others.
+- **Not covered:** a PO typed in the email with an unknown client writes no log row (the owner's email is its
+  only trace), and a row that is not a PO at all cannot be dismissed yet.
+
+Frontend handoff: `docs/accounting/customer-po-waiting-frontend-handoff.md`.
+
+## Scribe's confirmation is the approval
+
+The intake writes the review itself (`CustomerPoReviewService`, `review.source = customer_po_intake`), in the
+shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed by the PO's own line number:
+- an unmatched line (`line_N_product`). A code two products of the catalog share is one of these: the intake
+  never takes the first, it lists the candidates and waits. The line's other code, or the product a person chose
+  for this client before, settles it without asking.
+- an unreadable line (`line_N_unreadable`)
+- a price asked that differs from ours (`line_N_unit_price`)
+- a quantity that needs a person (`line_N_quantity`): a pack size it had to assume, or a quantity that is not a
+  multiple of the product's minimum order quantity. The difference says which.
+
+The stored shape is the one a PO checked against its quote uses (`po_value` / `quote_value`), but there is no
+quote here: the other side is our catalog and the client's prices. Anything that shows these to a person or an
+agent goes through `CustomerPoReviewService::forReader()` (`customer_wrote` / `we_have`), and asks
+`SalesOrder::reviewedByIntake()` rather than reading `review.source`.
+
+A list finds the POs waiting for a person with two real columns, since the review is JSON: `intake_source`
+(`email` / `chat`, null when the order was registered by hand; it is where the PO came from and outlives a voided
+review, unlike `reviewedByIntake()`) and `open_differences_count`, recomputed from `review` in the model's `saving`
+hook, so never write it and never update `review` with a query-builder `update()`. GraphQL exposes both as filter
+and sort columns, plus `intake`, `order`, `files` and each line's `variant` and `match`.
+
+A screen does what the agent tools do, through the same actions:
+- **Settle a line.** `resolveScribeCustomerPoLine` is `ResolveCustomerPoLineAction` with the product's id; the
+  products sharing the line's code are in the line's `match.candidates`.
+- **Change the lines.** `adjustScribeCustomerPoLines` is `AdjustCustomerPoLinesAction`: a list of add / update /
+  remove, applied together or not at all, only while the PO is Received and still reviewed by the intake. It
+  follows the shape of Souk's item corrections (`AdjustOrderItemsAction`), not `updateScribeSalesOrder`'s
+  replace-all, which is what drops every line's `match` and voids the review:
+  - A person gives a product and a quantity, never a price: the matcher prices the line
+    (`CustomerPoLineMatcher::match(chosen:)` takes the product as given, with no code lookup).
+  - Lines the call does not name are never rewritten, so their differences keep their resolutions.
+  - A line is named by its position. An added line takes a position no line of the PO ever had, because a
+    removed line's differences and its history entries stay under its number.
+  - A changed line keeps `match.line` as the customer wrote it and gets the `quantity_changed` flag; an added
+    one has an empty `match.line` and `added_by_seller`.
+  - Only the line's quantity difference follows a new quantity (opened, rewritten or closed). A removed line's
+    open differences close as "Removed by …".
+  - Each change is appended to the intake record (`line_changes`, GraphQL `intake.line_changes`) as the last
+    step under the row lock, so two people on one PO cannot lose each other's entry. The record is a custom
+    field, outside the order's transaction.
+  - `ResolveCustomerPoLineAction` and this action share `Actions\Concerns\ChangesCustomerPoLines`.
+- **Follow the quote.** `erp_quote` (`SalesOrder::erpQuote()`). Its status is the column `erp_quote_status`, a
+  filter column, so "quote failed" is a list: `pending` is written at confirmation when the seller has an ERP
+  (`SalesOrder::expectsErpQuote()`), `sent` or `failed` when the push answers (`recordQuote()`), null when no quote
+  is expected. The quote's number and the ERP's error stay in the `customer_po_quote` custom field. Never work the
+  status out from that field. `resendScribeCustomerPoQuote` sends it again, in the request, so the refusal comes
+  back as the error.
+- **A list row.** `lines_count` and `first_lines` (the first 3, `SalesOrder::firstLines()`) each cost one query for
+  the whole page; `lines` loads every line of every order. The per-order limit lives on the relation because
+  Lighthouse's `@limit(builder: true)` limits the page as a whole.
+- **Stage totals.** `scribeSalesOrderStages(intake_only)` (`SalesOrderStageSummaryService`): count and sum per
+  stage and currency, never added across currencies, always one company even under an app key. `intake_only`
+  keeps to the orders of this flow, a PO from the intake or an accepted quote (`SalesOrder::scopeFromIntakeOrQuote()`).
+  The grouping itself is `Support\Services\DocumentStatusTotalsService`, shared with `scribeQuoteStatusTotals`.
+- **One answer for several differences.** `resolveScribeSalesOrderDifferences` (`ResolveSalesOrderDifferencesAction`,
+  which the one-key action now calls): named keys, or every open difference an answer can settle. On a PO from
+  the intake a line with no product (`line_N_product`, `line_N_unreadable`) is refused when named and left open
+  otherwise: an answer would let the order be confirmed with a line that cannot be ordered.
+
+`ConfirmSalesOrderAction` is unchanged and refuses while any of them is open. The authorized signer is ticked
+when the PO came from the client itself. On confirm it queues `CreateClientOrderFromSalesOrderJob` after the
+commit.
+
+Getting to confirm:
+- **A line to fix.** `resolve_customer_po_line` sets the product, re-runs the matcher and closes the difference.
+- **A line to add, change or remove.** `adjust_customer_po_lines`, never `update_customer_order`.
+- **A price or quantity.** Scribe's `resolve_po_difference` records how it was settled; the seller's own
+  decision ("billed at our price") is an answer, with no written reply from the customer needed.
+- **Missing PO number or date.** The intake takes ours: the SO number, and the day it arrived
+  (`RegisterCustomerPoAction(referenceFromSystem: true)`).
+
+## An accepted quote joins the same flow
+
+Goods have a second way in. `ConvertQuoteToSalesOrderAction` (`Scribe/Quotes/Actions`, `convertScribeQuoteToSalesOrder`,
+`convert_quote_to_sales_order`) turns an ACCEPTED quote with at least one stocked product into a sales order:
+`po_source = accepted_quote`, `quote_id`, the quote's lines (unit price net of discount, the catalog product
+kept), reviewed with nothing open and the signer ticked, since it is our own quote and its acceptance is on
+record. The quote goes to `converted`; asked twice, it answers with the same sales order (`Quote::salesOrder`).
+- **Stocked** is `QuoteLine::catalogVariantId()`: `metadata.variant_id`, else the line's accounting item's
+  `inventory_variant_id`. A line typed by hand is a service. One stocked line is enough (`Quote::hasStockedProducts()`).
+- A quote of services only is refused here and converts to an invoice as before; a SOW quote is billed by its
+  schedule. Nothing routes automatically: a person or the agent asks for the conversion.
+- From there it is this flow: `SalesOrder::becomesAnOrder()` (intake or accepted quote) is what
+  `ConfirmSalesOrderAction` and `CreateClientOrderFromSalesOrderAction` ask.
+- The order carries the lines that name a product; a quote's service lines stay on the sales order and its
+  invoice. The quote's number is never passed on as the customer's PO number.
+
+## Confirm → client order → quote, once
+
+The job locks the sales order row, reuses `order_id`, makes the client's order only when there is none, and
+pushes the quote through the ERP contract after.
+- **Orders span two databases** (`accounting`, `commerce`). An order made by a run that died before the link
+  was saved is found by `metadata.customer_po.sales_order_id`, not made twice.
+- **The order is made like a portal checkout** (`CreateOrderAction`, `COMPLETED`/`PENDING`, `manual`):
+  - It is placed for the sender when they are a user of the client company, otherwise for the client's owner.
+  - Workflows are **off**: the order-created workflow would push a quote for the user's current company.
+    `ErpCatalog::pushQuote()` names the client.
+- **No ERP: a draft invoice instead.** `CreateInvoiceForSalesOrderAction` makes one draft invoice for the order
+  (`invoices.order_id`), once: an accepted quote billed line for line as quoted (services, discounts and taxes),
+  a PO at the confirmed prices. No payment link and nothing issued: a person does both. A seller with an ERP is
+  invoiced there, so it never runs for it.
+- **The ERP quote names the customer organization** (`ErpCatalog::pushQuote(Order, Organization)`): the ERP
+  customer is the seller's client, portal or not. NetSuite reads its customer id on the organization, then on
+  the portal company (`NetSuiteErpCatalog::customerIdFor()`).
+- **A refused quote** is recorded in the `customer_po_quote` custom field and retried. When the retries run out
+  the owner is told, and `send_customer_po_quote` sends it again. The NetSuite push is safe to repeat: an
+  already-quoted order is skipped, and the estimate's `externalId` is the order uuid, looked up before every add.
+- **Editing the sales order's lines afterwards** (`UpdateSalesOrderAction` replaces them) drops their `match`.
+  The client order then finds each variant again by SKU, and a line naming no product of the seller stops it.
+
+## The ERP is a contract
+
+Code under Scribe never imports a connector. `Contracts\ErpCatalog` is what the intake needs:
+- find and import an item
+- check the client is linked and when its prices were synced
+- refresh the client's prices
+- push a quote
+
+`config/scribe.php` (`customer_po_erp_catalogs`) maps the app setting `customer_po_erp` to the connector's class,
+built through `AllowedClass::resolve`. With no ERP the intake still works: it can't import or quote, and confirm
+only makes the client order. A NetSuite sales order made from the quote updates the same client order
+(`PullNetSuiteSalesOrderToOrderAction`, lookup by `createdFrom`). Nothing pulls them back on its own yet.
+
+## Prices, stock, layouts
+
+- **Prices** are the client's own channel (`souk_company_custom_channel_pricing`), filled by the ERP's customer
+  item sync. They are refreshed only when older than `customer_po_price_max_age_hours` (48).
+- **Stock** is read and allocated at the default warehouse; the line keeps its `warehouses_id`.
+- **Quantities** are eaches. "2 boxes - 6 items" is 6 for the line. A pack size the intake had to assume is a
+  difference, never silently used.
+- **Layouts.** A table goes through `MappedCsvService` with a column map:
+  - the saved `FilesystemMapper` for that header (`customer-po:{organization uuid|shared}:{sha1 header}`);
+  - else one the model proposes, saved only when the GTINs check and the totals add up.
+
+  Never add a per-customer parser.
+- **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`). The inbox log's
+  hash is used when there is one, so the file is not read twice.
+
+## Setup: opt-in, never part of the accounting setup
+
+The mailbox is a `receiver_webhooks` row (`scribe_po_inbox`, `inbox_address`, `route_id`), not a setting. It is
+a second inbox beside the accounting one, and a PO sent to the accounting inbox only becomes an AR agent task
+(the two are compared in `src/Domains/Scribe/CLAUDE.md`, "The two company inboxes"). A
+company gets it by picking the **Customer purchase orders** card in onboarding (`global.json`, slug
+`customer_purchase_orders`, `config.setup: "customer_po"`). Completing onboarding runs
+`CustomerPoOnboardingSetupHook` → `SetupCustomerPoIntakeAction`:
+- The completing admin owns the mailbox and gets its mails.
+- The address is `orders@…`, chosen by the same rules as the accounting inbox (`ScribeInboxEnum::CUSTOMER_PO`).
+- The ERP is written as the company's own `customer_po_erp`, taken from the integration it has active. The app
+  setting is only a fallback, so one company's onboarding never chooses for the rest of the app.
+
+There is no setup mutation and nothing at company creation. The card's two steps close on its own readiness keys,
+`po_inbox` and `po_erp` (`AccountingReadinessService::customerPoIntake()`, through
+`SyncAccountingSetupPlanAction(setup: 'customer_po')`), never through the AP/AR `check()`. A missing Mailgun route
+leaves `po_inbox` degraded without failing the setup, as for the accounting inbox.
+
+A company already past onboarding runs the same action by asking for it: `run_accounting_setup` with
+`customer_po: true` (the person asking owns the mailbox), or
+`kanvas-scribe:setup-accounting {app} {company} --customer-po` for support (the approver owns it). The owner is
+set when the mailbox is created and a later run never changes it.
+

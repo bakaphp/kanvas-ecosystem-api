@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\Items;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Scribe\Items\Actions\CreateItemAction;
 use Kanvas\Scribe\Items\Actions\UpdateItemAction;
 use Kanvas\Scribe\Items\DataTransferObject\Item as ItemData;
@@ -15,31 +15,29 @@ use Kanvas\Scribe\Items\Models\Item;
 
 class ItemMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): Item
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new CreateItemAction(
-            data: $this->buildData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
     public function update(mixed $rootValue, array $request): Item
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Item $item */
-        $item = Item::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $item = Item::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new UpdateItemAction(
             item: $item,
-            data: $this->buildData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 

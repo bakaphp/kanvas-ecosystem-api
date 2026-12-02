@@ -9,9 +9,12 @@ namespace Kanvas\Scribe\PdfIngest\Enums;
  * finishes; everything else is the outcome of routing.
  *
  *   pending                   → just received, not yet processed (extractor hasn't run)
- *   entity_created            → routed to a Scribe entity (Expense draft, or a Bill submitted for approval)
+ *   entity_created            → routed to a Scribe entity (Expense draft, a Bill submitted for approval, or on the
+ *                                PO inbox the sales order of a customer PO)
  *   needs_review              → a Bill was created but left DRAFT: vendor or GL could not be resolved
- *                                (the reason is in rejected_reason and on the bill's metadata.ingest)
+ *                                (the reason is in rejected_reason and on the bill's metadata.ingest). On the PO
+ *                                inbox: a customer PO that made no sales order, so nothing is linked
+ *                                (PdfIngestLog::scopeWaitingCustomerPo)
  *   awaiting_bill_support     → legacy: a vendor_invoice logged before bills existed; BackfillPdfIngestedBillsAction
  *                                promotes these rows, nothing writes the status any more
  *   quote_inbound_logged      → classified as vendor_quote; informational, no entity

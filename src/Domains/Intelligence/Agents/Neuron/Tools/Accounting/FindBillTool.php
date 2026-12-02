@@ -73,7 +73,7 @@ class FindBillTool extends Tool
         return [
             'found' => true,
             'bill_number' => $bill->bill_number,
-            'vendor' => $bill->vendor_display_name,
+            'vendor' => $bill->partyName(),
             'document_status' => $bill->document_status->value,
             'collection_state' => $bill->collection_state?->value,
             'currency' => $bill->currency,

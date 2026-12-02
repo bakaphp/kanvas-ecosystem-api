@@ -21,9 +21,7 @@ final class PdfServiceTest extends TestCase
     {
         parent::setUp();
 
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
     }
 
     public function testHtmlToPdfKeepsCallerFileNameAndDeletesTempFile(): void

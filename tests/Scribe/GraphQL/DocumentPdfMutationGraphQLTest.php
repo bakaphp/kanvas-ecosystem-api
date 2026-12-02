@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Scribe\GraphQL;
 
 use Illuminate\Support\Carbon;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
 use Kanvas\Scribe\Quotes\Actions\CreateQuoteAction;
 use Kanvas\Scribe\Quotes\DataTransferObject\Quote as QuoteData;
@@ -20,9 +19,7 @@ class DocumentPdfMutationGraphQLTest extends ScribeTestCase
     {
         parent::setUp();
 
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
     }
 
     public function test_generate_quote_pdf_mutation_returns_the_attached_file(): void

@@ -46,6 +46,27 @@ final class DocumentTotals
     }
 
     /**
+     * The same totals straight from a document's line DTOs (the ones using `HasLineAmounts`).
+     *
+     * @param iterable<object> $lines
+     * @return array{0: array{subtotal: float, tax: float, discount: float, total: float}, 1: array{subtotal: float, tax: float, discount: float, total: float}}
+     */
+    public static function ofLines(iterable $lines, float|string $fxRate): array
+    {
+        $amounts = [];
+
+        foreach ($lines as $line) {
+            $amounts[] = [
+                'subtotal' => $line->lineSubtotalNative(),
+                'tax' => $line->tax_amount_native,
+                'discount' => $line->discount_amount_native,
+            ];
+        }
+
+        return self::compute($amounts, $fxRate);
+    }
+
+    /**
      * @return array{subtotal: float, tax: float, discount: float, total: float}
      */
     private static function assemble(float $subtotal, float $tax, float $discount): array

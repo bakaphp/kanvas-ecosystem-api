@@ -54,6 +54,7 @@ extend type Query @guard {
         product_id: ID
         date: Date
         reference: String
+        status: EventBookingStatus
     ): [EventBooking!]!
         @paginate(
             defaultCount: 100

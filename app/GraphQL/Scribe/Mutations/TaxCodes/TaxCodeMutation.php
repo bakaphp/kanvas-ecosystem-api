@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\TaxCodes;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Scribe\TaxCodes\Actions\CreateTaxCodeAction;
 use Kanvas\Scribe\TaxCodes\Actions\UpdateTaxCodeAction;
 use Kanvas\Scribe\TaxCodes\DataTransferObject\TaxCode as TaxCodeData;
@@ -15,11 +15,11 @@ use Spatie\LaravelData\DataCollection;
 
 class TaxCodeMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): TaxCode
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
         $input = $request['input'];
 
         $rates = isset($input['rates']) ? new DataCollection(TaxRateData::class, array_map(
@@ -37,8 +37,8 @@ class TaxCodeMutation
 
         return new CreateTaxCodeAction(
             data: new TaxCodeData(
-                app: $app,
-                company: $company,
+                app: $ctx->app,
+                company: $ctx->company,
                 code: (string) $input['code'],
                 name: (string) $input['name'],
                 jurisdiction: $input['jurisdiction'] ?? null,
@@ -48,25 +48,23 @@ class TaxCodeMutation
                 metadata: $input['metadata'] ?? null,
                 rates: $rates,
             ),
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 
     public function update(mixed $rootValue, array $request): TaxCode
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
         $input = $request['input'];
 
         /** @var TaxCode $taxCode */
-        $taxCode = TaxCode::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $taxCode = TaxCode::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new UpdateTaxCodeAction(
             taxCode: $taxCode,
             data: new TaxCodeData(
-                app: $app,
-                company: $company,
+                app: $ctx->app,
+                company: $ctx->company,
                 code: (string) $input['code'],
                 name: (string) $input['name'],
                 jurisdiction: $input['jurisdiction'] ?? null,
@@ -75,7 +73,7 @@ class TaxCodeMutation
                 external_id: $input['external_id'] ?? null,
                 metadata: $input['metadata'] ?? null,
             ),
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 }

@@ -6,9 +6,13 @@ namespace App\GraphQL\Event\Mutations\Passes;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Support\Str;
+use Illuminate\Support\Carbon;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventVersion;
+use Kanvas\Event\Participants\Models\ParticipantPass;
+use Kanvas\Event\Passes\Actions\FindPassByCodeAction;
 use Kanvas\Event\Passes\Jobs\GenerateEventInviteCodesJob;
+use Kanvas\Event\Reports\Services\EventReportAccess;
 use Kanvas\Exceptions\ValidationException;
 
 class EventInviteCodeMutation
@@ -22,6 +26,7 @@ class EventInviteCodeMutation
     public function generate(mixed $root, array $request): array
     {
         $ctx = $this->actingContext();
+        EventReportAccess::authorizeManagement($ctx->user);
         $input = $request['input'];
         $quantity = (int) $input['quantity'];
 
@@ -65,6 +70,25 @@ class EventInviteCodeMutation
             'queued' => $quantity,
             'message' => 'Invite code generation queued.',
         ];
+    }
+
+    public function revoke(mixed $root, array $request): ParticipantPass
+    {
+        $ctx = $this->actingContext();
+        EventReportAccess::authorizeManagement($ctx->user);
+
+        $event = Event::getByIdFromCompanyApp((int) $request['event_id'], $ctx->company, $ctx->app);
+        $pass = new FindPassByCodeAction($ctx->app, $ctx->company, (string) $request['code'])->execute();
+
+        if ($pass === null || ! $pass->event_wide || (int) $pass->event_id !== $event->getId()) {
+            throw new ValidationException('Invite code not found for this event.');
+        }
+
+        if ($pass->revoked_at === null) {
+            $pass->update(['revoked_at' => Carbon::now()]);
+        }
+
+        return $pass;
     }
 
     private function normalizePrefix(?string $prefix): ?string

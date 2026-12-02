@@ -16,6 +16,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Souk\Orders\Models\Order;
+use NetSuite\Classes\RecordRef;
 use Tests\Connectors\NetSuite\Concerns\BuildsNetSuiteRecords;
 use Tests\TestCase;
 
@@ -103,6 +104,58 @@ class PullNetSuiteSalesOrderToOrderActionTest extends TestCase
 
         $this->assertSame($first->getId(), $second->getId());
         $this->assertEquals(5, (float) $second->items()->first()->quantity);
+    }
+
+    public function testASalesOrderMadeFromOurQuoteUpdatesTheQuotedOrderOnTheClient(): void
+    {
+        $barcode = $this->barcode('05');
+        $quoted = $this->quotedClientOrder($barcode, sellerId: $this->company->getId());
+
+        $salesOrder = $this->netsuiteSalesOrder('SO' . $this->run, 'C' . $this->run, [[$barcode, 'Moss', 4, 3.14]]);
+        $salesOrder->createdFrom = new RecordRef();
+        $salesOrder->createdFrom->internalId = 'Q' . $this->run;
+
+        $order = $this->action()->execute('SO' . $this->run);
+
+        $this->assertSame($quoted->getId(), $order->getId());
+        $this->assertSame((int) $quoted->companies_id, (int) $order->companies_id, 'The order stays the client\'s.');
+        $this->assertEquals(4, (float) $order->items()->first()->quantity);
+        $this->assertSame('SO' . $this->run, (string) $order->get(CustomFieldEnum::NET_SUITE_SALES_ORDER_ID->value));
+    }
+
+    public function testAQuoteAnotherSellerMadeIsNotTakenForOurs(): void
+    {
+        $barcode = $this->barcode('06');
+        $quoted = $this->quotedClientOrder($barcode, sellerId: $this->company->getId() + 1000000);
+
+        $salesOrder = $this->netsuiteSalesOrder('SO' . $this->run, 'C' . $this->run, [[$barcode, 'Moss', 4, 3.14]]);
+        $salesOrder->createdFrom = new RecordRef();
+        $salesOrder->createdFrom->internalId = 'Q' . $this->run;
+
+        $order = $this->action()->execute('SO' . $this->run);
+
+        $this->assertNotSame($quoted->getId(), $order->getId());
+        $this->assertSame($this->company->getId(), (int) $order->companies_id);
+    }
+
+    /**
+     * What approving a customer PO leaves behind: an order on the client's company, quoted in NetSuite by the
+     * seller named in its metadata. Built from a pulled order moved to another company, so it has real lines.
+     */
+    private function quotedClientOrder(string $barcode, int $sellerId): Order
+    {
+        $this->seedCatalogProduct($barcode, 'Copic Sketch Marker Moss');
+        $this->netsuiteSalesOrder('SOSEED' . $this->run, 'C' . $this->run, [[$barcode, 'Moss', 3, 3.14]]);
+        $order = $this->action()->execute('SOSEED' . $this->run);
+        $order->del(CustomFieldEnum::NET_SUITE_SALES_ORDER_ID->value);
+
+        $client = Companies::factory()->create(['users_id' => auth()->id(), 'is_active' => 1]);
+        $order->companies_id = $client->getId();
+        $order->metadata = [...(array) $order->metadata, 'customer_po' => ['seller_companies_id' => $sellerId]];
+        $order->saveOrFail();
+        $order->set(CustomFieldEnum::NET_SUITE_QUOTE_ID->value, 'Q' . $this->run);
+
+        return $order;
     }
 
     public function testAProductNetSuiteCannotGiveStopsTheImportBeforeAnyOrderIsWritten(): void

@@ -6,20 +6,18 @@ namespace Kanvas\Scribe\Expenses\Models;
 
 use Baka\Casts\Json;
 use Baka\Observers\ClearsLightHouseCacheObserver;
-use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
-use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Traits\HasApprovals;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Payments\Models\PaymentMethods;
 use Kanvas\Scribe\Banking\Models\BankAccount;
+use Kanvas\Scribe\Concerns\IsSearchableDocument;
 use Kanvas\Scribe\Expenses\Enums\ExpensePaidByEnum;
 use Kanvas\Scribe\Expenses\Enums\ExpenseReimbursementStatusEnum;
 use Kanvas\Scribe\Expenses\Enums\ExpenseStatusEnum;
@@ -83,9 +81,7 @@ use Override;
 class Expense extends BaseModel
 {
     use HasApprovals;
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use IsSearchableDocument;
     use EmitsLedgerEventsForEntity;
     use HasLightHouseCache;
     use UuidTrait;
@@ -169,21 +165,6 @@ class Expense extends BaseModel
         return 'Scribe';
     }
 
-    public function searchableAs(): string
-    {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
-        $customIndex = $app->get('app_custom_scribe_expense_index') ?? null;
-
-        return config('scout.prefix') . ($customIndex ?? 'scribe_expense_index');
-    }
-
-    #[Override]
-    public function shouldBeSearchable(): bool
-    {
-        return ! $this->isDeleted();
-    }
-
     public function toSearchableArray(): array
     {
         return [
@@ -248,28 +229,19 @@ class Expense extends BaseModel
         ];
     }
 
-    public static function search($query = '', $callback = null)
-    {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
-
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
-        }
-
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options([
-                'query_by' => 'expense_number,vendor_display_name,vendor_legal_name,vendor_email,vendor_tax_id,external_id',
-            ]);
-        }
-
-        return $searchQuery;
-    }
-
     #[Override]
     public function getGraphTypeName(): string
     {
         return 'ScribeExpense';
+    }
+
+    protected static function searchIndexSlug(): string
+    {
+        return 'expense';
+    }
+
+    protected static function searchQueryBy(): string
+    {
+        return 'expense_number,vendor_display_name,vendor_legal_name,vendor_email,vendor_tax_id,external_id';
     }
 }

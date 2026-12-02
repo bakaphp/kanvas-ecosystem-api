@@ -33,6 +33,17 @@ Key sections you'll touch most:
 - **Migrations** land in `database/migrations/Scribe/` (the folder name follows the domain namespace, not the DB name).
 - **GraphQL schemas** land in `graphql/schemas/Scribe/` per the convention enforced by `graphql/schemas/CLAUDE.md`.
 - **JE composer services** are per-sub-ledger: `InvoiceJournalEntryComposer`, `BillJournalEntryComposer`, `ExpenseJournalEntryComposer`, etc. They live in their sub-ledger folder (`Scribe/Invoices/Services/`, `Scribe/Bills/Services/`, etc.). Every sub-ledger Action that creates/issues/voids/refunds a transaction calls `PostJournalEntryAction($composer->compose($entity))` at the end. No exceptions — enforced by coverage test.
+- **Shared pieces a new document reuses, never copies:** search is `Concerns\IsSearchableDocument` with two
+  hooks, `searchIndexSlug()` (the index name) and `searchQueryBy()`; the tenant scope itself is the platform's
+  `Kanvas\Search\Concerns\SearchesWithinTenant`, location-aware like the list queries; a priced line DTO
+  uses `Support\Concerns\HasLineAmounts` and its header totals are `DocumentTotals::ofLines()`; a PDF service
+  prints and files its document through `Documents\Concerns\AttachesRenderedPdf` (`render()`, `fileName()`,
+  `pdfDocument()`, a `FIELD_NAME` constant); a bill's vendor snapshot is `Bills\Actions\Concerns\FreezesVendorSnapshot`
+  and an invoice's is `FreezesBillableSnapshot`; a report row is `ReportLineItem::forAccount()`. A resolver gets
+  app, user and company from `ResolvesActingContext`, never from `app(Apps::class)` / `auth()->user()`, and a
+  payment input's method, day, bank account and proof file from `App\GraphQL\Scribe\Concerns\ReadsPaymentInput`
+  (the bank account and the file are looked up in the caller's company, never passed on as a bare id). An amount
+  is checked against a balance or a credit with `Money::exceeds()`, the one place the stored-scale tolerance lives.
 - **State machines** are per-entity (`InvoiceStateMachine`, `BillStateMachine`, `ExpenseStateMachine`) and gate every status transition. Direct `$invoice->document_status = 'paid'; save()` is banned via observer.
 - **Two-axis status**: every transaction has a `document_status` (the document state — draft/issued/sent/paid/voided) AND a `collection_state` (the collections lens — current/overdue/disputed/uncollectible) for AR/AP entities. Computed separately, refreshed by the daily aging job.
 
@@ -116,7 +127,58 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   `payment-receipt-received-by`; the signature and seal are company files named `payment_receipt_signature` and
   `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
   left out stays, an empty name clears it) and `scribePaymentReceiptSettings` reads them. The AR agent's `generate_payment_receipt` issues it right after
-  `apply_ar_payment`.
+  `apply_ar_payment`; a person issues it with `issueScribePaymentReceipt(payment_id)`. Both go through
+  `CreatePaymentReceiptAction` + `PaymentReceiptPdfService::existingOrGenerate()`, so a second ask returns the same
+  receipt and PDF. GraphQL reads it as `ScribePaymentReceipt` (`scribePaymentReceipts`, `ScribePayment.receipt`, the
+  PDF in `files` as `payment_receipt_pdf`). Not the same file as the payer's proof (transfer slip, cheque photo),
+  which is attached to the payment as `Payment::PROOF_FILE` (`receipt`) by `proof_filesystem_id` on
+  `ScribeAllocatePaymentInput`, for invoices and bills alike. A receipt reaches the customer as a plain emailed
+  PDF (`SendPaymentReceiptAction`: `sendScribePaymentReceipt`, or the AR agent's `send_payment_receipt` while a
+  person is asking and only to addresses on file for the customer), never automatically; it defaults to the
+  customer's billing contacts and records `sent_at` / `sent_to`. That is a deliberate, temporary exception to the
+  engagement-only rule (Max, 2026-12-01). `DocumentPdfMailerService` is the one PDF mailer, shared with
+  `SendPurchaseOrderAction`. A receipt of a payment with withholdings keeps `withheld` / `written_off` per
+  invoice and prints the withheld total, since the sum received is the net.
+- **One customer payment settles an invoice with money and with what is not money, in one journal entry.**
+  `AllocateInvoicePaymentAction` takes `adjustments` (`PaymentAdjustment::writeOff()` / `::withholding()`): each
+  becomes its own allocation row with the payment's id and `source_type` `write_off` / `withholding`, which
+  never counts against what the payment is worth (`AllocationSourceTypeEnum::isNonCash()`,
+  `GuardsPaymentAllocation`). A write-off is capped by the company setting `scribe-payment-write-off-limit`
+  (ledger currency, 1.00 when unset) and posts to bank fees, discounts or bad debt by its reason. Tax a customer
+  withheld posts to `Sales Tax Withheld by Customers` (1620) / `Income Tax Withheld by Customers` (1630), assets
+  seeded in every chart (`kanvas-scribe:backfill-chart-accounts` for companies set up before them); the payment
+  is the net and the invoice closes on the gross. The types are country-neutral: in the DR they are the ITBIS
+  and ISR retentions.
+- **Money beyond an invoice, or before one, is the customer's credit, and the payment row is the credit.**
+  `keepExcessAsCredit` books the excess to `Customer Overpayments`; `RecordCustomerPrepaymentAction` books money
+  with no invoice to `Customer Prepayments`. The payment's `metadata.customer_credit` names the customer and the
+  account (`CustomerCreditService`, which also answers what is left: worth minus cash allocations minus
+  refunds, 0 unless the payment is cleared). `ApplyCustomerCreditAction` pays a later invoice of the same
+  customer and currency with it (Dr the liability, Cr AR, an `overpayment` / `prepayment` allocation under the
+  credit's payment id); `RefundCustomerCreditAction` returns it as an outbound payment. Without the flag an
+  overpayment is still refused. Two guards: `metadata.customer_credit` and `metadata.refund_of_payment_id` are
+  written only by these actions, and a payment's metadata can arrive from a caller, so every action that takes
+  caller metadata passes it through `CustomerCreditService::withoutReservedKeys()` (a forged key would invent a
+  credit, or have a reversal hand credit to another company's payment); and an imported invoice (`origin`
+  external) takes neither an overpayment nor a credit, because it posts no entry here and the liability would
+  move with nothing booked behind it.
+- **A foreign invoice's exchange difference is booked when it is paid.** AR clears at the invoice's rate, the
+  money is valued at the payment day's rate (given, else published, else the invoice's own and no difference),
+  and the gap goes to `Realized FX Gain/Loss` as a line in the ledger's currency. Only for money recorded by the
+  allocation itself; a payment recorded elsewhere keeps its own rate.
+- **A payment is taken back only through `ReversePaymentAction`** (`reverseScribePayment`, the agents'
+  `reverse_payment` while a person is asking). It mirrors every entry posted under the payment's id and flips
+  every active allocation carrying it, write-off, withholding and credit applications included (credit notes
+  stay), reopens the documents through `ReopensPaidInvoice`, and voids the receipt (`voided_at`, `void_reason`;
+  the number is never reused, a void receipt is not sent). A credit with a refund is refused until the refund is
+  reversed. Lock order there is payment, then documents by id.
+- **The AR agent records all of it too.** `apply_ar_payment` takes `sales_tax_withheld`, `income_tax_withheld`,
+  `write_off_amount` (+ `write_off_reason`) and `keep_excess_as_credit`; `amount` is always the money that
+  arrived. Money on account has its own tools, named so the model does not confuse it with the credit LIMIT
+  (`check_customer_credit`): `list_customer_money_on_account`, `apply_customer_money_on_account`,
+  `record_customer_prepayment`, and `refund_customer_money_on_account`, which loads only while a person is
+  asking because it records money going out. A refusal with a reason (`ValidationException`) reaches the model as
+  a failed result with the message, never as an exception.
 - **A company's SOW layouts are named versions with a switchable default.** Company-level template rows
   `scribe-sow-{version}` (`CompanySowTemplateService`), the default a pointer in the company setting
   `scribe_sow_default_template` (none = the app's stock `scribe-sow`), so switching never overwrites a layout. The AR
@@ -226,7 +288,30 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   timestamps (acceptance in 72 hours, where an order still unanswered past them counts against it, returns, right first time, shipping, documents package, perfect delivery,
   collection in the term and average days); the 4-hour hand-off is not measured because it has no event of its own.
   Tools `set_customer_credit_limit`, `check_customer_credit`, `release_shipping_documents` and `order_kpis`; GraphQL
-  `setScribeCustomerCreditLimit` (admin), `scribeCustomerCredit`, `releaseScribeDocuments` and `scribeOrderKpis`.
+  `setScribeCustomerCreditLimit` (admin), `scribeCustomerCredit`, `releaseScribeDocuments`, `scribeOrderKpis` and
+  `scribeSalesOrderStages` (count and total per stage and currency, for the tiles above a list).
+  A customer PO can also arrive by email or be handed to an agent: the **intake** reads it, matches it to the
+  catalog and registers the sales order with its review already written, and confirming it makes the client's
+  own Souk order and the ERP quote (`SalesOrders/Intake/CLAUDE.md`). An ACCEPTED quote with a stocked product
+  converts to a sales order (`ConvertQuoteToSalesOrderAction`, `po_source = accepted_quote`) and joins the same
+  flow; a quote of services still converts to an invoice.
+- **A person changes lines one at a time through one shared piece.** `Support\Services\DocumentLineChangeService`
+  applies a list of add / update / remove (`DocumentLineChange`, `LineOperationEnum`, GraphQL
+  `ScribeDocumentLineChangeInput`) to the lines of a quote or a draft invoice, whose line data are the same shape:
+  all or nothing, a product priced for the customer unless a price is given, a changed line's discount and tax
+  keeping their share, the history in `metadata.line_changes`. What is done with the result stays per document:
+  `AdjustQuoteLinesAction` never rewrites a quote, it builds the next revision (`CreateQuoteRevisionAction`,
+  `QuoteData::forRevision()`); `AdjustInvoiceLinesAction` rewrites a draft in place (`InvoiceData::forUpdate()`).
+  A customer PO's lines follow other rules (the price list decides) and keep `AdjustCustomerPoLinesAction`. A draft's
+  notes are set alone with `UpdateQuoteNotesAction` / `UpdateInvoiceNotesAction` (`Concerns\SetsDocumentNotes`): the
+  invoice one rewrites no line and leaves a pending approval alone, since a note is not what an approver signs off. A tax rate is read as it is stored: 18 and 0.18 both mean 18%.
+- **A draft invoice's content changes only through `EditDraftInvoiceAction`.** `UpdateInvoiceAction` only knows a
+  draft may be rewritten; this adds what makes it safe: a draft holding a fiscal number or already approved keeps
+  its content, one made by a billing schedule keeps its total, and an approval it waits on is withdrawn before the
+  edit and asked again after it (also when the edit fails). `updateScribeInvoice`, `adjustScribeInvoiceLines` and the
+  agent's `update_draft_invoice` all call it; never call `UpdateInvoiceAction` on a draft from a new entry point.
+  The one exception is an issued e-CF, which `updateScribeInvoice` still hands to `UpdateInvoiceAction` to be
+  corrected with notes.
 - **Regional compliance** (NCF for DR, CFDI for MX, NFE for BR, …) lives in a single `regional_compliance` JSON column on invoices/bills/quotes/sales_receipts, validated by per-country validator services in `Scribe/Regional/Validators/{Country}/{Code}Validator`. NOT custom fields (those are tenant-choice extensions); NOT dedicated DR-only columns (schema bloat).
 - **Electronic invoicing state is NOT in that JSON.** `regional_compliance.do_ecf` holds only the pre-issuance
   choices (`EcfCompliance::draftSettings()`: type, export, purchase order, withholding, foreign payment). From
@@ -246,6 +331,13 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   rejection burns the number unless `secuenciaUtilizada` is explicitly false. Deploy: `scribe:dr-fiscal-preflight`
   → migrate → `scribe:dr-fiscal-backfill` (test data only); `scribe:fiscal-resolve-stuck-submissions` runs every
   10 minutes.
+- **A screen reads an invoice's fiscal document through `ScribeInvoice.fiscal_document`** (`Invoice::fiscalDocument()`,
+  a `morphOne` on the current issued row, so a page of invoices costs one query; the same row
+  `EcfCompliance::current()` reads). The type is country-neutral (`ScribeFiscalDocument`: number, status, security
+  code, verification link, messages, environment), read-only, and its three derived values live on the model
+  (`qrUrl()`, `authorityMessages()`, `signedAt()`), which `EcfCompliance::project()` reads too. `regional_compliance`
+  on the invoice stays the pre-issuance choices only. The legal PDF is one of the invoice's `files`: `ecf_pdf` (the
+  provider's) or `ecf_invoice_pdf` (ours); `generateScribeInvoicePdf` renders the ordinary layout.
 - **WebPOS mapping facts learned on the test host (2026-11-10), each pinned by a mapper test.** `fedo.totales.totalIsrRetenido`
   must be sent or DGII observes 11174 (WebPOS sums item ITBIS withholding into the header, not ISR). An `OtraMoneda`
   `addInfo` group makes WebPOS drop the document with `received: false` and no message; it builds that block itself
@@ -302,6 +394,41 @@ renewals (`AppliesAccountingReadiness::accountingSetupTools()`). The e-CF provid
 requirement (connect `webpos` with its `rnc`, or `alanube`); an agent never takes provider credentials in chat. A new
 setup thing is a readiness key + an onboarding step + an agent tool, never a command or a separate screen; the
 `kanvas-scribe:setup-accounting` / `kanvas-scribe:ecf-sequence` commands are for support only.
+
+The customer PO intake has its own card (`customer_purchase_orders`, `setup: "customer_po"`): it makes the
+`orders@` PO mailbox and records the company's ERP, with its own readiness keys (`po_inbox`, `po_erp`); see
+`SalesOrders/Intake/CLAUDE.md`. The accounting setup never creates it by itself. A company already past
+onboarding gets it by asking for it: `run_accounting_setup` with `customer_po: true` (the person asking owns the
+mailbox) or `kanvas-scribe:setup-accounting {app} {company} --customer-po` (the approver owns it; with `--check`
+it only prints the PO readiness).
+
+### The two company inboxes
+
+Both are `receiver_webhooks` rows on one job (`ScribePdfInboundWebhookJob`), told apart by a flag in the
+receiver's configuration (`ScribeInboxEnum`). Each has its own address and its own Mailgun route. They are not
+interchangeable: which one a document is sent to decides what it becomes.
+
+| | Accounting inbox | Customer PO inbox |
+|---|---|---|
+| Address | `accounting@…` / `accounting-<company>@…` | `orders@…` / `orders-<company>@…` |
+| Receiver flag | `scribe_pdf_inbox` | `scribe_po_inbox` |
+| Created by | the accounting setup, always | the customer purchase orders card, or the setup when asked (above) |
+| Reads | PDF attachments only; the email body and every other file type are ignored (`no_pdf_attachments`) | PDF, photo, CSV, Excel, or a PO typed in the email with nothing attached |
+| Supplier invoice | a bill submitted for approval | refused |
+| Expense receipt | a draft expense | refused |
+| Bank statement | imported | refused |
+| Customer PO | a task for the AR agent, **no sales order** | a sales order to review, matched to the catalog and priced |
+| Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
+| Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
+
+The routing per document type is the matrix on `ProcessAccountingPdfAction`. An agent's own mailbox is a third
+thing: a conversation the agent answers through Communication, never this pipeline
+(`Connectors/Mailgun/CLAUDE.md`).
+
+An inbox address is stored on its receiver the first time and never recomputed, because vendors and the Mailgun
+route already use it. So an address made while `MAILGUN_DOMAIN` held something that is not a domain stays wrong
+after the setting is fixed, and the readiness still says `ready`: remove `inbox_address` from the receiver's
+configuration, keep `route_id`, and run the setup again, which repoints the same route.
 
 Rules: the accounting inbox needs a verified Mailgun domain on the company (the setup reports `inbox: failed`
 otherwise; everything else still runs). DR issuance refuses without the issuer RNC (`scribe-ecf-issuer-rnc`, written

@@ -34,6 +34,21 @@ class PushOrderToNetSuiteQuoteAction
         ?string $netsuiteCustomerId = null,
         bool $createCustomerIfNotExists = false
     ): array {
+        $existingQuoteId = $order->get(CustomFieldEnum::NET_SUITE_QUOTE_ID->value);
+
+        if (! empty($existingQuoteId)) {
+            return [
+                'success' => true,
+                'message' => 'Order is already a NetSuite quote',
+                'data' => [
+                    'netsuite_quote_id' => $existingQuoteId,
+                    'netsuite_quote_number' => $order->get(CustomFieldEnum::NET_SUITE_QUOTE_NUMBER->value),
+                    'kanvas_order_id' => $order->id,
+                    'kanvas_order_number' => $order->getOrderNumber(),
+                ],
+            ];
+        }
+
         try {
             // Validate order
             $this->validateOrder($order);

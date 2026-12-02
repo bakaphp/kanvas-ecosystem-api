@@ -112,6 +112,7 @@ class CreatePurchaseOrderTool extends Tool
 
         return [
             'created' => true,
+            'purchase_order_id' => $order->getId(),
             'order_number' => $order->order_number,
             'document_status' => $order->document_status->value,
             'order_total' => (float) $order->order_total,

@@ -48,6 +48,10 @@ type ScribePayment {
     reversed_by: User @belongsTo(relation: "reversedBy")
     reversal_reason: String
     metadata: Mixed
+    "Money of this payment the customer still has with the company: an overpayment or a prepayment no invoice has taken and that was not refunded. 0 for an ordinary payment."
+    customer_credit_available: Money! @method(name: "customerCreditAvailable")
+    "The receipt issued to the customer for this payment; null until one is issued."
+    receipt: ScribePaymentReceipt @hasOne(relation: "receipt")
     user: User @belongsTo(relation: "user")
     company: Company! @belongsTo(relation: "company")
     files: [Filesystem!]!
@@ -69,6 +73,58 @@ input ScribeAllocatePaymentInput {
     paid_at: DateTime
     source: String
     metadata: Mixed
+    "An uploaded file proving the payment (transfer slip, cheque photo, card receipt). It is attached to the payment under the name receipt."
+    proof_filesystem_id: Int
+    "Invoice payments only. Closes the last of the balance without money, up to the company's write-off limit."
+    write_off: ScribePaymentWriteOffInput
+    "Invoice payments only. Tax the customer kept back when paying; amount_native is then the money that arrived (net)."
+    withholdings: [ScribePaymentWithholdingInput!]
+    "Invoice payments only. When the money is more than the balance, keep the difference as the customer's credit instead of refusing."
+    keep_excess_as_credit: Boolean
+    "Invoice payments only, for an invoice in another currency than the ledger: the rate of the day the money arrived. Left out, the published rate is used."
+    fx_rate_to_base: Float
+}
+
+enum ScribePaymentWriteOffReason {
+    BANK_FEES @enum(value: "bank_fees")
+    DISCOUNT @enum(value: "discount")
+    SMALL_BALANCE @enum(value: "small_balance")
+}
+
+enum ScribePaymentWithholdingType {
+    SALES_TAX @enum(value: "sales_tax")
+    INCOME_TAX @enum(value: "income_tax")
+}
+
+input ScribePaymentWriteOffInput {
+    amount_native: Float!
+    reason: ScribePaymentWriteOffReason!
+}
+
+input ScribePaymentWithholdingInput {
+    type: ScribePaymentWithholdingType!
+    amount_native: Float!
+}
+
+input ScribeCustomerPrepaymentInput {
+    customer_organization_id: Int!
+    amount_native: Float!
+    currency: String!
+    method: ScribePaymentMethod
+    bank_account_id: Int
+    reference: String
+    paid_at: DateTime
+    "Needed for a currency other than the ledger's when no rate is published for that day."
+    fx_rate_to_base: Float
+    proof_filesystem_id: Int
+}
+
+input ScribeCustomerCreditRefundInput {
+    amount_native: Float!
+    method: ScribePaymentMethod
+    bank_account_id: Int
+    reference: String
+    paid_at: DateTime
 }
 
 extend type Query @guard {
@@ -92,5 +148,38 @@ extend type Query @guard {
             model: "Kanvas\\Scribe\\Payments\\Models\\Payment"
             scopes: ["fromApp", "fromCompany", "notDeleted"]
             defaultCount: 50
+        )
+}
+
+extend type Query @guard {
+    "The payments on which a customer still has money with the company, oldest first."
+    scribeCustomerCredits(customer_organization_id: Int!): [ScribePayment!]!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Queries\\Payments\\CustomerCreditQuery@available"
+        )
+}
+
+extend type Mutation @guard {
+    "Pays an invoice with money the customer already has with the company. No cash moves."
+    applyScribeCustomerCredit(
+        invoice_id: ID!
+        payment_id: ID!
+        amount_native: Float!
+    ): ScribeInvoicePaymentAllocation!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Payments\\CustomerCreditMutation@apply"
+        )
+    "Records money a customer paid before there is an invoice for it."
+    recordScribeCustomerPrepayment(input: ScribeCustomerPrepaymentInput!): ScribePayment!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Payments\\CustomerCreditMutation@recordPrepayment"
+        )
+    "Gives a customer back money they have with the company. Returns the outbound refund payment."
+    refundScribeCustomerCredit(
+        payment_id: ID!
+        input: ScribeCustomerCreditRefundInput!
+    ): ScribePayment!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Payments\\CustomerCreditMutation@refund"
         )
 }

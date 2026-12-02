@@ -9,6 +9,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTenantRecordForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\TrackByInputs;
@@ -84,9 +85,19 @@ abstract class AbstractCustomerOrderTool extends Tool
         }
 
         return [$doneKey => true] + $this->summary($order) + [
-            'differences' => $order->differences(),
+            'differences' => $this->differencesOf($order),
             'documents_differences' => $order->documentsDifferences(),
         ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    protected function differencesOf(SalesOrder $order): array
+    {
+        return $order->reviewedByIntake()
+            ? CustomerPoReviewService::forReader($order->differences())
+            : $order->differences();
     }
 
     /**
@@ -112,7 +123,11 @@ abstract class AbstractCustomerOrderTool extends Tool
             'order_number' => $order->order_number,
             'document_status' => $order->document_status->value,
             'po_source' => $order->po_source->value,
+            'customer' => $order->customer?->name,
             'customer_organization_id' => $order->customer_organization_id,
+            'compared_with' => $order->reviewedByIntake()
+                ? 'our catalog and this customer\'s prices (it came through the PO intake: there is no quote)'
+                : 'its quote',
             'customer_po_number' => $order->customer_po_number,
             'currency' => $order->currency,
             'order_total' => (float) $order->order_total,
@@ -150,12 +165,19 @@ abstract class AbstractCustomerOrderTool extends Tool
         return match ($order->document_status) {
             SalesOrderStatusEnum::RECEIVED => match (true) {
                 $order->reviewed_at === null => 'Review it against its quote with review_customer_po.',
+                $open !== [] && $order->reviewedByIntake() => 'Settle each open difference on the person\'s word: '
+                    . 'a price or quantity (line_N_unit_price, line_N_quantity) with resolve_po_difference, where '
+                    . 'the person\'s own decision is an answer ("billed at our price"); a product (line_N_product, '
+                    . 'line_N_unreadable) with resolve_customer_po_line.',
                 $open !== [] => 'Clarify each open difference with the customer and record it with '
                     . 'resolve_po_difference.',
                 default => 'Ready to confirm: confirm_customer_order once Operations has confirmed it is feasible.',
             },
-            SalesOrderStatusEnum::CONFIRMED => 'Waiting for Operations: answer_customer_order accepts it with firm '
-                . 'dates or returns it with a reason.',
+            SalesOrderStatusEnum::CONFIRMED => $order->reviewedByIntake()
+                ? 'Confirmed: the client\'s order and the ERP quote are made on their own; if the quote was refused, '
+                    . 'send_customer_po_quote sends it again once the cause is fixed.'
+                : 'Waiting for Operations: answer_customer_order accepts it with firm dates or returns it with a '
+                    . 'reason.',
             SalesOrderStatusEnum::RETURNED => 'Operations returned it: renegotiate with the customer, correct the '
                 . 'order with update_customer_order and review it again.',
             SalesOrderStatusEnum::ACCEPTED => $order->documents_checked_at === null

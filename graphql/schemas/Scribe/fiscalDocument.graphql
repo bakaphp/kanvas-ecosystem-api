@@ -1,0 +1,47 @@
+enum ScribeFiscalDocumentStatus {
+    "A number is taken; nothing was sent yet."
+    DRAFT @enum(value: "draft")
+    SENDING @enum(value: "sending")
+    "Sent; the authority has not answered."
+    PENDING @enum(value: "pending")
+    "Sent, and the answer could not be read. It is asked again on its own."
+    UNKNOWN @enum(value: "unknown")
+    ACCEPTED @enum(value: "accepted")
+    "Valid, with remarks from the authority in messages."
+    ACCEPTED_WITH_OBSERVATIONS @enum(value: "accepted_with_observations")
+    REJECTED @enum(value: "rejected")
+    CANCELLED @enum(value: "cancelled")
+}
+
+"A document as the tax authority knows it: an e-CF in the Dominican Republic. Read-only."
+type ScribeFiscalDocument {
+    id: ID!
+    uuid: String!
+    country: String!
+    "The fiscal number: the e-NCF in the DR."
+    number: String!
+    "The authority's code for the kind of document, e.g. 31."
+    document_type: String!
+    document_type_label: String @method(name: "documentTypeLabel")
+    status: ScribeFiscalDocumentStatus!
+    "The authority's own word for the status, as it sent it."
+    authority_status: String
+    "Printed on the document with the QR: what a person checks it against."
+    security_code: String @rename(attribute: "authority_seal")
+    "The authority's page that verifies the document: what its QR points at."
+    qr_url: String @method(name: "qrUrl")
+    "What the authority or the provider said: observations, or why it was refused."
+    messages: [String!]! @method(name: "authorityMessages")
+    signed_at: DateTime @method(name: "signedAt")
+    issued_at: DateTime
+    authorized_at: DateTime
+    "test or production. A test document has no fiscal value."
+    environment: String!
+    provider: String
+    "True when a person has to look at it: the authority and the provider disagree, or it could not be settled."
+    needs_review: Boolean!
+    "True when the number was spent on a document the authority refused and can never be used again."
+    burned: Boolean! @method(name: "isBurned")
+    "When the authority last said anything about it."
+    updated_at: DateTime @rename(attribute: "last_authority_update_at")
+}

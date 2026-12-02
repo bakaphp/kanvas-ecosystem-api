@@ -27,6 +27,15 @@ final class MoneyTest extends TestCaseUnit
         $this->assertFalse(Money::isCurrencyCode(''));
     }
 
+    public function testExceedsLetsOneStoredUnitThrough(): void
+    {
+        $this->assertFalse(Money::exceeds(100.0, 100.0));
+        $this->assertFalse(Money::exceeds(100.0001, '100'));
+        $this->assertTrue(Money::exceeds(100.0002, 100));
+        $this->assertTrue(Money::exceeds(Money::of('0.01'), 0));
+        $this->assertFalse(Money::exceeds(0.3, Money::sum(0.1, 0.2)));
+    }
+
     public function testOfIntegerInput(): void
     {
         $result = Money::of(100);

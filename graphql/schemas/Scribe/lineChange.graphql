@@ -1,0 +1,22 @@
+enum ScribeLineOperation {
+    ADD @enum(value: "add")
+    UPDATE @enum(value: "update")
+    REMOVE @enum(value: "remove")
+}
+
+"A product added with no unit_price takes this customer's price for it."
+input ScribeDocumentLineChangeInput {
+    op: ScribeLineOperation!
+    "For UPDATE and REMOVE."
+    line_id: ID
+    "For ADD: a catalog product."
+    variant_id: ID
+    "For ADD: a line that is not a catalog product (a service, a fee). Needs unit_price."
+    description: String
+    "For ADD (1 when left out) and UPDATE."
+    quantity: Float
+    "For ADD and UPDATE."
+    unit_price: Float
+    "For ADD and UPDATE: 18 and 0.18 both mean 18%. Left out, an added line has no tax and an updated one keeps its rate."
+    tax_rate: Float
+}

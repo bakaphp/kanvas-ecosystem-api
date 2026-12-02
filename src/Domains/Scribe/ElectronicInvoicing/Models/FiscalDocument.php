@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\ElectronicInvoicing\Models;
 
 use Baka\Casts\Json;
+use Baka\Support\DateHelper;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -218,6 +219,36 @@ class FiscalDocument extends FiscalBaseModel
     public function relations(): HasMany
     {
         return $this->hasMany(FiscalDocumentRelation::class, 'fiscal_document_id');
+    }
+
+    /**
+     * The link the authority's stamp points at: what a person scans or opens to verify the document.
+     */
+    public function qrUrl(): ?string
+    {
+        $url = $this->authorityValue('qr_url');
+
+        return is_string($url) && $url !== '' ? $url : null;
+    }
+
+    /**
+     * What the authority or the provider said about the document: observations, or why it was refused.
+     *
+     * @return list<string>
+     */
+    public function authorityMessages(): array
+    {
+        $messages = array_filter((array) ($this->authorityValue('messages') ?? []), is_scalar(...));
+
+        return array_values(array_map(strval(...), $messages));
+    }
+
+    /**
+     * When it was signed, as the authority reported it; our own record of it otherwise.
+     */
+    public function signedAt(): ?Carbon
+    {
+        return DateHelper::tryParseCarbon($this->authorityValue('signed_at')) ?? $this->signed_at;
     }
 
     public function regimeValue(string $key): mixed

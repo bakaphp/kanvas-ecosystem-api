@@ -57,19 +57,24 @@ type EventInviteStats {
     days: [EventInviteDayBookings!]!
 }
 
-extend type Mutation @guardByAdmin {
+extend type Mutation @guard {
     generateEventInviteCodes(
         input: GenerateEventInviteCodesInput!
     ): GenerateEventInviteCodesResponse!
         @field(
             resolver: "App\\GraphQL\\Event\\Mutations\\Passes\\EventInviteCodeMutation@generate"
         )
+    revokeEventInviteCode(event_id: ID!, code: String!): EventInviteCode!
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Passes\\EventInviteCodeMutation@revoke"
+        )
 }
 
-extend type Query @guardByAdmin {
+extend type Query @guard {
     eventInviteCodes(
         event_id: ID!
         status: EventInviteCodeStatus
+        code: String
     ): [EventInviteCode!]!
         @paginate(
             defaultCount: 100

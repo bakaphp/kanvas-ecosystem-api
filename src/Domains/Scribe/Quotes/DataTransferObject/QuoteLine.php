@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Quotes\DataTransferObject;
 
+use Kanvas\Scribe\Quotes\Models\QuoteLine as QuoteLineModel;
+use Kanvas\Scribe\Support\Concerns\HasLineAmounts;
 use Spatie\LaravelData\Data;
 
 class QuoteLine extends Data
 {
+    use HasLineAmounts;
+
     public function __construct(
         public readonly string $description,
         public readonly float $quantity,
@@ -26,13 +30,27 @@ class QuoteLine extends Data
     ) {
     }
 
-    public function lineSubtotalNative(): float
+    /**
+     * A stored line as the data it was made from, to write it again on a revision. Reached through
+     * `::from($quoteLine)`.
+     */
+    public static function fromQuoteLine(QuoteLineModel $line): self
     {
-        return $this->quantity * $this->unit_price_native;
-    }
-
-    public function lineTotalNative(): float
-    {
-        return $this->lineSubtotalNative() - $this->discount_amount_native + $this->tax_amount_native;
+        return new self(
+            description: (string) $line->description,
+            quantity: (float) $line->quantity,
+            unit_price_native: (float) $line->unit_price_native,
+            item_id: $line->item_id,
+            sku: $line->sku,
+            sort_order: (int) $line->sort_order,
+            discount_rate: $line->discount_rate,
+            discount_amount_native: (float) $line->discount_amount_native,
+            tax_rate: $line->tax_rate,
+            tax_amount_native: (float) $line->tax_amount_native,
+            tax_metadata: $line->tax_metadata,
+            class_id: $line->class_id,
+            department_id: $line->department_id,
+            metadata: $line->metadata,
+        );
     }
 }

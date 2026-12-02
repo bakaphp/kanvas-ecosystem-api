@@ -26,6 +26,7 @@ use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Analytics\Reporting\Observers\ReportSourceObserver;
 use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Enums\AppSettingsEnums;
@@ -67,6 +68,7 @@ use Override;
  * @property ?string $address = null
  * @property int $total_employees
  * @property int|null $merged_into_organization_id
+ * @property int|null $linked_companies_id the platform company this organization is (LinkOrganizationToCompanyAction)
  */
 #[ObservedBy([OrganizationObserver::class, ReportSourceObserver::class])]
 class Organization extends BaseModel implements BillableInterface, PayeeInterface, ProvidesAgentContext
@@ -226,6 +228,32 @@ class Organization extends BaseModel implements BillableInterface, PayeeInterfac
     public function leads(): HasMany
     {
         return $this->hasMany(Lead::class, 'organization_id');
+    }
+
+    /**
+     * The company on the platform this organization is, when it is one: a B2B client that orders from this
+     * company's catalog has an organization here and a company of its own. Written only through
+     * LinkOrganizationToCompanyAction.
+     */
+    public function linkedCompany(): BelongsTo
+    {
+        return $this->belongsTo(Companies::class, 'linked_companies_id', 'id');
+    }
+
+    /**
+     * The organization a company is on the books of another company, if it was linked.
+     */
+    public static function forLinkedCompany(AppInterface $app, CompanyInterface $owner, CompanyInterface $linked): ?self
+    {
+        /** @var self|null $organization */
+        $organization = self::query()
+            ->fromApp($app)
+            ->fromCompany($owner)
+            ->notDeleted()
+            ->where('linked_companies_id', $linked->getId())
+            ->first();
+
+        return $organization;
     }
 
     public function organizationType(): BelongsTo

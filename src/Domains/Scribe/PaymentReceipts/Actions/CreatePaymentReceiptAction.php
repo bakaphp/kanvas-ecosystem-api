@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\PaymentReceipts\Actions;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\DocumentSequences\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\DocumentSequences\Services\DocumentNumberAllocatorService;
+use Kanvas\Scribe\Invoices\Enums\AllocationSourceTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\AllocationStatusEnum;
 use Kanvas\Scribe\Invoices\Models\InvoicePaymentAllocation;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
@@ -125,16 +127,36 @@ class CreatePaymentReceiptAction
     /**
      * @param Collection<int, InvoicePaymentAllocation> $allocations
      *
-     * @return list<array{invoice_id: int, invoice_number: string|null, amount: float}>
+     * `amount` is everything the payment settled on the invoice; `withheld` and `written_off` are the parts of
+     * it that were not money, so the receipt can say why the sum received is smaller.
+     *
+     * @return list<array{
+     *     invoice_id: int,
+     *     invoice_number: string|null,
+     *     amount: float,
+     *     withheld: float,
+     *     written_off: float
+     * }>
      */
     private function coveredInvoices(Collection $allocations): array
     {
+        $sumOf = static fn (Collection $rows, ?AllocationSourceTypeEnum $type = null): float => Money::stored(
+            Money::sum(0, ...$rows
+                ->filter(
+                    static fn (InvoicePaymentAllocation $row): bool => $type === null || $row->source_type === $type
+                )
+                ->map(static fn (InvoicePaymentAllocation $row): float => (float) $row->amount_native)
+                ->all())
+        );
+
         return $allocations
             ->groupBy('invoice_id')
             ->map(fn (Collection $group): array => [
                 'invoice_id' => (int) $group->first()->invoice_id,
                 'invoice_number' => $group->first()->invoice?->invoice_number,
-                'amount' => round((float) $group->sum('amount_native'), 4),
+                'amount' => $sumOf($group),
+                'withheld' => $sumOf($group, AllocationSourceTypeEnum::WITHHOLDING),
+                'written_off' => $sumOf($group, AllocationSourceTypeEnum::WRITE_OFF),
             ])
             ->values()
             ->all();

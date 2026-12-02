@@ -205,6 +205,11 @@ class SetupRolesCommand extends Command
                 MovipassRolesEnum::PARKING_MANAGER,
                 MovipassRolesEnum::EVENT_VIEWER,
             ],
+            'manage-events' => [
+                RolesEnums::OWNER,
+                RolesEnums::ADMIN,
+                MovipassRolesEnum::PARKING_MANAGER,
+            ],
             'admin-reverse-transition' => [
                 RolesEnums::OWNER,
                 RolesEnums::ADMIN,

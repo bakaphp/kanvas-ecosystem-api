@@ -128,7 +128,7 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
 
     public function test_an_approved_order_is_emailed_to_the_vendor_as_a_pdf_and_marked_sent(): void
     {
-        $this->skipWithoutPdfBinary();
+        $this->requirePdfBinary();
         Mail::fake();
         $order = $this->approvedOrder();
 
@@ -157,7 +157,7 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
 
     public function test_an_order_needs_a_valid_address_to_be_sent_to(): void
     {
-        $this->skipWithoutPdfBinary();
+        $this->requirePdfBinary();
         $order = $this->approvedOrder();
 
         $this->expectException(ValidationException::class);
@@ -168,7 +168,7 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
 
     public function test_a_sent_order_can_be_sent_again_to_another_contact(): void
     {
-        $this->skipWithoutPdfBinary();
+        $this->requirePdfBinary();
         Mail::fake();
         $order = $this->approvedOrder();
 

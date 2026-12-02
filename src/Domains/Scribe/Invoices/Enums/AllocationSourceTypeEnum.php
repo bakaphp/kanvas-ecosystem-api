@@ -15,4 +15,23 @@ enum AllocationSourceTypeEnum: string
     case OVERPAYMENT = 'overpayment';
     case WALLET = 'wallet';
     case MANUAL = 'manual';
+    case WRITE_OFF = 'write_off';
+    case WITHHOLDING = 'withholding';
+
+    /**
+     * Settles part of an invoice without drawing on the payment's money, so it never counts against what the
+     * payment is worth.
+     */
+    public function isNonCash(): bool
+    {
+        return in_array($this->value, self::nonCashValues(), true);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function nonCashValues(): array
+    {
+        return [self::WRITE_OFF->value, self::WITHHOLDING->value];
+    }
 }

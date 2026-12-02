@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Scribe\ElectronicInvoicing;
 
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateInvoicePdfTool;
 use Kanvas\Scribe\Delivery\Services\DocumentFilesService;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
@@ -105,9 +104,7 @@ class EcfNumberHeldElsewhereTest extends EcfCompletionTestCase
 
     public function test_with_our_layout_chosen_the_pdf_tool_renders_ours_beside_the_providers_copy(): void
     {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $invoice = $this->acceptedInvoice();
         $provider = $this->createFilesystemRow(companiesId: $this->company->getId());

@@ -7,6 +7,7 @@ namespace Kanvas\Scribe\PdfIngest\DataTransferObject;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\Data;
 
 /**
@@ -26,6 +27,10 @@ class PdfIngestInput extends Data
         public readonly ?string $fromName = null,
         public readonly ?string $subject = null,
         public readonly ?array $inboundMetadata = null,
+        /** from the customer PO inbox: only a customer PO is acted on, and a spreadsheet is taken as one */
+        public readonly bool $customerPoInbox = false,
+        /** who hears what became of a PO from the customer PO inbox (the mailbox's owner) */
+        public readonly ?Users $notifyUser = null,
     ) {
     }
 }

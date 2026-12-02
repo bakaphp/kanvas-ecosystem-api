@@ -67,4 +67,18 @@ extend type Query @guard {
             scopes: ["fromApp", "fromCompany"]
             defaultCount: 50
         )
+
+    """
+    Customer POs that reached the PO inbox and made no sales order: the client is unknown, the file could not be
+    read, or the intake failed. rejected_reason says which. A row leaves the list on its own once its PO is
+    processed (an agent told which client it is, or the email sent again).
+    """
+    scribeCustomerPosWaiting(
+        orderBy: _ @orderBy(columns: ["processed_at", "created_at", "id"])
+    ): [ScribePdfIngestLog!]!
+        @paginate(
+            model: "Kanvas\\Scribe\\PdfIngest\\Models\\PdfIngestLog"
+            scopes: ["fromApp", "fromCompany", "waitingCustomerPo"]
+            defaultCount: 25
+        )
 }

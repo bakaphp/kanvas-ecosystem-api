@@ -77,8 +77,8 @@ class ApprovePendingItemTool extends Tool
             new ToolProperty(
                 name: 'target_id',
                 type: PropertyType::INTEGER,
-                description: 'The Kanvas id of that record — the bill_id from create_ap_bill, or the invoice_id '
-                    . 'from create_ar_invoice.',
+                description: 'The Kanvas id of that record — the bill_id from create_ap_bill, the invoice_id '
+                    . 'from create_ar_invoice, or the purchase_order_id from find_purchase_order.',
                 required: false,
             ),
             new ArrayProperty(

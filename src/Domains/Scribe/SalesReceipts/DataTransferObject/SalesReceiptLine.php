@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesReceipts\DataTransferObject;
 
+use Kanvas\Scribe\Support\Concerns\HasLineAmounts;
 use Spatie\LaravelData\Data;
 
 class SalesReceiptLine extends Data
 {
+    use HasLineAmounts;
+
     public function __construct(
         public readonly string $description,
         public readonly float $quantity,
@@ -25,15 +28,5 @@ class SalesReceiptLine extends Data
         public readonly ?int $department_id = null,
         public readonly ?array $metadata = null,
     ) {
-    }
-
-    public function lineSubtotalNative(): float
-    {
-        return $this->quantity * $this->unit_price_native;
-    }
-
-    public function lineTotalNative(): float
-    {
-        return $this->lineSubtotalNative() - $this->discount_amount_native + $this->tax_amount_native;
     }
 }

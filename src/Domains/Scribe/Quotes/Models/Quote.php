@@ -7,25 +7,27 @@ namespace Kanvas\Scribe\Quotes\Models;
 use Baka\Casts\Json;
 use Baka\Contracts\EngageableInterface;
 use Baka\Observers\ClearsLightHouseCacheObserver;
-use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
-use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\BillingSchedules\Models\BillingSchedule;
+use Kanvas\Scribe\Concerns\IsSearchableDocument;
 use Kanvas\Scribe\Delivery\Concerns\IsEngageableDocument;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Quotes\Enums\QuoteStatusEnum;
 use Kanvas\Scribe\Quotes\Sow\DataTransferObject\StatementOfWork;
+use Kanvas\Scribe\SalesOrders\Enums\PoSourceEnum;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
 
@@ -86,9 +88,7 @@ use Override;
 #[ObservedBy([ClearsLightHouseCacheObserver::class])]
 class Quote extends BaseModel implements EngageableInterface
 {
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use IsSearchableDocument;
     use EmitsLedgerEventsForEntity;
     use HasLightHouseCache;
     use IsEngageableDocument;
@@ -186,6 +186,57 @@ class Quote extends BaseModel implements EngageableInterface
         return $this->hasMany(self::class, 'parent_quote_id', 'id');
     }
 
+    /**
+     * The sales order an accepted quote of stocked products became.
+     */
+    public function salesOrder(): HasOne
+    {
+        return $this->hasOne(SalesOrder::class, 'quote_id', 'id')
+            ->where('po_source', PoSourceEnum::ACCEPTED_QUOTE->value);
+    }
+
+    /**
+     * One stocked product is enough: something has to be taken from stock and delivered, which an invoice
+     * alone does not do.
+     */
+    public function hasStockedProducts(): bool
+    {
+        return $this->catalogVariantIds() !== [];
+    }
+
+    /**
+     * The seller's own catalog products the lines sell. A line names its product in free metadata, so a product
+     * of another catalog, or one deleted since, does not count. Ids, not the models, scope the lookup: a company
+     * model is widened to every company under an app key.
+     *
+     * @return list<int>
+     */
+    public function catalogVariantIds(): array
+    {
+        $named = $this->lines
+            ->map(static fn (QuoteLine $line): ?int => $line->catalogVariantId())
+            ->filter()
+            ->unique();
+
+        if ($named->isEmpty()) {
+            return [];
+        }
+
+        return Variants::query()
+            ->whereKey($named->all())
+            ->fromApp((int) $this->apps_id)
+            ->fromCompany((int) $this->companies_id)
+            ->notDeleted()
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    public function isBilledBySchedule(): bool
+    {
+        return $this->billingSchedules()->notDeleted()->exists();
+    }
+
     public function convertedInvoice(): BelongsTo
     {
         return $this->belongsTo(Invoice::class, 'converted_to_invoice_id', 'id');
@@ -213,21 +264,6 @@ class Quote extends BaseModel implements EngageableInterface
         $message = $this->sowMessage;
 
         return $message !== null ? StatementOfWork::fromMessage($message) : null;
-    }
-
-    public function searchableAs(): string
-    {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
-        $customIndex = $app->get('app_custom_scribe_quote_index') ?? null;
-
-        return config('scout.prefix') . ($customIndex ?? 'scribe_quote_index');
-    }
-
-    #[Override]
-    public function shouldBeSearchable(): bool
-    {
-        return ! $this->isDeleted();
     }
 
     public function toSearchableArray(): array
@@ -296,25 +332,6 @@ class Quote extends BaseModel implements EngageableInterface
         ];
     }
 
-    public static function search($query = '', $callback = null)
-    {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
-
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
-        }
-
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options([
-                'query_by' => 'quote_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id',
-            ]);
-        }
-
-        return $searchQuery;
-    }
-
     #[Override]
     public function getGraphTypeName(): string
     {
@@ -324,5 +341,15 @@ class Quote extends BaseModel implements EngageableInterface
     protected function sourceDomainForLedger(): string
     {
         return 'Scribe';
+    }
+
+    protected static function searchIndexSlug(): string
+    {
+        return 'quote';
+    }
+
+    protected static function searchQueryBy(): string
+    {
+        return 'quote_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id';
     }
 }

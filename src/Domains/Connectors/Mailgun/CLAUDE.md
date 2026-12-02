@@ -19,7 +19,10 @@ that existed (company inbox, agent inbox, delivery events, opens) are retired pe
 - **every agent mailbox** (`MAILGUN_MAILBOX_ADDRESS` custom field on the agent), carrying the agent.
 
 Never the **accounting inbox** (`AccountingInboxService`): it turns attached PDFs into bills on its
-own receiver (`ScribePdfInboundWebhookJob`), is not a conversation, and stays exactly as it was.
+own receiver (`ScribePdfInboundWebhookJob`), is not a conversation, and stays exactly as it was. The same goes
+for the **customer PO inbox** (`orders@…`, `ScribeInboxEnum::CUSTOMER_PO`): a second receiver on that job, gated
+by `scribe_po_inbox`, that only turns customer POs into sales orders
+(`src/Domains/Scribe/SalesOrders/Intake/CLAUDE.md`).
 
 ## An agent's own mailbox vs the company line an agent answers
 

@@ -49,12 +49,7 @@ class ApplyApPaymentTool extends AbstractApplyPaymentTool
     #[Override]
     protected function resolveDocument(int $id): ?BaseModel
     {
-        return Bill::query()
-            ->where('id', $id)
-            ->where('apps_id', $this->app->getId())
-            ->where('companies_id', $this->company->getId())
-            ->notDeleted()
-            ->first();
+        return $this->findTenantRecordById(Bill::class, $id);
     }
 
     #[Override]
@@ -62,7 +57,8 @@ class ApplyApPaymentTool extends AbstractApplyPaymentTool
         BaseModel $document,
         float $amount,
         string $reference,
-        PaymentMethodEnum $method
+        PaymentMethodEnum $method,
+        array $options = []
     ): Payment {
         /** @var Bill $document */
         return new RecordBillPaymentAction(
@@ -73,20 +69,5 @@ class ApplyApPaymentTool extends AbstractApplyPaymentTool
             method: $method,
             user: $this->user,
         )->execute()->payment;
-    }
-
-    /**
-     * @return array{remaining_balance: float, document_status: string}
-     */
-    #[Override]
-    protected function refreshedState(BaseModel $document): array
-    {
-        /** @var Bill $fresh */
-        $fresh = $document->fresh();
-
-        return [
-            'remaining_balance' => $fresh->balance_due_native,
-            'document_status' => $fresh->document_status->value,
-        ];
     }
 }

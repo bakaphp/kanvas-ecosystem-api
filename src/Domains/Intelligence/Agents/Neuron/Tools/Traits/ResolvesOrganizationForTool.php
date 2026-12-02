@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 
-use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Organizations\Services\OrganizationNameNormalizerService;
@@ -27,7 +26,9 @@ trait ResolvesOrganizationForTool
             return $this->tenantContextMissingError('organization');
         }
 
-        return $this->findOrganization($organizationId, $organizationName, $this->company);
+        // The id, not the model: a company model is widened to every company of the app while an app key is
+        // bound, and a write tool must stay in its own.
+        return $this->findOrganization($organizationId, $organizationName, $this->company->getId());
     }
 
     /**
@@ -50,7 +51,7 @@ trait ResolvesOrganizationForTool
     private function findOrganization(
         ?int $organizationId,
         ?string $organizationName,
-        Companies|CompanyScope $company
+        int|CompanyScope $company
     ): Organization|array {
         if ($organizationId !== null) {
             /** @var Organization|null $organization */

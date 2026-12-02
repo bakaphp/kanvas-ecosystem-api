@@ -17,7 +17,7 @@ use Tests\TestCase;
 use Tests\Traits\ReadsOnboardingGraphQL;
 
 /**
- * The whole flow over the six platform cards the migration ships, the way the frontend walks it:
+ * The whole flow over the platform cards the migration ships, the way the frontend walks it:
  * profile → areas → provisioning → one requirement → completion.
  */
 #[Group('serial')]
@@ -42,12 +42,20 @@ final class OnboardingFlowTest extends TestCase
         }
     }
 
-    public function testMigrationShipsTheSixPlatformCards(): void
+    public function testMigrationShipsThePlatformCards(): void
     {
         $cards = OnboardingSection::query()->where('apps_id', 0)->orderBy('display_order')->pluck('is_available', 'slug')->all();
 
         $this->assertSame(
-            ['accounts_payable', 'accounts_receivable', 'sales', 'marketing', 'crm', 'inventory'],
+            [
+                'accounts_payable',
+                'accounts_receivable',
+                'sales',
+                'marketing',
+                'crm',
+                'inventory',
+                'customer_purchase_orders',
+            ],
             array_keys($cards),
         );
         $this->assertFalse($cards['marketing']);
