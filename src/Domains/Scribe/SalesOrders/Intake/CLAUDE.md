@@ -77,10 +77,39 @@ read it, so never rebuild the filter beside it.
   (`AppliesAccountingReadiness::customerPoIntakeTools()`, `AccountingReadinessService::takesCustomerPos()`): the
   list tool, `submit_customer_po`, `resolve_customer_po_line`, `adjust_customer_po_lines`,
   `send_customer_po_quote`. They load together because each description sends the model to the others.
+- **A person can dismiss one** (`DismissWaitingCustomerPoAction`, `dismissScribeCustomerPoWaiting`,
+  `dismiss_customer_po_waiting`): it is not a PO, or the customer will send it again. The row becomes
+  `dismissed`, keeps what it waited for in `inbound_metadata.dismissed`, and is never a duplicate, so the same
+  file sent again is read again.
 - **Not covered:** a PO typed in the email with an unknown client writes no log row (the owner's email is its
-  only trace), and a row that is not a PO at all cannot be dismissed yet.
+  only trace).
 
-Frontend handoff: `docs/accounting/customer-po-waiting-frontend-handoff.md`.
+## Rejecting a PO is cancelling its order
+
+There is no delete. A PO that came in wrong is rejected by cancelling its sales order (`CancelSalesOrderAction`,
+with the reason), which keeps the record. A cancelled or deleted order no longer stands for its PO
+(`SalesOrder::scopeStanding()`), so the same PO is received again as a new order. Four things have to agree on
+that, and all four read the one rule:
+
+- the file's content hash on the order (`receivedWithHash()`): after a cancel and a re-send two orders carry
+  the same hash, so it asks for the standing one, never the first match;
+- the customer's PO number (`SalesOrder::registeredFor()`);
+- the inbox's own memory of the file (`ProcessAccountingPdfAction::findPriorWithSameHash()`);
+- the unique key, which is on the generated column `standing_po_number` (null for a cancelled or deleted order),
+  never on `customer_po_number` itself. Forgetting this one turns a re-sent PO into a database error.
+
+## The inbox history
+
+`scribeCustomerPoInboxHistory` lists every document the PO inbox received with what became of it
+(`PdfIngestLog::scopeFromCustomerPoInbox()`, on the `inbox` column written at ingest; rows from before the
+column are null and not listed). `sales_order` on a row is the order it became or duplicates, cancelled ones
+included. The reason on a row is read by people, on the screen and in the owner's mail: a duplicate names the
+order, and a failure on our side says so in plain words. An exception's own message (SQL, a file URL, a
+provider's reply) goes to the report and never into `rejected_reason`; only a `ValidationException`, which is
+written for a person, is quoted.
+
+Frontend handoffs: `docs/accounting/customer-po-waiting-frontend-handoff.md`,
+`docs/accounting/customer-po-reject-dismiss-history-frontend-handoff.md`.
 
 ## Scribe's confirmation is the approval
 
@@ -223,8 +252,9 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   - else one the model proposes, saved only when the GTINs check and the totals add up.
 
   Never add a per-customer parser.
-- **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`). The inbox log's
-  hash is used when there is one, so the file is not read twice.
+- **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
+  stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
+  file is not read twice.
 
 ## Setup: opt-in, never part of the accounting setup
 

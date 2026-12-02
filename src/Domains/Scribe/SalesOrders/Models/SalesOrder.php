@@ -131,12 +131,21 @@ class SalesOrder extends BaseModel
         $order = self::query()
             ->fromApp($app)
             ->fromCompany($company)
-            ->notDeleted()
+            ->standing()
             ->where('customer_organization_id', $customer->getId())
             ->where('customer_po_number', $customerPoNumber)
             ->first();
 
         return $order;
+    }
+
+    /**
+     * The orders that still stand for their PO. A cancelled or deleted one has let it go: the same PO, by
+     * number or by file, can be received again. The unique key says the same (`standing_po_number`).
+     */
+    public function scopeStanding(Builder $query): Builder
+    {
+        return $query->notDeleted()->where('document_status', '!=', SalesOrderStatusEnum::CANCELLED->value);
     }
 
     public function lines(): HasMany
