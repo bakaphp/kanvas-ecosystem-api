@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Google\Services;
 
 use Baka\Support\Str;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Laravel\Ai\Enums\Lab;
 
 use function Laravel\Ai\agent;
@@ -49,7 +50,7 @@ PROMPT;
         $response = agent()->prompt(
             $prompt,
             provider: Lab::Gemini,
-            model: 'gemini-2.5-flash',
+            model: AgentProviderService::LIGHT_GEMINI_MODEL,
         );
 
         return $this->extractTags($response->text, $availableTags, $limit);

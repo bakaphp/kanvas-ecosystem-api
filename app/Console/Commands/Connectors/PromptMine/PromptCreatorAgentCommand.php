@@ -12,6 +12,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Laravel\Ai\Enums\Lab;
 
 use function Laravel\Ai\agent;
@@ -217,7 +218,7 @@ PROMPT;
             $response = agent()->prompt(
                 $promptEngineering,
                 provider: Lab::Gemini,
-                model: 'gemini-2.5-flash',
+                model: AgentProviderService::LIGHT_GEMINI_MODEL,
             );
 
             $responseText = str_replace(['```', 'json'], '', $response->text);
@@ -304,7 +305,7 @@ ADVANCEPROMPT;
             $response = agent()->prompt(
                 $nuggetGenerator,
                 provider: Lab::Gemini,
-                model: 'gemini-2.5-flash',
+                model: AgentProviderService::LIGHT_GEMINI_MODEL,
             );
 
             $responseText = str_replace(['```', 'json'], '', $response->text);
@@ -381,8 +382,12 @@ ADVANCEPROMPT;
     /**
      * Post a message with the generated prompt
      */
-    protected function postMessage(string $token, array $messageContent, string $verb, bool $isPublic = true): ?int
-    {
+    protected function postMessage(
+        string $token,
+        array $messageContent,
+        string $verb,
+        bool $isPublic = true
+    ): ?int {
         $mutation = <<<GQL
         mutation createMessage(\$input: MessageInput!) {
           createMessage(input: \$input) {

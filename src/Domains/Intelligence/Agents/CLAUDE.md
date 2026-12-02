@@ -1039,6 +1039,12 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+- **Never write a Gemini id in a call.** Google retires an id by rerouting it to a smaller model or shutting
+  it down, and nothing fails loudly. A call that must name a small model of its own (a chat title, a slug)
+  passes `AgentProviderService::LIGHT_GEMINI_MODEL`; a floor for the platform default is
+  `AgentProviderService::DEFAULT_GEMINI_MODEL`. `NoRetiredGeminiModelIdTest` fails on any file naming a
+  retired id and lists the few that may (an external API's own model list, the container runtime's
+  catalogue). When Google retires another id, add it to that test's `RETIRED` list.
 
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 

@@ -173,7 +173,7 @@ class DockerComposeBuilderService extends BaseDockerComposeBuilderService
         AppInterface $app,
         array $channelConfig = [],
     ): string {
-        $rawModel = (string) ($app->get($this->getDefaultModelConfigKey()) ?? 'gemini-2.0-flash');
+        $rawModel = (string) ($app->get($this->getDefaultModelConfigKey()) ?? self::DEFAULT_MODEL);
         $provider = $this->detectProvider($rawModel);
         $model = $this->normalizeModelName($rawModel, $provider);
         $baseUrl = $this->providerBaseUrl($provider);

@@ -14,8 +14,8 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\ScrapperApi\Enums\ArancelSourceEnum;
 use Kanvas\Connectors\ScrapperApi\Services\ArancelCodeResolver;
 use Kanvas\Connectors\ScrapperApi\Services\CustomsTariffService;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Inventory\Products\Models\Products;
-use Laravel\Ai\Enums\Lab;
 use Throwable;
 
 use function Laravel\Ai\agent;
@@ -43,11 +43,13 @@ final class RefineArancelCodeJob implements ShouldQueue
     {
         $this->overwriteAppService($this->app);
 
+        $llm = AgentProviderService::llmForApp($this->app);
+
         try {
             $response = agent()->prompt(
                 $this->prompt(),
-                provider: Lab::Gemini,
-                model: 'gemini-3.5-flash',
+                provider: $llm->provider(),
+                model: $llm->model,
             );
         } catch (Throwable $e) {
             report($e);

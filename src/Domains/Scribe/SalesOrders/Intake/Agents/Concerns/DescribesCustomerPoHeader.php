@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\SalesOrders\Intake\Agents\Concerns;
 
 use Illuminate\Contracts\JsonSchema\JsonSchema;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoConfigurationEnum;
 
 /**
@@ -62,6 +63,6 @@ trait DescribesCustomerPoHeader
 
     protected function defaultModel(): string
     {
-        return 'gemini-2.5-flash';
+        return AgentProviderService::DEFAULT_GEMINI_MODEL;
     }
 }
