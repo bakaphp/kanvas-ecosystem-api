@@ -56,6 +56,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReassignLeadOwnerTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadAiModeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadContactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadCustomFieldsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadLotTool;
@@ -175,6 +176,13 @@ class SalesManagerAgent extends SystemUserAgent
         // A rep's own drip on a lead is a sales-manager capability, not teammate plumbing: any other
         // system-user agent gets these four from the catalog, by grant.
         $core = [...$core, ...$this->leadFollowUpPlanTools($agent, $this->requestingHuman() ?? $user)];
+
+        $core[] = new SetLeadAiModeTool()->withContext(
+            $this->app,
+            $this->company,
+            $this->requestingHuman() ?? $user,
+            $agent,
+        );
 
         return $this->mergeRegisteredTools(
             $core,

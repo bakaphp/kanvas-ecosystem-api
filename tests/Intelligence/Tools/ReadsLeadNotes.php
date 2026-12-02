@@ -20,4 +20,14 @@ trait ReadsLeadNotes
     {
         return (string) ($this->latestLeadNote($lead)?->message['content'] ?? '');
     }
+
+    protected function leadNotesWithContent(Lead $lead, string $content): int
+    {
+        $channel = $lead->systemNotes ?? $lead->notes;
+
+        return (int) $channel?->messages()
+            ->get()
+            ->filter(fn (Message $message): bool => ($message->message['content'] ?? null) === $content)
+            ->count();
+    }
 }
