@@ -36,7 +36,6 @@ use Kanvas\Intelligence\Agents\Factories\AgentFactory;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SetMyEmailSignatureTool;
 use Kanvas\Intelligence\Agents\Observers\AgentObserver;
-use Kanvas\Intelligence\Agents\Types\ADKAgent;
 use Kanvas\Intelligence\Agents\Types\OpenClawAgentHandler;
 use Kanvas\Intelligence\Models\BaseModel;
 use Kanvas\NervousSystem\Capability\Models\Tool;
@@ -499,17 +498,10 @@ class Agent extends BaseModel
         return $this->type?->handler === OpenClawAgentHandler::class;
     }
 
-    public function isAdk(): bool
-    {
-        $handler = $this->type?->handler;
-
-        return is_string($handler) && is_a($handler, ADKAgent::class, true);
-    }
-
     /**
      * Can this agent execute Nervous System board work (own a plan, create/move tasks)? Only in-process
      * Neuron agents (BaseKanvasAgent) can — they're the ones the kernel injects the board toolset into.
-     * Container/ADK agents run remotely (no local tools), and other in-process types (e.g. CRMAgent)
+     * Container agents run remotely (no local tools), and other in-process types (e.g. CRMAgent)
      * assume a Lead/People entity and fatal when handed a Plan/Task. Use this to keep those out of the
      * executor role instead of assigning work they can't do (or that crashes them).
      */

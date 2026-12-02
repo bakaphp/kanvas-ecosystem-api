@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Concerns;
 
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Redis as RedisFacade;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Neuron\Stores\KanvasMessageStore;
 use NeuronAI\Agent\AgentState;
@@ -134,6 +135,12 @@ trait RunsDurably
 
         $last = $start->messages[array_key_last($start->messages)];
 
-        return $last instanceof Message && (string) $last->getContent() === (string) $inbound->getContent();
+        if (! $last instanceof Message) {
+            return false;
+        }
+
+        // A redelivered question is dated when it is redelivered, so the two differ by their stamp alone.
+        return SentAt::withoutStamps((string) $last->getContent())
+            === SentAt::withoutStamps((string) $inbound->getContent());
     }
 }

@@ -34,13 +34,7 @@ final class OnboardingAgentTemplateService
             return null;
         }
 
-        return AgentType::query()
-            ->where('handler', $handler)
-            ->whereIn('apps_id', [0, $app?->getId() ?? 0])
-            ->where('is_active', 1)
-            ->notDeleted()
-            ->orderByDesc('apps_id')
-            ->first();
+        return AgentType::forHandler($handler, $app);
     }
 
     public function setupAgentName(?Apps $app): string

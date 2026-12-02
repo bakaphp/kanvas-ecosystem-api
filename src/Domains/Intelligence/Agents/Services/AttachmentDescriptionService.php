@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Services;
 
 use Baka\Support\Str;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Services\FileColumnReader;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
@@ -42,10 +43,17 @@ class AttachmentDescriptionService
      */
     public const int MAX_TEXT_ATTACHMENT_BYTES = 200_000;
 
+    private const int PREVIEW_CELL_CHARS = 80;
+
     /**
      * Container key a test binds a fake transcriber to; production resolves it from the agent.
      */
     public const string AUDIO_PROVIDER_BINDING = 'kanvas.agents.audio_provider';
+
+    /**
+     * Container key a test binds a fake describer to; production asks AgentProviderService.
+     */
+    public const string DESCRIPTION_PROVIDER_BINDING = 'kanvas.agents.attachment_description_provider';
 
     private const array BEDROCK_AUDIO_MODELS = [
         'nova-2-omni',
@@ -80,7 +88,7 @@ class AttachmentDescriptionService
 
     /**
      * Build the describer from an Agent by reusing its configured Neuron provider. Returns null
-     * when the agent isn't Neuron-backed (runtime/ADK agents describe nothing here).
+     * when the agent isn't Neuron-backed (runtime agents describe nothing here).
      */
     public static function forAgent(Agent $agent, Users $user): ?self
     {
@@ -116,11 +124,33 @@ class AttachmentDescriptionService
         ?AIProviderInterface $chain = null,
     ): self {
         $provider = $handler->getProvider();
-        $audioProvider = app()->bound(self::AUDIO_PROVIDER_BINDING)
+
+        return new self(
+            $chain ?? $provider,
+            ! $handler instanceof ConversesWithCustomer,
+            self::audioProviderFor($agent, $provider),
+        );
+    }
+
+    /**
+     * For a file described when it is saved on a conversation, whoever reads it later: the app's
+     * description model, not the model of any one agent. `$allowStructuredText` is true only for a file
+     * a person on staff sent; a customer's DOCX or JSON is never inlined (see nativeKind()).
+     */
+    public static function forConversationFiles(Agent $agent, bool $allowStructuredText): self
+    {
+        $provider = app()->bound(self::DESCRIPTION_PROVIDER_BINDING)
+            ? app(self::DESCRIPTION_PROVIDER_BINDING)
+            : AgentProviderService::attachmentDescriptionProvider($agent);
+
+        return new self($provider, $allowStructuredText, self::audioProviderFor($agent, $provider));
+    }
+
+    private static function audioProviderFor(Agent $agent, AIProviderInterface $provider): ?AIProviderInterface
+    {
+        return app()->bound(self::AUDIO_PROVIDER_BINDING)
             ? app(self::AUDIO_PROVIDER_BINDING)
             : AgentProviderService::audioProvider($agent, $provider);
-
-        return new self($chain ?? $provider, ! $handler instanceof ConversesWithCustomer, $audioProvider);
     }
 
     /**
@@ -209,7 +239,17 @@ class AttachmentDescriptionService
             $text = $extension === null ? '' : new FileTextExtractor()->extractFrom($binary, $extension);
         }
 
-        return $text === '' ? null : new TextContent(self::wrapTextForBlock($text, $mimeType));
+        if ($text === '') {
+            return null;
+        }
+
+        // A spreadsheet's preview comes from the workbook, not from the text rendered out of it: that
+        // text stops at the extractor's row budget, so its row count would be the budget's, not the file's.
+        $preview = ! self::isPlainText($mimeType) && strlen($text) > self::MAX_TEXT_ATTACHMENT_BYTES
+            ? self::tablePreview($binary, $mimeType)
+            : null;
+
+        return new TextContent($preview ?? self::wrapTextForBlock($text, $mimeType));
     }
 
     /**
@@ -219,13 +259,64 @@ class AttachmentDescriptionService
      */
     public static function wrapTextForBlock(string $binary, string $mimeType): string
     {
-        $text = $binary;
+        // The provider request is JSON: one byte that is not UTF-8 (a Windows-1252 export, or a
+        // character cut in half by the cap) fails the whole turn, not just this attachment.
+        $text = Str::toUtf8($binary);
 
         if (strlen($text) > self::MAX_TEXT_ATTACHMENT_BYTES) {
-            $text = substr($text, 0, self::MAX_TEXT_ATTACHMENT_BYTES) . "\n… [truncated]";
+            $preview = self::tablePreview($text, $mimeType);
+
+            if ($preview !== null) {
+                return $preview;
+            }
+
+            $text = mb_strcut($text, 0, self::MAX_TEXT_ATTACHMENT_BYTES, 'UTF-8') . "\n… [truncated]";
         }
 
         return "Attached file ({$mimeType}):\n\n{$text}";
+    }
+
+    /**
+     * What a table too long to inline is shown as: its shape and a few rows, with the rest left on the
+     * server for a tool to read by filesystem_id. The first 200 KB of a 5,800-row sheet reads like the
+     * sheet — the model answers from a quarter of it and nobody can tell — and costs every token of it
+     * on every step of the turn. Null when the bytes are not a table; prose keeps its head.
+     */
+    private static function tablePreview(string $bytes, string $mimeType): ?string
+    {
+        $preview = new FileColumnReader()->preview($bytes);
+
+        if ($preview === null) {
+            return null;
+        }
+
+        $cell = fn (string $value): string => Str::limit($value, self::PREVIEW_CELL_CHARS);
+        $rows = array_map(
+            fn (array $row): string => implode(' | ', array_map($cell, $row)),
+            $preview['sample_rows'],
+        );
+
+        return sprintf(
+            "Attached file (%s) — a table too large to include, so this is a PREVIEW, not the file.\n"
+            . "Rows: %d. Columns: %s\n\nFirst %d rows:\n%s\n\n"
+            . 'You are seeing %d of %d rows. Do not answer about the file from this preview and do not retype '
+            . 'its rows. To use every row, pass this file\'s filesystem_id (in this message\'s attachment marker) '
+            . 'and the name of a column to a tool that reads a file column on the server — a bulk lookup, an '
+            . 'export, a report filter%s. If you have no such tool, say that you can only see a sample of the file.',
+            $mimeType,
+            $preview['rows'],
+            implode(' | ', array_map($cell, $preview['headers'])),
+            count($rows),
+            implode("\n", $rows),
+            count($rows),
+            $preview['rows'],
+            $preview['rows'] > FileColumnReader::MAX_ROWS
+                ? sprintf(
+                    ' (a column is read from files of up to %d rows, so this one has to be split first)',
+                    FileColumnReader::MAX_ROWS,
+                )
+                : '',
+        );
     }
 
     /**
@@ -354,9 +445,11 @@ class AttachmentDescriptionService
             'text' => 'Summarize this text/CSV file for an assistant\'s memory in 1-3 sentences so it '
                 . 'can recall the content later. Capture what the data is, its columns/structure, and '
                 . 'any notable values. Output only the summary.',
-            default => 'Describe this image in ONE concise sentence for an assistant\'s memory, so it '
-                . 'can recall the image later when the user refers back to it. Capture the key subject '
-                . 'and any text, numbers, or food/product details visible. Output only the description.',
+            default => 'Describe this image for an assistant\'s memory, so it can use it later when the '
+                . 'conversation refers back to it. For a photo, one sentence naming the subject and its '
+                . 'condition. For a picture of a document or a screen (a quote, a payment worksheet, a '
+                . 'receipt, an ID, a chat), also write out every figure, date, name and term it shows, each '
+                . 'with the label it carries. Stay under 500 characters. Output only the description.',
         };
     }
 

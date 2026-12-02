@@ -212,6 +212,11 @@ final class FileTextExtractor
             ?? $this->containerFormat($bytes);
     }
 
+    public static function isSpreadsheet(string $format): bool
+    {
+        return in_array($format, self::SPREADSHEET_EXTENSIONS, true);
+    }
+
     /**
      * The first sheet that holds data, as rows of cell text, under the same bounds as {@see extract()}:
      * the read filter and the row and column caps apply before anything is loaded. Empty when the bytes are
@@ -221,7 +226,7 @@ final class FileTextExtractor
      */
     public function firstSheetRows(string $bytes, string $extension): array
     {
-        if (! in_array($extension, self::SPREADSHEET_EXTENSIONS, true)) {
+        if (! self::isSpreadsheet($extension)) {
             return [];
         }
 
@@ -524,7 +529,7 @@ final class FileTextExtractor
 
     private function normalize(string $bytes): string
     {
-        return trim(Str::stripBom($bytes));
+        return trim(Str::toUtf8(Str::stripBom($bytes)));
     }
 
     private function extension(Filesystem $file): string

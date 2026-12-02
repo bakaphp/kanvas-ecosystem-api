@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Accounting\Concerns\AppliesAccountingReadiness;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ExportTableTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ReadMessageContentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddOrganizationNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddPersonNoteTool;
@@ -93,9 +94,8 @@ class CompanyBrainAgent extends SystemUserAgent
 {
     use AppliesAccountingReadiness;
 
-    /** Starting work, approving it and staffing: never on a turn nobody is present for. */
-    private const array UNATTENDED_DENIED = [
-        'create_nervous_system_plan',
+    /** Approving work and staffing: only for a person who is present. */
+    private const array NEEDS_A_PERSON_PRESENT = [
         'approve_nervous_system_plan',
         'hire_agent',
         'grant_agent_tools',
@@ -133,8 +133,7 @@ class CompanyBrainAgent extends SystemUserAgent
         }
 
         $person = $this->personAtKeyboard();
-        // A mention or a wake on a board: existing work is followed up there, new work is not started.
-        $onABoard = $this->entity instanceof Project || $this->entity instanceof Plan;
+        $asker = $this->askerOfNewWork($person);
 
         // One merge for everything that writes: it fills each tool's context (the acting agent included,
         // which is what stamps a plan's creator), lets these instances win over a registry copy of the
@@ -142,7 +141,7 @@ class CompanyBrainAgent extends SystemUserAgent
         $tools = $this->mergeRegisteredTools(
             [
                 ...$this->baselineTools($agent),
-                ...$this->delegationTools($agent, $person, $onABoard),
+                ...$this->delegationTools($agent, $person, $asker),
                 ...$this->recordTools($person),
             ],
             $agent,
@@ -187,14 +186,16 @@ class CompanyBrainAgent extends SystemUserAgent
             }
         }
 
-        return $this->withoutToolsNamed($tools, $this->withheldThisTurn($person, $onABoard));
+        return $this->withoutToolsNamed($tools, $this->withheldThisTurn($person, $asker));
     }
 
     /**
      * The records a company runs on, worked the way an assistant works them. Leads, people,
-     * organizations and the catalog can be read on every turn. A lead, a person or an organization can
-     * be created or updated, and a note added, only for a person at the keyboard. Nothing here merges,
-     * deletes or sends, and the catalog is read-only: those come from a catalog grant, per company.
+     * organizations and the catalog can be read on every turn, and a message opened by its id: the
+     * ledger names an email the brain received by message, not by text. A lead, a person or an
+     * organization can be created or updated, and a note added, only for a person at the keyboard.
+     * Nothing here merges, deletes or sends, and the catalog is read-only: those come from a catalog
+     * grant, per company.
      *
      * @return list<object>
      */
@@ -224,6 +225,7 @@ class CompanyBrainAgent extends SystemUserAgent
             new ProductDetailTool(),
             new VariantDetailTool(),
             new ListAvailableProductsTool(),
+            new ReadMessageContentTool(),
         ];
 
         if ($person === null) {
@@ -248,14 +250,31 @@ class CompanyBrainAgent extends SystemUserAgent
     }
 
     /**
+     * Who work started on this turn reports back to; null means none is started. A teammate who wrote in
+     * by email is not at the keyboard, but can be answered. A mention or a wake on a board follows up the
+     * work that is there: a plan cannot record the thread it came from.
+     */
+    private function askerOfNewWork(?Users $person): ?Users
+    {
+        $onABoard = $this->entity instanceof Project || $this->entity instanceof Plan;
+
+        if ($onABoard || $this->isUnattendedTurn()) {
+            return null;
+        }
+
+        return $person ?? $this->teammateOnRecord();
+    }
+
+    /**
      * Handing work to other agents, and staffing them. Following through on work that exists is open on
-     * every turn. Starting work, approving it and staffing need a person at the keyboard: a scheduled
-     * turn runs as the person it is addressed to and a board wake as the board's owner, and neither is
-     * there to have asked for it.
+     * every turn. Approving work and staffing need a person at the keyboard: a scheduled turn runs as
+     * the person it is addressed to and a board wake as the board's owner, and neither is there to have
+     * asked for it. Starting work needs only someone to report back to, so a teammate who wrote in by
+     * email can ask for it.
      *
      * @return list<object>
      */
-    private function delegationTools(Agent $agent, ?Users $person, bool $onABoard): array
+    private function delegationTools(Agent $agent, ?Users $person, ?Users $asker): array
     {
         $app = $this->app;
         $company = $this->company;
@@ -274,18 +293,26 @@ class CompanyBrainAgent extends SystemUserAgent
             new ListAgentsTool($agent)->allowRosterForEveryone(),
         ];
 
-        if ($person === null || $app === null || $company === null) {
+        if ($app === null || $company === null) {
+            return $tools;
+        }
+
+        if ($asker !== null) {
+            $tools[] = new CreateNervousSystemPlanTool(
+                session: $this->session,
+                // No project_id means the company's Operations board, opened the first time it is needed.
+                defaultProject: fn (): Project => new EnsureCompanyOperationsProjectAction($app, $company)->execute(),
+                askedBy: $asker,
+            );
+        }
+
+        if ($person === null) {
             return $tools;
         }
 
         $tools[] = new HireAgentTool($agent);
         $tools[] = new GrantAgentToolsTool($agent);
         $tools[] = new ApproveNervousSystemPlanTool();
-
-        if (! $onABoard) {
-            // No project_id means the company's Operations board, opened the first time it is needed.
-            $tools[] = new CreateNervousSystemPlanTool($this->session, fn (): Project => new EnsureCompanyOperationsProjectAction($app, $company)->execute());
-        }
 
         return $tools;
     }
@@ -296,13 +323,15 @@ class CompanyBrainAgent extends SystemUserAgent
      *
      * @return list<string>
      */
-    private function withheldThisTurn(?Users $person, bool $onABoard): array
+    private function withheldThisTurn(?Users $person, ?Users $asker): array
     {
-        if ($person === null) {
-            return self::UNATTENDED_DENIED;
+        $withheld = $person === null ? self::NEEDS_A_PERSON_PRESENT : [];
+
+        if ($asker === null) {
+            $withheld[] = 'create_nervous_system_plan';
         }
 
-        return $onABoard ? ['create_nervous_system_plan'] : [];
+        return $withheld;
     }
 
     /**

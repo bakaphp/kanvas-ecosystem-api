@@ -185,7 +185,7 @@ class OutreachThenReplyEndToEndTest extends TestCase
         $this->assertNotNull($agentReply, 'PHASE 3: agent reply must be persisted');
         $this->assertStringContainsString('Hola Mundo', (string) ($agentReply->message['content'] ?? ''));
 
-        // Tier 2 verification: non-ADK agent reply dual-writes to lead-channel + people-channel.
+        // Tier 2 verification: agent reply dual-writes to lead-channel + people-channel.
         $replyChannelSlugs = $agentReply->channels()->pluck('slug')->all();
         $this->assertContains(
             'twilio-' . str_replace('+', '', self::CUSTOMER_PHONE),
@@ -195,12 +195,12 @@ class OutreachThenReplyEndToEndTest extends TestCase
         $this->assertContains(
             'lead-channel-' . $lead->getId(),
             $replyChannelSlugs,
-            'PHASE 3: Tier 2 — non-ADK agent reply must dual-write to lead-channel',
+            'PHASE 3: Tier 2 — agent reply must dual-write to lead-channel',
         );
         $this->assertContains(
             'people-channel-' . $lead->people->getId(),
             $replyChannelSlugs,
-            'PHASE 3: Tier 2 — non-ADK agent reply must dual-write to people-channel',
+            'PHASE 3: Tier 2 — agent reply must dual-write to people-channel',
         );
 
         // Polymorphic entity attachment on the reply

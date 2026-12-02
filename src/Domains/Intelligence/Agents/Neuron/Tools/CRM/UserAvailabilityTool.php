@@ -156,11 +156,11 @@ class UserAvailabilityTool extends Tool
         // Also surface the scheduled events directly. Even when slots is empty
         // (e.g. work hours weirdness), the LLM can see if the owner has 0 or
         // many scheduled events and reason about availability accordingly.
+        // Only the times: the events belong to other prospects, and their titles name them.
         $busy = $repo->getScheduled($lead->app, $company, $fromCarbon, $toCarbon, $owner);
         $scheduledEvents = $busy->take(10)->map(fn (object $b): array => [
             'start' => $b->start->toIso8601String(),
             'end' => $b->end->toIso8601String(),
-            'name' => $b->event_name,
         ])->all();
 
         $interpretation = $this->buildInterpretation(

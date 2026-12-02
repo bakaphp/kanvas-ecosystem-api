@@ -7,6 +7,7 @@ namespace Kanvas\Workflow\Rules\Actions;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Workflow\Rules\Models\Rule;
+use Kanvas\Workflow\Services\ActivityRunRecorderService;
 
 /**
  * What every company of an app does on its own (answer an inbound message, reach out to a new lead,
@@ -47,7 +48,10 @@ final class EnsureAppDefaultRulesAction
                 name: (string) $default['name'],
                 description: 'Runs for every company of the app; the activity decides whether anything happens.',
                 conditions: $conditions,
-                params: [self::PARAM => true],
+                params: array_filter([
+                    self::PARAM => true,
+                    ActivityRunRecorderService::LOG_SUCCESS_PARAM => (bool) ($default['log_success'] ?? false),
+                ]),
                 isAsync: (bool) ($default['async'] ?? true),
                 pattern: $conditions !== [] ? implode(' and ', range(1, count($conditions))) : null,
             )->execute();

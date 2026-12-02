@@ -122,8 +122,147 @@ class HandOffActionTest extends TestCase
         $this->assertArrayNotHasKey('duplicate', $result1);
 
         $result2 = new HandOffAction($lead, $app, $params)->execute();
-        $this->assertTrue($result2['success']);
         $this->assertTrue($result2['duplicate']);
+    }
+
+    public function testADuplicateHandOffSaysNobodyWasNotifiedAndThatAResendIsOpen(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+
+        Notification::fake();
+        $result = new HandOffAction($lead, $app, [
+            'handoff_type' => 'human',
+            'conversation_summary' => 'She will sign for $33,000.',
+        ])->execute();
+
+        $this->assertSame('noop', $result['outcome']);
+        $this->assertFalse($result['notified']);
+        $this->assertTrue($result['resend_available']);
+        $this->assertArrayNotHasKey('success', $result);
+        $this->assertStringContainsString('resend: true', $result['note']);
+        Notification::assertNothingSent();
+    }
+
+    public function testAResendNotifiesTheOwnerWithTheNewRequestAndLeavesTheLeadAlone(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+        $leadTypeBefore = $lead->refresh()->leads_types_id;
+
+        Notification::fake();
+        $result = new HandOffAction(
+            lead: $lead,
+            app: $app,
+            params: ['handoff_type' => 'service', 'conversation_summary' => 'She will sign for $33,000.'],
+            resend: true,
+        )->execute();
+
+        $this->assertTrue($result['success']);
+        $this->assertTrue($result['resent']);
+        $this->assertSame(2, $result['notifications_sent']);
+        Notification::assertSentTo(
+            $lead->owner ?? $lead->user,
+            HandOffNotification::class,
+            fn (HandOffNotification $sent) => str_starts_with((string) $sent->getSubject(), 'Lead Handoff Update - ')
+                && $sent->getData()['conversation_summary'] === 'She will sign for $33,000.'
+        );
+        Notification::assertSentTimes(HandOffNotification::class, 1);
+
+        $lead->refresh();
+        $this->assertSame('human', $lead->get(ConfigurationEnum::AGENT_HAND_OFF_TYPE->value));
+        $this->assertSame($leadTypeBefore, $lead->leads_types_id);
+    }
+
+    public function testAResendWithoutTheNewRequestIsRefused(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+
+        Notification::fake();
+        $result = new HandOffAction(
+            lead: $lead,
+            app: $app,
+            params: ['handoff_type' => 'human', 'conversation_summary' => '  '],
+            resend: true,
+        )->execute();
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('invalid_args', $result['outcome']);
+        Notification::assertNothingSent();
+        $this->assertSame(1, LeadHandOffNotification::query()->where('leads_id', $lead->getKey())->count());
+    }
+
+    public function testResendsAreNotCapped(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+
+        $sequences = [];
+        foreach (range(1, 6) as $request) {
+            $sequences[] = new HandOffAction(
+                lead: $lead,
+                app: $app,
+                params: ['handoff_type' => 'human', 'conversation_summary' => "Request {$request}."],
+                resend: true,
+            )->execute()['notifications_sent'];
+        }
+
+        $this->assertSame([2, 3, 4, 5, 6, 7], $sequences);
+        Notification::assertSentTimes(HandOffNotification::class, 7);
+    }
+
+    public function testAResendOnALeadNeverHandedOffIsAFirstHandOff(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+
+        $result = new HandOffAction(
+            lead: $lead,
+            app: $app,
+            params: ['handoff_type' => 'human', 'conversation_summary' => 'Wants a person.'],
+            resend: true,
+        )->execute();
+
+        $this->assertStringContainsString('Handoff processed successfully', $result['message']);
+        $this->assertSame(1, $result['notifications_sent']);
+        $this->assertArrayNotHasKey('resent', $result);
+        $this->assertEquals(1, $lead->refresh()->get(ConfigurationEnum::AGENT_HAND_OFF->value));
+    }
+
+    #[Group('serial')]
+    public function testTheKillSwitchRefusesAResendToo(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        $company = $lead->company;
+
+        $company->set('ai_handoff_max_notifications', 0);
+
+        try {
+            $result = new HandOffAction(
+                lead: $lead,
+                app: $app,
+                params: ['handoff_type' => 'human', 'conversation_summary' => 'A new request.'],
+                resend: true,
+            )->execute();
+
+            $this->assertFalse($result['success']);
+            $this->assertSame('denied', $result['outcome']);
+            Notification::assertNothingSent();
+        } finally {
+            $company->del('ai_handoff_max_notifications');
+        }
     }
 
     public function testHandOffSetsCustomFields(): void

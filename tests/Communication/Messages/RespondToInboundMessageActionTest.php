@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Communication\Messages;
 
 use ErrorException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Communication\Connections\Models\Connection;
@@ -22,6 +23,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
@@ -29,6 +31,7 @@ use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
+use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Approvals\AgentMessageApprovalHandler;
@@ -45,6 +48,7 @@ use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeTransport;
+use Tests\Stubs\Intelligence\CustomerFacingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\LeadSummaryCustomerAgentStub;
 use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
@@ -664,7 +668,61 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $this->respond($channel, $inbound);
 
-        $this->assertSame('Is it still available?', $this->lastPrompt());
+        $this->assertSame('Is it still available?', SentAt::unprefix($this->lastPrompt()));
+    }
+
+    /**
+     * An email turn lives on one thread. The ledger is what tells the agent, asked on another surface,
+     * that it was written to and what it answered, and which message to open for the rest.
+     */
+    public function testAnEmailToAnInternalAgentsOwnMailboxIsOnItsLedger(): void
+    {
+        $mailbox = $this->connection('fake', 'ginny@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+        [$channel, $inbound] = $this->emailOn($mailbox, 'max@kanvas.test', 'Priority projects');
+
+        // The default stub carries no customer marker, which is what makes an agent internal.
+        $result = $this->respond($channel, $inbound);
+
+        $this->assertArrayHasKey('response', $result, json_encode($result));
+
+        $events = $this->emailEventsOf($mailbox);
+        $reply = Message::getById($channel->fresh()->last_message_id, $this->currentApp());
+
+        $this->assertSame(
+            [AgentChannelResponderAction::EMAIL_RECEIVED_EVENT, AgentChannelResponderAction::EMAIL_REPLIED_EVENT],
+            $events->pluck('event_type')->all()
+        );
+
+        [$received, $replied] = $events->all();
+
+        $this->assertSame(Message::class, $received->source_entity_type);
+        $this->assertSame($inbound->getId(), $received->source_entity_id);
+        $this->assertSame('max@kanvas.test', $received->payload['from']);
+        $this->assertSame('ginny@kanvas.test', $received->payload['mailbox']);
+        $this->assertSame('Priority projects', $received->payload['subject']);
+        $this->assertArrayNotHasKey('content', $received->payload);
+
+        $this->assertSame($reply->getId(), $replied->source_entity_id);
+        $this->assertSame('max@kanvas.test', $replied->payload['to']);
+        $this->assertArrayNotHasKey('from', $replied->payload);
+        $this->assertSame($inbound->getId(), $replied->payload['answers_message_id']);
+        $this->assertFalse($replied->payload['held_for_approval']);
+    }
+
+    public function testACompanyLineAndACustomerFacingMailboxStayOffTheLedger(): void
+    {
+        $line = $this->connection('fake', 'sales@kanvas.test');
+        [$lineChannel, $lineInbound] = $this->emailOn($line, 'ana@customer.test');
+        $onTheLine = $this->respond($lineChannel, $lineInbound);
+
+        $mailbox = $this->connection('fake', 'sofia@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+        [$ownChannel, $ownInbound] = $this->emailOn($mailbox, 'luis@customer.test');
+        $onTheMailbox = $this->respond($ownChannel, $ownInbound, CustomerFacingNeuronAgentStub::class);
+
+        $this->assertArrayHasKey('response', $onTheLine, json_encode($onTheLine));
+        $this->assertArrayHasKey('response', $onTheMailbox, json_encode($onTheMailbox));
+        $this->assertCount(0, $this->emailEventsOf($line));
+        $this->assertCount(0, $this->emailEventsOf($mailbox));
     }
 
     /**
@@ -897,6 +955,19 @@ final class RespondToInboundMessageActionTest extends TestCase
         }
 
         return new RespondToInboundMessageAction($channel, $inbound)->execute();
+    }
+
+    /**
+     * @return Collection<int, Event>
+     */
+    private function emailEventsOf(Connection $connection): Collection
+    {
+        return Event::query()
+            ->where('actor_type', 'Agent')
+            ->where('actor_id', $connection->fresh()->agent()->getId())
+            ->where('event_type', 'like', 'agent.email.%')
+            ->orderBy('id')
+            ->get();
     }
 
     private function lastPrompt(): string

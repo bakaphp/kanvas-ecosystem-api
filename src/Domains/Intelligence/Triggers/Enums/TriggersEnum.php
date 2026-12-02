@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Triggers\Enums;
 
+use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+
 enum TriggersEnum: int
 {
     case NEW_LEAD = 1;
@@ -43,5 +45,18 @@ enum TriggersEnum: int
     public function isManual(): bool
     {
         return in_array($this, self::manualTriggers(), true);
+    }
+
+    /**
+     * The mode a person picks with this trigger; null for a trigger that reads the mode off the lead.
+     */
+    public function manualMode(): ?IntelligenceModeEnum
+    {
+        return match ($this) {
+            self::MANUAL_OFF => IntelligenceModeEnum::IDLE,
+            self::MANUAL_SUPPORT => IntelligenceModeEnum::SUPPORT,
+            self::MANUAL_FON => IntelligenceModeEnum::FULL_ON,
+            default => null,
+        };
     }
 }

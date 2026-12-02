@@ -89,12 +89,7 @@ class ApplyAiModeAction
     protected function applyToPeopleWithoutLead(): array
     {
         $previousMode = $this->people->get(ConfigurationEnum::AI_MODE->value);
-        $manualMode = match ($this->triggerType) {
-            TriggersEnum::MANUAL_OFF->value => IntelligenceModeEnum::IDLE,
-            TriggersEnum::MANUAL_SUPPORT->value => IntelligenceModeEnum::SUPPORT,
-            TriggersEnum::MANUAL_FON->value => IntelligenceModeEnum::FULL_ON,
-            default => null,
-        };
+        $manualMode = TriggersEnum::tryFrom($this->triggerType)?->manualMode();
 
         if ($manualMode !== null) {
             $this->people->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, true);

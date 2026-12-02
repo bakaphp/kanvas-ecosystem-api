@@ -240,6 +240,11 @@ email adds four things, all of them there and none in a connector:
   emailed back. Only on `Connection::isPersonalAddressOf()`; a company line reaches the model as
   written, its agents are tuned on the bare text. `Communication::ownAddress()` is how an agent's
   prompt learns the address outside a turn; it never falls back to the default connection.
+- **An email to an internal agent's own mailbox is on the agent's ledger**: `agent.email.received`
+  before the turn and `agent.email.replied` once the reply is filed, attributed to the agent, so
+  `read_my_ledger` returns them on any surface (the turn itself lives on one email thread). Each names
+  the message it is about, the other address, the mailbox and the subject, never the body. A company line and
+  a customer-facing agent's mailbox write none: that would be an event per customer email.
 - **The thread subject is the lead's** (`Lead::emailThreadSubject()` / `anchorEmailThread()`, first touch wins): the outreach
   writes it, a cold inbound gives it, the follow-up engine reads it. Without a lead the transport
   threads under the mail being answered.
@@ -274,6 +279,7 @@ starts no run at all; all of an entry's conditions must hold.
 | Agents: answer on the AI Assist channel (`Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity`) | `updated` on the Channel, conditions `from_human == true` and `name == 'AI Assist'` | the agent the channel's session was opened with |
 | Agents: reach out to new leads (`Intelligence\Agents\Activities\ReachOutToNewLeadActivity`) | `created` on the Lead | the agent's `reach_out_config` column: `new_leads`, with `lead_source_allowlist` beside it (`Agent::forNewLeads()`) |
 | Agents: apply a lead's AI mode (`Intelligence\Triggers\Activities\ApplyLeadAiModeActivity`) | `trigger-ai` on the Lead | an active agent serves the company |
+| Agents: describe the files of a message (`Intelligence\Agents\Activities\DescribeMessageFilesActivity`) | `attach-file` on the Message | an active agent serves the company, the file was not sent by an agent, and the app has not set `agent_attachment_descriptions_enabled = 0` |
 | Knowledge: index an agent's documents (`Intelligence\Knowledge\Activities\IndexAgentDocumentsActivity`) | `attach-file` on the Agent | the app has a knowledge base |
 | Knowledge: prune a deleted file (`Intelligence\Knowledge\Activities\PruneDeletedFileKnowledgeActivity`) | `deleted` on the Filesystem | the app has a knowledge base |
 

@@ -12,6 +12,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -98,27 +99,49 @@ trait MakesMeetingRoutingFixtures
         return $person;
     }
 
-    private function lead(Companies $company, People $person, bool $open = true): Lead
+    private function crmStatus(Companies $company, bool $open): LeadStatus
     {
-        $app = app(Apps::class);
-
-        $status = LeadStatus::create([
-            'apps_id' => $app->getId(),
+        return LeadStatus::create([
+            'apps_id' => app(Apps::class)->getId(),
             'companies_id' => $company->getId(),
             'name' => ($open ? 'Working ' : 'Lost ') . Str::random(6),
             'is_default' => 0,
             'is_open' => $open,
         ]);
+    }
 
+    private function lead(Companies $company, People $person, bool $open = true): Lead
+    {
         /** @var Lead $lead */
         $lead = Lead::factory()
-            ->withAppId($app->getId())
+            ->withAppId(app(Apps::class)->getId())
             ->withCompanyId($company->getId())
             ->withPeopleId($person->getId())
             ->withUserId($this->testUser()->getId())
-            ->create(['leads_status_id' => $status->getId(), 'title' => 'Acme pro plan']);
+            ->create(['leads_status_id' => $this->crmStatus($company, $open)->getId(), 'title' => 'Acme pro plan']);
 
         return $lead;
+    }
+
+    private function deal(
+        Companies $company,
+        People $person,
+        bool $open = true,
+        ?Lead $convertedFrom = null
+    ): Deal {
+        /** @var Deal $deal */
+        $deal = Deal::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId($this->testUser()->getId())
+            ->create([
+                'people_id' => $person->getId(),
+                'leads_id' => $convertedFrom?->getId(),
+                'status_id' => $this->crmStatus($company, $open)->getId(),
+                'title' => 'Acme pro plan contract',
+            ]);
+
+        return $deal;
     }
 
     /**

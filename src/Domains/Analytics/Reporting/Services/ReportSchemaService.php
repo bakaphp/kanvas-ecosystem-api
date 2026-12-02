@@ -318,7 +318,7 @@ class ReportSchemaService
                     'KEY `%s` ((CAST(`%s` AS %s ARRAY)))',
                     $name,
                     $column->name,
-                    $column->indexCast ?? 'CHAR(64)'
+                    $column->elementCast()
                 );
 
                 continue;

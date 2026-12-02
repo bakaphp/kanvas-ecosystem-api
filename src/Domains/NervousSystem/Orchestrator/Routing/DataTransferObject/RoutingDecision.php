@@ -33,8 +33,8 @@ final readonly class RoutingDecision
     }
 
     /**
-     * Only a project is ever held for approval: a lead or organization reaches routing through a
-     * real attendee, so it is never a guess a human has to confirm.
+     * Only a project is ever held for approval: a deal, lead or organization reaches routing through
+     * a real attendee, so it is never a guess a human has to confirm.
      */
     public static function approval(
         Project $project,

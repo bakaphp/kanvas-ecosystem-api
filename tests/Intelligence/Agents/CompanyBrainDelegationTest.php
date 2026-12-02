@@ -6,10 +6,13 @@ namespace Tests\Intelligence\Agents;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Bus;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Intelligence\Agents\Neuron\Company\CompanyBrainAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\CreateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GrantAgentToolsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\HireAgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListAgentsTool;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
 use Kanvas\NervousSystem\Project\Actions\EnsureCompanyOperationsProjectAction;
@@ -33,7 +36,7 @@ final class CompanyBrainDelegationTest extends TestCase
         'grant_agent_tools',
     ];
 
-    protected array $connectionsToTransact = ['mysql', 'intelligence', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'intelligence', 'social', 'workflow', 'crm'];
 
     private Users $admin;
     private Users $max;
@@ -87,6 +90,69 @@ final class CompanyBrainDelegationTest extends TestCase
         }
         $this->assertContains('read_plan_activity', $names);
         $this->assertContains('assign_nervous_system_plan', $names);
+    }
+
+    public function testATeammateWritingInByEmailCanStartWorkAndNothingMore(): void
+    {
+        $handler = $this->emailTurn($this->max);
+        $names = $this->toolNames($handler);
+
+        $this->assertNull($handler->personAsking(), 'an email never gains the rights of the teammate it names');
+        $this->assertContains('create_nervous_system_plan', $names);
+        $this->assertContains('read_message_content', $names);
+
+        $needsAPersonPresent = [
+            'approve_nervous_system_plan',
+            'hire_agent',
+            'grant_agent_tools',
+            'create_lead',
+            'update_person',
+        ];
+
+        foreach ($needsAPersonPresent as $name) {
+            $this->assertNotContains($name, $names);
+        }
+    }
+
+    public function testWorkStartedByEmailReportsBackToTheTeammateWhoWroteIn(): void
+    {
+        $session = $this->sessionWithBrain($this->max);
+        $tool = $this->tool($this->emailTurn($this->max, $session), 'create_nervous_system_plan');
+
+        $plan = Plan::getById((int) $tool(title: 'Organize the priority projects')['plan_id']);
+
+        $this->assertTrue($this->max->is($plan->asker()));
+        $this->assertSame($session->getId(), (int) $plan->origin_session_id);
+        $this->assertSame($this->brain->getId(), $plan->created_by_agent_id);
+        $this->assertFalse($plan->askedInASharedConversation());
+    }
+
+    public function testAnEmailThatNamesNoTeammateCannotStartWork(): void
+    {
+        $contact = People::factory()
+            ->withAppId($this->tenantApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create();
+
+        foreach ([null, $contact, $this->brain->user] as $record) {
+            $names = $this->toolNames(
+                $this->brainHandler($this->brain->user, $this->sessionWithBrain($this->max), entity: $record)
+            );
+
+            $this->assertNotContains('create_nervous_system_plan', $names);
+        }
+    }
+
+    public function testAnUnattendedTurnOnATeammatesRecordCannotStartWork(): void
+    {
+        $names = $this->toolNames($this->brainHandler(
+            $this->brain->user,
+            $this->sessionWithBrain($this->max),
+            entity: $this->max,
+            unattended: true,
+        ));
+
+        $this->assertNotContains('create_nervous_system_plan', $names);
     }
 
     public function testARegistryGrantDoesNotReplaceTheOperationsDefault(): void
@@ -256,6 +322,18 @@ final class CompanyBrainDelegationTest extends TestCase
         foreach (['create_nervous_system_plan', 'assign_nervous_system_plan', 'hire_agent', 'grant_agent_tools'] as $name) {
             $this->assertNotContains($name, $names);
         }
+    }
+
+    /**
+     * An email to the Brain's own mailbox: the turn runs as an AI identity and the sender is the record.
+     */
+    private function emailTurn(Users $teammate, ?Session $session = null): CompanyBrainAgent
+    {
+        return $this->brainHandler(
+            $this->brain->user,
+            $session ?? $this->sessionWithBrain($teammate),
+            entity: $teammate,
+        );
     }
 
     private function planCount(): int

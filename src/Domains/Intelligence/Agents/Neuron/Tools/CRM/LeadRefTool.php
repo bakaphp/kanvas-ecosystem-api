@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Carbon\Carbon;
+use Kanvas\Connectors\SalesAssist\Actions\AssignDealerTagToLeadAction;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
-use Kanvas\Event\Events\Models\Event;
+use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\Services\LeadLinkService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
@@ -27,8 +29,11 @@ class LeadRefTool extends Tool
     protected string $name = 'get_lead_ref';
 
     protected ?string $description = 'Get the full reference data of the lead including personal info (age), owner, tags,
+        lot (the dealership location the lead is assigned to, null when the company has one location or none is assigned yet),
         vehicle of interest, trade-in vehicle, company, contacts (emails, phones), address, photo, and whether this is a new or a
         returning customer (use get_past_opportunities for the details of a returning one).
+        `links`, present only when the company configured its own lead links, holds each one by name already filled
+        in for this lead and shortened.
         Call this once at the start of the conversation to know who you are talking to. Do not call it again.';
 
     #[Override]
@@ -75,6 +80,7 @@ class LeadRefTool extends Tool
             'vehicle_interest' => $lead->get(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value),
             'vehicle_trade_in' => $lead->get(LeadCustomFieldEnum::TRADE_IN->value),
             'tags' => $lead->tags()->pluck('name')->all(),
+            'lot' => AssignDealerTagToLeadAction::lotOf($lead),
             'people' => $people ? [
                 'id' => $people->id,
                 'name' => $people->getName(),
@@ -125,6 +131,7 @@ class LeadRefTool extends Tool
 
             'appointments' => $this->buildAppointmentsList($lead),
             ...$this->buildCustomerType($lead),
+            ...array_filter(['links' => LeadLinkService::linksFor($lead)]),
         ];
     }
 
@@ -157,25 +164,10 @@ class LeadRefTool extends Tool
         $tz = $lead->company?->timezone ?? 'UTC';
         $now = Carbon::now($tz);
 
-        $events = Event::query()
-            ->where('resources_id', $lead->getId())
-            ->where('resources_type', Lead::class)
-            ->where('is_deleted', 0)
-            ->with([
-                'versions' => fn ($q) => $q->where('is_deleted', 0)->orderByDesc('id')->limit(1),
-                'versions.dates' => fn ($q) => $q->where('is_deleted', 0)
-                    ->orderBy('event_date')
-                    ->orderBy('start_time'),
-                'eventStatus',
-            ])
-            ->orderByDesc('id')
-            ->limit(20)
-            ->get();
-
         $upcoming = [];
         $past = [];
 
-        foreach ($events as $event) {
+        foreach (ResourceAppointmentService::for($lead) as $event) {
             $date = $event->versions->first()?->dates->first();
 
             $row = [
@@ -191,25 +183,8 @@ class LeadRefTool extends Tool
                 'event_status_id' => $event->event_status_id,
             ];
 
-            if ($date === null || $date->event_date === null || $date->start_time === null) {
-                // No schedule attached — treat as past so the LLM doesn't surface it as live.
-                $past[] = $row;
-
-                continue;
-            }
-
-            try {
-                $eventStart = Carbon::parse(
-                    $date->event_date->format('Y-m-d') . ' ' . $date->start_time,
-                    $tz,
-                );
-            } catch (\Throwable) {
-                $past[] = $row;
-
-                continue;
-            }
-
-            if ($eventStart->greaterThanOrEqualTo($now)) {
+            // No schedule attached — treated as past so the LLM doesn't surface it as live.
+            if (ResourceAppointmentService::startsAt($event, $tz)?->greaterThanOrEqualTo($now) === true) {
                 $upcoming[] = $row;
             } else {
                 $past[] = $row;

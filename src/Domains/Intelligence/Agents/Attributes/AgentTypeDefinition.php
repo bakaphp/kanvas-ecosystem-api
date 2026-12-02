@@ -9,7 +9,7 @@ use ReflectionAttribute;
 use ReflectionClass;
 
 /**
- * Marks an agent handler class (Neuron, Laravel-AI, ADK, OpenClaw, ...) as a global
+ * Marks an agent handler class (Neuron, Laravel-AI, OpenClaw, ...) as a global
  * agent-type template, synced into the `agent_types` catalog (apps_id=0) via
  * `kanvas:intelligence:sync-agent-types`. The FQCN of the annotated class becomes
  * the type's `handler`.

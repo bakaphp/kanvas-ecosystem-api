@@ -14,10 +14,10 @@ use Kanvas\NervousSystem\Project\Models\Project;
  * The routing cascade end to end: deterministic match (a) → LLM classify (b) → confidence bands
  * → a RoutingDecision the job acts on.
  *
- * Deterministic matches are the CRM records an outside attendee belongs to (passed in, leads first)
+ * Deterministic matches are the CRM records an outside attendee belongs to (passed in, deals first)
  * plus the projects an attendee is a member of. A sole match forwards without an LLM call. Several
  * matches that include a CRM record always forward: an attendee is evidence, so the classifier only
- * picks among them, and when it can't, the first match wins (lead → organization → project). With no
+ * picks among them, and when it can't, the first match wins (deal → lead → organization → project). With no
  * CRM record, several member matches narrow the classifier's pool, none classifies over all
  * candidates, and the confidence bands decide forward / approval / triage. The classifier's "none"
  * collapses to DROP. Handles one signal — per-segment fan-out loops this over segments.

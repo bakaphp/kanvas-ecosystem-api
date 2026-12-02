@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Services;
 
 use Illuminate\Database\Eloquent\Model;
+use Kanvas\Connectors\SalesAssist\Actions\AssignDealerTagToLeadAction;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesAgentContext;
 
 /**
@@ -35,6 +37,16 @@ class EntityContextBriefService
         $brief = $entity instanceof ProvidesAgentContext
             ? $entity->agentContextBrief()
             : $this->genericBrief($entity);
+
+        // The rooftop decides whose name, address and hours go in a message, so it is in front of the
+        // agent on every turn instead of behind a lookup it may skip or have run before a reassignment.
+        if ($entity instanceof Lead) {
+            $lot = AssignDealerTagToLeadAction::lotOf($entity);
+
+            if ($lot !== null) {
+                $brief['lot'] = $lot;
+            }
+        }
 
         // Handed over rather than left for build_admin_link: the record in scope is the one the agent
         // is most likely to be asked to link, and a link it was given cannot be a link it composed wrong.

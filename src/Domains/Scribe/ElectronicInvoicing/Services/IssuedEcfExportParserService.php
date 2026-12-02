@@ -33,7 +33,7 @@ class IssuedEcfExportParserService
     }
 
     /**
-     * @return array{header: list<string>, sample_rows: list<list<string>>}
+     * @return array{header: list<string>, sample_rows: list<list<string>>, rows: int}
      */
     public function peek(string $contents): array
     {

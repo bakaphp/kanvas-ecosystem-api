@@ -87,20 +87,13 @@ class AddOrganizationNoteTool extends Tool
         }
         $organization = $result;
 
-        $recorded = new RecordOrganizationNoteAction($organization)->execute(
-            $note,
-            'agent-note',
-            $this->contextUser(),
-            isPublic: true,
-        );
-
-        $response = $this->finalizeNote(
-            $recorded,
+        $response = $this->writeNote(
+            new RecordOrganizationNoteAction($organization),
             $organization,
             $note,
             'organization_id',
             'the account\'s notes thread',
-            $this->normalizeIds($filesystem_ids),
+            $filesystem_ids,
         );
 
         // Confirms WHICH account matched when the model resolved it by name.

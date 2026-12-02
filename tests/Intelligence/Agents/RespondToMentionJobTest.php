@@ -14,6 +14,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Listeners\RespondToAgentMentionListener;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -164,6 +165,31 @@ class RespondToMentionJobTest extends TestCase
             '3 SKUs are low',
             implode("\n", array_map(fn ($turn): string => (string) $turn->getContent(), $turns)),
         );
+    }
+
+    public function testAChannelTurnCarriesWhenItWasSent(): void
+    {
+        $human = $this->registerFreshUser();
+        $agentUser = $this->makeAgentUser('InventoryBot');
+        $channel = $this->makeChannel($human);
+        $channel->company->timezone = 'America/New_York';
+
+        foreach ([
+            $this->makeMessage($human, 'which SKUs are low?'),
+            $this->makeMessage($agentUser, 'Three of them.', fromIa: true),
+        ] as $message) {
+            $message->created_at = '2026-11-30 20:42:00';
+            $message->saveQuietly();
+            $channel->addMessage($message, $message->user);
+        }
+
+        [$asked, $answered] = new ChannelMessageStore($channel)->loadActive('thread');
+
+        $this->assertStringEndsWith(
+            ' · Mon 2026-11-30 15:42: which SKUs are low?',
+            (string) $asked->getContent(),
+        );
+        $this->assertSame('Three of them.', (string) $answered->getContent());
     }
 
     public function testAgentUserMentionGetsAChildReply(): void
@@ -353,6 +379,8 @@ class RespondToMentionJobTest extends TestCase
         foreach (KanvasHistoryTrimmer::fold(new ChannelMessageStore($channel)->loadActive('thread')) as $turn) {
             $text .= (is_string($turn->getContent()) ? $turn->getContent() : '') . "\n";
         }
+
+        $text = SentAt::withoutStamps($text);
 
         $this->assertStringContainsString('(@alice-' . $alice->getId() . '): hello from alice', $text);
         $this->assertStringContainsString('(@bob-' . $bob->getId() . '): hi this is bob', $text);

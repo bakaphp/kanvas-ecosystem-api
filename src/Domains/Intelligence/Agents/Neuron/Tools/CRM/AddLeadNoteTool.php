@@ -78,20 +78,13 @@ class AddLeadNoteTool extends Tool
         }
         $lead = $result;
 
-        $recorded = new RecordLeadNoteAction($lead)->execute(
-            $note,
-            'agent-note',
-            $this->contextUser(),
-            isPublic: true,
-        );
-
-        return $this->finalizeNote(
-            $recorded,
+        return $this->writeNote(
+            new RecordLeadNoteAction($lead),
             $lead,
             $note,
             'lead_id',
             'the lead\'s activity thread',
-            $this->normalizeIds($filesystem_ids),
+            $filesystem_ids,
         );
     }
 }

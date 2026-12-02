@@ -326,7 +326,7 @@ class ReportQueryService
             'BETWEEN' => $query->whereBetween($filter->column, $this->pair($filter)),
             // The array columns. Bound as a parameter, never interpolated.
             'MEMBER OF' => $query->whereRaw(
-                sprintf('CAST(? AS %s) MEMBER OF (`%s`)', $column->indexCast ?? 'CHAR(64)', $filter->column),
+                sprintf('CAST(? AS %s) MEMBER OF (`%s`)', $column->elementCast(), $filter->column),
                 [$filter->value]
             ),
             default => $query->where($filter->column, $filter->operator, $filter->value),

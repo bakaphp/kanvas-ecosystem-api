@@ -39,7 +39,9 @@ final class CustomFieldsBatch
         $map = [];
 
         foreach ($rows as $row) {
-            $map[(int) $row->entity_id][(string) $row->name] = (string) $row->value;
+            // `value` is cast, so a list or object arrives decoded; callers take it as stored, the JSON text.
+            $value = is_array($row->value) ? $row->getRawOriginal('value') : $row->value;
+            $map[(int) $row->entity_id][(string) $row->name] = (string) $value;
         }
 
         return $map;

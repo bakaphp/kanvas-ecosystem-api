@@ -118,6 +118,7 @@ class PullParticipantsFromIntrasAction
         // Same reason: the legacy-id → People map is what makes re-imports idempotent, and looking
         // it up per row would be another 26k queries.
         $this->preloadParticipantIdMap();
+        $this->flagParticipantsDeletedInSipgo($client);
 
         // Events-of-interest are stored as Kanvas event ids, so the legacy ids need translating.
         $this->eventIdMap = LegacyIdMap::load(Event::class, CustomFieldEnum::INTRAS_EVENT_ID, $this->company);
@@ -410,6 +411,43 @@ class PullParticipantsFromIntrasAction
         $this->participantIdMap[$legacyId] = $people->getId();
 
         return $people;
+    }
+
+    /**
+     * `resolvePeople()` copies `is_deleted` only when it creates the row; this is how a delete made
+     * in SIPGO afterwards reaches the row Kanvas already holds. Read apart from the main query on
+     * purpose: that one is windowed by `updated_at` on an incremental run, and a delete that did not
+     * move it would never arrive. One direction only: a restore in SIPGO does not bring the person
+     * back.
+     */
+    protected function flagParticipantsDeletedInSipgo(Client $client): void
+    {
+        $query = $client->table('participants')->where('is_deleted', 1);
+
+        if ($this->onlyParticipantIds !== null) {
+            $query->whereIn('id', $this->onlyParticipantIds);
+        }
+
+        $deletedLegacyIds = array_flip($query->pluck('id')->all());
+        $peopleIds = array_values(array_intersect_key($this->participantIdMap, $deletedLegacyIds));
+
+        foreach (array_chunk($peopleIds, 500) as $chunk) {
+            // People's global `is_deleted = 0` scope narrows this to the rows still live.
+            $stillLive = People::query()
+                ->whereIn('id', $chunk)
+                ->fromApp($this->app)
+                ->fromCompany($this->company)
+                ->get();
+
+            if ($stillLive->isEmpty()) {
+                continue;
+            }
+
+            // A query write fires no People events (an import is not an edit), which also skips
+            // Scout, so the index is told separately.
+            People::query()->whereIn('id', $stillLive->modelKeys())->update(['is_deleted' => 1]);
+            $stillLive->unsearchable();
+        }
     }
 
     /**

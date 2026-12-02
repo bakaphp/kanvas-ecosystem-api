@@ -266,6 +266,33 @@ class GuildToolsTest extends TestCase
         $this->assertSame('human', $lead->get(ConfigurationEnum::AGENT_HAND_OFF_TYPE->value));
     }
 
+    public function testHandOffLeadToolResendsANewRequestOnALeadAlreadyHandedOff(): void
+    {
+        Notification::fake();
+
+        /** @var CreateLeadTool $createTool */
+        $createTool = $this->makeTool(CreateLeadTool::class);
+        $leadId = json_decode((string) $createTool->handle($this->makeRequest([
+            'title' => 'Handoff Resend Test Lead',
+            'firstname' => 'Handoff Resend',
+        ])), true)['lead_id'];
+
+        /** @var HandOffLeadTool $tool */
+        $tool = $this->makeTool(HandOffLeadTool::class);
+        $request = [
+            'lead_id' => $leadId,
+            'handoff_type' => 'human',
+            'conversation_summary' => 'She will sign for $33,000.',
+        ];
+        $tool->handle($this->makeRequest($request));
+
+        $again = json_decode((string) $tool->handle($this->makeRequest($request)), true);
+        $resent = json_decode((string) $tool->handle($this->makeRequest([...$request, 'resend' => true])), true);
+
+        $this->assertSame('noop', $again['outcome']);
+        $this->assertTrue($resent['resent']);
+    }
+
     public function testHandOffLeadToolRejectsUnsupportedTypeWithoutChangingLead(): void
     {
         /** @var CreateLeadTool $createTool */
