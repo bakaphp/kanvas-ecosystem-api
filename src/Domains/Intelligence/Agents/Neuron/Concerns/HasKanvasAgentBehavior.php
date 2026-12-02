@@ -267,6 +267,22 @@ trait HasKanvasAgentBehavior
     }
 
     /**
+     * The teammate the turn's record names: on an email to the agent's own mailbox the turn runs as an AI
+     * identity and the sender is the session's record. It says who wrote and who to answer, never whose
+     * rights apply: nobody signed in, so those stay with requestingHuman() and personAsking().
+     */
+    public function teammateOnRecord(): ?Users
+    {
+        $counterpart = $this->entity;
+
+        if (! $counterpart instanceof Users || $this->agent === null) {
+            return null;
+        }
+
+        return KanvasConversationStore::actsAsAi($counterpart, $this->agent) ? null : $counterpart;
+    }
+
+    /**
      * A cancelled turn leaves the person's message in the transcript but out of the model's window, so
      * the resend is the only copy the agent answers; the durable run is abandoned so the thread takes it.
      */

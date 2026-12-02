@@ -16,7 +16,6 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\System\SearchKnowledgeTool;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
 use Kanvas\Intelligence\Knowledge\Services\KnowledgeComponents;
 use Kanvas\Intelligence\Knowledge\Sources\LedgerKnowledgeSource;
-use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\Nodes\AgentEndNode;
 use NeuronAI\RAG\Embeddings\EmbeddingsProviderInterface;
@@ -70,18 +69,7 @@ trait RemembersForCompany
      */
     protected function memoryOwner(): ?Users
     {
-        $human = $this->personAsking();
-
-        if ($human !== null) {
-            return $human;
-        }
-
-        $counterpart = $this->entity;
-        $onATeammate = $counterpart instanceof Users
-            && $this->agent !== null
-            && ! KanvasConversationStore::actsAsAi($counterpart, $this->agent);
-
-        return $onATeammate ? $counterpart : $this->requestingHuman();
+        return $this->personAsking() ?? $this->teammateOnRecord() ?? $this->requestingHuman();
     }
 
     /**
