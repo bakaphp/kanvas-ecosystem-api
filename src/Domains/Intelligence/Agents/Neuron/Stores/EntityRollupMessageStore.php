@@ -96,6 +96,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
         $rows = $rawRows
             ->filter(fn (AppModuleMessage $row): bool => $this->isInScope($row, $customerFacingAgentIds))
             ->values();
+        $rows->loadMissing('message.files');
 
         // From the rows that stay: a second lead that only has rows left out is nothing to tell apart.
         $leadTitleByMessage = $this->buildLeadTitleByMessage(
@@ -121,7 +122,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
                 // Inbound attachments live in the message JSON (userChat) or as attached files
                 // (channel). Surface them as a text marker so an attachment-only turn survives and
                 // the agent "remembers" what was sent on later, text-only history rebuilds.
-                $marker = $fromIa ? '' : $this->buildAttachmentMarker($stored, $text, $socialMessage);
+                $marker = $fromIa ? '' : $this->buildAttachmentMarker($stored, $socialMessage);
 
                 if ($text === '' && $marker === '') {
                     return null;
@@ -408,36 +409,28 @@ class EntityRollupMessageStore extends KanvasMessageStore
     }
 
     /**
-     * Prefers the descriptions backfilled by DescribeMessageAttachmentsJob (`attachment_descriptions`);
-     * falls back to the raw `images` URL list (userChat) and, only when the turn would otherwise vanish,
-     * the attached files (channel inbound) — the file lookup is gated to avoid an N+1 across the whole
-     * history. Probe via the `files` relation, not `getFiles()`: the latter hands back
-     * FilesystemEntities rows, which `isDescribableFile()` rejects with a TypeError.
+     * One marker per file: its description (`attachment_descriptions`, written when the file is saved)
+     * or a bare one while it has none, so a file is never silently missing from a turn that also has
+     * text. A userChat turn lists its pictures as `images` too; the larger count wins. Read the `files`
+     * relation, not `getFiles()`: that one returns FilesystemEntities rows, which `isDescribableFile()`
+     * rejects with a TypeError.
      */
-    private function buildAttachmentMarker(array $stored, string $text, SocialMessage $socialMessage): string
+    private function buildAttachmentMarker(array $stored, SocialMessage $socialMessage): string
     {
         $descriptions = array_values(array_filter(
             (array) ($stored['attachment_descriptions'] ?? []),
             static fn (mixed $d): bool => is_string($d) && trim($d) !== '',
         ));
 
-        if ($descriptions !== []) {
-            return implode(' ', array_map(self::marker(...), $descriptions));
-        }
+        $files = $socialMessage->files
+            ->filter(fn (Filesystem $file): bool => AttachmentDescriptionService::isDescribableFile($file))
+            ->count();
+        $undescribed = max($files, count((array) ($stored['images'] ?? []))) - count($descriptions);
 
-        $images = (array) ($stored['images'] ?? []);
-
-        if ($images !== []) {
-            return implode(' ', array_fill(0, count($images), self::marker(null)));
-        }
-
-        if ($text === '' && $socialMessage->files->contains(
-            fn (Filesystem $file): bool => AttachmentDescriptionService::isDescribableFile($file)
-        )) {
-            return self::marker(null);
-        }
-
-        return '';
+        return implode(' ', [
+            ...array_map(self::marker(...), $descriptions),
+            ...array_fill(0, max(0, $undescribed), self::marker(null)),
+        ]);
     }
 
     private function resolveLeadForDualWrite(): ?Lead

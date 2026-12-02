@@ -274,6 +274,7 @@ starts no run at all; all of an entry's conditions must hold.
 | Agents: answer on the AI Assist channel (`Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity`) | `updated` on the Channel, conditions `from_human == true` and `name == 'AI Assist'` | the agent the channel's session was opened with |
 | Agents: reach out to new leads (`Intelligence\Agents\Activities\ReachOutToNewLeadActivity`) | `created` on the Lead | the agent's `reach_out_config` column: `new_leads`, with `lead_source_allowlist` beside it (`Agent::forNewLeads()`) |
 | Agents: apply a lead's AI mode (`Intelligence\Triggers\Activities\ApplyLeadAiModeActivity`) | `trigger-ai` on the Lead | an active agent serves the company |
+| Agents: describe the files of a message (`Intelligence\Agents\Activities\DescribeMessageFilesActivity`) | `attach-file` on the Message | an active agent serves the company, the file was not sent by an agent, and the app has not set `agent_attachment_descriptions_enabled = 0` |
 | Knowledge: index an agent's documents (`Intelligence\Knowledge\Activities\IndexAgentDocumentsActivity`) | `attach-file` on the Agent | the app has a knowledge base |
 | Knowledge: prune a deleted file (`Intelligence\Knowledge\Activities\PruneDeletedFileKnowledgeActivity`) | `deleted` on the Filesystem | the app has a knowledge base |
 

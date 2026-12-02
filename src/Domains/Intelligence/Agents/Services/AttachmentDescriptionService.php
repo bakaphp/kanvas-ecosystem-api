@@ -50,6 +50,11 @@ class AttachmentDescriptionService
      */
     public const string AUDIO_PROVIDER_BINDING = 'kanvas.agents.audio_provider';
 
+    /**
+     * Container key a test binds a fake describer to; production asks AgentProviderService.
+     */
+    public const string DESCRIPTION_PROVIDER_BINDING = 'kanvas.agents.attachment_description_provider';
+
     private const array BEDROCK_AUDIO_MODELS = [
         'nova-2-omni',
         'voxtral',
@@ -124,6 +129,23 @@ class AttachmentDescriptionService
             : AgentProviderService::audioProvider($agent, $provider);
 
         return new self($chain ?? $provider, ! $handler instanceof ConversesWithCustomer, $audioProvider);
+    }
+
+    /**
+     * For a file described when it is saved on a conversation, whoever reads it later: the app's
+     * description model, not the model of any one agent. `$allowStructuredText` is true only for a file
+     * a person on staff sent; a customer's DOCX or JSON is never inlined (see nativeKind()).
+     */
+    public static function forConversationFiles(Agent $agent, bool $allowStructuredText): self
+    {
+        $provider = app()->bound(self::DESCRIPTION_PROVIDER_BINDING)
+            ? app(self::DESCRIPTION_PROVIDER_BINDING)
+            : AgentProviderService::attachmentDescriptionProvider($agent);
+        $audioProvider = app()->bound(self::AUDIO_PROVIDER_BINDING)
+            ? app(self::AUDIO_PROVIDER_BINDING)
+            : AgentProviderService::audioProvider($agent, $provider);
+
+        return new self($provider, $allowStructuredText, $audioProvider);
     }
 
     /**
@@ -418,9 +440,11 @@ class AttachmentDescriptionService
             'text' => 'Summarize this text/CSV file for an assistant\'s memory in 1-3 sentences so it '
                 . 'can recall the content later. Capture what the data is, its columns/structure, and '
                 . 'any notable values. Output only the summary.',
-            default => 'Describe this image in ONE concise sentence for an assistant\'s memory, so it '
-                . 'can recall the image later when the user refers back to it. Capture the key subject '
-                . 'and any text, numbers, or food/product details visible. Output only the description.',
+            default => 'Describe this image for an assistant\'s memory, so it can use it later when the '
+                . 'conversation refers back to it. For a photo, one sentence naming the subject and its '
+                . 'condition. For a picture of a document or a screen (a quote, a payment worksheet, a '
+                . 'receipt, an ID, a chat), also write out every figure, date, name and term it shows, each '
+                . 'with the label it carries. Stay under 500 characters. Output only the description.',
         };
     }
 

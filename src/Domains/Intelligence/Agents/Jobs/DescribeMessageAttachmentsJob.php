@@ -16,15 +16,15 @@ use Kanvas\Intelligence\Agents\Enums\CaptionTargetEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentHistory;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
-use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
 /**
- * Backfills text descriptions for a chat message's attachments (image caption / audio transcript /
- * PDF summary), using the agent's own model, so the agent's text-only history "remembers" what each
- * attachment was on later turns. Runs async — the live turn already saw the real bytes, so the
- * description only has to exist by the NEXT turn, keeping reply latency untouched.
+ * Backfills text descriptions for the attachments of a turn kept in an agent's own transcript (image
+ * caption / audio transcript / PDF summary), using the agent's own model, so its text-only history
+ * "remembers" what each attachment was on later turns. Runs async — the live turn already saw the
+ * real bytes, so the description only has to exist by the NEXT turn, keeping reply latency untouched.
+ * A file on a Social message is described when it is saved instead (DescribeMessageFilesActivity).
  */
 final class DescribeMessageAttachmentsJob implements ShouldQueue
 {
@@ -70,24 +70,9 @@ final class DescribeMessageAttachmentsJob implements ShouldQueue
         }
 
         match ($this->target) {
-            CaptionTargetEnum::SOCIAL_MESSAGE => $this->writeToSocialMessage($descriptions),
             CaptionTargetEnum::CONVERSATION_MESSAGE => $this->writeToConversationMessage($descriptions),
             CaptionTargetEnum::AGENT_HISTORY => $this->writeToAgentHistory($descriptions),
         };
-    }
-
-    /**
-     * @param list<string> $descriptions
-     */
-    private function writeToSocialMessage(array $descriptions): void
-    {
-        try {
-            $message = Message::getById((int) $this->targetId, $this->app);
-        } catch (Throwable) {
-            return;
-        }
-
-        $message->addMessage(['attachment_descriptions' => array_values(array_filter($descriptions))]);
     }
 
     /**

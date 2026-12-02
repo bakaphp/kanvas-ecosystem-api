@@ -33,6 +33,8 @@ class AgentProviderService
 
     private const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
+    public const string DEFAULT_ATTACHMENT_DESCRIPTION_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+
     /** Gemini's output ceiling, so an answer that fits on one provider fits on the other. */
     public const int DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS = 65_536;
 
@@ -188,11 +190,12 @@ class AgentProviderService
         if ($provider === AgentLlmProviderEnum::GEMINI) {
             $tenantKey = self::tenantKey($source, $agent, $provider);
             $trialKey = $tenantKey === null ? TrialLlmService::geminiKeyFor($app) : null;
+            $model = $trialKey !== null ? TrialLlmService::model() : $model;
 
             return new KanvasGemini(
                 key: $tenantKey ?? $trialKey ?? self::missingKey($provider),
-                model: $trialKey !== null ? TrialLlmService::model() : $model,
-                parameters: self::withGeminiThinking($parameters, $app),
+                model: $model,
+                parameters: self::withGeminiThinking($parameters, $app, $model),
                 httpClient: $httpClient,
             );
         }
@@ -268,6 +271,35 @@ class AgentProviderService
     public static function summaryProviderOrOwn(Agent $agent): AIProviderInterface
     {
         return self::summaryProvider($agent) ?? self::resolve($agent);
+    }
+
+    /**
+     * The provider that describes the files saved on a conversation: the app's provider on its cheapest
+     * model that reads a picture, unless the app names another (ATTACHMENT_DESCRIPTION_MODEL, optionally
+     * ATTACHMENT_DESCRIPTION_PROVIDER). The agent only carries the app whose keys apply.
+     */
+    public static function attachmentDescriptionProvider(Agent $agent): AIProviderInterface
+    {
+        $app = $agent->app;
+        $provider = AgentLlmProviderEnum::tryFrom(strtolower((string) (
+            Str::trimToNull((string) $app->get(AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_PROVIDER->value))
+            ?? $app->get(ConfigurationEnum::AI_PROVIDER->value)
+        ))) ?? AgentLlmProviderEnum::GEMINI;
+
+        $model = Str::trimToNull((string) $app->get(AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL->value))
+            ?? match ($provider) {
+                AgentLlmProviderEnum::GEMINI => self::DEFAULT_ATTACHMENT_DESCRIPTION_GEMINI_MODEL,
+                AgentLlmProviderEnum::BEDROCK => BedrockClientService::defaultModel(),
+                default => null,
+            };
+
+        return self::makeProvider($agent, [
+            'provider' => $provider->value,
+            'base_uri' => null,
+            'key' => null,
+            'model' => $model,
+            'parameters' => [],
+        ]);
     }
 
     /**
@@ -512,9 +544,10 @@ class AgentProviderService
      * @param array<string, mixed> $parameters
      * @return array<string, mixed>
      */
-    private static function withGeminiThinking(array $parameters, Apps $app): array
+    private static function withGeminiThinking(array $parameters, Apps $app, string $model): array
     {
-        if (isset($parameters['generationConfig']['thinkingConfig'])) {
+        // Flash-Lite does not think and answers 400 to any thinking config.
+        if (isset($parameters['generationConfig']['thinkingConfig']) || str_contains($model, 'flash-lite')) {
             return $parameters;
         }
 

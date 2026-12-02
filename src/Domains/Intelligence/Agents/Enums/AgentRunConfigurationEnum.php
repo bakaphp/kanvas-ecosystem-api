@@ -69,4 +69,19 @@ enum AgentRunConfigurationEnum: string
      * app, lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there.
      */
     case STILL_WORKING_UPDATES = 'agent_still_working_updates_enabled';
+
+    /**
+     * A picture, voice note or document saved on a message is described once, when it is saved, so an
+     * agent reading the conversation later knows what was sent (`DescribeMessageFilesActivity`). On by
+     * default for a company that has an agent; `0` turns it off for an app.
+     */
+    case ATTACHMENT_DESCRIPTIONS = 'agent_attachment_descriptions_enabled';
+
+    /**
+     * The model that writes those descriptions. Unset is the cheapest one that reads a picture on the
+     * app's provider, never the agent's own: every file of every conversation is described and nobody
+     * waits on it. The provider defaults to the app's; the app's key for that provider applies.
+     */
+    case ATTACHMENT_DESCRIPTION_PROVIDER = 'agent_attachment_description_llm_provider';
+    case ATTACHMENT_DESCRIPTION_MODEL = 'agent_attachment_description_llm_model';
 }

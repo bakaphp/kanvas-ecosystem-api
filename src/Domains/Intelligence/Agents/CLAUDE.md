@@ -379,14 +379,43 @@ not); Anthropic's and OpenAI's mappers drop it, so the agent would answer a cust
   hears, else Gemini on the tenant's (or trial) key with the app's `GEMINI_MODEL`. No Gemini key at
   all means no transcript, never an exception. Tests bind a fake on
   `AttachmentDescriptionService::AUDIO_PROVIDER_BINDING`.
-- **In memory**: `DescribeMessageAttachmentsJob` builds its describer with `forAgent()`, which carries
-  the same audio provider, so the history of a Claude-backed agent still gets the transcript. A voice
-  note on a deaf provider is therefore transcribed twice (turn + caption job); accepted for now, cache
-  it on the message if the bill says otherwise. `forAgent()` also asks through the agent's failover
-  chain (`NeuronResponderProviderFallback`), so a caption survives a model that is briefly out of
-  capacity (KANVAS-ECOSYSTEM-70B); audio is still matched against the agent's own provider, because a
-  chain says nothing about what its models can hear.
+- **In memory**: a voice note is transcribed again for the history, by whichever path describes the
+  file (see "Files in a conversation" below), so on a deaf provider it is transcribed twice; accepted
+  for now, cache it on the message if the bill says otherwise. Both describers carry an audio
+  provider. `forAgent()` also asks through the agent's failover chain
+  (`NeuronResponderProviderFallback`), so a caption survives a model that is briefly out of capacity
+  (KANVAS-ECOSYSTEM-70B); audio is still matched against the agent's own provider, because a chain
+  says nothing about what its models can hear.
 - Laravel-AI agents hand `Audio::fromBase64` to laravel/ai and are not gated here.
+
+## Files in a conversation: described when saved, not when answered
+
+An agent reads a conversation as text, so a picture, voice note or PDF reaches it only as its
+description (`[Attachment: Image "worksheet.png": …]` on the turn). A file on a Social message is
+described **when it is saved on the message**, whoever sent it and whether or not an agent answers:
+`AttachFilesystemAction` fires `attach-file` on the message and the app default rule runs
+`DescribeMessageFilesActivity` on the workflow queue. Describing only the message an agent was
+answering missed a salesperson's picture of an offer, a customer's photo sent while the AI was off or
+a person answered first, and every photo of a burst but the one answered (lead 853946: the customer
+replied to a payment worksheet the agent had never been shown).
+
+- **One description per file, kept by file id** in `message.attachment_descriptions`. A run describes
+  only the files still missing one, under a per-message lock, because every file saved is its own run.
+  A plain list there is the older per-turn format; its files are described again.
+- **Skipped**: a file an agent sent (its own turns are replayed without their files), a company no
+  active agent serves, and an app with `agent_attachment_descriptions_enabled = 0`. A file no model
+  could describe is a FAILED run and stays to be described.
+- **Never gate on "the message is on a conversation"**: every writer saves the files before it puts
+  the message on its channel and links it to the lead, so a fast worker would skip the file for good.
+- **The model is the app's cheapest that reads a picture**, not any agent's own
+  (`AgentProviderService::attachmentDescriptionProvider()`: Flash-Lite on Gemini, the default model on
+  Bedrock); the app names another with `agent_attachment_description_llm_model` (and `_provider`).
+  A picture of a document gets its figures written out, capped at 600 characters, since the
+  description is re-read on every later turn.
+- **The history shows one marker per file** (`EntityRollupMessageStore::buildAttachmentMarker()`): the
+  description, or a bare `[Attachment]` while there is none, also on a turn that has text.
+- `DescribeMessageAttachmentsJob` remains for the two transcripts that are not Social messages
+  (`agent_conversation_messages`, `agent_history`), with the agent's own model.
 
 ## Adding a new backend (e.g. Anthropic-direct)
 
