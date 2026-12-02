@@ -16,16 +16,19 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadConversationSummaryRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\PastOpportunitiesTool;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\AnonymousAgent;
 use Laravel\Ai\Prompts\AgentPrompt;
+use Tests\Intelligence\Concerns\AssertsPromptedOnLlm;
 use Tests\TestCase;
 
 final class LeadConversationSummaryTest extends TestCase
 {
+    use AssertsPromptedOnLlm;
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [null, 'crm', 'intelligence', 'social'];
@@ -147,6 +150,16 @@ final class LeadConversationSummaryTest extends TestCase
         $this->assertCount(3, $opportunity['recent_messages']);
         $this->assertStringContainsString('message four', end($opportunity['recent_messages']));
         Bus::assertDispatched(SummarizeLeadConversationJob::class);
+    }
+
+    public function testTheSummaryIsWrittenOnTheAppsProvider(): void
+    {
+        $lead = $this->makeLead($this->makePeople());
+        $this->addMessage($lead, 'Is the 2022 Tacoma still available?');
+
+        $this->summarize($lead, '- Asked about a 2022 Tacoma');
+
+        $this->assertPromptedOn(AnonymousAgent::class, AgentProviderService::llmForApp($lead->app));
     }
 
     private function summarize(Lead $lead, string $response): ?Message

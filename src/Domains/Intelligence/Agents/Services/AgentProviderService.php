@@ -32,7 +32,13 @@ class AgentProviderService
 {
     private const array GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'];
 
-    private const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+    public const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+    /**
+     * For a call that names its own small Gemini model instead of taking the app's. One place, because Google
+     * retires an id by quietly rerouting it: NoRetiredGeminiModelIdTest lists any file still naming one.
+     */
+    public const string LIGHT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
     public const string DEFAULT_ATTACHMENT_DESCRIPTION_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 

@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Sessions;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Sessions\Actions\GenerateChannelTitleAction;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelDto;
@@ -14,10 +15,12 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\AnonymousAgent;
+use Tests\Intelligence\Concerns\AssertsPromptedOnLlm;
 use Tests\TestCase;
 
 class GenerateChannelTitleActionTest extends TestCase
 {
+    use AssertsPromptedOnLlm;
     use DatabaseTransactions;
 
     public function testRenamesDefaultChannelWithGeneratedTitle(): void
@@ -40,6 +43,20 @@ class GenerateChannelTitleActionTest extends TestCase
         // The generated title is remembered so a later refine can tell it apart from a human rename.
         $this->assertSame('Trade-In Value For Honda Civic', $channel->metadata['auto_title'] ?? null);
         $this->assertArrayNotHasKey('title_finalized', $channel->metadata ?? []);
+    }
+
+    /** A title is a few words: it names the light model, on whatever provider the app is set to. */
+    public function testTheTitleIsWrittenByTheLightModelOnTheAppsProvider(): void
+    {
+        AnonymousAgent::fake(['Trade-In Value For Honda Civic']);
+        $channel = $this->createChannel('AI chat with Sally');
+
+        new GenerateChannelTitleAction($channel, 'How much is my Civic worth?', 'Around $15k.')->execute();
+
+        $this->assertPromptedOn(
+            AnonymousAgent::class,
+            AgentProviderService::llmForApp($channel->app, AgentProviderService::LIGHT_GEMINI_MODEL)
+        );
     }
 
     public function testRefineRetitlesFromRecentConversationThenFinalizes(): void

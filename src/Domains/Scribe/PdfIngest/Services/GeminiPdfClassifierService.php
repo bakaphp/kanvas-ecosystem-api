@@ -32,8 +32,6 @@ use function Laravel\Ai\agent;
  */
 class GeminiPdfClassifierService implements PdfClassifierServiceInterface
 {
-    public const DEFAULT_MODEL = 'gemini-2.5-flash';
-
     /** A PO of a few hundred lines is returned whole in this one call: 60 seconds cut a 70-line PO off. */
     public const int DEFAULT_TIMEOUT_SECONDS = 180;
 
