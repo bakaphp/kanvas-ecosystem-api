@@ -993,9 +993,9 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 - **The email outreach anchors the thread subject on the lead.** `AgentReachOutOnChannelAction` calls `Lead::anchorEmailThread()` with the agent's email subject (first touch wins; the field is `title_email_follow_up`). The inbound email responder and the cron follow-up engine read it back through `Lead::emailThreadReplySubject()` so every email stays in one thread. Never read or write the field by name, and don't stop anchoring from the outreach without updating both readers — see [FollowUp/CLAUDE.md → "Email follow-ups thread under the original outreach"](../FollowUp/CLAUDE.md).
 - **A first reach-out answers with a decision, never with the message** (`AgentReachOutDecision`):
   `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`.
-  The answer used to be the message, so an agent that declined had its explanation texted and emailed
-  to the customer it was about. Now only a readable `send: true` goes out; anything else is asked for
-  once more and then sends nothing (`AgentReachOutNotSentException`, never reported). The second ask
+  Taken as the message, a decline is texted and emailed to the customer it is about (it happened).
+  Only a readable `send: true` goes out; anything else is asked for once more and then sends nothing
+  (`AgentReachOutNotSentException`, never reported). The second ask
   repeats the request and quotes the rejected answer: a customer-facing history keeps a turn's tool
   calls and nothing else, so neither is there to read. The first answer decides for the lead: a
   decline ends the reach-out before any message exists, is a skipped run, and turns follow-up off only
@@ -1003,8 +1003,9 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
   only what to write there and are not offered a decline (`mayDecline`), so a filed message never has
   to be taken back: taking one back races whoever delivers it (the delayed send, an approval), and
   that is machinery this does not need. A refusal on a later channel is one more answer that is not a
-  message. An answer that was never a decision, on every channel, is a failed run. Either way the owner is
-  notified and what the agent wrote stays on the lead as a private **note** (`notes` verb,
+  message. An answer that was never a decision, on every channel, is a failed run. The owner is
+  notified of a decline and of a failed run, not of a later channel that sent nothing. Whatever the
+  agent wrote in place of a message stays on the lead as a private **note** (`notes` verb,
   `AgentReachOutAction::NOT_SENT_TAG`), not a private row of the channel: the rollup replays those as
   the agent's own turns. Do not add a "treat plain text as the message" fallback: that fallback is the
   hole. The follow-up engine has worked this way from the start (`AgentFollowUpResult`).

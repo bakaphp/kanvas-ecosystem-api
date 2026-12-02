@@ -20,7 +20,7 @@ class ReachOutAnsweringProvider extends FakeNeuronProvider
     {
         self::$lastMessages = $messages;
 
-        $isReachOut = str_contains((string) end($messages)->getContent(), '"send": false');
+        $isReachOut = str_contains((string) end($messages)->getContent(), '"send": true');
 
         return $this->respond(new AssistantMessage(
             $isReachOut ? json_encode(['send' => true, 'response' => $this->response]) : $this->response
