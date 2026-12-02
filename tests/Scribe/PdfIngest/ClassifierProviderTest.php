@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Tests\Scribe\PdfIngest;
 
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
 use Laravel\Ai\Prompts\AgentPrompt;
-use Laravel\Ai\StructuredAnonymousAgent;
 use Tests\Scribe\PdfIngest\Stubs\ClassifierWithBytes;
 use Tests\Scribe\ScribeTestCase;
 
@@ -21,7 +21,7 @@ final class ClassifierProviderTest extends ScribeTestCase
 
     public function test_the_document_is_read_on_the_apps_provider_with_the_long_limit(): void
     {
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             [
                 'document_type' => PdfIngestDocumentTypeEnum::CUSTOMER_PO->value,
                 'confidence' => 0.93,
@@ -36,7 +36,7 @@ final class ClassifierProviderTest extends ScribeTestCase
 
         $this->assertSame(PdfIngestDocumentTypeEnum::CUSTOMER_PO, $result->document_type);
         $this->assertSame('3848', $result->extracted['po_number']);
-        StructuredAnonymousAgent::assertPrompted(
+        StructuredRead::assertPrompted(
             fn (AgentPrompt $prompt): bool => $prompt->provider()->name() === $provider
                 && $prompt->model === $providers[$provider]
                 && $prompt->timeout === GeminiPdfClassifierService::DEFAULT_TIMEOUT_SECONDS

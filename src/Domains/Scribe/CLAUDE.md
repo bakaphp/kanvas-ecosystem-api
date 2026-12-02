@@ -428,6 +428,14 @@ The document is read by one model call on the app's provider, then on the app's 
 in that call. Nothing retries by itself; sending the document again reads it again, because a `failed` row is
 never a duplicate.
 
+That call is a `StructuredRead` (`Intelligence/Agents/Support`): it always names an output limit and refuses an
+answer cut off at it. Without a limit Bedrock stops Claude at 4,096 tokens and returns only the fields that were
+complete, so a long PO reads as a PO with no lines ("No item lines were found in the PO") and nothing fails.
+The bank statement reader goes through it too, and so does any new long extraction (a price list), never a
+bare `agent()->prompt()`.
+The limit is 32,000 tokens, about 300 PO lines; an app with longer documents sets its own in the app setting
+`kanvas-intelligence-structured-read-max-output-tokens`, which is not the agents' output limit.
+
 The routing per document type is the matrix on `ProcessAccountingPdfAction`. An agent's own mailbox is a third
 thing: a conversation the agent answers through Communication, never this pipeline
 (`Connectors/Mailgun/CLAUDE.md`).

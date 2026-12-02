@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Scribe;
 
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\Banking\Services\GeminiBankStatementExtractorService;
 use Kanvas\Scribe\Bills\Services\GeminiExpenseAccountSuggesterService;
 use Laravel\Ai\StructuredAnonymousAgent;
@@ -35,7 +36,7 @@ final class OneShotCallsOnTheAppProviderTest extends ScribeTestCase
 
     public function test_a_bank_statement_is_read_on_the_apps_provider(): void
     {
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             [
                 'account_number' => '****1234',
                 'currency' => 'DOP',
@@ -52,6 +53,6 @@ final class OneShotCallsOnTheAppProviderTest extends ScribeTestCase
 
         $this->assertCount(1, $statement->lines);
         $this->assertSame(-100.0, $statement->lines[0]->amount);
-        $this->assertPromptedOn(StructuredAnonymousAgent::class, AgentProviderService::llmForApp($this->kanvasApp));
+        $this->assertPromptedOn(StructuredRead::class, AgentProviderService::llmForApp($this->kanvasApp));
     }
 }

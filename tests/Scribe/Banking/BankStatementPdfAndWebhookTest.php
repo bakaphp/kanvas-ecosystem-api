@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Scribe\Banking;
 
 use Illuminate\Http\Request;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\Banking\Actions\IngestBankStatementFileAction;
 use Kanvas\Scribe\Banking\Actions\IngestBankStatementFromInboxAction;
 use Kanvas\Scribe\Banking\Enums\BankStatementIngestOutcomeEnum;
@@ -21,7 +22,6 @@ use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
 use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
-use Laravel\Ai\StructuredAnonymousAgent;
 
 final class BankStatementPdfAndWebhookTest extends BankStatementTestCase
 {
@@ -37,7 +37,7 @@ final class BankStatementPdfAndWebhookTest extends BankStatementTestCase
     public function testAPdfStatementIsExtractedMatchedToItsAccountAndPosted(): void
     {
         $this->fakeStatementFileContents(self::FAKE_PDF);
-        StructuredAnonymousAgent::fake([$this->extraction()]);
+        StructuredRead::fake([$this->extraction()]);
 
         $result = new IngestBankStatementFileAction(
             app: $this->kanvasApp,
@@ -56,7 +56,7 @@ final class BankStatementPdfAndWebhookTest extends BankStatementTestCase
     public function testAMisreadPdfLandsNothing(): void
     {
         $this->fakeStatementFileContents(self::FAKE_PDF);
-        StructuredAnonymousAgent::fake([$this->extraction(closing: 9_999.00)]);
+        StructuredRead::fake([$this->extraction(closing: 9_999.00)]);
 
         $result = new IngestBankStatementFileAction(
             app: $this->kanvasApp,
@@ -72,7 +72,7 @@ final class BankStatementPdfAndWebhookTest extends BankStatementTestCase
     public function testTheInboxRouteLinksThePdfLogToThePostedStatement(): void
     {
         $this->fakeStatementFileContents(self::FAKE_PDF);
-        StructuredAnonymousAgent::fake([$this->extraction()]);
+        StructuredRead::fake([$this->extraction()]);
         $pdf = $this->createFilesystemRow();
 
         $log = new PdfIngestLog();
