@@ -18,8 +18,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Inventory\Products\Actions\CreateProductAction;
 use Kanvas\Inventory\Products\DataTransferObject\Product as ProductDto;
 use Kanvas\Inventory\Products\Models\Products;
-use Kanvas\Inventory\ProductsTypes\Actions\CreateProductTypeAction;
-use Kanvas\Inventory\ProductsTypes\DataTransferObject\ProductsTypes as ProductTypeDto;
+use Kanvas\Inventory\ProductsTypes\Actions\ResolveProductTypeAction;
 use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
 use Kanvas\Inventory\Support\Setup as InventorySetup;
 use Kanvas\Inventory\Variants\Models\Variants;
@@ -235,15 +234,8 @@ class PublishParkingApplicationAction
 
     private function parkingType(Companies $company): ProductsTypes
     {
-        return new CreateProductTypeAction(
-            new ProductTypeDto(
-                company: $company,
-                user: $company->user,
-                name: 'Parking',
-                slug: self::PRODUCT_TYPE_SLUG,
-            ),
-            $company->user,
-        )->execute();
+        return new ResolveProductTypeAction($this->application->app, $company, $company->user)
+            ->execute(name: 'Parking');
     }
 
     private function productAttributes(array $fields, int $capacity): array

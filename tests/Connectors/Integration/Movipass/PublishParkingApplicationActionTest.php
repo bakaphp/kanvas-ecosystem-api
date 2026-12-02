@@ -20,6 +20,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
 use Kanvas\Inventory\Support\Setup as InventorySetup;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -106,6 +107,30 @@ final class PublishParkingApplicationActionTest extends TestCase
         $fresh = $lead->fresh();
         $this->assertSame(ParkingApplicationStatusEnum::PUBLISHED->value, Field::STATUS->readFrom($fresh));
         $this->assertSame((string) $product->getId(), (string) Field::PRODUCT_ID->readFrom($fresh));
+    }
+
+    public function testUsesTheGlobalParkingTypeInsteadOfCreatingOnePerCompany(): void
+    {
+        ProductsTypes::where('apps_id', $this->kanvasApp->getId())
+            ->where('slug', PublishParkingApplicationAction::PRODUCT_TYPE_SLUG)
+            ->update(['is_deleted' => 1]);
+        $global = ProductsTypes::create([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => 0,
+            'users_id' => Auth::user()->getId(),
+            'name' => 'Parking',
+            'slug' => PublishParkingApplicationAction::PRODUCT_TYPE_SLUG,
+            'weight' => 0,
+        ]);
+
+        $product = new PublishParkingApplicationAction($this->approvedApplication())->execute();
+
+        $this->assertSame($global->getId(), (int) $product->products_types_id);
+        $this->assertSame(0, ProductsTypes::where('apps_id', $this->kanvasApp->getId())
+            ->where('companies_id', $this->company->getId())
+            ->where('slug', PublishParkingApplicationAction::PRODUCT_TYPE_SLUG)
+            ->where('is_deleted', 0)
+            ->count());
     }
 
     public function testStampsTheContractAcceptanceFromTheReceiverRecord(): void
