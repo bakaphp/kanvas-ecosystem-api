@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Tests\Scribe\PdfIngest;
 
 use Illuminate\Support\Facades\Http;
-use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Scribe\PdfIngest\Stubs\ClassifierWithBytes;
 use Tests\Scribe\ScribeTestCase;
 
 /**
@@ -75,23 +75,8 @@ final class ClassifierMimeTypeTest extends ScribeTestCase
         $this->assertStringNotContainsString('Analyze the attached PDF', $prompt);
     }
 
-    private function classifierReturning(string $bytes): GeminiPdfClassifierService
+    private function classifierReturning(string $bytes): ClassifierWithBytes
     {
-        return new class ($bytes) extends GeminiPdfClassifierService {
-            public function __construct(private readonly string $bytes)
-            {
-                parent::__construct();
-            }
-
-            public function mimeFor(string $bytes): string
-            {
-                return $this->resolveMimeType($bytes);
-            }
-
-            protected function fetchPdfBytes(Filesystem $pdf): string
-            {
-                return $this->bytes;
-            }
-        };
+        return new ClassifierWithBytes($bytes);
     }
 }

@@ -199,7 +199,7 @@ class VoiceAgentSpecService
 
         $appModel = $this->agent->app->get(ConfigurationEnum::GEMINI_MODEL->value);
 
-        return $appModel !== null && $appModel !== '' ? (string) $appModel : 'gemini-2.5-flash';
+        return $appModel !== null && $appModel !== '' ? (string) $appModel : AgentProviderService::LIGHT_GEMINI_MODEL;
     }
 
     /**

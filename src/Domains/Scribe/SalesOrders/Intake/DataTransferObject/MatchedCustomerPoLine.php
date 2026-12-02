@@ -57,8 +57,9 @@ final readonly class MatchedCustomerPoLine
     }
 
     /**
-     * The PO line as a line of the sales order: eaches at the client's price when it matched, the customer's
-     * own quantity and price when it did not (the review then holds it open).
+     * The PO line as a line of the sales order: eaches at the client's price when it matched. When it did not,
+     * the customer's own price, in eaches when the PO states them and as written otherwise, so the order's
+     * total is the PO's while the review holds the line open.
      */
     public function toSalesOrderLine(): SalesOrderLineData
     {
@@ -70,8 +71,8 @@ final readonly class MatchedCustomerPoLine
             description: (string) ($matched
                 ? $this->variant->name
                 : ($line->description ?? $line->customerCode ?? $line->upc ?? 'Unknown item')),
-            quantity: (float) ($matched ? $this->eaches : $line->quantity),
-            unit_price: (float) ($matched ? $this->price : ($line->unitPrice ?? 0.0)),
+            quantity: (float) ($this->eaches ?? $line->quantity),
+            unit_price: (float) ($matched ? $this->price : ($this->requestedEachPrice ?? $line->unitPrice ?? 0.0)),
             sku: $matched ? (string) $this->variant->sku : ($line->upc ?? $line->sku ?? $line->customerCode),
             inventory_variant_id: $matched ? $this->variant->getId() : null,
             match: $this->toMatch(),

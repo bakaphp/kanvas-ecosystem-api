@@ -8,6 +8,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Messages\Validations\MessageSchemaValidator;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
@@ -328,7 +329,7 @@ class FixPromptDataCommand extends Command
                 $response = agent()->prompt(
                     $parentMessageData['prompt'],
                     provider: Lab::Gemini,
-                    model: 'gemini-2.5-flash',
+                    model: AgentProviderService::LIGHT_GEMINI_MODEL,
                 );
 
                 $responseText = str_replace(['```', 'json'], '', $response->text);
@@ -407,7 +408,7 @@ class FixPromptDataCommand extends Command
         $response = agent()->prompt(
             $messageData['prompt'],
             provider: Lab::Gemini,
-            model: 'gemini-2.5-flash',
+            model: AgentProviderService::LIGHT_GEMINI_MODEL,
         );
 
         $responseText = str_replace(['```', 'json'], '', $response->text);

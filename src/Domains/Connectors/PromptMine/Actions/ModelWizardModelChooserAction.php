@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\PromptMine\Actions;
 use Exception;
 use InvalidArgumentException;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\ProductsTypes\Repositories\ProductsTypesRepository;
 use Kanvas\Users\Models\Users;
@@ -59,7 +60,7 @@ class ModelWizardModelChooserAction
             $chosenModelSku = agent()->prompt(
                 $prompt,
                 provider: Lab::Gemini,
-                model: 'gemini-2.5-flash',
+                model: AgentProviderService::LIGHT_GEMINI_MODEL,
             );
         } catch (Exception $e) {
             throw new AiException('Error while identifying the best model for the user: ' . $e->getMessage());

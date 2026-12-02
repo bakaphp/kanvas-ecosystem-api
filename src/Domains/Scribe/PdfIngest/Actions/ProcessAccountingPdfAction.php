@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
@@ -22,11 +24,14 @@ use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
+use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
+use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
 use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
+use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
 use Throwable;
 
 /**
@@ -50,7 +55,9 @@ use Throwable;
  *                          status=entity_created or needs_review; anything else → rejected; the mailbox
  *                          owner is told, no agent task
  *   unknown              → log only, status=rejected_unknown + rejected_reason
- *   (classifier throws)  → log only, status=failed + rejected_reason
+ *   (classifier throws)  → status=failed + rejected_reason, reported unless the file type is unreadable;
+ *                          the PO inbox keeps it waiting as a customer_po, the accounting inbox mails
+ *                          its approver (unread())
  *
  * All routing decisions happen inside one accounting-DB transaction so the log row is always written
  * with the entity link consistent. Every processed PDF then gets one `scribe.document.ingested` ledger
@@ -143,16 +150,7 @@ class ProcessAccountingPdfAction
                 ],
             );
         } catch (Throwable $e) {
-            Log::error('Scribe.PdfIngest classifier failed', [
-                'pdf_ingest_log_id' => $log->id,
-                'exception' => $e->getMessage(),
-            ]);
-            $log->status = PdfIngestStatusEnum::FAILED;
-            $log->rejected_reason = 'Classifier failed: ' . $e->getMessage();
-            $log->processed_at = Carbon::now();
-            $log->save();
-
-            return $log->refresh();
+            return $this->unread($log, $e);
         }
 
         return DB::connection('accounting')->transaction(function () use ($log, $result): PdfIngestLog {
@@ -168,6 +166,62 @@ class ProcessAccountingPdfAction
 
             return $log->refresh();
         });
+    }
+
+    /**
+     * The document was never read, so nothing can be made from it. A file type nobody can read is the
+     * sender's mistake and only goes on the row; anything else (the file could not be fetched, every provider
+     * failed or timed out) is ours and is reported. On the PO inbox the row waits as a customer PO, so it is
+     * on the list a person works from; the accounting inbox has no such list, so its approver is told.
+     */
+    private function unread(PdfIngestLog $log, Throwable $e): PdfIngestLog
+    {
+        $retryable = ! $e instanceof UnsupportedDocumentTypeException;
+
+        if ($retryable) {
+            Log::error('Scribe.PdfIngest classifier failed', [
+                'pdf_ingest_log_id' => $log->id,
+                'exception' => $e->getMessage(),
+            ]);
+            report($e);
+        }
+
+        $log->status = PdfIngestStatusEnum::FAILED;
+        $log->rejected_reason = $retryable
+            ? 'The document could not be read, so nothing was created from it. Send it again to try again. '
+                . "Detail: {$e->getMessage()}"
+            : $e->getMessage();
+        $log->processed_at = Carbon::now();
+
+        if ($retryable && $this->input->customerPoInbox) {
+            $log->document_type = PdfIngestDocumentTypeEnum::CUSTOMER_PO;
+        }
+
+        $log->save();
+
+        if (! $this->input->customerPoInbox) {
+            $this->tellApprover($log);
+        }
+
+        return $log->refresh();
+    }
+
+    /**
+     * Best-effort: the failure is already on the log row, so a mail that fails is reported, never thrown
+     * back at the inbound email.
+     */
+    private function tellApprover(PdfIngestLog $log): void
+    {
+        try {
+            $company = Companies::getById((int) $log->companies_id);
+
+            Notification::send(
+                [new AccountingSetupStateService()->approverOrOwner($company)],
+                new InboxUnreadDocumentNotification($company, $log)
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**

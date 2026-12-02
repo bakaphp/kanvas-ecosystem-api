@@ -11,6 +11,7 @@ use Kanvas\Connectors\LicensePlateExtractor\Contracts\PlateExtractorDriverInterf
 use Kanvas\Connectors\LicensePlateExtractor\DataTransferObject\LicensePlate;
 use Kanvas\Connectors\LicensePlateExtractor\Enums\ConfigurationEnum;
 use Kanvas\Connectors\LicensePlateExtractor\Enums\ProviderEnum;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\Image;
@@ -23,7 +24,7 @@ use function Laravel\Ai\agent;
 
 class GeminiDriver implements PlateExtractorDriverInterface
 {
-    private const string DEFAULT_MODEL = 'gemini-2.5-flash';
+    private const string DEFAULT_MODEL = AgentProviderService::LIGHT_GEMINI_MODEL;
 
     public function __construct(
         protected AppInterface $app,

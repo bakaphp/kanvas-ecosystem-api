@@ -16,6 +16,13 @@ enum ConfigurationEnum: string
     case BEDROCK_KEY = 'kanvas-intelligence-bedrock-key';
     case AI_FALLBACK_PROVIDER = 'kanvas-intelligence-ai-fallback-provider';
     case AI_FALLBACK_MODEL = 'kanvas-intelligence-ai-fallback-model';
+
+    /**
+     * The most tokens one long structured read (a PO, a statement) may write, per app. Unset keeps
+     * `StructuredRead::MAX_OUTPUT_TOKENS`. Apart from the agents' `agent_max_output_tokens` on purpose: the
+     * fallback model refuses the value agents run with.
+     */
+    case STRUCTURED_READ_MAX_OUTPUT_TOKENS = 'kanvas-intelligence-structured-read-max-output-tokens';
     case OPEN_AI_EMBEDDINGS_KEY = 'kanvas-intelligence-openai-embeddings-key';
     case OPEN_AI_EMBEDDINGS_MODEL = 'kanvas-intelligence-openai-embeddings-model';
     case PINECONE_API_KEY = 'kanvas-intelligence-pinecone-api-key';

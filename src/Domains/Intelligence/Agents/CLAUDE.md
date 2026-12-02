@@ -1030,9 +1030,29 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   never outlives its work, and there is nothing to restore.
 - **A task may still choose a model** (`llm($agent, 'a-cheaper-model')`). On Bedrock a non-Bedrock id is
   ignored, so a Gemini id set for a task cannot break an app moved to Bedrock.
+- **A call that must not die with one provider passes the list:** `provider: $llm->providers()`, and no
+  `model:`. It is this provider then the app's fallback (the one a Neuron agent ends its chain with,
+  `kanvas-intelligence-ai-fallback-provider`), each with its model, and laravel/ai moves on at a connection
+  error, a rate limit or an overloaded provider. A Gemini app has no fallback until that setting names one.
+  A fallback on the same provider gets a provider name of its own, because laravel/ai keys the list by name.
+  `GeminiPdfClassifierService` (the accounting and PO inboxes) is the reference.
+- **A long structured answer goes through `StructuredRead`** (`Agents/Support`), never a bare
+  `agent(schema:)->prompt()`. An anonymous agent sends no output limit, and Bedrock then stops Claude at 4,096
+  tokens and returns the fields that were complete, with no error: the caller sees a valid, nearly empty
+  answer. `StructuredRead` sends `MAX_OUTPUT_TOKENS` (tested on Claude and Nova, under Gemini's ceiling), prompts on
+  `providers()`, and throws when the answer still stopped at the limit. An app sets its own limit with
+  `ConfigurationEnum::STRUCTURED_READ_MAX_OUTPUT_TOKENS`, kept apart from the agents' `agent_max_output_tokens`
+  because the fallback model refuses the value agents run with. In a test fake `StructuredRead`, not
+  `StructuredAnonymousAgent`: laravel/ai fakes by exact class.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+- **Never write a Gemini id in a call.** Google retires an id by rerouting it to a smaller model or shutting
+  it down, and nothing fails loudly. A call that must name a small model of its own (a chat title, a slug)
+  passes `AgentProviderService::LIGHT_GEMINI_MODEL`; a floor for the platform default is
+  `AgentProviderService::DEFAULT_GEMINI_MODEL`. `NoRetiredGeminiModelIdTest` fails on any file naming a
+  retired id and lists the few that may (an external API's own model list, the container runtime's
+  catalogue). When Google retires another id, add it to that test's `RETIRED` list.
 
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 

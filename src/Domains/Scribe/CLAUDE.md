@@ -418,8 +418,23 @@ interchangeable: which one a document is sent to decides what it becomes.
 | Expense receipt | a draft expense | refused |
 | Bank statement | imported | refused |
 | Customer PO | a task for the AR agent, **no sales order** | a sales order to review, matched to the catalog and priced |
+| A document the model never read (file not fetched, every provider failed or timed out) | `failed`, reported to Sentry, the approver gets a mail (`InboxUnreadDocumentNotification`) | `failed`, reported to Sentry, kept as a `customer_po` so it waits in "Needs attention"; the owner's mail as for any PO |
+| A file type nobody can read | `failed`, the approver gets the mail, **not** reported | `failed`, not reported, does not wait |
 | Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
 | Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
+
+The document is read by one model call on the app's provider, then on the app's fallback
+(`GeminiPdfClassifierService`, `KanvasLlm::providers()`), with 180 seconds to answer: a long PO comes back whole
+in that call. Nothing retries by itself; sending the document again reads it again, because a `failed` row is
+never a duplicate.
+
+That call is a `StructuredRead` (`Intelligence/Agents/Support`): it always names an output limit and refuses an
+answer cut off at it. Without a limit Bedrock stops Claude at 4,096 tokens and returns only the fields that were
+complete, so a long PO reads as a PO with no lines ("No item lines were found in the PO") and nothing fails.
+The bank statement reader goes through it too, and so does any new long extraction (a price list), never a
+bare `agent()->prompt()`.
+The limit is 32,000 tokens, about 300 PO lines; an app with longer documents sets its own in the app setting
+`kanvas-intelligence-structured-read-max-output-tokens`, which is not the agents' output limit.
 
 The routing per document type is the matrix on `ProcessAccountingPdfAction`. An agent's own mailbox is a third
 thing: a conversation the agent answers through Communication, never this pipeline
