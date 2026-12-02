@@ -47,13 +47,13 @@ use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeTransport;
+use Tests\Stubs\Intelligence\CustomerFacingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\LeadSummaryCustomerAgentStub;
 use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
 use Tests\Stubs\Intelligence\PartlessNeuronAgentStub;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\Stubs\Intelligence\StructuredNeuronAgentStub;
-use Tests\Stubs\Intelligence\SystemUserAgentStub;
 use Tests\TestCase;
 
 /**
@@ -679,7 +679,8 @@ final class RespondToInboundMessageActionTest extends TestCase
         $mailbox = $this->connection('fake', 'ginny@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
         [$channel, $inbound] = $this->emailOn($mailbox, 'max@kanvas.test', 'Priority projects');
 
-        $result = $this->respond($channel, $inbound, SystemUserAgentStub::class);
+        // The default stub carries no customer marker, which is what makes an agent internal.
+        $result = $this->respond($channel, $inbound);
 
         $this->assertArrayHasKey('response', $result, json_encode($result));
 
@@ -709,16 +710,13 @@ final class RespondToInboundMessageActionTest extends TestCase
 
     public function testACompanyLineAndACustomerFacingMailboxStayOffTheLedger(): void
     {
-        LeadSummaryStubProviders::reset();
-        LeadSummaryStubProviders::$window = 50_000;
-
         $line = $this->connection('fake', 'sales@kanvas.test');
         [$lineChannel, $lineInbound] = $this->emailOn($line, 'ana@customer.test');
-        $onTheLine = $this->respond($lineChannel, $lineInbound, SystemUserAgentStub::class);
+        $onTheLine = $this->respond($lineChannel, $lineInbound);
 
         $mailbox = $this->connection('fake', 'sofia@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
         [$ownChannel, $ownInbound] = $this->emailOn($mailbox, 'luis@customer.test');
-        $onTheMailbox = $this->respond($ownChannel, $ownInbound, LeadSummaryCustomerAgentStub::class);
+        $onTheMailbox = $this->respond($ownChannel, $ownInbound, CustomerFacingNeuronAgentStub::class);
 
         $this->assertArrayHasKey('response', $onTheLine, json_encode($onTheLine));
         $this->assertArrayHasKey('response', $onTheMailbox, json_encode($onTheMailbox));
