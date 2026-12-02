@@ -169,11 +169,13 @@ class EventVersion extends BaseModel implements ReadableAtLocation
             ]
         );
 
-        $eventVersionParticipant = $asNew ? null : EventVersionParticipant::withTrashed() // includes soft-deleted records
-            ->where('event_version_id', $this->getId())
-            ->where('participant_id', $participant->getId())
-            ->where('participant_type_id', $participantType->getId())
-            ->first();
+        $eventVersionParticipant = $asNew
+            ? null
+            : EventVersionParticipant::withTrashed() // includes soft-deleted records
+                ->where('event_version_id', $this->getId())
+                ->where('participant_id', $participant->getId())
+                ->where('participant_type_id', $participantType->getId())
+                ->first();
 
         if ($eventVersionParticipant) {
             // Restore if it was soft deleted and update 'is_deleted' to 0

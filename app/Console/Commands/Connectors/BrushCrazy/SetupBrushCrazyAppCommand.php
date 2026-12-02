@@ -24,6 +24,7 @@ use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersAssociatedApps;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -79,7 +80,8 @@ class SetupBrushCrazyAppCommand extends Command
                             {--customers-company=BrushCrazy Customers : Company every customer login joins}
                             {--api-url=https://brushcrazy.com : BrushCrazy site root for the write-back, without /api}
                             {--api-secret= : Must equal KANVAS_PUSH_SECRET in BrushCrazy; kept from the app, else generated and printed}
-                            {--live : Write back for real; without it BRUSHCRAZY_API_DRY_RUN is on}
+                            {--live : Turn the write-back on (BRUSHCRAZY_API_DRY_RUN off)}
+                            {--dry-run : Turn the write-back off again; neither flag keeps what the app has, dry on a first setup}
                             {--site-url= : The new public site, for the password reset link (e.g. https://brushcrazy.com)}
                             {--push-rules : Also wire the site-to-BrushCrazy push rules (after the customer import)}
                             {--skip-studios : Do not run the studios import (companies already created)}';
@@ -96,7 +98,7 @@ class SetupBrushCrazyAppCommand extends Command
         $integration = $this->integration();
         $this->info("Integration #{$integration->getId()} ({$integration->name})");
 
-        $customers = $this->customersCompany($user);
+        $customers = $this->customersCompany($app, $user);
         $branchId = (int) $customers->branch()->firstOrFail()->getId();
         $this->info("Customers company #{$customers->getId()}, branch #{$branchId}");
 
@@ -117,7 +119,15 @@ class SetupBrushCrazyAppCommand extends Command
 
         $this->info('BrushCrazy database: connection OK');
         $persisted = $handler->persistedConfig();
-        $this->activate($app, $user, $integration, $customers, $config, $persisted, $active);
+        $this->activate(
+            $app,
+            $user,
+            $integration,
+            $customers,
+            $config,
+            $persisted,
+            $active
+        );
 
         $this->call('kanvas:workflow-sync-actions');
 
@@ -130,7 +140,15 @@ class SetupBrushCrazyAppCommand extends Command
         }
 
         foreach (new ResolveStudioContextsAction($app, $user)->execute() as $studioId => $context) {
-            $this->activate($app, $user, $integration, $context->company, $config, $persisted, $active);
+            $this->activate(
+                $app,
+                $user,
+                $integration,
+                $context->company,
+                $config,
+                $persisted,
+                $active
+            );
             $this->line("  studio {$studioId}: company #{$context->company->getId()} ({$context->company->name})");
         }
 
@@ -170,13 +188,25 @@ class SetupBrushCrazyAppCommand extends Command
         );
     }
 
-    private function customersCompany(Users $user): Companies
+    /**
+     * Companies are not app-scoped by a column: the owner's same-named company in another app must
+     * not be the one this app's customers join, so the lookup goes through the owner's memberships.
+     */
+    private function customersCompany(Apps $app, Users $user): Companies
     {
         $name = (string) $this->option('customers-company');
 
-        return Companies::where('name', $name)
+        return Companies::query()
+            ->where('name', $name)
             ->where('users_id', $user->getId())
-            ->where('is_deleted', 0)
+            ->whereIn(
+                'id',
+                UsersAssociatedApps::query()
+                    ->where('apps_id', $app->getId())
+                    ->where('users_id', $user->getId())
+                    ->select('companies_id')
+            )
+            ->notDeleted()
             ->first()
             ?? new CreateCompaniesAction(new CompanyData(user: $user, name: $name))->execute();
     }
@@ -241,10 +271,18 @@ class SetupBrushCrazyAppCommand extends Command
 
         $app->set(ConfigurationEnum::BRUSHCRAZY_API_URL->value, rtrim((string) $this->option('api-url'), '/'));
         $app->set(ConfigurationEnum::BRUSHCRAZY_API_SECRET->value, $secret);
-        $app->set(ConfigurationEnum::BRUSHCRAZY_API_DRY_RUN->value, ! $this->option('live'));
+
+        // Changed only when asked: a re-run to rotate one setting must not quietly stop a live
+        // write-back, nor start one. A first setup starts dry.
+        $dryRun = match (true) {
+            (bool) $this->option('live') => false,
+            (bool) $this->option('dry-run') => true,
+            default => (bool) ($app->get(ConfigurationEnum::BRUSHCRAZY_API_DRY_RUN->value) ?? true),
+        };
+        $app->set(ConfigurationEnum::BRUSHCRAZY_API_DRY_RUN->value, $dryRun);
 
         $this->warn('KANVAS_PUSH_SECRET for BrushCrazy\'s .env: ' . $secret);
-        $this->info('Write-back ' . ($this->option('live') ? 'LIVE' : 'in dry run (pass --live to write)'));
+        $this->info('Write-back ' . ($dryRun ? 'in dry run (pass --live to write)' : 'LIVE'));
     }
 
     private function wirePushRules(Apps $app): bool
