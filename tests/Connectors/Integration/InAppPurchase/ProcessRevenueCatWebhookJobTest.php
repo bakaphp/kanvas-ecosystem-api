@@ -128,6 +128,17 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertStringNotContainsString(self::SECRET, (string) json_encode($call->headers));
     }
 
+    public function testTheStoredCallDoesNotKeepABasicAuthPassword(): void
+    {
+        $receiver = $this->createReceiver();
+        $request = $this->request([], 'Basic ' . base64_encode('sender:' . self::SECRET));
+
+        $call = new ProcessWebhookAttemptAction($receiver, $request)->execute();
+
+        $this->assertSame(['[redacted]'], $call->headers['php-auth-pw']);
+        $this->assertStringNotContainsString(self::SECRET, (string) json_encode($call->headers));
+    }
+
     public function testConfiguredAuthorizationHeaderIsAccepted(): void
     {
         $receiver = $this->createReceiver();

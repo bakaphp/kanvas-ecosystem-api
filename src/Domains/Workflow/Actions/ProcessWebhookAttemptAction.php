@@ -16,7 +16,7 @@ use function Sentry\captureException;
 
 class ProcessWebhookAttemptAction
 {
-    private const array CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization'];
+    private const array CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization', 'php-auth-pw', 'php-auth-digest'];
     private const string REDACTED = '[redacted]';
 
     public function __construct(
@@ -48,7 +48,7 @@ class ProcessWebhookAttemptAction
     /**
      * Any user of the receiver's company reads the stored call through workflowReceiverHistory, so a
      * credential the sender presents (RevenueCat's app-level secret) is kept out of it. Authentication
-     * reads the live request, never these.
+     * reads the live request, never these. Symfony also copies a Basic or Digest credential into php-auth-*.
      *
      * @return array<string, array<int, string|null>>
      */
