@@ -10,6 +10,8 @@ use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
+use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
+use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Events\MessageMentionsStoredEvent;
 use Kanvas\Social\Messages\Models\Message;
@@ -27,6 +29,8 @@ use Throwable;
  */
 class RespondToAgentMentionListener
 {
+    public const string REFUSED_HANDOFF_EVENT = 'agent.mention.hop_budget_spent';
+
     private const int ATTACHMENT_SETTLE_SECONDS = 6;
 
     public function handle(MessageMentionsStoredEvent $event): void
@@ -40,19 +44,26 @@ class RespondToAgentMentionListener
             return;
         }
 
+        /** @var Channel|null $channel */
+        $channel = $message->channels()->first();
+        $agents = $this->mentionedAgents($event);
+
         // An agent naming another agent is a handoff, so it has to reach it — a worker finishing step 1
         // and passing step 2 on is the whole point. The BUDGET is what bounds it, not a blanket
         // refusal: an agent-to-agent exchange gets MAX_HOPS and then stops, and a human speaking resets
-        // it, because a person re-entering is the signal the conversation is wanted.
-        /** @var Channel|null $channel */
-        $channel = $message->channels()->first();
-
-        if (AgentChannelActivity::isAgentAuthored($message)) {
-            if (! AgentConversationBudget::spend($channel)) {
-                return;
-            }
-        } else {
+        // it, because a person re-entering is the signal the conversation is wanted. Only a mention that
+        // names an agent is a hop: the daily inactivity nudge names a person, and charging it spends a
+        // quiet plan's budget before two agents ever speak there.
+        if (! AgentChannelActivity::isAgentAuthored($message)) {
             AgentConversationBudget::reset($channel);
+        } elseif ($agents !== [] && ! AgentConversationBudget::spend($channel)) {
+            $this->recordRefusedHandoff($message, $channel, $agents);
+
+            return;
+        }
+
+        if ($agents === []) {
+            return;
         }
 
         $awaitingUpload = ! $message->files()->exists();
@@ -65,17 +76,7 @@ class RespondToAgentMentionListener
         $threadRootId = (int) $ancestors->last()->getId();
         $routableEntities = $this->routableEntities($ancestors);
 
-        foreach ($event->mentionedUserIds as $userId) {
-            $agent = Agent::fromUser(
-                $userId,
-                $message->app,
-                $message->company
-            );
-
-            if ($agent === null) {
-                continue;
-            }
-
+        foreach ($agents as $agent) {
             // Let the mentioned entity own the routing (e.g. a Project/Plan drives its PM loop with full
             // context + board tools + ledger). The generic responder is skipped so the agent never
             // double-answers. Only the entity decides eligibility (a Project routes only for its PM).
@@ -94,6 +95,52 @@ class RespondToAgentMentionListener
                     now()->addSeconds(self::ATTACHMENT_SETTLE_SECONDS)
                 );
             }
+        }
+    }
+
+    /**
+     * @return list<Agent>
+     */
+    private function mentionedAgents(MessageMentionsStoredEvent $event): array
+    {
+        $agents = [];
+
+        foreach ($event->mentionedUserIds as $userId) {
+            $agent = Agent::fromUser($userId, $event->message->app, $event->message->company);
+
+            if ($agent !== null) {
+                $agents[] = $agent;
+            }
+        }
+
+        return $agents;
+    }
+
+    /**
+     * A handoff refused for budget wakes nobody and posts nothing, so this is the only record that
+     * the agent was named. Best-effort: a ledger failure must not fail the mention pipeline.
+     *
+     * @param list<Agent> $agents
+     */
+    private function recordRefusedHandoff(Message $message, ?Channel $channel, array $agents): void
+    {
+        try {
+            new AppendEventAction(new EventData(
+                app: $message->app,
+                company: $message->company,
+                sourceDomain: 'Intelligence',
+                eventType: self::REFUSED_HANDOFF_EVENT,
+                sourceEntityType: Channel::class,
+                sourceEntityId: $channel?->getId(),
+                actorType: 'System',
+                payload: [
+                    'message_id' => $message->getId(),
+                    'mentioned_agent_ids' => array_map(fn (Agent $agent): int => $agent->getId(), $agents),
+                    'max_hops' => AgentConversationBudget::MAX_HOPS,
+                ],
+            ))->execute();
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

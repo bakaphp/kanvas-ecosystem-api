@@ -24,9 +24,13 @@ class AgentConversationBudget
     /** Enough for "how is it going / here is the status / then do X"; short of a debate. */
     public const int MAX_HOPS = 6;
 
-    private const string FIELD = 'AGENT_CONVERSATION_HOPS';
+    /**
+     * Not AGENT_CONVERSATION_HOPS: the values stored under that name count comments that named no
+     * agent, so a channel can read as spent there without two agents having spoken.
+     */
+    private const string FIELD = 'AGENT_TO_AGENT_HOPS';
 
-    private const string STOPPED_FIELD = 'AGENT_CONVERSATION_STOPPED';
+    private const string STOPPED_FIELD = 'AGENT_TO_AGENT_HOPS_STOPPED';
 
     /**
      * Charge one agent-to-agent hop. False when the budget is spent — the caller must then wake nobody.
