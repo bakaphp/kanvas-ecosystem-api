@@ -290,7 +290,8 @@ abstract class CreateOrderFromReceiptActionBase
      */
     protected function withStorePurchaseLock(string $storePurchaseId, Closure $findOrCreate): ModelsOrder
     {
-        return self::storePurchaseLock($storePurchaseId)->block($this->purchaseLockWaitSeconds(), $findOrCreate);
+        return self::storePurchaseLock($storePurchaseId)
+            ->block($this->purchaseLockWaitSeconds(), $findOrCreate);
     }
 
     protected function purchaseLockWaitSeconds(): int

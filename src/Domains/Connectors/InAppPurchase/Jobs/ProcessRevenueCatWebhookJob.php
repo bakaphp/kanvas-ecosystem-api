@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\InAppPurchase\Jobs;
 
 use Baka\Support\Str;
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -27,7 +26,7 @@ use Laravel\Cashier\Subscription as CashierSubscription;
 use Override;
 
 /**
- * RevenueCat webhook (v1.0). With the app's REVENUECAT_SECRET_KEY + REVENUECAT_PROJECT_ID the event is
+ * RevenueCat webhook. With the app's REVENUECAT_SECRET_KEY + REVENUECAT_PROJECT_ID the event is
  * only a signal: status and ends_at come from REST API v2 (the customer's subscriptions), so the event
  * type never decides the outcome, and a failed call throws and leaves the row alone. Without them the
  * event's own fields are trusted.
@@ -252,14 +251,17 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
                 : null;
 
             if ($newOwner instanceof Users && ($source === self::SOURCE_EVENT || $state !== null)) {
-                $this->withLineageLock($stripeId, fn (): CashierSubscription => $this->writeSubscription(
-                    $newOwner,
-                    $subscription,
+                $this->withLineageLock(
                     $stripeId,
-                    $productId,
-                    $state,
-                    $event
-                ));
+                    fn (): CashierSubscription => $this->writeSubscription(
+                        $newOwner,
+                        $subscription,
+                        $stripeId,
+                        $productId,
+                        $state,
+                        $event
+                    )
+                );
                 $moved[] = $stripeId;
 
                 continue;
@@ -290,7 +292,7 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
      */
     private function endSubscription(CashierSubscription $subscription, array $event): CashierSubscription
     {
-        $transferredAt = $this->eventTime($event);
+        $transferredAt = RevenueCatSubscriptionState::eventTime($event);
 
         if ($subscription->ends_at === null || $subscription->ends_at->greaterThan($transferredAt)) {
             $subscription->ends_at = $transferredAt;
@@ -455,16 +457,6 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
     private function appLineagePrefix(): string
     {
         return self::lineagePrefix($this->receiver->app->getId());
-    }
-
-    /**
-     * @param array<string, mixed> $event
-     */
-    private function eventTime(array $event): Carbon
-    {
-        $timestampMs = $event['event_timestamp_ms'] ?? null;
-
-        return is_numeric($timestampMs) ? Carbon::createFromTimestampMs((int) $timestampMs) : now();
     }
 
     /**

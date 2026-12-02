@@ -30,14 +30,11 @@ class UsersRepository
      */
     public static function findUsersByArray(array $users, AppInterface $app, ?CompanyInterface $company = null): Collection
     {
-        return Users::select('users.*')
-            ->join('users_associated_apps', 'users_associated_apps.users_id', 'users.id')
-            ->where('users_associated_apps.apps_id', $app->id)
+        return self::appUsersQuery($app)
             ->when($company, function ($query, $company) {
                 $query->where('users_associated_apps.companies_id', $company->getKey());
             })
             ->whereIn('users.id', $users)
-            ->groupBy('users.id')
             ->get();
     }
 
@@ -47,13 +44,18 @@ class UsersRepository
      */
     public static function findAppUsersByUuids(array $uuids, AppInterface $app): Collection
     {
+        return self::appUsersQuery($app)
+            ->where('users_associated_apps.is_deleted', StateEnums::NO->getValue())
+            ->whereIn('users.uuid', $uuids)
+            ->get();
+    }
+
+    private static function appUsersQuery(AppInterface $app): Builder
+    {
         return Users::select('users.*')
             ->join('users_associated_apps', 'users_associated_apps.users_id', 'users.id')
             ->where('users_associated_apps.apps_id', $app->getId())
-            ->where('users_associated_apps.is_deleted', StateEnums::NO->getValue())
-            ->whereIn('users.uuid', $uuids)
-            ->groupBy('users.id')
-            ->get();
+            ->groupBy('users.id');
     }
 
     /**

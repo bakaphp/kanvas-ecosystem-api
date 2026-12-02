@@ -88,7 +88,7 @@ final readonly class RevenueCatSubscriptionState
             return null;
         }
 
-        $eventAt = self::msDate($event['event_timestamp_ms'] ?? null) ?? now();
+        $eventAt = self::eventTime($event);
         $reasonValue = (string) ($event['cancel_reason'] ?? $event['expiration_reason'] ?? '');
         $reason = RevenueCatReasonEnum::tryFrom($reasonValue);
         $isCancellation = $type === RevenueCatEventTypeEnum::CANCELLATION;
@@ -159,6 +159,14 @@ final readonly class RevenueCatSubscriptionState
             $this->isUnsubscribed => SubscriptionStatusEnum::CANCELED,
             default => SubscriptionStatusEnum::ACTIVE,
         };
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     */
+    public static function eventTime(array $event): Carbon
+    {
+        return self::msDate($event['event_timestamp_ms'] ?? null) ?? now();
     }
 
     private static function msDate(mixed $value): ?Carbon
