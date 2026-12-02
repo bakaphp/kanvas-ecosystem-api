@@ -144,7 +144,8 @@ final readonly class RevenueCatSubscriptionState
             return SubscriptionStatusEnum::EXPIRED;
         }
 
-        if ($this->endsAt()->isPast()) {
+        // Access that ends this instant is over: API mode caps a lost subscription's end at now().
+        if (! $this->endsAt()->isFuture()) {
             return match (true) {
                 $this->billingIssueAt !== null => SubscriptionStatusEnum::PAST_DUE,
                 $this->isPaused => SubscriptionStatusEnum::PAUSED,

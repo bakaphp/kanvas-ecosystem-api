@@ -557,6 +557,18 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertFalse($this->findSubscription()->active());
     }
 
+    public function testApiAccessEndingThisInstantIsAlreadyOver(): void
+    {
+        $this->freezeTime();
+        $this->bindRevenueCat();
+        $this->fakeApi([[$this->v2Subscription(['status' => 'in_billing_retry', 'gives_access' => false])]]);
+
+        $result = $this->dispatch($this->event('BILLING_ISSUE'));
+
+        $this->assertSame('past_due', $result['new_status']);
+        $this->assertFalse($this->findSubscription()->active());
+    }
+
     public function testApiPausedIndefinitelyIsPausedWithoutAccess(): void
     {
         $this->bindRevenueCat();

@@ -12,6 +12,7 @@ use Closure;
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Connectors\InAppPurchase\Concerns\FindsStoreSubscription;
+use Kanvas\Connectors\InAppPurchase\Concerns\WritesStoreSubscription;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Actions\CreatePeopleFromUserAction;
 use Kanvas\Guild\Customers\Models\People;
@@ -29,6 +30,7 @@ use Spatie\LaravelData\DataCollection;
 abstract class CreateOrderFromReceiptActionBase
 {
     use FindsStoreSubscription;
+    use WritesStoreSubscription;
 
     protected const string IAP_TAG = 'iap';
     protected const string IAP_SUBSCRIPTION_TAG = 'iap-subscription';

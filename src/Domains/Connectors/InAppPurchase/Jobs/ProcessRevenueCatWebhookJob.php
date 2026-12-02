@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\InAppPurchase\Actions\CreateOrderFromReceiptActionBase;
 use Kanvas\Connectors\InAppPurchase\Concerns\FindsStoreSubscription;
+use Kanvas\Connectors\InAppPurchase\Concerns\WritesStoreSubscription;
 use Kanvas\Connectors\InAppPurchase\DataTransferObject\RevenueCatSubscriptionState;
 use Kanvas\Connectors\InAppPurchase\Enums\RevenueCatEventTypeEnum;
 use Kanvas\Connectors\InAppPurchase\Enums\StoreProviderEnum;
@@ -35,6 +36,7 @@ use Override;
 class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
 {
     use FindsStoreSubscription;
+    use WritesStoreSubscription;
 
     // The Apple/Google paths store raw store ids, so a RevenueCat row never shares one with them.
     public const string LINEAGE_PREFIX = 'rc:';
@@ -334,16 +336,16 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
             ] + ($config['events'] ?? []),
         ];
 
-        $subscription ??= new CashierSubscription();
-
         return DB::connection($customer->getConnectionName())->transaction(
             function () use ($customer, $subscription, $lineageId, $productId, $state): CashierSubscription {
                 $customer->saveOrFail();
 
-                $subscription->apps_stripe_customer_id = $customer->getId();
-                $subscription->type = StoreProviderEnum::REVENUECAT->value . ':' . $productId;
-                $subscription->stripe_id = $lineageId;
-                $subscription->stripe_price = $productId;
+                $subscription = $this->assignStoreLineage(
+                    $subscription,
+                    $customer,
+                    $lineageId,
+                    $productId
+                );
                 $subscription->quantity ??= 1;
                 if ($state instanceof RevenueCatSubscriptionState) {
                     $subscription->stripe_status = $state->status()->value;
@@ -359,12 +361,9 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
 
     private function customerFor(Users $user): AppsStripeCustomer
     {
-        return AppsStripeCustomer::firstOrNew([
-            'apps_id' => $this->receiver->app->getId(),
-            'companies_id' => 0,
-            'users_id' => $user->getId(),
-            'provider' => StoreProviderEnum::REVENUECAT->value,
-        ]);
+        return AppsStripeCustomer::firstOrNew(
+            $this->storeCustomerKey($this->receiver->app, $user->getId(), StoreProviderEnum::REVENUECAT)
+        );
     }
 
     /**
