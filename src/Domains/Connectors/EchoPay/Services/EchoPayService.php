@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Users\Contracts\UserInterface;
 use Exception;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Connectors\EchoPay\Client;
 use Kanvas\Connectors\EchoPay\DataTransferObject\CardTokenization;
@@ -245,27 +246,25 @@ class EchoPayService implements TokenizationProcessorInterface
 
         $response = $this->client->post(ConfigurationEnum::SETUP_PAYER_PATH->value, $formData);
 
-        if (! isset($response['data']['consumerAuthenticationInformation']['referenceId'])) {
-            throw new EchoPayException(
-                message: $response['data']['errorInformation']['message'] ?? $response['message'] ?? 'EchoPay payer setup returned no authentication session',
-                code: 502,
-                errorBody: $response
-            );
-        }
+        $this->requireResponseFields($response, 'setup payer', [
+            'data.consumerAuthenticationInformation.accessToken',
+            'data.consumerAuthenticationInformation.deviceDataCollectionUrl',
+            'data.consumerAuthenticationInformation.referenceId',
+        ]);
 
         return [
             'clientReferenceInformation' => [
-                'code' => $response['data']['clientReferenceInformation']['code'],
+                'code' => $response['data']['clientReferenceInformation']['code'] ?? null,
             ],
             'consumerAuthenticationInformation' => [
                 'accessToken' => $response['data']['consumerAuthenticationInformation']['accessToken'],
                 'deviceDataCollectionUrl' => $response['data']['consumerAuthenticationInformation']['deviceDataCollectionUrl'],
                 'referenceId' => $response['data']['consumerAuthenticationInformation']['referenceId'],
-                'token' => $response['data']['consumerAuthenticationInformation']['token'],
+                'token' => $response['data']['consumerAuthenticationInformation']['token'] ?? null,
             ],
-            'id' => $response['data']['id'],
-            'status' => $response['data']['status'],
-            'submitTimeUtc' => $response['data']['submitTimeUtc'],
+            'id' => $response['data']['id'] ?? null,
+            'status' => $response['data']['status'] ?? null,
+            'submitTimeUtc' => $response['data']['submitTimeUtc'] ?? null,
         ];
     }
 
@@ -296,9 +295,14 @@ class EchoPayService implements TokenizationProcessorInterface
 
         $response = $this->client->post(ConfigurationEnum::CHECK_PAYER_ENROLLMENT_PATH->value, $formData);
 
+        $this->requireResponseFields($response, 'check payer enrollment', [
+            'data.status',
+            'data.consumerAuthenticationInformation',
+        ]);
+
         return [
             'clientReferenceInformation' => [
-                'code' => $response['data']['clientReferenceInformation']['code'],
+                'code' => $response['data']['clientReferenceInformation']['code'] ?? null,
             ],
             'consumerAuthenticationInformation' => ConsumerAuthentication::from([
                 'indicator' => $response['data']['consumerAuthenticationInformation']['ecommerceIndicator'] ?? null,
@@ -328,10 +332,10 @@ class EchoPayService implements TokenizationProcessorInterface
                 'acsOperatorID' => $response['data']['consumerAuthenticationInformation']['acsOperatorID'] ?? '',
             ]),
             'errorInformation' => isset($response['data']['errorInformation']) ? [
-                'reason' => $response['data']['errorInformation']['reason'],
-                'message' => $response['data']['errorInformation']['message'],
+                'reason' => $response['data']['errorInformation']['reason'] ?? null,
+                'message' => $response['data']['errorInformation']['message'] ?? null,
             ] : null,
-            'id' => $response['data']['id'],
+            'id' => $response['data']['id'] ?? null,
             'paymentInformation' => (isset($response['data']['paymentInformation']) && isset($response['data']['paymentInformation']['card'])) ? [
                 'card' => [
                     'bin' => $response['data']['paymentInformation']['card']['bin'] ?? null,
@@ -339,7 +343,7 @@ class EchoPayService implements TokenizationProcessorInterface
                 ],
             ] : null,
             'status' => $response['data']['status'],
-            'submitTimeUtc' => $response['data']['submitTimeUtc'],
+            'submitTimeUtc' => $response['data']['submitTimeUtc'] ?? null,
         ];
     }
 
@@ -371,11 +375,15 @@ class EchoPayService implements TokenizationProcessorInterface
             'merchant' => $merchant->toArray(),
         ]);
 
+        $this->requireResponseFields($response, 'validate payer auth result', [
+            'data.status',
+        ]);
+
         $consumerInformation = $response['data']['consumerAuthenticationInformation'] ?? null;
 
         return [
             'clientReferenceInformation' => [
-                'code' => $response['data']['clientReferenceInformation']['code'],
+                'code' => $response['data']['clientReferenceInformation']['code'] ?? null,
             ],
             'consumerAuthenticationInformation' => ConsumerAuthentication::from([
                 'indicator' => $consumerInformation['ecommerceIndicator'] ?? $consumerInformation['indicator'] ?? null,
@@ -405,10 +413,10 @@ class EchoPayService implements TokenizationProcessorInterface
                 'acsOperatorID' => $consumerInformation['acsOperatorID'] ?? '',
             ]),
             'errorInformation' => isset($response['data']['errorInformation']) ? [
-                'reason' => $response['data']['errorInformation']['reason'],
-                'message' => $response['data']['errorInformation']['message'],
+                'reason' => $response['data']['errorInformation']['reason'] ?? null,
+                'message' => $response['data']['errorInformation']['message'] ?? null,
             ] : null,
-            'id' => $response['data']['id'],
+            'id' => $response['data']['id'] ?? null,
             'status' => $response['data']['status'],
         ];
     }
@@ -454,6 +462,7 @@ class EchoPayService implements TokenizationProcessorInterface
 
         Log::info('echo pay pay service data', $formData);
         $response = $this->client->post(ConfigurationEnum::PAY_SERVICE_PATH->value, $formData);
+        $this->requireResponseFields($response, 'pay service', ['data']);
 
         return PaymentResponse::from($response['data']);
     }
@@ -495,6 +504,7 @@ class EchoPayService implements TokenizationProcessorInterface
             ],
         ];
         $response = $this->client->post(ConfigurationEnum::AUTHORIZE_PAYMENT_PATH->value, $formData);
+        $this->requireResponseFields($response, 'authorize payment', ['data']);
 
         return $response['data'];
     }
@@ -558,5 +568,22 @@ class EchoPayService implements TokenizationProcessorInterface
         $response = $this->client->post(ConfigurationEnum::REVERSAL_PAYMENT_PATH->value, $formData);
 
         return $response['data'];
+    }
+
+    private function requireResponseFields(array $response, string $operation, array $fields): void
+    {
+        $missing = array_values(array_filter($fields, fn (string $field) => ! Arr::has($response, $field)));
+
+        if ($missing === []) {
+            return;
+        }
+
+        throw new EchoPayException(
+            message: $response['data']['errorInformation']['message']
+                ?? $response['message']
+                ?? "EchoPay {$operation} response is missing " . implode(', ', $missing),
+            code: 502,
+            errorBody: $response
+        );
     }
 }
