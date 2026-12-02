@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -15,12 +16,15 @@ use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
+use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Notifications\LeadNotification;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Enums\StatusEnum;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Stubs\Intelligence\ScriptedNeuronAgentStub;
 use Tests\Stubs\Intelligence\ScriptedNeuronProvider;
 use Tests\TestCase;
@@ -28,7 +32,10 @@ use Tests\TestCase;
 /**
  * A first reach-out goes out only when the agent says to send it. What it writes instead, a refusal
  * or anything that is not a decision, stays on the lead for the people who work it.
+ *
+ * Serial: it sets the company's channel order and AI mode, which every process reads.
  */
+#[Group('serial')]
 final class AgentReachOutDeclineTest extends TestCase
 {
     use DatabaseTransactions;
@@ -39,7 +46,15 @@ final class AgentReachOutDeclineTest extends TestCase
     private const string REFUSAL = 'I did not send a first reach-out SMS to Pat. '
         . 'They asked us to stop about the truck.';
 
+    private const array COMPANY_SETTINGS_TOUCHED = [
+        CompanyConfigurationEnum::CHANNEL_ORDER->value,
+        IntelligenceConfigurationEnum::AGENT_AI_MODE->value,
+    ];
+
     private int $lastMessageId = 0;
+
+    /** @var array<string, mixed> */
+    private array $companySettingsBefore = [];
 
     protected function setUp(): void
     {
@@ -47,6 +62,27 @@ final class AgentReachOutDeclineTest extends TestCase
 
         Notification::fake();
         $this->lastMessageId = (int) Message::query()->max('id');
+
+        $company = auth()->user()->getCurrentCompany();
+
+        foreach (self::COMPANY_SETTINGS_TOUCHED as $key) {
+            $this->companySettingsBefore[$key] = $company->get($key);
+        }
+    }
+
+    /**
+     * Company settings outlive the test transaction (Redis and the ecosystem connection), so each
+     * goes back to what it was, not to nothing: a developer's own company may have one set.
+     */
+    protected function tearDown(): void
+    {
+        $company = auth()->user()->getCurrentCompany();
+
+        foreach ($this->companySettingsBefore as $key => $value) {
+            $value === null ? $company->del($key) : $company->set($key, $value);
+        }
+
+        parent::tearDown();
     }
 
     public function testADeclineSendsNothingOnAnyChannelAndLeavesTheReasonOnTheLead(): void
@@ -126,6 +162,12 @@ final class AgentReachOutDeclineTest extends TestCase
         $this->assertCount(0, $this->reachOutMessages($lead));
         $this->assertCount(4, ScriptedNeuronProvider::$asked, 'each channel is asked, then asked once more');
         $this->assertStringContainsString('JSON', ScriptedNeuronProvider::$asked[1]);
+        $this->assertStringContainsString(
+            'Send the first reach-out sms message',
+            ScriptedNeuronProvider::$asked[1],
+            'the second ask repeats the request: the first one is not in the history the agent reads'
+        );
+        $this->assertStringContainsString(self::REFUSAL, ScriptedNeuronProvider::$asked[1]);
 
         $lead = $lead->fresh();
         $this->assertSame(
@@ -167,6 +209,111 @@ final class AgentReachOutDeclineTest extends TestCase
         Notification::assertNothingSentTo($lead->owner);
     }
 
+    public function testADeclineOnALaterChannelWithdrawsTheDraftAnEarlierOneLeft(): void
+    {
+        $lead = $this->leadWithPhoneAndEmail();
+        ScriptedNeuronProvider::script([
+            '{"send": true, "response": "Hi Pat! Want to bring the truck by?"}',
+            '{"send": false, "reason": "They asked us not to write again.", "customer_asked_no_contact": true}',
+        ]);
+
+        $result = new AgentReachOutAction($lead, agent: $this->agent(), deferDelivery: true)->execute();
+
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SKIPPED, $result['status']);
+        $this->assertTrue($result['declined']);
+        $this->assertTrue($result['follow_up_turned_off']);
+        $this->assertFalse(AgentReachOutAction::reachedTheLead($result));
+        $this->assertCount(0, $this->reachOutMessages($lead), 'the text held for later must not go out');
+        $this->assertSame(StatusEnum::SKIPPED, AgentReachOutAction::workflowStatusOf($result));
+
+        $withdrawn = Message::query()
+            ->withoutGlobalScopes()
+            ->where('id', '>', $this->lastMessageId)
+            ->where('is_deleted', 1)
+            ->pluck('id');
+        $this->assertCount(1, $withdrawn);
+        $this->assertFalse(
+            Channel::query()->whereIn('last_message_id', $withdrawn)->exists(),
+            'no conversation still shows the withdrawn draft as its last message'
+        );
+    }
+
+    /**
+     * The turn that declines takes its time, and a held draft can be delivered meanwhile: by the
+     * delayed send, or by a person. What this run read when it filed the draft is then out of date.
+     */
+    public function testADraftDeliveredWhileTheNextChannelDeclinedIsNotTakenBack(): void
+    {
+        $lead = $this->leadWithPhoneAndEmail();
+        ScriptedNeuronProvider::script(
+            [
+                '{"send": true, "response": "Hi Pat! Want to bring the truck by?"}',
+                '{"send": false, "reason": "They asked us not to write again.", "customer_asked_no_contact": true}',
+            ],
+            function (int $turn) use ($lead): void {
+                if ($turn === 1) {
+                    $this->reachOutMessages($lead)->sole()->setUnlock();
+                }
+            }
+        );
+
+        $result = new AgentReachOutAction($lead, agent: $this->agent(), deferDelivery: true)->execute();
+
+        $delivered = $this->reachOutMessages($lead)->sole();
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SENT, $result['status']);
+        $this->assertSame(['sms'], $result['channels_sent']);
+        $this->assertSame([$delivered->getId()], $result['message_ids_sent']);
+        $this->assertTrue($result['declined']);
+        $this->assertTrue($result['follow_up_turned_off']);
+        $this->assertNull(AgentReachOutAction::workflowStatusOf($result));
+    }
+
+    public function testAnEmailHeldForApprovalIsWithdrawnWhenTheNextChannelDeclines(): void
+    {
+        $lead = $this->leadWithPhoneAndEmail();
+        $this->emailGoesFirst($lead);
+        $lead->company->set(IntelligenceConfigurationEnum::AGENT_AI_MODE->value, IntelligenceModeEnum::APPROVAL->value);
+        ScriptedNeuronProvider::script([
+            '{"send": true, "subject": "Your truck", "response": "Hi Pat! Want to bring the truck by?"}',
+            '{"send": false, "reason": "A person should call this customer first."}',
+        ]);
+
+        $result = new AgentReachOutAction($lead, agent: $this->agent(), deferDelivery: false)->execute();
+
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SKIPPED, $result['status']);
+        $this->assertTrue($result['declined']);
+        $this->assertFalse($result['follow_up_turned_off']);
+        $this->assertCount(0, $this->reachOutMessages($lead), 'the email waiting for approval must not be approved');
+    }
+
+    public function testAMessageThatAlreadyLeftStaysSentAndTheOwnerHearsOfTheDecline(): void
+    {
+        $lead = $this->leadWithPhoneAndEmail();
+        $this->emailGoesFirst($lead);
+        ScriptedNeuronProvider::script([
+            '{"send": true, "subject": "Your truck", "response": "Hi Pat! Want to bring the truck by?"}',
+            '{"send": false, "reason": "They asked us not to write again.", "customer_asked_no_contact": true}',
+        ]);
+
+        $result = new AgentReachOutAction($lead, agent: $this->agent(), deferDelivery: false)->execute();
+
+        $this->assertSame(AgentReachOutConfigEnum::STATUS_SENT, $result['status']);
+        $this->assertSame(['email'], $result['channels_sent']);
+        $this->assertTrue($result['declined']);
+        $this->assertTrue($result['follow_up_turned_off']);
+        $this->assertNull(AgentReachOutAction::workflowStatusOf($result), 'a message went out: an ordinary run');
+        $this->assertCount(1, $this->reachOutMessages($lead));
+
+        Notification::assertSentTo(
+            $lead->owner,
+            LeadNotification::class,
+            fn (LeadNotification $notification): bool => str_contains(
+                $notification->getEmailContent(),
+                'had already gone out'
+            )
+        );
+    }
+
     public function testTheAgentIsToldItsAnswerIsADecisionAndWhereTheMessageGoes(): void
     {
         $lead = $this->leadWithPhoneAndEmail();
@@ -206,6 +353,11 @@ final class AgentReachOutDeclineTest extends TestCase
             ->whereHas('messageType', fn ($query) => $query->where('verb', LeadMessageTypeEnum::NOTES->value))
             ->latest('id')
             ->firstOrFail();
+    }
+
+    private function emailGoesFirst(Lead $lead): void
+    {
+        $lead->company->set(CompanyConfigurationEnum::CHANNEL_ORDER->value, ['email', 'sms']);
     }
 
     private function leadWithPhoneAndEmail(): Lead

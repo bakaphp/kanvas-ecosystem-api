@@ -21,6 +21,7 @@ use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Notifications\LeadNotification;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
@@ -90,15 +91,16 @@ class AgentReachOutAction
 
     /**
      * How a run that wrote to nobody shows in the workflow history: a decline is a skipped run, a
-     * reach-out that failed on every channel a failed one. Null leaves the run as it is.
+     * reach-out that failed on every channel a failed one. Null leaves the run as it is, which
+     * includes a decline that came after a message had already left.
      *
      * @param array<string, mixed> $result what this action returned
      */
     public static function workflowStatusOf(array $result): ?StatusEnum
     {
-        return match (true) {
-            ($result['declined'] ?? false) === true => StatusEnum::SKIPPED,
-            ($result['status'] ?? null) === AgentReachOutConfigEnum::STATUS_FAILED => StatusEnum::FAILED,
+        return match ($result['status'] ?? null) {
+            AgentReachOutConfigEnum::STATUS_SKIPPED => ($result['declined'] ?? false) ? StatusEnum::SKIPPED : null,
+            AgentReachOutConfigEnum::STATUS_FAILED => StatusEnum::FAILED,
             default => null,
         };
     }
@@ -191,10 +193,8 @@ class AgentReachOutAction
 
         $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_IN_PROGRESS);
 
-        $sentChannels = [];
-        $sentMessageIds = [];
-        $scheduledChannels = [];
-        $scheduledMessageIds = [];
+        /** @var array<string, Message> $outbounds the message this run filed for each channel */
+        $outbounds = [];
         $errors = [];
         $declined = null;
         $unreadAnswer = false;
@@ -202,7 +202,7 @@ class AgentReachOutAction
 
         foreach ($channels as $pair) {
             try {
-                $outbound = new AgentReachOutOnChannelAction(
+                $outbounds[$pair['channel_type']] = new AgentReachOutOnChannelAction(
                     lead: $this->lead,
                     agent: $agent,
                     channelType: $pair['channel_type'],
@@ -210,15 +210,6 @@ class AgentReachOutAction
                     deferDelivery: $deferDelivery,
                     from: isset($this->params['from']) ? (string) $this->params['from'] : null,
                 )->execute();
-                if ($deferDelivery) {
-                    $scheduledChannels[] = $pair['channel_type'];
-                    $scheduledMessageIds[] = $outbound->getId();
-                } else {
-                    $sentChannels[] = $pair['channel_type'];
-                    if (! $outbound->isLocked()) {
-                        $sentMessageIds[] = $outbound->getId();
-                    }
-                }
             } catch (AgentReachOutNotSentException $e) {
                 $this->keepUnsentAnswer($pair['channel_type'], $e);
 
@@ -237,9 +228,20 @@ class AgentReachOutAction
             }
         }
 
-        if ($sentChannels === [] && $scheduledChannels === []) {
+        $decline = [];
+
+        if ($declined !== null) {
+            $outbounds = $this->withdrawWhatHasNotLeft($outbounds);
+            $decline = $this->declined($agent, $declined, array_keys($outbounds));
+        }
+
+        if ($outbounds === []) {
             if ($declined !== null) {
-                return $this->declined($agent, $declined);
+                return [
+                    ...$this->skip('agent_declined: ' . $declined->reason, 'The agent declined to reach out'),
+                    ...$decline,
+                    'agent_id' => $agentId,
+                ];
             }
 
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_FAILED);
@@ -262,7 +264,14 @@ class AgentReachOutAction
 
         $this->lead->moveToNextPipelineStage();
 
-        if ($scheduledChannels !== []) {
+        $reached = array_keys($outbounds);
+        $idsOf = fn (array $messages): array => array_values(array_map(
+            fn (Message $outbound): int => (int) $outbound->getId(),
+            $messages
+        ));
+
+        // After a decline only what already left is here, whatever the run set out to do.
+        if ($deferDelivery && $declined === null) {
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SCHEDULED);
             $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, []);
 
@@ -270,8 +279,8 @@ class AgentReachOutAction
                 'message' => 'Reach-out scheduled for support mode',
                 'status' => AgentReachOutConfigEnum::STATUS_SCHEDULED,
                 'agent_id' => $agentId,
-                'channels_scheduled' => $scheduledChannels,
-                'message_ids_scheduled' => $scheduledMessageIds,
+                'channels_scheduled' => $reached,
+                'message_ids_scheduled' => $idsOf($outbounds),
                 'message_ids_sent' => [],
                 'delay_minutes' => (int) ($this->lead->company->get(
                     CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value
@@ -282,27 +291,35 @@ class AgentReachOutAction
 
         $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SENT);
         $this->lead->set(AgentReachOutConfigEnum::SENT_AT->value, now()->toDateTimeString());
-        $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, $sentChannels);
+        $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, $reached);
 
         return [
             'message' => 'Reach-out sent',
             'status' => AgentReachOutConfigEnum::STATUS_SENT,
             'agent_id' => $agentId,
-            'channels_sent' => $sentChannels,
-            'message_ids_sent' => $sentMessageIds,
+            'channels_sent' => $reached,
+            // An email held for a person's approval is on a channel reached, and has not left.
+            'message_ids_sent' => $idsOf(array_filter(
+                $outbounds,
+                fn (Message $outbound): bool => ! $outbound->isLocked()
+            )),
             'message_ids_scheduled' => [],
             'errors' => $errors,
+            ...$decline,
         ];
     }
 
     /**
-     * Nobody is written to, and the owner hears why. Follow-up stays as it was unless the customer
-     * asked not to be contacted: any other reason (nothing to offer yet, a person should call first)
-     * is about this message, not about the lead.
+     * The agent decided this customer should not be written to: the owner hears why. A message that
+     * already left on an earlier channel cannot be recalled, so the owner is told that too. Follow-up
+     * stays as it was unless the customer asked not to be contacted: any other reason (nothing to
+     * offer yet, a person should call first) is about this message, not about the lead.
      *
-     * @return array<string, mixed>
+     * @param list<string> $alreadySentOn the channels a message had left on before the decline
+     *
+     * @return array{declined: true, reason: string, follow_up_turned_off: bool}
      */
-    private function declined(Agent $agent, AgentReachOutDecision $decision): array
+    private function declined(Agent $agent, AgentReachOutDecision $decision, array $alreadySentOn): array
     {
         $followUpTurnedOff = $decision->customerAskedNoContact
             && ! new LeadFollowUpEligibilityService()->aiFollowUpDisabled($this->lead);
@@ -313,16 +330,56 @@ class AgentReachOutAction
 
         $this->tellTheOwner(
             $agent,
-            $decision->reason . ($followUpTurnedOff ? ' Follow-up was turned off for this lead.' : '')
+            $decision->reason
+                . ($followUpTurnedOff ? ' Follow-up was turned off for this lead.' : '')
+                . ($alreadySentOn !== []
+                    ? ' The ' . implode(' and ', $alreadySentOn) . ' message had already gone out.'
+                    : '')
         );
 
         return [
-            ...$this->skip('agent_declined: ' . $decision->reason, 'The agent declined to reach out'),
             'declined' => true,
-            'reason' => $decision->reason,
+            'reason' => (string) $decision->reason,
             'follow_up_turned_off' => $followUpTurnedOff,
-            'agent_id' => $agent->getId(),
         ];
+    }
+
+    /**
+     * A decline is for the lead, whichever channel it came on. A message still held, for support
+     * mode's delay or for a person's approval, is taken back so it cannot go out later; one that
+     * already left stays.
+     *
+     * Read again under a row lock, not from the instance this run filed: the turn that declined took
+     * its time, and a held draft can be delivered or approved meanwhile. Deleted the normal way, so
+     * a conversation that showed the draft as its last message shows the one before it.
+     *
+     * @param array<string, Message> $outbounds
+     *
+     * @return array<string, Message> the messages that had already left, as they are now
+     */
+    private function withdrawWhatHasNotLeft(array $outbounds): array
+    {
+        $left = [];
+
+        foreach ($outbounds as $channel => $outbound) {
+            $stillThere = $outbound->getConnection()->transaction(function () use ($outbound): ?Message {
+                $current = Message::query()->whereKey($outbound->getKey())->lockForUpdate()->first();
+
+                if ($current?->isLocked()) {
+                    $current->delete();
+
+                    return null;
+                }
+
+                return $current;
+            });
+
+            if ($stillThere !== null) {
+                $left[$channel] = $stillThere;
+            }
+        }
+
+        return $left;
     }
 
     /**

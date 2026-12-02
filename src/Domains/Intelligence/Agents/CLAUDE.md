@@ -995,9 +995,13 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
   `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`.
   The answer used to be the message, so an agent that declined had its explanation texted and emailed
   to the customer it was about. Now only a readable `send: true` goes out; anything else is asked for
-  once more and then sends nothing (`AgentReachOutNotSentException`, never reported). A decline ends
-  the reach-out for every channel, is a skipped run, and turns follow-up off only when the customer
-  asked for no contact; an answer that was never a decision is a failed run. Either way the owner is
+  once more and then sends nothing (`AgentReachOutNotSentException`, never reported). The second ask
+  repeats the request and quotes the rejected answer: a customer-facing history keeps a turn's tool
+  calls and nothing else, so neither is there to read. A decline is for the lead, whichever channel
+  it came on: a message still held from an earlier channel (support mode's delay, a person's approval)
+  is taken back, one that already left stays and the owner is told. It is a skipped run when nothing
+  went out, and turns follow-up off only when the customer asked for no contact; an answer that was
+  never a decision is a failed run. Either way the owner is
   notified and what the agent wrote stays on the lead as a private **note** (`notes` verb,
   `AgentReachOutAction::NOT_SENT_TAG`), not a private row of the channel: the rollup replays those as
   the agent's own turns. Do not add a "treat plain text as the message" fallback: that fallback is the

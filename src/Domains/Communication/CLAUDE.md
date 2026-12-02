@@ -210,9 +210,12 @@ answers as the owning agent through `Communication::reply()`.
   message the customer twice.
 - A reaction to one of our texts is not a turn (`Support\MessageReaction`, reason `reaction`). A phone
   sends a thumbs-up as a text that quotes ours (`Liked "…"`, `👍 to "…"`); answered like a message, the
-  agent read its own words coming back approved and replied as if to a person on staff. It is told
-  apart by the quote being something we sent on that conversation, not by the word in front, which
-  changes with the phone and its language. A quote followed by more words is a message and is answered.
+  agent read its own words coming back approved and replied as if to a person on staff. Both halves
+  have to hold: what stands in front of the quote is, whole, a phone's wording for a reaction (an emoji,
+  or a tapback phrase the class lists), and the quote is something we sent on that conversation. The
+  quote alone is not enough: `What do you mean by "…"` quotes us too. A wording the class does not know
+  is answered as a message, and so is a quote followed by more words: answering a reaction is a
+  nuisance, ignoring a customer's question is not.
 - Every other channel that fires the event (Microsoft email) has no connection on its messages, so
   the activity skips it. A rule a tenant wrote on the event still hears every turn.
 - Ownership is read from the agent (`sms_config.phone_number`, `whatsapp_config.phone_number`) by the

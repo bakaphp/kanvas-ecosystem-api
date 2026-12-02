@@ -419,19 +419,15 @@ class EntityRollupMessageStore extends KanvasMessageStore
                 ->pluck('name', 'id')
                 ->all();
 
-        $out = [];
-        foreach ($messageToLeadId as $messageId => $leadId) {
-            $lead = $leads->get((int) $leadId);
+        $labelByLead = $leads->map(fn (Lead $lead): string => LeadLabel::for(
+            (string) $lead->title,
+            self::whichLead($lead, $inScope, $statusNames[$lead->leads_status_id] ?? null)
+        ));
 
-            if ($lead !== null) {
-                $out[(int) $messageId] = LeadLabel::for(
-                    (string) $lead->title,
-                    self::whichLead($lead, $inScope, $statusNames[$lead->leads_status_id] ?? null)
-                );
-            }
-        }
-
-        return $out;
+        return array_filter(array_map(
+            fn (mixed $leadId): string => $labelByLead->get((int) $leadId, ''),
+            $messageToLeadId
+        ));
     }
 
     private static function whichLead(Lead $lead, ?Lead $inScope, ?string $status): string

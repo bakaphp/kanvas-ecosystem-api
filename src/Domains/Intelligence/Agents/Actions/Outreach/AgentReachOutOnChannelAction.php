@@ -37,6 +37,8 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
  */
 class AgentReachOutOnChannelAction
 {
+    private const int REJECTED_ANSWER_SHOWN = 2000;
+
     public function __construct(
         protected readonly Lead $lead,
         protected readonly Agent $agent,
@@ -211,13 +213,18 @@ class AgentReachOutOnChannelAction
      */
     private function decide(callable $ask): AgentReachOutDecision
     {
-        $answer = $ask($this->buildTriggerMessage());
+        $trigger = $this->buildTriggerMessage();
+        $answer = $ask($trigger);
         $decision = AgentReachOutDecision::tryParse($answer);
 
         if ($decision === null) {
+            // Asked again whole: a customer-facing history keeps a turn's tool calls and nothing else,
+            // so neither the request nor the answer it is told was wrong is there to read.
             $answer = $ask(
-                'Nothing was sent: your last answer was not the JSON object asked for. '
-                . AgentReachOutDecision::instruction(withSubject: $this->isEmail())
+                $trigger . "\n\nYou were asked this a moment ago and answered:\n"
+                . Str::limit($answer, self::REJECTED_ANSWER_SHOWN)
+                . "\n\nThat is not the JSON object asked for, so nothing was sent. Answer again with only "
+                . 'the JSON object.'
             );
             $decision = AgentReachOutDecision::tryParse($answer)
                 ?? throw AgentReachOutNotSentException::unreadable($answer);

@@ -72,14 +72,16 @@ final class AgentReachOutDecision extends Data
             );
         }
 
-        if (ChatHelper::replyField($record) === null) {
+        $reply = ChatHelper::replyField($record);
+
+        if ($reply === null) {
             return null;
         }
 
         return new self(
             send: true,
-            message: ChatHelper::extractTextFromResponse($answer),
-            subject: ChatHelper::extractSubjectFromResponse($answer),
+            message: ChatHelper::tidyReply($reply),
+            subject: ChatHelper::subjectField($record),
         );
     }
 }

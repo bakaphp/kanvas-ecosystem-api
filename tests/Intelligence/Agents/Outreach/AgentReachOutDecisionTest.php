@@ -21,6 +21,30 @@ final class AgentReachOutDecisionTest extends TestCase
         $this->assertSame('Your trade-in', $decision->subject);
     }
 
+    public function testAMessageThatQuotesJsonIsSentWhole(): void
+    {
+        $body = 'Please reply with {"response":"YES"} to confirm.';
+
+        $decision = AgentReachOutDecision::tryParse(json_encode(['send' => true, 'response' => $body]));
+
+        $this->assertSame($body, $decision->message);
+    }
+
+    public function testACopiedHistoryLabelAndARepeatedBodyAreCleanedFromTheMessage(): void
+    {
+        $labelled = AgentReachOutDecision::tryParse(json_encode([
+            'send' => true,
+            'response' => '[Lead: Pat Rivera Opp] Hi Pat.',
+        ]));
+        $repeated = AgentReachOutDecision::tryParse(json_encode([
+            'send' => true,
+            'response' => "Hi Pat.\n\nSee you Thursday.\n\nHi Pat.\n\nSee you Thursday.",
+        ]));
+
+        $this->assertSame('Hi Pat.', $labelled->message);
+        $this->assertSame("Hi Pat.\n\nSee you Thursday.", $repeated->message);
+    }
+
     public function testADeclineCarriesItsReasonAndWhetherTheCustomerAskedForNoContact(): void
     {
         $decision = AgentReachOutDecision::tryParse(
