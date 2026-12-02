@@ -9,6 +9,7 @@ use Exception;
 use Illuminate\Http\File;
 use Illuminate\Support\Facades\Log;
 use Intervention\Image\Drivers\Imagick\Driver;
+use Intervention\Image\Format;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Interfaces\ImageInterface;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -186,6 +187,30 @@ class ImageOptimizerService
         }
 
         return $filePath;
+    }
+
+    /**
+     * In memory, for bytes that never touch disk. JPEG because it is what every vision model takes and
+     * the one format a quality setting shrinks; transparency is flattened onto the driver's background
+     * and an animation keeps its first frame. Null when the bytes do not decode.
+     */
+    public static function shrinkBinaryToJpeg(string $binary, int $maxEdge, int $quality = 85): ?string
+    {
+        try {
+            $image = self::manager()->decodeBinary($binary);
+
+            if ($image->isAnimated()) {
+                $image = $image->removeAnimation();
+            }
+
+            return (string) $image
+                ->scaleDown($maxEdge, $maxEdge)
+                ->encodeUsingFormat(Format::JPEG, quality: $quality, strip: true);
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
     }
 
     /**
