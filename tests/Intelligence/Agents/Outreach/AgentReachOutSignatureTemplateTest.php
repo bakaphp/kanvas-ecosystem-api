@@ -102,6 +102,8 @@ final class AgentReachOutSignatureTemplateTest extends TestCase
         $message->addTags(['agent-reach-out', 'agent-reach-out-delayed'], $lead->app, $user, $lead->company);
         $message->set('communicationChannel', 'email');
         $message->set('title', 'Your inquiry');
+        // The command only ever reaches a draft that is still held.
+        $message->setLock();
 
         $command = new SendDelayMessageCommand();
         $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));

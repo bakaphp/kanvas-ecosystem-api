@@ -9,6 +9,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Exception;
 use GuzzleHttp\Exception\ClientException;
 use Illuminate\Console\Command;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
@@ -31,6 +32,7 @@ use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Services\DailyReportService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\HeldDraft;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
@@ -242,7 +244,28 @@ class SendDelayMessageCommand extends Command
         }
     }
 
+    /**
+     * The draft was listed a while ago: since then an agent may have taken it back (it declined to
+     * write to the customer on a later channel) or a person may have sent it. Settled with whoever
+     * withdraws it, on the draft as it is stored now.
+     */
     protected function sendDelayedMessage(Lead $lead, Message $message, string $messageContent): void
+    {
+        try {
+            $sent = HeldDraft::deliver(
+                $message,
+                fn (Message $current) => $this->deliverHeldDraft($lead, $current, $messageContent)
+            );
+
+            if (! $sent) {
+                $this->info('Message ID ' . $message->getId() . ' is no longer a held draft. Skipping.');
+            }
+        } catch (LockTimeoutException) {
+            $this->info('Message ID ' . $message->getId() . ' is being settled elsewhere. Skipping.');
+        }
+    }
+
+    protected function deliverHeldDraft(Lead $lead, Message $message, string $messageContent): void
     {
         $communicationChannel = $message->get('communicationChannel');
         $fromNumber = $message->get('from_number');

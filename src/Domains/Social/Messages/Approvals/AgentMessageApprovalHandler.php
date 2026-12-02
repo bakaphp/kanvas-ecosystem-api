@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\Actions\DeliverAgentReplyAction;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\HeldDraft;
 use Kanvas\Social\Messages\Support\MessageApproval;
 use Override;
 
@@ -35,17 +36,29 @@ class AgentMessageApprovalHandler implements ApprovalHandlerInterface, ApprovalR
         $handlerClass = MessageApproval::handler($message);
         $delivery = null;
 
-        if ($handlerClass !== null) {
-            new $handlerClass()->approve($message, $this->mergedContext($message, $request));
-        } else {
-            $delivery = $this->sendHeldReply($message);
-        }
+        // What the approver was shown may have been taken back since (an agent declined to write to
+        // the customer on another channel), so the draft is sent as it is stored now or not at all.
+        $sent = HeldDraft::deliver($message, function (Message $current) use (
+            $handlerClass,
+            $request,
+            &$delivery
+        ): void {
+            if ($handlerClass !== null) {
+                new $handlerClass()->approve($current, $this->mergedContext($current, $request));
+            } else {
+                $delivery = $this->sendHeldReply($current);
+            }
 
-        // Settled before anything else can throw: a failure past this point is recorded as a failed
-        // approval, and a card left pending would offer the same send again. The card renders off
-        // approval.status, not the lock, so unlocking alone leaves a live Approve button.
-        MessageApproval::settle($message, MessageApproval::STATUS_APPROVED);
-        $message->setUnlock();
+            // Settled before anything else can throw: a failure past this point is recorded as a failed
+            // approval, and a card left pending would offer the same send again. The card renders off
+            // approval.status, not the lock, so unlocking alone leaves a live Approve button.
+            MessageApproval::settle($current, MessageApproval::STATUS_APPROVED);
+            $current->setUnlock();
+        }, evenIfReleased: true);
+
+        if (! $sent) {
+            throw new ValidationException("Message {$message->getId()} is no longer a draft waiting to be sent.");
+        }
 
         return [
             'message_id' => $message->getId(),

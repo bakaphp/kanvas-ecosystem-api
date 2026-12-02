@@ -22,6 +22,7 @@ use Kanvas\Intelligence\Notifications\LeadNotification;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Social\Messages\Support\HeldDraft;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
@@ -347,39 +348,16 @@ class AgentReachOutAction
     /**
      * A decline is for the lead, whichever channel it came on. A message still held, for support
      * mode's delay or for a person's approval, is taken back so it cannot go out later; one that
-     * already left stays.
-     *
-     * Read again under a row lock, not from the instance this run filed: the turn that declined took
-     * its time, and a held draft can be delivered or approved meanwhile. Deleted the normal way, so
-     * a conversation that showed the draft as its last message shows the one before it.
+     * already left stays. Settled with whoever delivers it (HeldDraft): the turn that declined took
+     * its time, and what this run filed may have been sent meanwhile.
      *
      * @param array<string, Message> $outbounds
      *
-     * @return array<string, Message> the messages that had already left, as they are now
+     * @return array<string, Message> the messages known to have left, as they are now
      */
     private function withdrawWhatHasNotLeft(array $outbounds): array
     {
-        $left = [];
-
-        foreach ($outbounds as $channel => $outbound) {
-            $stillThere = $outbound->getConnection()->transaction(function () use ($outbound): ?Message {
-                $current = Message::query()->whereKey($outbound->getKey())->lockForUpdate()->first();
-
-                if ($current?->isLocked()) {
-                    $current->delete();
-
-                    return null;
-                }
-
-                return $current;
-            });
-
-            if ($stillThere !== null) {
-                $left[$channel] = $stillThere;
-            }
-        }
-
-        return $left;
+        return array_filter(array_map(HeldDraft::withdraw(...), $outbounds));
     }
 
     /**

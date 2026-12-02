@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Outreach;
 
+use App\Console\Commands\Intelligence\Messaging\SendDelayMessageCommand;
+use Illuminate\Console\OutputStyle;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
@@ -20,11 +22,15 @@ use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Notifications\LeadNotification;
+use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Enums\StatusEnum;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionMethod;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Tests\Stubs\Intelligence\ScriptedNeuronAgentStub;
 use Tests\Stubs\Intelligence\ScriptedNeuronProvider;
 use Tests\TestCase;
@@ -239,20 +245,21 @@ final class AgentReachOutDeclineTest extends TestCase
     }
 
     /**
-     * The turn that declines takes its time, and a held draft can be delivered meanwhile: by the
-     * delayed send, or by a person. What this run read when it filed the draft is then out of date.
+     * The turn that declines takes its time, and the delayed send can deliver the held draft
+     * meanwhile. What this run read when it filed the draft is then out of date.
      */
     public function testADraftDeliveredWhileTheNextChannelDeclinedIsNotTakenBack(): void
     {
         $lead = $this->leadWithPhoneAndEmail();
+        $this->emailGoesFirst($lead);
         ScriptedNeuronProvider::script(
             [
-                '{"send": true, "response": "Hi Pat! Want to bring the truck by?"}',
+                '{"send": true, "subject": "Your truck", "response": "Hi Pat! Want to bring the truck by?"}',
                 '{"send": false, "reason": "They asked us not to write again.", "customer_asked_no_contact": true}',
             ],
             function (int $turn) use ($lead): void {
                 if ($turn === 1) {
-                    $this->reachOutMessages($lead)->sole()->setUnlock();
+                    $this->delayedSendDelivers($lead, $this->reachOutMessages($lead)->sole());
                 }
             }
         );
@@ -260,12 +267,48 @@ final class AgentReachOutDeclineTest extends TestCase
         $result = new AgentReachOutAction($lead, agent: $this->agent(), deferDelivery: true)->execute();
 
         $delivered = $this->reachOutMessages($lead)->sole();
+        $this->assertFalse($delivered->isLocked());
         $this->assertSame(AgentReachOutConfigEnum::STATUS_SENT, $result['status']);
-        $this->assertSame(['sms'], $result['channels_sent']);
+        $this->assertSame(['email'], $result['channels_sent']);
         $this->assertSame([$delivered->getId()], $result['message_ids_sent']);
         $this->assertTrue($result['declined']);
         $this->assertTrue($result['follow_up_turned_off']);
         $this->assertNull(AgentReachOutAction::workflowStatusOf($result));
+        Notification::assertSentOnDemandTimes(Blank::class, 1);
+    }
+
+    /**
+     * The other order: the delayed send listed the draft, the decline took it back, and only then
+     * does the delayed send get to it, with the copy it loaded while the draft was still held.
+     */
+    public function testAWithdrawnDraftIsNotSentByTheDelayedSendThatHadAlreadyLoadedIt(): void
+    {
+        $lead = $this->leadWithPhoneAndEmail();
+        $this->emailGoesFirst($lead);
+        $loadedByTheDelayedSend = null;
+        ScriptedNeuronProvider::script(
+            [
+                '{"send": true, "subject": "Your truck", "response": "Hi Pat! Want to bring the truck by?"}',
+                '{"send": false, "reason": "A person should call this customer first."}',
+            ],
+            function (int $turn) use ($lead, &$loadedByTheDelayedSend): void {
+                if ($turn === 1) {
+                    $loadedByTheDelayedSend = $this->reachOutMessages($lead)->sole();
+                }
+            }
+        );
+
+        $result = new AgentReachOutAction($lead, agent: $this->agent(), deferDelivery: true)->execute();
+        $this->delayedSendDelivers($lead, $loadedByTheDelayedSend);
+
+        $this->assertTrue($result['declined']);
+        $this->assertCount(0, $this->reachOutMessages($lead));
+        Notification::assertSentOnDemandTimes(Blank::class, 0);
+        $this->assertSame(
+            AgentReachOutConfigEnum::STATUS_SKIPPED,
+            (string) $lead->fresh()->get(AgentReachOutConfigEnum::STATUS->value),
+            'a draft that was taken back does not turn the lead into one that was written to'
+        );
     }
 
     public function testAnEmailHeldForApprovalIsWithdrawnWhenTheNextChannelDeclines(): void
@@ -353,6 +396,22 @@ final class AgentReachOutDeclineTest extends TestCase
             ->whereHas('messageType', fn ($query) => $query->where('verb', LeadMessageTypeEnum::NOTES->value))
             ->latest('id')
             ->firstOrFail();
+    }
+
+    /**
+     * The step of the delayed-send command that sends one held draft, with the copy it was handed.
+     */
+    private function delayedSendDelivers(Lead $lead, Message $draft): void
+    {
+        $command = new SendDelayMessageCommand();
+        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
+
+        new ReflectionMethod(SendDelayMessageCommand::class, 'sendDelayedMessage')->invoke(
+            $command,
+            $lead,
+            $draft,
+            (string) $draft->message['content']
+        );
     }
 
     private function emailGoesFirst(Lead $lead): void
