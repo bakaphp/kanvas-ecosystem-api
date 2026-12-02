@@ -106,10 +106,7 @@ class ReadThreadTool extends Tool
             'root' => $this->describeChannelMessage($root),
             'returned' => min($replies->count(), $limit),
             'has_more' => $hasMore,
-            'replies' => array_map(
-                fn (Message $reply): array => $this->describeChannelMessage($reply),
-                $replies->take($limit)->all()
-            ),
+            'replies' => $this->describeChannelMessages($replies->take($limit)),
         ];
 
         if ($hasMore) {
