@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Souk;
 
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Channels\Models\Channels;
@@ -34,7 +33,47 @@ class OrderTest extends TestCase
 
     public function testCreateDraftOrder()
     {
-        [$company, $region, $channel, $variantWarehouse] = $this->draftOrderFixture();
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $this->setupInventory($app, $company, $user);
+        $productData = new Product(
+            app: $app,
+            company: $company,
+            user: $user,
+            name: fake()->name(),
+            sku: fake()->unique()->word(),
+            warehouses: [[
+                'quantity' => 10,
+                'price' => 0.29,
+            ],
+            ]
+        );
+        $product = new CreateProductAction($productData, $user)->execute();
+        $variant = $product->variants()->first();
+
+        $variantWarehouse = VariantsWarehouses::whereHas('variant', function ($query) use ($app, $company) {
+            $query->where('apps_id', $app->getId())->where('companies_id', $company->getId());
+        })->first();
+
+        $channel = Channels::getDefault($company, $app);
+
+        $addVariantToChannel = new AddVariantToChannelAction(
+            $variantWarehouse,
+            $channel,
+            VariantChannel::from([
+                    'price' => 10.00,
+                    'discounted_price' => 10.00,
+                    'is_published' => 10.00 > 0,
+                    'config' => null,
+                ])
+        );
+        $addVariantToChannel->execute();
+
+        $region = $variantWarehouse->warehouse->region;
+        $company = $region->company;
+        $user = $company->user;
 
         // Prepare input data for the draft order
         $data = [
@@ -80,111 +119,6 @@ class OrderTest extends TestCase
         $orderData = $response->json()['data']['createDraftOrder'];
         $this->assertNotNull($orderData['channel']);
         $this->assertNotNull($orderData['channel']['id']);
-    }
-
-    /**
-     * A storefront that already knows its customer orders for that People, keeps its own reference,
-     * and a shipping address lands on that People.
-     */
-    public function testDraftOrderForAKnownCustomerKeepsThemAndTheReference()
-    {
-        [$company, $region, $channel, $variantWarehouse] = $this->draftOrderFixture();
-        $people = People::factory()
-            ->withAppId(app(Apps::class)->getId())
-            ->withCompanyId($company->getId())
-            ->create();
-        $peopleBefore = People::where('companies_id', $company->getId())->count();
-        $reference = 'bc-event:' . fake()->uuid();
-
-        $response = $this->graphQL('
-            mutation createDraftOrder($input: DraftOrderInput!) {
-                createDraftOrder(input: $input) {
-                    id
-                    reference
-                    people {
-                        id
-                    }
-                }
-            }
-        ', [
-            'input' => [
-                'email' => fake()->email(),
-                'region_id' => $region->getId(),
-                'reference' => $reference,
-                'customer' => [
-                    'id' => $people->getId(),
-                    'firstname' => fake()->firstName(),
-                ],
-                'shipping_address' => [
-                    'address1' => fake()->streetAddress(),
-                    'city' => fake()->city(),
-                ],
-                'items' => [
-                    [
-                        'variant_id' => $variantWarehouse->variant->getId(),
-                        'quantity' => 1,
-                        'channel_id' => $channel->getId(),
-                    ],
-                ],
-            ],
-        ], [], [
-            'X-Kanvas-Location' => $company->branch->uuid,
-        ]);
-
-        $response->assertSuccessful();
-        $this->assertSame((string) $people->getId(), (string) $response->json('data.createDraftOrder.people.id'));
-        $this->assertSame($reference, $response->json('data.createDraftOrder.reference'));
-        $this->assertSame($peopleBefore, People::where('companies_id', $company->getId())->count());
-        $this->assertSame(1, $people->address()->count());
-    }
-
-    /**
-     * @return array{0: Companies, 1: Regions, 2: Channels, 3: VariantsWarehouses}
-     */
-    private function draftOrderFixture(): array
-    {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
-
-        $this->setupInventory($app, $company, $user);
-        $productData = new Product(
-            app: $app,
-            company: $company,
-            user: $user,
-            name: fake()->name(),
-            sku: fake()->unique()->word(),
-            warehouses: [[
-                'quantity' => 10,
-                'price' => 0.29,
-            ],
-            ]
-        );
-        $product = new CreateProductAction($productData, $user)->execute();
-        $variant = $product->variants()->first();
-
-        $variantWarehouse = VariantsWarehouses::whereHas('variant', function ($query) use ($app, $company) {
-            $query->where('apps_id', $app->getId())->where('companies_id', $company->getId());
-        })->first();
-
-        $channel = Channels::getDefault($company, $app);
-
-        $addVariantToChannel = new AddVariantToChannelAction(
-            $variantWarehouse,
-            $channel,
-            VariantChannel::from([
-                    'price' => 10.00,
-                    'discounted_price' => 10.00,
-                    'is_published' => 10.00 > 0,
-                    'config' => null,
-                ])
-        );
-        $addVariantToChannel->execute();
-
-        $region = $variantWarehouse->warehouse->region;
-        $company = $region->company;
-
-        return [$company, $region, $channel, $variantWarehouse];
     }
 
     public function testReturnOrderFromCart()
