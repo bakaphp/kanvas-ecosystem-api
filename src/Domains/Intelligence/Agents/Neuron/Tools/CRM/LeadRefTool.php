@@ -76,6 +76,7 @@ class LeadRefTool extends Tool
                 'id' => $lead->owner->id,
                 'name' => trim($lead->owner->firstname . ' ' . $lead->owner->lastname),
                 'email' => $lead->owner->email,
+                ...array_filter(['calendar_link' => LeadLinkService::ownerCalendarLink($lead)]),
             ] : null,
             'vehicle_interest' => $lead->get(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value),
             'vehicle_trade_in' => $lead->get(LeadCustomFieldEnum::TRADE_IN->value),

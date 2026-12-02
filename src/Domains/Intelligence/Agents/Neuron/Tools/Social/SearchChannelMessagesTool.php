@@ -13,7 +13,6 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\PresentsChannelMessages;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesChannelForTool;
 use Kanvas\Social\Channels\Models\Channel;
-use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -41,10 +40,12 @@ class SearchChannelMessagesTool extends Tool
     protected ?string $description = 'Find messages on a channel by words, author and/or date range — how to answer '
         . '"what did Jose say in #ops", "what happened in #sales last week" or "did anyone mention the '
         . 'deploy" when read_channel_window is too shallow. Name the channel by channel_id, or by channel '
-        . 'with its name (#ops) or Slack id (C0B4P1CH1ME). Returns newest first; each message carries its '
+        . 'with its name (#ops) or Slack id (C0B4P1CH1ME); for what was posted on a project (meeting '
+        . 'transcripts, emails, replies) pass its project_id. Returns newest first; each message carries its '
         . 'message_id and parent_id, so read_thread can show the replies under it and read_message_content '
-        . 'the full text of one. The same search returns the same answer within a turn: if nothing matched, '
-        . 'widen the dates or drop a filter instead of repeating it, and tell the person what you looked for.';
+        . 'the full text of one, and lists its attached files with their filesystem_id. The same search '
+        . 'returns the same answer within a turn: if nothing matched, widen the dates or drop a filter '
+        . 'instead of repeating it, and tell the person what you looked for.';
 
     public const int DEFAULT_LIMIT = 25;
     public const int MAX_LIMIT = 100;
@@ -104,6 +105,12 @@ class SearchChannelMessagesTool extends Tool
                 description: 'How many messages to return. Default ' . self::DEFAULT_LIMIT . ', maximum ' . self::MAX_LIMIT . '.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'project_id',
+                type: PropertyType::INTEGER,
+                description: 'Search the feed of this project instead of a channel.',
+                required: false,
+            ),
         ];
     }
 
@@ -118,10 +125,12 @@ class SearchChannelMessagesTool extends Tool
         ?string $since = null,
         ?string $until = null,
         ?int $limit = null,
+        ?int $project_id = null,
     ): array {
         $inputs = [
             'channel_id' => $channel_id,
             'channel' => $this->channelReference($channel),
+            'project_id' => $project_id,
             'query' => trim((string) $query),
             'author' => trim((string) $author),
             'since' => trim((string) $since),
@@ -133,7 +142,7 @@ class SearchChannelMessagesTool extends Tool
     }
 
     /**
-     * @param array{channel_id: int|null, channel: string, query: string, author: string, since: string, until: string, limit: int} $inputs
+     * @param array{channel_id: int|null, channel: string, project_id: int|null, query: string, author: string, since: string, until: string, limit: int} $inputs
      * @return array<string, mixed>
      */
     private function search(array $inputs): array
@@ -142,7 +151,7 @@ class SearchChannelMessagesTool extends Tool
             return $this->channelToolWithoutTenant('channel search');
         }
 
-        $channel = $this->resolveChannelOrError($inputs['channel_id'], $inputs['channel']);
+        $channel = $this->resolveChannelOrError($inputs['channel_id'], $inputs['channel'], $inputs['project_id']);
 
         if (is_array($channel)) {
             return $channel;
@@ -186,7 +195,7 @@ class SearchChannelMessagesTool extends Tool
                 'until' => $until?->toIso8601String(),
             ]),
             'returned' => $messages->count(),
-            'messages' => $messages->map(fn (Message $message): array => $this->describeChannelMessage($message))->all(),
+            'messages' => $this->describeChannelMessages($messages),
         ];
 
         if ($messages->isEmpty()) {
