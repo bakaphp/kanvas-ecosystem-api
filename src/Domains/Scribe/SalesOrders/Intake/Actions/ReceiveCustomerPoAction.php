@@ -310,16 +310,22 @@ class ReceiveCustomerPoAction
         return $content === null || $content === '' ? null : hash('sha256', $content);
     }
 
+    /**
+     * Once an order is cancelled and the PO received again, two orders carry the file's hash: the answer is the
+     * one that still stands, never whichever comes first.
+     */
     private function receivedWithHash(string $hash): ?SalesOrder
     {
         /** @var SalesOrder|null $salesOrder */
-        $salesOrder = SalesOrder::getByCustomFieldTransactionSafe(
+        $salesOrder = SalesOrder::getByCustomFieldBuilderTransactionSafe(
             self::CONTENT_HASH_FIELD,
             $hash,
             $this->submission->seller
-        );
+        )
+            ->standing()
+            ->first();
 
-        return $salesOrder !== null && ! $salesOrder->is_deleted ? $salesOrder : null;
+        return $salesOrder;
     }
 
     private function notes(ParsedCustomerPo $parsed): ?string

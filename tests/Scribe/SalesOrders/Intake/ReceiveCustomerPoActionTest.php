@@ -6,6 +6,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Enums\PoSourceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
@@ -118,6 +119,26 @@ class ReceiveCustomerPoActionTest extends TestCase
 
         $this->assertSame(CustomerPoIntakeResult::DUPLICATE, $second->outcome);
         $this->assertSame($first->salesOrder->getId(), $second->salesOrder->getId());
+    }
+
+    /**
+     * A PO with no number of its own is told apart by its file alone. Once its first order is cancelled, two
+     * orders carry that file: the one that still stands is the one a third send answers with.
+     */
+    public function testAfterACancelTheSameFileIsOneNewOrderHoweverOftenItIsSent(): void
+    {
+        $black = $this->variant('4511338002490');
+        $file = $this->csv([[$black->barcode, 'Black', 3, '2.90', '8.70']]);
+
+        $rejected = $this->submit($file)->salesOrder;
+        new CancelSalesOrderAction($rejected, 'Came in wrong')->execute();
+        $received = $this->submit($file);
+        $again = $this->submit($file);
+
+        $this->assertSame(CustomerPoIntakeResult::CREATED, $received->outcome, implode(' ', $received->problems));
+        $this->assertNotSame($rejected->getId(), $received->salesOrder->getId());
+        $this->assertSame(CustomerPoIntakeResult::DUPLICATE, $again->outcome);
+        $this->assertSame($received->salesOrder->getId(), $again->salesOrder->getId());
     }
 
     public function testStalePricesAreRefreshedAndAnItemTheErpHasIsImported(): void

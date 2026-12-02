@@ -23,12 +23,21 @@ enum ScribePdfIngestStatus {
     ROUTED_TO_AR @enum(value: "routed_to_ar")
     REJECTED_UNKNOWN @enum(value: "rejected_unknown")
     FAILED @enum(value: "failed")
+    "A person took a waiting customer PO off the list. The same file sent again is read again."
+    DISMISSED @enum(value: "dismissed")
+}
+
+"The company inbox a document came in on. Null on documents received before it was recorded."
+enum ScribePdfIngestInbox {
+    ACCOUNTING @enum(value: "accounting")
+    CUSTOMER_PO @enum(value: "customer_po")
 }
 
 type ScribePdfIngestLog {
     id: ID!
     uuid: String!
     filesystem: Filesystem! @belongsTo(relation: "filesystem")
+    inbox: ScribePdfIngestInbox
     message_id: String
     from_email: String
     from_name: String
@@ -41,6 +50,8 @@ type ScribePdfIngestLog {
     status: ScribePdfIngestStatus!
     linked_entity_type: String
     linked_entity_id: Int
+    "The sales order the document became or was already received as. Null for any other outcome, and once that order is deleted."
+    sales_order: ScribeSalesOrder @with(relation: "salesOrder") @method(name: "linkedSalesOrder")
     rejected_reason: String
     processed_at: DateTime
     created_at: DateTime!
@@ -81,4 +92,29 @@ extend type Query @guard {
             scopes: ["fromApp", "fromCompany", "waitingCustomerPo"]
             defaultCount: 25
         )
+
+    """
+    Every document the customer PO inbox received, whatever became of it: a sales order, a duplicate of one,
+    refused as not a PO, waiting for a person, failed, or dismissed. status and rejected_reason say which, and
+    sales_order is the order when there is one (its document_status tells a cancelled one).
+    """
+    scribeCustomerPoInboxHistory(
+        where: _ @whereConditions(columns: ["status", "from_email", "processed_at"])
+        orderBy: _ @orderBy(columns: ["processed_at", "created_at", "id"])
+    ): [ScribePdfIngestLog!]!
+        @paginate(
+            model: "Kanvas\\Scribe\\PdfIngest\\Models\\PdfIngestLog"
+            scopes: ["fromApp", "fromCompany", "fromCustomerPoInbox"]
+            defaultCount: 25
+        )
+}
+
+extend type Mutation @guard {
+    """
+    Takes a customer PO off the list of POs waiting for a person: it is not a PO, or the customer will send it
+    again. Nothing is deleted and nobody is written to. To reject a PO that already became a sales order, cancel
+    that order (cancelScribeSalesOrder): the same PO can then be received again.
+    """
+    dismissScribeCustomerPoWaiting(id: ID!, reason: String): ScribePdfIngestLog!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\CustomerPoInboxMutation@dismiss")
 }

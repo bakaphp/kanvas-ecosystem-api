@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\PdfIngest\Models;
 
 use Baka\Casts\Json;
+use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Baka\Traits\KanvasAppScopesTrait;
 use Baka\Traits\KanvasCompanyScopesTrait;
 use Baka\Traits\UuidTrait;
@@ -12,9 +14,13 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Scribe\PdfIngest\Actions\RouteCustomerPoAction;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
+use Kanvas\Scribe\PdfIngest\Enums\PdfIngestInboxEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 
 /**
  * One row per inbound accounting PDF — audit trail for the email-driven ingest path.
@@ -27,6 +33,7 @@ use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
  * @property int $companies_id
  * @property string $uuid
  * @property int $filesystem_id
+ * @property PdfIngestInboxEnum|null $inbox null on rows received before the inbox was recorded
  * @property string|null $content_sha256
  * @property string|null $message_id
  * @property string|null $from_email
@@ -57,6 +64,7 @@ class PdfIngestLog extends EloquentModel
     protected $casts = [
         'document_type' => PdfIngestDocumentTypeEnum::class,
         'status' => PdfIngestStatusEnum::class,
+        'inbox' => PdfIngestInboxEnum::class,
         'confidence' => 'float',
         'inbound_metadata' => Json::class,
         'extracted_payload' => Json::class,
@@ -79,5 +87,42 @@ class PdfIngestLog extends EloquentModel
             ->where('document_type', PdfIngestDocumentTypeEnum::CUSTOMER_PO->value)
             ->whereIn('status', [PdfIngestStatusEnum::NEEDS_REVIEW->value, PdfIngestStatusEnum::FAILED->value])
             ->whereNull('linked_entity_id');
+    }
+
+    /**
+     * @throws ValidationException when no PO with that id is waiting in this company
+     */
+    public static function getWaitingCustomerPo(AppInterface $app, CompanyInterface $company, int $id): self
+    {
+        /** @var self|null $log */
+        $log = self::query()
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->waitingCustomerPo()
+            ->whereKey($id)
+            ->first();
+
+        return $log ?? throw new ValidationException("No customer PO waiting for a person has the id {$id}.");
+    }
+
+    /**
+     * Every document the customer PO inbox received, whatever became of it: the inbox's history.
+     */
+    public function scopeFromCustomerPoInbox(Builder $query): Builder
+    {
+        return $query->where('inbox', PdfIngestInboxEnum::CUSTOMER_PO->value);
+    }
+
+    /**
+     * Loaded for linkedSalesOrder(): `linked_entity_id` is a sales order only when the type says so.
+     */
+    public function salesOrder(): BelongsTo
+    {
+        return $this->belongsTo(SalesOrder::class, 'linked_entity_id', 'id');
+    }
+
+    public function linkedSalesOrder(): ?SalesOrder
+    {
+        return $this->linked_entity_type === RouteCustomerPoAction::LINKED_ENTITY_TYPE ? $this->salesOrder : null;
     }
 }

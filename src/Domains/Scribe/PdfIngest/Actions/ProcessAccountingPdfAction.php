@@ -23,6 +23,7 @@ use Kanvas\Scribe\PdfIngest\Contracts\PdfContentHasherInterface;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
+use Kanvas\Scribe\PdfIngest\Enums\PdfIngestInboxEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
@@ -31,6 +32,7 @@ use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
 use Throwable;
 
@@ -131,8 +133,7 @@ class ProcessAccountingPdfAction
             $log->extracted_payload = $priorWithSameHash->extracted_payload;
             $log->linked_entity_type = $priorWithSameHash->linked_entity_type;
             $log->linked_entity_id = $priorWithSameHash->linked_entity_id;
-            $log->rejected_reason = "Duplicate of pdf_ingest_log #{$priorWithSameHash->id} (same content hash). "
-                . 'Linked to the existing entity rather than re-creating.';
+            $log->rejected_reason = $this->duplicateReason($priorWithSameHash);
             $log->processed_at = Carbon::now();
             $log->save();
 
@@ -186,10 +187,12 @@ class ProcessAccountingPdfAction
             report($e);
         }
 
+        // The exception's own words (a provider's message, a file URL) are for the report, never for the
+        // person: this reason is mailed to them and shown on the screen.
         $log->status = PdfIngestStatusEnum::FAILED;
         $log->rejected_reason = $retryable
-            ? 'The document could not be read, so nothing was created from it. Send it again to try again. '
-                . "Detail: {$e->getMessage()}"
+            ? 'The document could not be read because of an error on our side, so nothing was created from it. '
+                . 'It has been reported. Send it again to try again.'
             : $e->getMessage();
         $log->processed_at = Carbon::now();
 
@@ -248,8 +251,9 @@ class ProcessAccountingPdfAction
      * usable outcome (created an entity or logged as informational). FAILED + REJECTED_UNKNOWN
      * rows are NOT considered duplicates — re-processing them might succeed.
      *
-     * On the PO inbox a prior ingest only counts when it made the sales order: a PO left for review (unknown
-     * client, unreadable) made nothing, and sending it again once that is fixed has to be read again.
+     * On the PO inbox a prior ingest only counts when it made a sales order that still stands: a PO left for
+     * review (unknown client, unreadable) or dismissed made nothing, and one whose order was cancelled is free
+     * to come in again. Sending it again has to be read again.
      */
     private function findPriorWithSameHash(string $contentHash): ?PdfIngestLog
     {
@@ -261,13 +265,36 @@ class ProcessAccountingPdfAction
                 PdfIngestStatusEnum::FAILED->value,
                 PdfIngestStatusEnum::REJECTED_UNKNOWN->value,
                 PdfIngestStatusEnum::PENDING->value,
+                PdfIngestStatusEnum::DISMISSED->value,
             ])
             ->when(
                 $this->input->customerPoInbox,
-                fn (Builder $query) => $query->where('linked_entity_type', RouteCustomerPoAction::LINKED_ENTITY_TYPE)
+                fn (Builder $query) => $query
+                    ->where('linked_entity_type', RouteCustomerPoAction::LINKED_ENTITY_TYPE)
+                    ->whereIn(
+                        'linked_entity_id',
+                        SalesOrder::query()
+                            ->fromApp($this->input->app)
+                            ->fromCompany($this->input->company)
+                            ->standing()
+                            ->select('id')
+                    )
             )
             ->orderBy('id')
             ->first();
+    }
+
+    /**
+     * A person reads this on the screen and in the owner's mail, so it names the order, not the log row.
+     */
+    private function duplicateReason(PdfIngestLog $prior): string
+    {
+        $salesOrder = $prior->linkedSalesOrder();
+
+        return $salesOrder !== null
+            ? "Already received: this file is sales order {$salesOrder->order_number}."
+            : "Duplicate of pdf_ingest_log #{$prior->id} (same content hash). "
+                . 'Linked to the existing entity rather than re-creating.';
     }
 
     private function createPendingLog(): PdfIngestLog
@@ -276,6 +303,7 @@ class ProcessAccountingPdfAction
         $log->apps_id = $this->input->app->getId();
         $log->companies_id = $this->input->company->getId();
         $log->filesystem_id = (int) $this->input->pdf->getKey();
+        $log->inbox = PdfIngestInboxEnum::forCustomerPoInbox($this->input->customerPoInbox);
         $log->message_id = $this->input->messageId;
         $log->from_email = $this->input->fromEmail;
         $log->from_name = $this->input->fromName;

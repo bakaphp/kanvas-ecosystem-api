@@ -285,6 +285,7 @@ final class AccountingSetupToolsTest extends ScribeTestCase
     {
         $intake = [
             'list_customer_pos_waiting',
+            'dismiss_customer_po_waiting',
             'submit_customer_po',
             'resolve_customer_po_line',
             'adjust_customer_po_lines',
