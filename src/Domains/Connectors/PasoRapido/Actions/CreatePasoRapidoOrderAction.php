@@ -130,7 +130,7 @@ class CreatePasoRapidoOrderAction
             if ($e instanceof RequestException) {
                 if ($e->hasResponse()) {
                     $response = $e->getResponse();
-                    $errorMessage = json_decode((string) $response->getBody())?->descripcionMensaje;
+                    $errorMessage = Str::trimToNull(json_decode((string) $response->getBody())?->descripcionMensaje ?? null) ?? $e->getMessage();
                 } else {
                     $errorMessage = $e->getMessage();
                 }
