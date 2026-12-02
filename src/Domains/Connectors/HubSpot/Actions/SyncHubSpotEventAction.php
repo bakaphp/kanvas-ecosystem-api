@@ -180,7 +180,9 @@ final class SyncHubSpotEventAction
 
     private function api(): HubSpotApiInterface
     {
-        return $this->client ?? new Client((string) $this->receiver->company->get(ConfigurationEnum::ACCESS_TOKEN->value));
+        return $this->client ?? new Client(
+            (string) $this->receiver->company->get(ConfigurationEnum::ACCESS_TOKEN->value),
+        );
     }
 
     private function findLead(string $contactId): ?Lead

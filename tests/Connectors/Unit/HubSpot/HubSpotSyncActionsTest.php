@@ -49,7 +49,11 @@ final class HubSpotSyncActionsTest extends TestCase
         $client = Mockery::mock(HubSpotApiInterface::class);
         $client->shouldReceive('request')
             ->once()
-            ->with('patch', '/crm/v3/objects/contacts/contact-123', ['properties' => ['email' => 'person@example.test']])
+            ->with(
+                'patch',
+                '/crm/v3/objects/contacts/contact-123',
+                ['properties' => ['email' => 'person@example.test']],
+            )
             ->andReturn([]);
 
         $this->assertSame(['updated' => true, 'id' => 'contact-123'], new PushLeadAction($lead, $client)->execute());
@@ -77,7 +81,13 @@ final class HubSpotSyncActionsTest extends TestCase
         $client = Mockery::mock(HubSpotApiInterface::class);
         $client->shouldReceive('request')
             ->once()
-            ->with('post', '/crm/v3/objects/notes', Mockery::on(fn (array $body): bool => $body['properties']['hs_note_body'] === 'Call back tomorrow'))
+            ->with(
+                'post',
+                '/crm/v3/objects/notes',
+                Mockery::on(
+                    fn (array $body): bool => $body['properties']['hs_note_body'] === 'Call back tomorrow',
+                ),
+            )
             ->andReturn(['id' => 'note-456']);
         $client->shouldReceive('request')
             ->once()

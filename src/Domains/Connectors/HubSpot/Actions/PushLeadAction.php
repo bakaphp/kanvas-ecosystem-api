@@ -23,7 +23,9 @@ final class PushLeadAction
     /** @return array<string, mixed> */
     public function execute(): array
     {
-        $client = $this->client ?? new Client((string) $this->lead->company->get(ConfigurationEnum::ACCESS_TOKEN->value));
+        $client = $this->client ?? new Client(
+            (string) $this->lead->company->get(ConfigurationEnum::ACCESS_TOKEN->value),
+        );
         $contactId = (string) $this->lead->get(CustomFieldEnum::CONTACT_ID->value);
 
         if ((bool) $this->lead->is_deleted) {

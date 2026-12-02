@@ -33,7 +33,9 @@ final class PushLeadNoteAction
             return ['message' => 'Lead has no HubSpot contact'];
         }
 
-        $client = $this->client ?? new Client((string) $this->lead->company->get(ConfigurationEnum::ACCESS_TOKEN->value));
+        $client = $this->client ?? new Client(
+            (string) $this->lead->company->get(ConfigurationEnum::ACCESS_TOKEN->value),
+        );
         $note = $client->request('post', '/crm/v3/objects/notes', [
             'properties' => [
                 'hs_note_body' => $this->message->contentText(),
