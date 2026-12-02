@@ -29,11 +29,15 @@ final class AgentReachOutNotSentException extends Exception implements ShouldntR
 
     public static function declined(AgentReachOutDecision $decision, string $answer): self
     {
-        return new self('The agent declined to reach out: ' . $decision->reason, $answer, $decision);
+        return new self(
+            'The agent decided not to write to this customer: ' . $decision->reason,
+            $answer,
+            $decision
+        );
     }
 
     public static function unreadable(string $answer): self
     {
-        return new self('The agent\'s answer was not a decision to send or not', $answer);
+        return new self('What the agent answered was not a message to send.', $answer);
     }
 }

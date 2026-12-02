@@ -277,6 +277,16 @@ class Str extends IlluminateStr
     }
 
     /**
+     * A text without the dots or the ellipsis it ends with, to compare one that was cut short with
+     * the text it was cut from. Not `rtrim($value, '.…')`: that list is read as bytes, and the
+     * ellipsis ends with the byte "æ" and "Ц" end with, so they are cut in half.
+     */
+    public static function withoutTrailingEllipsis(string $value): string
+    {
+        return trim((string) preg_replace('/[\s.…]+$/u', '', $value));
+    }
+
+    /**
      * Drops a leading UTF-8 byte-order mark, which Excel writes into CSV exports and which otherwise
      * sticks to the first header name ("\xEF\xBB\xBFVIN" never matches "VIN").
      */

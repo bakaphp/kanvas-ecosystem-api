@@ -52,12 +52,10 @@ final class AgentReachOutDecision extends Data
     {
         $record = ChatHelper::firstRecord(ChatHelper::extractJsonEnvelope($answer) ?? []);
 
-        // An absent `send` filters to false, which would read a plain message as a decline.
-        if (! isset($record['send']) || $record['send'] === '') {
-            return null;
-        }
-
-        $send = filter_var($record['send'], FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
+        // Asked for first: an absent `send` filters to false, and a plain message would read as a decline.
+        $send = isset($record['send']) && $record['send'] !== ''
+            ? filter_var($record['send'], FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE)
+            : null;
 
         if ($send === null) {
             return null;
@@ -66,8 +64,7 @@ final class AgentReachOutDecision extends Data
         if (! $send) {
             return new self(
                 send: false,
-                reason: Str::trimToNull(is_string($record['reason'] ?? null) ? $record['reason'] : null)
-                    ?? self::NO_REASON,
+                reason: Str::trimmedStringOrNull($record['reason'] ?? null) ?? self::NO_REASON,
                 customerAskedNoContact: filter_var(
                     $record['customer_asked_no_contact'] ?? false,
                     FILTER_VALIDATE_BOOL

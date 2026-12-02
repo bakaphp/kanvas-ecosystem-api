@@ -33,14 +33,14 @@ final class MessageReaction
             return false;
         }
 
-        $quoted = self::withoutEnding($matches['quoted']);
+        $quoted = Str::withoutTrailingEllipsis($matches['quoted']);
 
         if ($quoted === '') {
             return false;
         }
 
         foreach ($ourMessages as $ours) {
-            $ours = self::withoutEnding(self::normalize($ours));
+            $ours = Str::withoutTrailingEllipsis(self::normalize($ours));
 
             if ($ours === $quoted
                 || (mb_strlen($quoted) >= self::MIN_CUT_QUOTE_LENGTH && str_starts_with($ours, $quoted))
@@ -58,10 +58,5 @@ final class MessageReaction
     private static function normalize(string $text): string
     {
         return Str::squish(Str::straightenQuotes(Str::stripZeroWidth($text)));
-    }
-
-    private static function withoutEnding(string $text): string
-    {
-        return trim((string) preg_replace('/[\s.…]+$/u', '', $text));
     }
 }

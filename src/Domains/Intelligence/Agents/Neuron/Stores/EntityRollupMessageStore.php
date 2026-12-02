@@ -394,12 +394,15 @@ class EntityRollupMessageStore extends KanvasMessageStore
             ->all();
 
         $leadIds = array_values(array_unique(array_map('intval', $messageToLeadId)));
-        $inScope = $this->leadToTellApartFrom()?->getId();
 
-        $onLeadsOtherThanTheOneInScope = $inScope !== null && array_diff($leadIds, [(int) $inScope]) !== [];
+        // Only a customer-facing agent is told which lead is the one it is on: it always works one
+        // person and the lead they just opened, and it is the one that takes an old answer for a new
+        // one. A person on staff asking about a customer reads all their leads as equals.
+        $inScope = $this->includeInternal ? null : $this->currentLead;
+        $otherLeads = $inScope === null ? [] : array_diff($leadIds, [(int) $inScope->getId()]);
 
         // Nothing to tell apart: every message is on one lead, and it is the one in scope when one is.
-        if (count($leadIds) < 2 && ! $onLeadsOtherThanTheOneInScope) {
+        if (count($leadIds) < 2 && $otherLeads === []) {
             return [];
         }
 
@@ -423,7 +426,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
             if ($lead !== null) {
                 $out[(int) $messageId] = LeadLabel::for(
                     (string) $lead->title,
-                    $this->whichLead($lead, $statusNames[$lead->leads_status_id] ?? null)
+                    self::whichLead($lead, $inScope, $statusNames[$lead->leads_status_id] ?? null)
                 );
             }
         }
@@ -431,10 +434,8 @@ class EntityRollupMessageStore extends KanvasMessageStore
         return $out;
     }
 
-    private function whichLead(Lead $lead, ?string $status): string
+    private static function whichLead(Lead $lead, ?Lead $inScope, ?string $status): string
     {
-        $inScope = $this->leadToTellApartFrom();
-
         if ($inScope === null) {
             return '';
         }
@@ -447,16 +448,6 @@ class EntityRollupMessageStore extends KanvasMessageStore
             ($lead->getId() < $inScope->getId() ? 'earlier' : 'later') . ' lead #' . $lead->getId(),
             $status,
         ]));
-    }
-
-    /**
-     * Only a customer-facing agent is told which lead is the one it is on: it always works one person
-     * and the lead they just opened, and it is the one that mistakes an old answer for a new one. A
-     * person on staff asking about a customer reads all their leads as equals.
-     */
-    private function leadToTellApartFrom(): ?Lead
-    {
-        return $this->includeInternal ? null : $this->currentLead;
     }
 
     /**

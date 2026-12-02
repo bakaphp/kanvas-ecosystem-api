@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Notifications\LeadNotification;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Models\SystemModules;
+use Kanvas\Workflow\Enums\StatusEnum;
 use Tests\Stubs\Intelligence\ScriptedNeuronAgentStub;
 use Tests\Stubs\Intelligence\ScriptedNeuronProvider;
 use Tests\TestCase;
@@ -59,6 +60,7 @@ final class AgentReachOutDeclineTest extends TestCase
         $this->assertSame(AgentReachOutConfigEnum::STATUS_SKIPPED, $result['status']);
         $this->assertTrue($result['declined']);
         $this->assertFalse(AgentReachOutAction::reachedTheLead($result));
+        $this->assertSame(StatusEnum::SKIPPED, AgentReachOutAction::workflowStatusOf($result));
         $this->assertCount(0, $this->reachOutMessages($lead));
         $this->assertCount(
             1,
@@ -120,6 +122,7 @@ final class AgentReachOutDeclineTest extends TestCase
         $result = new AgentReachOutAction($lead, agent: $this->agent())->execute();
 
         $this->assertSame(AgentReachOutConfigEnum::STATUS_FAILED, $result['status']);
+        $this->assertSame(StatusEnum::FAILED, AgentReachOutAction::workflowStatusOf($result));
         $this->assertCount(0, $this->reachOutMessages($lead));
         $this->assertCount(4, ScriptedNeuronProvider::$asked, 'each channel is asked, then asked once more');
         $this->assertStringContainsString('JSON', ScriptedNeuronProvider::$asked[1]);
@@ -146,6 +149,10 @@ final class AgentReachOutDeclineTest extends TestCase
 
         $this->assertSame(AgentReachOutConfigEnum::STATUS_SCHEDULED, $result['status']);
         $this->assertTrue(AgentReachOutAction::reachedTheLead($result));
+        $this->assertNull(
+            AgentReachOutAction::workflowStatusOf($result),
+            'a reach-out that went out is an ordinary run'
+        );
 
         $sent = $this->reachOutMessages($lead);
         $this->assertCount(2, $sent, 'one message per channel');
