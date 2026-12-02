@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Accounting\Concerns\AppliesAccountingReadiness;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ExportTableTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ReadMessageContentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddOrganizationNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddPersonNoteTool;
@@ -190,9 +191,11 @@ class CompanyBrainAgent extends SystemUserAgent
 
     /**
      * The records a company runs on, worked the way an assistant works them. Leads, people,
-     * organizations and the catalog can be read on every turn. A lead, a person or an organization can
-     * be created or updated, and a note added, only for a person at the keyboard. Nothing here merges,
-     * deletes or sends, and the catalog is read-only: those come from a catalog grant, per company.
+     * organizations and the catalog can be read on every turn, and a message opened by its id: the
+     * ledger names an email the brain received by message, not by text. A lead, a person or an
+     * organization can be created or updated, and a note added, only for a person at the keyboard.
+     * Nothing here merges, deletes or sends, and the catalog is read-only: those come from a catalog
+     * grant, per company.
      *
      * @return list<object>
      */
@@ -222,6 +225,7 @@ class CompanyBrainAgent extends SystemUserAgent
             new ProductDetailTool(),
             new VariantDetailTool(),
             new ListAvailableProductsTool(),
+            new ReadMessageContentTool(),
         ];
 
         if ($person === null) {

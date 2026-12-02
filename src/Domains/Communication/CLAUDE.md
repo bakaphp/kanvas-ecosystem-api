@@ -240,6 +240,11 @@ email adds four things, all of them there and none in a connector:
   emailed back. Only on `Connection::isPersonalAddressOf()`; a company line reaches the model as
   written, its agents are tuned on the bare text. `Communication::ownAddress()` is how an agent's
   prompt learns the address outside a turn; it never falls back to the default connection.
+- **An email to an internal agent's own mailbox is on the agent's ledger**: `agent.email.received`
+  before the turn and `agent.email.replied` once the reply is filed, attributed to the agent, so
+  `read_my_ledger` returns them on any surface (the turn itself lives on one email thread). Each names
+  the message it is about, the other address, the mailbox and the subject, never the body. A company line and
+  a customer-facing agent's mailbox write none: that would be an event per customer email.
 - **The thread subject is the lead's** (`Lead::emailThreadSubject()` / `anchorEmailThread()`, first touch wins): the outreach
   writes it, a cold inbound gives it, the follow-up engine reads it. Without a lead the transport
   threads under the mail being answered.

@@ -281,7 +281,8 @@ off what is bigger than a conversation.
   watching that board is the person who asked. A plan closed directly as done sets the existing
   finish mark, so the done alert does not repeat the creator's answer.
 - **It works the company's records itself** (`recordTools()`): the lead, person, organization and
-  catalog reads on every turn; create, update and add-note on a lead, person or organization only
+  catalog reads on every turn, plus `read_message_content` to open a message by id (the ledger names an
+  email it received by message, never by text); create, update and add-note on a lead, person or organization only
   with a person at the keyboard. The catalog is read-only: an inventory write takes a registry grant.
   There is no per-company switch, so a company whose records live elsewhere (INTRAS and its
   `intras_*` tools) steers through its own instructions. `CompanyBrainRecordToolsTest` pins the two

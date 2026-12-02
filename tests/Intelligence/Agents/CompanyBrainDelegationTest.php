@@ -99,6 +99,7 @@ final class CompanyBrainDelegationTest extends TestCase
 
         $this->assertNull($handler->personAsking(), 'an email never gains the rights of the teammate it names');
         $this->assertContains('create_nervous_system_plan', $names);
+        $this->assertContains('read_message_content', $names);
 
         $needsAPersonPresent = [
             'approve_nervous_system_plan',
