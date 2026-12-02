@@ -94,14 +94,32 @@ class PortalPaymentProcessor
             'amount' => $payment->amount,
         ]);
 
-        $merchantAuthentication = $this->setupMerchantAuthentication($payment, $payment->order);
-        $payerAuthentication = $this->client->setupPayer(
-            $payment->order->id,
-            $payment->paymentMethod->stripe_card_id,
-            $merchantAuthentication
-        );
+        try {
+            return $this->client->setupPayer(
+                $payment->order->id,
+                $payment->paymentMethod->stripe_card_id,
+                $this->setupMerchantAuthentication($payment, $payment->order)
+            );
+        } catch (Throwable $e) {
+            if (! $e instanceof EchoPayException || $this->isEchoPayGatewayFailure($e)) {
+                report($e);
+            }
 
-        return $payerAuthentication;
+            $errorMessage = $this->resolveErrorMessage($e);
+            $this->logPaymentError(
+                $payment,
+                $e,
+                [
+                    'order_id' => $payment->order->id,
+                    'amount' => $payment->amount,
+                    'stage' => 'setup',
+                    'error' => $errorMessage,
+                ],
+                $errorMessage
+            );
+
+            throw $e;
+        }
     }
 
     public function checkEnrollment(Payments $payment, string $referenceId): array
