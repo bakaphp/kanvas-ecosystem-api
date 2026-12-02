@@ -14,6 +14,7 @@ use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\AgentInterface;
 use NeuronAI\Agent\AgentState;
 use NeuronAI\Chat\Messages\Message;
+use NeuronAI\Chat\Messages\UserMessage;
 
 /**
  * Every entry point binds a thread (AgentInterface::setThreadId) before running: the session uuid in
@@ -55,6 +56,9 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
     public function setRendersArtifacts(bool $renders): void;
 
     public function persistsTurnsToConversationStore(): bool;
+
+    /** The live question, in the form this agent's store will replay it on the next turn. */
+    public function openTurn(string $text): UserMessage;
 
     public function resolvedModelName(): string;
 

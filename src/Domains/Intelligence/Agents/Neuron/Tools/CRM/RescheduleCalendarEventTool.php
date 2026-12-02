@@ -4,17 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
-use Baka\Support\Str;
 use Carbon\Carbon;
-use Kanvas\Event\Events\Actions\UpdateEventAction;
-use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Exceptions\ModelNotFoundException;
-use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
-use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsOwnerCalendarForTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\MovesLeadAppointment;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -25,7 +20,7 @@ use Throwable;
 #[AgentTool(name: 'Reschedule Calendar Event', category: 'crm')]
 class RescheduleCalendarEventTool extends Tool
 {
-    use GuardsOwnerCalendarForTool;
+    use MovesLeadAppointment;
     use ResolvesLeadForTool;
 
     protected string $name = 'reschedule_calendar_event';
@@ -131,94 +126,13 @@ class RescheduleCalendarEventTool extends Tool
             ];
         }
 
-        if ($event->eventStatus?->name === EventStatusEnum::CANCELLED->value) {
-            return $this->withOutcome(ToolOutcomeEnum::DENIED, [
-                'status' => 'error',
-                'message' => "Appointment {$event_uuid} is cancelled, so it was not moved. "
-                    . 'Book a new one with create_calendar_event instead.',
-            ]);
-        }
-
-        // get_lead_ref treats the latest version as the live appointment; move that one.
-        $version = $event->versions()->where('is_deleted', 0)->orderByDesc('id')->first();
-        if ($version === null) {
-            return [
-                'status' => 'error',
-                'message' => "Appointment {$event_uuid} has no schedulable version to move.",
-            ];
-        }
-
-        return $this->writeIfOwnerIsFree(
+        return $this->moveAppointment(
             lead: $lead,
-            // The version's user, not the lead's current owner: addDates() writes the moved slot there.
-            owner: $version->user,
+            event: $event,
             start: $start,
             end: $end,
-            write: function () use ($lead, $event, $version, $start, $end, $tz, $title, $description): array {
-                $title = Str::trimToNull($title);
-                $description = Str::trimToNull($description);
-
-                try {
-                    // Clear stale dates left on older versions (e.g. by an earlier create-as-reschedule)
-                    // so availability frees the previous slot and the event holds exactly one date.
-                    $event->versions()
-                        ->where('id', '!=', $version->getId())
-                        ->get()
-                        ->each(fn ($staleVersion) => $staleVersion->dates()->delete());
-
-                    // Renamed here rather than through UpdateEventAction: that action regenerates the
-                    // event slug from the name alone, which collides with any other event that has
-                    // the same title.
-                    if ($title !== null) {
-                        $event->update(['name' => $title]);
-                        $version->update(['name' => $title]);
-                    }
-
-                    $updateData = [
-                        'start_at' => $start->copy()->utc(),
-                        'end_at' => $end->copy()->utc(),
-                        'dates' => [
-                            [
-                                'date' => $start->format('Y-m-d'),
-                                'start_time' => $start->format('H:i'),
-                                'end_time' => $end->format('H:i'),
-                            ],
-                        ],
-                    ];
-                    if ($description !== null) {
-                        $updateData['description'] = $description;
-                    }
-
-                    new UpdateEventAction($version, $updateData)->execute();
-                } catch (ValidationException $e) {
-                    return $this->withOutcome(ToolOutcomeEnum::INVALID_ARGS, [
-                        'status' => 'error',
-                        'message' => 'The appointment was not moved: ' . $e->getMessage(),
-                    ]);
-                } catch (Throwable $e) {
-                    report($e);
-
-                    return $this->withOutcome(ToolOutcomeEnum::PROVIDER_ERROR, [
-                        'status' => 'error',
-                        'message' => 'Failed to reschedule the appointment: ' . $e->getMessage(),
-                    ]);
-                }
-
-                return $this->appointmentSaved([
-                    'status' => 'success',
-                    'lead_id' => $lead->getId(),
-                    'event' => [
-                        'id' => $event->getId(),
-                        'uuid' => $event->uuid,
-                        'name' => $title ?? $event->name,
-                        'start_local' => $start->toIso8601String(),
-                        'end_local' => $end->toIso8601String(),
-                        'company_timezone' => $tz,
-                        'moved' => true,
-                    ],
-                ], $version);
-            },
-            excludeEventId: $event->getId(),
+            title: $title,
+            description: $description,
         );
     }
 }

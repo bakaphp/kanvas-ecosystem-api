@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Concerns;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasGemini;
 use Kanvas\Intelligence\Agents\Neuron\RAG\PreProcessors\GatedQueryRewrite;
+use Kanvas\Intelligence\Agents\Neuron\RAG\PreProcessors\UndatedQuery;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Retrieval\CompanyMemoryRetrieval;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Retrieval\KnowledgeRetrieval;
 use Kanvas\Intelligence\Agents\Neuron\Stores\KanvasMessageStore;
@@ -112,7 +113,7 @@ trait HasKnowledgeRag
     protected function preProcessors(): array
     {
         if (! $this instanceof ConversesWithCustomer) {
-            return [];
+            return [new UndatedQuery()];
         }
 
         // A Gemini agent rewrites on the same model with thinking low; any other provider,
@@ -122,6 +123,7 @@ trait HasKnowledgeRag
             : $this->getProvider();
 
         return [
+            new UndatedQuery(),
             new GatedQueryRewrite(
                 new QueryTransformationPreProcessor(
                     provider: $provider,

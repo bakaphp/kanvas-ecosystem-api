@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents;
 
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
+use NeuronAI\Chat\Messages\UserMessage;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -43,6 +44,28 @@ class SalesAssistHistoryCoalesceTest extends TestCase
         $b = 'Friday at 3pm works.';
 
         $this->assertSame($a . "\n\n" . $b, $this->coalesce($a, $b));
+    }
+
+    public function testTheSameTurnLoadedTwiceAMinuteApartStaysOne(): void
+    {
+        $folded = KanvasHistoryTrimmer::fold([
+            new UserMessage('[Lead - Ana · Mon 2026-11-30 15:42] Yes'),
+            new UserMessage('[Lead - Ana · Mon 2026-11-30 15:43] Yes'),
+        ]);
+
+        $this->assertCount(1, $folded);
+        $this->assertSame('[Lead - Ana · Mon 2026-11-30 15:42] Yes', (string) $folded[0]->getContent());
+    }
+
+    public function testAnUndatedLiveTurnCollapsesIntoItsDatedRow(): void
+    {
+        $folded = KanvasHistoryTrimmer::fold([
+            new UserMessage('Ana (@ana) · Mon 2026-11-30 15:42: which ones?'),
+            new UserMessage('Ana (@ana): which ones?'),
+        ]);
+
+        $this->assertCount(1, $folded);
+        $this->assertSame('Ana (@ana) · Mon 2026-11-30 15:42: which ones?', (string) $folded[0]->getContent());
     }
 
     public function testEmptyIncomingKeepsExisting(): void

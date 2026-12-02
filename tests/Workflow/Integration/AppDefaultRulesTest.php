@@ -21,6 +21,7 @@ use Kanvas\Workflow\Rules\Models\Rule;
 use Kanvas\Workflow\Rules\Models\RuleAction;
 use Kanvas\Workflow\Rules\Models\RuleType;
 use Kanvas\Workflow\Rules\Repositories\RuleRepository;
+use Kanvas\Workflow\Services\ActivityRunRecorderService;
 use Tests\TestCase;
 use Tests\Workflow\Support\CataloguesStubActivities;
 use Tests\Workflow\Support\PlainRecordingActivity;
@@ -62,6 +63,23 @@ final class AppDefaultRulesTest extends TestCase
         $this->assertTrue($rule->is_async);
         $this->assertTrue($rule->isAppDefault());
         $this->assertSame(1, $this->rulesNamed($app), 'installing twice is still one rule');
+    }
+
+    public function testAnEntryCanAskForItsSuccessfulRunsToBeRecorded(): void
+    {
+        $app = app(Apps::class);
+
+        [$quiet] = new EnsureAppDefaultRulesAction($app)->execute();
+
+        config([
+            'workflows.app_default_rules.0.name' => self::RULE_NAME . ' (logged)',
+            'workflows.app_default_rules.0.log_success' => true,
+        ]);
+        [$logged] = new EnsureAppDefaultRulesAction($app)->execute();
+
+        $this->assertArrayNotHasKey(ActivityRunRecorderService::LOG_SUCCESS_PARAM, $quiet->params);
+        $this->assertTrue($logged->params[ActivityRunRecorderService::LOG_SUCCESS_PARAM] ?? false);
+        $this->assertTrue($logged->isAppDefault());
     }
 
     public function testARuleSomeoneDeletedComesBack(): void

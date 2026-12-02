@@ -27,12 +27,7 @@ class ImageMemoryMarkerTest extends TestCase
         $store = new ReflectionClass(EntityRollupMessageStore::class)->newInstanceWithoutConstructor();
 
         return new ReflectionMethod(EntityRollupMessageStore::class, 'buildAttachmentMarker')
-            ->invoke(
-                $store,
-                $stored,
-                (string) ($stored['content'] ?? $stored['text'] ?? ''),
-                $message ?? new SocialMessage(),
-            );
+            ->invoke($store, $stored, $message ?? new SocialMessage());
     }
 
     private function conversationMarker(?string $attachmentsJson): string
@@ -91,6 +86,34 @@ class ImageMemoryMarkerTest extends TestCase
         ]));
 
         $this->assertSame('[Attachment]', $this->salesMarker(['content' => ''], $message));
+    }
+
+    public function testSalesMarksAnUndescribedFileNextToText(): void
+    {
+        $message = new SocialMessage();
+        $message->setRelation('files', new EloquentCollection([
+            new Filesystem([
+                'url' => 'https://cdn.example/snap.jpg',
+                'name' => 'snap.jpg',
+                'file_type' => 'image/jpeg',
+            ]),
+        ]));
+
+        $this->assertSame('[Attachment]', $this->salesMarker(['content' => 'here are the numbers'], $message));
+    }
+
+    public function testSalesMarksOnlyTheFilesStillWithoutADescription(): void
+    {
+        $message = new SocialMessage();
+        $message->setRelation('files', new EloquentCollection([
+            new Filesystem(['url' => 'https://cdn.example/a.jpg', 'name' => 'a.jpg', 'file_type' => 'image/jpeg']),
+            new Filesystem(['url' => 'https://cdn.example/b.jpg', 'name' => 'b.jpg', 'file_type' => 'image/jpeg']),
+        ]));
+
+        $this->assertSame(
+            '[Attachment: a red sedan] [Attachment]',
+            $this->salesMarker(['content' => '', 'attachment_descriptions' => [41 => 'a red sedan']], $message),
+        );
     }
 
     public function testSalesIgnoresNonDescribableAttachedFiles(): void

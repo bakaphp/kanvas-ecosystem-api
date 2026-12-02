@@ -10,7 +10,6 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Agents\Traits\DispatchesAttachmentDescriptionTrait;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session as SessionData;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -26,8 +25,6 @@ use Override;
  */
 class InternalAgentChannelResponderAction extends AbstractAgentChannelResponderAction
 {
-    use DispatchesAttachmentDescriptionTrait;
-
     public function __construct(
         protected Agent $agent,
         protected Message $message,
@@ -48,8 +45,6 @@ class InternalAgentChannelResponderAction extends AbstractAgentChannelResponderA
 
         // Stable per-channel session keeps every inbound on one conversation (memory).
         $this->session ??= $this->resolveChannelSession();
-
-        $this->dispatchAttachmentDescription($this->message, $this->agent, $this->channel);
 
         ['images' => $imageUrls, 'documents' => $documentUrls] = $this->message->attachmentUrls();
 

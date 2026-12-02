@@ -89,6 +89,22 @@ class EventVersion extends BaseModel implements ReadableAtLocation
         return $this->hasMany(EventVersionDate::class);
     }
 
+    /**
+     * Whose calendar the appointment is on is the user of its date rows: availability and the
+     * double-booking guard both read them. The version carries the same user because addDates()
+     * writes new dates under it.
+     */
+    public function assignTo(UserInterface $user): void
+    {
+        if ((int) $this->users_id === (int) $user->getId()) {
+            return;
+        }
+
+        $this->update(['users_id' => $user->getId()]);
+        $this->dates()->update(['users_id' => $user->getId()]);
+        $this->unsetRelation('user');
+    }
+
     public function participants(): BelongsToMany
     {
         return $this->belongsToMany(Participant::class, 'event_version_participants')

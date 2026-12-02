@@ -166,7 +166,7 @@ class RunNeuronChatAction
         bool $allowStructuredText,
         AttachmentBudgetService $budget
     ): string {
-        $userMessage = new UserMessage($this->message);
+        $userMessage = $this->openTurn($this->message);
         foreach ($this->media as $attachment) {
             $binary = AttachmentFetchService::fetch($attachment);
 
@@ -508,6 +508,16 @@ class RunNeuronChatAction
     }
 
     /**
+     * Every user turn this action sends is built here, so each goes out the way its store replays it.
+     */
+    private function openTurn(string $text): UserMessage
+    {
+        return $this->handler instanceof BehavesAsKanvasAgent
+            ? $this->handler->openTurn($text)
+            : new UserMessage($text);
+    }
+
+    /**
      * @param list<string> $unbacked
      */
     private function correctionFor(array $unbacked, ?string $stateClaim): ?UserMessage
@@ -515,8 +525,10 @@ class RunNeuronChatAction
         $claims = new UnbackedRecordClaimsService();
 
         return match (true) {
-            $unbacked !== [] => new UserMessage($claims->correction($unbacked, hasAttachment: $this->media !== [])),
-            $stateClaim !== null => new UserMessage($claims->stateClaimCorrection($stateClaim)),
+            $unbacked !== [] => $this->openTurn(
+                $claims->correction($unbacked, hasAttachment: $this->media !== [])
+            ),
+            $stateClaim !== null => $this->openTurn($claims->stateClaimCorrection($stateClaim)),
             default => null,
         };
     }

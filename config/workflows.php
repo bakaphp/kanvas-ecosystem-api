@@ -7,6 +7,7 @@ use Kanvas\Communication\Messages\Activities\RespondToInboundMessageActivity;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Activities\DescribeMessageFilesActivity;
 use Kanvas\Intelligence\Agents\Activities\ReachOutToNewLeadActivity;
 use Kanvas\Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -15,6 +16,7 @@ use Kanvas\Intelligence\Knowledge\Activities\PruneDeletedFileKnowledgeActivity;
 use Kanvas\Intelligence\Triggers\Activities\ApplyLeadAiModeActivity;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use Kanvas\Workflow\Models\StoredWorkflowException;
@@ -55,6 +57,8 @@ return [
      * `trigger` (a WorkflowEnum value), `model`, `activity`, `name`, `async` (default true), and
      * `conditions` (WireRuleAction's shape, all of them must hold) to filter on plain values the
      * event carries. A company's own rule running the same activity replaces the app default.
+     * A failed or skipped run is always in the integration history; `log_success` (default false)
+     * records the successful ones too, for a behaviour whose result is not visible anywhere else.
      */
     'app_default_rules' => [
         [
@@ -103,6 +107,13 @@ return [
             'model' => Agent::class,
             'activity' => IndexAgentDocumentsActivity::class,
             'name' => 'Knowledge: index an agent\'s documents',
+        ],
+        [
+            'trigger' => WorkflowEnum::ATTACH_FILE->value,
+            'model' => Message::class,
+            'activity' => DescribeMessageFilesActivity::class,
+            'name' => 'Agents: describe the files of a message',
+            'log_success' => true,
         ],
         [
             'trigger' => WorkflowEnum::DELETED->value,

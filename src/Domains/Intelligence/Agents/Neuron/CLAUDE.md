@@ -29,6 +29,8 @@ the one company setting is `$company->set()`; unset means the default.
 | `agent_gemini_thinking` | app | `AgentRunConfigurationEnum::GEMINI_THINKING` | model default | `minimal` / `low` / `medium` / `high` sets Gemini's `thinkingLevel` on every chat step, an integer sets `thinkingBudget`; thought tokens land in the step's usage as `reasoning_tokens`, so compare before and after on one agent |
 | `agent_max_output_tokens` | app | `AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS` | 65,536 (Gemini's ceiling) | the most tokens Claude on Bedrock writes in one model call, thinking included; an LLM config's own `maxTokens` wins. Sent because Bedrock stops Claude at 4,096 when a request names none, and a turn cut there before any text is not a reply (`AgentReplyCutOffException`). Lower it for an app on a Claude model that allows less, which Bedrock refuses by name |
 | `agent_still_working_updates_enabled` | app | `AgentRunConfigurationEnum::STILL_WORKING_UPDATES` | off | a chat whose agent handed work to another agent (a PM's delegated plan, a factory stage) hears "⏳ Still working on it" after three silent minutes, from the per-minute `kanvas:nervous-system:post-still-working-updates`; the update lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there, so turn it on only where long delegated runs are the norm |
+| `agent_attachment_descriptions_enabled` | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTIONS` | **on** | `0` stops describing the files saved on messages; the history then shows a bare `[Attachment]` (`Agents/CLAUDE.md` → "Files in a conversation") |
+| `agent_attachment_description_llm_model` (+ `agent_attachment_description_llm_provider`) | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL` / `ATTACHMENT_DESCRIPTION_PROVIDER` | Flash-Lite on Gemini, the default model on Bedrock | the model that describes those files, with the app's key |
 | `company_assistant_agent_id` | **company** | `CompanyAssistantSettingEnum::AGENT_ID` | oldest active Company Brain | which Company Brain is the company's assistant and owns its Operations board; only matters with more than one |
 
 Add a row here whenever a new `*ConfigurationEnum` case lands.
@@ -213,6 +215,32 @@ conversation that opens with the agent speaking (a Slack DM or an email it sent 
 on the first reply: writing the message into the transcript is not enough. Slack hands it to the answering
 turn as prompt text instead (`Connectors/Slack/Services/SlackUnpromptedMessageService`).
 `SendEmailToUserTool` files an "Emailed you" row for a person who never chatted and still has this hole.
+
+A turn a person wrote is dated when it is loaded (`ChatHistory\SentAt`): the provider message format
+has no date field, so an undated "you're all set for today" from yesterday read as today and a sales
+agent "corrected" a date that was right (lead 853946, 2026-12-01). The stamp is the row's `created_at`
+in the company timezone, always absolute so the history reads the same on the next turn, and it is
+never stored. The agent's own turns carry none: a model writes its next reply in the shape of its past
+ones. The fold compares turns through `SentAt::withoutStamps()`, so a turn loaded from two rows, or
+from its row and as the live prompt, still collapses to one. Dated: `[Lead - Name · Mon 2026-11-30 15:42] text`
+(rollup), `Name · Mon 2026-11-30 15:42: text` (channel), `[Mon 2026-11-30 15:42] text` (`agent_history`).
+
+**On `ConversationMessageStore` and `agent_history` the question is dated when it is sent, and every
+row is dated from its own `created_at` when it is read back.** There the live question is replayed
+from its row on the next turn, and Claude's cache marker sits right after the question (see "Claude on
+Bedrock caches only an unchanged prefix"): a question sent bare and replayed dated changes that prefix
+on every turn and the whole history is read at full price. So the turn opens dated
+(`BehavesAsKanvasAgent::openTurn()` → `ConversationMessageStore::datedTurn()`; `RunLaravelAgentChatAction`
+for `agent_history`), the row keeps the bare text and is written with that same instant as its
+`created_at`, and the replay rebuilds the stamp from it. **Every user turn sent to `chat()` goes through
+`openTurn()`** (`RunNeuronChatAction::openTurn()`, the mid-turn correction included): one sent bare
+costs that thread its cache on every following turn. A `role = user` row with a `kind` is a tool
+result and is never dated. `RunsDurably::sameTurn()` and `ConversationMemoryNode::transcript()` read
+the question without its stamp: a redelivery is dated a minute later, and a memory is not history.
+Retrieval searches without it too (`RAG\PreProcessors\UndatedQuery`, first pre-processor of every RAG
+agent; it returns a copy, because the node hands processors the very message the request sends). The
+laravel/ai package replay (`RemembersConversationsWithinBudget`) is not dated, and its agents are sent
+their question undated: the package stores the prompt as given and its store has no company in reach.
 
 Stores extend `Stores/KanvasMessageStore`: `loadActive()` reads rows, `persist()` writes one,
 `append()` dedupes by message id, `clear()` archives the thread, and the count-based `archive()` is a

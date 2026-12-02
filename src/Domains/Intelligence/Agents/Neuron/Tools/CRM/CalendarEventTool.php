@@ -7,10 +7,12 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 use Carbon\Carbon;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\DataTransferObject\Event as EventData;
+use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventClass;
 use Kanvas\Event\Events\Models\EventStatus;
 use Kanvas\Event\Events\Models\EventType;
+use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Event\Themes\Models\Theme;
 use Kanvas\Event\Themes\Models\ThemeArea;
 use Kanvas\Exceptions\ValidationException;
@@ -18,7 +20,7 @@ use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsOwnerCalendarForTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\MovesLeadAppointment;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
@@ -30,7 +32,7 @@ use Throwable;
 #[AgentTool(name: 'Calendar Event', category: 'crm')]
 class CalendarEventTool extends Tool
 {
-    use GuardsOwnerCalendarForTool;
+    use MovesLeadAppointment;
     use ResolvesLeadForTool;
 
     protected string $name = 'create_calendar_event';
@@ -40,9 +42,11 @@ class CalendarEventTool extends Tool
         . 'Use this once the prospect has agreed on a specific date and time. '
         . 'A time that overlaps the owner\'s calendar is refused, so check get_user_availability first. '
         . 'When the result has lead_notified: true the lead was already emailed a confirmation — do not send your own. '
-        . 'IMPORTANT: if the lead ALREADY has an upcoming appointment (see get_lead_ref appointments.upcoming), '
-        . 'do NOT call this to move it — use reschedule_calendar_event (to change the time) or '
-        . 'cancel_calendar_event (to cancel). Calling create for an existing meeting double-books the lead.';
+        . 'A lead holds ONE upcoming appointment: when it already has one, this moves that appointment to the new '
+        . 'time instead of booking a second (the result says rescheduled: true, and the event is the same one). '
+        . 'Pass separate_appointment=true only when the lead needs another appointment in addition to the one '
+        . 'already booked. '
+        . 'Use cancel_calendar_event to cancel.';
 
     #[Override]
     protected function properties(): array
@@ -131,6 +135,13 @@ class CalendarEventTool extends Tool
                 description: 'Event category ID returned by get_event_configuration.',
                 required: true,
             ),
+            new ToolProperty(
+                name: 'separate_appointment',
+                type: PropertyType::BOOLEAN,
+                description: 'true only to book another appointment in addition to one the lead already has. '
+                    . 'Omit to change the time of the existing one.',
+                required: false,
+            ),
         ];
     }
 
@@ -148,6 +159,7 @@ class CalendarEventTool extends Tool
         ?int $type_id = null,
         ?int $class_id = null,
         ?int $category_id = null,
+        ?bool $separate_appointment = null,
     ): array {
         $result = $this->resolveLeadOrError($lead_id);
         if (is_array($result)) {
@@ -191,6 +203,20 @@ class CalendarEventTool extends Tool
                 'status' => 'error',
                 'message' => 'Appointments must start and end on the same local calendar date.',
             ];
+        }
+
+        if (! ($separate_appointment ?? false)) {
+            $booked = $this->moveOrKeepTheAppointmentAlreadyBooked(
+                $lead,
+                $start,
+                $end,
+                $title,
+                $description
+            );
+
+            if ($booked !== null) {
+                return $booked;
+            }
         }
 
         $configurationIds = [
@@ -295,6 +321,9 @@ class CalendarEventTool extends Tool
                             $eventInput
                         ),
                         [
+                            // An event is keyed on its title within the company. Without this, a second
+                            // booking under the same title updates the first event, another lead's included.
+                            'slug_suffix' => 'lead-' . $lead->getId() . '-' . $start->format('YmdHi'),
                             'google_calendar' => [
                                 'attendee_emails' => array_values(array_unique($attendee_emails)),
                             ],
@@ -376,5 +405,79 @@ class CalendarEventTool extends Tool
             ->unique()
             ->values()
             ->all();
+    }
+
+    /**
+     * What a booking means for a lead that already has an appointment to come: the same time is the
+     * same appointment, another time is that appointment moved. Null when there is nothing booked and
+     * the caller books a new one.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function moveOrKeepTheAppointmentAlreadyBooked(
+        Lead $lead,
+        Carbon $start,
+        Carbon $end,
+        string $title,
+        ?string $description
+    ): ?array {
+        $tz = $start->getTimezone()->getName();
+        $upcoming = ResourceAppointmentService::upcoming($lead, $tz);
+
+        if ($upcoming->isEmpty()) {
+            return null;
+        }
+
+        $describe = static fn (Event $event): array => [
+            'uuid' => $event->uuid,
+            'name' => $event->name,
+            'start_local' => ResourceAppointmentService::startsAt($event, $tz)?->toIso8601String(),
+            'end_local' => ResourceAppointmentService::endsAt($event, $tz)?->toIso8601String(),
+        ];
+
+        if ($upcoming->count() > 1) {
+            return $this->invalidArgs(
+                'This lead has more than one upcoming appointment, so nothing was booked or moved.',
+                ['status' => 'error', 'upcoming' => $upcoming->map($describe)->all()],
+                'To change one, call reschedule_calendar_event with its uuid. '
+                    . 'To add another, call again with separate_appointment=true.',
+            );
+        }
+
+        $existing = $upcoming->first();
+
+        if (ResourceAppointmentService::startsAt($existing, $tz)?->equalTo($start)
+            && ResourceAppointmentService::endsAt($existing, $tz)?->equalTo($end)) {
+            return $this->noop(
+                [
+                    'status' => 'success',
+                    'lead_id' => $lead->getId(),
+                    'event' => ['id' => $existing->getId(), ...$describe($existing)],
+                    'message' => 'This lead is already booked for exactly this time. Nothing was added.',
+                ],
+                'Confirm that existing appointment to the prospect.',
+            );
+        }
+
+        $moved = $this->moveAppointment(
+            lead: $lead,
+            event: $existing,
+            start: $start,
+            end: $end,
+            title: $title,
+            description: $description,
+        );
+
+        if (($moved['status'] ?? null) !== 'success') {
+            return $moved;
+        }
+
+        return [
+            ...$moved,
+            'rescheduled' => true,
+            'previous' => $describe($existing),
+            'message' => 'The lead already had an appointment, so it was moved to this time. '
+                . 'There is one appointment, not two.',
+        ];
     }
 }

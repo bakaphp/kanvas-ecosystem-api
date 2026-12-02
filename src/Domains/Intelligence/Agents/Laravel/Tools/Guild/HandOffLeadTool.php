@@ -24,7 +24,11 @@ class HandOffLeadTool implements KanvasToolInterface
     #[Override]
     public function description(): Stringable|string
     {
-        return 'Hand off an existing lead. The agent instructions determine when a handoff is appropriate and which handoff type to use; call this tool only with a handoff type allowed by those instructions.';
+        return 'Hand off an existing lead. The agent instructions determine when a handoff is appropriate and '
+            . 'which handoff type to use; call this tool only with a handoff type allowed by those instructions. '
+            . 'A lead is handed off once: a later call notifies nobody and its result says so. When the customer has '
+            . 'then made a new request the salesperson has to see, call again with resend=true and that request in '
+            . 'conversation_summary.';
     }
 
     #[Override]
@@ -53,7 +57,12 @@ class HandOffLeadTool implements KanvasToolInterface
                 $params['conversation_summary'] = $conversationSummary;
             }
 
-            $result = new HandOffAction($lead, $this->app, $params)->execute();
+            $result = new HandOffAction(
+                lead: $lead,
+                app: $this->app,
+                params: $params,
+                resend: $request->boolean('resend'),
+            )->execute();
 
             return json_encode([
                 ...$result,
@@ -83,6 +92,12 @@ class HandOffLeadTool implements KanvasToolInterface
             'conversation_summary' => $schema
                 ->string()
                 ->description('Optional concise context to pass to the handoff recipient.'),
+            'resend' => $schema
+                ->boolean()
+                ->description(
+                    'true only after a result said the lead was already handed off and nobody was notified, '
+                    . 'to send the salesperson the new request in conversation_summary.'
+                ),
         ];
     }
 }

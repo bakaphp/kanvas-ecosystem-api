@@ -54,6 +54,7 @@ use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\SystemMessage;
+use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Exceptions\ToolException;
 use NeuronAI\Exceptions\ToolRunsExceededException;
 use NeuronAI\Providers\AIProviderInterface;
@@ -314,6 +315,13 @@ trait HasKanvasAgentBehavior
     public function persistsTurnsToConversationStore(): bool
     {
         return $this->ownsTranscript();
+    }
+
+    public function openTurn(string $text): UserMessage
+    {
+        return $this->ownsTranscript()
+            ? ConversationMessageStore::datedTurn($text, $this->company?->getTimezone())
+            : new UserMessage($text);
     }
 
     /**
