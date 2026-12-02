@@ -244,7 +244,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
     public function testCancellationKeepsAccessUntilExpiry(): void
     {
-        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => now()->subDay()->getTimestampMs()]));
+        $purchasedAt = now()->subDay()->getTimestampMs();
+        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => $purchasedAt]));
         $paidUntil = now()->addDays(10)->startOfSecond();
 
         $result = $this->dispatch($this->event('CANCELLATION', [
@@ -465,7 +466,10 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $result = $this->dispatch($this->event('RENEWAL'));
 
         $this->assertSame('active', $result['new_status']);
-        $this->assertSame($paidUntil->toDateTimeString(), $this->findSubscription()->ends_at->toDateTimeString());
+        $this->assertSame(
+            $paidUntil->toDateTimeString(),
+            $this->findSubscription()->ends_at->toDateTimeString()
+        );
     }
 
     public function testApiPrefersTheLineageNamedByTheTransaction(): void
@@ -495,7 +499,10 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $result = $this->dispatch($this->event('INITIAL_PURCHASE'));
 
         $this->assertSame('active', $result['new_status']);
-        $this->assertSame($trialEnds->toDateTimeString(), $this->findSubscription()->trial_ends_at->toDateTimeString());
+        $this->assertSame(
+            $trialEnds->toDateTimeString(),
+            $this->findSubscription()->trial_ends_at->toDateTimeString()
+        );
     }
 
     public function testApiRefundEndsAccessNow(): void
@@ -640,7 +647,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
     public function testApiFailureLeavesTheRowUnchanged(): void
     {
         Exceptions::fake();
-        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => now()->subDay()->getTimestampMs()]));
+        $purchasedAt = now()->subDay()->getTimestampMs();
+        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => $purchasedAt]));
         $before = $this->findSubscription()->toArray();
         $this->bindRevenueCat();
         Http::fake(['api.revenuecat.com/*' => Http::response([
@@ -960,7 +968,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
     private function moveToAnotherApp(Users $user): void
     {
-        $moved = $this->thisAppAssociations($user)->update(['apps_id' => app(Apps::class)->getId() + 1000000]);
+        $moved = $this->thisAppAssociations($user)
+            ->update(['apps_id' => app(Apps::class)->getId() + 1000000]);
 
         $this->assertGreaterThan(0, $moved);
     }

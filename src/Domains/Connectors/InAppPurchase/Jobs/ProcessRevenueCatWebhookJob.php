@@ -98,7 +98,6 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
         }
 
         $user = $this->findAppUsers($this->customerIds($event))->first();
-        $productId = (string) ($event['product_id'] ?? '');
 
         if (! $user instanceof Users) {
             return [
@@ -110,6 +109,7 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
         }
 
         $lineageId = $this->lineageId($event, $user);
+        $productId = (string) ($event['product_id'] ?? '');
 
         if ($lineageId === null || $productId === '') {
             return [

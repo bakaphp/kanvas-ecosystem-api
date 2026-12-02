@@ -173,7 +173,9 @@ final class RevenueCatMcpSeedTest extends McpTestCase
 
     private function toolRows(): int
     {
-        return DB::connection('intelligence')->table('nervous_system_tools')->where('name', self::TITLE)->count();
+        return DB::connection('intelligence')->table('nervous_system_tools')
+            ->where('name', self::TITLE)
+            ->count();
     }
 
     private function seedRevenueCat(): void
