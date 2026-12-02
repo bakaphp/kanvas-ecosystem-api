@@ -1030,6 +1030,12 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   never outlives its work, and there is nothing to restore.
 - **A task may still choose a model** (`llm($agent, 'a-cheaper-model')`). On Bedrock a non-Bedrock id is
   ignored, so a Gemini id set for a task cannot break an app moved to Bedrock.
+- **A call that must not die with one provider passes the list:** `provider: $llm->providers()`, and no
+  `model:`. It is this provider then the app's fallback (the one a Neuron agent ends its chain with,
+  `kanvas-intelligence-ai-fallback-provider`), each with its model, and laravel/ai moves on at a connection
+  error, a rate limit or an overloaded provider. A Gemini app has no fallback until that setting names one.
+  A fallback on the same provider gets a provider name of its own, because laravel/ai keys the list by name.
+  `GeminiPdfClassifierService` (the accounting and PO inboxes) is the reference.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.

@@ -418,8 +418,15 @@ interchangeable: which one a document is sent to decides what it becomes.
 | Expense receipt | a draft expense | refused |
 | Bank statement | imported | refused |
 | Customer PO | a task for the AR agent, **no sales order** | a sales order to review, matched to the catalog and priced |
+| A document the model never read (file not fetched, every provider failed or timed out) | `failed`, reported to Sentry, the approver gets a mail (`InboxUnreadDocumentNotification`) | `failed`, reported to Sentry, kept as a `customer_po` so it waits in "Needs attention"; the owner's mail as for any PO |
+| A file type nobody can read | `failed`, the approver gets the mail, **not** reported | `failed`, not reported, does not wait |
 | Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
 | Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
+
+The document is read by one model call on the app's provider, then on the app's fallback
+(`GeminiPdfClassifierService`, `KanvasLlm::providers()`), with 180 seconds to answer: a long PO comes back whole
+in that call. Nothing retries by itself; sending the document again reads it again, because a `failed` row is
+never a duplicate.
 
 The routing per document type is the matrix on `ProcessAccountingPdfAction`. An agent's own mailbox is a third
 thing: a conversation the agent answers through Communication, never this pipeline
