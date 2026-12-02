@@ -77,4 +77,5 @@ enum IntegrationsEnum: string
     case SHORTIO = 'shortio';
     case DHL = 'dhl';
     case READ_AI = 'read_ai';
+    case HUBSPOT = 'hubspot';
 }
