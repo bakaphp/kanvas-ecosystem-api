@@ -54,6 +54,7 @@ class AgentReachOutActivity extends KanvasActivity
                     deferDelivery: $this->shouldDeferDelivery($lead),
                 )->execute();
                 $this->afterReachOut($lead, $app, $params, $result);
+                $this->workflowStatus = AgentReachOutAction::workflowStatusOf($result) ?? $this->workflowStatus;
 
                 return $result;
             },

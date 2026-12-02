@@ -66,6 +66,7 @@ class LeadRefTool extends Tool
             'admin_url' => $this->adminUrlOf($lead),
             'title' => $lead->title,
             'description' => $lead->description,
+            'created_at' => $lead->created_at?->toIso8601String(),
             'status' => $lead->status()->first()?->name,
             'source' => $lead->source()->first()?->name,
             'type' => $lead->type()->first()?->name,
