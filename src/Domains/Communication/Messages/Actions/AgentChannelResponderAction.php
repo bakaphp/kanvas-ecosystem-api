@@ -97,14 +97,7 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         }
 
         // Before the turn, so an email whose turn fails is still on the record.
-        $this->recordOnAgentLedger(
-            self::EMAIL_RECEIVED_EVENT,
-            $this->message,
-            [
-                'from' => $this->turn->recipient,
-                'from_users_id' => $this->message->entity(Users::class)?->getId(),
-            ]
-        );
+        $this->recordEmailReceived();
 
         $response = new AgentChatKernel(
             agent: $this->agent,
@@ -137,15 +130,7 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         );
 
         $reply->addMessage([DeliverAgentReplyAction::ANSWERS_KEY => $this->message->getId()]);
-        $this->recordOnAgentLedger(
-            self::EMAIL_REPLIED_EVENT,
-            $reply,
-            [
-                'to' => $this->turn->recipient,
-                'answers_message_id' => $this->message->getId(),
-                'held_for_approval' => (bool) $reply->is_locked,
-            ]
-        );
+        $this->recordEmailReplied($reply);
 
         // A reply held for approval ships from the same action once a person approves it.
         if (! $reply->is_locked) {
@@ -192,20 +177,56 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         );
     }
 
-    /**
-     * An email turn is one thread on one surface: without a ledger entry the agent asked about it in
-     * Slack or the web chat has no record it was written to. The event carries the message it is
-     * about, not its text. Only an internal agent's own mailbox: a company line or a customer-facing
-     * agent would write one per customer email.
-     *
-     * @param array<string, mixed> $payload
-     */
-    private function recordOnAgentLedger(string $eventType, Message $message, array $payload): void
+    private function recordEmailReceived(): void
     {
-        if (! $this->isEmailToOwnMailbox() || $this->agent->conversesWithCustomer()) {
+        if (! $this->emailGoesOnTheAgentLedger()) {
             return;
         }
 
+        $this->appendEmailEvent(
+            self::EMAIL_RECEIVED_EVENT,
+            $this->message,
+            [
+                'from' => $this->turn->recipient,
+                'from_users_id' => $this->message->entity(Users::class)?->getId(),
+            ]
+        );
+    }
+
+    private function recordEmailReplied(Message $reply): void
+    {
+        if (! $this->emailGoesOnTheAgentLedger()) {
+            return;
+        }
+
+        $this->appendEmailEvent(
+            self::EMAIL_REPLIED_EVENT,
+            $reply,
+            [
+                'to' => $this->turn->recipient,
+                'answers_message_id' => $this->message->getId(),
+                'held_for_approval' => (bool) $reply->is_locked,
+            ]
+        );
+    }
+
+    /**
+     * An email turn is one thread on one surface: without a ledger entry the agent asked about it in
+     * Slack or the web chat has no record it was written to. Only an internal agent's own mailbox: a
+     * company line or a customer-facing agent would write one per customer email.
+     */
+    private function emailGoesOnTheAgentLedger(): bool
+    {
+        return $this->isEmailToOwnMailbox() && ! $this->agent->conversesWithCustomer();
+    }
+
+    /**
+     * The event carries the message it is about, not its text.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function appendEmailEvent(string $eventType, Message $message, array $payload): void
+    {
         try {
             new AppendEventAction(new EventData(
                 app: $this->agent->app,

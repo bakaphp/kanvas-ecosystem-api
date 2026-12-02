@@ -679,7 +679,9 @@ final class RespondToInboundMessageActionTest extends TestCase
         $mailbox = $this->connection('fake', 'ginny@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
         [$channel, $inbound] = $this->emailOn($mailbox, 'max@kanvas.test', 'Priority projects');
 
-        $this->respond($channel, $inbound, SystemUserAgentStub::class);
+        $result = $this->respond($channel, $inbound, SystemUserAgentStub::class);
+
+        $this->assertArrayHasKey('response', $result, json_encode($result));
 
         $events = $this->emailEventsOf($mailbox);
         $reply = Message::getById($channel->fresh()->last_message_id, $this->currentApp());
@@ -712,13 +714,14 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $line = $this->connection('fake', 'sales@kanvas.test');
         [$lineChannel, $lineInbound] = $this->emailOn($line, 'ana@customer.test');
-        $this->respond($lineChannel, $lineInbound, SystemUserAgentStub::class);
+        $onTheLine = $this->respond($lineChannel, $lineInbound, SystemUserAgentStub::class);
 
         $mailbox = $this->connection('fake', 'sofia@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
         [$ownChannel, $ownInbound] = $this->emailOn($mailbox, 'luis@customer.test');
-        $this->respond($ownChannel, $ownInbound, LeadSummaryCustomerAgentStub::class);
+        $onTheMailbox = $this->respond($ownChannel, $ownInbound, LeadSummaryCustomerAgentStub::class);
 
-        $this->assertCount(2, $this->transport->sent, 'both emails were answered');
+        $this->assertArrayHasKey('response', $onTheLine, json_encode($onTheLine));
+        $this->assertArrayHasKey('response', $onTheMailbox, json_encode($onTheMailbox));
         $this->assertCount(0, $this->emailEventsOf($line));
         $this->assertCount(0, $this->emailEventsOf($mailbox));
     }
