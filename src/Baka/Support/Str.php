@@ -250,6 +250,33 @@ class Str extends IlluminateStr
     }
 
     /**
+     * Curled and angled quotes as the plain ones, so text typed on a phone compares equal to the same
+     * text typed on a keyboard.
+     */
+    public static function straightenQuotes(string $value): string
+    {
+        return strtr($value, [
+            '“' => '"',
+            '”' => '"',
+            '„' => '"',
+            '«' => '"',
+            '»' => '"',
+            '‘' => "'",
+            '’' => "'",
+        ]);
+    }
+
+    /**
+     * Removes zero-width spaces, joiners and byte-order marks wherever they are: trim() and squish()
+     * only drop them at the ends. For comparing text, not for showing it, since an emoji made of
+     * several joined ones comes apart.
+     */
+    public static function stripZeroWidth(string $value): string
+    {
+        return (string) preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $value);
+    }
+
+    /**
      * Drops a leading UTF-8 byte-order mark, which Excel writes into CSV exports and which otherwise
      * sticks to the first header name ("\xEF\xBB\xBFVIN" never matches "VIN").
      */

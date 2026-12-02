@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Support;
 
+use Baka\Support\Str;
+
 /**
  * A phone sends a reaction to one of our texts as a text of its own, quoting ours: `Liked "…"`,
  * `👍 to "…"`. It says nothing new and expects no answer, but read as a message it is our own words
@@ -55,18 +57,7 @@ final class MessageReaction
      */
     private static function normalize(string $text): string
     {
-        $text = (string) preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $text);
-        $text = strtr($text, [
-            '“' => '"',
-            '”' => '"',
-            '„' => '"',
-            '«' => '"',
-            '»' => '"',
-            '‘' => "'",
-            '’' => "'",
-        ]);
-
-        return trim((string) preg_replace('/\s+/u', ' ', $text));
+        return Str::squish(Str::straightenQuotes(Str::stripZeroWidth($text)));
     }
 
     private static function withoutEnding(string $text): string

@@ -23,6 +23,10 @@ final class LeadLabelTest extends TestCase
                 "Hi Jane, text the VIN right here.\n\n<p>I've sent that text to Jane.</p>",
             ],
             'a label copied twice' => ['[Lead: A] [Lead: A] Hi', 'Hi'],
+            'a label that says which lead it is' => [
+                LeadLabel::for('Jane Rivera Opp', 'earlier lead #12, Lost') . LeadLabel::for('A', 'this lead') . 'Hi',
+                'Hi',
+            ],
             'a stored label whose title has brackets' => ['[Lead: 2024 Civic [Used] - financing] Hi', 'Hi'],
             'a very long run of labels' => [str_repeat('[Lead: A] ', 10000) . 'Hi', 'Hi'],
             'inside the tag a formatted reply opens with' => ['<p>[Lead: A] Hi</p>', '<p>Hi</p>'],

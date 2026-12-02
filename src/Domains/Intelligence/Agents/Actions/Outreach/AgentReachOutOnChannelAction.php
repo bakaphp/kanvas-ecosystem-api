@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Actions\Outreach;
 
+use Baka\Support\Str;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\RespondIO\Enums\MessageTypeEnum as RespondIoMessageTypeEnum;
@@ -14,6 +15,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentReachOutDecision;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReachOutNotSentException;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
@@ -199,9 +201,9 @@ class AgentReachOutOnChannelAction
     }
 
     /**
-     * Whatever the turn answers is read as a decision and nothing else: sent text used to be the
-     * answer itself, so a refusal or a note to staff reached the customer. An answer that is not a
-     * decision is asked for once more, because an agent tuned to return the bare message will.
+     * Whatever the turn answers is read as a decision and nothing else: taken as the message, a
+     * refusal or a note to staff reaches the customer. An answer that is not a decision is asked for
+     * once more, because an agent tuned to return the bare message will give one.
      *
      * @param callable(string): string $ask one turn of the agent
      *
@@ -225,14 +227,36 @@ class AgentReachOutOnChannelAction
     }
 
     /**
-     * The opening sentence is unchanged on purpose: tenant prompts are written against it.
+     * The opening sentence is fixed: tenant prompts are written against it.
      */
     private function buildTriggerMessage(): string
     {
         return sprintf(
             'Send the first reach-out %s message to this lead now. Use get_lead_ref to load context. ',
             $this->channelType,
-        ) . AgentReachOutDecision::instruction(withSubject: $this->isEmail());
+        ) . $this->whatThisLeadIs() . AgentReachOutDecision::instruction(withSubject: $this->isEmail());
+    }
+
+    /**
+     * The history is the person's, across every lead they had, and a new lead has no message of its
+     * own yet: without this the agent reads what the person said on an earlier lead as their answer
+     * to this one (one refused to write to a person who had come back a month after saying no).
+     */
+    private function whatThisLeadIs(): string
+    {
+        $opened = SentAt::of($this->lead->created_at, $this->lead->company->getTimezone());
+        $source = Str::trimToNull($this->lead->source?->name);
+
+        $facts = 'This lead was opened ' . $opened . ($source !== null ? ' from "' . $source . '"' : '') . '. ';
+
+        $hasOtherLeads = $this->lead->people?->leads()
+            ->where('id', '!=', $this->lead->getId())
+            ->exists() ?? false;
+
+        return $hasOtherLeads
+            ? $facts . 'Messages marked as an earlier lead are from before it was opened: they are what you '
+                . 'know about this person, and this lead is a new request from them. '
+            : $facts;
     }
 
     private function isEmail(): bool

@@ -170,6 +170,12 @@ final class AgentReachOutDeclineTest extends TestCase
         $this->assertCount(2, ScriptedNeuronProvider::$asked, 'one turn per channel, no second ask');
         $this->assertStringContainsString('"send": false', ScriptedNeuronProvider::$asked[0]);
         $this->assertStringContainsString('customer_asked_no_contact', ScriptedNeuronProvider::$asked[0]);
+        $this->assertStringContainsString('This lead was opened ', ScriptedNeuronProvider::$asked[0]);
+        $this->assertStringNotContainsString(
+            'earlier lead',
+            ScriptedNeuronProvider::$asked[0],
+            'a person with one lead is told nothing about others'
+        );
     }
 
     /**

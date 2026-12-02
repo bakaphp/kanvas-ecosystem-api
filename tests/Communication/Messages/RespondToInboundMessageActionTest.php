@@ -938,7 +938,15 @@ final class RespondToInboundMessageActionTest extends TestCase
         $lead = $this->leadOf($this->personWithCellphone($from));
         $channel = $this->conversationChannel($lead);
 
-        return [$channel, $this->textFrom($connection, $channel, $lead, 'Is it still available?', $from), $lead];
+        $inbound = $this->textFrom(
+            $connection,
+            $channel,
+            $lead,
+            'Is it still available?',
+            $from
+        );
+
+        return [$channel, $inbound, $lead];
     }
 
     /**

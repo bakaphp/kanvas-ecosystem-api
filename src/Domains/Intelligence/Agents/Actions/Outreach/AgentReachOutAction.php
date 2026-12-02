@@ -249,7 +249,7 @@ class AgentReachOutAction
                 $this->tellTheOwner(sprintf(
                     'No first message went out to %s: %s did not answer with a message that could be sent. '
                     . 'What it wrote is on the lead as a private note.',
-                    $this->lead->people?->name ?? 'this lead',
+                    $this->customerName(),
                     $agent->name
                 ));
             }
@@ -311,7 +311,7 @@ class AgentReachOutAction
         $this->tellTheOwner(sprintf(
             '%s did not send a first message to %s: %s%s',
             $agent->name,
-            $this->lead->people?->name ?? 'this lead',
+            $this->customerName(),
             $decision->reason,
             $followUpTurnedOff ? ' Follow-up was turned off for this lead.' : ''
         ));
@@ -323,6 +323,11 @@ class AgentReachOutAction
             'follow_up_turned_off' => $followUpTurnedOff,
             'agent_id' => $agent->getId(),
         ];
+    }
+
+    private function customerName(): string
+    {
+        return $this->lead->people?->name ?? 'this lead';
     }
 
     private function turnFollowUpOff(): bool
