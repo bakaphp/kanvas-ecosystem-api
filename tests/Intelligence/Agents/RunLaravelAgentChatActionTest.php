@@ -9,10 +9,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunLaravelAgentChatAction;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\CaptionTargetEnum;
 use Kanvas\Intelligence\Agents\Jobs\DescribeMessageAttachmentsJob;
+use Kanvas\Intelligence\Agents\Laravel\Concerns\RemembersConversationsWithinBudget;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentHistory;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\Files\Base64Document;
@@ -24,6 +27,7 @@ use Laravel\Ai\Responses\Data\ToolCall;
 use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Mockery;
+use Stringable;
 use Tests\TestCase;
 
 class RunLaravelAgentChatActionTest extends TestCase
@@ -214,6 +218,110 @@ class RunLaravelAgentChatActionTest extends TestCase
             static fn (DescribeMessageAttachmentsJob $job): bool => $job->target === CaptionTargetEnum::AGENT_HISTORY
                 && $job->attachmentUrls === [$imagePath],
         );
+    }
+
+    public function testAQuestionIsSentDatedAndItsRowKeepsTheBareTextAndTheInstant(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['user_id' => $user->getId()]);
+
+        $sent = null;
+        $handler = Mockery::mock(KanvasLaravelAgent::class);
+        $handler->shouldReceive('promptWithConfig')
+            ->once()
+            ->withArgs(function (string $prompt) use (&$sent): bool {
+                $sent = $prompt;
+
+                return true;
+            })
+            ->andReturn(new AgentResponse('inv-9', 'noted', new TextUsage(1, 1), new Meta()));
+
+        $session = Mockery::mock(Session::class)->makePartial();
+        $session->shouldReceive('entity')->andReturn($agent);
+        $session->uuid = 'sess-dated-' . uniqid();
+
+        new RunLaravelAgentChatAction(
+            agent: $agent,
+            session: $session,
+            message: 'is it still available?',
+            app: $app,
+            company: $company,
+            user: $user,
+            handler: $handler,
+        )->execute();
+
+        $input = AgentHistory::where('agent_id', $agent->getId())->latest('id')->firstOrFail()->input;
+
+        $this->assertMatchesRegularExpression(
+            '/^\[[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} \d{2}:\d{2}\] is it still available\?$/',
+            (string) $sent,
+        );
+        $this->assertSame('is it still available?', $input['content']);
+        $this->assertSame(
+            $sent,
+            SentAt::prefix($input['content'], SentAt::of($input[SentAt::METADATA], $company->getTimezone())),
+            'The replay must rebuild the question exactly as it was sent',
+        );
+    }
+
+    public function testAnAgentOnThePackageMemoryIsSentItsQuestionUndated(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['user_id' => $user->getId()]);
+
+        // The package stores the prompt it is given, so a stamp here would be saved and shown in the chat.
+        $handler = new class () extends KanvasLaravelAgent {
+            use RemembersConversationsWithinBudget;
+
+            public ?string $sent = null;
+
+            public function instructions(): Stringable|string
+            {
+                return 'test';
+            }
+
+            public function agentTools(): iterable
+            {
+                return [];
+            }
+
+            public function promptWithConfig(string $message, array $attachments = []): AgentResponse
+            {
+                $this->sent = $message;
+
+                return new AgentResponse('inv-10', 'noted', new TextUsage(1, 1), new Meta());
+            }
+        };
+        $handler->setConfiguration($agent);
+
+        $session = Mockery::mock(Session::class)->makePartial();
+        $session->shouldReceive('entity')->andReturn($agent);
+        $session->uuid = 'sess-memory-' . uniqid();
+
+        new RunLaravelAgentChatAction(
+            agent: $agent,
+            session: $session,
+            message: 'is it still available?',
+            app: $app,
+            company: $company,
+            user: $user,
+            handler: $handler,
+        )->execute();
+
+        $input = AgentHistory::where('agent_id', $agent->getId())->latest('id')->firstOrFail()->input;
+
+        $this->assertSame('is it still available?', $handler->sent);
+        $this->assertArrayNotHasKey(SentAt::METADATA, $input);
     }
 
     public function testForwardsPdfToTheModelAsADocumentAttachment(): void

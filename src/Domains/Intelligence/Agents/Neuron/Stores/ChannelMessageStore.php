@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Stores;
 
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message as SocialMessage;
@@ -40,10 +41,11 @@ class ChannelMessageStore extends KanvasMessageStore
             ->get();
 
         $authorLabels = $this->authorLabels($messages);
+        $timezone = $this->channel->company?->getTimezone();
         $turns = [];
 
         foreach ($messages as $message) {
-            $turn = $this->toNeuronMessage($message, $authorLabels);
+            $turn = $this->toNeuronMessage($message, $authorLabels, $timezone);
 
             if ($turn !== null) {
                 $turns[] = $turn;
@@ -61,7 +63,7 @@ class ChannelMessageStore extends KanvasMessageStore
     /**
      * @param array<int, string> $authorLabels
      */
-    private function toNeuronMessage(SocialMessage $message, array $authorLabels): ?Message
+    private function toNeuronMessage(SocialMessage $message, array $authorLabels, ?string $timezone): ?Message
     {
         $content = trim($message->contentText());
 
@@ -76,7 +78,10 @@ class ChannelMessageStore extends KanvasMessageStore
             return new AssistantMessage($content)->setId($id);
         }
 
-        $label = $authorLabels[(int) $message->users_id] ?? 'A teammate';
+        $label = SentAt::append(
+            $authorLabels[(int) $message->users_id] ?? 'A teammate',
+            SentAt::of($message->created_at, $timezone),
+        );
 
         return new UserMessage($label . ': ' . $content)->setId($id);
     }

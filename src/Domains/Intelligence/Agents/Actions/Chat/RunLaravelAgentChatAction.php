@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Actions\Chat;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Services\FilesystemServices;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Enums\CaptionTargetEnum;
 use Kanvas\Intelligence\Agents\Jobs\DescribeMessageAttachmentsJob;
@@ -57,7 +58,13 @@ class RunLaravelAgentChatAction
         }
 
         [$attachments, $promptBlocks] = $this->buildAttachments();
-        $prompt = implode("\n\n", [$this->message, ...$promptBlocks]);
+
+        // Dated the way KanvasLaravelAgent::messages() replays it: a question that comes back different
+        // from how it was sent breaks the provider's cached prefix on every turn. Not on the package's
+        // own memory, which stores the prompt as it is given and would show the stamp in the chat.
+        $sentAt = $sessionEntity !== null && ! $usesMemory ? now() : null;
+        $question = SentAt::prefix($this->message, SentAt::of($sentAt, $this->company->getTimezone()));
+        $prompt = implode("\n\n", [$question, ...$promptBlocks]);
 
         $response = $this->handler->promptWithConfig($prompt, $attachments);
         // Structured-output agents (HasStructuredOutput) return their payload in
@@ -76,7 +83,11 @@ class RunLaravelAgentChatAction
                 'entity_namespace' => get_class($sessionEntity),
                 'entity_id' => $sessionEntity->getId(),
                 'context' => $sessionId,
-                'input' => ['role' => 'user', 'content' => $this->message],
+                'input' => [
+                    'role' => 'user',
+                    'content' => $this->message,
+                    ...($sentAt !== null ? [SentAt::METADATA => $sentAt->toIso8601String()] : []),
+                ],
                 'output' => ['role' => 'assistant', 'content' => $responseText],
             ]);
 

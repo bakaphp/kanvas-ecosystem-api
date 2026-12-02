@@ -862,6 +862,14 @@ edit to one" whenever an unowned row is in the result. A flag the model can read
 Coverage: `TemplateToolsTest::testUpdateNotOwnedTemplateIsFlaggedAsFailedNotSilent`,
 `testGetNotOwnedTemplateWarnsItCannotBeEdited`.
 
+The same holds for a call that is correctly a no-op. `handoff_lead` notifies once per lead; a later
+call used to answer `success: true`, and a sales agent told a customer "he has your request" about an
+offer nobody was sent (lead 853946). `HandOffAction` now answers that call as `outcome: noop` with
+`notified: false` and no `success` key, and says the agent may call again with `resend: true` and the
+new request in `conversation_summary`. A resend only notifies the lead's owner: the handoff trigger,
+lead type and handoff fields belong to the first call. It is not capped yet (Max, 2026-12-01); each
+one writes its `lead_handoff_notifications` row, and `ai_handoff_max_notifications = 0` still refuses it.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
@@ -890,6 +898,26 @@ plus the per-domain equivalents in [`AccountsReceivableAgentToolsTest`](../../..
 [`AccountsPayableAgentToolsTest`](../../../../tests/Scribe/Intelligence/AccountsPayableAgentToolsTest.php),
 [`EventToolsTest`](../../../../tests/Intelligence/Agents/Tools/EventToolsTest.php) and
 [`FindProductToolTest`](../../../../tests/Souk/Orders/FindProductToolTest.php).
+
+### Booking: one upcoming appointment per lead, and a booking never lands on another event
+
+`create_calendar_event` on a lead that already has an upcoming appointment **moves it** (same event,
+`rescheduled: true`, previous slot freed) through `Tools/Concerns/MovesLeadAppointment`, the code
+`reschedule_calendar_event` runs. The same time again is a no-op; `separate_appointment: true` books a
+second one on purpose; with two already upcoming a plain booking is refused and lists both. This is
+enforced in the tool because prose was not enough: a tenant prompt told its agent to "create a new
+event" on every change, and `CreateEventAction` keys an event on its title within the company, so the
+second create updated the first event and added a version next to it (lead 853946: one event, 5:00 PM
+and 4:00 PM both booked, listed twice). For the same reason every booking passes a `slug_suffix` (lead
+id + start time): without it two leads booked under one title share an event and the second rewrites
+its `resources_id`. A new tool that creates events for a record passes one too, and reads "this
+record's appointments" from `Event\Events\Services\ResourceAppointmentService`, not its own query.
+
+An appointment is on the calendar of the user its date rows carry, and it follows the lead's owner:
+`LeadObserver` transfers a lead's upcoming appointments when `leads_owner_id` changes
+(`TransferUpcomingAppointmentsAction`), and a move lands on the lead's current owner, so an owner
+changed without model events is caught at the next move. `get_user_availability` returns the owner's
+busy times without titles: they name other prospects.
 
 ## Stopping a turn
 

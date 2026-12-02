@@ -166,7 +166,9 @@ class RunNeuronChatAction
         bool $allowStructuredText,
         AttachmentBudgetService $budget
     ): string {
-        $userMessage = new UserMessage($this->message);
+        $userMessage = $this->handler instanceof BehavesAsKanvasAgent
+            ? $this->handler->openTurn($this->message)
+            : new UserMessage($this->message);
         foreach ($this->media as $attachment) {
             $binary = AttachmentFetchService::fetch($attachment);
 

@@ -214,6 +214,31 @@ on the first reply: writing the message into the transcript is not enough. Slack
 turn as prompt text instead (`Connectors/Slack/Services/SlackUnpromptedMessageService`).
 `SendEmailToUserTool` files an "Emailed you" row for a person who never chatted and still has this hole.
 
+A turn a person wrote is dated when it is loaded (`ChatHistory\SentAt`): the provider message format
+has no date field, so an undated "you're all set for today" from yesterday read as today and a sales
+agent "corrected" a date that was right (lead 853946, 2026-12-01). The stamp is the row's `created_at`
+in the company timezone, always absolute so the history reads the same on the next turn, and it is
+never stored. The agent's own turns carry none: a model writes its next reply in the shape of its past
+ones. The fold compares turns through `SentAt::withoutStamps()`, so a turn loaded from two rows, or
+from its row and as the live prompt, still collapses to one. Dated: `[Lead - Name · Mon 2026-11-30 15:42] text`
+(rollup), `Name · Mon 2026-11-30 15:42: text` (channel), `[Mon 2026-11-30 15:42] text` (`agent_history`).
+
+**On `ConversationMessageStore` and `agent_history` the date is put on when the question is sent,
+never when it is loaded.** There the live question is sent as typed and replayed from its row, and
+Claude's cache marker sits right after the question (see "Claude on Bedrock caches only an unchanged
+prefix"): a date added on replay changes that prefix on every turn and the whole history is read at
+full price. So the turn opens dated (`BehavesAsKanvasAgent::openTurn()` →
+`ConversationMessageStore::datedTurn()`; `RunLaravelAgentChatAction` for `agent_history`), the row keeps
+the bare text plus the instant (`meta.__meta.sent_at`, `input.sent_at`), and the replay rebuilds the
+same stamp from it. A row with no instant replays bare, so nothing written before this is re-dated. A
+caller that hands `chat()` its own `UserMessage` gets an undated turn; go through `openTurn()`.
+`RunsDurably::sameTurn()` and `ConversationMemoryNode::transcript()` read the question without its
+stamp: a redelivery is dated a minute later, and a memory is not history. Retrieval searches without
+it too (`RAG\PreProcessors\UndatedQuery`, first pre-processor of every RAG agent; it returns a copy,
+because the node hands processors the very message the request sends). The laravel/ai package replay
+(`RemembersConversationsWithinBudget`) is not dated, and its agents are sent their question undated:
+the package stores the prompt as given and its store has no company in reach.
+
 Stores extend `Stores/KanvasMessageStore`: `loadActive()` reads rows, `persist()` writes one,
 `append()` dedupes by message id, `clear()` archives the thread, and the count-based `archive()` is a
 final no-op (see "Archive and summarize" below). Nothing is ever deleted: Social messages and

@@ -77,6 +77,17 @@ class ConversationMemoryNodeTest extends TestCase
         $this->assertStringNotContainsString('NO_UPDATE', $content, 'Recalled later, the instruction made an agent answer a human with NO_UPDATE');
     }
 
+    public function testATurnIsRememberedWithoutItsHistoryDate(): void
+    {
+        $this->assertSame(
+            "User: How many plans are open on my board?\nAssistant: Three plans are open.",
+            ConversationMemoryNode::transcript(
+                '[Mon 2026-11-30 15:42] How many plans are open on my board?',
+                'Three plans are open.',
+            ),
+        );
+    }
+
     public function testADeclinedTurnIsNotAMemory(): void
     {
         $store = SharedCompanyMemory::newStore();

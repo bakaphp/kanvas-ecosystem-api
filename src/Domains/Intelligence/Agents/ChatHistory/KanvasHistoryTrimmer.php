@@ -185,8 +185,10 @@ final class KanvasHistoryTrimmer extends HistoryTrimmer
 
     private static function coalesce(string $existing, string $incoming): string
     {
-        $a = trim($existing);
-        $b = trim($incoming);
+        // Compared undated: the same turn loaded from two rows, or once from its row and once as the
+        // live prompt, differs only by its stamp.
+        $a = trim(SentAt::withoutStamps($existing));
+        $b = trim(SentAt::withoutStamps($incoming));
 
         if ($b === '' || $a === $b || ($a !== '' && str_contains($a, $b))) {
             return $existing;

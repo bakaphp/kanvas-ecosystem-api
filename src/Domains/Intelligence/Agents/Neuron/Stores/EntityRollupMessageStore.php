@@ -15,6 +15,7 @@ use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationUsageSqlHelper;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
@@ -102,9 +103,14 @@ class EntityRollupMessageStore extends KanvasMessageStore
         );
 
         $identity = $this->entityIdentityLabel();
+        $timezone = $this->company->getTimezone();
 
         return $rows
-            ->map(function (AppModuleMessage $appModuleMessage) use ($leadTitleByMessage, $identity): ?Message {
+            ->map(function (AppModuleMessage $appModuleMessage) use (
+                $leadTitleByMessage,
+                $identity,
+                $timezone
+            ): ?Message {
                 $socialMessage = $appModuleMessage->message;
                 $stored = $socialMessage->getMessage();
                 $text = (string) ($stored['content'] ?? $stored['text'] ?? '');
@@ -143,15 +149,17 @@ class EntityRollupMessageStore extends KanvasMessageStore
                 $channel = $socialMessage->channels->first();
 
                 if ($channel?->isInternalChannel()) {
-                    $prefixed = "[INTERNAL - {$channel->name}] {$text}";
+                    $author = "INTERNAL - {$channel->name}";
                 } elseif ($fromHuman) {
-                    $owner = $socialMessage->user?->displayname ?: 'Owner';
-                    $prefixed = "[Owner - {$owner}] {$text}";
+                    $author = 'Owner - ' . ($socialMessage->user?->displayname ?: 'Owner');
                 } else {
-                    $prefixed = "[{$identity}] {$text}";
+                    $author = $identity;
                 }
 
-                return new UserMessage($leadPrefix . $prefixed)->setId('social:' . $socialMessage->getId());
+                $label = SentAt::append($author, SentAt::of($socialMessage->created_at, $timezone));
+
+                return new UserMessage("{$leadPrefix}[{$label}] {$text}")
+                    ->setId('social:' . $socialMessage->getId());
             })
             ->filter()
             ->values()

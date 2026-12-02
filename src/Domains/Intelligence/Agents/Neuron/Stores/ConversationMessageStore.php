@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Stores;
 
 use Baka\Traits\ScalarCoercionTrait;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Enums\CaptionTargetEnum;
 use Kanvas\Intelligence\Agents\Enums\ConversationMessageKindEnum;
 use Kanvas\Intelligence\Agents\Helpers\ConversationStepsHelper;
@@ -78,6 +80,23 @@ class ConversationMessageStore extends KanvasMessageStore
     ) {
     }
 
+    /**
+     * A question as this store sends, stores and replays it: dated when sent, the row kept bare, and
+     * replayed with the same stamp. A date added only on replay would differ from what was sent, and
+     * Claude's cached prefix ends right after the question, so every turn would pay for its whole history.
+     */
+    public static function datedTurn(
+        string $text,
+        ?string $timezone,
+        ?DateTimeInterface $sentAt = null
+    ): UserMessage {
+        $sentAt = Carbon::instance($sentAt ?? now());
+        $message = new UserMessage(SentAt::prefix($text, SentAt::of($sentAt, $timezone)));
+        $message->addMetadata(SentAt::METADATA, $sentAt->toIso8601String());
+
+        return $message;
+    }
+
     public function conversationId(string $threadId): string
     {
         return $this->conversations[$threadId] ??= $this->conversationStore()->conversationForSession(
@@ -109,9 +128,10 @@ class ConversationMessageStore extends KanvasMessageStore
             ->values();
 
         $interrupted = $this->resumesInterruptedTurn ? $this->interruptedToolRounds($rows) : [];
+        $timezone = $this->company->getTimezone();
 
         return $rows
-            ->map(function (object $row) use ($interrupted): ?Message {
+            ->map(function (object $row) use ($interrupted, $timezone): ?Message {
                 if (array_key_exists($row->id, $interrupted)) {
                     return $interrupted[$row->id];
                 }
@@ -125,11 +145,20 @@ class ConversationMessageStore extends KanvasMessageStore
 
                 $content = self::withMarker($content, $marker);
 
-                $message = $row->role === MessageRole::ASSISTANT->value
-                    ? new AssistantMessage($content)
-                    : new UserMessage($content);
+                $message = self::asStoredRow(
+                    $row->role === MessageRole::ASSISTANT->value
+                        ? new AssistantMessage($content)
+                        : new UserMessage($content),
+                    $row,
+                );
 
-                return self::asStoredRow($message, $row);
+                // Only a turn that was sent dated is replayed dated, with the stamp it was sent with.
+                $sentAt = $message->getMetadata(SentAt::METADATA);
+                if (is_string($sentAt)) {
+                    $message->setContents(SentAt::prefix($content, SentAt::of($sentAt, $timezone)));
+                }
+
+                return $message;
             })
             ->filter()
             ->values()
@@ -261,6 +290,10 @@ class ConversationMessageStore extends KanvasMessageStore
 
         $role = $message->getRole();
         $content = (string) ($message->getContent() ?? '');
+
+        if ($message->getMetadata(SentAt::METADATA) !== null) {
+            $content = SentAt::unprefix($content);
+        }
         $isToolCall = $message instanceof ToolCallMessage;
         $isToolResult = $message instanceof ToolResultMessage;
 
