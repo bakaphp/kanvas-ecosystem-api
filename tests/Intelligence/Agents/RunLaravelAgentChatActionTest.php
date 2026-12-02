@@ -255,16 +255,16 @@ class RunLaravelAgentChatActionTest extends TestCase
             handler: $handler,
         )->execute();
 
-        $input = AgentHistory::where('agent_id', $agent->getId())->latest('id')->firstOrFail()->input;
+        $history = AgentHistory::where('agent_id', $agent->getId())->latest('id')->firstOrFail();
 
         $this->assertMatchesRegularExpression(
             '/^\[[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} \d{2}:\d{2}\] is it still available\?$/',
             (string) $sent,
         );
-        $this->assertSame('is it still available?', $input['content']);
+        $this->assertSame('is it still available?', $history->input['content']);
         $this->assertSame(
             $sent,
-            SentAt::prefix($input['content'], SentAt::of($input[SentAt::METADATA], $company->getTimezone())),
+            SentAt::prefix($history->input['content'], SentAt::of($history->created_at, $company->getTimezone())),
             'The replay must rebuild the question exactly as it was sent',
         );
     }
@@ -318,10 +318,7 @@ class RunLaravelAgentChatActionTest extends TestCase
             handler: $handler,
         )->execute();
 
-        $input = AgentHistory::where('agent_id', $agent->getId())->latest('id')->firstOrFail()->input;
-
         $this->assertSame('is it still available?', $handler->sent);
-        $this->assertArrayNotHasKey(SentAt::METADATA, $input);
     }
 
     public function testForwardsPdfToTheModelAsADocumentAttachment(): void

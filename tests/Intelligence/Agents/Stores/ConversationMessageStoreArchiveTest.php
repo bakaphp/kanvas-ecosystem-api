@@ -11,6 +11,7 @@ use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasChatHistory;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use NeuronAI\Chat\Messages\AssistantMessage;
@@ -76,7 +77,7 @@ class ConversationMessageStoreArchiveTest extends TestCase
 
         $this->assertSame(
             ['one', 'two', 'three', 'four', 'five'],
-            $this->contents($this->store->loadActive($this->thread)),
+            $this->undatedContents($this->store->loadActive($this->thread)),
             'A scheduled reply joins the chat after it, never ahead of it'
         );
     }
@@ -85,7 +86,7 @@ class ConversationMessageStoreArchiveTest extends TestCase
     {
         $this->store->archiveMessages($this->thread, [$this->idOf('one'), $this->idOf('two')]);
 
-        $this->assertEqualsCanonicalizing(['three', 'four'], $this->contents($this->store->loadActive($this->thread)));
+        $this->assertEqualsCanonicalizing(['three', 'four'], $this->undatedContents($this->store->loadActive($this->thread)));
         $this->assertSame(4, $this->rows()->count());
         $this->assertSame(2, $this->rows()->whereNotNull('archived_at')->count());
     }
@@ -116,7 +117,7 @@ class ConversationMessageStoreArchiveTest extends TestCase
 
         $this->assertSame(6, $this->rows()->count());
         $this->assertSame(0, $this->rows()->whereNotNull('archived_at')->count(), 'Nothing was trimmed, so nothing is archived');
-        $this->assertContains('six', $this->contents($this->store->loadActive($this->thread)));
+        $this->assertContains('six', $this->undatedContents($this->store->loadActive($this->thread)));
     }
 
     public function testReappendingAnArchivedMessageBringsItBackActiveWithoutADuplicateRow(): void
@@ -126,7 +127,7 @@ class ConversationMessageStoreArchiveTest extends TestCase
         $this->store->clear($this->thread);
         $this->store->append($this->thread, $kept);
 
-        $this->assertSame(['four'], $this->contents($this->store->loadActive($this->thread)));
+        $this->assertSame(['four'], $this->undatedContents($this->store->loadActive($this->thread)));
         $this->assertSame(4, $this->rows()->count());
     }
 
@@ -141,7 +142,7 @@ class ConversationMessageStoreArchiveTest extends TestCase
     private function messageWithContent(string $content): Message
     {
         foreach ($this->store->loadActive($this->thread) as $message) {
-            if ((string) $message->getContent() === $content) {
+            if (SentAt::withoutStamps((string) $message->getContent()) === $content) {
                 return $message;
             }
         }

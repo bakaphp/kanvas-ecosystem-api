@@ -223,21 +223,22 @@ ones. The fold compares turns through `SentAt::withoutStamps()`, so a turn loade
 from its row and as the live prompt, still collapses to one. Dated: `[Lead - Name · Mon 2026-11-30 15:42] text`
 (rollup), `Name · Mon 2026-11-30 15:42: text` (channel), `[Mon 2026-11-30 15:42] text` (`agent_history`).
 
-**On `ConversationMessageStore` and `agent_history` the date is put on when the question is sent,
-never when it is loaded.** There the live question is sent as typed and replayed from its row, and
-Claude's cache marker sits right after the question (see "Claude on Bedrock caches only an unchanged
-prefix"): a date added on replay changes that prefix on every turn and the whole history is read at
-full price. So the turn opens dated (`BehavesAsKanvasAgent::openTurn()` →
-`ConversationMessageStore::datedTurn()`; `RunLaravelAgentChatAction` for `agent_history`), the row keeps
-the bare text plus the instant (`meta.__meta.sent_at`, `input.sent_at`), and the replay rebuilds the
-same stamp from it. A row with no instant replays bare, so nothing written before this is re-dated. A
-caller that hands `chat()` its own `UserMessage` gets an undated turn; go through `openTurn()`.
-`RunsDurably::sameTurn()` and `ConversationMemoryNode::transcript()` read the question without its
-stamp: a redelivery is dated a minute later, and a memory is not history. Retrieval searches without
-it too (`RAG\PreProcessors\UndatedQuery`, first pre-processor of every RAG agent; it returns a copy,
-because the node hands processors the very message the request sends). The laravel/ai package replay
-(`RemembersConversationsWithinBudget`) is not dated, and its agents are sent their question undated:
-the package stores the prompt as given and its store has no company in reach.
+**On `ConversationMessageStore` and `agent_history` the question is dated when it is sent, and every
+row is dated from its own `created_at` when it is read back.** There the live question is replayed
+from its row on the next turn, and Claude's cache marker sits right after the question (see "Claude on
+Bedrock caches only an unchanged prefix"): a question sent bare and replayed dated changes that prefix
+on every turn and the whole history is read at full price. So the turn opens dated
+(`BehavesAsKanvasAgent::openTurn()` → `ConversationMessageStore::datedTurn()`; `RunLaravelAgentChatAction`
+for `agent_history`), the row keeps the bare text and is written with that same instant as its
+`created_at`, and the replay rebuilds the stamp from it. **Every user turn sent to `chat()` goes through
+`openTurn()`** (`RunNeuronChatAction::openTurn()`, the mid-turn correction included): one sent bare
+costs that thread its cache on every following turn. A `role = user` row with a `kind` is a tool
+result and is never dated. `RunsDurably::sameTurn()` and `ConversationMemoryNode::transcript()` read
+the question without its stamp: a redelivery is dated a minute later, and a memory is not history.
+Retrieval searches without it too (`RAG\PreProcessors\UndatedQuery`, first pre-processor of every RAG
+agent; it returns a copy, because the node hands processors the very message the request sends). The
+laravel/ai package replay (`RemembersConversationsWithinBudget`) is not dated, and its agents are sent
+their question undated: the package stores the prompt as given and its store has no company in reach.
 
 Stores extend `Stores/KanvasMessageStore`: `loadActive()` reads rows, `persist()` writes one,
 `append()` dedupes by message id, `clear()` archives the thread, and the count-based `archive()` is a

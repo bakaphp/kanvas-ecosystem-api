@@ -81,9 +81,10 @@ class ConversationMessageStore extends KanvasMessageStore
     }
 
     /**
-     * A question as this store sends, stores and replays it: dated when sent, the row kept bare, and
-     * replayed with the same stamp. A date added only on replay would differ from what was sent, and
-     * Claude's cached prefix ends right after the question, so every turn would pay for its whole history.
+     * A question as this store sends, stores and replays it: dated when sent, the row kept bare with
+     * that instant as its `created_at`, and replayed dated from it. A question sent bare would differ
+     * from its replay, and Claude's cached prefix ends right after the question, so every turn would
+     * pay for its whole history: a turn reaches chat() through here.
      */
     public static function datedTurn(
         string $text,
@@ -123,7 +124,7 @@ class ConversationMessageStore extends KanvasMessageStore
             ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->limit(self::MAX_LOADED_ROWS)
-            ->get(['id', 'role', 'kind', 'content', 'attachments', 'meta'])
+            ->get(['id', 'role', 'kind', 'content', 'attachments', 'meta', 'created_at'])
             ->reverse()
             ->values();
 
@@ -145,20 +146,14 @@ class ConversationMessageStore extends KanvasMessageStore
 
                 $content = self::withMarker($content, $marker);
 
-                $message = self::asStoredRow(
-                    $row->role === MessageRole::ASSISTANT->value
-                        ? new AssistantMessage($content)
-                        : new UserMessage($content),
-                    $row,
-                );
-
-                // Only a turn that was sent dated is replayed dated, with the stamp it was sent with.
-                $sentAt = $message->getMetadata(SentAt::METADATA);
-                if (is_string($sentAt)) {
-                    $message->setContents(SentAt::prefix($content, SentAt::of($sentAt, $timezone)));
+                if ($row->role === MessageRole::ASSISTANT->value) {
+                    return self::asStoredRow(new AssistantMessage($content), $row);
                 }
 
-                return $message;
+                // A user row with a kind is a tool result, not something a person wrote.
+                $sentAt = $row->kind === null ? SentAt::of($row->created_at, $timezone) : '';
+
+                return self::asStoredRow(new UserMessage(SentAt::prefix($content, $sentAt)), $row);
             })
             ->filter()
             ->values()
@@ -291,7 +286,11 @@ class ConversationMessageStore extends KanvasMessageStore
         $role = $message->getRole();
         $content = (string) ($message->getContent() ?? '');
 
-        if ($message->getMetadata(SentAt::METADATA) !== null) {
+        // The row's time is the one the question was dated with, or its replay reads a minute off.
+        $sentAt = $message->getMetadata(SentAt::METADATA);
+        $createdAt = is_string($sentAt) ? Carbon::parse($sentAt)->setTimezone(config('app.timezone')) : now();
+
+        if (is_string($sentAt)) {
             $content = SentAt::unprefix($content);
         }
         $isToolCall = $message instanceof ToolCallMessage;
@@ -320,7 +319,15 @@ class ConversationMessageStore extends KanvasMessageStore
         $isPublic = $this->privateUserTurn && $isUserTurn ? 0 : 1;
 
         $meta = $message->jsonSerialize();
-        unset($meta['__id'], $meta['role'], $meta['content'], $meta['usage'], $meta['tools'], $meta['__meta'][KanvasHistoryTrimmer::FOLDED_IDS]);
+        unset(
+            $meta['__id'],
+            $meta['role'],
+            $meta['content'],
+            $meta['usage'],
+            $meta['tools'],
+            $meta['__meta'][KanvasHistoryTrimmer::FOLDED_IDS],
+            $meta['__meta'][SentAt::METADATA],
+        );
         $kind = ConversationMessageKindEnum::of($message);
 
         $turnMedia = $isUserTurn ? $this->turnMedia : [];
@@ -353,7 +360,7 @@ class ConversationMessageStore extends KanvasMessageStore
             'sequence' => $this->conversationStore()->nextSequence($conversationId),
             'usage' => json_encode($usage),
             'meta' => json_encode($meta),
-            'created_at' => now(),
+            'created_at' => $createdAt,
             'updated_at' => now(),
         ]);
 

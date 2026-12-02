@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Stores;
 
+use Illuminate\Database\Query\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -11,7 +12,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
+use Kanvas\Intelligence\Agents\Enums\ConversationMessageKindEnum;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\AgentHistory;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
@@ -76,49 +77,54 @@ final class HistorySentAtTest extends TestCase
         );
         $store->append($thread, $sent);
         $store->append($thread, new AssistantMessage('Three open plans.'));
-        $store->append($thread, new UserMessage('a turn sent with no date'));
 
         $this->assertSame('[' . self::STAMP . '] what is on my board?', (string) $sent->getContent());
         $this->assertSame(
-            ['what is on my board?', 'Three open plans.', 'a turn sent with no date'],
-            DB::connection('intelligence')
-                ->table('agent_conversation_messages')
-                ->where('conversation_id', $store->conversationId($thread))
-                ->orderBy('sequence')
-                ->pluck('content')
-                ->all(),
+            ['what is on my board?', 'Three open plans.'],
+            $this->chatRows($store, $thread)->pluck('content')->all(),
         );
         $this->assertSame(
-            [(string) $sent->getContent(), 'Three open plans.', 'a turn sent with no date'],
+            [(string) $sent->getContent(), 'Three open plans.'],
             $this->contents($store->loadActive($thread)),
         );
     }
 
-    public function testALaravelAgentReplaysAQuestionWithTheDateItWasSentWith(): void
+    public function testAChatTurnStoredBeforeDatesExistedIsDatedFromItsRowAndAToolResultIsNot(): void
+    {
+        $thread = (string) Str::uuid();
+        $store = $this->conversationStore($thread);
+        $store->append($thread, new UserMessage('an old question'));
+        $store->append($thread, new AssistantMessage('An old answer.'));
+        $store->append($thread, new UserMessage('{"plans":3}'));
+
+        $this->chatRows($store, $thread)->update(['created_at' => self::SENT_AT_UTC]);
+        $this->chatRows($store, $thread)
+            ->where('content', '{"plans":3}')
+            ->update(['kind' => ConversationMessageKindEnum::TOOL_RESULT->value]);
+
+        $this->assertSame(
+            ['[' . self::STAMP . '] an old question', 'An old answer.', '{"plans":3}'],
+            $this->contents($store->loadActive($thread)),
+        );
+    }
+
+    public function testALaravelAgentReplaysEveryQuestionWithTheDateOfItsRow(): void
     {
         $agentRecord = $this->makeAgentFor(auth()->user());
         $lead = $this->makeLead();
-
-        foreach ([
-            [
-                'role' => 'user',
-                'content' => 'Is it still available?',
-                SentAt::METADATA => '2026-11-30T20:42:00+00:00',
-            ],
-            ['role' => 'user', 'content' => 'A question sent with no date'],
-        ] as $input) {
-            AgentHistory::create([
-                'agent_id' => $agentRecord->getId(),
-                'apps_id' => $agentRecord->apps_id,
-                'companies_id' => $agentRecord->companies_id,
-                'users_id' => auth()->user()->getId(),
-                'entity_namespace' => $lead::class,
-                'entity_id' => $lead->getId(),
-                'context' => 'chat',
-                'input' => $input,
-                'output' => ['role' => 'assistant', 'content' => 'Yes.'],
-            ]);
-        }
+        $history = new AgentHistory([
+            'agent_id' => $agentRecord->getId(),
+            'apps_id' => $agentRecord->apps_id,
+            'companies_id' => $agentRecord->companies_id,
+            'users_id' => auth()->user()->getId(),
+            'entity_namespace' => $lead::class,
+            'entity_id' => $lead->getId(),
+            'context' => 'chat',
+            'input' => ['role' => 'user', 'content' => 'Is it still available?'],
+            'output' => ['role' => 'assistant', 'content' => 'Yes.'],
+        ]);
+        $history->created_at = self::SENT_AT_UTC;
+        $history->saveOrFail();
 
         $agent = new class () extends KanvasLaravelAgent {
             public function instructions(): Stringable|string
@@ -133,13 +139,21 @@ final class HistorySentAtTest extends TestCase
         };
         $agent->setConfiguration($agentRecord, $lead, company: $this->easternCompany($lead->company));
 
-        $replayed = array_map(
-            static fn (LaravelMessage $message): string => (string) $message->content,
-            [...$agent->messages()],
+        $this->assertSame(
+            ['[' . self::STAMP . '] Is it still available?', 'Yes.'],
+            array_map(
+                static fn (LaravelMessage $message): string => (string) $message->content,
+                [...$agent->messages()],
+            ),
         );
+    }
 
-        $this->assertContains('[' . self::STAMP . '] Is it still available?', $replayed);
-        $this->assertContains('A question sent with no date', $replayed);
+    private function chatRows(ConversationMessageStore $store, string $thread): Builder
+    {
+        return DB::connection('intelligence')
+            ->table('agent_conversation_messages')
+            ->where('conversation_id', $store->conversationId($thread))
+            ->orderBy('sequence');
     }
 
     private function sentAt(Message $message): Message

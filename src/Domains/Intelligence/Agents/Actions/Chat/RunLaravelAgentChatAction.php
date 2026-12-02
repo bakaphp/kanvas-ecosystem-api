@@ -59,9 +59,10 @@ class RunLaravelAgentChatAction
 
         [$attachments, $promptBlocks] = $this->buildAttachments();
 
-        // Dated the way KanvasLaravelAgent::messages() replays it: a question that comes back different
-        // from how it was sent breaks the provider's cached prefix on every turn. Not on the package's
-        // own memory, which stores the prompt as it is given and would show the stamp in the chat.
+        // Dated the way KanvasLaravelAgent::messages() replays it, from the row's own time: a question
+        // that comes back different from how it was sent breaks the provider's cached prefix on every
+        // turn. Not on the package's own memory, which stores the prompt as it is given and would show
+        // the stamp in the chat.
         $sentAt = $sessionEntity !== null && ! $usesMemory ? now() : null;
         $question = SentAt::prefix($this->message, SentAt::of($sentAt, $this->company->getTimezone()));
         $prompt = implode("\n\n", [$question, ...$promptBlocks]);
@@ -75,7 +76,7 @@ class RunLaravelAgentChatAction
             : $response->text;
 
         if ($sessionEntity !== null) {
-            $history = AgentHistory::create([
+            $history = new AgentHistory([
                 'agent_id' => $this->agent->getId(),
                 'companies_id' => $this->company->getId(),
                 'apps_id' => $this->app->getId(),
@@ -83,13 +84,11 @@ class RunLaravelAgentChatAction
                 'entity_namespace' => get_class($sessionEntity),
                 'entity_id' => $sessionEntity->getId(),
                 'context' => $sessionId,
-                'input' => [
-                    'role' => 'user',
-                    'content' => $this->message,
-                    ...($sentAt !== null ? [SentAt::METADATA => $sentAt->toIso8601String()] : []),
-                ],
+                'input' => ['role' => 'user', 'content' => $this->message],
                 'output' => ['role' => 'assistant', 'content' => $responseText],
             ]);
+            $history->created_at = $sentAt ?? now();
+            $history->saveOrFail();
 
             // History rebuild (messages()) re-sends text only, so describe the attachments with the
             // agent's own model and fold the text into this row's input.content — that's how the

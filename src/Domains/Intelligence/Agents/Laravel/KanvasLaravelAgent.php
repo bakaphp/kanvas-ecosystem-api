@@ -167,10 +167,7 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
                 if ($history->input) {
                     $messages[] = new Message(
                         $history->input['role'] ?? 'user',
-                        SentAt::prefix(
-                            $history->input['content'] ?? '',
-                            SentAt::of($history->input[SentAt::METADATA] ?? null, $timezone),
-                        )
+                        SentAt::prefix($history->input['content'] ?? '', SentAt::of($history->created_at, $timezone))
                     );
                 }
 
