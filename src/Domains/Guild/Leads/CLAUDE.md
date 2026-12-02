@@ -113,6 +113,12 @@ Connect the company's short.io **before** setting `guild_lead_links`. The cache 
 short.io account made a link, so one made on the app's fallback domain stays on that domain for 30 days
 after the company connects its own.
 
+A lead's owner can carry their own booking page: the `calendar` custom field on the user (a user's custom
+fields are `user_config` rows). `LeadLinkService::ownerCalendarLink()` returns it as
+`owner.calendar_link` in `get_lead_ref`, as typed (never shortened). The key is left out when the field
+is missing or not an `https://` URL, so an owner without one reads exactly as before. Whether and when an agent sends it is the agent's prompt, not code. `user_config` is keyed
+by the user alone, so a rep who belongs to two companies has the same link in both.
+
 The placeholder names match the Zoho link fields (`ZohoFieldMapService::recordLinkFields()`, which adds
 `{zoho_lead_id}` and writes the URLs to Zoho instead of handing them to an agent). The two are separate on
 purpose; keep the names the same in both.

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Services;
 
+use Baka\Support\Str;
 use Baka\Support\Url;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Users\Enums\UserConfigEnum;
 
 /**
  * The links a company hands to its leads (an application form, a portal). The company sets each one
@@ -41,13 +43,34 @@ class LeadLinkService
         return $links;
     }
 
+    /**
+     * The booking page of the lead's owner, from the `calendar` custom field on their user, typed by hand
+     * in the admin. The database finds the field whatever its case, but a miss is cached under the exact
+     * name asked for, so a `Calendar` field added after a first read is only found by its own spelling.
+     */
+    public static function ownerCalendarLink(Lead $lead): ?string
+    {
+        $field = UserConfigEnum::CALENDAR_LINK->value;
+        $value = $lead->owner?->get($field) ?? $lead->owner?->get(ucfirst($field));
+        $link = is_string($value) ? Str::trimToNull($value) : null;
+
+        if ($link === null) {
+            return null;
+        }
+
+        return self::httpsUrl(str_contains($link, '://') ? $link : 'https://' . $link);
+    }
+
     private static function fill(string $template, Lead $lead): ?string
     {
-        $url = strtr(trim($template), [
+        return self::httpsUrl(strtr(trim($template), [
             '{lead_uuid}' => (string) $lead->uuid,
             '{lead_id}' => (string) $lead->getId(),
-        ]);
+        ]));
+    }
 
+    private static function httpsUrl(string $url): ?string
+    {
         $isHttps = str_starts_with($url, 'https://') && filter_var($url, FILTER_VALIDATE_URL) !== false;
 
         return $isHttps ? $url : null;

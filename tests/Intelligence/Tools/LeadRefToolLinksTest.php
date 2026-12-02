@@ -13,11 +13,12 @@ use Kanvas\Connectors\ShortIo\Enums\ConfigurationEnum as ShortIoConfigurationEnu
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
+use Kanvas\Users\Enums\UserConfigEnum;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
 /**
- * Every test takes a fresh company: settings land in Redis and never roll back.
+ * Every test takes a fresh company and fresh owners: settings land in Redis and never roll back.
  */
 final class LeadRefToolLinksTest extends TestCase
 {
@@ -105,6 +106,51 @@ final class LeadRefToolLinksTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function testTheOwnerCalendarFieldComesBackAsTheirCalendarLink(): void
+    {
+        $owner = Users::factory()->create();
+        $owner->set(UserConfigEnum::CALENDAR_LINK->value, ' https://cal.example.com/sam/15min ');
+
+        $result = $this->refOf($this->createLead($owner));
+
+        $this->assertSame('https://cal.example.com/sam/15min', $result['owner']['calendar_link']);
+    }
+
+    public function testALinkTypedWithoutItsSchemeIsSentAsHttps(): void
+    {
+        $owner = Users::factory()->create();
+        $owner->set(UserConfigEnum::CALENDAR_LINK->value, 'cal.example.com/sam');
+
+        $result = $this->refOf($this->createLead($owner));
+
+        $this->assertSame('https://cal.example.com/sam', $result['owner']['calendar_link']);
+    }
+
+    public function testACapitalisedFieldAddedAfterAFirstReadIsFound(): void
+    {
+        $owner = Users::factory()->create();
+        $lead = $this->createLead($owner);
+
+        $this->assertArrayNotHasKey('calendar_link', $this->refOf($lead)['owner']);
+
+        $owner->set('Calendar', 'https://cal.example.com/sam');
+
+        $this->assertSame('https://cal.example.com/sam', $this->refOf($lead)['owner']['calendar_link']);
+    }
+
+    public function testAnOwnerWithoutAUsableCalendarFieldHasNoCalendarLink(): void
+    {
+        $withoutField = Users::factory()->create();
+        $notSecure = Users::factory()->create();
+        $notSecure->set(UserConfigEnum::CALENDAR_LINK->value, 'http://cal.example.com/sam');
+        $notALink = Users::factory()->create();
+        $notALink->set(UserConfigEnum::CALENDAR_LINK->value, 'ask me for it');
+
+        foreach ([$withoutField, $notSecure, $notALink] as $owner) {
+            $this->assertArrayNotHasKey('calendar_link', $this->refOf($this->createLead($owner))['owner']);
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -118,11 +164,11 @@ final class LeadRefToolLinksTest extends TestCase
             ->__invoke(lead_id: $lead->getId());
     }
 
-    private function createLead(): Lead
+    private function createLead(?Users $owner = null): Lead
     {
         return Lead::factory()
             ->withAppId(app(Apps::class)->getId())
             ->withCompanyId($this->company->getId())
-            ->create();
+            ->create($owner === null ? [] : ['leads_owner_id' => $owner->getId()]);
     }
 }
