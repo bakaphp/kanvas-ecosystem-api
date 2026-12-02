@@ -10,6 +10,7 @@ use Kanvas\Communication\Messages\Activities\RespondToInboundMessageActivity;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Activities\DescribeMessageFilesActivity;
 use Kanvas\Intelligence\Agents\Activities\ReachOutToNewLeadActivity;
 use Kanvas\Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -47,6 +48,7 @@ final class AppDefaultBehavioursTest extends TestCase
         RespondOnAiAssistChannelActivity::class => [WorkflowEnum::UPDATED, Channel::class],
         ReachOutToNewLeadActivity::class => [WorkflowEnum::CREATED, Lead::class],
         ApplyLeadAiModeActivity::class => [WorkflowEnum::TRIGGER_AI, Lead::class],
+        DescribeMessageFilesActivity::class => [WorkflowEnum::ATTACH_FILE, Message::class],
         IndexAgentDocumentsActivity::class => [WorkflowEnum::ATTACH_FILE, Agent::class],
         PruneDeletedFileKnowledgeActivity::class => [WorkflowEnum::DELETED, Filesystem::class],
     ];

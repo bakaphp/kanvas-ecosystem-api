@@ -21,7 +21,6 @@ use Kanvas\Intelligence\Agents\Services\BedrockClientService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\StatusEnum;
-use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\KanvasActivity;
 use Kanvas\Workflow\Models\StoredWorkflow;
 use NeuronAI\Chat\Messages\Message as Turn;
@@ -37,8 +36,8 @@ use Tests\Traits\ManagesAppSettings;
 /**
  * An agent reads a conversation as text, so a file is only "seen" through its description. Real case:
  * a salesperson texted a customer a picture of a payment worksheet, the customer answered it, and the
- * sales agent that stepped in had no idea what offer was on the table. Only a file on the message an
- * agent was answering used to be described.
+ * sales agent that stepped in had no idea what offer was on the table. A file is described whether or
+ * not an agent answers its message.
  *
  * Serial: the model and off-switch tests write app settings, which every parallel process reads.
  */
@@ -196,15 +195,6 @@ final class DescribeMessageFilesActivityTest extends TestCase
             [$file->getId() => 'Image "photo.png": ' . self::WORKSHEET],
             $message->refresh()->getMessage()['attachment_descriptions'],
         );
-    }
-
-    public function testEveryAppDescribesTheFilesOfItsMessages(): void
-    {
-        $rule = collect((array) config('workflows.app_default_rules'))
-            ->firstWhere('activity', DescribeMessageFilesActivity::class);
-
-        $this->assertSame(WorkflowEnum::ATTACH_FILE->value, $rule['trigger'] ?? null);
-        $this->assertSame(Message::class, $rule['model'] ?? null);
     }
 
     public function testFilesAreDescribedByACheapModelUnlessTheAppNamesAnother(): void

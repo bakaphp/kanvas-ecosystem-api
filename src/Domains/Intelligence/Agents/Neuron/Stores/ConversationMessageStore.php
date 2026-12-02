@@ -286,13 +286,15 @@ class ConversationMessageStore extends KanvasMessageStore
         $role = $message->getRole();
         $content = (string) ($message->getContent() ?? '');
 
-        // The row's time is the one the question was dated with, or its replay reads a minute off.
         $sentAt = $message->getMetadata(SentAt::METADATA);
-        $createdAt = is_string($sentAt) ? Carbon::parse($sentAt)->setTimezone(config('app.timezone')) : now();
+        $createdAt = now();
 
+        // The row's time is the one the question was dated with, or its replay reads a minute off.
         if (is_string($sentAt)) {
+            $createdAt = Carbon::parse($sentAt)->setTimezone(config('app.timezone'));
             $content = SentAt::unprefix($content);
         }
+
         $isToolCall = $message instanceof ToolCallMessage;
         $isToolResult = $message instanceof ToolResultMessage;
 

@@ -124,11 +124,12 @@ class AttachmentDescriptionService
         ?AIProviderInterface $chain = null,
     ): self {
         $provider = $handler->getProvider();
-        $audioProvider = app()->bound(self::AUDIO_PROVIDER_BINDING)
-            ? app(self::AUDIO_PROVIDER_BINDING)
-            : AgentProviderService::audioProvider($agent, $provider);
 
-        return new self($chain ?? $provider, ! $handler instanceof ConversesWithCustomer, $audioProvider);
+        return new self(
+            $chain ?? $provider,
+            ! $handler instanceof ConversesWithCustomer,
+            self::audioProviderFor($agent, $provider),
+        );
     }
 
     /**
@@ -141,11 +142,15 @@ class AttachmentDescriptionService
         $provider = app()->bound(self::DESCRIPTION_PROVIDER_BINDING)
             ? app(self::DESCRIPTION_PROVIDER_BINDING)
             : AgentProviderService::attachmentDescriptionProvider($agent);
-        $audioProvider = app()->bound(self::AUDIO_PROVIDER_BINDING)
+
+        return new self($provider, $allowStructuredText, self::audioProviderFor($agent, $provider));
+    }
+
+    private static function audioProviderFor(Agent $agent, AIProviderInterface $provider): ?AIProviderInterface
+    {
+        return app()->bound(self::AUDIO_PROVIDER_BINDING)
             ? app(self::AUDIO_PROVIDER_BINDING)
             : AgentProviderService::audioProvider($agent, $provider);
-
-        return new self($provider, $allowStructuredText, $audioProvider);
     }
 
     /**

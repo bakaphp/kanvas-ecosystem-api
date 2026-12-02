@@ -47,7 +47,7 @@ class DescribeMessageFilesActivity extends KanvasActivity
         }
 
         // An agent's own turns are replayed without their files.
-        if (($entity->getMessage()['from_ia'] ?? false) === true) {
+        if ((bool) ($entity->getMessage()['from_ia'] ?? false)) {
             return $this->skipWorkflow('An agent sent this file');
         }
 

@@ -24,7 +24,8 @@ class HandOffLeadTool implements KanvasToolInterface
     #[Override]
     public function description(): Stringable|string
     {
-        return 'Hand off an existing lead. The agent instructions determine when a handoff is appropriate and which handoff type to use; call this tool only with a handoff type allowed by those instructions. '
+        return 'Hand off an existing lead. The agent instructions determine when a handoff is appropriate and '
+            . 'which handoff type to use; call this tool only with a handoff type allowed by those instructions. '
             . 'A lead is handed off once: a later call notifies nobody and its result says so. When the customer has '
             . 'then made a new request the salesperson has to see, call again with resend=true and that request in '
             . 'conversation_summary.';

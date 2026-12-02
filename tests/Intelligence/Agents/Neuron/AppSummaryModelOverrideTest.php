@@ -8,6 +8,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Factories\AgentLlmConfigFactory;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\KanvasSummarization;
+use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasBedrock;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasGemini;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -76,6 +77,25 @@ class AppSummaryModelOverrideTest extends TestCase
             new ReflectionProperty($summarization, 'model')->getValue($summarization),
             'The Social note prices the summary by the model that wrote it'
         );
+    }
+
+    public function testTheProviderAnAppNamesIsReadWhateverItsCase(): void
+    {
+        $previousBedrockKey = $this->kanvasApp->get(ConfigurationEnum::BEDROCK_KEY->value);
+        $this->kanvasApp->set(ConfigurationEnum::BEDROCK_KEY->value, 'test-only');
+        $this->kanvasApp->set(AgentRunConfigurationEnum::SUMMARY_PROVIDER->value, 'Bedrock');
+        $this->kanvasApp->set(AgentRunConfigurationEnum::SUMMARY_MODEL->value, 'global.amazon.nova-2-lite-v1:0');
+
+        try {
+            $provider = $this->providerOf($this->summarization());
+        } finally {
+            is_string($previousBedrockKey) && $previousBedrockKey !== ''
+                ? $this->kanvasApp->set(ConfigurationEnum::BEDROCK_KEY->value, $previousBedrockKey)
+                : $this->kanvasApp->del(ConfigurationEnum::BEDROCK_KEY->value);
+        }
+
+        $this->assertInstanceOf(KanvasBedrock::class, $provider, 'a miscased provider must not fall back to Gemini');
+        $this->assertSame('global.amazon.nova-2-lite-v1:0', $provider->getModel());
     }
 
     public function testACompanyCanPointSummariesAtOneOfItsLlmConfigs(): void

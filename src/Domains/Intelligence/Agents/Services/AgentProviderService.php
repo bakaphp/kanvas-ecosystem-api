@@ -128,8 +128,17 @@ class AgentProviderService
             return null;
         }
 
+        return self::onAppKey($agent, $provider->value, $model);
+    }
+
+    /**
+     * For a job that names its provider and model instead of taking the agent's: the app's key for that
+     * provider applies.
+     */
+    private static function onAppKey(Agent $agent, string $provider, ?string $model): AIProviderInterface
+    {
         return self::makeProvider($agent, [
-            'provider' => $provider->value,
+            'provider' => strtolower($provider),
             'base_uri' => null,
             'key' => null,
             'model' => $model,
@@ -223,13 +232,7 @@ class AgentProviderService
         }
 
         try {
-            return self::makeProvider($agent, [
-                'provider' => AgentLlmProviderEnum::GEMINI->value,
-                'base_uri' => null,
-                'key' => null,
-                'model' => self::geminiModel($agent->app),
-                'parameters' => [],
-            ]);
+            return self::onAppKey($agent, AgentLlmProviderEnum::GEMINI->value, self::geminiModel($agent->app));
         } catch (ValidationException) {
             return null;
         }
@@ -259,13 +262,7 @@ class AgentProviderService
         $provider = Str::trimToNull((string) ($agent->app->get(AgentRunConfigurationEnum::SUMMARY_PROVIDER->value) ?? ''))
             ?? self::resolveProviderEnum($agent)->value;
 
-        return self::makeProvider($agent, [
-            'provider' => $provider,
-            'base_uri' => null,
-            'key' => null,
-            'model' => $model,
-            'parameters' => [],
-        ]);
+        return self::onAppKey($agent, $provider, $model);
     }
 
     public static function summaryProviderOrOwn(Agent $agent): AIProviderInterface
@@ -293,13 +290,7 @@ class AgentProviderService
                 default => null,
             };
 
-        return self::makeProvider($agent, [
-            'provider' => $provider->value,
-            'base_uri' => null,
-            'key' => null,
-            'model' => $model,
-            'parameters' => [],
-        ]);
+        return self::onAppKey($agent, $provider->value, $model);
     }
 
     /**
@@ -538,6 +529,14 @@ class AgentProviderService
     }
 
     /**
+     * Flash-Lite does not think and answers 400 to any thinking level or budget.
+     */
+    public static function geminiModelThinks(string $model): bool
+    {
+        return ! str_contains($model, 'flash-lite');
+    }
+
+    /**
      * The request body carries `generationConfig.thinkingConfig`; the app setting fills it when the
      * selected config did not.
      *
@@ -546,8 +545,7 @@ class AgentProviderService
      */
     private static function withGeminiThinking(array $parameters, Apps $app, string $model): array
     {
-        // Flash-Lite does not think and answers 400 to any thinking config.
-        if (isset($parameters['generationConfig']['thinkingConfig']) || str_contains($model, 'flash-lite')) {
+        if (isset($parameters['generationConfig']['thinkingConfig']) || ! self::geminiModelThinks($model)) {
             return $parameters;
         }
 
