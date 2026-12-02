@@ -157,7 +157,7 @@ class HandOffAction
             );
         }
 
-        $owner = $this->lead->owner ?? $this->lead->user;
+        $owner = $this->currentOwner();
         $notification = $this->createHandOffNotification($owner, $handOffType);
         $notification->setSubject('Lead Handoff Update - ' . $this->lead->people->name);
 
@@ -196,6 +196,11 @@ class HandOffAction
             }
         }
 
+        return $this->currentOwner();
+    }
+
+    private function currentOwner(): Users
+    {
         return $this->lead->owner ?? $this->lead->user;
     }
 

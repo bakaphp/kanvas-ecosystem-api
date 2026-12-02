@@ -92,7 +92,11 @@ class ImageMemoryMarkerTest extends TestCase
     {
         $message = new SocialMessage();
         $message->setRelation('files', new EloquentCollection([
-            new Filesystem(['url' => 'https://cdn.example/snap.jpg', 'name' => 'snap.jpg', 'file_type' => 'image/jpeg']),
+            new Filesystem([
+                'url' => 'https://cdn.example/snap.jpg',
+                'name' => 'snap.jpg',
+                'file_type' => 'image/jpeg',
+            ]),
         ]));
 
         $this->assertSame('[Attachment]', $this->salesMarker(['content' => 'here are the numbers'], $message));

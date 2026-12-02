@@ -17,6 +17,7 @@ use ReflectionMethod;
 use ReflectionProperty;
 use Tests\TestCase;
 use Tests\Traits\MakesAgents;
+use Tests\Traits\ManagesAppSettings;
 
 /**
  * Serial: app settings (Redis). Summaries are written by the agent's own provider unless the app names a
@@ -26,35 +27,27 @@ use Tests\Traits\MakesAgents;
 class AppSummaryModelOverrideTest extends TestCase
 {
     use MakesAgents;
+    use ManagesAppSettings;
 
     private Apps $kanvasApp;
-
-    private mixed $previousGeminiKey = null;
 
     protected function setUp(): void
     {
         parent::setUp();
 
         $this->kanvasApp = app(Apps::class);
-        $this->kanvasApp->del(AgentRunConfigurationEnum::SUMMARY_MODEL->value);
-        $this->kanvasApp->del(AgentRunConfigurationEnum::SUMMARY_PROVIDER->value);
-        $this->previousGeminiKey = $this->kanvasApp->get(ConfigurationEnum::GEMINI_KEY->value);
-
-        if (! is_string($this->previousGeminiKey) || $this->previousGeminiKey === '') {
-            $this->kanvasApp->set(ConfigurationEnum::GEMINI_KEY->value, 'test-only');
-        }
-    }
-
-    protected function tearDown(): void
-    {
+        $this->rememberAppSettings(
+            AgentRunConfigurationEnum::SUMMARY_MODEL->value,
+            AgentRunConfigurationEnum::SUMMARY_PROVIDER->value,
+        );
         $this->kanvasApp->del(AgentRunConfigurationEnum::SUMMARY_MODEL->value);
         $this->kanvasApp->del(AgentRunConfigurationEnum::SUMMARY_PROVIDER->value);
 
-        if (! is_string($this->previousGeminiKey) || $this->previousGeminiKey === '') {
-            $this->kanvasApp->del(ConfigurationEnum::GEMINI_KEY->value);
-        }
+        $geminiKey = $this->kanvasApp->get(ConfigurationEnum::GEMINI_KEY->value);
 
-        parent::tearDown();
+        if (! is_string($geminiKey) || $geminiKey === '') {
+            $this->setAppSettings([ConfigurationEnum::GEMINI_KEY->value => 'test-only']);
+        }
     }
 
     public function testWithoutASettingTheAgentsOwnProviderWritesTheSummary(): void
@@ -81,18 +74,13 @@ class AppSummaryModelOverrideTest extends TestCase
 
     public function testTheProviderAnAppNamesIsReadWhateverItsCase(): void
     {
-        $previousBedrockKey = $this->kanvasApp->get(ConfigurationEnum::BEDROCK_KEY->value);
-        $this->kanvasApp->set(ConfigurationEnum::BEDROCK_KEY->value, 'test-only');
-        $this->kanvasApp->set(AgentRunConfigurationEnum::SUMMARY_PROVIDER->value, 'Bedrock');
-        $this->kanvasApp->set(AgentRunConfigurationEnum::SUMMARY_MODEL->value, 'global.amazon.nova-2-lite-v1:0');
+        $this->setAppSettings([
+            ConfigurationEnum::BEDROCK_KEY->value => 'test-only',
+            AgentRunConfigurationEnum::SUMMARY_PROVIDER->value => 'Bedrock',
+            AgentRunConfigurationEnum::SUMMARY_MODEL->value => 'global.amazon.nova-2-lite-v1:0',
+        ]);
 
-        try {
-            $provider = $this->providerOf($this->summarization());
-        } finally {
-            is_string($previousBedrockKey) && $previousBedrockKey !== ''
-                ? $this->kanvasApp->set(ConfigurationEnum::BEDROCK_KEY->value, $previousBedrockKey)
-                : $this->kanvasApp->del(ConfigurationEnum::BEDROCK_KEY->value);
-        }
+        $provider = $this->providerOf($this->summarization());
 
         $this->assertInstanceOf(KanvasBedrock::class, $provider, 'a miscased provider must not fall back to Gemini');
         $this->assertSame('global.amazon.nova-2-lite-v1:0', $provider->getModel());

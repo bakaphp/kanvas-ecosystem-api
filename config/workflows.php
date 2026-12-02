@@ -57,6 +57,8 @@ return [
      * `trigger` (a WorkflowEnum value), `model`, `activity`, `name`, `async` (default true), and
      * `conditions` (WireRuleAction's shape, all of them must hold) to filter on plain values the
      * event carries. A company's own rule running the same activity replaces the app default.
+     * A failed or skipped run is always in the integration history; `log_success` (default false)
+     * records the successful ones too, for a behaviour whose result is not visible anywhere else.
      */
     'app_default_rules' => [
         [
@@ -111,6 +113,7 @@ return [
             'model' => Message::class,
             'activity' => DescribeMessageFilesActivity::class,
             'name' => 'Agents: describe the files of a message',
+            'log_success' => true,
         ],
         [
             'trigger' => WorkflowEnum::DELETED->value,

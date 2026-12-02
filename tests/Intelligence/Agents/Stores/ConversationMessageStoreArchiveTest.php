@@ -86,7 +86,10 @@ class ConversationMessageStoreArchiveTest extends TestCase
     {
         $this->store->archiveMessages($this->thread, [$this->idOf('one'), $this->idOf('two')]);
 
-        $this->assertEqualsCanonicalizing(['three', 'four'], $this->undatedContents($this->store->loadActive($this->thread)));
+        $this->assertEqualsCanonicalizing(
+            ['three', 'four'],
+            $this->undatedContents($this->store->loadActive($this->thread))
+        );
         $this->assertSame(4, $this->rows()->count());
         $this->assertSame(2, $this->rows()->whereNotNull('archived_at')->count());
     }

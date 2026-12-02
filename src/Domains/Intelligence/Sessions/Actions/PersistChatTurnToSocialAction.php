@@ -85,11 +85,11 @@ class PersistChatTurnToSocialAction
 
         // Use a unique tag per upload — AttachFilesystemAction replaces on tag collision, so
         // a shared "attachment" tag would let later uploads silently overwrite earlier ones.
-        $uploadedNamesByUrl = [];
+        $attachedUrls = [];
         foreach ($this->attachments as $filesystem) {
             $tag = $filesystem->name !== '' ? $filesystem->name : 'attachment-' . (string) $filesystem->getId();
             $incoming->addFile($filesystem, $tag);
-            $uploadedNamesByUrl[(string) $filesystem->url] = (string) $filesystem->name;
+            $attachedUrls[(string) $filesystem->url] = true;
         }
 
         // Client-provided URL media (already hosted on the CDN, not uploaded this turn) isn't in
@@ -99,7 +99,7 @@ class PersistChatTurnToSocialAction
         // was first uploaded) for the attachment tag so filesystem_entities mirrors the file's
         // actual name instead of the hashed URL basename.
         foreach ([...$this->images, ...$this->documents] as $url) {
-            if (isset($uploadedNamesByUrl[$url])) {
+            if (isset($attachedUrls[$url])) {
                 continue;
             }
 

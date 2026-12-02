@@ -405,6 +405,10 @@ replied to a payment worksheet the agent had never been shown).
 - **Skipped**: a file an agent sent (its own turns are replayed without their files), a company no
   active agent serves, and an app with `agent_attachment_descriptions_enabled = 0`. A file no model
   could describe is a FAILED run and stays to be described.
+- **Every run is in the integration history**, described ones included: the rule is installed with
+  `log_success` (`config/workflows.php`), since the engine otherwise records only failed and skipped
+  runs. Not wrapped in `executeIntegration(INTERNAL)`: that needs the company's own `internal`
+  integration and a default region, and returns without running when either is missing.
 - **Never gate on "the message is on a conversation"**: every writer saves the files before it puts
   the message on its channel and links it to the lead, so a fast worker would skip the file for good.
 - **The model is the app's cheapest that reads a picture**, not any agent's own
