@@ -106,7 +106,12 @@ class CustomerPoLineMatcher
                 ? [$chosen[$line->position], 'chosen', []]
                 : $this->variantFor($line, $found, $references);
 
+            [$unitsPerPack, $packKnown] = $this->unitsPerPack($line, $references);
+            $eaches = (float) $line->quantity * $unitsPerPack;
+
             if ($variant === null) {
+                $stated = $packKnown && $this->totalSettlesThePrice($line, $eaches);
+
                 $matched[] = new MatchedCustomerPoLine(
                     line: $line,
                     status: CustomerPoLineStatusEnum::UNKNOWN_ITEM,
@@ -115,6 +120,9 @@ class CustomerPoLineMatcher
                         $found['too_many_unknown'] => ['unknown_item', 'too_many_unknown_items'],
                         default => ['unknown_item'],
                     },
+                    unitsPerPack: $stated ? $unitsPerPack : 1,
+                    eaches: $stated ? $eaches : null,
+                    requestedEachPrice: $stated ? $this->requestedEachPrice($line, $unitsPerPack) : null,
                     candidates: $candidates,
                 );
 
@@ -122,8 +130,6 @@ class CustomerPoLineMatcher
             }
 
             $flags = [];
-            [$unitsPerPack, $packKnown] = $this->unitsPerPack($line, $references);
-            $eaches = (float) $line->quantity * $unitsPerPack;
 
             if (! $packKnown) {
                 $flags[] = 'needs_confirmation';
@@ -352,6 +358,15 @@ class CustomerPoLineMatcher
         }
 
         return [1, false];
+    }
+
+    /**
+     * Whether the line total says what the printed price is for, one each or one pack. A line with no product
+     * has no price of ours to fall back on, so it is billed in eaches only when the PO itself settles it.
+     */
+    private function totalSettlesThePrice(ParsedCustomerPoLine $line, float $eaches): bool
+    {
+        return $line->totalIsFor($eaches) || $line->totalIsFor((float) $line->quantity);
     }
 
     /**

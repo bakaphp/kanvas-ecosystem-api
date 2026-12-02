@@ -88,6 +88,61 @@ class CustomerPoInboxTest extends TestCase
         Notification::assertSentTo($this->user, CustomerPoIntakeNotification::class);
     }
 
+    /**
+     * A line with no product has no price of ours, so the order's total is the customer's own: in eaches when
+     * the PO states the count and its line total says what the price is for, as written when it does not.
+     */
+    public function testALineWithNoProductBillsWhatThePoStates(): void
+    {
+        $log = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => $this->customer->name,
+                'po_number' => '3849',
+                'line_items' => [
+                    [
+                        'sku' => 'NOT-OURS-1',
+                        'description' => 'Priced per unit',
+                        'qty' => 2,
+                        'quantity_unit' => '2 boxes - 6 items',
+                        'unit_price' => 2.50,
+                        'line_total' => 15.00,
+                    ],
+                    [
+                        'sku' => 'NOT-OURS-2',
+                        'description' => 'Priced per box',
+                        'qty' => 1,
+                        'quantity_unit' => '1 box - 3 items',
+                        'unit_price' => 12.00,
+                        'line_total' => 12.00,
+                    ],
+                    [
+                        'sku' => 'NOT-OURS-3',
+                        'description' => 'No line total to tell',
+                        'qty' => 1,
+                        'quantity_unit' => '1 box - 3 items',
+                        'unit_price' => 5.00,
+                    ],
+                ],
+            ],
+        ));
+
+        $this->assertSame(PdfIngestStatusEnum::ENTITY_CREATED, $log->status, (string) $log->rejected_reason);
+        $salesOrder = SalesOrder::query()->whereKey($log->linked_entity_id)->firstOrFail();
+        $lines = $salesOrder->lines()->orderBy('id')->get();
+
+        $this->assertSame([6.0, 3.0, 1.0], $lines->map(fn ($line): float => (float) $line->quantity)->all());
+        $this->assertSame([2.5, 4.0, 5.0], $lines->map(fn ($line): float => (float) $line->unit_price)->all());
+        $this->assertEqualsWithDelta(15.00 + 12.00 + 5.00, (float) $salesOrder->order_total, 0.001);
+        $this->assertSame([null, null, null], $lines->pluck('inventory_variant_id')->all());
+        $this->assertSame(2.0, (float) $lines[0]->match['line']['quantity'], 'What the customer wrote is kept.');
+        $this->assertSame(
+            ['line_1_product', 'line_2_product', 'line_3_product'],
+            $salesOrder->openDifferenceKeys()
+        );
+    }
+
     public function testAnInvoiceSentToThePoMailboxIsRefusedNotBilled(): void
     {
         $bills = Bill::query()->where('companies_id', $this->seller->getId())->count();
