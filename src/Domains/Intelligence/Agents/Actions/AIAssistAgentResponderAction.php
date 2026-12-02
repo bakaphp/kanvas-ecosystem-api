@@ -10,7 +10,6 @@ use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
-use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Override;
 
 class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
@@ -41,8 +40,6 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
             sourceChannel: $this->channel,
             sourceMessage: $this->message,
             persistConversation: false,
-            adkAppName: $this->aiAssistConfig(ConfigurationEnum::ADK_AI_ASSIST_APP_NAME),
-            adkBaseUrl: $this->aiAssistConfig(ConfigurationEnum::ADK_AI_ASSIST_BASE_URL),
         )->execute();
 
         $responseText = ChatHelper::extractTextFromResponse($responseContent);
@@ -58,17 +55,5 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
             'message' => $messageConversation,
             'responseText' => $responseContent,
         ];
-    }
-
-    /**
-     * AI Assist talks to its own ADK app (separate from the customer-facing orchestrator),
-     * so the target is read off the channel's company/app config, not the ADK defaults.
-     */
-    private function aiAssistConfig(ConfigurationEnum $key): ?string
-    {
-        $value = $this->channel->company->get($key->value)
-            ?? $this->channel->app->get($key->value);
-
-        return $value !== null && $value !== '' ? (string) $value : null;
     }
 }

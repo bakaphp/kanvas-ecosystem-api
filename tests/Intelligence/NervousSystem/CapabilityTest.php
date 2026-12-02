@@ -234,7 +234,7 @@ class CapabilityTest extends TestCase
     public function testGrantToolRejectsFrameworkMismatch(): void
     {
         $tool = $this->createTool(['neuron']);
-        $agent = $this->createAgent('adk');
+        $agent = $this->createAgent('laravel');
 
         $this->expectException(ValidationException::class);
 

@@ -8,8 +8,10 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\KanvasGenericNeuronAgent;
 use Kanvas\Intelligence\Enums\AgentEnum;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
@@ -35,7 +37,10 @@ class SetupVoiceWorkflowCommand extends Command
 
         $this->info("Setting up voice workflow for app [{$app->name}] company [{$company->name}]...");
 
-        $agentType = $this->resolveADKAgentType($app);
+        $agentType = AgentType::forHandler(KanvasGenericNeuronAgent::class, $app)
+            ?? throw new ValidationException(
+                'The generic Neuron agent type is not synced. Run kanvas:intelligence:sync-agent-types first.'
+            );
 
         $this->setupInternalIntegration($app, $company);
         $mainAgent = $this->setupAgent(
@@ -70,30 +75,6 @@ class SetupVoiceWorkflowCommand extends Command
         $this->line('  5. VoiceBridge API key must be set on the app: $app->set("voice_bridge_api_key", "...")');
     }
 
-    private function resolveADKAgentType(Apps $app): AgentType
-    {
-        $agentType = AgentType::fromApp($app)->where('name', 'ADKAgent')->first();
-
-        if ($agentType) {
-            return $agentType;
-        }
-
-        $agentType = new AgentType();
-        $agentType->apps_id = $app->getId();
-        $agentType->name = 'ADKAgent';
-        $agentType->handler = 'Kanvas\\Intelligence\\Agents\\Types\\ADKAgent';
-        $agentType->role = [];
-        $agentType->multi_agent_list = [];
-        $agentType->is_active = true;
-        $agentType->is_published = false;
-        $agentType->is_multi_agent = false;
-        $agentType->saveOrFail();
-
-        $this->info("  [CREATED] AgentType [ADKAgent] id={$agentType->getId()} for app [{$app->name}]");
-
-        return $agentType;
-    }
-
     private function setupAgent(
         Apps $app,
         Companies $company,
@@ -107,13 +88,7 @@ class SetupVoiceWorkflowCommand extends Command
             ->first();
 
         if ($agent) {
-            if ($agent->agent_type_id !== $agentType->getId()) {
-                $agent->agent_type_id = $agentType->getId();
-                $agent->saveOrFail();
-                $this->info("  [UPDATED] Agent [{$name}] agent_type fixed to ADKAgent (id={$agentType->getId()})");
-            } else {
-                $this->line("  [OK] Agent [{$name}] already exists with correct agent_type");
-            }
+            $this->line("  [OK] Agent [{$name}] already exists");
 
             return $agent;
         }

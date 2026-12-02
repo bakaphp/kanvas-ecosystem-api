@@ -110,7 +110,7 @@ class CheckAgentRuntimeHealthCommand extends Command
         });
     }
 
-    // In-process providers (Neuron/Laravel/ADK) don't have containers to probe — their "health"
+    // In-process providers (Neuron/Laravel) don't have containers to probe — their "health"
     // is whether the Agent row is active. We reconcile by walking those agents and flipping
     // awake_state via the same transitioner the runtime probe uses, so dashboards see uniform
     // ledger events regardless of provider type.

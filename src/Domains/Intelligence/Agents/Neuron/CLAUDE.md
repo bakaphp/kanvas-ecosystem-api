@@ -563,8 +563,8 @@ hand-off answers.
 
 The `Types/{BaseAgent,CRMAgent,InventoryAgent,SocialCreatorAgent,SocialEngagementAgent}` lineage is
 gone; `2026_10_04_000000_repoint_legacy_neuron_agent_types` points their `agent_types.handler` rows at
-`KanvasGenericNeuronAgent`. `OpenClawAgentHandler`, `ADKAgent` and `ClaudeManagedAgentHandler` in the
-same folder are runtime handlers, not Neuron agents, and stay.
+`KanvasGenericNeuronAgent`. `OpenClawAgentHandler` and `ClaudeManagedAgentHandler` in the same folder
+are runtime handlers, not Neuron agents, and stay.
 
 ## Test doubles
 

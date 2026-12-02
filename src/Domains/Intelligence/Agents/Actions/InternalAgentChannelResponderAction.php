@@ -22,7 +22,7 @@ use Override;
 /**
  * Internal (non-connector) channel responder. Unlike RuntimeAgentChannelResponderAction (which
  * only resolves OpenClaw/Hermes deployments), this routes through AgentChatKernel so every backend
- * works — Neuron, Laravel, ADK, Runtime.
+ * works — Neuron, Laravel, Runtime.
  */
 class InternalAgentChannelResponderAction extends AbstractAgentChannelResponderAction
 {

@@ -135,7 +135,6 @@ Customer ─── inbound ──▶ Communication webhook (ProcessCommunication
                          AgentChatKernel — routes on $agent
                          ├── isContainerRuntime()        → RunRuntimeChatAction   (OpenClaw, Hermes)
                          ├── instanceof KanvasLaravelAgent → RunLaravelAgentChatAction
-                         ├── instanceof ADKAgent           → RunADKChatAction
                          └── default (Neuron-shaped)       → RunNeuronChatAction
                          │
                          │ returns response string
@@ -155,7 +154,7 @@ own responder action on the same base class.
 | Concern | Path |
 |---|---|
 | Kernel entry point | `Actions/Chat/AgentChatKernel.php` |
-| Per-backend chat runners | `Actions/Chat/Run{ADK,Laravel,Neuron,Runtime}ChatAction.php` |
+| Per-backend chat runners | `Actions/Chat/Run{Laravel,Neuron,Runtime}ChatAction.php` |
 | Base class for connector reply actions | `Actions/BaseAgentChannelReplyAction.php` |
 | The reply action for every messaging provider | `src/Domains/Communication/Messages/Actions/AgentChannelResponderAction.php` |
 | Sending a filed reply (also on approval) | `src/Domains/Communication/Messages/Actions/DeliverAgentReplyAction.php` |
@@ -164,19 +163,17 @@ own responder action on the same base class.
 | Shared tool traits (resolve-or-error, context, admin-guard) | `Neuron/Tools/Traits/` |
 | Laravel-AI agents | `Laravel/` |
 | Runtime handlers (OpenClaw, Hermes) | `Types/OpenClawAgentHandler.php` + connector dirs |
-| ADK handler (wraps Google ADK HTTP) | `Types/ADKAgent.php` + `Services/GoogleADKService.php` |
 | Test stubs | `tests/Stubs/Intelligence/{SalesNeuronAgentStub,FakeNeuronProvider}.php` |
 
-## The four backends
+## The three backends
 
 | Backend | Detection | Memory |
 |---|---|---|
 | **Runtime** (OpenClaw, Hermes) | `$agent->isContainerRuntime()` | Remote, inside the tenant container |
 | **Laravel** | `instanceof KanvasLaravelAgent` | Local DB, `agent_history` keyed by `(agent_id, entity_namespace, entity_id)` |
-| **ADK** | `instanceof ADKAgent` | Remote, on Google ADK server, keyed by `(userId, sessionId)` |
 | **Neuron** | fallthrough (any handler — typically `BaseKanvasAgent`) | Local DB, `messages` polymorphic by entity, optionally filtered by `thread_id` |
 
-All four `Run*ChatAction` classes take `(Agent, ?Session, string $message, ..., Users)` and return a `string`. The kernel's contract.
+All three `Run*ChatAction` classes take `(Agent, ?Session, string $message, ..., Users)` and return a `string`. The kernel's contract.
 
 ## Kernel contract (`AgentChatKernel`)
 
@@ -206,7 +203,6 @@ of the turn, when the turn's `user` cannot say. See "Who is on the other side of
 pass them by name.
 
 **`sourceChannel` / `sourceMessage` (connector path AND any other rollup caller):**
-- ADK uses them to compute its remote `userId` exactly the way `ADKAgent::chat()` does today (preserves remote session identity — without this, ADK conversations silently fork to a different memory key).
 - Neuron 4 requires a thread id on every run, so the kernel always calls `setThreadId`; `sourceChannel !== null` decides **which** id (`AgentChatKernel::threadId()`). With a channel the thread is the session **entity's own uuid** (the Lead's / People's; `entity:<class>:<id>` for one without a uuid), so every channel and every session of that prospect share one thread and `EntityRollupMessageStore` loads the whole rollup. Without a channel the thread is the session uuid and the store filters to that session.
 
 **Pass `sourceChannel: $session->channel` from any cron/queue-driven caller that needs cross-session history.** Today: connector channel responders (×6) and `FollowUpLeadAction`. Omitting it threads by session uuid, which filters the agent's history to that one session — typically zero useful messages for a cron-spawned agent that didn't originate the prior conversation. The bug surfaces as the agent producing literal-template-copy output because the LLM gets no meaningful prior turns. `WakeAgentForPlanJob` and `AgentReceiverJob` haven't been audited for this yet — check whether they need the same fix.

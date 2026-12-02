@@ -16,8 +16,6 @@ use Kanvas\Intelligence\Agents\Services\ModelPricingCalculator;
  * Daily rollup of Neuron/Laravel token usage (recorded per-turn in
  * agent_conversation_messages) into agent_usage_snapshots, so the agent_id-keyed
  * AgentCostService sees in-process backends alongside container runtimes.
- *
- * ADK is excluded — it's metered remotely, so rolling it up here would double-count.
  */
 class RollupLocalAgentUsageAction
 {

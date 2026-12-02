@@ -263,11 +263,10 @@ class BaseAgentChannelReplyAction
             new MarkLeadMessagesAsRespondedAction($lead, $newMessage, $message)->execute();
             new NotifyLeadStakeholdersService($lead)->onAgentReply($newMessage, isHuman: false);
 
-            // ADK is left alone: its remote memory depends on the per-protocol channel only.
             // Internal channels (the rep talking to the agent about the lead) opt out through
             // $mirrorsReplyToLeadChannels: that chatter is not a delivery and must not land in
             // the customer-facing lead conversation.
-            if ($this->mirrorsReplyToLeadChannels && ! $this->agent->isAdk()) {
+            if ($this->mirrorsReplyToLeadChannels) {
                 new LeadChannelService()->recordOnLeadAndPerson($newMessage, $lead, $user);
             }
         }

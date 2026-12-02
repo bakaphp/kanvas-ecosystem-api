@@ -21,7 +21,6 @@ enum ConfigurationEnum: string
     case ALLOW_CALL_APPOINTMENTS = 'allow_call_appointments';
     case GIF_DURATION_SECONDS = 'engagement_gif_duration_seconds';
     case ENABLE_VIDEO_GIF_GENERATION = 'engagement_enable_video_gif_generation';
-    case DATE_ADK_AGENT_RESPONSES = 'date_adk_agent_responses';
     case CHANNEL_ORDER = 'guild_channel_order';
     case FOLLOW_UP_ON_IS_CONTACTED = 'follow_up_on_is_contacted';
     case DEFAULT_SELECTED_CHANNEL = 'guild_default_selected_channel';

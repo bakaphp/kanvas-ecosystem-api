@@ -16,7 +16,7 @@ use Tests\TestCase;
 
 /**
  * Exercises the in-process branch of `kanvas:agent-runtime-check-health` —
- * agents with provider=neuron/laravel/adk have no AgentDeployment; their awake_state
+ * agents with provider=neuron/laravel have no AgentDeployment; their awake_state
  * is reconciled from `is_active` directly via the shared AgentAwakeStateWriterService.
  */
 class InProcessAgentAwakeStateReconcileTest extends TestCase
