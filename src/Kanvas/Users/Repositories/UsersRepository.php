@@ -25,11 +25,15 @@ use Kanvas\Users\Models\UsersAssociatedCompanies;
 class UsersRepository
 {
     /**
-     * findUsersByIds
+     * @param int[] $users user ids
+     * @return Collection<int, Users>
      * @psalm-suppress MixedReturnStatement
      */
-    public static function findUsersByArray(array $users, AppInterface $app, ?CompanyInterface $company = null): Collection
-    {
+    public static function findUsersByArray(
+        array $users,
+        AppInterface $app,
+        ?CompanyInterface $company = null
+    ): Collection {
         return self::appUsersQuery($app)
             ->when($company, function ($query, $company) {
                 $query->where('users_associated_apps.companies_id', $company->getKey());
@@ -45,7 +49,6 @@ class UsersRepository
     public static function findAppUsersByUuids(array $uuids, AppInterface $app): Collection
     {
         return self::appUsersQuery($app)
-            ->where('users_associated_apps.is_deleted', StateEnums::NO->getValue())
             ->whereIn('users.uuid', $uuids)
             ->get();
     }
@@ -55,6 +58,7 @@ class UsersRepository
         return Users::select('users.*')
             ->join('users_associated_apps', 'users_associated_apps.users_id', 'users.id')
             ->where('users_associated_apps.apps_id', $app->getId())
+            ->where('users_associated_apps.is_deleted', StateEnums::NO->getValue())
             ->groupBy('users.id');
     }
 
