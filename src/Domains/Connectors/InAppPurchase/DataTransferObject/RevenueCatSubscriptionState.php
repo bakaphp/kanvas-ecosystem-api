@@ -49,8 +49,7 @@ final readonly class RevenueCatSubscriptionState
         $givesAccess = ! empty($subscription['gives_access']);
         $isPaused = $status === RevenueCatSubscriptionStatusEnum::PAUSED
             || $autoRenewal === RevenueCatAutoRenewalStatusEnum::WILL_PAUSE;
-        $periodEnd = self::msDate($subscription['ends_at'] ?? $subscription['current_period_ends_at'] ?? null)
-            ?? ($isPaused ? now() : null);
+        $periodEnd = self::v2PeriodEnd($subscription) ?? ($isPaused ? now() : null);
 
         if ($periodEnd === null) {
             return null;
@@ -167,6 +166,14 @@ final readonly class RevenueCatSubscriptionState
     public static function eventTime(array $event): Carbon
     {
         return self::msDate($event['event_timestamp_ms'] ?? null) ?? now();
+    }
+
+    /**
+     * @param array<string, mixed> $subscription an API v2 subscription
+     */
+    public static function v2PeriodEnd(array $subscription): ?Carbon
+    {
+        return self::msDate($subscription['ends_at'] ?? $subscription['current_period_ends_at'] ?? null);
     }
 
     private static function msDate(mixed $value): ?Carbon

@@ -319,7 +319,7 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
         $customer = $this->customerFor($user);
         $config = $customer->config ?? [];
         $lastEvent = $config['events'][$lineageId] ?? [];
-        $isNewerEvent = (int) ($event['event_timestamp_ms'] ?? 0) >= (int) ($lastEvent['timestamp_ms'] ?? 0);
+        $isNewerEvent = ! $this->isOlderThan($event, $lastEvent);
 
         $customer->stripe_id = $lineageId;
         $customer->config = [
@@ -385,6 +385,15 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
             return true;
         }
 
+        return $this->isOlderThan($event, $lastEvent);
+    }
+
+    /**
+     * @param array<string, mixed> $event
+     * @param array<string, mixed> $lastEvent the entry recorded in the customer's config.events
+     */
+    private function isOlderThan(array $event, array $lastEvent): bool
+    {
         return (int) ($event['event_timestamp_ms'] ?? 0) < (int) ($lastEvent['timestamp_ms'] ?? 0);
     }
 

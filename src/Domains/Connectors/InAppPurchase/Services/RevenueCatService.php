@@ -112,9 +112,9 @@ class RevenueCatService
      */
     private function accessExtensionFor(string $customerId, array $subscription): ?Carbon
     {
-        $periodEnd = self::periodEnd($subscription);
+        $periodEnd = RevenueCatSubscriptionState::v2PeriodEnd($subscription);
 
-        if (empty($subscription['gives_access']) || ($periodEnd !== 0 && $periodEnd > now()->getTimestampMs())) {
+        if (empty($subscription['gives_access']) || $periodEnd?->isFuture()) {
             return null;
         }
 
@@ -235,7 +235,7 @@ class RevenueCatService
      */
     private static function periodEnd(array $subscription): int
     {
-        return (int) ($subscription['ends_at'] ?? $subscription['current_period_ends_at'] ?? 0);
+        return RevenueCatSubscriptionState::v2PeriodEnd($subscription)?->getTimestampMs() ?? 0;
     }
 
     protected function secretKey(): string
