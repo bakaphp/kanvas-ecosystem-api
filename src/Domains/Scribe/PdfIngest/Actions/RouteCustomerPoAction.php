@@ -53,8 +53,13 @@ class RouteCustomerPoAction
             ))->execute();
         } catch (Throwable $e) {
             report($e);
+            // A ValidationException is written for a person. Anything else (a database error and its SQL, a
+            // provider's message) stays in the report: this reason is mailed to the owner and shown on the screen.
             $this->log->status = PdfIngestStatusEnum::FAILED;
-            $this->log->rejected_reason = 'The PO could not be turned into a sales order: ' . $e->getMessage();
+            $this->log->rejected_reason = $e instanceof ValidationException
+                ? "The PO could not be turned into a sales order: {$e->getMessage()}"
+                : 'The PO could not be turned into a sales order because of an error on our side. '
+                    . 'It has been reported. Send it again to try again.';
 
             return;
         }

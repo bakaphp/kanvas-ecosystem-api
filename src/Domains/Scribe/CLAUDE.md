@@ -420,6 +420,7 @@ interchangeable: which one a document is sent to decides what it becomes.
 | Customer PO | a task for the AR agent, **no sales order** | a sales order to review, matched to the catalog and priced |
 | A document the model never read (file not fetched, every provider failed or timed out) | `failed`, reported to Sentry, the approver gets a mail (`InboxUnreadDocumentNotification`) | `failed`, reported to Sentry, kept as a `customer_po` so it waits in "Needs attention"; the owner's mail as for any PO |
 | A file type nobody can read | `failed`, the approver gets the mail, **not** reported | `failed`, not reported, does not wait |
+| A reason shown to a person (`rejected_reason`) | plain words; an exception's own message never goes in it | the same, and a duplicate names the order |
 | Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
 | Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
 

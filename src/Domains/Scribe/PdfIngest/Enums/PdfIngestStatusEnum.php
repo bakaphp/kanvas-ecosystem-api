@@ -25,6 +25,8 @@ namespace Kanvas\Scribe\PdfIngest\Enums;
  *   routed_to_ar              → a customer document (remittance, PO, credit request) handed to the AR agent
  *   rejected_unknown          → not an accounting doc; ingest rejected with reason
  *   failed                    → extractor errored, classification failed, attach failed, etc.
+ *   dismissed                 → a person took a waiting customer PO off the list (spam, a wrong attachment, the
+ *                                customer will send it again); the same file sent again is read again
  */
 enum PdfIngestStatusEnum: string
 {
@@ -38,4 +40,5 @@ enum PdfIngestStatusEnum: string
     case ROUTED_TO_AR = 'routed_to_ar';
     case REJECTED_UNKNOWN = 'rejected_unknown';
     case FAILED = 'failed';
+    case DISMISSED = 'dismissed';
 }

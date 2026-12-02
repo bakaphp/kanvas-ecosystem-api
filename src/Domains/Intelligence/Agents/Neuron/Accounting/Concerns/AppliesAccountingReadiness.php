@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Accounting\Concerns;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CheckAccountingSetupTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ConfigureEcfRangeTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\DismissWaitingCustomerPoTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListEcfRangesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolveCustomerPoLineTool;
@@ -91,6 +92,7 @@ trait AppliesAccountingReadiness
 
         return $this->addToolContext([
             new ListWaitingCustomerPosTool(),
+            new DismissWaitingCustomerPoTool(),
             new SubmitCustomerPoTool(),
             new ResolveCustomerPoLineTool(),
             new AdjustCustomerPoLinesTool(),

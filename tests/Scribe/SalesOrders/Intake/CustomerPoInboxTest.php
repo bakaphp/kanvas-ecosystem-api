@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\DismissWaitingCustomerPoTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosTool;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\PdfIngest\Actions\ProcessAccountingPdfAction;
@@ -20,6 +21,7 @@ use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
 use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
+use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoSubmission;
@@ -241,6 +243,166 @@ class CustomerPoInboxTest extends TestCase
         $this->assertSame($second->linked_entity_id, $first->refresh()->linked_entity_id);
     }
 
+    /**
+     * Cancelling is how a PO that came in wrong is rejected: its order stays on record, and the same PO, by
+     * file or by number, is received again as a new order.
+     */
+    public function testACancelledOrderLetsTheSamePoBeReceivedAgain(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $file = $this->file('pdf');
+        $po = new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => $this->customer->name,
+                'po_number' => '4100',
+                'line_items' => [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]],
+            ],
+        );
+
+        $first = $this->ingest('pdf', $po, file: $file);
+        $rejected = SalesOrder::query()->whereKey($first->linked_entity_id)->firstOrFail();
+        $sentAgain = $this->ingest('pdf', $po, file: $file);
+
+        $this->assertSame(PdfIngestStatusEnum::IGNORED_DUPLICATE, $sentAgain->status);
+        $this->assertSame($rejected->getId(), (int) $sentAgain->linked_entity_id);
+        $this->assertSame(
+            "Already received: this file is sales order {$rejected->order_number}.",
+            $sentAgain->rejected_reason
+        );
+
+        new CancelSalesOrderAction($rejected, 'The quantities were wrong')->execute();
+        $afterCancel = $this->ingest('pdf', $po, file: $file);
+
+        $this->assertSame(
+            PdfIngestStatusEnum::ENTITY_CREATED,
+            $afterCancel->status,
+            (string) $afterCancel->rejected_reason
+        );
+        $this->assertNotSame($rejected->getId(), (int) $afterCancel->linked_entity_id);
+        $received = SalesOrder::query()->whereKey($afterCancel->linked_entity_id)->firstOrFail();
+        $this->assertSame('4100', $received->customer_po_number, 'The cancelled order no longer holds the PO number.');
+        $this->assertSame('4100', $rejected->fresh()->customer_po_number, 'And it keeps it on record.');
+    }
+
+    public function testAWaitingPoIsDismissedAndTheSameFileIsThenReadAgain(): void
+    {
+        $black = $this->variant('4511338002490');
+        $file = $this->file('pdf');
+        $po = new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => 'Nobody We Know',
+                'line_items' => [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]],
+            ],
+        );
+        $waiting = $this->ingest(
+            'pdf',
+            $po,
+            from: 'someone@nowhere.test',
+            file: $file
+        );
+
+        $dismissed = $this->dismissTool()->__invoke($waiting->getKey(), 'They will send a corrected PO');
+
+        $this->assertTrue($dismissed['success'], json_encode($dismissed));
+        $waiting->refresh();
+        $this->assertSame(PdfIngestStatusEnum::DISMISSED, $waiting->status);
+        $this->assertSame('Dismissed: They will send a corrected PO', $waiting->rejected_reason);
+        $this->assertStringContainsString('Nobody We Know', $waiting->inbound_metadata['dismissed']['waited_for']);
+        $this->assertSame($this->user->getId(), $waiting->inbound_metadata['dismissed']['users_id']);
+        $this->assertSame([], $this->waitingIds());
+        $this->assertFalse($this->dismissTool()->__invoke($waiting->getKey(), 'Twice')['success']);
+
+        $sentAgain = $this->ingest(
+            'pdf',
+            $po,
+            from: 'someone@nowhere.test',
+            file: $file
+        );
+
+        $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $sentAgain->status, 'A dismissed row is not a duplicate.');
+        $this->assertSame([$sentAgain->getKey()], $this->waitingIds());
+    }
+
+    public function testTheScreenDismissesAWaitingPoAndListsTheInboxHistory(): void
+    {
+        $black = $this->variant('4511338002490');
+        $this->clientPrices([$black->barcode => 2.90]);
+        $made = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => $this->customer->name,
+                'po_number' => '4200',
+                'line_items' => [['upc' => $black->barcode, 'qty' => 3, 'unit_price' => 2.90]],
+            ],
+        ));
+        $waiting = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: [
+                'customer_name' => 'Nobody We Know',
+                'line_items' => [['description' => 'Something', 'qty' => 1]],
+            ],
+        ), from: 'someone@nowhere.test');
+        $onTheAccountingInbox = $this->ingest('pdf', new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 0.95,
+            extracted: ['customer_name' => $this->customer->name],
+        ), customerPoInbox: false);
+        $seller = ['X-Kanvas-Location' => $this->seller->defaultBranch->uuid];
+
+        $dismissed = $this->graphQL(
+            'mutation ($id: ID!) {
+                dismissScribeCustomerPoWaiting(id: $id, reason: "Spam") { id status rejected_reason }
+            }',
+            ['id' => $waiting->getKey()],
+            headers: $seller
+        )->json('data.dismissScribeCustomerPoWaiting');
+
+        $this->assertSame('DISMISSED', $dismissed['status']);
+        $this->assertSame('Dismissed: Spam', $dismissed['rejected_reason']);
+
+        $history = $this->graphQL(
+            '{ scribeCustomerPoInboxHistory(orderBy: [{ column: ID, order: ASC }]) {
+                data { id inbox status rejected_reason sales_order { order_number document_status } }
+            } }',
+            headers: $seller
+        )->json('data.scribeCustomerPoInboxHistory.data');
+
+        $this->assertSame(
+            [(string) $made->getKey(), (string) $waiting->getKey()],
+            array_column($history, 'id'),
+            'A document that came in on the accounting inbox is not part of the PO inbox history.'
+        );
+        $this->assertNotContains((string) $onTheAccountingInbox->getKey(), array_column($history, 'id'));
+        $this->assertSame(['CUSTOMER_PO', 'CUSTOMER_PO'], array_column($history, 'inbox'));
+        $this->assertSame(['ENTITY_CREATED', 'DISMISSED'], array_column($history, 'status'));
+        $this->assertSame(
+            SalesOrder::query()->whereKey($made->linked_entity_id)->value('order_number'),
+            $history[0]['sales_order']['order_number']
+        );
+        $this->assertNull($history[1]['sales_order']);
+    }
+
+    /**
+     * The reason on the row is mailed to the owner and shown on the screen: an exception's own words (a database
+     * error and its SQL, a file URL, a provider's message) never go in it.
+     */
+    public function testAFailureOnOurSideNeverShowsItsOwnWordsToAPerson(): void
+    {
+        $log = $this->ingest('csv', null);
+
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
+        $this->assertStringContainsString('error on our side', (string) $log->rejected_reason);
+        $this->assertStringNotContainsString('example.test', (string) $log->rejected_reason);
+        $this->assertStringNotContainsString('SQLSTATE', (string) $log->rejected_reason);
+    }
+
     public function testAWaitingPoIsListedAndLeavesTheListOnceItsClientIsNamed(): void
     {
         $black = $this->variant('4511338002490');
@@ -363,6 +525,11 @@ class CustomerPoInboxTest extends TestCase
             ->all();
     }
 
+    private function dismissTool(): DismissWaitingCustomerPoTool
+    {
+        return new DismissWaitingCustomerPoTool()->withContext($this->kanvasApp, $this->seller, $this->user);
+    }
+
     private function waitingTool(): ListWaitingCustomerPosTool
     {
         return new ListWaitingCustomerPosTool()->withContext($this->kanvasApp, $this->seller, $this->user);
@@ -376,7 +543,8 @@ class CustomerPoInboxTest extends TestCase
         ?PdfClassificationResult $classified,
         ?string $from = null,
         ?Filesystem $file = null,
-        ?Throwable $failure = null
+        ?Throwable $failure = null,
+        bool $customerPoInbox = true
     ): PdfIngestLog {
         $classifier = new FakePdfClassifier();
 
@@ -395,7 +563,7 @@ class CustomerPoInboxTest extends TestCase
                 pdf: $file ?? $this->file($fileType),
                 messageId: 'po-inbox-' . uniqid(),
                 fromEmail: $from ?? 'Buyer <' . $this->clientCompany->email . '>',
-                customerPoInbox: true,
+                customerPoInbox: $customerPoInbox,
                 notifyUser: $this->user,
             ),
             user: $this->user,

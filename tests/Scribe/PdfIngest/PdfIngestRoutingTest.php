@@ -311,7 +311,12 @@ class PdfIngestRoutingTest extends TestCase
         $log = $this->ingestFailing(new RuntimeException('Gemini timeout'));
 
         $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
-        $this->assertStringContainsString('Gemini timeout', (string) $log->rejected_reason);
+        $this->assertStringContainsString('could not be read', (string) $log->rejected_reason);
+        $this->assertStringNotContainsString(
+            'Gemini timeout',
+            (string) $log->rejected_reason,
+            'The exception is for the report.'
+        );
     }
 
     /**
@@ -332,7 +337,8 @@ class PdfIngestRoutingTest extends TestCase
             new AccountingSetupStateService()->approverOrOwner($this->company),
             InboxUnreadDocumentNotification::class,
             fn (InboxUnreadDocumentNotification $mail): bool => $mail->getData()['inbox_log_id'] === $log->getKey()
-                && str_contains($mail->getEmailContent(), 'Could not connect to AI provider')
+                && str_contains($mail->getEmailContent(), 'could not be read')
+                && ! str_contains($mail->getEmailContent(), 'Could not connect to AI provider')
         );
     }
 
