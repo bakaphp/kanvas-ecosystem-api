@@ -39,9 +39,11 @@ class ReadChannelWindowTool extends Tool
         . 'Call it before judging a single message — a line out of a group conversation usually only '
         . 'makes sense next to the ones around it. Defaults to the channel the record you were woken '
         . 'on belongs to, so you can normally call it with no arguments; name another one by channel_id, '
-        . 'or by channel with its name (#ops) or Slack id (C0B4P1CH1ME). Long messages come back '
-        . 'truncated; use read_message_content for the full text of one. Re-reading a window you '
-        . 'already read this turn returns nothing new — read it once, then act on it.';
+        . 'or by channel with its name (#ops) or Slack id (C0B4P1CH1ME). For what was posted on a '
+        . 'project (meeting transcripts, emails, replies) pass its project_id. Long messages come back '
+        . 'truncated; use read_message_content for the full text of one. Each message lists its attached '
+        . 'files with their filesystem_id: a meeting keeps its full transcript in one. Re-reading a window '
+        . 'you already read this turn returns nothing new — read it once, then act on it.';
 
     public const int DEFAULT_LIMIT = 25;
     public const int MAX_LIMIT = 100;
@@ -68,10 +70,12 @@ class ReadChannelWindowTool extends Tool
     public function getRunKey(): string
     {
         $channelId = (int) $this->getInput('channel_id');
+        $projectId = (int) $this->getInput('project_id');
         $reference = $this->channelReference($this->getInput('channel'));
 
         return $this->getName() . ':' . match (true) {
             $channelId > 0 => (string) $channelId,
+            $projectId > 0 => 'project-' . $projectId,
             $reference !== '' => $reference,
             default => 'in-scope',
         };
@@ -104,39 +108,60 @@ class ReadChannelWindowTool extends Tool
                     . ', maximum ' . self::MAX_LIMIT . '.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'project_id',
+                type: PropertyType::INTEGER,
+                description: 'Read the feed of this project instead of a channel.',
+                required: false,
+            ),
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(?int $channel_id = null, ?string $channel = null, ?int $limit = null): array
-    {
+    public function __invoke(
+        ?int $channel_id = null,
+        ?string $channel = null,
+        ?int $limit = null,
+        ?int $project_id = null
+    ): array {
         $limit = $this->clampLimit($limit, self::DEFAULT_LIMIT, self::MAX_LIMIT);
         $reference = $this->channelReference($channel);
+        $project_id = (int) $project_id > 0 ? $project_id : null;
 
         return $this->oncePerTurn(
             [
                 'channel_id' => $channel_id,
                 'channel' => $reference,
+                'project_id' => $project_id,
                 'limit' => $limit,
             ],
-            fn (): array => $this->read($channel_id, $reference, $limit),
+            fn (): array => $this->read(
+                $channel_id,
+                $reference,
+                $project_id,
+                $limit
+            ),
         );
     }
 
     /**
      * @return array<string, mixed>
      */
-    private function read(?int $channelId, string $reference, int $limit): array
-    {
+    private function read(
+        ?int $channelId,
+        string $reference,
+        ?int $projectId,
+        int $limit
+    ): array {
         if (! $this->hasTenantContext()) {
             return $this->channelToolWithoutTenant('channel read');
         }
 
-        $channel = $channelId === null && $reference === ''
+        $channel = $channelId === null && $reference === '' && $projectId === null
             ? $this->channelOfRecordInScope()
-            : $this->resolveChannelOrError($channelId, $reference);
+            : $this->resolveChannelOrError($channelId, $reference, $projectId);
 
         if ($channel === null) {
             return [
@@ -162,7 +187,7 @@ class ReadChannelWindowTool extends Tool
             'channel_id' => $channel->getId(),
             'channel' => $channel->name,
             'returned' => $messages->count(),
-            'messages' => $messages->map(fn (Message $message): array => $this->describeChannelMessage($message))->all(),
+            'messages' => $this->describeChannelMessages($messages),
         ];
     }
 

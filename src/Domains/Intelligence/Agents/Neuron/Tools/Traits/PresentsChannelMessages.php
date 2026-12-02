@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
@@ -33,6 +35,24 @@ trait PresentsChannelMessages
     }
 
     /**
+     * @param Collection<int, Message> $messages
+     * @return list<array<string, mixed>>
+     */
+    protected function describeChannelMessages(Collection $messages): array
+    {
+        $messages->load('files');
+
+        return $messages
+            ->map(fn (Message $message): array => $this->describeChannelMessage($message))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The files ride along because a long message keeps its full text in one: a meeting on a project
+     * is a short digest plus the transcript as a file, and an agent shown only the digest reports
+     * that no transcript exists.
+     *
      * @return array<string, mixed>
      */
     protected function describeChannelMessage(Message $message): array
@@ -47,6 +67,13 @@ trait PresentsChannelMessages
             'created_at' => (string) $message->created_at,
             'text' => Str::limit($text, self::PREVIEW_CHARS),
             'truncated' => mb_strlen($text) > self::PREVIEW_CHARS,
+            'files' => $message->files
+                ->map(fn (Filesystem $file): array => [
+                    'filesystem_id' => (int) $file->getId(),
+                    'file_name' => $file->name,
+                ])
+                ->values()
+                ->all(),
         ];
     }
 }

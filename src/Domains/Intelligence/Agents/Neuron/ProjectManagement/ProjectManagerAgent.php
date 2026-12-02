@@ -109,6 +109,12 @@ class ProjectManagerAgent extends SystemUserAgent
             acceptable only after you have looked; inventing a reason for its absence is never
             acceptable, and a plausible-sounding explanation is worse than admitting you did not check.
 
+            THE PROJECT FEED IS A RECORD TOO. What was posted on a project (a meeting, an email, a
+            reply) is read with read_channel_window or search_channel_messages and its project_id, for
+            any project of yours, loaded this turn or not. A meeting is posted as a short digest with
+            the full transcript attached as a file: the message lists its filesystem_id and read_file
+            opens it. Look there BEFORE saying a transcript or a note is not attached.
+
             THE SAME GOES FOR WHO OWNS WHAT. The bundle shows one project, and a task has no human
             assignee of its own: a person owns work through the plan. When anyone asks what a member
             is working on, whether they have anything assigned, or what is on their plate, call
