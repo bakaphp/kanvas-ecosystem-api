@@ -235,9 +235,15 @@ from widest to narrowest:
 - **Every caller that wakes an agent with nobody reading passes `unattended: true`**: scheduled
   wakes, `runAgentWake()`, `RunTaskWorkerJob` and `AgentReceiverJob`. A worker runs as the plan's
   owner and a receiver as whoever set it up; both are real people who are not there.
-- **Only Company Brain reads the unattended mark today.** It loads create-plan, approve, hire and grant
-  only when `personAtKeyboard()` is not null, and filters them out of the finished list so a registry
-  grant cannot bring them back. The PM keeps acting on its own wakes as before.
+- **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
+  `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
+  cannot bring them back. The PM keeps acting on its own wakes as before.
+- **A teammate who wrote in by email can start work, and nothing more.** That turn runs as an AI
+  identity with the teammate as the session's record (`teammateOnRecord()`), so `personAsking()` stays
+  null and every tool that checks a person's rights stays off. The Brain still loads create-plan on it
+  (never on an unattended turn or a board) and hands the tool the teammate as `askedBy`, so the outcome
+  reports back to them. A new tool for that turn is a decision about what an email may do, not a
+  default: `CompanyBrainDelegationTest` pins the list.
 - **An agent on a person's login cannot see that person.** `actsAsAi()` matches the agent's own user,
   so that person is never `personAsking()`. `EnsureAgentHasDedicatedUserAction` moves an agent off a
   shared login; `kanvas:nervous-system:ensure-company-operations-project --dry-run` lists the Brains

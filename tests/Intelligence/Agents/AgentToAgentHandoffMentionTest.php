@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Listeners\RespondToAgentMentionListener;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Services\AgentConversationBudget;
+use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelDto;
 use Kanvas\Social\Channels\Models\Channel;
@@ -119,6 +120,70 @@ final class AgentToAgentHandoffMentionTest extends TestCase
         Bus::assertDispatchedTimes(RespondToMentionJob::class, AgentConversationBudget::MAX_HOPS + 2);
     }
 
+    /**
+     * The daily inactivity nudge is agent-authored and names a person. Charged as hops, a plan nobody
+     * answers on runs out of budget, and the first agent to name another there reaches nobody.
+     */
+    public function testAnAgentNamingAPersonSpendsNoHop(): void
+    {
+        Bus::fake([RespondToMentionJob::class]);
+
+        $next = $this->agentUser('agenthtmltemplatedesigner');
+        $worker = $this->agentUser('agentformatspecialist');
+        $person = $this->user('janassist');
+        $channel = $this->channel($worker);
+
+        for ($nudge = 0; $nudge <= AgentConversationBudget::MAX_HOPS; $nudge++) {
+            $message = $this->message(
+                $worker,
+                "@janassist any update? {$nudge}",
+                fromAgent: true,
+                channel: $channel,
+            );
+            $this->route($message, $person);
+        }
+
+        $this->assertSame(0, AgentConversationBudget::used($channel));
+
+        $handoff = $this->message(
+            $worker,
+            '@agenthtmltemplatedesigner over to you.',
+            fromAgent: true,
+            channel: $channel,
+        );
+        $this->route($handoff, $next);
+
+        Bus::assertDispatchedTimes(RespondToMentionJob::class, 1);
+        $this->assertSame(1, AgentConversationBudget::used($channel));
+    }
+
+    public function testARefusedHandoffLeavesARecord(): void
+    {
+        Bus::fake([RespondToMentionJob::class]);
+
+        $next = $this->agentUser('agenthtmltemplatedesigner');
+        $worker = $this->agentUser('agentformatspecialist');
+        $channel = $this->channel($worker);
+
+        for ($hop = 0; $hop <= AgentConversationBudget::MAX_HOPS; $hop++) {
+            $message = $this->message(
+                $worker,
+                "@agenthtmltemplatedesigner hop {$hop}",
+                fromIa: true,
+                channel: $channel,
+            );
+            $this->route($message, $next);
+        }
+
+        $refusals = Event::query()
+            ->where('event_type', RespondToAgentMentionListener::REFUSED_HANDOFF_EVENT)
+            ->where('source_entity_id', $channel->getId())
+            ->get();
+
+        $this->assertCount(1, $refusals);
+        $this->assertSame($message->getId(), $refusals->first()->payload['message_id']);
+    }
+
     private function route(Message $message, Users $mentioned): void
     {
         new RespondToAgentMentionListener()->handle(
@@ -131,17 +196,7 @@ final class AgentToAgentHandoffMentionTest extends TestCase
      */
     private function agentUser(string $handle): Users
     {
-        $dto = RegisterPostDataDto::from([
-            'email' => $handle . '-' . uniqid('', true) . '@example.test',
-            'password' => 'Password123!',
-            'firstname' => fake()->firstName,
-            'lastname' => fake()->lastName,
-        ]);
-
-        $user = new RegisterUsersAction($dto)->execute();
-        $user->displayname = $handle;
-        $user->saveQuietly();
-
+        $user = $this->user($handle);
         $app = app(Apps::class);
         $company = $this->human()->getCurrentCompany();
 
@@ -153,6 +208,25 @@ final class AgentToAgentHandoffMentionTest extends TestCase
             ->withAppId($app->getId())
             ->withCompanyId($company->getId())
             ->create(['agent_type_id' => $type->getId(), 'user_id' => $user->getId()]);
+
+        return $user;
+    }
+
+    /**
+     * A user with a handle the mention parser can match and no agent behind it.
+     */
+    private function user(string $handle): Users
+    {
+        $dto = RegisterPostDataDto::from([
+            'email' => $handle . '-' . uniqid('', true) . '@example.test',
+            'password' => 'Password123!',
+            'firstname' => fake()->firstName,
+            'lastname' => fake()->lastName,
+        ]);
+
+        $user = new RegisterUsersAction($dto)->execute();
+        $user->displayname = $handle;
+        $user->saveQuietly();
 
         return $user;
     }

@@ -6,7 +6,6 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Closure;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesProjectForTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -31,7 +30,6 @@ use Throwable;
 #[AgentTool(name: 'Create Plan', category: 'nervous_system')]
 class CreateNervousSystemPlanTool extends Tool
 {
-    use HasConversationHuman;
     use HasKanvasContext;
     use ResolvesProjectForTool;
     use TrackByInputs;
@@ -44,10 +42,13 @@ class CreateNervousSystemPlanTool extends Tool
     /**
      * @param (Closure(): Project)|null $defaultProject where a plan with no project_id goes. Given by an
      *        agent that hands work out on a board of its own; without it project_id stays required.
+     * @param Users|null $askedBy who the outcome goes back to. Given with $defaultProject; without it the
+     *        session says who.
      */
     public function __construct(
         private readonly ?Session $session = null,
         private readonly ?Closure $defaultProject = null,
+        private readonly ?Users $askedBy = null,
     ) {
     }
 
@@ -145,7 +146,7 @@ class CreateNervousSystemPlanTool extends Tool
         $plan->project_id = $project->getId();
         // The CONVERSATION, not just the room (the alert landed in the right DM, outside the
         // session, and the person watching that DM saw nothing).
-        $plan->rememberOrigin($this->session, $this->asker());
+        $plan->rememberOrigin($this->session, $this->askedBy);
 
         $project->recomputeCompletionPct();
 
@@ -206,7 +207,7 @@ class CreateNervousSystemPlanTool extends Tool
             return $query->first();
         }
 
-        // canReportBack() already answered for the asker and the session.
+        // canReportBack() already answered for who asked and the session.
         $creator = $this->contextAgent();
 
         if ($creator === null) {
@@ -216,7 +217,7 @@ class CreateNervousSystemPlanTool extends Tool
         return $query
             ->where('created_by_agent_id', $creator->getId())
             ->where('origin_session_id', $this->session?->getId())
-            ->where('origin_users_id', $this->asker()?->getId())
+            ->where('origin_users_id', $this->askedBy?->getId())
             ->first();
     }
 
@@ -226,14 +227,6 @@ class CreateNervousSystemPlanTool extends Tool
      */
     private function canReportBack(): bool
     {
-        return $this->asker() !== null && $this->session?->channel_id !== null;
-    }
-
-    /**
-     * Only an agent with a board of its own carries the asker; everywhere else the session says who.
-     */
-    private function asker(): ?Users
-    {
-        return $this->defaultProject !== null ? $this->conversationHuman : null;
+        return $this->askedBy !== null && $this->session?->channel_id !== null;
     }
 }
