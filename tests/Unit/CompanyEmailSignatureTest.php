@@ -80,11 +80,24 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         $this->assertSame(['https://www.shepardauto.com'], $signature->websites);
     }
 
-    public function testACompanyWithoutTheMapOrASendWithoutASignerBuildsNothing(): void
+    public function testACompanyWithoutTheMapSignsWithItsOwnData(): void
     {
-        $this->assertNull(CompanyEmailSignature::for($this->company(null), $this->signer(), ['toyota']));
-        $this->assertNull(CompanyEmailSignature::for($this->company('not json'), $this->signer(), ['toyota']));
+        foreach ([null, 'not json', []] as $setting) {
+            $signature = CompanyEmailSignature::for($this->company($setting), $this->signer(), ['toyota']);
+
+            $this->assertNull($signature->lot);
+            $this->assertSame('Jane Rep', $signature->name);
+            $this->assertSame('Shepard Auto', $signature->companyName);
+            $this->assertSame("1 Main St\nThomaston, ME 04861", $signature->address);
+            $this->assertSame(['207-555-0100'], $signature->phones);
+            $this->assertSame(['https://www.shepardauto.com'], $signature->websites);
+        }
+    }
+
+    public function testASendWithoutASignerBuildsNothing(): void
+    {
         $this->assertNull(CompanyEmailSignature::for($this->company(self::LOTS), null, ['toyota']));
+        $this->assertNull(CompanyEmailSignature::for($this->company(null), null));
         $this->assertFalse(CompanyEmailSignature::isConfiguredFor($this->company(null)));
         $this->assertTrue(CompanyEmailSignature::isConfiguredFor($this->company(json_encode(self::LOTS))));
     }

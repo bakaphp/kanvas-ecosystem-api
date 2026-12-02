@@ -14,8 +14,9 @@ use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 
 /**
- * The signature a company builds instead of having each person type one. The company setting
- * `email_signature` is a map of lots keyed by tag slug, plus a `default`:
+ * The signature built for a company's email instead of having each person type one. Every company
+ * has one, from its own name, address, phone and website. A company with several lots says more in
+ * the setting `email_signature`, a map of lots keyed by tag slug, plus a `default`:
  *
  *   {"default": {"address": "..."}, "toyota": {"name": "...", "address": "...", "phone": "...", "website": "..."}}
  *
@@ -60,6 +61,10 @@ final readonly class CompanyEmailSignature implements EmailSignature
     ) {
     }
 
+    /**
+     * Whether the company keeps the map. Where it does the built signature is the only one; where it
+     * does not, a signature a person saved for themselves still comes first.
+     */
     public static function isConfiguredFor(Companies $company): bool
     {
         return self::config($company) !== [];
@@ -71,7 +76,7 @@ final readonly class CompanyEmailSignature implements EmailSignature
      */
     public static function signsAgentsOf(Companies $company, Apps $app): bool
     {
-        return self::isConfiguredFor($company) && self::agentSigner($company, $app) !== null;
+        return self::agentSigner($company, $app) !== null;
     }
 
     /**
@@ -101,11 +106,11 @@ final readonly class CompanyEmailSignature implements EmailSignature
      */
     public static function for(Companies $company, ?Users $signer, array $tagSlugs = []): ?self
     {
-        $config = self::config($company);
-
-        if ($signer === null || $config === []) {
+        if ($signer === null) {
             return null;
         }
+
+        $config = self::config($company);
 
         $lot = array_find(
             $tagSlugs,

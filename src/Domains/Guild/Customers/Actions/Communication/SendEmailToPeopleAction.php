@@ -16,7 +16,6 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Notifications\Support\CompanyEmailSignature;
-use Kanvas\Notifications\Support\UserEmailSignature;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -108,15 +107,11 @@ class SendEmailToPeopleAction
     ): Content {
         $company = $this->people->company;
         // A person who wrote the email signs it themselves; an agent signs for its owner only when
-        // it was granted that (Agent::signsEmailsAsOwner()).
-        $owner = ($writtenByOwner && $fromAgent === null) || ($fromAgent?->signsEmailsAsOwner() ?? false)
+        // it was granted that (Agent::signsEmailsAsOwner()). They sign whether they saved a signature
+        // or not: one is built from the company's data (CompanyEmailSignature).
+        $signer = ($writtenByOwner && $fromAgent === null) || ($fromAgent?->signsEmailsAsOwner() ?? false)
             ? $signatureOwner
             : null;
-        // Where the company builds its signatures the owner gets one whether they typed theirs or not.
-        $signer = $owner !== null
-            && (CompanyEmailSignature::isConfiguredFor($company) || UserEmailSignature::fromUser($owner, $company) !== null)
-                ? $owner
-                : null;
         $writesAsItself = Communication::for($this->people->app, $this->people->company)
             ->speaksFromOwnAddress(ChannelTypeEnum::EMAIL, $fromAgent);
         $template = $writesAsItself ? null : $template;
