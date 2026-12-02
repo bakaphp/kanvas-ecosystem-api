@@ -214,6 +214,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 - **Stock** is read and allocated at the default warehouse; the line keeps its `warehouses_id`.
 - **Quantities** are eaches. "2 boxes - 6 items" is 6 for the line. A pack size the intake had to assume is a
   difference, never silently used.
+- **A line with no product** has no price of ours, so it bills the customer's: in eaches when the PO states the
+  count and its line total says what the printed price is for (one each or one pack), as written otherwise. The
+  order's total is then the PO's own while the line waits to be settled. With no line total the price cannot
+  be told per each from per pack, and the line stays as written rather than guessed.
 - **Layouts.** A table goes through `MappedCsvService` with a column map:
   - the saved `FilesystemMapper` for that header (`customer-po:{organization uuid|shared}:{sha1 header}`);
   - else one the model proposes, saved only when the GTINs check and the totals add up.
