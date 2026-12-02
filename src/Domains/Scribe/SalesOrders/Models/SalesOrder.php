@@ -114,6 +114,9 @@ class SalesOrder extends BaseModel
     protected static function booted(): void
     {
         static::saving(static function (self $order): void {
+            // MySQL refuses any write that names a generated column, even with the value it already has, and
+            // a loaded or replicated order carries it as an attribute.
+            unset($order->standing_po_number);
             $order->open_differences_count = count($order->openDifferences());
         });
     }
