@@ -18,6 +18,7 @@ use Kanvas\Connectors\EchoPay\DataTransferObject\PaymentCaptureInput;
 use Kanvas\Connectors\EchoPay\DataTransferObject\PaymentDetail;
 use Kanvas\Connectors\EchoPay\DataTransferObject\PaymentResponse;
 use Kanvas\Connectors\EchoPay\Enums\ConfigurationEnum;
+use Kanvas\Connectors\EchoPay\Exceptions\EchoPayException;
 use Kanvas\Connectors\EchoPay\MockClient;
 use Kanvas\Payments\DataTransferObjet\PaymentMethod;
 use Kanvas\Souk\Payments\Contracts\HttpClientInterface;
@@ -243,6 +244,14 @@ class EchoPayService implements TokenizationProcessorInterface
         ];
 
         $response = $this->client->post(ConfigurationEnum::SETUP_PAYER_PATH->value, $formData);
+
+        if (! isset($response['data']['consumerAuthenticationInformation']['referenceId'])) {
+            throw new EchoPayException(
+                message: $response['data']['errorInformation']['message'] ?? $response['message'] ?? 'EchoPay payer setup returned no authentication session',
+                code: 502,
+                errorBody: $response
+            );
+        }
 
         return [
             'clientReferenceInformation' => [
