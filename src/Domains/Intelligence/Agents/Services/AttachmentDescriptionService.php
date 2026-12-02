@@ -83,7 +83,7 @@ class AttachmentDescriptionService
 
     /**
      * Build the describer from an Agent by reusing its configured Neuron provider. Returns null
-     * when the agent isn't Neuron-backed (runtime/ADK agents describe nothing here).
+     * when the agent isn't Neuron-backed (runtime agents describe nothing here).
      */
     public static function forAgent(Agent $agent, Users $user): ?self
     {

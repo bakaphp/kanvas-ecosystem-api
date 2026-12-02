@@ -14,7 +14,7 @@ use Kanvas\Intelligence\Agents\Models\AgentDeployment;
  * (which returns an {@see \Kanvas\Intelligence\AgentRuntime\Contracts\AgentRuntimeProvider}).
  *
  * Three families:
- * - In-process (NEURON / LARAVEL / ADK) — run inside the PHP process, nothing to deploy.
+ * - In-process (NEURON / LARAVEL) — run inside the PHP process, nothing to deploy.
  * - Machine runtimes (OPENCLAW / HERMES) — containers we stand up on an AgentMachine.
  * - Hosted runtimes (CLAUDE) — the vendor owns both the agent loop and the sandbox, so there is
  *   no AgentMachine, no ports and no AgentDeployment row; the linkage lives in agent custom fields.
@@ -23,7 +23,6 @@ enum AgentProviderEnum: string
 {
     case NEURON = 'neuron';
     case LARAVEL = 'laravel';
-    case ADK = 'adk';
     case OPENCLAW = 'openclaw';
     case HERMES = 'hermes';
     case CLAUDE = 'claude';
@@ -69,15 +68,12 @@ enum AgentProviderEnum: string
         return [
             self::NEURON,
             self::LARAVEL,
-            self::ADK,
         ];
     }
 
     /**
      * Providers whose per-turn token usage is recorded locally in
      * agent_conversation_messages and rolled up by RollupLocalAgentUsageAction.
-     * ADK is in-process but metered remotely (Google ADK), so it's excluded here
-     * to avoid double-counting.
      *
      * @return list<string>
      */
@@ -119,11 +115,6 @@ enum AgentProviderEnum: string
     public function isLaravel(): bool
     {
         return $this === self::LARAVEL;
-    }
-
-    public function isAdk(): bool
-    {
-        return $this === self::ADK;
     }
 
     /**

@@ -25,7 +25,7 @@ use Kanvas\NervousSystem\Capability\Models\Tool;
  * Tools: type-based — an agent inherits all active tools from its agent_type.
  *
  * Optional `framework:` argument restricts to capabilities supporting
- * a specific framework provider (`neuron`/`laravel`/`adk`/`openclaw`).
+ * a specific framework provider (`neuron`/`laravel`/`openclaw`).
  * If the agent has a `type.provider`, that's used by default.
  */
 class CapabilityProvider
