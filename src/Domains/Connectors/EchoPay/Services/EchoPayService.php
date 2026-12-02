@@ -246,6 +246,14 @@ class EchoPayService implements TokenizationProcessorInterface
 
         $response = $this->client->post(ConfigurationEnum::SETUP_PAYER_PATH->value, $formData);
 
+        Log::info('echo pay setup payer response', [
+            'order_code' => $orderCode,
+            'response' => Arr::map(
+                Arr::dot($response),
+                fn (mixed $value, string $key) => preg_match('/(token|secret|key)$/i', $key) ? '[redacted]' : $value
+            ),
+        ]);
+
         $this->requireResponseFields($response, 'setup payer', [
             'data.consumerAuthenticationInformation.accessToken',
             'data.consumerAuthenticationInformation.deviceDataCollectionUrl',
