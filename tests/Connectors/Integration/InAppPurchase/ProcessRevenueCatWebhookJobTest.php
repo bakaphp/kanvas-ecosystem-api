@@ -24,6 +24,7 @@ use Kanvas\Subscription\Subscriptions\Models\AppsStripeCustomer;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
 use Laravel\Cashier\Subscription as CashierSubscription;
 use PHPUnit\Framework\Attributes\Group;
@@ -112,6 +113,19 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->postJson($url, $payload)->assertStatus(401);
         $this->postJson($url, $payload, ['Authorization' => 'rc_wrong'])->assertStatus(401);
         $this->postJson($url, $payload, ['Authorization' => self::SECRET])->assertOk();
+    }
+
+    public function testTheStoredCallDoesNotKeepTheSecret(): void
+    {
+        $receiver = $this->createReceiver();
+        $payload = ['api_version' => '1.0', 'event' => ['id' => 'stored-headers-test', 'type' => 'TEST']];
+
+        $this->postJson('/v1/receiver/' . $receiver->uuid, $payload, ['Authorization' => self::SECRET])
+            ->assertOk();
+
+        $call = ReceiverWebhookCall::query()->where('receiver_webhooks_id', $receiver->getId())->sole();
+        $this->assertSame(['[redacted]'], $call->headers['authorization']);
+        $this->assertStringNotContainsString(self::SECRET, (string) json_encode($call->headers));
     }
 
     public function testConfiguredAuthorizationHeaderIsAccepted(): void

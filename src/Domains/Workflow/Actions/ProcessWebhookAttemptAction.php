@@ -16,6 +16,9 @@ use function Sentry\captureException;
 
 class ProcessWebhookAttemptAction
 {
+    private const array CREDENTIAL_HEADERS = ['authorization', 'proxy-authorization'];
+    private const string REDACTED = '[redacted]';
+
     public function __construct(
         protected ReceiverWebhook $receiver,
         protected Request $request,
@@ -34,12 +37,32 @@ class ProcessWebhookAttemptAction
         return ReceiverWebhookCall::create([
             'receiver_webhooks_id' => $this->receiver->getId(),
             'url' => $this->request->fullUrl(),
-            'headers' => $this->request->headers->all(),
+            'headers' => $this->storedHeaders(),
             'payload' => $payload,
             // Preserve the exact bytes so deferred jobs can verify body-hash signatures
             // (Stripe, GitHub, …); re-serialising `payload` would change the bytes.
             'raw_payload' => $this->request->getContent(),
         ]);
+    }
+
+    /**
+     * Any user of the receiver's company reads the stored call through workflowReceiverHistory, so a
+     * credential the sender presents (RevenueCat's app-level secret) is kept out of it. Authentication
+     * reads the live request, never these.
+     *
+     * @return array<string, array<int, string|null>>
+     */
+    protected function storedHeaders(): array
+    {
+        $headers = $this->request->headers->all();
+
+        foreach (self::CREDENTIAL_HEADERS as $name) {
+            if (isset($headers[$name])) {
+                $headers[$name] = [self::REDACTED];
+            }
+        }
+
+        return $headers;
     }
 
     protected function captureUploadedFiles(): array
