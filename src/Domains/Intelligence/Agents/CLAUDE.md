@@ -980,6 +980,17 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 - **A customer-facing history is the customer conversation and nothing else.** With `includeInternal: false` the rollup drops every staff-side row (`isStaffSide()`): an internal verb, anything on a Notes or AI Assist channel whoever wrote it, and an `ai-chat` turn with an agent that is not customer-facing. A row the agent wrote on the staff side reads back as its own reply: an AI Assist draft nobody approved ("Want me to send this text to her?") sat in a sales agent's history, the customer texted "Yes" to a follow-up, and the draft was sent to her. The filter listed `ai_assist` while the writer filed `ai-assist`, so **a message-type verb is written from `LeadMessageTypeEnum` / `AgentMessageTypeEnum`, never as a literal**. An internal agent (`includeInternal: true`) still reads everything. `EntityRollupAudienceTest`.
 - **`[Lead: …]` is history-only (`ChatHistory\LeadLabel`).** It is added only when the person's loaded messages span several leads, and never to a customer-facing agent's own turns: a model writes its next reply in the shape of its past ones. `ChatHelper::extractTextFromResponse()` strips a copied label from every reply a person reads, the lead send tools and the follow-up strip it from their text, and a stored reply is cleaned when read back. A reply whose reader is another agent (a sub-agent's report, the report a cut-short turn hands its continuation) goes through `extractReportFromResponse()`, which keeps it: stripped, it no longer says which lead is which.
 - **The email outreach anchors the thread subject on the lead.** `AgentReachOutOnChannelAction` calls `Lead::anchorEmailThread()` with the agent's email subject (first touch wins; the field is `title_email_follow_up`). The inbound email responder and the cron follow-up engine read it back through `Lead::emailThreadReplySubject()` so every email stays in one thread. Never read or write the field by name, and don't stop anchoring from the outreach without updating both readers — see [FollowUp/CLAUDE.md → "Email follow-ups thread under the original outreach"](../FollowUp/CLAUDE.md).
+- **A first reach-out answers with a decision, never with the message** (`AgentReachOutDecision`):
+  `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`.
+  The answer used to be the message, so an agent that declined had its explanation texted and emailed
+  to the customer it was about. Now only a readable `send: true` goes out; anything else is asked for
+  once more and then sends nothing (`AgentReachOutNotSentException`, never reported). A decline ends
+  the reach-out for every channel, is a skipped run, and turns follow-up off only when the customer
+  asked for no contact; an answer that was never a decision is a failed run. Either way the owner is
+  notified and what the agent wrote stays on the lead as a private **note** (`notes` verb,
+  `AgentReachOutAction::NOT_SENT_TAG`), not a private row of the channel: the rollup replays those as
+  the agent's own turns. Do not add a "treat plain text as the message" fallback: that fallback is the
+  hole. The follow-up engine has worked this way from the start (`AgentFollowUpResult`).
 - **A message store loads rows; it never folds or trims them.** `KanvasHistoryTrimmer` runs inside the
   `ChatHistory` that `resources()` builds. A store that pre-cuts hides rows from the fold and the two
   diverge. New store = extend `KanvasMessageStore`, implement `loadActive()` + `persist()`, pick it in

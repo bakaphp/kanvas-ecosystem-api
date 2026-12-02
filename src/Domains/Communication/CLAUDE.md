@@ -208,6 +208,11 @@ answers as the owning agent through `Communication::reply()`.
 - A turn that is refused (switched off, stale, no counterpart) is tagged `communication-<reason>` on
   the message and recorded as skipped with that reason. `$tries = 1`: a retry after a send would
   message the customer twice.
+- A reaction to one of our texts is not a turn (`Support\MessageReaction`, reason `reaction`). A phone
+  sends a thumbs-up as a text that quotes ours (`Liked "…"`, `👍 to "…"`); answered like a message, the
+  agent read its own words coming back approved and replied as if to a person on staff. It is told
+  apart by the quote being something we sent on that conversation, not by the word in front, which
+  changes with the phone and its language. A quote followed by more words is a message and is answered.
 - Every other channel that fires the event (Microsoft email) has no connection on its messages, so
   the activity skips it. A rule a tenant wrote on the event still hears every turn.
 - Ownership is read from the agent (`sms_config.phone_number`, `whatsapp_config.phone_number`) by the

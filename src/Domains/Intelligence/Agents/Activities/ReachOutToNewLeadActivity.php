@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Activities;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Actions\Outreach\ReachOutToNewLeadAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Workflow\Attributes\WorkflowAction;
@@ -41,6 +42,13 @@ class ReachOutToNewLeadActivity extends KanvasActivity
             return $this->skipWorkflow('No agent of the company reaches out to new leads');
         }
 
-        return new ReachOutToNewLeadAction($entity, $agent)->execute();
+        $result = new ReachOutToNewLeadAction($entity, $agent)->execute();
+        $status = AgentReachOutAction::workflowStatusOf($result);
+
+        if ($status !== null) {
+            $this->setWorkflowStatus($status);
+        }
+
+        return $result;
     }
 }

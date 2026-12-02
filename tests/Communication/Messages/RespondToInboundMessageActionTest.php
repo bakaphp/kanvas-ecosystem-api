@@ -206,6 +206,45 @@ final class RespondToInboundMessageActionTest extends TestCase
         $this->assertSame([], $this->transport->sent);
     }
 
+    public function testAReactionToOurOwnTextIsFiledAndNotAnswered(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550680');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550681');
+        $sent = $this->respond($channel, $inbound)['response'];
+
+        $reaction = $this->textFrom(
+            $connection,
+            $channel,
+            $lead,
+            "👍\u{200B} to “ " . str_replace("\n\n", ' ', $sent) . ' ”'
+        );
+        [$activity, $result] = $this->runActivity($channel, $reaction);
+
+        $this->assertTrue($result['skipped']);
+        $this->assertSame('reaction', $result['message']);
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertTrue($reaction->hasTag(['communication-reaction']), 'why nobody answered stays on the message');
+        $this->assertCount(1, $this->transport->sent, 'only the first answer went out');
+    }
+
+    public function testAMessageThatQuotesOurTextAndSaysMoreIsAnswered(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550682');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550683');
+        $sent = $this->respond($channel, $inbound)['response'];
+
+        $answer = $this->textFrom(
+            $connection,
+            $channel,
+            $lead,
+            'Liked "' . str_replace("\n\n", ' ', $sent) . '" and yes, Thursday at 3'
+        );
+        [, $result] = $this->runActivity($channel, $answer);
+
+        $this->assertArrayNotHasKey('skipped', $result);
+        $this->assertCount(2, $this->transport->sent);
+    }
+
     public function testTheActivityAnswersAsTheOwnerAndIsNeverRetried(): void
     {
         $connection = $this->defaultSmsConnection(number: '+18095550630');
@@ -899,12 +938,27 @@ final class RespondToInboundMessageActionTest extends TestCase
         $lead = $this->leadOf($this->personWithCellphone($from));
         $channel = $this->conversationChannel($lead);
 
-        $inbound = $this->fileInConversation(
+        return [$channel, $this->textFrom($connection, $channel, $lead, 'Is it still available?', $from), $lead];
+    }
+
+    /**
+     * @param string|null $from the lead's own number when not given
+     */
+    private function textFrom(
+        Connection $connection,
+        Channel $channel,
+        Lead $lead,
+        string $text,
+        ?string $from = null
+    ): Message {
+        $from ??= (string) $lead->people->getCellPhones()->first()?->value;
+
+        return $this->fileInConversation(
             $channel,
             $lead,
             'fake-sms',
             [
-                'content' => 'Is it still available?',
+                'content' => $text,
                 'from_me' => false,
                 'chat_jid' => $from,
                 'communication' => [
@@ -915,8 +969,6 @@ final class RespondToInboundMessageActionTest extends TestCase
                 ],
             ]
         );
-
-        return [$channel, $inbound, $lead];
     }
 
     private function delayedTurn(Channel $channel, Message $inbound, Agent $agent): SendUnrespondedAgentMessageJob

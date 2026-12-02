@@ -10,7 +10,7 @@ use Override;
 
 /**
  * Neuron stub that returns the structured email envelope the outreach trigger asks
- * for: `{"subject": "...", "response": "<body>"}`. Lets the email-channel reach-out
+ * for: `{"send": true, "subject": "...", "response": "<body>"}`. Lets the email-channel reach-out
  * test verify the subject is lifted to the mail title and the body stays clean.
  */
 class SalesEmailEnvelopeNeuronAgentStub extends KanvasGenericNeuronAgent
@@ -32,6 +32,7 @@ class SalesEmailEnvelopeNeuronAgentStub extends KanvasGenericNeuronAgent
     protected function provider(): AIProviderInterface
     {
         return new FakeNeuronProvider(json_encode([
+            'send' => true,
             'subject' => self::SUBJECT,
             'response' => self::BODY,
         ]));

@@ -47,7 +47,7 @@ class ChatHelper
         if ($data !== null) {
             // An answer that shows JSON beside its prose (a config, a payload) is not an envelope. Picking a
             // field from it drops the explanation, and returns '' when every value is an object.
-            if (self::hasProseOutsideJson($response) && self::knownContentField($data) === null) {
+            if (self::hasProseOutsideJson($response) && self::replyField($data) === null) {
                 return $response;
             }
 
@@ -193,9 +193,13 @@ class ChatHelper
     }
 
     /**
+     * The field an envelope names as its reply, or null when it names none. Unlike
+     * {@see pickResponseField()} it never falls back to the longest string, which on an envelope
+     * with no reply (a refusal and its reason) is the reason.
+     *
      * @param array<array-key, mixed> $data
      */
-    private static function knownContentField(array $data): ?string
+    public static function replyField(array $data): ?string
     {
         $record = self::firstRecord($data) ?? [];
 
@@ -238,7 +242,7 @@ class ChatHelper
             return $record !== null ? self::pickResponseField($record) : '';
         }
 
-        $known = self::knownContentField($data);
+        $known = self::replyField($data);
         if ($known !== null) {
             return $known;
         }
