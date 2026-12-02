@@ -52,7 +52,7 @@ class FindCustomerOrderTool extends AbstractCustomerOrderTool
             'incoterm' => $order->incoterm,
             'payment_terms_days' => $order->payment_terms_days,
             'return_reason' => $order->return_reason,
-            'differences' => $order->differences(),
+            'differences' => $this->differencesOf($order),
             'lines' => $order->lines()->orderBy('line_number')->get()->map(static fn (SalesOrderLine $line): array => [
                 'line_number' => $line->line_number,
                 'sku' => $line->sku,
@@ -60,7 +60,30 @@ class FindCustomerOrderTool extends AbstractCustomerOrderTool
                 'quantity' => (float) $line->quantity,
                 'unit_price' => (float) $line->unit_price,
                 'line_total' => (float) $line->line_total,
+                ...self::intakeOf($line),
             ])->all(),
         ];
+    }
+
+    /**
+     * A line of a PO from the intake: the number the PO and its differences know it by, and what the default
+     * warehouse held when it could not fill it.
+     *
+     * @return array<string, mixed>
+     */
+    private static function intakeOf(SalesOrderLine $line): array
+    {
+        $match = (array) $line->match;
+
+        if (! isset($match['position'])) {
+            return [];
+        }
+
+        $short = array_intersect(['out_of_stock', 'short'], (array) ($match['flags'] ?? []));
+
+        return ['customer_po_line' => (int) $match['position']] + ($short === [] ? [] : [
+            'stock' => reset($short),
+            'available' => (float) ($match['available_quantity'] ?? 0),
+        ]);
     }
 }

@@ -19,14 +19,7 @@ trait PersistsSalesOrderLines
         $order->lines()->delete();
 
         foreach (array_values($data->lines) as $index => $line) {
-            $order->lines()->create([
-                'line_number' => $index + 1,
-                'sku' => $line->sku,
-                'description' => $line->description,
-                'quantity' => $line->quantity,
-                'unit_price' => $line->unit_price,
-                'line_total' => $line->total(),
-            ]);
+            $order->lines()->create([...$line->rowValues(), 'line_number' => $index + 1]);
         }
 
         $order->order_total = array_sum(array_map(

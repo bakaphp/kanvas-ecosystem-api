@@ -122,6 +122,20 @@ class EventBookingsTest extends TestCase
         $this->assertCount(0, $byUnknown->json('data.eventBookings.data'));
     }
 
+    public function testItFiltersByStatus(): void
+    {
+        $admitted = $this->bookInviteOnDay($this->days[0]);
+        $booked = $this->bookInviteOnDay($this->days[0]);
+        $this->scanByQr($admitted, $this->insideTheWindow(0));
+
+        $byAdmitted = $this->bookings(['status' => 'ADMITTED']);
+        $byBooked = $this->bookings(['status' => 'BOOKED']);
+
+        $this->assertNull($byAdmitted->json('errors'), json_encode($byAdmitted->json('errors')));
+        $this->assertSame([$admitted->reference], array_column($byAdmitted->json('data.eventBookings.data'), 'reference'));
+        $this->assertSame([$booked->reference], array_column($byBooked->json('data.eventBookings.data'), 'reference'));
+    }
+
     public function testAQrAdmissionShowsAsAdmittedViaQr(): void
     {
         $booking = $this->bookInviteOnDay($this->days[0]);
@@ -296,6 +310,7 @@ class EventBookingsTest extends TestCase
             'product_id' => 'ID',
             'date' => 'Date',
             'reference' => 'String',
+            'status' => 'EventBookingStatus',
         ];
         $variables = implode(', ', array_map(
             fn (string $name) => '$' . $name . ': ' . $declared[$name],

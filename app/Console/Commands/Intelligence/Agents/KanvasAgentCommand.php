@@ -13,7 +13,6 @@ use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Factories\NeuronAgentFactory;
-use Kanvas\Intelligence\Agents\Types\ADKAgent;
 use NeuronAI\Chat\Messages\UserMessage;
 
 class KanvasAgentCommand extends Command
@@ -63,7 +62,7 @@ class KanvasAgentCommand extends Command
                 }
 
                 $this->newLine();
-                $this->info('Agent: ' . $this->answer($handler, $entity, $question));
+                $this->info('Agent: ' . $this->answer($handler, $question));
                 $this->newLine();
             }
 
@@ -71,7 +70,7 @@ class KanvasAgentCommand extends Command
         }
 
         $question = (string) $this->ask('What would you like to ask the agent?');
-        $this->info($this->answer($handler, $entity, $question));
+        $this->info($this->answer($handler, $question));
 
         return self::SUCCESS;
     }
@@ -80,21 +79,8 @@ class KanvasAgentCommand extends Command
      * The entity uuid is the thread, so a CLI session continues the record's own conversation — the same
      * address a channel turn on that record binds.
      */
-    private function handlerFor(Agent $agent, Model $entity): BehavesAsKanvasAgent|ADKAgent
+    private function handlerFor(Agent $agent, Model $entity): BehavesAsKanvasAgent
     {
-        $handlerClass = $agent->type->handler;
-
-        if (is_a($handlerClass, ADKAgent::class, true)) {
-            $handler = new $handlerClass();
-            $handler->setConfiguration(
-                agent: $agent,
-                entity: $entity,
-                user: $entity->company->getAiAgentUserOrFail(),
-            );
-
-            return $handler;
-        }
-
         return NeuronAgentFactory::fromAgent(
             agent: $agent,
             entity: $entity,
@@ -103,20 +89,8 @@ class KanvasAgentCommand extends Command
         );
     }
 
-    private function answer(BehavesAsKanvasAgent|ADKAgent $handler, Model $entity, string $question): string
+    private function answer(BehavesAsKanvasAgent $handler, string $question): string
     {
-        if ($handler instanceof ADKAgent) {
-            $response = $handler->chatSimple(
-                app: $entity->app,
-                company: $entity->company,
-                userId: (string) $entity->users_id,
-                sessionId: $entity->uuid,
-                message: $question,
-            );
-
-            return ChatHelper::extractTextFromResponse($response->getContent());
-        }
-
         $message = $handler->chat(new UserMessage($question))->getMessage();
 
         return ChatHelper::extractTextFromResponse($message?->getContent() ?? '');

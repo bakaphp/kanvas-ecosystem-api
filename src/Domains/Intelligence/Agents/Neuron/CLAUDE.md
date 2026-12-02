@@ -27,9 +27,12 @@ the one company setting is `$company->set()`; unset means the default.
 | `agent_lead_summary_enabled` | app | `AgentRunConfigurationEnum::LEAD_SUMMARY` | **on** | `0` turns off the rolling coverage-tracked summary on a lead's rollup, caught up before the reply; `Guild/Leads/Summary/CLAUDE.md` |
 | `agent_lead_summary_keys` | app, or **company** (wins) | `AgentRunConfigurationEnum::LEAD_SUMMARY_KEYS` | none | facts the lead summary tracks beyond its generic sections, named after lead custom fields; `Guild/Leads/Summary/CLAUDE.md` |
 | `agent_gemini_thinking` | app | `AgentRunConfigurationEnum::GEMINI_THINKING` | model default | `minimal` / `low` / `medium` / `high` sets Gemini's `thinkingLevel` on every chat step, an integer sets `thinkingBudget`; thought tokens land in the step's usage as `reasoning_tokens`, so compare before and after on one agent |
+| `agent_max_output_tokens` | app | `AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS` | 65,536 (Gemini's ceiling) | the most tokens Claude on Bedrock writes in one model call, thinking included; an LLM config's own `maxTokens` wins. Sent because Bedrock stops Claude at 4,096 when a request names none, and a turn cut there before any text is not a reply (`AgentReplyCutOffException`). Lower it for an app on a Claude model that allows less, which Bedrock refuses by name |
 | `agent_still_working_updates_enabled` | app | `AgentRunConfigurationEnum::STILL_WORKING_UPDATES` | off | a chat whose agent handed work to another agent (a PM's delegated plan, a factory stage) hears "⏳ Still working on it" after three silent minutes, from the per-minute `kanvas:nervous-system:post-still-working-updates`; the update lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there, so turn it on only where long delegated runs are the norm |
 | `agent_task_progress_updates_enabled` | app | `AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES` | off | the agent that handed a task to another hears, as its own turn in the conversation the work was asked in, when the task starts, when its run is working on the factory Mac, when it waits for the Mac (who holds it, again every 15 min) and when it could not start (`ReportTaskProgressJob`); a line, not a wake, so it costs no model turn. Turn it on with the still-working update where an orchestrator must know every step |
 | `agent_skill_proposals_enabled` | app | `SkillConfigurationEnum::PROPOSALS` | **on** | `0` stops the nightly pass proposing skills for the app's agents; proposals always wait for a person (`NervousSystem/Capability/CLAUDE.md`) |
+| `agent_attachment_descriptions_enabled` | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTIONS` | **on** | `0` stops describing the files saved on messages; the history then shows a bare `[Attachment]` (`Agents/CLAUDE.md` → "Files in a conversation") |
+| `agent_attachment_description_llm_model` (+ `agent_attachment_description_llm_provider`) | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL` / `ATTACHMENT_DESCRIPTION_PROVIDER` | Flash-Lite on Gemini, the default model on Bedrock | the model that describes those files, with the app's key |
 | `company_assistant_agent_id` | **company** | `CompanyAssistantSettingEnum::AGENT_ID` | oldest active Company Brain | which Company Brain is the company's assistant and owns its Operations board; only matters with more than one |
 
 Add a row here whenever a new `*ConfigurationEnum` case lands.
@@ -64,6 +67,26 @@ class SendEmailTool extends Tool
 - `ToolkitInterface` grew `add(ToolInterface ...$tools)` in 4.1.0. `RemoteMcpToolkit` implements the
   interface by hand (composition, see its docblock), so every interface addition lands there too or the
   class fatals at load; PHPStan level 0 is what catches it.
+
+## A list from a file: the server reads the column, the model never sees the rows
+
+A tool that takes a list the model types (names to match, values for an `IN`) must also take it from an
+attached file: `filesystem_id` + the column's header, read through
+`ResolvesFilesystemForTool::tenantFileColumn()` (`Kanvas\Filesystem\Services\FileColumnReader`: CSV with
+`;` or `,`, Windows-1252, xlsx/xls/ods, 50,000 rows). The model already has the id from the attachment
+marker. Retyping rows costs their tokens on every step of the turn and is capped by what the model was
+shown, and what it is shown of a table over 200 KB is a three-row preview
+(`AttachmentDescriptionService::tablePreview()`), not the first 200 KB: a truncated sheet reads like
+the whole sheet, and the answer is then silently about a quarter of it. Raising that cap is not the fix.
+
+The reply stays small too: counts for the whole list, at most 100 rows (`find_people_bulk`), and a file
+for the rest (`export_records` → `people_match`; `run_report` with `as_file`, which returns every matching
+row as a CSV link and no rows). A long list is handed over as a file, never paged into chat. Since the
+model cannot see the list, say what it held (`values_read_from_file`: rows, blank, repeated, distinct) or
+it will explain the gap itself, and name a typed value no row holds (`values_not_found`) or a misspelt
+status is reported as "none". Declare the two inputs as flat scalars; Gemini
+rejects a union on an existing param. In use: `find_people_bulk`, `export_records` (any exporter reads
+`RecordExporterInterface::FILE_VALUES_FILTER`), `run_report` (`file_id` + `file_column` on an `IN` filter).
 
 ## Tool search: granted tools are found, not carried
 
@@ -195,6 +218,32 @@ on the first reply: writing the message into the transcript is not enough. Slack
 turn as prompt text instead (`Connectors/Slack/Services/SlackUnpromptedMessageService`).
 `SendEmailToUserTool` files an "Emailed you" row for a person who never chatted and still has this hole.
 
+A turn a person wrote is dated when it is loaded (`ChatHistory\SentAt`): the provider message format
+has no date field, so an undated "you're all set for today" from yesterday read as today and a sales
+agent "corrected" a date that was right (lead 853946, 2026-12-01). The stamp is the row's `created_at`
+in the company timezone, always absolute so the history reads the same on the next turn, and it is
+never stored. The agent's own turns carry none: a model writes its next reply in the shape of its past
+ones. The fold compares turns through `SentAt::withoutStamps()`, so a turn loaded from two rows, or
+from its row and as the live prompt, still collapses to one. Dated: `[Lead - Name · Mon 2026-11-30 15:42] text`
+(rollup), `Name · Mon 2026-11-30 15:42: text` (channel), `[Mon 2026-11-30 15:42] text` (`agent_history`).
+
+**On `ConversationMessageStore` and `agent_history` the question is dated when it is sent, and every
+row is dated from its own `created_at` when it is read back.** There the live question is replayed
+from its row on the next turn, and Claude's cache marker sits right after the question (see "Claude on
+Bedrock caches only an unchanged prefix"): a question sent bare and replayed dated changes that prefix
+on every turn and the whole history is read at full price. So the turn opens dated
+(`BehavesAsKanvasAgent::openTurn()` → `ConversationMessageStore::datedTurn()`; `RunLaravelAgentChatAction`
+for `agent_history`), the row keeps the bare text and is written with that same instant as its
+`created_at`, and the replay rebuilds the stamp from it. **Every user turn sent to `chat()` goes through
+`openTurn()`** (`RunNeuronChatAction::openTurn()`, the mid-turn correction included): one sent bare
+costs that thread its cache on every following turn. A `role = user` row with a `kind` is a tool
+result and is never dated. `RunsDurably::sameTurn()` and `ConversationMemoryNode::transcript()` read
+the question without its stamp: a redelivery is dated a minute later, and a memory is not history.
+Retrieval searches without it too (`RAG\PreProcessors\UndatedQuery`, first pre-processor of every RAG
+agent; it returns a copy, because the node hands processors the very message the request sends). The
+laravel/ai package replay (`RemembersConversationsWithinBudget`) is not dated, and its agents are sent
+their question undated: the package stores the prompt as given and its store has no company in reach.
+
 Stores extend `Stores/KanvasMessageStore`: `loadActive()` reads rows, `persist()` writes one,
 `append()` dedupes by message id, `clear()` archives the thread, and the count-based `archive()` is a
 final no-op (see "Archive and summarize" below). Nothing is ever deleted: Social messages and
@@ -281,7 +330,12 @@ them again on every retrieval of the agent, so a per-run filter can narrow but n
 (`recallMemoryScope()`): a `ConversesWithCustomer` agent gets `recordMemoryScope()`, the record it is on
 (and a Lead's person, which every channel session of that prospect is keyed to), so it remembers and
 improves with its customer and never sees another prospect (`CustomerFacingAgentMemoryTest`); no record
-in scope on a customer surface means no recall at all. An internal agent recalls the raw conversations
+in scope on a customer surface means no recall at all. Of that record it reads only what a
+customer-facing agent wrote (`customerSurfaceMemoryScope()`, `agent_id` in
+`AgentsRepository::getCustomerFacingIds()`): a teammate's AI Assist chat about the lead and the ledger
+outcomes of staff-side automation carry the same record, and recalled on a customer's one-word text
+they read as the customer's own earlier conversation (a prospect was answered as if he were the
+salesperson, lead 842928, 2026-11-30). An entry with no writing agent stays out. An internal agent recalls the raw conversations
 **its own human** had with any agent, plus everything the company kept on purpose: saved memories
 (`remember`) and ledger outcomes. What Jenn told agent B is hers; a fact she asked an agent to remember,
 or a plan it approved, is the company's (`InternalAgentMemoryPrivacyTest`, Max's decision 2026-10-04).
@@ -539,8 +593,8 @@ hand-off answers.
 
 The `Types/{BaseAgent,CRMAgent,InventoryAgent,SocialCreatorAgent,SocialEngagementAgent}` lineage is
 gone; `2026_10_04_000000_repoint_legacy_neuron_agent_types` points their `agent_types.handler` rows at
-`KanvasGenericNeuronAgent`. `OpenClawAgentHandler`, `ADKAgent` and `ClaudeManagedAgentHandler` in the
-same folder are runtime handlers, not Neuron agents, and stay.
+`KanvasGenericNeuronAgent`. `OpenClawAgentHandler` and `ClaudeManagedAgentHandler` in the same folder
+are runtime handlers, not Neuron agents, and stay.
 
 ## Test doubles
 

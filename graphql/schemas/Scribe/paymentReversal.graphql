@@ -1,0 +1,22 @@
+enum ScribePaymentReversalReason {
+    BOUNCE @enum(value: "bounce")
+    CHARGEBACK @enum(value: "chargeback")
+    CUSTOMER_DISPUTE @enum(value: "customer_dispute")
+    BANK_ERROR @enum(value: "bank_error")
+    FRAUD @enum(value: "fraud")
+    DUPLICATE @enum(value: "duplicate")
+    ADMINISTRATIVE @enum(value: "administrative")
+    OTHER @enum(value: "other")
+}
+
+extend type Mutation @guard {
+    "Takes a payment back off the books (a bounced cheque, a chargeback, the wrong document): every invoice or bill it settled gets its balance back and its receipt is voided. It cannot be undone; record the payment again instead."
+    reverseScribePayment(
+        id: ID!
+        reason: String!
+        reason_code: ScribePaymentReversalReason
+    ): ScribePayment!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Payments\\PaymentMutation@reverse"
+        )
+}

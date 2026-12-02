@@ -20,6 +20,7 @@ use Kanvas\Connectors\PromptMine\Services\ImageFilterService;
 use Kanvas\Connectors\PromptMine\Services\VideoCreationService;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CheckMessagePostLimitAction;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -429,8 +430,11 @@ class LLMMessageResponseActivity extends KanvasActivity
      * Find a valid previous image response by skipping NSFW or error responses.
      * Looks back up to maxAttempts messages to find a valid one.
      */
-    private function findValidPreviousImageResponse(?Message $currentMessage, ?Channel $channel, int $maxAttempts = 3): ?Message
-    {
+    private function findValidPreviousImageResponse(
+        ?Message $currentMessage,
+        ?Channel $channel,
+        int $maxAttempts = 3
+    ): ?Message {
         if ($currentMessage === null) {
             return null;
         }
@@ -700,7 +704,7 @@ PROMPT;
             $response = agent(instructions: $systemInstruction)->prompt(
                 $userPrompt,
                 provider: Lab::Gemini,
-                model: 'gemini-2.5-flash',
+                model: AgentProviderService::LIGHT_GEMINI_MODEL,
             );
 
             return trim(str_replace(['```', 'json'], '', $response->text));

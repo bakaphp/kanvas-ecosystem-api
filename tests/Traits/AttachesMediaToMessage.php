@@ -52,9 +52,9 @@ trait AttachesMediaToMessage
         string $fileType,
         string $bytes,
     ): Filesystem {
-        // So the assertions below can only be satisfied by the turn this test runs. The caption job is
-        // dispatched by every channel responder and runs inline on CI's sync queue, where its own
-        // "describe this image" call would overwrite the turn the test is asserting on.
+        // So the assertions below can only be satisfied by the turn this test runs. An agent that keeps
+        // its own transcript queues a caption job for the turn's media; on CI's sync queue it runs inline
+        // and its "describe this image" call would overwrite the turn the test is asserting on.
         FakeNeuronProvider::$lastMessages = [];
         Bus::fake([DescribeMessageAttachmentsJob::class]);
 

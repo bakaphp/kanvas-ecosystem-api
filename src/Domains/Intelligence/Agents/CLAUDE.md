@@ -135,7 +135,6 @@ Customer ─── inbound ──▶ Communication webhook (ProcessCommunication
                          AgentChatKernel — routes on $agent
                          ├── isContainerRuntime()        → RunRuntimeChatAction   (OpenClaw, Hermes)
                          ├── instanceof KanvasLaravelAgent → RunLaravelAgentChatAction
-                         ├── instanceof ADKAgent           → RunADKChatAction
                          └── default (Neuron-shaped)       → RunNeuronChatAction
                          │
                          │ returns response string
@@ -155,7 +154,7 @@ own responder action on the same base class.
 | Concern | Path |
 |---|---|
 | Kernel entry point | `Actions/Chat/AgentChatKernel.php` |
-| Per-backend chat runners | `Actions/Chat/Run{ADK,Laravel,Neuron,Runtime}ChatAction.php` |
+| Per-backend chat runners | `Actions/Chat/Run{Laravel,Neuron,Runtime}ChatAction.php` |
 | Base class for connector reply actions | `Actions/BaseAgentChannelReplyAction.php` |
 | The reply action for every messaging provider | `src/Domains/Communication/Messages/Actions/AgentChannelResponderAction.php` |
 | Sending a filed reply (also on approval) | `src/Domains/Communication/Messages/Actions/DeliverAgentReplyAction.php` |
@@ -164,19 +163,17 @@ own responder action on the same base class.
 | Shared tool traits (resolve-or-error, context, admin-guard) | `Neuron/Tools/Traits/` |
 | Laravel-AI agents | `Laravel/` |
 | Runtime handlers (OpenClaw, Hermes) | `Types/OpenClawAgentHandler.php` + connector dirs |
-| ADK handler (wraps Google ADK HTTP) | `Types/ADKAgent.php` + `Services/GoogleADKService.php` |
 | Test stubs | `tests/Stubs/Intelligence/{SalesNeuronAgentStub,FakeNeuronProvider}.php` |
 
-## The four backends
+## The three backends
 
 | Backend | Detection | Memory |
 |---|---|---|
 | **Runtime** (OpenClaw, Hermes) | `$agent->isContainerRuntime()` | Remote, inside the tenant container |
 | **Laravel** | `instanceof KanvasLaravelAgent` | Local DB, `agent_history` keyed by `(agent_id, entity_namespace, entity_id)` |
-| **ADK** | `instanceof ADKAgent` | Remote, on Google ADK server, keyed by `(userId, sessionId)` |
 | **Neuron** | fallthrough (any handler — typically `BaseKanvasAgent`) | Local DB, `messages` polymorphic by entity, optionally filtered by `thread_id` |
 
-All four `Run*ChatAction` classes take `(Agent, ?Session, string $message, ..., Users)` and return a `string`. The kernel's contract.
+All three `Run*ChatAction` classes take `(Agent, ?Session, string $message, ..., Users)` and return a `string`. The kernel's contract.
 
 ## Kernel contract (`AgentChatKernel`)
 
@@ -206,7 +203,6 @@ of the turn, when the turn's `user` cannot say. See "Who is on the other side of
 pass them by name.
 
 **`sourceChannel` / `sourceMessage` (connector path AND any other rollup caller):**
-- ADK uses them to compute its remote `userId` exactly the way `ADKAgent::chat()` does today (preserves remote session identity — without this, ADK conversations silently fork to a different memory key).
 - Neuron 4 requires a thread id on every run, so the kernel always calls `setThreadId`; `sourceChannel !== null` decides **which** id (`AgentChatKernel::threadId()`). With a channel the thread is the session **entity's own uuid** (the Lead's / People's; `entity:<class>:<id>` for one without a uuid), so every channel and every session of that prospect share one thread and `EntityRollupMessageStore` loads the whole rollup. Without a channel the thread is the session uuid and the store filters to that session.
 
 **Pass `sourceChannel: $session->channel` from any cron/queue-driven caller that needs cross-session history.** Today: connector channel responders (×6) and `FollowUpLeadAction`. Omitting it threads by session uuid, which filters the agent's history to that one session — typically zero useful messages for a cron-spawned agent that didn't originate the prior conversation. The bug surfaces as the agent producing literal-template-copy output because the LLM gets no meaningful prior turns. `WakeAgentForPlanJob` and `AgentReceiverJob` haven't been audited for this yet — check whether they need the same fix.
@@ -235,9 +231,15 @@ from widest to narrowest:
 - **Every caller that wakes an agent with nobody reading passes `unattended: true`**: scheduled
   wakes, `runAgentWake()`, `RunTaskWorkerJob` and `AgentReceiverJob`. A worker runs as the plan's
   owner and a receiver as whoever set it up; both are real people who are not there.
-- **Only Company Brain reads the unattended mark today.** It loads create-plan, approve, hire and grant
-  only when `personAtKeyboard()` is not null, and filters them out of the finished list so a registry
-  grant cannot bring them back. The PM keeps acting on its own wakes as before.
+- **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
+  `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
+  cannot bring them back. The PM keeps acting on its own wakes as before.
+- **A teammate who wrote in by email can start work, and nothing more.** That turn runs as an AI
+  identity with the teammate as the session's record (`teammateOnRecord()`), so `personAsking()` stays
+  null and every tool that checks a person's rights stays off. The Brain still loads create-plan on it
+  (never on an unattended turn or a board) and hands the tool the teammate as `askedBy`, so the outcome
+  reports back to them. A new tool for that turn is a decision about what an email may do, not a
+  default: `CompanyBrainDelegationTest` pins the list.
 - **An agent on a person's login cannot see that person.** `actsAsAi()` matches the agent's own user,
   so that person is never `personAsking()`. `EnsureAgentHasDedicatedUserAction` moves an agent off a
   shared login; `kanvas:nervous-system:ensure-company-operations-project --dry-run` lists the Brains
@@ -279,7 +281,8 @@ off what is bigger than a conversation.
   watching that board is the person who asked. A plan closed directly as done sets the existing
   finish mark, so the done alert does not repeat the creator's answer.
 - **It works the company's records itself** (`recordTools()`): the lead, person, organization and
-  catalog reads on every turn; create, update and add-note on a lead, person or organization only
+  catalog reads on every turn, plus `read_message_content` to open a message by id (the ledger names an
+  email it received by message, never by text); create, update and add-note on a lead, person or organization only
   with a person at the keyboard. The catalog is read-only: an inventory write takes a registry grant.
   There is no per-company switch, so a company whose records live elsewhere (INTRAS and its
   `intras_*` tools) steers through its own instructions. `CompanyBrainRecordToolsTest` pins the two
@@ -377,14 +380,47 @@ not); Anthropic's and OpenAI's mappers drop it, so the agent would answer a cust
   hears, else Gemini on the tenant's (or trial) key with the app's `GEMINI_MODEL`. No Gemini key at
   all means no transcript, never an exception. Tests bind a fake on
   `AttachmentDescriptionService::AUDIO_PROVIDER_BINDING`.
-- **In memory**: `DescribeMessageAttachmentsJob` builds its describer with `forAgent()`, which carries
-  the same audio provider, so the history of a Claude-backed agent still gets the transcript. A voice
-  note on a deaf provider is therefore transcribed twice (turn + caption job); accepted for now, cache
-  it on the message if the bill says otherwise. `forAgent()` also asks through the agent's failover
-  chain (`NeuronResponderProviderFallback`), so a caption survives a model that is briefly out of
-  capacity (KANVAS-ECOSYSTEM-70B); audio is still matched against the agent's own provider, because a
-  chain says nothing about what its models can hear.
+- **In memory**: a voice note is transcribed again for the history, by whichever path describes the
+  file (see "Files in a conversation" below), so on a deaf provider it is transcribed twice; accepted
+  for now, cache it on the message if the bill says otherwise. Both describers carry an audio
+  provider. `forAgent()` also asks through the agent's failover chain
+  (`NeuronResponderProviderFallback`), so a caption survives a model that is briefly out of capacity
+  (KANVAS-ECOSYSTEM-70B); audio is still matched against the agent's own provider, because a chain
+  says nothing about what its models can hear.
 - Laravel-AI agents hand `Audio::fromBase64` to laravel/ai and are not gated here.
+
+## Files in a conversation: described when saved, not when answered
+
+An agent reads a conversation as text, so a picture, voice note or PDF reaches it only as its
+description (`[Attachment: Image "worksheet.png": …]` on the turn). A file on a Social message is
+described **when it is saved on the message**, whoever sent it and whether or not an agent answers:
+`AttachFilesystemAction` fires `attach-file` on the message and the app default rule runs
+`DescribeMessageFilesActivity` on the workflow queue. Describing only the message an agent was
+answering missed a salesperson's picture of an offer, a customer's photo sent while the AI was off or
+a person answered first, and every photo of a burst but the one answered (lead 853946: the customer
+replied to a payment worksheet the agent had never been shown).
+
+- **One description per file, kept by file id** in `message.attachment_descriptions`. A run describes
+  only the files still missing one, under a per-message lock, because every file saved is its own run.
+  A plain list there is the older per-turn format; its files are described again.
+- **Skipped**: a file an agent sent (its own turns are replayed without their files), a company no
+  active agent serves, and an app with `agent_attachment_descriptions_enabled = 0`. A file no model
+  could describe is a FAILED run and stays to be described.
+- **Every run is in the integration history**, described ones included: the rule is installed with
+  `log_success` (`config/workflows.php`), since the engine otherwise records only failed and skipped
+  runs. Not wrapped in `executeIntegration(INTERNAL)`: that needs the company's own `internal`
+  integration and a default region, and returns without running when either is missing.
+- **Never gate on "the message is on a conversation"**: every writer saves the files before it puts
+  the message on its channel and links it to the lead, so a fast worker would skip the file for good.
+- **The model is the app's cheapest that reads a picture**, not any agent's own
+  (`AgentProviderService::attachmentDescriptionProvider()`: Flash-Lite on Gemini, the default model on
+  Bedrock); the app names another with `agent_attachment_description_llm_model` (and `_provider`).
+  A picture of a document gets its figures written out, capped at 600 characters, since the
+  description is re-read on every later turn.
+- **The history shows one marker per file** (`EntityRollupMessageStore::buildAttachmentMarker()`): the
+  description, or a bare `[Attachment]` while there is none, also on a turn that has text.
+- `DescribeMessageAttachmentsJob` remains for the two transcripts that are not Social messages
+  (`agent_conversation_messages`, `agent_history`), with the agent's own model.
 
 ## Adding a new backend (e.g. Anthropic-direct)
 
@@ -860,6 +896,14 @@ edit to one" whenever an unowned row is in the result. A flag the model can read
 Coverage: `TemplateToolsTest::testUpdateNotOwnedTemplateIsFlaggedAsFailedNotSilent`,
 `testGetNotOwnedTemplateWarnsItCannotBeEdited`.
 
+The same holds for a call that is correctly a no-op. `handoff_lead` notifies once per lead; a later
+call used to answer `success: true`, and a sales agent told a customer "he has your request" about an
+offer nobody was sent (lead 853946). `HandOffAction` now answers that call as `outcome: noop` with
+`notified: false` and no `success` key, and says the agent may call again with `resend: true` and the
+new request in `conversation_summary`. A resend only notifies the lead's owner: the handoff trigger,
+lead type and handoff fields belong to the first call. It is not capped yet (Max, 2026-12-01); each
+one writes its `lead_handoff_notifications` row, and `ai_handoff_max_notifications = 0` still refuses it.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
@@ -888,6 +932,26 @@ plus the per-domain equivalents in [`AccountsReceivableAgentToolsTest`](../../..
 [`AccountsPayableAgentToolsTest`](../../../../tests/Scribe/Intelligence/AccountsPayableAgentToolsTest.php),
 [`EventToolsTest`](../../../../tests/Intelligence/Agents/Tools/EventToolsTest.php) and
 [`FindProductToolTest`](../../../../tests/Souk/Orders/FindProductToolTest.php).
+
+### Booking: one upcoming appointment per lead, and a booking never lands on another event
+
+`create_calendar_event` on a lead that already has an upcoming appointment **moves it** (same event,
+`rescheduled: true`, previous slot freed) through `Tools/Concerns/MovesLeadAppointment`, the code
+`reschedule_calendar_event` runs. The same time again is a no-op; `separate_appointment: true` books a
+second one on purpose; with two already upcoming a plain booking is refused and lists both. This is
+enforced in the tool because prose was not enough: a tenant prompt told its agent to "create a new
+event" on every change, and `CreateEventAction` keys an event on its title within the company, so the
+second create updated the first event and added a version next to it (lead 853946: one event, 5:00 PM
+and 4:00 PM both booked, listed twice). For the same reason every booking passes a `slug_suffix` (lead
+id + start time): without it two leads booked under one title share an event and the second rewrites
+its `resources_id`. A new tool that creates events for a record passes one too, and reads "this
+record's appointments" from `Event\Events\Services\ResourceAppointmentService`, not its own query.
+
+An appointment is on the calendar of the user its date rows carry, and it follows the lead's owner:
+`LeadObserver` transfers a lead's upcoming appointments when `leads_owner_id` changes
+(`TransferUpcomingAppointmentsAction`), and a move lands on the lead's current owner, so an owner
+changed without model events is caught at the next move. `get_user_availability` returns the owner's
+busy times without titles: they name other prospects.
 
 ## Stopping a turn
 
@@ -966,9 +1030,29 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   never outlives its work, and there is nothing to restore.
 - **A task may still choose a model** (`llm($agent, 'a-cheaper-model')`). On Bedrock a non-Bedrock id is
   ignored, so a Gemini id set for a task cannot break an app moved to Bedrock.
+- **A call that must not die with one provider passes the list:** `provider: $llm->providers()`, and no
+  `model:`. It is this provider then the app's fallback (the one a Neuron agent ends its chain with,
+  `kanvas-intelligence-ai-fallback-provider`), each with its model, and laravel/ai moves on at a connection
+  error, a rate limit or an overloaded provider. A Gemini app has no fallback until that setting names one.
+  A fallback on the same provider gets a provider name of its own, because laravel/ai keys the list by name.
+  `GeminiPdfClassifierService` (the accounting and PO inboxes) is the reference.
+- **A long structured answer goes through `StructuredRead`** (`Agents/Support`), never a bare
+  `agent(schema:)->prompt()`. An anonymous agent sends no output limit, and Bedrock then stops Claude at 4,096
+  tokens and returns the fields that were complete, with no error: the caller sees a valid, nearly empty
+  answer. `StructuredRead` sends `MAX_OUTPUT_TOKENS` (tested on Claude and Nova, under Gemini's ceiling), prompts on
+  `providers()`, and throws when the answer still stopped at the limit. An app sets its own limit with
+  `ConfigurationEnum::STRUCTURED_READ_MAX_OUTPUT_TOKENS`, kept apart from the agents' `agent_max_output_tokens`
+  because the fallback model refuses the value agents run with. In a test fake `StructuredRead`, not
+  `StructuredAnonymousAgent`: laravel/ai fakes by exact class.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+- **Never write a Gemini id in a call.** Google retires an id by rerouting it to a smaller model or shutting
+  it down, and nothing fails loudly. A call that must name a small model of its own (a chat title, a slug)
+  passes `AgentProviderService::LIGHT_GEMINI_MODEL`; a floor for the platform default is
+  `AgentProviderService::DEFAULT_GEMINI_MODEL`. `NoRetiredGeminiModelIdTest` fails on any file naming a
+  retired id and lists the few that may (an external API's own model list, the container runtime's
+  catalogue). When Google retires another id, add it to that test's `RETIRED` list.
 
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 

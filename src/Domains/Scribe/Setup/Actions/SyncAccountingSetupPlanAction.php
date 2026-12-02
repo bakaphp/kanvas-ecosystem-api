@@ -12,18 +12,25 @@ use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\Scribe\Setup\DataTransferObject\ReadinessItem;
 use Kanvas\Scribe\Setup\Onboarding\AccountingOnboardingSetupHook;
+use Kanvas\Scribe\Setup\Onboarding\CustomerPoOnboardingSetupHook;
 use Kanvas\Scribe\Setup\Services\AccountingReadinessService;
 
 /**
- * Closes the onboarding setup plan's tasks whose readiness requirement is now ready. A step names its
+ * Closes the onboarding setup plan's tasks whose readiness requirement is now ready, for one section setup: the
+ * AP/AR cards (`accounting`, the default) or the customer PO card (`customer_po`, its own readiness keys).
+ * A step names its
  * requirement in the catalog (`setup_steps[].readiness`); the task is matched by that step's title,
  * the only thing a plan task keeps of its step. Tasks already done, skipped or for a requirement that
  * is still open are left alone.
  */
 class SyncAccountingSetupPlanAction
 {
+    /**
+     * @param string $setup the section setup whose steps this closes: the AP/AR cards' or the customer PO card's
+     */
     public function __construct(
         private readonly CompanyOnboarding $row,
+        private readonly string $setup = AccountingOnboardingSetupHook::KEY,
     ) {
     }
 
@@ -78,7 +85,9 @@ class SyncAccountingSetupPlanAction
             return [];
         }
 
-        $readiness ??= new AccountingReadinessService()->check($app, $company);
+        $readiness ??= $this->setup === CustomerPoOnboardingSetupHook::KEY
+            ? new AccountingReadinessService()->customerPoIntake($app, $company)
+            : new AccountingReadinessService()->check($app, $company);
         $open = [];
 
         /** @var Task $task */
@@ -96,14 +105,14 @@ class SyncAccountingSetupPlanAction
     }
 
     /**
-     * @return array<string, string> step title → readiness requirement, over every accounting section
+     * @return array<string, string> step title → readiness requirement, over every section of this setup
      */
     private function readinessByTitle(): array
     {
         $map = [];
         foreach (new OnboardingSectionsService()->forApp($this->row->app) as $section) {
             $config = $section->config();
-            if ($config->setup !== AccountingOnboardingSetupHook::KEY) {
+            if ($config->setup !== $this->setup) {
                 continue;
             }
             foreach ($config->setupStepDefinitions as $step) {

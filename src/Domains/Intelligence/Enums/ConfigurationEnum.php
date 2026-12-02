@@ -16,17 +16,17 @@ enum ConfigurationEnum: string
     case BEDROCK_KEY = 'kanvas-intelligence-bedrock-key';
     case AI_FALLBACK_PROVIDER = 'kanvas-intelligence-ai-fallback-provider';
     case AI_FALLBACK_MODEL = 'kanvas-intelligence-ai-fallback-model';
+
+    /**
+     * The most tokens one long structured read (a PO, a statement) may write, per app. Unset keeps
+     * `StructuredRead::MAX_OUTPUT_TOKENS`. Apart from the agents' `agent_max_output_tokens` on purpose: the
+     * fallback model refuses the value agents run with.
+     */
+    case STRUCTURED_READ_MAX_OUTPUT_TOKENS = 'kanvas-intelligence-structured-read-max-output-tokens';
     case OPEN_AI_EMBEDDINGS_KEY = 'kanvas-intelligence-openai-embeddings-key';
     case OPEN_AI_EMBEDDINGS_MODEL = 'kanvas-intelligence-openai-embeddings-model';
     case PINECONE_API_KEY = 'kanvas-intelligence-pinecone-api-key';
     case PINECONE_INDEX_URL = 'kanvas-intelligence-pinecone-index-url';
-    // External voice runtime (Pipecat / Cloud Run): base URL + the runtime's
-    // RUNTIME_API_TOKEN, used to trigger outbound/test calls via POST /outbound.
-    case ADK_BASE_URL = 'google_orchestrator_base_url';
-    case ADK_API_KEY = 'google_orchestrator_api_key';
-    case ADK_APP_NAME = 'google_orchestrator_app_name';
-    case ADK_AI_ASSIST_APP_NAME = 'google_orchestrator_ai_assist_app_name';
-    case ADK_AI_ASSIST_BASE_URL = 'google_orchestrator_ai_assist_base_url';
     case AI_ASSIST_ENABLED = 'sales_assist_ai_assist_enabled';
     case AI_NOTES_CHANNEL_ENABLED = 'enable_ai_notes_channel';
     case AI_ASSIST_GREETING_MSG = 'ai_assist_greeting_msg';

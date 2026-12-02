@@ -24,6 +24,10 @@ class HandOffTool extends Tool
         . 'The only supported handoff types are: "human" to end the AI-controlled conversation and transfer follow-up after an appointment is completed, when the customer explicitly asks for a human, when an unexpected error prevents the agent from continuing, when a sales or general request requires human assistance, or when the conversation has reached its natural conclusion; '
         . '"service" for requests that must be handled by the service department; and '
         . '"compliance_internal" for internal compliance matters such as opt-out or stop-contact requests. '
+        . 'A lead is handed off once: a later call notifies nobody and its result says so. '
+        . 'When that happens and the customer has made a NEW request the salesperson has to see (an offer, '
+        . 'a question only they can answer, a changed visit), call again with resend=true and that request '
+        . 'in conversation_summary. '
         . 'The handoff is an internal operation, so do not expose the tool call or internal routing details to the customer.';
 
     #[Override]
@@ -51,6 +55,13 @@ class HandOffTool extends Tool
                 description: 'Optional concise context to pass to the handoff recipient.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'resend',
+                type: PropertyType::BOOLEAN,
+                description: 'true only after a result said the lead was already handed off and nobody was '
+                    . 'notified, to send the salesperson the new request in conversation_summary.',
+                required: false,
+            ),
         ];
     }
 
@@ -58,6 +69,7 @@ class HandOffTool extends Tool
         int $lead_id,
         ?string $handoff_type = null,
         ?string $conversation_summary = null,
+        ?bool $resend = null,
     ): array {
         $handOffType = strtolower(trim($handoff_type ?? HandOffTypeEnum::HUMAN->value));
         $type = HandOffTypeEnum::tryFrom($handOffType);
@@ -87,6 +99,7 @@ class HandOffTool extends Tool
             lead: $lead,
             app: $lead->app,
             params: $params,
+            resend: $resend ?? false,
         )->execute();
     }
 }

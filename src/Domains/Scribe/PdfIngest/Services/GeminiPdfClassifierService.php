@@ -5,48 +5,35 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\PdfIngest\Services;
 
 use Baka\Http\SafeUrlFetcher;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
-use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
-use Laravel\Ai\Enums\Lab;
-use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Files\Document;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use Override;
 use RuntimeException;
 use Throwable;
 
-use function Laravel\Ai\agent;
-
 /**
- * Gemini 2.5 multimodal classifier — one structured agent call extracts + classifies.
+ * One structured multimodal call extracts and classifies a document, on the app's provider
+ * (AgentProviderService::llmForApp(): Gemini unless the app is set to another) and then on the app's
+ * fallback when that one cannot be reached.
  *
- * Wired through `Laravel\Ai\agent()` with `Lab::Gemini`. The package handles:
- *   - API-key resolution (`ai.providers.gemini.key`)
- *   - HTTP transport, retries, model failover
- *   - JSON-schema enforcement on the response (returns a typed array via `$response->structured`)
+ * The bytes are fetched through SafeUrlFetcher and their type is read from them, never from `file_type`.
+ * The call is a StructuredRead: it names an output limit and refuses an answer cut off at it, because a long
+ * PO cut short comes back as a PO with no lines.
  *
- * Flow:
- *   1. Fetch the bytes via SafeUrlFetcher (SSRF-guarded per the root CLAUDE.md rule)
- *   2. Detect the type from the bytes and refuse anything outside SUPPORTED_MIME_TYPES, then
- *      base64-encode + wrap as `Document::fromBase64()` so the package can send `inline_data` — a
- *      receipt photo and a PDF invoice both arrive here
- *   3. Call agent(schema)->prompt() — package serializes/deserializes; our schema definition
- *      mirrors the JSON shape the prompt describes
- *   4. Map the validated dict to PdfClassificationResult
- *
- * Error semantics: any failure (missing key, fetch error, AI error) raises a RuntimeException
- * which ProcessAccountingPdfAction catches and stamps `status=failed` on the log row. Failed
- * ingests are recoverable via retry.
+ * Any failure (fetch, unsupported type, every provider down) raises: ProcessAccountingPdfAction stamps
+ * `status=failed` on the log row and reports it. Sending the document again reads it again.
  */
 class GeminiPdfClassifierService implements PdfClassifierServiceInterface
 {
-    public const DEFAULT_MODEL = 'gemini-2.5-flash';
+    /** A PO of a few hundred lines is returned whole in this one call: 60 seconds cut a 70-line PO off. */
+    public const int DEFAULT_TIMEOUT_SECONDS = 180;
 
     public const array SUPPORTED_MIME_TYPES = [
         'application/pdf',
@@ -59,7 +46,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
 
     public function __construct(
         protected readonly ?string $modelOverride = null,
-        protected readonly int $timeoutSeconds = 60,
+        protected readonly int $timeoutSeconds = self::DEFAULT_TIMEOUT_SECONDS,
     ) {
     }
 
@@ -70,11 +57,10 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
         $mimeType = $this->resolveMimeType($bytes);
         $sent = sprintf('%s, %d bytes', $mimeType, strlen($bytes));
         $prompt = self::buildPrompt($hints);
-        $model = $this->resolveModel();
+        $llm = AgentProviderService::llmForApp($pdf->app, $this->modelOverride);
 
         try {
-            /** @var StructuredAgentResponse $response */
-            $response = agent(
+            $response = StructuredRead::of(
                 schema: fn ($s) => [
                     'document_type' => $s->string()
                         ->enum([
@@ -116,6 +102,17 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
                         'bill_to_name' => $s->string()->description('For vendor_invoice / vendor_quote / expense_receipt: the party the document is addressed to, as printed under "Bill to" / "Cliente" / "Facturar a" / "Señor(es)". Never the vendor. Empty when not printed.'),
                         'bill_to_tax_id' => $s->string()->description('The tax id printed with the bill-to (RNC, cédula, EIN), digits and dashes as printed. Empty when not present.'),
                         'po_number' => $s->string()->description('Purchase order number on a customer_po. Empty otherwise.'),
+                        'customer_email' => $s->string()->description('On a customer_po: the customer\'s email as printed. Empty otherwise.'),
+                        'ship_to' => $s->object([
+                            'name' => $s->string(),
+                            'address' => $s->string(),
+                            'address_2' => $s->string(),
+                            'city' => $s->string(),
+                            'state' => $s->string(),
+                            'zip' => $s->string(),
+                            'country' => $s->string(),
+                            'phone' => $s->string(),
+                        ])->description('On a customer_po: where the goods go, when printed. Empty fields otherwise.'),
                         'payment_reference' => $s->string()->description('Transfer / check / payment reference on a remittance_advice. Empty otherwise.'),
                         'referenced_invoice_numbers' => $s->array()
                             ->description('On a remittance_advice: OUR invoice numbers the customer says this payment covers. Empty otherwise.')
@@ -127,24 +124,23 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
                                 'qty' => $s->number(),
                                 'unit_price' => $s->number(),
                                 'line_total' => $s->number(),
+                                'upc' => $s->string()->description('Barcode (UPC/EAN/GTIN) of the item when printed, digits only. Empty otherwise.'),
+                                'sku' => $s->string()->description('The supplier\'s item number when printed. Empty otherwise.'),
+                                'customer_code' => $s->string()->description('On a customer_po: the customer\'s own item code. Empty otherwise.'),
+                                'quantity_unit' => $s->string()->description('The unit of qty as printed ("each", "box", "2 boxes - 6 items"). Empty otherwise.'),
                             ])),
                     ]),
                 ],
-            )->prompt(
+                app: $pdf->app,
+            )->promptOn(
+                $llm,
                 $prompt,
-                attachments: [Document::fromBase64(base64_encode($bytes), $mimeType)],
-                provider: Lab::Gemini,
-                model: $model,
-                timeout: $this->timeoutSeconds,
-            );
-        } catch (AiException $e) {
-            throw new RuntimeException(
-                "Gemini structured-classification call failed ({$sent}): {$e->getMessage()}",
-                previous: $e,
+                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                $this->timeoutSeconds,
             );
         } catch (Throwable $e) {
             throw new RuntimeException(
-                "Gemini structured-classification call failed (non-AI, {$sent}): {$e->getMessage()}",
+                "Document classification call failed ({$sent}): {$e->getMessage()}",
                 previous: $e,
             );
         }
@@ -153,7 +149,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
     }
 
     /**
-     * The prompt shipped to Gemini. Public + static so the orchestrator's prompt-iteration test
+     * The prompt shipped to the model. Public + static so the orchestrator's prompt-iteration test
      * harness can snapshot it without instantiating the classifier.
      */
     public static function buildPrompt(array $hints = []): string
@@ -201,6 +197,9 @@ Classification rules (apply STRICTLY in order — return the FIRST that matches)
        amounts paid. Put our invoice numbers in referenced_invoice_numbers, the amount paid in total.
      - customer_po — a purchase order the customer issues TO US: "Purchase Order", "Orden de compra",
        with us as the supplier/vendor. Never a vendor invoice that merely quotes our PO number.
+       Read every line: the barcode into upc, our item number into sku, the customer's own code
+       into customer_code, the quantity and its unit as printed (qty + quantity_unit), the price
+       and line total as printed. The PO date goes in issue_date, the delivery address in ship_to.
      - credit_request — a credit application or credit request form from a customer: "Credit
        Application", "Solicitud de crédito", trade references and requested credit limit.
      Put the customer's name in customer_name.
@@ -259,22 +258,8 @@ values that aren't visible.
 PROMPT;
     }
 
-    protected function resolveModel(): string
-    {
-        if ($this->modelOverride !== null && $this->modelOverride !== '') {
-            return $this->modelOverride;
-        }
-
-        $configured = app(Apps::class)->get(ConfigurationEnum::GEMINI_MODEL->value);
-        if (is_string($configured) && $configured !== '') {
-            return $configured;
-        }
-
-        return self::DEFAULT_MODEL;
-    }
-
     /**
-     * What Gemini is told the bytes are, read from the bytes. `file_type` is not evidence: a file
+     * What the model is told the bytes are, read from the bytes. `file_type` is not evidence: a file
      * attached by URL — every email attachment — takes it from the URL's extension, and Gemini answers
      * a mislabelled document with a bare 400 INVALID_ARGUMENT (KANVAS-ECOSYSTEM-6CH).
      */
@@ -301,14 +286,14 @@ PROMPT;
         }
 
         if ($bytes === '') {
-            throw new RuntimeException("Fetched 0 bytes from {$pdf->url} — refusing to send empty body to Gemini.");
+            throw new RuntimeException("Fetched 0 bytes from {$pdf->url}: nothing to send to the model.");
         }
 
         return $bytes;
     }
 
     /**
-     * Convert the schema-validated dict from `agent()->structured` into the typed result. Defensive
+     * Convert the schema-validated dict from the structured answer into the typed result. Defensive
      * lookups stay because the schema's `->required()` only applies to top-level keys; nested
      * fields default to empty when not present.
      *

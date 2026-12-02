@@ -14,14 +14,21 @@ use Kanvas\Social\Channels\Models\Channel;
  * A reference is the name a human would type ("#agents-logs"), the channel's slug, or the id of the
  * room on the connector side (a Slack "C0B4P1CH1ME"): connector channels carry that id as the tail of
  * their slug, so the agent can answer "what happened in C0B4…" without ever learning a Kanvas id.
+ *
+ * A project is named by its id: its feed is a channel nobody is ever shown the id or the name of.
  */
 trait ResolvesChannelForTool
 {
+    use ResolvesProjectForTool;
+
     /**
      * @return Channel|array{status: string, message: string}
      */
-    protected function resolveChannelOrError(?int $channelId, ?string $reference): Channel|array
-    {
+    protected function resolveChannelOrError(
+        ?int $channelId,
+        ?string $reference,
+        ?int $projectId = null
+    ): Channel|array {
         $reference = $this->channelReference($reference);
 
         if ($channelId !== null && $channelId > 0) {
@@ -37,10 +44,15 @@ trait ResolvesChannelForTool
             ];
         }
 
+        if ($projectId !== null && $projectId > 0) {
+            return $this->resolveProjectFeedOrError($projectId);
+        }
+
         if ($reference === '') {
             return [
                 'status' => 'error',
-                'message' => 'Name the channel: pass channel_id, or channel with its name (#ops), slug or Slack id.',
+                'message' => 'Name the channel: pass channel_id, channel with its name (#ops), slug or Slack id, '
+                    . 'or project_id for the feed of a project.',
             ];
         }
 
@@ -55,6 +67,31 @@ trait ResolvesChannelForTool
             'message' => 'No channel named "' . $reference . '" in this company. The name must match the '
                 . 'room as it is listed to you (for Slack: "#name" or the C… channel id). Do not retry '
                 . 'with the same value.',
+        ];
+    }
+
+    /**
+     * @return Channel|array{status: string, message: string}
+     */
+    private function resolveProjectFeedOrError(int $projectId): Channel|array
+    {
+        $project = $this->resolveProjectOrError($projectId);
+
+        if (is_array($project)) {
+            return [
+                'status' => 'error',
+                'message' => 'Project ' . $projectId . ' does not exist in this company. Do not retry with '
+                    . 'the same value.',
+            ];
+        }
+
+        $channel = (int) $project->default_channel_id > 0
+            ? $this->findChannelById((int) $project->default_channel_id)
+            : null;
+
+        return $channel ?? [
+            'status' => 'error',
+            'message' => 'Project ' . $projectId . ' has no feed yet: nothing was ever posted on it.',
         ];
     }
 

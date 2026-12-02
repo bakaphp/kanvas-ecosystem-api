@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Setup\Enums;
 
 /**
- * What an AP/AR agent needs to work. The values are also the `readiness` keys onboarding setup steps
- * point at, so a step closes when its requirement turns ready.
+ * What an AP/AR agent, or the customer PO intake (`po_*`), needs to work. The values are also the `readiness`
+ * keys onboarding setup steps point at, so a step closes when its requirement turns ready.
  */
 enum ReadinessRequirementEnum: string
 {
@@ -19,6 +19,8 @@ enum ReadinessRequirementEnum: string
     case ECF_PROVIDER = 'ecf_provider';
     case ECF_RANGES = 'ecf_ranges';
     case SLACK = 'slack';
+    case PO_INBOX = 'po_inbox';
+    case PO_ERP = 'po_erp';
 
     public function label(): string
     {
@@ -32,6 +34,8 @@ enum ReadinessRequirementEnum: string
             self::ECF_PROVIDER => 'Electronic invoicing (e-CF)',
             self::ECF_RANGES => 'e-NCF ranges',
             self::SLACK => 'Slack',
+            self::PO_INBOX => 'Customer PO inbox',
+            self::PO_ERP => 'ERP for customer POs',
         };
     }
 }

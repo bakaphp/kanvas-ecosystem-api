@@ -13,6 +13,7 @@ use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\Reports\DataTransferObject\ProfitAndLossData;
 use Kanvas\Scribe\Reports\DataTransferObject\ReportLineItem;
 use Kanvas\Scribe\Reports\DataTransferObject\ReportSection;
+use Kanvas\Scribe\Reports\Repositories\Concerns\LoadsChartAccounts;
 use Spatie\LaravelData\DataCollection;
 
 /**
@@ -28,6 +29,8 @@ use Spatie\LaravelData\DataCollection;
  */
 class ProfitAndLossRepository
 {
+    use LoadsChartAccounts;
+
     public function __construct(
         protected readonly AccountActivityRepository $activity = new AccountActivityRepository(),
     ) {
@@ -103,19 +106,6 @@ class ProfitAndLossRepository
     }
 
     /**
-     * @return Collection<int, Account>
-     */
-    private function loadActiveAccounts(AppInterface $app, CompanyInterface $company): Collection
-    {
-        return Account::query()
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted()
-            ->orderBy('account_number')
-            ->get();
-    }
-
-    /**
      * Revenue and other income are credit-normal; costs and expenses are debit-normal.
      *
      * @param  Collection<int, Account>                                    $accounts
@@ -144,7 +134,7 @@ class ProfitAndLossRepository
             if ($amount === 0.0) {
                 continue;
             }
-            $lines[] = $this->toLineItem($account, $amount);
+            $lines[] = ReportLineItem::forAccount($account, $amount);
             $total += $amount;
         }
 
@@ -152,18 +142,6 @@ class ProfitAndLossRepository
             title: $title,
             lines: new DataCollection(ReportLineItem::class, $lines),
             total: $total,
-        );
-    }
-
-    private function toLineItem(Account $account, float $amount): ReportLineItem
-    {
-        return new ReportLineItem(
-            account_id: (int) $account->id,
-            account_number: (string) $account->account_number,
-            name: (string) $account->name,
-            account_type: $account->account_type->value,
-            account_sub_type: $account->account_sub_type?->value,
-            amount: $amount,
         );
     }
 }

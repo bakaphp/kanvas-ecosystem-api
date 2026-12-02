@@ -45,6 +45,15 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **A message can say where it goes.** `sendMessageToPeopleContact` (`CreatePeopleConversationMessageAction`)
+  posts a teammate's message in the person's conversation on that medium with that contact's
+  address (the transport's `conversation()` slug, the channel the answer arrives on), attaches it
+  to the person's channel and their lead's, and puts `recipient: {channel, contact_id}` on it
+  (`MessageRecipient`). It sends nothing itself: posting it is the `updated` event
+  `DeliverHumanReplyActivity` runs on. `DeliverConversationMessageAction` reads the mark ahead of
+  the message's verb and the person's first contact, so the medium and the address are the ones
+  named whatever vendor carries them. A mark whose contact is gone fails the delivery; it is never
+  sent to another address.
 - `send()` returns an `Operation`: the request, and one delivery per channel with its status. A
   channel with no connection, a switched-off connection and a recipient who asked not to be
   contacted are **failed or skipped deliveries on the operation, not exceptions**.
@@ -231,6 +240,11 @@ email adds four things, all of them there and none in a connector:
   emailed back. Only on `Connection::isPersonalAddressOf()`; a company line reaches the model as
   written, its agents are tuned on the bare text. `Communication::ownAddress()` is how an agent's
   prompt learns the address outside a turn; it never falls back to the default connection.
+- **An email to an internal agent's own mailbox is on the agent's ledger**: `agent.email.received`
+  before the turn and `agent.email.replied` once the reply is filed, attributed to the agent, so
+  `read_my_ledger` returns them on any surface (the turn itself lives on one email thread). Each names
+  the message it is about, the other address, the mailbox and the subject, never the body. A company line and
+  a customer-facing agent's mailbox write none: that would be an event per customer email.
 - **The thread subject is the lead's** (`Lead::emailThreadSubject()` / `anchorEmailThread()`, first touch wins): the outreach
   writes it, a cold inbound gives it, the follow-up engine reads it. Without a lead the transport
   threads under the mail being answered.
@@ -265,6 +279,7 @@ starts no run at all; all of an entry's conditions must hold.
 | Agents: answer on the AI Assist channel (`Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity`) | `updated` on the Channel, conditions `from_human == true` and `name == 'AI Assist'` | the agent the channel's session was opened with |
 | Agents: reach out to new leads (`Intelligence\Agents\Activities\ReachOutToNewLeadActivity`) | `created` on the Lead | the agent's `reach_out_config` column: `new_leads`, with `lead_source_allowlist` beside it (`Agent::forNewLeads()`) |
 | Agents: apply a lead's AI mode (`Intelligence\Triggers\Activities\ApplyLeadAiModeActivity`) | `trigger-ai` on the Lead | an active agent serves the company |
+| Agents: describe the files of a message (`Intelligence\Agents\Activities\DescribeMessageFilesActivity`) | `attach-file` on the Message | an active agent serves the company, the file was not sent by an agent, and the app has not set `agent_attachment_descriptions_enabled = 0` |
 | Knowledge: index an agent's documents (`Intelligence\Knowledge\Activities\IndexAgentDocumentsActivity`) | `attach-file` on the Agent | the app has a knowledge base |
 | Knowledge: prune a deleted file (`Intelligence\Knowledge\Activities\PruneDeletedFileKnowledgeActivity`) | `deleted` on the Filesystem | the app has a knowledge base |
 

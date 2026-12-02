@@ -19,6 +19,15 @@ final readonly class ReadinessItem
     ) {
     }
 
+    /**
+     * @param array<array-key, self> $items
+     * @return list<array<string, mixed>>
+     */
+    public static function describe(array $items): array
+    {
+        return array_values(array_map(fn (self $item): array => $item->toArray(), $items));
+    }
+
     public function isReady(): bool
     {
         return $this->status === ReadinessStatusEnum::READY;

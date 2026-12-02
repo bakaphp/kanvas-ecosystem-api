@@ -141,6 +141,35 @@ class AccountsReceivableAgentToolsTest extends ScribeTestCase
         $this->assertFalse($tool->__invoke()['found'], 'nothing to look up');
     }
 
+    public function test_find_invoice_names_the_customer_of_a_draft_that_has_no_name_snapshot_yet(): void
+    {
+        $customer = $this->seedTestOrganization('Draft Customer Inc');
+        $draft = Invoice::create([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->company->getId(),
+            'customer_organization_id' => $customer->getId(),
+            'document_type' => 'invoice',
+            'document_status' => InvoiceDocumentStatusEnum::DRAFT->value,
+            'currency' => 'USD',
+            'fx_rate_to_base' => 1.0,
+            'subtotal_native' => 100.0,
+            'total_native' => 100.0,
+            'balance_due_native' => 100.0,
+            'subtotal_base' => 100.0,
+            'total_base' => 100.0,
+            'balance_due_base' => 100.0,
+            'issued_date' => Carbon::parse('2026-11-09'),
+            'due_date' => Carbon::parse('2026-11-09'),
+            'source' => 'kanvas',
+        ]);
+
+        $found = new FindInvoiceTool()
+            ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
+            ->__invoke(invoice_id: $draft->getId());
+
+        $this->assertSame('Draft Customer Inc', $found['customer']);
+    }
+
     public function test_list_overdue_invoices_filters_by_customer(): void
     {
         $target = $this->seedTestOrganization('Overdue Target Inc');

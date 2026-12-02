@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\Mailgun\Webhooks;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Connectors\Mailgun\Actions\VerifyMailgunWebhookSignatureAction;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\Services\AccountingInboxService;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
@@ -14,6 +15,7 @@ use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\Scribe\PdfIngest\Jobs\ProcessAccountingPdfJob;
 use Kanvas\Scribe\PdfIngest\Services\InboxActingUserService;
+use Kanvas\Scribe\SalesOrders\Intake\Jobs\ReceiveCustomerPoTextJob;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
@@ -33,6 +35,10 @@ use Throwable;
  *
  * Receiver configuration: `scribe_pdf_inbox: true` is the gate (any other Mailgun route pointed here is
  * ignored); `default_from_email_when_missing` may be added by hand for senders Mailgun does not name.
+ *
+ * The customer PO inbox (`scribe_po_inbox: true`) is the same pipeline with a narrower job: it also takes
+ * spreadsheets, CSVs and photos, a PO typed in the email body with nothing attached, and it only turns
+ * customer POs into sales orders (ScribeInboxEnum, ProcessAccountingPdfAction).
  */
 #[WorkflowAction(
     name: 'Mailgun Accounting PDF Inbox',
@@ -45,6 +51,8 @@ use Throwable;
 )]
 class ScribePdfInboundWebhookJob extends ProcessWebhookJob
 {
+    private const array PO_EXTENSIONS = ['csv', 'tsv', 'xlsx', 'xls', 'ods', 'jpg', 'jpeg', 'png', 'webp', 'heic'];
+
     #[Override]
     public static function capturesFiles(): bool
     {
@@ -60,8 +68,10 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
         $app = $this->receiver->app;
         $company = $this->receiver->company;
 
-        if (! AccountingInboxService::isAccountingInbox($this->receiver)) {
-            Log::warning('Scribe.Mailgun.PdfInbound — receiver is not flagged scribe_pdf_inbox, ignoring email', [
+        $inbox = AccountingInboxService::inboxOf($this->receiver);
+
+        if ($inbox === null) {
+            Log::warning('Scribe.Mailgun.PdfInbound — receiver is not flagged as a Scribe inbox, ignoring email', [
                 'receiver_id' => $this->receiver->getId(),
             ]);
 
@@ -70,6 +80,8 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
                 'reason' => 'not_an_accounting_inbox',
             ];
         }
+
+        $poInbox = $inbox === ScribeInboxEnum::CUSTOMER_PO;
 
         $payload = $this->webhookRequest->payload ?? [];
         $messageId = $this->extractMessageId($payload);
@@ -83,7 +95,29 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
             'webhook_request_id' => $this->webhookRequest->getId(),
         ];
 
-        $pdfFilesystemIds = $this->resolvePdfFilesystemIds($payload);
+        $pdfFilesystemIds = $this->resolvePdfFilesystemIds($payload, $poInbox);
+        $actingUser = InboxActingUserService::resolve($app, $company, $this->receiver->user);
+        $bodyText = $poInbox && $pdfFilesystemIds === [] ? $this->extractBodyText($payload) : null;
+
+        if ($bodyText !== null) {
+            ReceiveCustomerPoTextJob::dispatch(
+                $app,
+                $company,
+                $bodyText,
+                $messageId,
+                $fromEmail,
+                $actingUser,
+                $this->receiver->user,
+            );
+
+            return [
+                'dispatched' => 1,
+                'message_id' => $messageId,
+                'from_email' => $fromEmail,
+                'subject' => $subject,
+                'reason' => 'po_in_email_body',
+            ];
+        }
 
         if ($pdfFilesystemIds === []) {
             Log::info('Scribe.Mailgun.PdfInbound — no PDF attachments captured for this email', [
@@ -98,8 +132,6 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
                 'reason' => 'no_pdf_attachments',
             ];
         }
-
-        $actingUser = InboxActingUserService::resolve($app, $company, $this->receiver->user);
 
         $dispatched = 0;
         foreach ($pdfFilesystemIds as $filesystemId) {
@@ -127,6 +159,8 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
                 $subject,
                 $inboundMetadata,
                 $actingUser,
+                $poInbox,
+                $poInbox ? $this->receiver->user : null,
             );
             $this->recordArrival($pdf, [
                 'message_id' => $messageId,
@@ -197,7 +231,7 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
      * @param  array<string, mixed>  $payload
      * @return list<int>
      */
-    private function resolvePdfFilesystemIds(array $payload): array
+    private function resolvePdfFilesystemIds(array $payload, bool $poInbox = false): array
     {
         $files = $payload['uploaded_files'] ?? null;
         if (! is_array($files)) {
@@ -206,7 +240,7 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
 
         $ids = [];
         foreach ($files as $file) {
-            if (! is_array($file) || ! $this->isPdfAttachment($file)) {
+            if (! is_array($file) || ! ($this->isPdfAttachment($file) || ($poInbox && $this->isPoAttachment($file)))) {
                 continue;
             }
 
@@ -232,6 +266,32 @@ class ScribePdfInboundWebhookJob extends ProcessWebhookJob
         $name = strtolower((string) ($file['name'] ?? ''));
 
         return str_ends_with($name, '.pdf');
+    }
+
+    /**
+     * A customer PO also comes as a spreadsheet, a CSV or a photo of the page.
+     *
+     * @param  array<string, mixed>  $file
+     */
+    private function isPoAttachment(array $file): bool
+    {
+        $name = strtolower((string) ($file['name'] ?? ''));
+        $contentType = strtolower((string) ($file['content-type'] ?? $file['mime'] ?? ''));
+
+        return str_starts_with($contentType, 'image/')
+            || array_any(self::PO_EXTENSIONS, fn (string $extension): bool => str_ends_with($name, '.' . $extension));
+    }
+
+    /**
+     * The PO typed in the email itself, without the quoted thread and signature Mailgun strips.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function extractBodyText(array $payload): ?string
+    {
+        $text = $this->firstString($payload['stripped-text'] ?? null, $payload['body-plain'] ?? null);
+
+        return $text !== null && trim($text) !== '' ? $text : null;
     }
 
     /**

@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Scribe\Mutations\Expenses;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Expenses\Actions\ApproveExpenseAction;
@@ -27,102 +27,90 @@ use Spatie\LaravelData\DataCollection;
 
 class ExpenseMutation
 {
+    use ResolvesActingContext;
+
     public function create(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         return new CreateExpenseAction(
-            data: $this->buildExpenseData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildExpenseData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
     public function update(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new UpdateExpenseAction(
             expense: $expense,
-            data: $this->buildExpenseData($request['input'], $app, $company),
-            user: $user,
+            data: $this->buildExpenseData($request['input'], $ctx->app, $ctx->company),
+            user: $ctx->user,
         )->execute();
     }
 
     public function submitForApproval(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
-        return new SubmitExpenseForApprovalAction(expense: $expense, user: $user)->execute();
+        return new SubmitExpenseForApprovalAction(expense: $expense, user: $ctx->user)->execute();
     }
 
     public function approve(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
-        return new ApproveExpenseAction(expense: $expense, approver: $user)->execute();
+        return new ApproveExpenseAction(expense: $expense, approver: $ctx->user)->execute();
     }
 
     public function reject(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new RejectExpenseAction(
             expense: $expense,
-            rejector: $user,
+            rejector: $ctx->user,
             reason: $request['reason'] ?? null,
         )->execute();
     }
 
     public function void(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new VoidExpenseAction(
             expense: $expense,
             voidReasonCode: (string) $request['void_reason_code'],
-            user: $user,
+            user: $ctx->user,
         )->execute();
     }
 
     public function recordReimbursement(mixed $rootValue, array $request): Expense
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         return new RecordExpenseReimbursementAction(
             expense: $expense,
-            user: $user,
+            user: $ctx->user,
             reimbursementPaymentId: isset($request['reimbursement_payment_id'])
                 ? (int) $request['reimbursement_payment_id']
                 : null,
@@ -131,21 +119,19 @@ class ExpenseMutation
 
     public function attachReceipt(mixed $rootValue, array $request): ExpenseReceipt
     {
-        $app = app(Apps::class);
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $ctx = $this->actingContext();
         $input = $request['input'];
 
         /** @var Expense $expense */
-        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $expense = Expense::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
 
         /** @var Filesystem $filesystem */
-        $filesystem = Filesystem::getByIdFromCompanyApp((int) $input['filesystem_id'], $company, $app);
+        $filesystem = Filesystem::getByIdFromCompanyApp((int) $input['filesystem_id'], $ctx->company, $ctx->app);
 
         return new AttachExpenseReceiptAction(
             expense: $expense,
             filesystem: $filesystem,
-            user: $user,
+            user: $ctx->user,
             metadata: $input['metadata'] ?? null,
         )->execute();
     }

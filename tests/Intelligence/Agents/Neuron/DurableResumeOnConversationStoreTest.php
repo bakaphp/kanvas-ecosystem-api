@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Neuron;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
 use NeuronAI\Chat\History\MessageStoreInterface;
@@ -126,6 +128,34 @@ class DurableResumeOnConversationStoreTest extends TestCase
         );
     }
 
+    public function testARedeliveryDatedAMinuteLaterStillResumesTheDeadRun(): void
+    {
+        DurableNeuronAgentStub::$dieOnNextReply = true;
+        $this->dieOn(fn () => $this->agent()->chat($this->datedTurn('2026-11-30 20:42:50')));
+
+        $state = $this->agent()->recoverInterruptedRun($this->datedTurn('2026-11-30 20:43:10'));
+
+        $this->assertSame('Done: the item was created once.', $state?->getMessage()?->getContent());
+        $this->assertSame(1, DurableNeuronAgentStub::$writes);
+    }
+
+    public function testATurnOpenedOnTheTranscriptReplaysExactlyAsItWasSent(): void
+    {
+        $opened = $this->agent()->openTurn('Create the item, please.');
+        $this->agent()->chat($opened);
+        $this->agent()->chat($this->agent()->openTurn('Thanks.'));
+
+        $this->assertMatchesRegularExpression(
+            '/^\[[A-Z][a-z]{2} \d{4}-\d{2}-\d{2} \d{2}:\d{2}\] Create the item, please\.$/',
+            (string) $opened->getContent(),
+        );
+        $this->assertSame(
+            (string) $opened->getContent(),
+            (string) FakeNeuronProvider::$lastMessages[0]->getContent(),
+            'A replayed question that differs from the one sent breaks the cached prefix on every turn',
+        );
+    }
+
     /**
      * Outside a resume the transcript still reads back as text: the next turn must not be handed a
      * finished turn's tool rounds, only what was said.
@@ -174,6 +204,15 @@ class DurableResumeOnConversationStoreTest extends TestCase
         $this->assertNotEmpty($history);
         $this->assertNotContains(ToolCallMessage::class, $history);
         $this->assertNotContains(ToolResultMessage::class, $history);
+    }
+
+    private function datedTurn(string $sentAtUtc): UserMessage
+    {
+        return ConversationMessageStore::datedTurn(
+            'Create the item, please.',
+            'UTC',
+            Carbon::parse($sentAtUtc, 'UTC'),
+        );
     }
 
     private function dieOn(callable $step): void

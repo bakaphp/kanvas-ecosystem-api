@@ -494,8 +494,8 @@ class MigrateFromOpenClawAction
      * Writing config.yaml here is important for migrations: `hermes claw migrate` copies the
      * model name from the OpenClaw workspace into config.yaml, which may be a non-existent or
      * stale model name (e.g. Hermes's own migration default is Claude). Overwriting it here
-     * ensures the agent always starts with the model configured for this app (or gemini-2.0-flash
-     * as the valid default).
+     * ensures the agent always starts with the model configured for this app (or the runtime
+     * default).
      */
     private function startContainers(SshClient $client, AgentDeployment $deployment): void
     {

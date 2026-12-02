@@ -10,6 +10,7 @@ use Kanvas\Communication\Messages\Activities\RespondToInboundMessageActivity;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Activities\DescribeMessageFilesActivity;
 use Kanvas\Intelligence\Agents\Activities\ReachOutToNewLeadActivity;
 use Kanvas\Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -23,6 +24,7 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Rules\Actions\EnsureAppDefaultRulesAction;
 use Kanvas\Workflow\Rules\Models\Action;
 use Kanvas\Workflow\Rules\Models\Rule;
+use Kanvas\Workflow\Services\ActivityRunRecorderService;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
 
@@ -47,6 +49,7 @@ final class AppDefaultBehavioursTest extends TestCase
         RespondOnAiAssistChannelActivity::class => [WorkflowEnum::UPDATED, Channel::class],
         ReachOutToNewLeadActivity::class => [WorkflowEnum::CREATED, Lead::class],
         ApplyLeadAiModeActivity::class => [WorkflowEnum::TRIGGER_AI, Lead::class],
+        DescribeMessageFilesActivity::class => [WorkflowEnum::ATTACH_FILE, Message::class],
         IndexAgentDocumentsActivity::class => [WorkflowEnum::ATTACH_FILE, Agent::class],
         PruneDeletedFileKnowledgeActivity::class => [WorkflowEnum::DELETED, Filesystem::class],
     ];
@@ -84,6 +87,16 @@ final class AppDefaultBehavioursTest extends TestCase
             $this->assertSame($trigger->value, $rule->type->name, $activity);
             $this->assertSame($model, $rule->systemModule->model_name, $activity);
         }
+    }
+
+    public function testOnlyTheFileDescriptionsRecordTheirSuccessfulRuns(): void
+    {
+        $recorded = array_keys(array_filter(
+            $this->rules,
+            fn (Rule $rule): bool => (bool) ($rule->params[ActivityRunRecorderService::LOG_SUCCESS_PARAM] ?? false)
+        ));
+
+        $this->assertSame([DescribeMessageFilesActivity::class], $recorded);
     }
 
     public function testAPersonsReplyIsDeliveredAndNoOtherMessageStartsARun(): void

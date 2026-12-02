@@ -23,6 +23,7 @@ use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentRecordedViaEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Scribe\Payments\Services\CustomerCreditService;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use RuntimeException;
 use Throwable;
@@ -86,9 +87,7 @@ class AllocateBillPaymentAction
                 throw new RuntimeException("Payment allocation amount must be positive (got {$this->amountNative}).");
             }
 
-            $balance = Money::of($this->bill->balance_due_native ?? 0);
-
-            if (Money::of($this->amountNative)->isGreaterThan($balance->plus('0.0001'))) {
+            if (Money::exceeds($this->amountNative, $this->bill->balance_due_native ?? 0)) {
                 throw new RuntimeException(
                     "Payment amount {$this->amountNative} exceeds remaining balance "
                     . "{$this->bill->balance_due_native} on bill {$this->bill->id}. "
@@ -122,7 +121,7 @@ class AllocateBillPaymentAction
                 reference: $this->reference,
                 notes: "Bill {$bill->bill_number} payment",
                 source: $this->source,
-                metadata: $this->metadata,
+                metadata: CustomerCreditService::withoutReservedKeys($this->metadata),
             )->execute();
 
             if ($this->payment === null && $this->recordedVia !== null) {
@@ -145,7 +144,7 @@ class AllocateBillPaymentAction
             $allocation->allocated_at = $this->paidAt ?? Carbon::now();
             $allocation->allocated_by_users_id = $this->user?->getId();
             $allocation->source = $this->source;
-            $allocation->metadata = $this->metadata;
+            $allocation->metadata = CustomerCreditService::withoutReservedKeys($this->metadata);
             $allocation->idempotency_key = $this->idempotencyKey;
             $allocation->save();
 

@@ -71,20 +71,13 @@ class AddPersonNoteTool extends Tool
         }
         $person = $result;
 
-        $recorded = new RecordPeopleNoteAction($person)->execute(
-            $note,
-            'agent-note',
-            $this->contextUser(),
-            isPublic: true,
-        );
-
-        return $this->finalizeNote(
-            $recorded,
+        return $this->writeNote(
+            new RecordPeopleNoteAction($person),
             $person,
             $note,
             'person_id',
             'the contact\'s notes thread',
-            $this->normalizeIds($filesystem_ids),
+            $filesystem_ids,
         );
     }
 }

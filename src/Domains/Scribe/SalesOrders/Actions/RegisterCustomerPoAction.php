@@ -25,9 +25,15 @@ class RegisterCustomerPoAction
 
     public const string NUMBER_PREFIX = 'SO-';
 
+    /**
+     * @param bool $referenceFromSystem a PO read from an email often prints no number or date: the number is
+     *                                  then our own SO number and the date the day it arrived, instead of a
+     *                                  refusal nobody is there to answer
+     */
     public function __construct(
         protected readonly SalesOrderData $data,
         protected readonly DocumentNumberAllocatorService $allocator = new DocumentNumberAllocatorService(),
+        protected readonly bool $referenceFromSystem = false,
     ) {
     }
 
@@ -50,8 +56,9 @@ class RegisterCustomerPoAction
             $order->po_source = $this->data->po_source;
             $order->customer_organization_id = $this->data->customer->getId();
             $order->quote_id = $this->data->quote?->getId();
-            $order->customer_po_number = $this->data->customer_po_number;
-            $order->customer_po_date = $this->data->customer_po_date;
+            $order->customer_po_number = $this->data->customer_po_number ?? $order->order_number;
+            $order->customer_po_date = $this->data->customer_po_date
+                ?? ($this->referenceFromSystem ? Carbon::now() : null);
             $order->signature_checklist = $this->data->signature_checklist;
             $order->currency = $this->data->currency;
             $order->incoterm = $this->data->incoterm;
@@ -72,11 +79,13 @@ class RegisterCustomerPoAction
 
     private function assertRegistrable(): void
     {
-        if ($this->data->customer_po_number === null) {
+        if ($this->data->customer_po_number === null && ! $this->referenceFromSystem) {
             throw new ValidationException('A sales order needs the number of the customer\'s purchase order or signed proforma.');
         }
 
-        if ($this->data->po_source === PoSourceEnum::CUSTOMER_PO && $this->data->customer_po_date === null) {
+        $needsDate = $this->data->po_source === PoSourceEnum::CUSTOMER_PO && ! $this->referenceFromSystem;
+
+        if ($needsDate && $this->data->customer_po_date === null) {
             throw new ValidationException('A customer\'s purchase order needs its date.');
         }
 
@@ -84,13 +93,16 @@ class RegisterCustomerPoAction
             throw new ValidationException('A signed proforma is one of our quotes: say which quote it is.');
         }
 
-        $existing = SalesOrder::query()
-            ->fromApp($this->data->app)
-            ->fromCompany($this->data->company)
-            ->notDeleted()
-            ->where('customer_organization_id', $this->data->customer->getId())
-            ->where('customer_po_number', $this->data->customer_po_number)
-            ->first();
+        if ($this->data->customer_po_number === null) {
+            return;
+        }
+
+        $existing = SalesOrder::registeredFor(
+            $this->data->app,
+            $this->data->company,
+            $this->data->customer,
+            $this->data->customer_po_number
+        );
 
         if ($existing !== null) {
             throw new ValidationException(

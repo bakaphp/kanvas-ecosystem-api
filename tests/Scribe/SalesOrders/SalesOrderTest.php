@@ -49,6 +49,24 @@ class SalesOrderTest extends ScribeTestCase
         $this->assertNotNull($order->received_at);
     }
 
+    /**
+     * `standing_po_number` is a generated column. MySQL refuses an insert or an update that names it, and a
+     * copied or re-saved order carries it as a loaded attribute.
+     */
+    public function test_a_copied_or_resaved_order_never_writes_the_generated_po_key(): void
+    {
+        [$customer, $quote] = $this->customerWithQuote();
+        $order = $this->register($customer, $quote)->fresh();
+
+        $copy = $order->replicate(['uuid']);
+        $copy->forceFill(['order_number' => 'SO-COPY-' . uniqid(), 'customer_po_number' => 'PO-COPY'])->saveOrFail();
+        $order->notes = 'Saved again after loading';
+        $order->saveOrFail();
+
+        $this->assertSame('PO-COPY', $copy->fresh()->standing_po_number);
+        $this->assertSame('PO-9001', $order->fresh()->standing_po_number);
+    }
+
     public function test_the_same_po_cannot_be_registered_twice_for_a_customer(): void
     {
         [$customer, $quote] = $this->customerWithQuote();

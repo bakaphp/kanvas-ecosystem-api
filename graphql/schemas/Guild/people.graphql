@@ -150,6 +150,19 @@ input PeopleMessageInput {
     channel_id: ID
 }
 
+input PeopleContactMessageInput {
+    people_id: ID!
+    "Which of the person's contacts (phone or email) the message goes to."
+    contact_id: ID!
+    "sms, whatsapp or email."
+    channel: String!
+    message: String!
+    "The lead the message is about. Without one, the lead the person has; a person with no lead is written to just the same."
+    lead_id: ID
+    "Email only."
+    subject: String
+}
+
 input PeopleParticipantInput {
     id: ID
     firstname: String!
@@ -326,6 +339,11 @@ extend type Mutation @guard {
     addMessageToPeopleChannel(input: PeopleMessageInput!): Message!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMessageMutation@addToNotesChannel"
+        )
+    "A message to the customer on one of their contacts: filed on the person and, when they have one, their lead, then delivered on the channel named."
+    sendMessageToPeopleContact(input: PeopleContactMessageInput!): Message!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMessageMutation@sendToContact"
         )
     createPeopleNotesChannel(people_id: ID!): SocialChannel!
         @field(

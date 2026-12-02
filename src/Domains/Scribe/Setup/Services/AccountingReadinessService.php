@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Onboarding\Services\ConnectorStatusMap;
 use Kanvas\Connectors\Gmail\Enums\ConfigurationEnum as GmailConfigurationEnum;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\Services\AccountingInboxService;
 use Kanvas\Scribe\Banking\Services\BankStatementCoverageService;
 use Kanvas\Scribe\DocumentSequences\Enums\DocumentTypeEnum;
@@ -22,6 +23,7 @@ use Kanvas\Scribe\Ledger\Enums\FiscalPeriodStatusEnum;
 use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\Ledger\Services\GlOwnershipService;
 use Kanvas\Scribe\Ledger\Services\PeriodCloseService;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoErpCatalogs;
 use Kanvas\Scribe\Setup\DataTransferObject\ReadinessItem;
 use Kanvas\Scribe\Setup\Enums\ReadinessRequirementEnum;
 use Kanvas\Scribe\Setup\Enums\ReadinessStatusEnum;
@@ -169,29 +171,86 @@ class AccountingReadinessService
             );
     }
 
+    /**
+     * What the customer PO intake needs, apart from the AP/AR checks: its mailbox and an ERP to price and quote
+     * through. Asked only by the PO card and its setup, never part of check().
+     *
+     * @return array<string, ReadinessItem> keyed by requirement
+     */
+    public function customerPoIntake(Apps $app, Companies $company): array
+    {
+        $erp = CustomerPoErpCatalogs::keyFor($app, $company);
+
+        return [
+            ReadinessRequirementEnum::PO_INBOX->value => $this->inboxReadiness(
+                $app,
+                $company,
+                ScribeInboxEnum::CUSTOMER_PO,
+                ReadinessRequirementEnum::PO_INBOX,
+                'customers send their purchase orders to',
+                'run the customer PO setup',
+            ),
+            ReadinessRequirementEnum::PO_ERP->value => $erp !== null
+                ? $this->ready(ReadinessRequirementEnum::PO_ERP, "prices, missing items and quotes go through {$erp}")
+                : new ReadinessItem(
+                    requirement: ReadinessRequirementEnum::PO_ERP,
+                    status: ReadinessStatusEnum::DEGRADED,
+                    detail: 'no ERP: POs are read and priced from Kanvas, but no item is imported and no quote is made',
+                    fixBy: self::ADMIN,
+                    fixHow: 'connect the ERP in integrations, then run the customer PO setup again',
+                ),
+        ];
+    }
+
+    /**
+     * Having the PO mailbox is what turning the intake on means; there is no other switch.
+     */
+    public function takesCustomerPos(Apps $app, Companies $company): bool
+    {
+        return new AccountingInboxService()->receiverFor($app, $company, ScribeInboxEnum::CUSTOMER_PO) !== null;
+    }
+
     private function inbox(Apps $app, Companies $company): ReadinessItem
     {
-        $receiver = new AccountingInboxService()->receiverFor($app, $company);
+        return $this->inboxReadiness(
+            $app,
+            $company,
+            ScribeInboxEnum::ACCOUNTING,
+            ReadinessRequirementEnum::INBOX,
+            'forward invoices to',
+            'run the accounting setup',
+        );
+    }
+
+    private function inboxReadiness(
+        Apps $app,
+        Companies $company,
+        ScribeInboxEnum $inbox,
+        ReadinessRequirementEnum $requirement,
+        string $readyPhrase,
+        string $setupStep
+    ): ReadinessItem {
+        $receiver = new AccountingInboxService()->receiverFor($app, $company, $inbox);
         $address = $receiver !== null ? AccountingInboxService::addressOn($receiver) : null;
 
         if ($address === null) {
             return new ReadinessItem(
-                requirement: ReadinessRequirementEnum::INBOX,
+                requirement: $requirement,
                 status: ReadinessStatusEnum::MISSING,
-                detail: 'no accounting inbox yet',
+                detail: 'no ' . strtolower($inbox->receiverName()) . ' yet',
                 fixBy: self::ADMIN,
-                fixHow: 'run the accounting setup',
+                fixHow: $setupStep,
             );
         }
 
         return AccountingInboxService::routeOn($receiver) !== null
-            ? $this->ready(ReadinessRequirementEnum::INBOX, "forward invoices to {$address}")
+            ? $this->ready($requirement, "{$readyPhrase} {$address}")
             : new ReadinessItem(
-                requirement: ReadinessRequirementEnum::INBOX,
+                requirement: $requirement,
                 status: ReadinessStatusEnum::DEGRADED,
                 detail: "{$address} exists but mail is not forwarded to it yet",
                 fixBy: self::PLATFORM,
-                fixHow: 'configure the Mailgun key and signing key, then run the accounting setup again',
+                fixHow: "configure the Mailgun key and signing key, then {$setupStep} again",
             );
     }
 

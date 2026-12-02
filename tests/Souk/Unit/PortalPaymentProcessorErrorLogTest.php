@@ -4,7 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Souk\Unit;
 
+use Kanvas\Connectors\EchoPay\DataTransferObject\MerchantDetail;
 use Kanvas\Connectors\EchoPay\Exceptions\EchoPayException;
+use Kanvas\Connectors\EchoPay\Services\EchoPayService;
+use Kanvas\Payments\Models\PaymentMethods;
+use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Actions\LogPaymentEventAction;
 use Kanvas\Souk\Payments\DataTransferObject\PaymentFailure;
 use Kanvas\Souk\Payments\Models\Payments;
@@ -49,6 +53,42 @@ final class PortalPaymentProcessorErrorLogTest extends TestCaseUnit
             new PaymentFailure(code: 'RuntimeException', message: 'Invalid card number'),
             'Invalid card number'
         );
+    }
+
+    public function testFailedPayerSetupIsLoggedAndRethrown(): void
+    {
+        $order = new Order();
+        $order->id = 122;
+        $payment = new Payments();
+        $payment->amount = 1000;
+        $payment->setRelation('order', $order);
+        $payment->setRelation('paymentMethod', new PaymentMethods(['stripe_card_id' => 'card-token']));
+
+        $action = Mockery::mock(LogPaymentEventAction::class);
+        $action->shouldReceive('execute')->once()->with($payment, 'payment_initiated', Mockery::any(), null, null);
+        $action->shouldReceive('execute')
+            ->once()
+            ->with(
+                $payment,
+                'payment_error',
+                ['order_id' => 122, 'amount' => 1000, 'stage' => 'setup', 'error' => 'Payment not approved'],
+                Mockery::on(fn (PaymentFailure $failure) => $failure->code === 'INVALID_ACCOUNT'),
+                null
+            );
+        $this->app->instance(LogPaymentEventAction::class, $action);
+
+        $exception = $this->decline(['errorInformation' => ['reason' => 'INVALID_ACCOUNT']]);
+        $client = Mockery::mock(EchoPayService::class);
+        $client->shouldReceive('setupPayer')->once()->andThrow($exception);
+
+        $processor = Mockery::mock(PortalPaymentProcessor::class)->makePartial()->shouldAllowMockingProtectedMethods();
+        $processor->shouldReceive('setupMerchantAuthentication')->andReturn(Mockery::mock(MerchantDetail::class));
+        $property = new ReflectionClass(PortalPaymentProcessor::class)->getProperty('client');
+        $property->setValue($processor, $client);
+
+        $this->expectExceptionObject($exception);
+
+        $processor->startPaymentIntent($payment);
     }
 
     private function decline(array $data): EchoPayException

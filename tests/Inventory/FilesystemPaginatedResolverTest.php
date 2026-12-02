@@ -149,7 +149,7 @@ class FilesystemPaginatedResolverTest extends TestCase
 
         $eagerQueries = array_filter(
             DB::connection('ecosystem')->getQueryLog(),
-            fn (array $q): bool => str_contains($q['query'], 'from `filesystem`')
+            fn (array $q): bool => str_contains($q['query'], '`filesystem` inner join')
         );
         DB::connection('ecosystem')->disableQueryLog();
 

@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Agents;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Neuron\Company\CompanyBrainAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ReadMessageContentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddOrganizationNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddPersonNoteTool;
@@ -35,6 +36,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\InventorySearchTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\ListAvailableProductsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\ProductDetailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\VariantDetailTool;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 use Tests\Traits\MakesCompanyBrain;
@@ -66,6 +68,7 @@ final class CompanyBrainRecordToolsTest extends TestCase
         ProductDetailTool::class,
         VariantDetailTool::class,
         ListAvailableProductsTool::class,
+        ReadMessageContentTool::class,
     ];
 
     /**
@@ -186,6 +189,19 @@ final class CompanyBrainRecordToolsTest extends TestCase
         $this->assertArrayNotHasKey('error', $noted);
     }
 
+    /**
+     * The ledger names an email the brain received by its message id; this is how it reads the rest.
+     */
+    public function testItOpensAMessageOfItsOwnCompanyByIdAndNoOtherCompanys(): void
+    {
+        $tool = $this->tool($this->brainHandler($this->admin, unattended: true), 'read_message_content');
+        $own = $this->messageIn($this->company->getId(), 'Priority projects for the Dec 2 review.');
+        $foreign = $this->messageIn($this->company->getId() + 999999, 'Another company\'s email.');
+
+        $this->assertSame('Priority projects for the Dec 2 review.', $tool(message_id: $own->getId())['content']);
+        $this->assertArrayHasKey('error', $tool(message_id: $foreign->getId()));
+    }
+
     public function testTheOnlyToolsNamedAndNotHeldAreTheOnesLeftOutOnPurpose(): void
     {
         $tools = $this->brainTools($this->brainHandler($this->admin));
@@ -229,6 +245,14 @@ final class CompanyBrainRecordToolsTest extends TestCase
     /**
      * @return list<class-string>
      */
+    private function messageIn(int $companyId, string $content): Message
+    {
+        return Message::factory()
+            ->withAppId($this->tenantApp->getId())
+            ->withCompanyId($companyId)
+            ->create(['message' => ['content' => $content]]);
+    }
+
     private function toolClasses(CompanyBrainAgent $handler): array
     {
         return array_map(fn (object $tool): string => $tool::class, $this->brainTools($handler));

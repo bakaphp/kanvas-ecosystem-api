@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Config;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\ChatHistory\LaravelHistoryBudgetTrimmer;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Contracts\AgentTypeHandler;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Laravel\Contracts\KanvasToolInterface;
@@ -141,6 +142,8 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
             return [];
         }
 
+        $timezone = $this->company?->getTimezone();
+
         $messages = AgentHistory::where('agent_id', $this->agentRecord->getId())
             ->where('entity_namespace', get_class($this->entity))
             ->where('entity_id', $this->entity->getId())
@@ -149,13 +152,13 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
             ->limit(self::MAX_LOADED_HISTORY_ROWS)
             ->get()
             ->reverse()
-            ->flatMap(function (AgentHistory $history) {
+            ->flatMap(function (AgentHistory $history) use ($timezone) {
                 $messages = [];
 
                 if ($history->input) {
                     $messages[] = new Message(
                         $history->input['role'] ?? 'user',
-                        $history->input['content'] ?? ''
+                        SentAt::prefix($history->input['content'] ?? '', SentAt::of($history->created_at, $timezone))
                     );
                 }
 

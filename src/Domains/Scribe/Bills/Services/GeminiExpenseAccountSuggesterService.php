@@ -5,21 +5,23 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Bills\Services;
 
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Scribe\Bills\Contracts\ExpenseAccountSuggesterInterface;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Override;
 
 use function Laravel\Ai\agent;
 
 /**
- * One structured Gemini call: the vendor, what it billed, and the company's own expense accounts in;
- * one of those accounts (or none) and a confidence out.
+ * One structured call on the app's provider: the vendor, what it billed, and the company's own expense
+ * accounts in; one of those accounts (or none) and a confidence out.
  */
 class GeminiExpenseAccountSuggesterService implements ExpenseAccountSuggesterInterface
 {
-    public const string DEFAULT_MODEL = 'gemini-2.5-flash';
+    public function __construct(
+        private readonly Apps $app,
+    ) {
+    }
 
     #[Override]
     public function suggest(string $vendorName, array $lineDescriptions, array $accounts): array
@@ -29,6 +31,7 @@ class GeminiExpenseAccountSuggesterService implements ExpenseAccountSuggesterInt
             $accounts,
         ));
         $lines = implode("\n", array_map(fn (string $line): string => "- {$line}", $lineDescriptions));
+        $llm = AgentProviderService::llmForApp($this->app);
 
         /** @var StructuredAgentResponse $response */
         $response = agent(
@@ -44,8 +47,8 @@ class GeminiExpenseAccountSuggesterService implements ExpenseAccountSuggesterInt
             . "Supplier: {$vendorName}\nWhat was billed:\n{$lines}\n\n"
             . "Choose only from these accounts of the company:\n{$chart}\n\n"
             . 'Answer with an empty account_number and a low confidence when the bill gives too little to decide.',
-            provider: Lab::Gemini,
-            model: $this->model(),
+            provider: $llm->provider(),
+            model: $llm->model,
             timeout: 30,
         );
 
@@ -56,12 +59,5 @@ class GeminiExpenseAccountSuggesterService implements ExpenseAccountSuggesterInt
             'confidence' => is_numeric($decoded['confidence'] ?? null) ? max(0.0, min(1.0, (float) $decoded['confidence'])) : 0.0,
             'reasoning' => is_string($decoded['reasoning'] ?? null) ? $decoded['reasoning'] : null,
         ];
-    }
-
-    private function model(): string
-    {
-        $configured = app(Apps::class)->get(ConfigurationEnum::GEMINI_MODEL->value);
-
-        return is_string($configured) && $configured !== '' ? $configured : self::DEFAULT_MODEL;
     }
 }

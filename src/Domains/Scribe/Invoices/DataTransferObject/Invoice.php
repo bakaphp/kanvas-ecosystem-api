@@ -13,6 +13,7 @@ use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice as InvoiceModel;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Support\DocumentTotals;
+use Kanvas\Scribe\Support\TaxRate;
 use Kanvas\Souk\Orders\Models\Order;
 use Spatie\LaravelData\Data;
 use Spatie\LaravelData\DataCollection;
@@ -67,17 +68,7 @@ class Invoice extends Data
      */
     public function totals(): array
     {
-        return DocumentTotals::compute(
-            array_map(
-                static fn (InvoiceLine $line): array => [
-                    'subtotal' => $line->lineSubtotalNative(),
-                    'tax' => $line->tax_amount_native,
-                    'discount' => $line->discount_amount_native,
-                ],
-                $this->lines->all(),
-            ),
-            $this->fx_rate_to_base,
-        );
+        return DocumentTotals::ofLines($this->lines->all(), $this->fx_rate_to_base);
     }
 
     /**
@@ -86,9 +77,14 @@ class Invoice extends Data
      * it is blanked. Tax lines are not carried: they described the lines being replaced.
      *
      * @param list<InvoiceLine> $lines
+     * @param array<string, mixed>|null $metadata the invoice's own when left out
      */
-    public static function forUpdate(InvoiceModel $invoice, array $lines, ?string $notes = null): self
-    {
+    public static function forUpdate(
+        InvoiceModel $invoice,
+        array $lines,
+        ?string $notes = null,
+        ?array $metadata = null
+    ): self {
         return new self(
             app: $invoice->app,
             company: $invoice->company,
@@ -109,7 +105,7 @@ class Invoice extends Data
             parent_invoice_id: $invoice->parent_invoice_id,
             regional_compliance: $invoice->regional_compliance,
             tax_metadata: $invoice->tax_metadata,
-            metadata: $invoice->metadata,
+            metadata: $metadata ?? $invoice->metadata,
             tax_calculation_mode: $invoice->tax_calculation_mode,
             billable_display_name: $invoice->billable_display_name,
             billable_legal_name: $invoice->billable_legal_name,
@@ -145,7 +141,7 @@ class Invoice extends Data
                 unit_price_native: (float) $line['unit_price_native'],
                 discount_amount_native: (float) ($line['discount_amount_native'] ?? 0),
                 discount_rate: isset($line['discount_rate']) ? (float) $line['discount_rate'] : null,
-                tax_amount_native: (float) ($line['tax_amount_native'] ?? 0),
+                tax_amount_native: TaxRate::ofInputLine($line),
                 tax_rate: isset($line['tax_rate']) ? (float) $line['tax_rate'] : null,
                 item_id: isset($line['item_id']) ? (int) $line['item_id'] : null,
                 class_id: isset($line['class_id']) ? (int) $line['class_id'] : null,

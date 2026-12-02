@@ -7,6 +7,7 @@ namespace App\GraphQL\Event\Queries\Booking;
 use Illuminate\Support\Carbon;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
+use Kanvas\Event\Passes\Enums\BookingStatusEnum;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Variants\Models\Variants;
 
@@ -50,7 +51,9 @@ class EventBookingFields
 
     public function status(EventVersion $booking): string
     {
-        return $booking->getAttribute('admitted_at_utc') === null ? 'booked' : 'admitted';
+        return $booking->getAttribute('admitted_at_utc') === null
+            ? BookingStatusEnum::BOOKED->value
+            : BookingStatusEnum::ADMITTED->value;
     }
 
     public function admittedAt(EventVersion $booking): ?string

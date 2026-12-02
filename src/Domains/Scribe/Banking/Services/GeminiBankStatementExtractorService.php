@@ -7,29 +7,30 @@ namespace Kanvas\Scribe\Banking\Services;
 use Baka\Support\DateHelper;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Services\FilesystemServices;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\Banking\Contracts\BankStatementExtractorInterface;
 use Kanvas\Scribe\Banking\DataTransferObject\BankStatementLine;
 use Kanvas\Scribe\Banking\DataTransferObject\ParsedBankStatement;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Files\Document;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use Override;
 use RuntimeException;
 use Throwable;
 
-use function Laravel\Ai\agent;
-
 /**
- * One structured Gemini call per statement, the same transport the accounting inbox classifier uses.
+ * One structured call per statement on the app's provider, the same transport the accounting inbox
+ * classifier uses.
  * The model returns header balances plus one row per movement; debits and credits come back as separate
  * unsigned columns because a model is far more reliable copying two columns than inferring a sign.
  */
 class GeminiBankStatementExtractorService implements BankStatementExtractorInterface
 {
     public function __construct(
+        protected readonly Apps $app,
         protected readonly ?string $model = null,
         protected readonly int $timeoutSeconds = 120,
     ) {
@@ -44,9 +45,10 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
             throw new UnsupportedDocumentTypeException($mimeType);
         }
 
+        $llm = AgentProviderService::llmForApp($this->app, $this->model);
+
         try {
-            /** @var StructuredAgentResponse $response */
-            $response = agent(
+            $response = StructuredRead::of(
                 schema: fn ($s) => [
                     'account_number' => $s->string()->description('Account number as printed (masked digits are fine). Empty when not shown.'),
                     'currency' => $s->string()->description('ISO 4217 currency of the account (DOP, USD, EUR). RD$ is DOP.'),
@@ -65,15 +67,15 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
                             'running_balance' => $s->number()->description('The balance column after this row, when printed.'),
                         ])),
                 ],
-            )->prompt(
+                app: $this->app,
+            )->promptOn(
+                $llm,
                 self::PROMPT,
-                attachments: [Document::fromBase64(base64_encode($bytes), $mimeType)],
-                provider: Lab::Gemini,
-                model: $this->model ?? GeminiPdfClassifierService::DEFAULT_MODEL,
-                timeout: $this->timeoutSeconds,
+                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                $this->timeoutSeconds,
             );
         } catch (Throwable $e) {
-            throw new RuntimeException('Gemini bank statement extraction failed: ' . $e->getMessage(), previous: $e);
+            throw new RuntimeException('Bank statement extraction failed: ' . $e->getMessage(), previous: $e);
         }
 
         return $this->toStatement((array) $response->structured);

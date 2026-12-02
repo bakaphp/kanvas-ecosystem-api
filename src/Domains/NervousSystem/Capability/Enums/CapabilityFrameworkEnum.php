@@ -13,7 +13,6 @@ enum CapabilityFrameworkEnum: string
 {
     case NEURON = 'neuron';
     case LARAVEL = 'laravel';
-    case ADK = 'adk';
     case OPENCLAW = 'openclaw';
     case CLAUDE = 'claude';
 

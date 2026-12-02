@@ -1,0 +1,96 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Scribe\SalesOrders\Intake\DataTransferObject;
+
+use Baka\Support\Str;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
+
+/**
+ * What a customer's PO file says, before anything is matched to the catalog.
+ */
+final readonly class ParsedCustomerPo
+{
+    /**
+     * @param list<ParsedCustomerPoLine> $lines
+     * @param array<string, string|null> $shipTo
+     * @param list<string> $warnings what looked wrong, in words a person can act on
+     * @param array<string, mixed>|null $columnMap field → column, for a table
+     */
+    public function __construct(
+        public CustomerPoParseStatusEnum $status,
+        public string $format,
+        public array $lines = [],
+        public ?string $poNumber = null,
+        public ?string $poDate = null,
+        public ?string $buyerName = null,
+        public ?string $buyerEmail = null,
+        public ?string $buyerAddress = null,
+        public array $shipTo = [],
+        public ?string $notes = null,
+        public array $warnings = [],
+        public ?array $columnMap = null,
+        public ?int $layoutId = null,
+    ) {
+    }
+
+    public static function unreadable(string $format, string $reason): self
+    {
+        return new self(status: CustomerPoParseStatusEnum::UNREADABLE, format: $format, warnings: [$reason]);
+    }
+
+    /**
+     * The header fields as the extraction models return them (see DescribesCustomerPoHeader).
+     *
+     * @param array<string, mixed> $header
+     * @param list<ParsedCustomerPoLine> $lines
+     * @param list<string> $warnings
+     * @param array<string, mixed>|null $columnMap
+     */
+    public static function fromHeader(
+        CustomerPoParseStatusEnum $status,
+        string $format,
+        array $header,
+        array $lines,
+        array $warnings = [],
+        ?array $columnMap = null,
+        ?int $layoutId = null,
+    ): self {
+        $shipTo = is_array($header['ship_to'] ?? null) ? $header['ship_to'] : [];
+
+        return new self(
+            status: $status,
+            format: $format,
+            lines: $lines,
+            poNumber: Str::trimToNull(self::text($header['po_number'] ?? null)),
+            poDate: Str::trimToNull(self::text($header['po_date'] ?? null)),
+            buyerName: Str::trimToNull(self::text($header['buyer_name'] ?? null)),
+            buyerEmail: Str::trimToNull(self::text($header['buyer_email'] ?? null)),
+            buyerAddress: Str::trimToNull(self::text($header['buyer_address'] ?? null)),
+            shipTo: array_map(fn ($value): ?string => Str::trimToNull(self::text($value)), $shipTo),
+            notes: Str::trimToNull(self::text($header['notes'] ?? null)),
+            warnings: $warnings,
+            columnMap: $columnMap,
+            layoutId: $layoutId,
+        );
+    }
+
+    public function isParsed(): bool
+    {
+        return $this->status === CustomerPoParseStatusEnum::PARSED;
+    }
+
+    /**
+     * @return list<ParsedCustomerPoLine>
+     */
+    public function readableLines(): array
+    {
+        return array_values(array_filter($this->lines, fn (ParsedCustomerPoLine $line): bool => $line->readable));
+    }
+
+    private static function text(mixed $value): ?string
+    {
+        return is_scalar($value) ? (string) $value : null;
+    }
+}

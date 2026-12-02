@@ -4,14 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Purchasing\Actions;
 
-use Baka\Http\SafeUrlFetcher;
-use Baka\Support\Str;
 use Closure;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Mail;
-use Kanvas\Apps\Support\SmtpRuntimeConfiguration;
-use Kanvas\Exceptions\ValidationException;
-use Kanvas\Notifications\KanvasMailable;
+use Kanvas\Scribe\Delivery\Services\DocumentPdfMailerService;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Exceptions\InvalidPurchaseOrderTransitionException;
@@ -44,7 +39,7 @@ class SendPurchaseOrderAction
 
     public function execute(): PurchaseOrder
     {
-        $recipients = $this->validRecipients();
+        $recipients = DocumentPdfMailerService::validRecipients($this->recipients, 'purchase order');
 
         // The lock is held while the email goes out: an order cancelled or sent back to draft meanwhile must
         // neither reach the vendor nor be marked sent over its new state.
@@ -57,10 +52,15 @@ class SendPurchaseOrderAction
                 $this->stateMachine->assertTransition($this->order, PurchaseOrderStatusEnum::SENT);
             }
 
-            $pdf = new PurchaseOrderPdfService($this->order)->generate($this->user);
-            $bytes = $this->fetchPdf !== null ? ($this->fetchPdf)($pdf->url) : SafeUrlFetcher::fetch($pdf->url);
+            $company = (string) $this->order->company->name;
 
-            $this->email($recipients, $bytes, $pdf->name);
+            new DocumentPdfMailerService($this->order->app, $this->order->company, $this->fetchPdf)->send(
+                recipients: $recipients,
+                subject: "Purchase order {$this->order->order_number} from {$company}",
+                intro: "Please find attached purchase order {$this->order->order_number} from {$company}.",
+                pdf: new PurchaseOrderPdfService($this->order)->generate($this->user),
+                note: $this->message,
+            );
 
             $this->order->document_status = PurchaseOrderStatusEnum::SENT;
             $this->order->sent_at = Carbon::now();
@@ -69,45 +69,5 @@ class SendPurchaseOrderAction
 
             return $this->order;
         });
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function validRecipients(): array
-    {
-        $recipients = array_values(array_unique(array_filter(
-            array_map(static fn (string $email): string => trim($email), $this->recipients),
-            static fn (string $email): bool => filter_var($email, FILTER_VALIDATE_EMAIL) !== false
-        )));
-
-        if ($recipients === []) {
-            throw new ValidationException('Give at least one valid email address to send the purchase order to.');
-        }
-
-        return $recipients;
-    }
-
-    /**
-     * @param list<string> $recipients
-     */
-    private function email(array $recipients, string $pdfBytes, string $fileName): void
-    {
-        $smtp = new SmtpRuntimeConfiguration($this->order->app, $this->order->company);
-        $from = $smtp->getFromEmail();
-        $company = (string) $this->order->company->name;
-        $note = Str::trimToNull($this->message);
-
-        $html = '<p>Please find attached purchase order ' . e($this->order->order_number)
-            . ' from ' . e($company) . '.</p>'
-            . ($note === null ? '' : '<p>' . nl2br(e($note)) . '</p>');
-
-        Mail::send(
-            new KanvasMailable($smtp->loadSmtpSettings(), $html)
-                ->from($from['address'], $from['name'])
-                ->to($recipients)
-                ->subject("Purchase order {$this->order->order_number} from {$company}")
-                ->attachData($pdfBytes, $fileName, ['mime' => 'application/pdf'])
-        );
     }
 }

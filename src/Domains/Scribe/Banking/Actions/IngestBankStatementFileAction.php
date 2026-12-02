@@ -143,6 +143,6 @@ class IngestBankStatementFileAction
     {
         return app()->bound(BankStatementExtractorInterface::class)
             ? app(BankStatementExtractorInterface::class)
-            : new GeminiBankStatementExtractorService();
+            : new GeminiBankStatementExtractorService($this->file->app);
     }
 }

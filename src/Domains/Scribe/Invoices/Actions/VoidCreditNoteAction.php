@@ -7,9 +7,9 @@ namespace Kanvas\Scribe\Invoices\Actions;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Scribe\Invoices\Actions\Concerns\ReopensPaidInvoice;
 use Kanvas\Scribe\Invoices\Enums\AllocationSourceTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\AllocationStatusEnum;
-use Kanvas\Scribe\Invoices\Enums\InvoiceCollectionStateEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Enums\ReversalReasonCodeEnum;
 use Kanvas\Scribe\Invoices\Exceptions\InvalidInvoiceTransitionException;
@@ -28,6 +28,8 @@ use Kanvas\Scribe\Ledger\Services\JournalEntryLookupService;
  */
 class VoidCreditNoteAction
 {
+    use ReopensPaidInvoice;
+
     public function __construct(
         public readonly Invoice $creditNote,
         public readonly string $voidReasonCode,
@@ -72,7 +74,7 @@ class VoidCreditNoteAction
 
             if ($parent !== null) {
                 $this->reverseAllocations($creditNote);
-                $this->reopenParent($parent);
+                $this->reopenAndRecompute($parent, $this->user);
             }
 
             $creditNote->document_status = InvoiceDocumentStatusEnum::VOIDED;
@@ -109,19 +111,5 @@ class VoidCreditNoteAction
                 $allocation->reversal_reason = "Credit note voided: {$this->voidReasonCode}";
                 $allocation->save();
             });
-    }
-
-    private function reopenParent(Invoice $parent): void
-    {
-        if ($parent->document_status === InvoiceDocumentStatusEnum::PAID) {
-            $parent->document_status = $parent->sent_at !== null
-                ? InvoiceDocumentStatusEnum::SENT
-                : InvoiceDocumentStatusEnum::ISSUED;
-            $parent->collection_state = InvoiceCollectionStateEnum::CURRENT;
-            $parent->paid_at = null;
-            $parent->save();
-        }
-
-        new MarkInvoicePaidAction(invoice: $parent, user: $this->user)->execute();
     }
 }

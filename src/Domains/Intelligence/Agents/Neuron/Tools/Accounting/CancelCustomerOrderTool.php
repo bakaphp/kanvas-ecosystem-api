@@ -18,7 +18,8 @@ class CancelCustomerOrderTool extends AbstractCustomerOrderTool
     protected string $name = 'cancel_customer_order';
 
     protected ?string $description = 'Cancels a sales order, recording the reason. An order that already shipped cannot '
-        . 'be cancelled. Use it only when the person explicitly asks to cancel the order.';
+        . 'be cancelled. Use it only when the person explicitly asks to cancel the order. It is also how a customer '
+        . 'PO that came in wrong is rejected: once its order is cancelled, the same PO can be sent and received again.';
 
     /**
      * @return array<int, ToolProperty>

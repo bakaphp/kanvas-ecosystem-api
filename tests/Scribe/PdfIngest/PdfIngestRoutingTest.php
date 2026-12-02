@@ -6,6 +6,8 @@ namespace Tests\Scribe\PdfIngest;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -21,10 +23,14 @@ use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
+use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
+use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
+use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
 use RuntimeException;
 use Tests\Scribe\PdfIngest\Stubs\FakePdfClassifier;
 use Tests\TestCase;
+use Throwable;
 
 /**
  * Covers ProcessAccountingPdfAction's routing matrix + ProposeExpenseFromPdfAction's draft expense write.
@@ -302,21 +308,69 @@ class PdfIngestRoutingTest extends TestCase
 
     public function test_classifier_failure_logs_failed_status_without_throwing(): void
     {
-        $pdf = $this->createFilesystemRow();
-        $classifier = new FakePdfClassifier()->queueException(new RuntimeException('Gemini timeout'));
+        $log = $this->ingestFailing(new RuntimeException('Gemini timeout'));
 
-        $log = new ProcessAccountingPdfAction(
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
+        $this->assertStringContainsString('could not be read', (string) $log->rejected_reason);
+        $this->assertStringNotContainsString(
+            'Gemini timeout',
+            (string) $log->rejected_reason,
+            'The exception is for the report.'
+        );
+    }
+
+    /**
+     * A failed read makes no bill and no agent task, so the report and this mail are its only way out.
+     */
+    public function test_a_document_that_could_not_be_read_is_reported_and_the_approver_is_told(): void
+    {
+        Exceptions::fake();
+        Notification::fake();
+        $failure = new RuntimeException('Could not connect to AI provider [gemini].');
+
+        $log = $this->ingestFailing($failure);
+
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
+        $this->assertSame(PdfIngestDocumentTypeEnum::UNKNOWN, $log->document_type);
+        Exceptions::assertReported(fn (RuntimeException $reported): bool => $reported === $failure);
+        Notification::assertSentTo(
+            new AccountingSetupStateService()->approverOrOwner($this->company),
+            InboxUnreadDocumentNotification::class,
+            fn (InboxUnreadDocumentNotification $mail): bool => $mail->getData()['inbox_log_id'] === $log->getKey()
+                && str_contains($mail->getEmailContent(), 'could not be read')
+                && ! str_contains($mail->getEmailContent(), 'Could not connect to AI provider')
+        );
+    }
+
+    public function test_a_file_type_nobody_can_read_is_answered_but_never_reported(): void
+    {
+        Exceptions::fake();
+        Notification::fake();
+
+        $log = $this->ingestFailing(new UnsupportedDocumentTypeException('image/gif'));
+
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
+        $this->assertStringContainsString('image/gif', (string) $log->rejected_reason);
+        Exceptions::assertNothingReported();
+        Notification::assertSentTo(
+            new AccountingSetupStateService()->approverOrOwner($this->company),
+            InboxUnreadDocumentNotification::class
+        );
+    }
+
+    private function ingestFailing(Throwable $failure): PdfIngestLog
+    {
+        return new ProcessAccountingPdfAction(
             input: new PdfIngestInput(
                 app: $this->kanvasApp,
                 company: $this->company,
-                pdf: $pdf,
+                pdf: $this->createFilesystemRow(),
+                fromEmail: 'vendor@supplier.test',
+                subject: 'Invoice 3337',
             ),
             user: static::$cachedUser,
-            classifier: $classifier,
+            classifier: new FakePdfClassifier()->queueException($failure),
         )->execute();
-
-        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
-        $this->assertStringContainsString('Gemini timeout', (string) $log->rejected_reason);
     }
 
     public function test_idempotent_on_message_id(): void

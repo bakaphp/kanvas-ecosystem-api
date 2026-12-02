@@ -60,7 +60,8 @@ class ApplyAiModeAction
 
         $this->replicateOnPeople();
 
-        if ($currentMode !== $previousMode) {
+        // Only a mode a person picked is noted: a new lead landing on its default is not news.
+        if ($currentMode !== $previousMode && TriggersEnum::tryFrom($this->triggerType)?->isManual()) {
             $this->logModeChangeNote($currentMode);
         }
 
@@ -88,12 +89,7 @@ class ApplyAiModeAction
     protected function applyToPeopleWithoutLead(): array
     {
         $previousMode = $this->people->get(ConfigurationEnum::AI_MODE->value);
-        $manualMode = match ($this->triggerType) {
-            TriggersEnum::MANUAL_OFF->value => IntelligenceModeEnum::IDLE,
-            TriggersEnum::MANUAL_SUPPORT->value => IntelligenceModeEnum::SUPPORT,
-            TriggersEnum::MANUAL_FON->value => IntelligenceModeEnum::FULL_ON,
-            default => null,
-        };
+        $manualMode = TriggersEnum::tryFrom($this->triggerType)?->manualMode();
 
         if ($manualMode !== null) {
             $this->people->set(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value, true);

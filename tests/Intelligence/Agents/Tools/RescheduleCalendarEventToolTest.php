@@ -22,7 +22,9 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CalendarEventTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CancelCalendarEventTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\EventConfigurationTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RescheduleCalendarEventTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\UserAvailabilityTool;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
@@ -162,6 +164,99 @@ class RescheduleCalendarEventToolTest extends TestCase
         $this->assertCount(1, $this->ownerBusy($app, $company, $lead));
     }
 
+    public function testBookingALeadThatAlreadyHasAnAppointmentMovesItInsteadOfAddingATime(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap();
+
+        $first = $this->book($lead, 'Appraisal Visit', '2026-06-20 17:00');
+        $second = $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
+
+        $this->assertSame('success', $second['status'], json_encode($second));
+        $this->assertTrue($second['rescheduled']);
+        $this->assertSame($first['event']['id'], $second['event']['id']);
+
+        $busy = $this->ownerBusy($app, $company, $lead);
+        $this->assertCount(1, $busy, 'The earlier time must be freed, not left next to the new one');
+        $this->assertSame('16:00', $busy->first()->start->format('H:i'));
+        $this->assertSame(1, $this->appointmentsOf($lead));
+    }
+
+    public function testBookingTheTimeAlreadyBookedBooksNothingNew(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap();
+
+        $first = $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
+        $again = $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
+
+        $this->assertSame('noop', $again['outcome'], json_encode($again));
+        $this->assertSame($first['event']['id'], $again['event']['id']);
+        $this->assertCount(1, $this->ownerBusy($app, $company, $lead));
+        $this->assertSame(1, $this->appointmentsOf($lead));
+    }
+
+    public function testTwoLeadsBookedUnderTheSameTitleEachKeepTheirOwnAppointment(): void
+    {
+        [, , $lead] = $this->bootstrap();
+        $otherLead = $this->leadForSameOwner($lead);
+
+        $first = $this->book($lead, 'Test Drive', '2026-06-20 10:00');
+        $second = $this->book($otherLead, 'Test Drive', '2026-06-20 11:00');
+
+        $this->assertSame('success', $second['status'], json_encode($second));
+        $this->assertNotSame($first['event']['id'], $second['event']['id']);
+        $this->assertSame($lead->getId(), (int) Event::getById($first['event']['id'])->resources_id);
+        $this->assertSame(1, $this->appointmentsOf($lead));
+        $this->assertSame(1, $this->appointmentsOf($otherLead));
+    }
+
+    public function testALeadsNextVisitUnderTheSameTitleLeavesThePastOneAsItWas(): void
+    {
+        [, , $lead] = $this->bootstrap();
+        $first = $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
+
+        Carbon::setTestNow(Carbon::parse('2026-07-01 12:00:00', 'UTC'));
+        $next = $this->book($lead, 'Appraisal Visit', '2026-07-05 10:00');
+
+        $this->assertSame('success', $next['status'], json_encode($next));
+        $this->assertArrayNotHasKey('rescheduled', $next);
+        $this->assertNotSame($first['event']['id'], $next['event']['id']);
+        $this->assertSame(
+            ['2026-06-20'],
+            Event::getById($first['event']['id'])
+                ->versions
+                ->flatMap(fn ($version) => $version->dates)
+                ->map(fn ($date) => $date->event_date->format('Y-m-d'))
+                ->unique()
+                ->values()
+                ->all(),
+        );
+    }
+
+    public function testASecondAppointmentIsBookedOnlyWhenAskedFor(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap();
+        $first = $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
+
+        $second = $this->withTenant(new CalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            title: 'Delivery',
+            attendee_emails: [],
+            start_datetime: '2026-06-21 10:00',
+            end_datetime: '2026-06-21 10:30',
+            separate_appointment: true,
+        );
+
+        $this->assertSame('success', $second['status'], json_encode($second));
+        $this->assertNotSame($first['event']['id'], $second['event']['id']);
+        $this->assertCount(2, $this->ownerBusy($app, $company, $lead));
+
+        $third = $this->book($lead, 'Appraisal Visit', '2026-06-22 09:00');
+
+        $this->assertSame('invalid_args', $third['outcome'], json_encode($third));
+        $this->assertCount(2, $third['upcoming'], 'With two on the calendar the agent has to say which one moves');
+        $this->assertCount(2, $this->ownerBusy($app, $company, $lead));
+    }
+
     public function testRescheduleRefusesAnotherAppointmentsSlotButMayOverlapItsOwn(): void
     {
         [$app, $company, $lead] = $this->bootstrap();
@@ -188,16 +283,60 @@ class RescheduleCalendarEventToolTest extends TestCase
         $this->assertCount(2, $this->ownerBusy($app, $company, $lead));
     }
 
-    public function testRescheduleGuardsTheCalendarTheAppointmentIsOnAfterTheLeadIsReassigned(): void
+    public function testReassigningALeadMovesItsUpcomingAppointmentToTheNewOwnersCalendar(): void
     {
         [, , $lead] = $this->bootstrap();
-        $otherLead = $this->leadForSameOwner($lead);
+        $previousOwner = $lead->owner;
+        $newOwner = Users::factory()->create();
+        $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
 
+        $lead->leads_owner_id = $newOwner->getId();
+        $lead->saveOrFail();
+
+        $this->assertCount(0, $this->busyFor($lead, $previousOwner));
+        $this->assertCount(1, $this->busyFor($lead, $newOwner));
+    }
+
+    public function testAMoveAfterAQuietReassignmentLandsOnTheNewOwnersCalendar(): void
+    {
+        [, , $lead] = $this->bootstrap();
+        $previousOwner = $lead->owner;
+        $otherLead = $this->leadForSameOwner($lead);
         $first = $this->createAppointment($lead, '2026-06-20 10:00', '2026-06-20 10:30');
         $this->createAppointment($otherLead, '2026-06-20 11:00', '2026-06-20 11:30');
 
-        $lead->leads_owner_id = Users::factory()->create()->getId();
+        // An import or a sync that changes the owner without firing model events.
+        $newOwner = Users::factory()->create();
+        $lead->leads_owner_id = $newOwner->getId();
         $lead->saveQuietly();
+        $lead->unsetRelation('owner');
+
+        $moved = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            event_uuid: $first['event']['uuid'],
+            start_datetime: '2026-06-20 11:15',
+            end_datetime: '2026-06-20 11:45',
+        );
+
+        $this->assertSame('success', $moved['status'], json_encode($moved));
+        $this->assertCount(1, $this->busyFor($lead, $newOwner));
+        $this->assertCount(1, $this->busyFor($lead, $previousOwner), 'Only the other lead stays there');
+    }
+
+    public function testAMoveIsRefusedWhenTheLeadsCurrentOwnerIsBusy(): void
+    {
+        [, , $lead] = $this->bootstrap();
+        $first = $this->createAppointment($lead, '2026-06-20 10:00', '2026-06-20 10:30');
+
+        $newOwner = Users::factory()->create();
+        $theirLead = Lead::factory()
+            ->withAppAndCompany($lead->apps_id, $lead->companies_id)
+            ->create(['leads_owner_id' => $newOwner->getId()]);
+        $this->createAppointment($theirLead, '2026-06-20 11:00', '2026-06-20 11:30');
+
+        $lead->leads_owner_id = $newOwner->getId();
+        $lead->saveQuietly();
+        $lead->unsetRelation('owner');
 
         $moved = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
             lead_id: $lead->getId(),
@@ -207,6 +346,60 @@ class RescheduleCalendarEventToolTest extends TestCase
         );
 
         $this->assertSame('error', $moved['status'], json_encode($moved));
+    }
+
+    public function testAvailabilityShowsWhenTheOwnerIsBusyWithoutSayingWithWhom(): void
+    {
+        [, , $lead] = $this->bootstrap();
+        $this->book($this->leadForSameOwner($lead), 'Appraisal Visit with Jane Roe', '2026-06-20 10:00');
+
+        $availability = $this->withTenant(new UserAvailabilityTool())->__invoke(
+            lead_id: $lead->getId(),
+            from: '2026-06-20 09:00',
+            to: '2026-06-20 12:00',
+        );
+
+        $this->assertSame(1, $availability['scheduled_events_count'], json_encode($availability));
+        $this->assertStringNotContainsString('Jane Roe', (string) json_encode($availability));
+    }
+
+    public function testAVisitStaysOneAppointmentThroughABookingTwoMovesACancelAndARebooking(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap();
+        $upcoming = fn (): array => $this->withTenant(new LeadRefTool())
+            ->__invoke($lead->getId())['appointments']['upcoming'];
+
+        $booked = $this->book($lead, 'Appraisal Visit', '2026-06-20 17:00');
+        $this->assertSame(['17:00:00'], array_column($upcoming(), 'start_time'));
+
+        // The customer asks for an earlier time and the agent books it instead of rescheduling.
+        $this->book($lead, 'Appraisal Visit', '2026-06-20 16:00');
+        $this->assertSame(['16:00:00'], array_column($upcoming(), 'start_time'));
+
+        // Another change, this time through the reschedule tool with the uuid get_lead_ref hands out.
+        $moved = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            event_uuid: $upcoming()[0]['uuid'],
+            start_datetime: '2026-06-21 10:00',
+            end_datetime: '2026-06-21 10:30',
+        );
+        $this->assertSame('success', $moved['status'], json_encode($moved));
+        $this->assertSame([['2026-06-21', '10:00:00']], array_map(
+            static fn (array $appointment): array => [$appointment['date'], $appointment['start_time']],
+            $upcoming(),
+        ));
+        $this->assertCount(1, $this->ownerBusy($app, $company, $lead));
+
+        $cancelled = $this->withTenant(new CancelCalendarEventTool())
+            ->__invoke($lead->getId(), $upcoming()[0]['uuid']);
+        $this->assertSame('success', $cancelled['status'], json_encode($cancelled));
+        $this->assertSame([], $upcoming());
+        $this->assertCount(0, $this->ownerBusy($app, $company, $lead));
+
+        $rebooked = $this->book($lead, 'Appraisal Visit', '2026-06-22 09:00');
+        $this->assertSame('success', $rebooked['status'], json_encode($rebooked));
+        $this->assertNotSame($booked['event']['id'], $rebooked['event']['id']);
+        $this->assertCount(1, $upcoming());
     }
 
     public function testRescheduleRefusesACancelledAppointment(): void
@@ -413,6 +606,39 @@ class RescheduleCalendarEventToolTest extends TestCase
             attendee_emails: [],
             start_datetime: $start,
             end_datetime: $end,
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function book(Lead $lead, string $title, string $start): array
+    {
+        return $this->withTenant(new CalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            title: $title,
+            attendee_emails: [],
+            start_datetime: $start,
+            end_datetime: Carbon::parse($start)->addMinutes(30)->format('Y-m-d H:i'),
+        );
+    }
+
+    private function appointmentsOf(Lead $lead): int
+    {
+        return Event::query()
+            ->where('resources_id', $lead->getId())
+            ->where('resources_type', Lead::class)
+            ->count();
+    }
+
+    private function busyFor(Lead $lead, Users $user): Collection
+    {
+        return new EventScheduleRepository()->getScheduled(
+            $lead->app,
+            $lead->company,
+            Carbon::parse('2026-06-19 00:00', $lead->company->timezone),
+            Carbon::parse('2026-06-22 23:59', $lead->company->timezone),
+            $user,
         );
     }
 

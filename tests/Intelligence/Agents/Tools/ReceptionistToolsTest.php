@@ -128,9 +128,35 @@ class ReceptionistToolsTest extends TestCase
         $this->assertSame('human', $lead->get(ConfigurationEnum::AGENT_HAND_OFF_TYPE->value));
     }
 
+    public function testHandOffToolResendsANewRequestOnALeadAlreadyHandedOff(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $tool = $this->withTenant(new HandOffTool());
+        $tool->__invoke(lead_id: $lead->getId(), handoff_type: 'human');
+
+        $again = $tool->__invoke(
+            lead_id: $lead->getId(),
+            handoff_type: 'human',
+            conversation_summary: 'She will sign for $33,000.',
+        );
+        $resent = $tool->__invoke(
+            lead_id: $lead->getId(),
+            handoff_type: 'human',
+            conversation_summary: 'She will sign for $33,000.',
+            resend: true,
+        );
+
+        $this->assertSame('noop', $again['outcome']);
+        $this->assertFalse($again['notified']);
+        $this->assertTrue($resent['resent']);
+    }
+
     public function testHandOffToolDescriptionDocumentsTypesAndTerminalConditions(): void
     {
         $description = new HandOffTool()->getDescription();
+
+        $this->assertStringContainsString('resend', $description);
 
         $this->assertStringContainsString('"human"', $description);
         $this->assertStringContainsString('"service"', $description);
@@ -353,8 +379,14 @@ class ReceptionistToolsTest extends TestCase
         $this->assertSame('We are open 9-5 Mon-Fri.', $filtered['faqs'][0]['answer']);
     }
 
-    private function makeFaqMessage(int $appId, int $companyId, int $typeId, string $question, string $answer, ?string $category): void
-    {
+    private function makeFaqMessage(
+        int $appId,
+        int $companyId,
+        int $typeId,
+        string $question,
+        string $answer,
+        ?string $category
+    ): void {
         Message::create([
             'apps_id' => $appId,
             'companies_id' => $companyId,

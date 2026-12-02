@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Baka\Traits;
 
-use BadMethodCallException;
+use Baka\Search\Concerns\ResolvesSearchIndex;
 use Baka\Search\RecordSizeTrimmer;
 use Baka\Search\SearchEngineResolver;
 use Baka\Search\TypesenseCollectionInspector;
@@ -14,6 +14,7 @@ use Laravel\Scout\Searchable;
 
 trait DynamicSearchableTrait
 {
+    use ResolvesSearchIndex;
     use Searchable;
 
     protected bool $isTypesense = false;
@@ -112,13 +113,7 @@ trait DynamicSearchableTrait
 
     protected function resolvedEngineName(): string
     {
-        try {
-            $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        } catch (BadMethodCallException $e) {
-            $model = $this;
-        }
-
-        $app = $model->app ?? app(Apps::class);
+        $app = $this->searchIndexApp();
 
         // config('scout.driver') is an explicit null when SCOUT_DRIVER=null, so the third arg
         // default never fires — coalesce to 'null' (→ NullEngine) so this never returns null and

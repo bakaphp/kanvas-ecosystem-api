@@ -17,7 +17,6 @@ use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
-use Kanvas\Intelligence\Agents\Types\ADKAgent;
 use Kanvas\Intelligence\Sessions\Actions\PersistChatTurnToSocialAction;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
@@ -27,12 +26,12 @@ use Throwable;
 
 /**
  * Single in-process entry point for "agent answers a message." Routes on $agent
- * to Runtime (OpenClaw / Hermes), Laravel, ADK, or Neuron (default). Tenant
+ * to Runtime (OpenClaw / Hermes), Laravel, or Neuron (default). Tenant
  * (app + company) comes from $agent — agents are bound to one tenant.
  *
  * Connector callers pass sourceChannel + sourceMessage + persistConversation=false
- * so ADK keeps its remote identity, Neuron threads by entity (cross-channel
- * rollup), and the connector owns outbound persistence.
+ * so Neuron threads by entity (cross-channel rollup) and the connector owns
+ * outbound persistence.
  */
 class AgentChatKernel
 {
@@ -62,8 +61,6 @@ class AgentChatKernel
         protected readonly array $documents = [],
         protected readonly array $additionalTools = [],
         protected readonly bool $privateUserTurn = false,
-        protected readonly ?string $adkAppName = null,
-        protected readonly ?string $adkBaseUrl = null,
         protected readonly bool $fallbackOnFailure = true,
         protected readonly bool $rendersArtifacts = false,
         protected readonly array $burstMessageIds = [],
@@ -258,19 +255,6 @@ class AgentChatKernel
                 user: $this->user,
                 handler: $handler,
                 media: $this->nativeMedia(),
-            )->execute();
-        }
-
-        if ($handler instanceof ADKAgent) {
-            return new RunADKChatAction(
-                agent: $this->agent,
-                session: $this->session,
-                message: $this->message,
-                user: $this->user,
-                sourceChannel: $this->sourceChannel,
-                sourceMessage: $this->sourceMessage,
-                appName: $this->adkAppName,
-                baseUrl: $this->adkBaseUrl,
             )->execute();
         }
 

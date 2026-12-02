@@ -5,9 +5,12 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\PdfIngest\Actions;
 
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
@@ -17,13 +20,20 @@ use Kanvas\Scribe\Ledger\Enums\AccountTypeEnum;
 use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfContentHasherInterface;
+use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
+use Kanvas\Scribe\PdfIngest\Enums\PdfIngestInboxEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
+use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
+use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
 use Kanvas\Scribe\PdfIngest\Services\InboxAgentHandOffService;
 use Kanvas\Scribe\PdfIngest\Services\RemotePdfContentHasherService;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoIntakeNotifier;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
+use Kanvas\Scribe\Setup\Services\AccountingSetupStateService;
 use Throwable;
 
 /**
@@ -43,8 +53,13 @@ use Throwable;
  *   our_invoice/our_quote → log only, status=ignored_our_doc
  *   remittance_advice / customer_po / credit_request → RouteReceivablesDocumentAction, status=routed_to_ar
  *                          (the AR agent gets the task; a remittance is matched to open invoices, never applied)
+ *   (customer PO inbox)  customer_po, or any spreadsheet → RouteCustomerPoAction → sales order,
+ *                          status=entity_created or needs_review; anything else → rejected; the mailbox
+ *                          owner is told, no agent task
  *   unknown              → log only, status=rejected_unknown + rejected_reason
- *   (classifier throws)  → log only, status=failed + rejected_reason
+ *   (classifier throws)  → status=failed + rejected_reason, reported unless the file type is unreadable;
+ *                          the PO inbox keeps it waiting as a customer_po, the accounting inbox mails
+ *                          its approver (unread())
  *
  * All routing decisions happen inside one accounting-DB transaction so the log row is always written
  * with the entity link consistent. Every processed PDF then gets one `scribe.document.ingested` ledger
@@ -55,6 +70,8 @@ class ProcessAccountingPdfAction
     use ResolvesPdfClassifierTrait;
 
     public const string INGESTED_EVENT = 'scribe.document.ingested';
+
+    private const array CLASSIFIED_FILE_TYPES = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic', 'heif'];
 
     /** Every `outcome` an ingested event can carry (outcomeOf()). */
     public const array OUTCOMES = [
@@ -85,7 +102,15 @@ class ProcessAccountingPdfAction
 
         $log = $this->process();
         $this->recordOutcome($log);
-        new InboxAgentHandOffService()->handOff($log);
+
+        if ($this->input->customerPoInbox) {
+            new CustomerPoIntakeNotifier()->fromLog(
+                $log,
+                $this->input->notifyUser ?? $this->input->company->user
+            );
+        } else {
+            new InboxAgentHandOffService()->handOff($log);
+        }
 
         return $log;
     }
@@ -108,8 +133,7 @@ class ProcessAccountingPdfAction
             $log->extracted_payload = $priorWithSameHash->extracted_payload;
             $log->linked_entity_type = $priorWithSameHash->linked_entity_type;
             $log->linked_entity_id = $priorWithSameHash->linked_entity_id;
-            $log->rejected_reason = "Duplicate of pdf_ingest_log #{$priorWithSameHash->id} (same content hash). "
-                . 'Linked to the existing entity rather than re-creating.';
+            $log->rejected_reason = $this->duplicateReason($priorWithSameHash);
             $log->processed_at = Carbon::now();
             $log->save();
 
@@ -117,7 +141,7 @@ class ProcessAccountingPdfAction
         }
 
         try {
-            $result = $this->resolveClassifier()->classify(
+            $result = $this->spreadsheetPo() ?? $this->resolveClassifier()->classify(
                 pdf: $this->input->pdf,
                 hints: [
                     'from_email' => $this->input->fromEmail,
@@ -127,16 +151,7 @@ class ProcessAccountingPdfAction
                 ],
             );
         } catch (Throwable $e) {
-            Log::error('Scribe.PdfIngest classifier failed', [
-                'pdf_ingest_log_id' => $log->id,
-                'exception' => $e->getMessage(),
-            ]);
-            $log->status = PdfIngestStatusEnum::FAILED;
-            $log->rejected_reason = 'Classifier failed: ' . $e->getMessage();
-            $log->processed_at = Carbon::now();
-            $log->save();
-
-            return $log->refresh();
+            return $this->unread($log, $e);
         }
 
         return DB::connection('accounting')->transaction(function () use ($log, $result): PdfIngestLog {
@@ -152,6 +167,64 @@ class ProcessAccountingPdfAction
 
             return $log->refresh();
         });
+    }
+
+    /**
+     * The document was never read, so nothing can be made from it. A file type nobody can read is the
+     * sender's mistake and only goes on the row; anything else (the file could not be fetched, every provider
+     * failed or timed out) is ours and is reported. On the PO inbox the row waits as a customer PO, so it is
+     * on the list a person works from; the accounting inbox has no such list, so its approver is told.
+     */
+    private function unread(PdfIngestLog $log, Throwable $e): PdfIngestLog
+    {
+        $retryable = ! $e instanceof UnsupportedDocumentTypeException;
+
+        if ($retryable) {
+            Log::error('Scribe.PdfIngest classifier failed', [
+                'pdf_ingest_log_id' => $log->id,
+                'exception' => $e->getMessage(),
+            ]);
+            report($e);
+        }
+
+        // The exception's own words (a provider's message, a file URL) are for the report, never for the
+        // person: this reason is mailed to them and shown on the screen.
+        $log->status = PdfIngestStatusEnum::FAILED;
+        $log->rejected_reason = $retryable
+            ? 'The document could not be read because of an error on our side, so nothing was created from it. '
+                . 'It has been reported. Send it again to try again.'
+            : $e->getMessage();
+        $log->processed_at = Carbon::now();
+
+        if ($retryable && $this->input->customerPoInbox) {
+            $log->document_type = PdfIngestDocumentTypeEnum::CUSTOMER_PO;
+        }
+
+        $log->save();
+
+        if (! $this->input->customerPoInbox) {
+            $this->tellApprover($log);
+        }
+
+        return $log->refresh();
+    }
+
+    /**
+     * Best-effort: the failure is already on the log row, so a mail that fails is reported, never thrown
+     * back at the inbound email.
+     */
+    private function tellApprover(PdfIngestLog $log): void
+    {
+        try {
+            $company = Companies::getById((int) $log->companies_id);
+
+            Notification::send(
+                [new AccountingSetupStateService()->approverOrOwner($company)],
+                new InboxUnreadDocumentNotification($company, $log)
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**
@@ -177,6 +250,10 @@ class ProcessAccountingPdfAction
      * Path 2 — find a prior log row for this tenant with the same content hash that produced a
      * usable outcome (created an entity or logged as informational). FAILED + REJECTED_UNKNOWN
      * rows are NOT considered duplicates — re-processing them might succeed.
+     *
+     * On the PO inbox a prior ingest only counts when it made a sales order that still stands: a PO left for
+     * review (unknown client, unreadable) or dismissed made nothing, and one whose order was cancelled is free
+     * to come in again. Sending it again has to be read again.
      */
     private function findPriorWithSameHash(string $contentHash): ?PdfIngestLog
     {
@@ -188,9 +265,36 @@ class ProcessAccountingPdfAction
                 PdfIngestStatusEnum::FAILED->value,
                 PdfIngestStatusEnum::REJECTED_UNKNOWN->value,
                 PdfIngestStatusEnum::PENDING->value,
+                PdfIngestStatusEnum::DISMISSED->value,
             ])
+            ->when(
+                $this->input->customerPoInbox,
+                fn (Builder $query) => $query
+                    ->where('linked_entity_type', RouteCustomerPoAction::LINKED_ENTITY_TYPE)
+                    ->whereIn(
+                        'linked_entity_id',
+                        SalesOrder::query()
+                            ->fromApp($this->input->app)
+                            ->fromCompany($this->input->company)
+                            ->standing()
+                            ->select('id')
+                    )
+            )
             ->orderBy('id')
             ->first();
+    }
+
+    /**
+     * A person reads this on the screen and in the owner's mail, so it names the order, not the log row.
+     */
+    private function duplicateReason(PdfIngestLog $prior): string
+    {
+        $salesOrder = $prior->linkedSalesOrder();
+
+        return $salesOrder !== null
+            ? "Already received: this file is sales order {$salesOrder->order_number}."
+            : "Duplicate of pdf_ingest_log #{$prior->id} (same content hash). "
+                . 'Linked to the existing entity rather than re-creating.';
     }
 
     private function createPendingLog(): PdfIngestLog
@@ -199,6 +303,7 @@ class ProcessAccountingPdfAction
         $log->apps_id = $this->input->app->getId();
         $log->companies_id = $this->input->company->getId();
         $log->filesystem_id = (int) $this->input->pdf->getKey();
+        $log->inbox = PdfIngestInboxEnum::forCustomerPoInbox($this->input->customerPoInbox);
         $log->message_id = $this->input->messageId;
         $log->from_email = $this->input->fromEmail;
         $log->from_name = $this->input->fromName;
@@ -218,6 +323,12 @@ class ProcessAccountingPdfAction
      */
     private function routeByDocumentType(PdfIngestLog $log, array $extracted): void
     {
+        if ($this->input->customerPoInbox) {
+            $this->routeCustomerPoInbox($log, $extracted);
+
+            return;
+        }
+
         switch ($log->document_type) {
             case PdfIngestDocumentTypeEnum::EXPENSE_RECEIPT:
                 $this->routeExpenseReceipt($log, $extracted);
@@ -256,6 +367,49 @@ class ProcessAccountingPdfAction
 
                 return;
         }
+    }
+
+    /**
+     * The PO inbox acts on customer POs only: anything else sent there (an invoice, a statement) is logged and
+     * refused, never turned into a bill.
+     *
+     * @param  array<string, mixed>  $extracted
+     */
+    private function routeCustomerPoInbox(PdfIngestLog $log, array $extracted): void
+    {
+        if ($log->document_type !== PdfIngestDocumentTypeEnum::CUSTOMER_PO) {
+            $log->status = PdfIngestStatusEnum::REJECTED_UNKNOWN;
+            $log->rejected_reason = "This is not a customer PO ({$log->document_type->value}): "
+                . 'the PO inbox only takes purchase orders.';
+
+            return;
+        }
+
+        new RouteCustomerPoAction(
+            $log,
+            $this->input,
+            $extracted === [] ? null : $extracted,
+            $this->user
+        )->execute();
+    }
+
+    /**
+     * A spreadsheet or a CSV in the PO inbox is read as a PO by the intake's column map: the classifier reads
+     * PDFs and pictures only.
+     */
+    private function spreadsheetPo(): ?PdfClassificationResult
+    {
+        $type = strtolower((string) $this->input->pdf->file_type);
+
+        if (! $this->input->customerPoInbox || in_array($type, self::CLASSIFIED_FILE_TYPES, true)) {
+            return null;
+        }
+
+        return new PdfClassificationResult(
+            document_type: PdfIngestDocumentTypeEnum::CUSTOMER_PO,
+            confidence: 1.0,
+            reasoning: "A {$type} file sent to the customer PO inbox is read as a PO.",
+        );
     }
 
     /**

@@ -13,7 +13,11 @@ use Kanvas\Connectors\SalesAssist\Activities\AssignDealerTagToLeadActivity;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
@@ -30,6 +34,151 @@ class AssignDealerTagToLeadActionTest extends TestCase
     use HasIntegrationCompany;
 
     protected $connectionsToTransact = [null, 'crm', 'social'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        SystemModules::firstOrCreate(
+            ['model_name' => Lead::class],
+            ['name' => 'Leads', 'slug' => 'leads', 'description' => 'Leads system module']
+        );
+    }
+
+    public function testTheFirstAssignmentLeavesASystemNote(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $this->assertSame(['Lot Assigned: Store South'], $this->lotNotes($lead));
+    }
+
+    public function testAMoveToAnotherRooftopLeavesASystemNote(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $lead->leads_owner_id = $this->createOwner('Store North');
+        $lead->saveQuietly();
+        new AssignDealerTagToLeadAction($lead->refresh())->execute();
+
+        $this->assertSame(
+            ['Lot Assigned: Store South', 'Lot Changed: Store South → Store North'],
+            $this->lotNotes($lead)
+        );
+    }
+
+    public function testANewVehicleInTheSameRooftopLeavesNoSecondNote(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, ['stockNumber' => 'S9001']);
+        $result = new AssignDealerTagToLeadAction($lead->refresh())->execute();
+
+        $this->assertSame('Store South', $result['tag']);
+        $this->assertSame(['Lot Assigned: Store South'], $this->lotNotes($lead));
+    }
+
+    public function testARunCutShortBeforeTheTriggerStillAnnouncesTheRooftop(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        $lead->addTag('Store South');
+
+        new AssignDealerTagToLeadAction($lead)->execute();
+        new AssignDealerTagToLeadAction($lead->refresh())->execute();
+
+        $this->assertSame(['Lot Assigned: Store South'], $this->lotNotes($lead));
+    }
+
+    public function testALeadTaggedBeforeTheNoteExistedIsNotAnnouncedAgain(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        $lead->addTag('Store South');
+        $lead->set(LeadCustomFieldEnum::DEALER_TAG_TRIGGER->value, AssignDealerTagToLeadAction::TRIGGER_VEHICLE);
+
+        new AssignDealerTagToLeadAction($lead)->execute();
+        $this->assertSame([], $this->lotNotes($lead));
+
+        $lead->leads_owner_id = $this->createOwner('Store North');
+        $lead->saveQuietly();
+        new AssignDealerTagToLeadAction($lead->refresh())->execute();
+
+        $this->assertSame(['Lot Changed: Store South → Store North'], $this->lotNotes($lead));
+    }
+
+    public function testAnOwnerInTheSameRooftopLeavesNoSecondNote(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $lead->leads_owner_id = $this->createOwner('store south');
+        $lead->saveQuietly();
+        $result = new AssignDealerTagToLeadAction($lead->refresh())->execute();
+
+        $this->assertSame(AssignDealerTagToLeadAction::TRIGGER_OWNER, $result['trigger']);
+        $this->assertSame(['Lot Assigned: Store South'], $this->lotNotes($lead));
+    }
+
+    public function testALotAPersonChoseIsKeptAgainstTheRules(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $assigned = new AssignDealerTagToLeadAction($lead->refresh())->assignManually(' store north ');
+
+        $this->assertSame(['tag' => 'Store North', 'previous' => 'Store South'], $assigned);
+
+        $lead->leads_owner_id = $this->createOwner('Store South');
+        $lead->saveQuietly();
+        $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, ['stockNumber' => 'S9001']);
+        $result = new AssignDealerTagToLeadAction($lead->refresh())->execute();
+
+        $this->assertTrue($result['skipped']);
+        $this->assertSame(AssignDealerTagToLeadAction::TRIGGER_MANUAL, $result['trigger']);
+        $this->assertSame(['Store North'], $this->tagNames($lead));
+        $this->assertSame(
+            ['Lot Assigned: Store South', 'Lot Changed: Store South → Store North'],
+            $this->lotNotes($lead)
+        );
+    }
+
+    public function testAPersonCanOverruleAnOwnerAssignedLot(): void
+    {
+        $lead = $this->createLead(stockNumber: 'N1002', ownerId: $this->createOwner('Store North'));
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        new AssignDealerTagToLeadAction($lead->refresh())->assignManually('Store South');
+
+        $this->assertSame(['Store South'], $this->tagNames($lead));
+    }
+
+    public function testALeadWithTwoRooftopTagsReadsTheFirstConfiguredOne(): void
+    {
+        $lead = $this->createLead(stockNumber: 'X1');
+        $lead->addTags(['Store South', 'Store North']);
+
+        $this->assertSame('Store North', AssignDealerTagToLeadAction::lotOf($lead));
+    }
+
+    public function testALotTheCompanyDoesNotHaveIsRefused(): void
+    {
+        $lead = $this->createLead(stockNumber: 'S4410');
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $this->assertNull(new AssignDealerTagToLeadAction($lead->refresh())->assignManually('Store West'));
+        $this->assertSame(['Store South'], $this->tagNames($lead));
+    }
+
+    public function testALeadThatMatchesNoRooftopLeavesNoNote(): void
+    {
+        $lead = $this->createLead(stockNumber: 'X1');
+
+        new AssignDealerTagToLeadAction($lead)->execute();
+
+        $this->assertSame([], $this->lotNotes($lead));
+    }
 
     public function testVehicleStockNumberTagsALeadWithNoOwner(): void
     {
@@ -327,6 +476,22 @@ class AssignDealerTagToLeadActionTest extends TestCase
         $owner->set(ConfigurationEnum::USER_DEALER_TAG->value, $dealerTag);
 
         return $owner->getId();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function lotNotes(Lead $lead): array
+    {
+        return Channel::where('entity_namespace', Lead::class)
+            ->where('entity_id', $lead->getId())
+            ->get()
+            ->flatMap(fn (Channel $channel) => $channel->messages()->get())
+            ->filter(fn (Message $note): bool => $note->hasTag([LeadMessageTypeEnum::AI_CONTROL->value]))
+            ->sortBy('id')
+            ->map(fn (Message $note): string => $note->message['content'])
+            ->values()
+            ->all();
     }
 
     private function tagNames(Lead $lead): array

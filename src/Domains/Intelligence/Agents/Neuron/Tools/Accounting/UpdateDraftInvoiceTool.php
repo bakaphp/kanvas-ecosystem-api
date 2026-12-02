@@ -6,7 +6,6 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Baka\Support\Str;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
-use Kanvas\Approvals\Services\ApprovalOriginService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\TakesInvoiceLines;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -14,19 +13,18 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesInvoiceForTool;
 use Kanvas\Intelligence\Tools\Traits\AnnouncesAgentEdits;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Scribe\ElectronicInvoicing\Services\EcfIssuanceService;
-use Kanvas\Scribe\ElectronicInvoicing\Support\EcfCompliance;
-use Kanvas\Scribe\Invoices\Actions\SubmitInvoiceForApprovalAction;
-use Kanvas\Scribe\Invoices\Actions\UpdateInvoiceAction;
-use Kanvas\Scribe\Invoices\Actions\WithdrawInvoiceApprovalsAction;
+use Kanvas\Scribe\Invoices\Actions\EditDraftInvoiceAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
+use Kanvas\Scribe\Invoices\Enums\DraftInvoiceApprovalEnum;
+use Kanvas\Scribe\Invoices\Enums\DraftInvoiceEditRefusalEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
+use Kanvas\Scribe\Invoices\Exceptions\DraftInvoiceEditException;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
-use Throwable;
 
 #[AgentTool(name: 'Update Draft Invoice', category: 'accounting')]
 class UpdateDraftInvoiceTool extends Tool
@@ -38,8 +36,7 @@ class UpdateDraftInvoiceTool extends Tool
     use TakesInvoiceLines;
     use TrackByInputs;
 
-    /** A billing schedule sized its other payments against this one, so an edit may not move it by a cent. */
-    private const float TOTAL_TOLERANCE = 0.005;
+    private const string NOT_CHANGED_AND_WHY = 'Say the invoice was NOT changed and why.';
 
     protected string $name = 'update_draft_invoice';
 
@@ -91,9 +88,10 @@ class UpdateDraftInvoiceTool extends Tool
             return $this->notFound($invoice, guidance: 'Nothing was changed. Confirm the id with find_invoice.');
         }
 
-        $refusal = $this->whyNotEditable($invoice);
+        // Asked before the lines are read, so an issued invoice is refused for what it is, not for its lines.
+        $refusal = EditDraftInvoiceAction::whyNotEditable($invoice);
         if ($refusal !== null) {
-            return $this->denied($refusal, guidance: 'Say the invoice was NOT changed and why.');
+            return $this->denied($refusal, guidance: self::NOT_CHANGED_AND_WHY);
         }
 
         if ($lines === []) {
@@ -112,71 +110,40 @@ class UpdateDraftInvoiceTool extends Tool
             return $this->invalidArgs($lineData);
         }
 
-        $data = InvoiceData::forUpdate($invoice, $lineData, $memo);
-        $total = $data->totals()[0]['total'];
-        $scheduled = (float) $invoice->total_native;
+        $edit = new EditDraftInvoiceAction(
+            invoice: $invoice,
+            data: InvoiceData::forUpdate($invoice, $lineData, $memo),
+            user: $this->contextUser(),
+            origin: ApprovalOriginEnum::AGENT,
+            withdrawApprovals: fn (Invoice $draft): int => $this->withdrawApprovals($draft),
+        );
 
-        if ($invoice->billingScheduleId() !== null && abs($total - $scheduled) > self::TOTAL_TOLERANCE) {
-            return $this->denied(
-                sprintf(
-                    'Invoice %d is a payment of a billing schedule and keeps its total of %.2f %s; the lines given add up '
-                    . 'to %.2f. The schedule\'s other payments are sized against this one.',
-                    $invoice->getId(),
-                    $scheduled,
-                    $invoice->currency,
-                    $total,
+        try {
+            $invoice = $edit->execute();
+        } catch (DraftInvoiceEditException $e) {
+            return match ($e->refusal) {
+                DraftInvoiceEditRefusalEnum::NOT_EDITABLE => $this->denied(
+                    $e->getMessage(),
+                    guidance: self::NOT_CHANGED_AND_WHY
                 ),
-                guidance: 'Nothing was changed. Give lines that add up to the same total, tax included.'
-            );
-        }
-
-        // Withdrawn before the edit, never after: an edit that outlives a failed withdrawal leaves the old
-        // request approvable, and approving it issues lines its approver never saw.
-        try {
-            $wasAwaitingApproval = $this->withdrawApprovals($invoice) > 0;
-        } catch (Throwable $e) {
-            report($e);
-
-            return $this->denied(
-                "The approval waiting on invoice {$invoice_id} could not be withdrawn, so nothing was changed: {$e->getMessage()}",
-                $this->approvalState($invoice),
-                'Say the invoice was NOT changed and that its approval is as it was.'
-            );
-        }
-
-        // Someone may have approved it while it was being withdrawn.
-        $refusal = $this->whyNotEditable($invoice->refresh());
-        if ($refusal !== null) {
-            return $this->denied($refusal, guidance: 'Say the invoice was NOT changed and why.');
-        }
-
-        try {
-            $invoice = new UpdateInvoiceAction(
-                invoice: $invoice,
-                data: $data,
-                user: $this->contextUser(),
-            )->execute();
-        } catch (Throwable $e) {
-            report($e);
-
-            // The rows are as they were, so the draft goes back to its approver rather than waiting on
-            // nobody. The model is not: the action filled it before the rollback, and a request built
-            // from it would describe an invoice that does not exist.
-            $invoice->refresh();
-            $approval = $wasAwaitingApproval ? $this->requestApproval($invoice) : 'none_pending';
-
-            return $this->denied(
-                "Updating invoice {$invoice_id} failed: {$e->getMessage()}",
-                ['approval' => $approval, ...$this->approvalState($invoice)],
-                'Say the invoice was NOT changed.'
-            );
+                DraftInvoiceEditRefusalEnum::SCHEDULED_TOTAL => $this->denied(
+                    $e->getMessage(),
+                    guidance: 'Nothing was changed. Give lines that add up to the same total, tax included.'
+                ),
+                DraftInvoiceEditRefusalEnum::APPROVAL_NOT_WITHDRAWN => $this->denied(
+                    $e->getMessage(),
+                    $this->approvalState($invoice),
+                    'Say the invoice was NOT changed and that its approval is as it was.'
+                ),
+                DraftInvoiceEditRefusalEnum::UPDATE_FAILED => $this->denied(
+                    $e->getMessage(),
+                    ['approval' => $this->approvalOutcome($edit), ...$this->approvalState($invoice)],
+                    'Say the invoice was NOT changed.'
+                ),
+            };
         }
 
         $this->announceAgentEdit($invoice);
-
-        $approval = $wasAwaitingApproval ? $this->requestApproval($invoice) : 'none_pending';
-        // A policy that no longer asks anyone issues the invoice on submission, so the status is read after it.
-        $invoice->refresh();
 
         return $this->ok(
             [
@@ -186,7 +153,7 @@ class UpdateDraftInvoiceTool extends Tool
                 'currency' => $invoice->currency,
                 'total' => (float) $invoice->total_native,
                 'lines' => $invoice->lines()->count(),
-                'approval' => $approval,
+                'approval' => $this->approvalOutcome($edit),
                 ...$this->approvalState($invoice),
             ],
             $invoice->document_status === InvoiceDocumentStatusEnum::DRAFT
@@ -200,7 +167,7 @@ class UpdateDraftInvoiceTool extends Tool
      */
     protected function withdrawApprovals(Invoice $invoice): int
     {
-        return new WithdrawInvoiceApprovalsAction($invoice, 'draft edited')->execute();
+        return EditDraftInvoiceAction::withdrawApprovals($invoice);
     }
 
     /**
@@ -229,45 +196,14 @@ class UpdateDraftInvoiceTool extends Tool
         ];
     }
 
-    private function whyNotEditable(Invoice $invoice): ?string
-    {
-        if ($invoice->document_status !== InvoiceDocumentStatusEnum::DRAFT) {
-            return "Invoice {$invoice->getId()} is {$invoice->document_status->value}, not a draft: correct it with a "
-                . 'credit or debit note, or void it.';
-        }
-
-        if (EcfCompliance::hasNumber($invoice)) {
-            return "Invoice {$invoice->getId()} already holds fiscal number " . EcfCompliance::number($invoice)
-                . ', so its content is fixed.';
-        }
-
-        // An approved draft is on its way to being issued (or failed there and will be retried): new
-        // lines would go out under an approval that never saw them.
-        if ($invoice->isApproved()) {
-            return "Invoice {$invoice->getId()} was already approved, so its lines cannot change under that approval.";
-        }
-
-        return null;
-    }
-
     /**
-     * A new request for the draft as it now stands. A failure leaves a draft nobody was asked about, which
-     * is true by then (its old request is withdrawn) and which the result says.
+     * What became of the approval, in the words the model reports from.
      */
-    private function requestApproval(Invoice $invoice): string
+    private function approvalOutcome(EditDraftInvoiceAction $edit): string
     {
-        try {
-            ApprovalOriginService::during(
-                ApprovalOriginEnum::AGENT,
-                fn (): Invoice => new SubmitInvoiceForApprovalAction($invoice, $this->contextUser())->execute(),
-            );
-        } catch (Throwable $e) {
-            report($e);
-
-            return 'not_requested: ' . $e->getMessage()
-                . ' Tell the person the draft is waiting on nobody and has to be submitted again.';
-        }
-
-        return 'requested_again';
+        return $edit->approval === DraftInvoiceApprovalEnum::NOT_REQUESTED
+            ? 'not_requested: ' . $edit->approvalFailure
+                . ' Tell the person the draft is waiting on nobody and has to be submitted again.'
+            : $edit->approval->value;
     }
 }

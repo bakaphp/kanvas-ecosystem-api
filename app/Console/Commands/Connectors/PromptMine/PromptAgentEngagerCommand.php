@@ -10,6 +10,7 @@ use GuzzleHttp\Client;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 
@@ -155,7 +156,7 @@ class PromptAgentEngagerCommand extends Command
                     $response = agent()->prompt(
                         $prompt,
                         provider: Lab::Gemini,
-                        model: 'gemini-2.5-flash',
+                        model: AgentProviderService::LIGHT_GEMINI_MODEL,
                     );
                 } catch (AiException $e) {
                     $this->error('AI exception for message ID ' . $messageId . ': ' . $e->getMessage());

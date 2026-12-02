@@ -16,6 +16,7 @@ use Kanvas\Connectors\BrushCrazy\Enums\CustomFieldEnum;
 use Kanvas\Connectors\BrushCrazy\Enums\SaleLineKindEnum;
 use Kanvas\Connectors\BrushCrazy\Mappers\PaintingMapper;
 use Kanvas\Connectors\BrushCrazy\Mappers\ProductMapper;
+use Kanvas\Connectors\BrushCrazy\Support\DefaultRegion;
 use Kanvas\Connectors\BrushCrazy\Support\IdMapRepository;
 use Kanvas\Connectors\BrushCrazy\Support\ImportPace;
 use Kanvas\Connectors\BrushCrazy\Support\PaintingRelations;
@@ -25,14 +26,12 @@ use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Products\Models\ProductsCategories;
 use Kanvas\Inventory\Regions\Models\Regions;
-use Kanvas\Inventory\Support\Setup as InventorySetup;
 use Kanvas\Inventory\Variants\Actions\AddVariantToChannelAction;
 use Kanvas\Inventory\Variants\DataTransferObject\VariantChannel;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
 use Kanvas\Inventory\Variants\Models\VariantsWarehouses;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
-use RuntimeException;
 
 /**
  * The studio's whole catalog: one Product + Variant per BrushCrazy product the studio stocks
@@ -446,29 +445,9 @@ class SyncCommerceCatalogFromBrushCrazyAction
         );
     }
 
-    /**
-     * Souk requires a region on every order. A studio company created by the import never went
-     * through user onboarding, so it may have no inventory defaults yet; the stock Inventory setup
-     * creates them (region, warehouse, channel, status, ...) and is idempotent.
-     */
     public function region(): Regions
     {
-        if ($this->region !== null) {
-            return $this->region;
-        }
-
-        $region = Regions::getDefault($this->context->company, $this->app);
-
-        if ($region === null) {
-            new InventorySetup($this->app, $this->user, $this->context->company)->run();
-            $region = Regions::getDefault($this->context->company, $this->app);
-        }
-
-        if (! $region instanceof Regions) {
-            throw new RuntimeException("Studio company {$this->context->companyId()} has no default inventory region.");
-        }
-
-        return $this->region = $region;
+        return $this->region ??= DefaultRegion::for($this->app, $this->user, $this->context->company);
     }
 
     public function warehouse(): ?Warehouses

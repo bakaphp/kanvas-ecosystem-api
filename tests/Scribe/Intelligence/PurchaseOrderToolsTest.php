@@ -65,6 +65,8 @@ class PurchaseOrderToolsTest extends ScribeTestCase
 
         $found = $this->findTool()->__invoke(order_number: $created['order_number']);
         $this->assertSame('draft', $found['status']);
+        $this->assertGreaterThan(0, $created['purchase_order_id']);
+        $this->assertSame($created['purchase_order_id'], $found['purchase_order_id']);
 
         $cancelled = $this->cancelTool()
             ->__invoke(order_number: $created['order_number'], reason: 'Not needed');
@@ -336,6 +338,7 @@ class PurchaseOrderToolsTest extends ScribeTestCase
         $submitted = $tool->__invoke(order_number: $order->order_number);
         $this->assertTrue($submitted['submitted']);
         $this->assertSame('pending_approval', $submitted['document_status']);
+        $this->assertSame($order->getId(), $submitted['purchase_order_id']);
         $this->assertSame([$approver->email], $submitted['approvers']);
     }
 
@@ -406,7 +409,7 @@ class PurchaseOrderToolsTest extends ScribeTestCase
 
     public function test_the_agent_renders_the_order_as_a_pdf(): void
     {
-        $this->skipWithoutPdfBinary();
+        $this->requirePdfBinary();
 
         $order = $this->createPurchaseOrderFor($this->seedTestOrganization('Pdf Tool Vendor'));
 

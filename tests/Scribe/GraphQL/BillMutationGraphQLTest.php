@@ -214,4 +214,47 @@ class BillMutationGraphQLTest extends ScribeTestCase
             'Receiving a bill with no vendor reference should error.',
         );
     }
+
+    public function test_a_bill_goes_from_draft_to_paid_through_the_screen(): void
+    {
+        $bill = $this->graphQL('
+            mutation($input: ScribeBillInput!) { createScribeBill(input: $input) { id document_status } }
+        ', [
+            'input' => [
+                'vendor_organization_id' => $this->seedTestOrganization('Screen Vendor')->getId(),
+                'currency' => 'USD',
+                'bill_number' => 'SCREEN-' . uniqid(),
+                'bill_date' => $this->fiscalPeriodStart(),
+                'lines' => [[
+                    'description' => 'Hosting',
+                    'unit_price_native' => 500.0,
+                    'expense_account_id' => $this->accountIdBySubType(AccountSubTypeEnum::CLOUD_HOSTING),
+                ]],
+            ],
+        ])->assertSuccessful()->json('data.createScribeBill');
+
+        $this->graphQL(
+            'mutation($id: ID!) { submitScribeBillForApproval(id: $id) { document_status } }',
+            ['id' => $bill['id']]
+        )->assertSuccessful()->assertJsonPath('data.submitScribeBillForApproval.document_status', 'PENDING_APPROVAL');
+
+        $this->graphQL('
+            query { scribeBills(where: { column: DOCUMENT_STATUS, value: "pending_approval" }) { data { id } } }
+        ')->assertSuccessful()->assertJsonFragment(['id' => $bill['id']]);
+
+        $this->graphQL(
+            'mutation($id: ID!) { approveScribeBill(id: $id) { document_status balance_due_native } }',
+            ['id' => $bill['id']]
+        )->assertSuccessful()->assertJsonPath('data.approveScribeBill.document_status', 'RECEIVED');
+
+        $this->graphQL('
+            mutation($id: ID!, $input: ScribeAllocatePaymentInput!) {
+                allocateScribeBillPayment(id: $id, input: $input) { status payment { method } }
+            }
+        ', ['id' => $bill['id'], 'input' => ['amount_native' => 500, 'method' => 'ACH']])
+            ->assertSuccessful()
+            ->assertJsonPath('data.allocateScribeBillPayment.payment.method', 'ACH');
+
+        $this->assertSame('paid', Bill::getById((int) $bill['id'])->document_status->value);
+    }
 }

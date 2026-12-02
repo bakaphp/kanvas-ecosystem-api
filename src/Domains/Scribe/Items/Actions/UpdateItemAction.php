@@ -8,7 +8,6 @@ use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Scribe\Items\DataTransferObject\Item as ItemData;
 use Kanvas\Scribe\Items\Models\Item;
-use RuntimeException;
 
 class UpdateItemAction
 {
@@ -25,7 +24,12 @@ class UpdateItemAction
             $item = $this->item;
 
             if ($item->item_number !== $this->data->item_number) {
-                $this->assertItemNumberUniqueOnRename($item);
+                Item::assertNumberIsFree(
+                    (int) $item->apps_id,
+                    (int) $item->companies_id,
+                    $this->data->item_number,
+                    except: $item
+                );
             }
 
             $item->item_number = $this->data->item_number;
@@ -45,22 +49,5 @@ class UpdateItemAction
 
             return $item->refresh();
         });
-    }
-
-    private function assertItemNumberUniqueOnRename(Item $item): void
-    {
-        $exists = Item::query()
-            ->where('apps_id', $item->apps_id)
-            ->where('companies_id', $item->companies_id)
-            ->where('item_number', $this->data->item_number)
-            ->where('id', '!=', $item->id)
-            ->where('is_deleted', false)
-            ->exists();
-
-        if ($exists) {
-            throw new RuntimeException(
-                "Item number '{$this->data->item_number}' is already used in this company's catalog."
-            );
-        }
     }
 }

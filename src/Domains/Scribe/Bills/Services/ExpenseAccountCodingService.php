@@ -60,8 +60,11 @@ class ExpenseAccountCodingService
     /**
      * @param list<string> $lineDescriptions
      */
-    private function fromItems(AppInterface $app, CompanyInterface $company, array $lineDescriptions): ?ExpenseAccountCoding
-    {
+    private function fromItems(
+        AppInterface $app,
+        CompanyInterface $company,
+        array $lineDescriptions
+    ): ?ExpenseAccountCoding {
         $text = mb_strtolower(implode(' ', $lineDescriptions));
         if (trim($text) === '') {
             return null;
@@ -110,7 +113,7 @@ class ExpenseAccountCodingService
         }
 
         try {
-            $suggestion = $this->suggester()->suggest(
+            $suggestion = $this->suggester($app)->suggest(
                 $vendorName,
                 $lineDescriptions,
                 $accounts->map(fn (Account $account): array => [
@@ -150,7 +153,7 @@ class ExpenseAccountCodingService
             && filter_var($company->get(AccountingSetupConfigurationEnum::AI_EXPENSE_CODING->value), FILTER_VALIDATE_BOOLEAN);
     }
 
-    private function suggester(): ExpenseAccountSuggesterInterface
+    private function suggester(AppInterface $app): ExpenseAccountSuggesterInterface
     {
         if ($this->suggester !== null) {
             return $this->suggester;
@@ -158,6 +161,6 @@ class ExpenseAccountCodingService
 
         return app()->bound(ExpenseAccountSuggesterInterface::class)
             ? app(ExpenseAccountSuggesterInterface::class)
-            : new GeminiExpenseAccountSuggesterService();
+            : new GeminiExpenseAccountSuggesterService($app);
     }
 }

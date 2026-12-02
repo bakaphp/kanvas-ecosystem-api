@@ -18,9 +18,10 @@ class ConfirmCustomerOrderTool extends AbstractCustomerOrderTool
     protected string $name = 'confirm_customer_order';
 
     protected ?string $description = 'Confirms a sales order and hands it to Operations. It is refused unless the order '
-        . 'was reviewed against its quote, every difference is clarified in writing, the customer\'s commitment is valid '
-        . '(signature checks) and Operations has confirmed the order is feasible. Use it only when the person says the '
-        . 'order is confirmed: this is the point from which the customer is promised the order.';
+        . 'was reviewed (against its quote, or by the customer PO intake), every difference is settled, '
+        . 'the customer\'s commitment is valid (signature checks) and Operations has confirmed the order is feasible. '
+        . 'Use it only when the person says the order is confirmed: this is the point from which the customer is '
+        . 'promised the order.';
 
     /**
      * @return array<int, ToolProperty>

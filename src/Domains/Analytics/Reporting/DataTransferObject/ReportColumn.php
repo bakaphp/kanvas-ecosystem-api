@@ -13,6 +13,8 @@ namespace Kanvas\Analytics\Reporting\DataTransferObject;
  */
 final class ReportColumn
 {
+    private const string DEFAULT_ELEMENT_CAST = 'CHAR(64)';
+
     /**
      * @param string $type a MySQL column type, written as it appears in DDL
      * @param bool $multiValued a JSON array queried with MEMBER OF, backed by a multi-valued
@@ -74,8 +76,11 @@ final class ReportColumn
      *
      * @param string $castAs the element type the index casts to, e.g. `CHAR(64)` or `DATE`
      */
-    public static function jsonArray(string $name, string $castAs = 'CHAR(64)', ?string $label = null): self
-    {
+    public static function jsonArray(
+        string $name,
+        string $castAs = self::DEFAULT_ELEMENT_CAST,
+        ?string $label = null
+    ): self {
         return new self(
             name: $name,
             type: 'json',
@@ -84,6 +89,35 @@ final class ReportColumn
             multiValued: true,
             indexCast: $castAs,
         );
+    }
+
+    public function elementCast(): string
+    {
+        return $this->indexCast ?? self::DEFAULT_ELEMENT_CAST;
+    }
+
+    /**
+     * MySQL refuses the whole statement when one element is longer than the multi-valued index
+     * casts to (error 3907), and a refresh writes rows in batches, so one long value fails every
+     * row beside it. `MEMBER OF` casts its operand to the same width, so a clipped value still
+     * matches the filter that names it in full.
+     *
+     * @param list<mixed> $values
+     *
+     * @return list<mixed>
+     */
+    public function fitToIndex(array $values): array
+    {
+        if (preg_match('/^CHAR\((\d+)\)$/i', $this->elementCast(), $match) !== 1) {
+            return $values;
+        }
+
+        $width = (int) $match[1];
+
+        return array_values(array_unique(array_map(
+            fn (mixed $value): mixed => is_string($value) ? mb_substr($value, 0, $width) : $value,
+            $values
+        )));
     }
 
     public function definition(): string

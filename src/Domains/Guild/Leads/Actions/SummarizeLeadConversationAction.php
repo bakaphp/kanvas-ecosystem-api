@@ -10,15 +10,13 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadConversationSummaryRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Guild\Leads\Summary\LeadSummaryRepository;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Social\Messages\Models\Message;
-use Laravel\Ai\Enums\Lab;
 
 use function Laravel\Ai\agent;
 
 class SummarizeLeadConversationAction
 {
-    private const string MODEL = 'gemini-2.5-flash';
-
     private const string INSTRUCTIONS = 'You summarize a finished sales conversation for the sales agent who will talk '
         . 'to this same customer again in the future. Write at most 6 short bullet points covering: what they were '
         . 'looking for (vehicle, product or service), budget or financing and trade-in details, objections or '
@@ -51,10 +49,12 @@ class SummarizeLeadConversationAction
         $status = $this->lead->status()->first()?->name ?? 'unknown';
         $transcript = "Lead: {$this->lead->title}\nFinal status: {$status}\n\nConversation:\n" . implode("\n", $lines);
 
+        $llm = AgentProviderService::llmForApp($this->lead->app);
+
         $response = agent(instructions: self::INSTRUCTIONS)->prompt(
             $transcript,
-            provider: Lab::Gemini,
-            model: self::MODEL,
+            provider: $llm->provider(),
+            model: $llm->model,
         );
 
         $summary = Str::trimToNull($response->text);

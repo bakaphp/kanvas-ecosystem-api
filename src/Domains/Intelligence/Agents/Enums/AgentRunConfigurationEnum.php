@@ -42,6 +42,13 @@ enum AgentRunConfigurationEnum: string
     case GEMINI_THINKING = 'agent_gemini_thinking';
 
     /**
+     * The most tokens Claude on Bedrock may write in one model call, thinking included. Unset keeps
+     * `AgentProviderService::DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS`. An LLM config that carries its own
+     * `maxTokens` wins.
+     */
+    case MAX_OUTPUT_TOKENS = 'agent_max_output_tokens';
+
+    /**
      * The rolling lead summary: a lead's older history is kept as a coverage-tracked summary with open
      * commitments, caught up before the reply whenever the window drops a row it does not cover. On by
      * default; `0` turns it off for an app.
@@ -69,4 +76,19 @@ enum AgentRunConfigurationEnum: string
      * not start (`ReportTaskProgressJob`). Off by default for the same reason as the still-working update.
      */
     case TASK_PROGRESS_UPDATES = 'agent_task_progress_updates_enabled';
+
+    /**
+     * A picture, voice note or document saved on a message is described once, when it is saved, so an
+     * agent reading the conversation later knows what was sent (`DescribeMessageFilesActivity`). On by
+     * default for a company that has an agent; `0` turns it off for an app.
+     */
+    case ATTACHMENT_DESCRIPTIONS = 'agent_attachment_descriptions_enabled';
+
+    /**
+     * The model that writes those descriptions. Unset is the cheapest one that reads a picture on the
+     * app's provider, never the agent's own: every file of every conversation is described and nobody
+     * waits on it. The provider defaults to the app's; the app's key for that provider applies.
+     */
+    case ATTACHMENT_DESCRIPTION_PROVIDER = 'agent_attachment_description_llm_provider';
+    case ATTACHMENT_DESCRIPTION_MODEL = 'agent_attachment_description_llm_model';
 }

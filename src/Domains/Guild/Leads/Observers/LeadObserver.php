@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Observers;
 
 use Baka\Support\Str;
+use Kanvas\Event\Events\Actions\TransferUpcomingAppointmentsAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleByEmailAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
 use Kanvas\Guild\Customers\Models\People;
@@ -24,6 +25,7 @@ use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Nuwave\Lighthouse\Execution\Utils\Subscription;
+use Throwable;
 
 class LeadObserver
 {
@@ -193,7 +195,32 @@ class LeadObserver
         ])) {
             KnowledgeIndexRequested::dispatchIfEnabled($lead);
         }
+
+        if ($lead->wasChanged('leads_owner_id')) {
+            $this->moveAppointmentsToTheNewOwner($lead);
+        }
         //$lead->clearLightHouseCacheJob();
+    }
+
+    private function moveAppointmentsToTheNewOwner(Lead $lead): void
+    {
+        $owner = $lead->owner()->first();
+
+        if ($owner === null) {
+            return;
+        }
+
+        // The reassignment is what the caller asked for; a calendar that could not follow is reported,
+        // not allowed to undo it.
+        try {
+            new TransferUpcomingAppointmentsAction(
+                $lead,
+                $owner,
+                $lead->company?->getTimezone() ?? 'UTC',
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     public function deleted(Lead $lead): void

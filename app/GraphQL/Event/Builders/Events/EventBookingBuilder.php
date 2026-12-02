@@ -13,6 +13,7 @@ use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
 use Kanvas\Event\Participants\Models\ParticipantPass;
 use Kanvas\Event\Participants\Models\ParticipantPassScan;
+use Kanvas\Event\Passes\Enums\BookingStatusEnum;
 use Kanvas\Event\Reports\Services\EventReportAccess;
 use Kanvas\Inventory\Products\Models\Products;
 
@@ -53,6 +54,10 @@ class EventBookingBuilder
                 isset($args['reference']),
                 fn (Builder $query) => $query->byReference((string) $args['reference'])
             )
+            ->when(
+                isset($args['status']),
+                fn (Builder $query) => $this->withStatus($query, BookingStatusEnum::from((string) $args['status']))
+            )
             ->with([
                 'participants.people',
                 'timeSlot.resource',
@@ -92,6 +97,15 @@ class EventBookingBuilder
             ->select($column)
             ->whereColumn('admitted_event_version_id', 'event_versions.id')
             ->limit(1);
+    }
+
+    private function withStatus(Builder $query, BookingStatusEnum $status): Builder
+    {
+        $admission = ParticipantPassScan::query()->whereColumn('admitted_event_version_id', 'event_versions.id');
+
+        return $status === BookingStatusEnum::ADMITTED
+            ? $query->whereExists($admission->toBase())
+            : $query->whereNotExists($admission->toBase());
     }
 
     private function timezoneOf(?Products $product, Companies $company): string

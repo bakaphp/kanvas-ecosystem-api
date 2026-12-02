@@ -14,7 +14,6 @@ use Kanvas\Connectors\Intellicheck\Jobs\AttachDriverLicenseImagesJob;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Services\DriverLicenseCombinedPdfService;
 use Kanvas\Connectors\SalesAssist\Services\DriverLicenseVerificationService;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
@@ -74,7 +73,7 @@ final class AttachDriverLicenseImagesJobTest extends TestCase
 
     public function testGeneratesCombinedPdfWithBothDriverLicenseSides(): void
     {
-        $this->skipWithoutPdfRenderer();
+        $this->requirePdfBinary();
 
         $app = app(Apps::class);
         $lead = $this->makeLead();
@@ -118,18 +117,6 @@ final class AttachDriverLicenseImagesJobTest extends TestCase
             new DriverLicenseCombinedPdfService($message)->attach(true, false, 'passed', 'green')
         );
         $this->assertNull($message->getFileByName(DriverLicenseCombinedPdfService::COMBINED_FIELD_NAME));
-    }
-
-    /**
-     * The PDF path shells out to wkhtmltopdf, which the GitHub Actions runner does not
-     * install — and DriverLicenseCombinedPdfService swallows the failure by design, so
-     * without this the assertions fail on a silent null instead of saying why.
-     */
-    private function skipWithoutPdfRenderer(): void
-    {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
     }
 
     private function makeLead(): Lead

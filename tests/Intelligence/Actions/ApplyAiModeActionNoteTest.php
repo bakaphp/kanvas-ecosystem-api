@@ -49,6 +49,29 @@ final class ApplyAiModeActionNoteTest extends TestCase
         $this->assertSame($lead->users_id, $note->users_id);
     }
 
+    public function testANewLeadLandingOnItsDefaultModeLeavesNoModeNote(): void
+    {
+        $lead = $this->createLead();
+        $company = $lead->company;
+        $aiModeKey = new LeadConfigurationService()->getAiModeKey($lead);
+        $companyMode = $company->get($aiModeKey);
+        $company->set($aiModeKey, IntelligenceModeEnum::SUPPORT->value);
+
+        try {
+            $result = new ApplyAiModeAction($lead, TriggersEnum::NEW_LEAD->value)->execute();
+        } finally {
+            $companyMode === null ? $company->del($aiModeKey) : $company->set($aiModeKey, $companyMode);
+        }
+
+        $this->assertTrue($result['changed']);
+        $this->assertSame(IntelligenceModeEnum::SUPPORT->value, $result['mods_current']['ai_mode']);
+        $this->assertFalse(
+            (bool) $lead->systemNotes()->first()?->messages()->get()
+                ->contains(fn ($message): bool => str_contains((string) ($message->message['content'] ?? ''), 'Mode set to')),
+            'A default mode is not a choice a person made, so it is not noted.'
+        );
+    }
+
     public function testManualOffAlsoTurnsTheFollowUpOff(): void
     {
         $lead = $this->createLead();
