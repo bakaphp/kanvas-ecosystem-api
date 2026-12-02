@@ -393,6 +393,55 @@ final readonly class FactoryStage
     }
 
     /**
+     * A one-off job on an app's checkout outside the plan's tickets: run it, show it, check something on a
+     * device, take screenshots. Nothing in Kanvas can reach the Mac, so "run the app" is a builder step like
+     * any other. It changes nothing, so it starts from the app's newest work without landing anything, and
+     * its reply is the answer.
+     */
+    public static function task(
+        Project $project,
+        string $repository,
+        string $request,
+        ?string $branch = null
+    ): self {
+        $repository = self::folder($repository);
+        $request = TaskDirectives::neutralize(self::required($request, 'request'));
+        $branch = Str::trimToNull((string) $branch);
+        $onBase = $branch === null || in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
+
+        $text = implode("\n", array_filter([
+            'Repo: ' . $repository,
+            $onBase ? null : 'Branch: ' . $branch,
+            '',
+            'The person asked, in their words:',
+            $request,
+            '',
+            'Steps:',
+            '1. ' . ($branch === null
+                ? 'Work on the app\'s newest work: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
+                    . '` exists, merge it into this branch (it holds what was built and not released yet). Never push.'
+                : 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch to '
+                    . '`origin/' . $branch . '`. Never push.'),
+            '2. Do what the person asked. To run the app use `.kanvas/device app` (iOS and Android, or only the '
+                . 'platform they named) and leave it open; reach a screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
+                . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',
+            '3. Change no code, commit nothing, push nothing and open no pull request. If what they asked needs a '
+                . 'change, say what and where, and stop there: changes go through a ticket or a fix.',
+            '4. Reply with what you did and what you saw, a screenshot of each screen you were asked about on each '
+                . 'platform, and every error, warning or crash, word for word.',
+        ], fn (?string $line): bool => $line !== null));
+
+        $summary = Str::limit((string) Str::of($request)->before("\n")->squish(), 60);
+
+        return new self(
+            $project,
+            'Factory task (' . $repository . '): ' . $summary,
+            'A one-off job on ' . $repository . ' on the factory machine. It changes nothing; its reply is the answer.',
+            [new FactoryStep('On the factory Mac: ' . $summary, $text, self::builder($project))],
+        );
+    }
+
+    /**
      * A release pull request says the stage is finished, so it never starts while the board says
      * otherwise. The release's own plan is left out: it is the one being started or sent back.
      */
@@ -451,8 +500,9 @@ final readonly class FactoryStage
     private static function builder(Project $project): Agent
     {
         return FactoryProjectSettingEnum::builderFor($project) ?? throw new ValidationException(
-            'This project has no factory builder: set its `' . FactoryProjectSettingEnum::BUILDER_AGENT->value
-            . '` to an agent that works on the factory machine.'
+            'This project has no factory builder: set `' . FactoryProjectSettingEnum::BUILDER_AGENT->value
+            . '` to an agent that works on the factory machine, on the company (every app\'s project uses it) '
+            . 'or on this project.'
         );
     }
 

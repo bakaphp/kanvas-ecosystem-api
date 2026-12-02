@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Jobs;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
@@ -26,6 +27,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
 use Throwable;
 
 /**
@@ -70,6 +73,8 @@ class LaunchCodingChatJob implements ShouldQueue
         $machine = $session->machine;
 
         if ($agent === null || $machine === null || $session->repo_slug === null) {
+            $this->tellCouldNotStart($session, 'the run lost its agent, machine or repository.');
+
             new CloseCodingChatAction(
                 $session,
                 'The chat lost its agent, machine or repository before it could start.',
@@ -178,6 +183,8 @@ class LaunchCodingChatJob implements ShouldQueue
                 report($e);
             }
 
+            $this->tellCouldNotStart($session, $e->getMessage());
+
             new CloseCodingChatAction($session, 'Could not start: ' . $e->getMessage(), HarnessStatusEnum::FAILED)->execute();
 
             return;
@@ -185,6 +192,62 @@ class LaunchCodingChatJob implements ShouldQueue
 
         $session->markLaunchStage(null);
         PollHarnessSessionJob::dispatch($this->app, $session->getId());
+
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::LAUNCHED,
+            sprintf(
+                'is running on the factory Mac: %s in %s, branch `%s`.',
+                $agent->name,
+                (string) $session->repo_slug,
+                (string) $session->branch,
+            ),
+        );
+    }
+
+    /**
+     * A run is said through the task it works, to the agent that handed that task over: the run itself
+     * lives on a plan of its own that nobody is watching.
+     */
+    private function tellTheOrchestrator(AgentTaskSession $session, TaskProgressEnum $progress, string $what): void
+    {
+        $ticket = $session->isTaskRun() ? $session->task?->parent : null;
+
+        if ($ticket === null) {
+            return;
+        }
+
+        ReportTaskProgressJob::tell(
+            $ticket,
+            $progress,
+            '"' . $ticket->title . '" ' . $what,
+            $session,
+        );
+    }
+
+    private function tellCouldNotStart(AgentTaskSession $session, string $reason): void
+    {
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::LAUNCH_FAILED,
+            'could not start on the factory Mac: ' . $reason,
+        );
+    }
+
+    /**
+     * @param Collection<int, AgentTaskSession> $running
+     */
+    private function waitingLine(AgentTaskSession $session, Collection $running): string
+    {
+        $since = $session->started_at ?? $session->created_at;
+        $minutes = $since !== null ? max(0, intdiv(now()->getTimestamp() - $since->getTimestamp(), 60)) : 0;
+        $holder = $running->first();
+        $holding = $holder?->task?->parent?->title ?? $holder?->task?->title;
+
+        return sprintf('is waiting for the factory Mac (%d min so far): ', $minutes)
+            . ($holder !== null
+                ? sprintf('%s is working "%s" there.', $holder->agent?->name ?? 'another agent', (string) $holding)
+                : 'another run is ahead of it in line.');
     }
 
     /**
@@ -204,12 +267,12 @@ class LaunchCodingChatJob implements ShouldQueue
             ->get()
             ->filter(static fn (AgentTaskSession $other): bool => $other->isTaskRun());
 
-        $running = $others->filter(static fn (AgentTaskSession $other): bool => $other->isProvisioned())->count();
+        $running = $others->filter(static fn (AgentTaskSession $other): bool => $other->isProvisioned());
         $aheadInLine = $others->contains(
             static fn (AgentTaskSession $other): bool => ! $other->isProvisioned() && $other->getId() < $session->getId()
         );
 
-        if ($running < CodingChatSettingEnum::maxTaskRunsFor($agent) && ! $aheadInLine) {
+        if ($running->count() < CodingChatSettingEnum::maxTaskRunsFor($agent) && ! $aheadInLine) {
             if ($session->launchStage() === LaunchStageEnum::WAITING_FOR_FACTORY) {
                 $session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             }
@@ -218,6 +281,11 @@ class LaunchCodingChatJob implements ShouldQueue
         }
 
         $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::WAITING_FOR_FACTORY,
+            $this->waitingLine($session, $running),
+        );
         self::dispatch($this->app, $this->sessionId, $this->instruction)
             ->delay(Carbon::now()->addSeconds(self::TURN_CHECK_SECONDS));
 
@@ -236,6 +304,8 @@ class LaunchCodingChatJob implements ShouldQueue
             $session = AgentTaskSession::findInApp($this->sessionId, $this->app);
 
             if ($session !== null && $session->isLive()) {
+                $this->tellCouldNotStart($session, $e->getMessage());
+
                 new CloseCodingChatAction($session, 'Could not start: ' . $e->getMessage(), HarnessStatusEnum::FAILED)->execute();
             }
         } catch (Throwable $closing) {
@@ -297,6 +367,10 @@ class LaunchCodingChatJob implements ShouldQueue
 
         if (! $session->isTaskRun()) {
             new PostCodingChatMessageAction($session, $notice)->execute();
+
+            return;
         }
+
+        $this->tellCouldNotStart($session, $notice);
     }
 }

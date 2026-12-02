@@ -139,7 +139,11 @@ class ProjectHeartbeatService
 
         $stalledTaskIds = Task::query()
             ->whereIn('plan_id', $planIds)
-            ->stalled(self::STALL_MINUTES)
+            ->where(
+                fn (Builder $stuck): Builder => $stuck
+                    ->stalled(self::STALL_MINUTES)
+                    ->orWhere(fn (Builder $orphan): Builder => $orphan->heldByNobody())
+            )
             ->orderBy('id')
             ->pluck('id')
             ->all();
@@ -164,16 +168,25 @@ class ProjectHeartbeatService
      */
     private function pendingTaskIdsWithNothingInFlight(array $planIds): array
     {
+        // Only work someone holds is in flight: an in-progress task with no agent is stuck itself, and
+        // counting it would hide every idle pending task behind it.
+        $inFlight = Task::query()
+            ->whereIn('plan_id', $planIds)
+            ->where('status', TaskStatusEnum::IN_PROGRESS->value)
+            ->notDeleted()
+            ->whereNotIn('id', Task::query()->whereIn('plan_id', $planIds)->heldByNobody()->select('id'))
+            ->exists();
+
+        if ($inFlight) {
+            return [];
+        }
+
         $active = Task::query()
             ->whereIn('plan_id', $planIds)
             ->notDeleted()
-            ->whereIn('status', [TaskStatusEnum::PENDING->value, TaskStatusEnum::IN_PROGRESS->value])
+            ->where('status', TaskStatusEnum::PENDING->value)
             ->orderBy('id')
             ->get(['id', 'status']);
-
-        if ($active->contains('status', TaskStatusEnum::IN_PROGRESS->value)) {
-            return [];
-        }
 
         // A waiting task is idle only once its wake is overdue: before that it is waiting as planned,
         // and nudging the PM about it would be the "still waiting" turn the wait exists to avoid.

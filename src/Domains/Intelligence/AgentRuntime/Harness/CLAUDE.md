@@ -277,15 +277,24 @@ Things that bite:
   (`AskRepositoryTool`, on every internal agent of a company that has a factory agent, never on a
   factory agent itself) puts the question to a factory agent as a read-only sub-task with a `Repo:` line,
   and the asker's task waits and resumes with the answer through the ordinary child-outcome path. The
-  reader is the factory agent whose default checkout it is, else the first (`factoryAgentFor()`). And a
-  task that declares a `Repo:` cannot be assigned to an agent that would work it in Kanvas, task or plan
+  asker takes the task if nobody holds it, and on a plan with no agent of its own (a PM's board work)
+  the answer wakes the holder on its project (`WakeAgentForProjectJob::REASON_CHILD_OUTCOME`), which
+  also answers in the conversation the plan was asked in. The reader is the factory agent whose
+  default checkout it is, else the first (`factoryAgentFor()`). And a task that declares a `Repo:` cannot
+  be assigned to an agent that would work it in Kanvas, task or plan
   (`CodingChatSettingEnum::repositoryRefusal()`): the refusal names the factory agents to give it to.
+- **A task in progress or waiting always has an agent.** `UpdateTaskStatusAction` gives it the acting
+  agent (`worker:`), else the plan's agent, and refuses the move with neither: a task nobody holds is
+  reached by no wake, answer or nudge. The heartbeat counts one that slipped through as stuck, never as
+  work in flight (`Task::scopeHeldByNobody()`), so it cannot hide the idle pending tasks behind it.
 - **Factory stages are written in code, not by the orchestrator.** `start_app_kickoff` and
   `start_factory_ticket` (PM tools, offered only where the company has factory agents) build a
   `FactoryStage` and `StartFactoryStageAction` puts it on the board: the plan, its ordered tasks with
-  their `Repo:` / `Branch:` lines and steps, each handed to its agent. Who builds and who designs is per
-  project (`FactoryProjectSettingEnum`: `factory_builder_agent_id`, `factory_designer_agent_id`,
-  `factory_template_repo`). The ticket text also carries the post-change QA (both platforms, the app's
+  their `Repo:` / `Branch:` lines and steps, each handed to its agent. Who builds and who designs
+  (`FactoryProjectSettingEnum`: `factory_builder_agent_id`, `factory_designer_agent_id`,
+  `factory_template_repo`) is a company setting, because every app gets a project of its own that the
+  orchestrator creates; a project's own value overrides it, and 0 there means "none on this project".
+  The ticket text also carries the post-change QA (both platforms, the app's
   runbook, BLOCKED rather than untested) and the Kanvas-first data rule. Starting a stage that is open
   returns it. A kickoff given `brief_url` and `plan_url` (the approved brief's and technical plan's file
   URLs) adds a third step for the designer: brand and theme from the brief, and an HTML mockup, rendered
@@ -297,6 +306,14 @@ Things that bite:
   the design nor the build. The person's own `design_files` win over the designer's choices. Without both
   URLs the kickoff keeps its two steps and the app keeps the template's look. A model left to type those lines leaves them out, and a task without `Repo:` runs in the
   default checkout.
+- **A one-off job on an app is a builder step too** (`start_factory_task`, `FactoryStage::task()`): run the
+  app, show a screen, take screenshots, look at a device error. Nothing in Kanvas reaches the Mac any other
+  way, so without it the orchestrator answered "no tool can run the app". It starts from the app's newest
+  work (merges `factory/integration` when it exists, never pushes), changes and lands nothing, and its reply
+  is the answer; a named branch gets a `Branch:` line, a base branch none.
+- **A PM conversation works on one project at a time** (`ConversationProject`, a custom field on the
+  session). "Check X" calls `switch_project`, and opening a project from the chat switches to it, so every
+  later turn grounds on that project's board instead of "you manage several projects, ask which one".
 - **No stage waits on a person to merge.** A kickoff or ticket merges `factory/integration`
   (`FactoryStage::INTEGRATION_BRANCH`) into its branch first and lands with a fast-forward
   `git push origin HEAD:factory/integration`, never a pull request; the orchestrator starts the next
@@ -310,6 +327,14 @@ Things that bite:
   and the factory worker that finishes starts it. A reopened task on a factory-owned plan, or one that runs
   on the Mac, is woken as a task; its blocked plan unblocks itself (`Plan::resumeIfNothingBlocks()`), only
   for factory work. Plans with no factory work behave as before.
+- **The orchestrator hears every step of a task it handed over, not only the end.** With the app's
+  `agent_task_progress_updates_enabled`, `ReportTaskProgressJob` posts a line, as the orchestrator, in the
+  conversation the plan was asked in: started (`RunTaskWorkerJob`, any worker), running on the Mac,
+  waiting for the Mac with the run that holds it, and could not start (`LaunchCodingChatJob`, every
+  failure path). A run is said through the task it works, never its own plan; a sub-task counts when
+  another agent works it (an `ask_repository` question), not when it is a step of the parent holder's own work. It is a line, not a wake:
+  the orchestrator reads it from its transcript on its next turn, and the blocked-task wake still decides
+  what happens on a failure. Each kind is said once per run; waiting repeats every 15 minutes.
 - **A plan a factory agent owns never wakes that agent's chat.** A plan wake (task done, comment) would
   otherwise be typed into its opencode session as a request; `WakeAgentForPlanJob` forwards the fact to
   the agent that created the plan instead (`REASON_PLAN_OUTCOME`).

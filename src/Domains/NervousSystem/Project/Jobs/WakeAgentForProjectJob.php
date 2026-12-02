@@ -59,6 +59,9 @@ class WakeAgentForProjectJob implements ShouldQueue
 
     /** A plan this PM delegated reached a terminal state — the delegation loop closing. */
     public const string REASON_PLAN_OUTCOME = 'plan_outcome';
+
+    /** A task the woken agent holds got the result it was waiting on (`ResumeParentTaskJob`). */
+    public const string REASON_CHILD_OUTCOME = 'child_outcome';
     public const string NO_UPDATE_SENTINEL = 'NO_UPDATE';
     private const int WAKE_LOCK_TTL_SECONDS = 600;
 
@@ -127,12 +130,13 @@ class WakeAgentForProjectJob implements ShouldQueue
 
     /**
      * A person is waiting on this wake's reply, so a collision re-queues it instead of dropping it: a
-     * direct @mention, or the report of a finished plan, whose done alert in the person's conversation
-     * is held back for this answer (`Plan::rememberAnswerIsComing()`).
+     * direct @mention, the report of a finished plan, whose done alert in the person's conversation
+     * is held back for this answer (`Plan::rememberAnswerIsComing()`), or the answer a task was waiting on.
      */
     private function waitsForTheLock(): bool
     {
         return $this->reason === self::REASON_MENTION
+            || $this->reason === self::REASON_CHILD_OUTCOME
             || $this->reportsOn !== null
             || $this->isDelegatedOutcome();
     }
@@ -319,9 +323,10 @@ class WakeAgentForProjectJob implements ShouldQueue
      */
     private function answerWhereThePlanWasAskedFor(Agent $agent, string $response): void
     {
-        // A finish always; any other outcome only for work that was handed off, where nobody else
-        // would tell the person.
-        $plan = $this->reportsOn ?? ($this->isDelegatedOutcome() ? $this->aboutPlan : null);
+        // A finish always; any other outcome only for work that was handed off, or an answer the agent
+        // was waiting on in the middle of the person's request, where nobody else would tell the person.
+        $plan = $this->reportsOn
+            ?? ($this->isDelegatedOutcome() || $this->reason === self::REASON_CHILD_OUTCOME ? $this->aboutPlan : null);
 
         if ($plan === null || ! $agent->is($plan->createdByAgent)) {
             return;

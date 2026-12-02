@@ -390,4 +390,14 @@ class Task extends BaseModel
             ->where('started_at', '<', now()->subMinutes($minutes))
             ->where('is_deleted', 0);
     }
+
+    /** In progress or parked with no agent on it or its plan: nothing will ever move it. */
+    public function scopeHeldByNobody(Builder $query): Builder
+    {
+        return $query
+            ->whereIn('status', [TaskStatusEnum::IN_PROGRESS->value, TaskStatusEnum::WAITING->value])
+            ->whereNull('agent_id')
+            ->whereHas('plan', fn (Builder $plan): Builder => $plan->whereNull('agent_id'))
+            ->where('is_deleted', 0);
+    }
 }

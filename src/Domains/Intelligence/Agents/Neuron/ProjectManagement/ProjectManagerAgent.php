@@ -42,7 +42,9 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanT
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SwitchProjectTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateAgentInstructionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemProjectTool;
@@ -57,6 +59,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\ListWorkflowOptionsTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Services\ProjectContextService;
+use Kanvas\NervousSystem\Project\Support\ConversationProject;
 use NeuronAI\Chat\History\MessageStoreInterface;
 use Override;
 
@@ -333,10 +336,10 @@ class ProjectManagerAgent extends SystemUserAgent
             return '';
         }
 
-        $project = $this->wakeProject($agent);
+        $project = $this->wakeProject($agent) ?? $this->conversationProject($agent);
 
-        // Off the wake path (a DM, an ad-hoc chat) a sole managed project is unambiguous; several means
-        // the human has to name one.
+        // Off the wake path (a DM, an ad-hoc chat) and before the person picked one, a sole managed project
+        // is unambiguous; several means the human has to name one.
         if ($project === null) {
             $projects = $this->managedProjects($agent);
 
@@ -368,16 +371,18 @@ class ProjectManagerAgent extends SystemUserAgent
             : null;
     }
 
+    /** The project the person picked for this conversation (`switch_project`), kept across its turns. */
+    private function conversationProject(Agent $agent): ?Project
+    {
+        return $this->session !== null ? ConversationProject::of($this->session, $agent) : null;
+    }
+
     /**
      * @return Collection<int, Project>
      */
     private function managedProjects(Agent $agent): Collection
     {
-        return Project::query()
-            ->where('agent_id', $agent->getId())
-            ->notDeleted()
-            ->orderBy('id')
-            ->get();
+        return Project::query()->managedBy($agent)->orderBy('id')->get();
     }
 
     /**
@@ -402,11 +407,12 @@ class ProjectManagerAgent extends SystemUserAgent
 
         return "\n\nYOU MANAGE SEVERAL PROJECTS AND THIS TURN DOES NOT NAME ONE. These are yours:\n"
             . $roster
-            . "\n\nWhen THIS message asks you to create, change, save or look up work, ask which project "
-            . 'they mean first, and pass that project_id to your tools. If the person already named one '
-            . 'earlier in this conversation, use that id. A message that asks for nothing (a thank-you, '
-            . 'an acknowledgement) needs no project: answer it briefly and do not ask. NEVER invent a '
-            . 'project, id, objective, plan or task, and never act on a project that is not in this list.';
+            . "\n\nWhen the person names one of them (\"check X\", \"let's work on X\"), call switch_project with "
+            . 'it: from then on this conversation works on that project. When THIS message asks you to create, '
+            . 'change, save or look up work and names no project, ask which one first. A message that asks for '
+            . 'nothing (a thank-you, an acknowledgement) needs no project: answer it briefly and do not ask. '
+            . 'NEVER invent a project, id, objective, plan or task, and never act on a project that is not in '
+            . 'this list.';
     }
 
     /**
@@ -443,6 +449,7 @@ class ProjectManagerAgent extends SystemUserAgent
             new AddOrganizationNoteTool(),
             new ReadOrganizationActivityTool(),
             new ListProjectsTool(),
+            new SwitchProjectTool($this->session),
             new ListAssignedWorkTool(),
             new ListNervousSystemPlansTool(),
             new UpdateNervousSystemProjectTool(),
@@ -481,6 +488,7 @@ class ProjectManagerAgent extends SystemUserAgent
                 new StartAppKickoffTool($this->session),
                 new StartFactoryTicketTool($this->session),
                 new StartFactoryReleaseTool($this->session),
+                new StartFactoryTaskTool($this->session),
             ]));
             // A factory step that stops on a permission or a question is asked in this conversation; the
             // check tool is where both answer tools read the ids from.
@@ -511,7 +519,7 @@ class ProjectManagerAgent extends SystemUserAgent
 
         // Opening a project is done FOR a human — the owner is who gets @mentioned when the board
         // can't move — so it keys on the human, not on the PM's own user.
-        $core[] = new CreateNervousSystemProjectTool($agent)
+        $core[] = new CreateNervousSystemProjectTool($agent, $this->session)
             ->withContext($app, $company, $requestingHuman ?? $user);
 
         // identityTools() (from SystemUserAgent) gives the PM who_is_user — correctly pointed at the

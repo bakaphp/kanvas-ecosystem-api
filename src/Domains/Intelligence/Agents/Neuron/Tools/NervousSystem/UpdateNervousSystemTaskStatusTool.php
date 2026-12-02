@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -34,7 +35,8 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
     protected string $name = 'update_nervous_system_task_status';
 
     protected ?string $description = 'Move a Nervous System task to a new status (pending, in_progress, blocked, done, '
-        . 'skipped). Use this to start work, mark a task done, or flag it blocked. Optionally attach a '
+        . 'skipped). Use this to start work, mark a task done, or flag it blocked. A task you move to '
+        . 'in_progress with nobody on it becomes yours to finish. Optionally attach a '
         . 'short result note, or a blocked_reason when blocking. To send a task back with what to fix, '
         . 'set status=pending and pass the corrected instructions as description: they replace the '
         . 'task\'s text before it runs again.';
@@ -152,17 +154,23 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
             ];
         }
 
-        $updated = new UpdateTaskStatusAction(
-            task: $task,
-            newStatus: $newStatus,
-            result: $result !== null && $result !== '' ? ['note' => $result] : null,
-            blockedReason: $blocked_reason,
-        )->execute();
+        try {
+            $updated = new UpdateTaskStatusAction(
+                task: $task,
+                newStatus: $newStatus,
+                result: $result !== null && $result !== '' ? ['note' => $result] : null,
+                blockedReason: $blocked_reason,
+                worker: $this->contextAgent(),
+            )->execute();
+        } catch (ValidationException $e) {
+            return ['error' => $e->getMessage() . ' Nothing changed.'];
+        }
 
         return [
             'task_id' => $updated->getId(),
             'status' => $updated->status,
             'plan_id' => $updated->plan_id,
+            'agent_id' => $updated->agent_id,
             'description_replaced' => $description !== null,
         ];
     }

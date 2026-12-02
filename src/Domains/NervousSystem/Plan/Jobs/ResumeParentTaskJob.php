@@ -11,17 +11,21 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Models\TaskChildOutcome;
+use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Throwable;
 
 /**
  * Hands a finished child's outcome to whoever was working the parent task.
  *
- * Two ways a task gets worked, so two ways to resume it: a worker that ran it has its own session
- * keyed on the task and is resumed there, with the outcome as its next instruction; a task the plan's
- * own agent was driving is resumed through the plan wake, so the fact lands in the plan's thread.
+ * A worker that ran it has its own session keyed on the task and is resumed there, with the outcome as
+ * its next instruction; a task the plan's own agent was driving is resumed through the plan wake, so the
+ * fact lands in the plan's thread. A plan with no agent of its own is a PM's board work: the agent
+ * holding the task (else the plan's creator) is woken on the project. Nobody to wake is a ledger error,
+ * never a silent drop.
  *
  * Delivery is claimed on the outcome row before anything runs — the after-commit dispatch and the
  * reconciler can both queue this for the same row, and the parent must hear the result once.
@@ -82,22 +86,56 @@ class ResumeParentTaskJob implements ShouldQueue
             return;
         }
 
-        $workerHadIt = $this->hasWorkerSession($parent);
+        $plan = $parent->plan;
+        $holder = $parent->agent ?? $plan->agent ?? $plan->createdByAgent;
+
+        if ($holder === null) {
+            $parent->emitLedgerEvent(
+                'plan.task.child_outcome_undeliverable',
+                status: EventStatusEnum::ERROR,
+                payload: [
+                    'child_task_id' => $this->outcome->child_task_id,
+                    'outcome_id' => $this->outcome->getId(),
+                    'reason' => 'Neither the task nor its plan has an agent to hand the result to.',
+                ],
+            );
+
+            return;
+        }
+
+        if ($parent->agent_id === null) {
+            $parent->agent_id = $holder->getId();
+            $parent->saveQuietly();
+        }
+
+        $via = match (true) {
+            $this->hasWorkerSession($parent) => 'worker',
+            $plan->agent !== null => 'plan',
+            $plan->project !== null => 'project',
+            default => 'worker',
+        };
 
         $parent->emitLedgerEvent('plan.task.child_outcome_delivered', payload: [
             'child_task_id' => $this->outcome->child_task_id,
             'outcome_id' => $this->outcome->getId(),
             'child_status' => $this->outcome->status,
-            'resumed_via' => $workerHadIt ? 'worker' : 'plan',
+            'resumed_via' => $via,
+            'agent_id' => $holder->getId(),
         ]);
 
-        if ($workerHadIt) {
-            RunTaskWorkerJob::dispatch($parent, $fact);
-
-            return;
-        }
-
-        WakeAgentForPlanJob::dispatch($parent->plan, WakeAgentForPlanJob::REASON_CHILD_OUTCOME, $fact);
+        match ($via) {
+            'worker' => RunTaskWorkerJob::dispatch($parent, $fact),
+            'plan' => WakeAgentForPlanJob::dispatch($plan, WakeAgentForPlanJob::REASON_CHILD_OUTCOME, $fact),
+            // A task the PM holds on a plan nobody else owns: the PM was working it in its own turn, so
+            // the answer comes back as a PM wake, which also answers in the conversation it was asked in.
+            'project' => WakeAgentForProjectJob::dispatch(
+                $plan->project,
+                WakeAgentForProjectJob::REASON_CHILD_OUTCOME,
+                $fact,
+                wakeAgent: $holder,
+                aboutPlan: $plan,
+            ),
+        };
     }
 
     private function hasWorkerSession(Task $parent): bool

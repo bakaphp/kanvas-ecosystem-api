@@ -23,8 +23,10 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\DeleteNervousSystemPro
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\DeleteNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GetNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\HireAgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SwitchProjectTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemProjectTool;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
 use Kanvas\NervousSystem\Plan\Actions\CreatePlanAction;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
@@ -46,6 +48,7 @@ use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeWorkerForPlanJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Models\ProjectMember;
+use Kanvas\NervousSystem\Project\Support\ConversationProject;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use ReflectionMethod;
@@ -599,6 +602,119 @@ class ProjectPmToolsTest extends TestCase
         // conversation it happens to be in — the record never reaches the plan anyone would open.
         $this->assertContains('comment_on_nervous_system_plan', $names);
         $this->assertContains('read_plan_activity', $names);
+        $this->assertContains('switch_project', $names);
+    }
+
+    /**
+     * A PM runs one project per app: "check X" in a DM grounds every later turn on X, so the person never
+     * names the project again.
+     */
+    public function testAProjectPickedInAConversationGroundsItsLaterTurns(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+        $records = $this->projectFor($agent, $app, $company, $user, 'Health Records App');
+        $this->projectFor($agent, $app, $company, $user, 'Fit Maxxing App');
+        $session = $this->conversationWith($agent, $user);
+
+        $result = $this->switchProject($agent, $session)('health-records-app');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame($records->getId(), $result['project_id']);
+
+        $pm = new ProjectManagerAgent();
+        $pm->setConfiguration($agent, user: $user);
+        $pm->setSession($session);
+        $instructions = $pm->instructions();
+
+        $this->assertStringContainsString('CURRENT PROJECT (authoritative', $instructions);
+        $this->assertStringContainsString('Health Records App', $instructions);
+        $this->assertStringNotContainsString('YOU MANAGE SEVERAL PROJECTS', $instructions);
+    }
+
+    public function testAProjectIsFoundByItsIdOrTheAppsNameWithoutApp(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+        $records = $this->projectFor($agent, $app, $company, $user, 'Health Records App');
+        $fit = $this->projectFor($agent, $app, $company, $user, 'Fit Maxxing App');
+        $switch = $this->switchProject($agent, $this->conversationWith($agent, $user));
+
+        $this->assertSame($fit->getId(), $switch('Fit Maxxing')['project_id']);
+        $this->assertSame($records->getId(), $switch('#' . $records->getId())['project_id']);
+        $this->assertSame(
+            $fit->getId(),
+            $switch('the fit maxxing project')['project_id'] ?? null,
+            'words around the name'
+        );
+    }
+
+    public function testAnAmbiguousOrUnknownProjectAsksAndLeavesTheConversationWhereItWas(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+        $one = $this->projectFor($agent, $app, $company, $user, 'Board One');
+        $this->projectFor($agent, $app, $company, $user, 'Board Two');
+        $session = $this->conversationWith($agent, $user);
+        $switch = $this->switchProject($agent, $session);
+        $switch((string) $one->getId());
+
+        $ambiguous = $switch('board');
+        $unknown = $switch('nothing like it');
+
+        $this->assertFalse($ambiguous['success']);
+        $this->assertStringContainsString('Board Two', (string) $ambiguous['note']);
+        $this->assertFalse($unknown['success']);
+        $this->assertStringContainsString('create_nervous_system_project', (string) $unknown['note']);
+        $this->assertTrue(ConversationProject::of($session, $agent)?->is($one), 'the earlier pick stays');
+    }
+
+    public function testAnotherAgentsProjectCannotBePicked(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+        $other = $this->makeAgent($app, $company, $user);
+        $this->projectFor($other, $app, $company, $user, 'Someone Elses App');
+        $session = $this->conversationWith($agent, $user);
+
+        $result = $this->switchProject($agent, $session)('Someone Elses App');
+
+        $this->assertFalse($result['success']);
+        $this->assertNull(ConversationProject::of($session, $agent));
+    }
+
+    /** "Create the Fit Maxxing project" and every turn after it works there, without a "check X". */
+    public function testAProjectThePmOpensBecomesTheConversationsProject(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $agent = $this->makeAgent($app, $company, $user);
+        $this->projectFor($agent, $app, $company, $user, 'Health Records App');
+        $session = $this->conversationWith($agent, $user);
+
+        $created = new CreateNervousSystemProjectTool($agent, $session)
+            ->withContext($app, $company, $user)
+            ->__invoke(title: 'Fit Maxxing App', objective: 'Ship Fit Maxxing on iOS and Android.');
+
+        $this->assertSame($created['project_id'], ConversationProject::of($session, $agent)?->getId());
+    }
+
+    private function conversationWith(Agent $agent, Users $user): Session
+    {
+        return Session::create([
+            'apps_id' => $agent->apps_id,
+            'companies_id' => $agent->companies_id,
+            'agents_id' => $agent->getId(),
+            'uuid' => 'ai-assist-' . fake()->unique()->lexify('??????????'),
+            'entity_namespace' => Users::class,
+            'entity_id' => $user->getId(),
+            'user' => ['id' => $user->getId()],
+            'content' => [],
+        ]);
+    }
+
+    private function switchProject(Agent $agent, Session $session): SwitchProjectTool
+    {
+        return new SwitchProjectTool($session)->withContext($agent->app, $agent->company, $agent->user, $agent);
     }
 
     /**

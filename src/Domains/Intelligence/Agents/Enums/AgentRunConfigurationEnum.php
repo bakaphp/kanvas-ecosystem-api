@@ -62,4 +62,11 @@ enum AgentRunConfigurationEnum: string
      * app, lands in the agent's transcript and is pushed to Slack or WhatsApp when the chat lives there.
      */
     case STILL_WORKING_UPDATES = 'agent_still_working_updates_enabled';
+
+    /**
+     * An agent that handed a task to another hears, in the conversation the work was asked in, when the
+     * task starts, when its run is working on the factory Mac, when it waits for the Mac and when it could
+     * not start (`ReportTaskProgressJob`). Off by default for the same reason as the still-working update.
+     */
+    case TASK_PROGRESS_UPDATES = 'agent_task_progress_updates_enabled';
 }
