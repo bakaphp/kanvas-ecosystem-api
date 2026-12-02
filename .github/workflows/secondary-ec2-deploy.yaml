@@ -67,6 +67,7 @@ jobs:
             docker exec -i phpkanvas-ecosystem php artisan kanvas:workflow-sync-actions
             docker exec -i phpkanvas-ecosystem php artisan kanvas:intelligence:sync-agent-types
             docker exec -i phpkanvas-ecosystem php artisan kanvas:nervous-system:sync-tools
+            docker exec -i phpkanvas-ecosystem php artisan kanvas:nervous-system:sync-skills
 
             docker stop rediskanvas-ecosystem
 

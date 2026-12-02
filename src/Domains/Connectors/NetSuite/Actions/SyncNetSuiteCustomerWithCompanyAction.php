@@ -44,6 +44,7 @@ class SyncNetSuiteCustomerWithCompanyAction
             $linkCompany->email = $customerInfo->email;
             $linkCompany->disableWorkflows();
             $linkCompany->saveOrFail();
+            $this->linkOrganization($linkCompany, $customerId);
 
             return $linkCompany;
         }
@@ -55,6 +56,7 @@ class SyncNetSuiteCustomerWithCompanyAction
 
         if ($company) {
             $company->set(CustomFieldEnum::NET_SUITE_CUSTOMER_ID->value, $customerId);
+            $this->linkOrganization($company, $customerId);
 
             return $company;
         }
@@ -88,7 +90,13 @@ class SyncNetSuiteCustomerWithCompanyAction
         ))->run();
 
         (new AddAdminsToCompanyAction($this->app, $adminUser, $company, $branch))->execute();
+        $this->linkOrganization($company, $customerId);
 
         return $company;
+    }
+
+    private function linkOrganization(Companies $client, int|string $customerId): void
+    {
+        new LinkNetSuiteClientCompanyAction($this->app, $this->company)->fromCompany($client, (string) $customerId);
     }
 }

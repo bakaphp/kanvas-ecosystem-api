@@ -202,7 +202,10 @@ final class FileTextExtractor
         return $format === null ? '' : $this->extractFrom($bytes, $format);
     }
 
-    /** The parser the bytes call for, as the extension `extractFrom()` keys on; null when nothing here reads them. */
+    /**
+     * The format the bytes are, by content only (see {@see extractFromBytes()} for why never the name):
+     * `pdf`, `csv`, `xlsx`, `xls`, `ods`, `docx`, `txt`, …, or null when it is none this class reads.
+     */
     public function formatOf(string $bytes): ?string
     {
         return self::extensionForMimeType(FilesystemServices::detectMimeTypeFromBytes($bytes))
@@ -212,6 +215,51 @@ final class FileTextExtractor
     public static function isSpreadsheet(string $format): bool
     {
         return in_array($format, self::SPREADSHEET_EXTENSIONS, true);
+    }
+
+    /**
+     * The first sheet that holds data, as rows of cell text, under the same bounds as {@see extract()}:
+     * the read filter and the row and column caps apply before anything is loaded. Empty when the bytes are
+     * not a spreadsheet this class reads.
+     *
+     * @return list<list<string|null>>
+     */
+    public function firstSheetRows(string $bytes, string $extension): array
+    {
+        if (! self::isSpreadsheet($extension)) {
+            return [];
+        }
+
+        $path = tempnam(sys_get_temp_dir(), 'sheet');
+
+        if ($path === false) {
+            return [];
+        }
+
+        try {
+            file_put_contents($path, $bytes);
+            [$book, $sheets] = $this->loadBoundedBook($path, $extension);
+
+            foreach ($book->getAllSheets() as $sheet) {
+                if (($sheets[$sheet->getTitle()]['read'] ?? 0) === 0) {
+                    continue;
+                }
+
+                return array_map(
+                    static fn (array $row): array => array_map(
+                        static fn ($cell): ?string => $cell === null ? null : trim((string) $cell),
+                        array_values($row),
+                    ),
+                    $sheet->toArray(formatData: true),
+                );
+            }
+
+            return [];
+        } catch (Throwable) {
+            return [];
+        } finally {
+            @unlink($path);
+        }
     }
 
     /** Split from {@see extract()} so the per-format parsing is reachable without a network fetch. */
@@ -338,39 +386,7 @@ final class FileTextExtractor
 
         try {
             file_put_contents($path, $bytes);
-
-            // NOT setReadDataOnly: that drops the number formats, and without them a date cell is
-            // read as its raw serial (46265, not 2026-08-31) whatever toArray is asked to format.
-            // The row and column caps below are what bound the cost of parsing styles.
-            $reader = IOFactory::createReader(match ($extension) {
-                'xls' => 'Xls',
-                'ods' => 'Ods',
-                default => 'Xlsx',
-            });
-
-            $sheets = $this->sheetBudgets($reader->listWorksheetInfo($path));
-
-            // Bounds the read itself, not the output: load() builds every cell it is handed — and every
-            // style — before anything else runs. Pure on purpose: the reader also calls this as a probe
-            // for column widths and row heights, which a stateful filter would miscount as cells.
-            $reader->setReadFilter(new class ($sheets, self::MAX_SPREADSHEET_COLUMNS) implements IReadFilter {
-                /**
-                 * @param array<string, array{rows: int, read: int, columns: int, lastColumn: string}> $sheets
-                 */
-                public function __construct(
-                    private readonly array $sheets,
-                    private readonly int $maxColumns,
-                ) {
-                }
-
-                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
-                {
-                    return $row <= ($this->sheets[$worksheetName]['read'] ?? 0)
-                        && Coordinate::columnIndexFromString($columnAddress) <= $this->maxColumns;
-                }
-            });
-
-            $book = $reader->load($path);
+            [$book, $sheets] = $this->loadBoundedBook($path, $extension);
 
             return $this->normalize($this->renderSpreadsheet($book, $sheets));
         } catch (Throwable) {
@@ -378,6 +394,45 @@ final class FileTextExtractor
         } finally {
             @unlink($path);
         }
+    }
+
+    /**
+     * @return array{0: Spreadsheet, 1: array<string, array{rows: int, read: int, columns: int, lastColumn: string}>}
+     */
+    private function loadBoundedBook(string $path, string $extension): array
+    {
+        // NOT setReadDataOnly: that drops the number formats, and without them a date cell is
+        // read as its raw serial (46265, not 2026-08-31) whatever toArray is asked to format.
+        // The row and column caps below are what bound the cost of parsing styles.
+        $reader = IOFactory::createReader(match ($extension) {
+            'xls' => 'Xls',
+            'ods' => 'Ods',
+            default => 'Xlsx',
+        });
+
+        $sheets = $this->sheetBudgets($reader->listWorksheetInfo($path));
+
+        // Bounds the read itself, not the output: load() builds every cell it is handed — and every
+        // style — before anything else runs. Pure on purpose: the reader also calls this as a probe
+        // for column widths and row heights, which a stateful filter would miscount as cells.
+        $reader->setReadFilter(new class ($sheets, self::MAX_SPREADSHEET_COLUMNS) implements IReadFilter {
+            /**
+             * @param array<string, array{rows: int, read: int, columns: int, lastColumn: string}> $sheets
+             */
+            public function __construct(
+                private readonly array $sheets,
+                private readonly int $maxColumns,
+            ) {
+            }
+
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $row <= ($this->sheets[$worksheetName]['read'] ?? 0)
+                    && Coordinate::columnIndexFromString($columnAddress) <= $this->maxColumns;
+            }
+        });
+
+        return [$reader->load($path), $sheets];
     }
 
     /**

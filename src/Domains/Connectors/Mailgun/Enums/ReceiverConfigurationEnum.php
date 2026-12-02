@@ -19,6 +19,8 @@ enum ReceiverConfigurationEnum: string
     // The accounting inbox (ScribePdfInboundWebhookJob): the gate, the address it receives on and the
     // Mailgun route that forwards it.
     case SCRIBE_PDF_INBOX = 'scribe_pdf_inbox';
+    // The customer PO inbox: same job, its own gate; it only turns customer POs into sales orders.
+    case SCRIBE_PO_INBOX = 'scribe_po_inbox';
     case INBOX_ADDRESS = 'inbox_address';
     case ROUTE_ID = 'route_id';
 }

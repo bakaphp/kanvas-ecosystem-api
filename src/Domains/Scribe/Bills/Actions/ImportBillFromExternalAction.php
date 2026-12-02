@@ -8,6 +8,7 @@ use Baka\Support\Money;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Scribe\Bills\Actions\Concerns\FreezesVendorSnapshot;
 use Kanvas\Scribe\Bills\DataTransferObject\Bill as BillData;
 use Kanvas\Scribe\Bills\Enums\BillCollectionStateEnum;
 use Kanvas\Scribe\Bills\Enums\BillDocumentStatusEnum;
@@ -28,6 +29,8 @@ use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
  */
 class ImportBillFromExternalAction
 {
+    use FreezesVendorSnapshot;
+
     private const float PAID_TOLERANCE = 0.005;
 
     /**
@@ -48,7 +51,9 @@ class ImportBillFromExternalAction
             $bill = $existing ?? new CreateBillAction($this->data, $this->user)->execute();
 
             if ($existing === null) {
-                $this->freezeVendorSnapshot($bill);
+                if ($this->data->vendor !== null) {
+                    $this->freezeVendorSnapshot($bill, $this->data->vendor);
+                }
                 $this->setDates($bill);
             }
 
@@ -62,9 +67,11 @@ class ImportBillFromExternalAction
     private function applyFinancialState(Bill $bill): void
     {
         $fxRate = (float) $this->data->fx_rate_to_base;
-        $paidNative = round($this->paidNative, 4);
-        $totalNative = (float) $bill->total_native;
-        $balanceNative = round(max($totalNative - $paidNative, 0.0), 4);
+        $paidNative = Money::stored($this->paidNative);
+        $balanceNative = max(
+            0.0,
+            Money::stored(Money::of((float) $bill->total_native)->minus(Money::of($paidNative)))
+        );
 
         $bill->paid_native = $paidNative;
         $bill->paid_base = Money::toBase($paidNative, $fxRate);
@@ -77,9 +84,8 @@ class ImportBillFromExternalAction
             : BillDocumentStatusEnum::RECEIVED;
         $bill->collection_state = $isPaid ? null : $this->collectionState($bill);
 
-        if ($isPaid && $bill->paid_at === null) {
-            $bill->paid_at = Carbon::now();
-        }
+        // A refund upstream reopens the bill: a paid day left behind would say it is still settled.
+        $bill->paid_at = $isPaid ? ($bill->paid_at ?? Carbon::now()) : null;
     }
 
     private function collectionState(Bill $bill): BillCollectionStateEnum
@@ -91,22 +97,6 @@ class ImportBillFromExternalAction
         }
 
         return BillCollectionStateEnum::CURRENT;
-    }
-
-    private function freezeVendorSnapshot(Bill $bill): void
-    {
-        $vendor = $this->data->vendor;
-
-        if ($vendor === null) {
-            return;
-        }
-
-        $bill->vendor_organization_id = $vendor->getPayeeId();
-        $bill->vendor_display_name = $bill->vendor_display_name ?? $vendor->getPayeeDisplayName();
-        $bill->vendor_legal_name = $bill->vendor_legal_name ?? $vendor->getPayeeLegalName();
-        $bill->vendor_tax_id = $bill->vendor_tax_id ?? $vendor->getPayeeTaxId();
-        $bill->vendor_email = $bill->vendor_email ?? $vendor->getPayeeEmail();
-        $bill->vendor_address_snapshot = $bill->vendor_address_snapshot ?? $vendor->getPayeeAddressArray();
     }
 
     private function setDates(Bill $bill): void

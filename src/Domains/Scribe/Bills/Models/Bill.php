@@ -8,7 +8,6 @@ use Baka\Casts\Json;
 use Baka\Contracts\PayableInterface;
 use Baka\Observers\ClearsLightHouseCacheObserver;
 use Baka\Support\Money;
-use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
@@ -21,7 +20,6 @@ use Kanvas\Approvals\Contracts\DeliversApprovalNoticesInterface;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Contracts\ReactsToApprovalExpiryInterface;
 use Kanvas\Approvals\Traits\HasApprovals;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\Approvals\Concerns\NotifiesApproversOnSlack;
@@ -33,6 +31,7 @@ use Kanvas\Scribe\Bills\Enums\BillCollectionStateEnum;
 use Kanvas\Scribe\Bills\Enums\BillDocumentStatusEnum;
 use Kanvas\Scribe\Bills\Enums\PaymentStatusHintEnum;
 use Kanvas\Scribe\Concerns\HasInternalNotes;
+use Kanvas\Scribe\Concerns\IsSearchableDocument;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Payments\Models\Payment;
@@ -107,9 +106,7 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
     use NotifiesApproversOnSlack;
     use ReturnsToDraftOnApprovalExpiry;
     use CanUseWorkflow;
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use IsSearchableDocument;
     use EmitsLedgerEventsForEntity;
     use HasLightHouseCache;
     use UuidTrait;
@@ -182,6 +179,11 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
         return $this->belongsTo(Organization::class, 'vendor_organization_id', 'id');
     }
 
+    public function partyName(): ?string
+    {
+        return $this->vendor_display_name ?? $this->vendor?->name;
+    }
+
     /** Why the accounting inbox left this bill in draft; null for a bill it did not hold back. */
     public function inboxReviewReason(): ?string
     {
@@ -202,7 +204,7 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
     public function approvalDetails(): array
     {
         return [
-            'party' => $this->vendor_display_name ?? $this->vendor?->name,
+            'party' => $this->partyName(),
             'amount' => (float) $this->total_native,
             'currency' => $this->currency,
             'due_date' => $this->due_date?->toDateString(),
@@ -279,21 +281,6 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
         return 'Scribe';
     }
 
-    public function searchableAs(): string
-    {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
-        $customIndex = $app->get('app_custom_scribe_bill_index') ?? null;
-
-        return config('scout.prefix') . ($customIndex ?? 'scribe_bill_index');
-    }
-
-    #[Override]
-    public function shouldBeSearchable(): bool
-    {
-        return ! $this->isDeleted();
-    }
-
     public function toSearchableArray(): array
     {
         return [
@@ -366,22 +353,13 @@ class Bill extends BaseModel implements PayableInterface, DeliversApprovalNotice
         ];
     }
 
-    public static function search($query = '', $callback = null)
+    protected static function searchIndexSlug(): string
     {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
+        return 'bill';
+    }
 
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
-        }
-
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options([
-                'query_by' => 'bill_number,vendor_display_name,vendor_legal_name,vendor_email,vendor_tax_id,external_id',
-            ]);
-        }
-
-        return $searchQuery;
+    protected static function searchQueryBy(): string
+    {
+        return 'bill_number,vendor_display_name,vendor_legal_name,vendor_email,vendor_tax_id,external_id';
     }
 }

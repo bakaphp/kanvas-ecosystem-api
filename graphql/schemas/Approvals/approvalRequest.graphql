@@ -8,7 +8,9 @@ union ApprovableEntity
     | ScribeBill
     | ScribeInvoice
     | ScribeExpense
+    | ScribePurchaseOrder
     | NervousSystemTask
+    | NervousSystemSkill
     | Organization
 
 type ApprovalRequest {
@@ -20,7 +22,7 @@ type ApprovalRequest {
     origin: String @method(name: "originName")
     entity_id: Int!
     entity: Mixed @method(name: "entitySummary")
-    "The full record under approval — People, Message, ScribeBill, ScribeInvoice or ScribeExpense."
+    "The full record under approval — People, Message, ScribeBill, ScribeInvoice, ScribeExpense or ScribePurchaseOrder."
     entityRecord: ApprovableEntity @method(name: "resolveEntity")
     system_module: SystemModule! @belongsTo(relation: "systemModule")
     payload: Mixed

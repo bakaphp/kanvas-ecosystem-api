@@ -7,21 +7,23 @@ namespace Kanvas\Scribe\Bills\Actions;
 use Baka\Support\Money;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Kanvas\Scribe\Bills\Enums\BillDocumentStatusEnum;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\Bills\Models\BillPaymentAllocation;
 use Kanvas\Scribe\Bills\Services\BillJournalEntryComposerService;
 use Kanvas\Scribe\Invoices\Enums\AllocationSourceTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\AllocationStatusEnum;
+use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
 use Kanvas\Scribe\Ledger\Actions\PostJournalEntryAction;
 use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\PaymentRuns\Actions\SyncPaymentRunsForBillAction;
+use Kanvas\Scribe\Payments\Actions\Concerns\GuardsPaymentAllocation;
 use Kanvas\Scribe\Payments\Actions\CreateScribePaymentAction;
 use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentRecordedViaEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Scribe\Payments\Services\CustomerCreditService;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use RuntimeException;
 use Throwable;
@@ -36,6 +38,9 @@ use Throwable;
  */
 class AllocateBillPaymentAction
 {
+    use GuardsPaymentAllocation;
+    use LocksDocumentRow;
+
     public function __construct(
         public readonly Bill $bill,
         public readonly float $amountNative,
@@ -68,28 +73,39 @@ class AllocateBillPaymentAction
 
     public function execute(): BillPaymentAllocation
     {
-        if ($this->bill->document_status !== BillDocumentStatusEnum::RECEIVED) {
-            throw new RuntimeException(
-                "Bill {$this->bill->id} must be RECEIVED to allocate a payment "
-                . "(current status: {$this->bill->document_status->value}). Receive it first."
-            );
-        }
+        // Checked on the locked row: two payments on one bill take turns, each against the balance the
+        // other left.
+        $allocation = $this->withRowLocked($this->bill, function (): BillPaymentAllocation {
+            if ($this->bill->document_status !== BillDocumentStatusEnum::RECEIVED) {
+                throw new RuntimeException(
+                    "Bill {$this->bill->id} must be RECEIVED to allocate a payment "
+                    . "(current status: {$this->bill->document_status->value}). Receive it first."
+                );
+            }
 
-        if ($this->amountNative <= 0) {
-            throw new RuntimeException("Payment allocation amount must be positive (got {$this->amountNative}).");
-        }
+            if ($this->amountNative <= 0) {
+                throw new RuntimeException("Payment allocation amount must be positive (got {$this->amountNative}).");
+            }
 
-        if ($this->amountNative > (float) $this->bill->balance_due_native + 0.0001) {
-            throw new RuntimeException(
-                "Payment amount {$this->amountNative} exceeds remaining balance "
-                . "{$this->bill->balance_due_native} on bill {$this->bill->id}. "
-                . 'Overpayments are not supported in v1.'
-            );
-        }
+            if (Money::exceeds($this->amountNative, $this->bill->balance_due_native ?? 0)) {
+                throw new RuntimeException(
+                    "Payment amount {$this->amountNative} exceeds remaining balance "
+                    . "{$this->bill->balance_due_native} on bill {$this->bill->id}. "
+                    . 'Overpayments are not supported in v1.'
+                );
+            }
 
-        $allocation = DB::connection('accounting')->transaction(function (): BillPaymentAllocation {
             $bill = $this->bill;
             $fxRate = (float) $bill->fx_rate_to_base;
+
+            if ($this->payment !== null) {
+                $this->assertPaymentCovers(
+                    $this->payment,
+                    $bill,
+                    Money::toBase($this->amountNative, $fxRate),
+                    PaymentDirectionEnum::OUTBOUND
+                );
+            }
 
             $payment = $this->payment ?? new CreateScribePaymentAction(
                 app: $bill->app,
@@ -105,7 +121,7 @@ class AllocateBillPaymentAction
                 reference: $this->reference,
                 notes: "Bill {$bill->bill_number} payment",
                 source: $this->source,
-                metadata: $this->metadata,
+                metadata: CustomerCreditService::withoutReservedKeys($this->metadata),
             )->execute();
 
             if ($this->payment === null && $this->recordedVia !== null) {
@@ -128,7 +144,7 @@ class AllocateBillPaymentAction
             $allocation->allocated_at = $this->paidAt ?? Carbon::now();
             $allocation->allocated_by_users_id = $this->user?->getId();
             $allocation->source = $this->source;
-            $allocation->metadata = $this->metadata;
+            $allocation->metadata = CustomerCreditService::withoutReservedKeys($this->metadata);
             $allocation->idempotency_key = $this->idempotencyKey;
             $allocation->save();
 

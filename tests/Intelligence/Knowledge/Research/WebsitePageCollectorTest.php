@@ -150,6 +150,83 @@ final class WebsitePageCollectorTest extends TestCase
         $this->assertContains('yopmail.com', PublicEmailDomainEnum::list());
     }
 
+    public function testSiteKeepsOnlyPagesUnderThePathOnTheSameHost(): void
+    {
+        $this->useTavily();
+        $root = self::HOME . '/normativas';
+        Http::fake([
+            'api.tavily.com/map' => Http::response(['results' => [
+                $root . '/',
+                $root . '/ley-64-00',
+                $root . '/ley-64-00#articulo-1',
+                $root . '/ruido/na-ru-001',
+                self::HOME . '/normativas-2019',
+                self::HOME . '/noticias/feria',
+                'https://other.example/normativas/x',
+            ]]),
+            'api.tavily.com/extract' => fn (Request $request) => Http::response(['results' => array_map(
+                static fn (string $url): array => ['url' => $url, 'raw_content' => 'Content of ' . $url],
+                $request['urls'],
+            )]),
+        ]);
+
+        $pages = new WebsitePageCollector(app(Apps::class))->collectSite($root, 50);
+
+        $this->assertSame(
+            [$root, $root . '/ley-64-00', $root . '/ruido/na-ru-001'],
+            array_column($pages->pages, 'url'),
+        );
+        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/map')
+            && $request['max_depth'] === 3
+            && $request['limit'] === 100);
+    }
+
+    public function testSiteExtractsInBatchesOfTwentyUpToTheCapAndKeepsLongPages(): void
+    {
+        $this->useTavily();
+        Http::fake([
+            'api.tavily.com/map' => Http::response(['results' => array_map(
+                static fn (int $i): string => self::HOME . '/page-' . $i,
+                range(1, 60),
+            )]),
+            'api.tavily.com/extract' => fn (Request $request) => Http::response(['results' => array_map(
+                static fn (string $url): array => ['url' => $url, 'raw_content' => str_repeat('a', 70_000)],
+                $request['urls'],
+            )]),
+        ]);
+
+        $pages = new WebsitePageCollector(app(Apps::class))->collectSite(self::HOME, 45);
+
+        $this->assertCount(45, $pages->pages);
+        $this->assertSame(WebsitePageCollector::KNOWLEDGE_PAGE_CHARS, mb_strlen($pages->pages[0]['content']));
+        $batches = Http::recorded(fn (Request $request): bool => str_ends_with($request->url(), '/extract'))
+            ->map(fn (array $pair): int => count($pair[0]['urls']))
+            ->values()
+            ->all();
+        $this->assertSame([20, 20, 5], $batches);
+    }
+
+    public function testSiteNeedsTavily(): void
+    {
+        app(Apps::class)->del(TavilyConfigurationEnum::TAVILY_API_KEY->value);
+
+        $this->assertFalse(new WebsitePageCollector(app(Apps::class))->canCollectSite());
+    }
+
+    public function testOneKnowledgePageKeepsSixtyThousandCharacters(): void
+    {
+        $this->useTavily();
+        Http::fake([
+            'api.tavily.com/extract' => Http::response(['results' => [
+                ['url' => self::HOME . '/ley', 'raw_content' => str_repeat('a', 70_000)],
+            ]]),
+        ]);
+
+        $pages = new WebsitePageCollector(app(Apps::class))->collectOne(self::HOME . '/ley');
+
+        $this->assertSame(WebsitePageCollector::KNOWLEDGE_PAGE_CHARS, mb_strlen($pages->pages[0]['content']));
+    }
+
     private function useTavily(): void
     {
         app(Apps::class)->set(TavilyConfigurationEnum::TAVILY_API_KEY->value, 'tvly-test-key');

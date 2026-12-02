@@ -1,3 +1,13 @@
+enum ScribePurchaseOrderStatus {
+    DRAFT @enum(value: "draft")
+    PENDING_APPROVAL @enum(value: "pending_approval")
+    APPROVED @enum(value: "approved")
+    SENT @enum(value: "sent")
+    PARTIALLY_RECEIVED @enum(value: "partially_received")
+    RECEIVED @enum(value: "received")
+    CANCELLED @enum(value: "cancelled")
+}
+
 type ScribePurchaseOrder {
     id: ID!
     uuid: String!
@@ -5,9 +15,23 @@ type ScribePurchaseOrder {
     order_number: String!
     vendor: Organization @belongsTo(relation: "vendor")
     vendor_code: String
+    "The status an ERP reports for a mirrored order; an order the company issues uses document_status."
     status: String
+    "Empty on an order mirrored from an ERP."
+    document_status: ScribePurchaseOrderStatus
     order_date: Date
+    expected_date: Date
     currency: String
+    "Printed on the document the vendor receives."
+    notes: String
+    "Staff notes, never printed: why an order was rejected or its approval expired."
+    internal_notes: String
+    approved_at: DateTime
+    "When the order was emailed to the vendor, and to whom."
+    sent_at: DateTime
+    sent_to: String
+    cancelled_at: DateTime
+    cancel_reason: String
     order_total: Money!
     source: String!
     external_id: String
@@ -16,6 +40,8 @@ type ScribePurchaseOrder {
     company: Company! @belongsTo(relation: "company")
     user: User @belongsTo(relation: "user")
     lines: [ScribePurchaseOrderLine!]! @hasMany(relation: "lines")
+    "What arrived against the order, one receipt per delivery."
+    receipts: [ScribePurchaseOrderReceipt!]! @hasMany(relation: "receipts")
     files: [Filesystem!]!
         @cacheRedis
         @paginate(
@@ -39,7 +65,138 @@ type ScribePurchaseOrderLine {
     metadata: Mixed
 }
 
+input ScribePurchaseOrderLineInput {
+    description: String!
+    quantity: Float!
+    unit_cost: Float!
+    sku: String
+    inventory_variant_id: ID
+    expense_account_id: ID
+    subaccount_id: ID
+}
+
+input ScribePurchaseOrderInput {
+    vendor_id: ID!
+    currency: String!
+    order_date: Date
+    expected_date: Date
+    notes: String
+    lines: [ScribePurchaseOrderLineInput!]!
+}
+
+"Only what is sent changes; sending lines replaces all of them."
+input UpdateScribePurchaseOrderInput {
+    vendor_id: ID
+    currency: String
+    order_date: Date
+    expected_date: Date
+    notes: String
+    lines: [ScribePurchaseOrderLineInput!]
+}
+
+extend type Mutation @guard {
+    "Creates a draft purchase order numbered from the company's own sequence."
+    createScribePurchaseOrder(input: ScribePurchaseOrderInput!): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@create"
+        )
+    "Edits a draft purchase order the company issued."
+    updateScribePurchaseOrder(id: ID!, input: UpdateScribePurchaseOrderInput!): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@update"
+        )
+    "Submits a draft for approval; the vendor's approver is asked. Needs an approval policy for purchase orders."
+    submitScribePurchaseOrderForApproval(id: ID!): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@submit"
+        )
+    "Approves an order pending approval. Only an approver of the vendor can."
+    approveScribePurchaseOrder(id: ID!, comment: String): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@approve"
+        )
+    "Rejects an order pending approval; it goes back to draft with the reason in its internal notes."
+    rejectScribePurchaseOrder(id: ID!, reason: String!): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@reject"
+        )
+    "Emails an approved order to the vendor as a PDF and marks it sent. A sent order can be sent again."
+    sendScribePurchaseOrder(id: ID!, to: [String!]!, message: String): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@send"
+        )
+    "Renders the order as a PDF and attaches it to the order."
+    generateScribePurchaseOrderPdf(id: ID!): Filesystem!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@generatePdf"
+        )
+    "Records goods received against a sent order. Receiving more than is open is refused."
+    receiveScribePurchaseOrder(
+        id: ID!
+        received_on: Date!
+        lines: [ScribeReceiptLineInput!]!
+        reference: String
+        notes: String
+    ): ScribePurchaseOrderReceipt!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderReceiptMutation@receive"
+        )
+    "Links a vendor bill to the purchase order it bills, once the three-way match finds nothing to explain."
+    linkScribeBillToPurchaseOrder(bill_id: ID!, purchase_order_id: ID!): ScribeBill!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderReceiptMutation@link"
+        )
+    "Cancels a purchase order the company issued, as long as no goods have arrived against it."
+    cancelScribePurchaseOrder(id: ID!, reason: String): ScribePurchaseOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderMutation@cancel"
+        )
+}
+
+type ScribePurchaseOrderReceiptLine {
+    id: ID!
+    "How much of the order line arrived on this receipt."
+    quantity: Float!
+    line: ScribePurchaseOrderLine! @belongsTo(relation: "line")
+}
+
+type ScribePurchaseOrderReceipt {
+    id: ID!
+    receipt_number: String!
+    received_on: Date!
+    "The vendor's delivery note or packing slip."
+    reference: String
+    notes: String
+    lines: [ScribePurchaseOrderReceiptLine!]! @hasMany(relation: "lines")
+    created_at: DateTime!
+}
+
+input ScribeReceiptLineInput {
+    "The order's line number."
+    line_number: Int!
+    quantity: Float!
+}
+
+"One reason a vendor bill does not match its purchase order and what was received."
+type ScribePurchaseOrderMatchDiscrepancy {
+    key: String!
+    message: String!
+    order_value: String
+    received_value: String
+    billed_value: String
+}
+
+type ScribePurchaseOrderMatch {
+    matched: Boolean!
+    discrepancies: [ScribePurchaseOrderMatchDiscrepancy!]!
+}
+
 extend type Query @guard {
+    "The three-way match of a vendor bill with a purchase order and what was received against it."
+    matchScribeBillToPurchaseOrder(bill_id: ID!, purchase_order_id: ID!): ScribePurchaseOrderMatch!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Queries\\Purchasing\\PurchaseOrderMatchQuery@match"
+        )
     scribePurchaseOrders(
         where: _
             @whereConditions(
@@ -47,10 +204,12 @@ extend type Query @guard {
                     "order_number"
                     "order_type"
                     "status"
+                    "document_status"
                     "currency"
                     "vendor_organization_id"
                     "vendor_code"
                     "order_date"
+                    "expected_date"
                     "source"
                 ]
             )
@@ -60,6 +219,7 @@ extend type Query @guard {
                     "id"
                     "order_number"
                     "order_date"
+                    "expected_date"
                     "order_total"
                     "created_at"
                 ]

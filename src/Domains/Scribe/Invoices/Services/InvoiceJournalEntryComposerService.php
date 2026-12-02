@@ -132,43 +132,209 @@ class InvoiceJournalEntryComposerService
         );
     }
 
+    /**
+     * One entry for everything a payment settles on an invoice:
+     *
+     *   DR Cash                      {money received, at the payment day's rate}
+     *   DR write-off / tax withheld  {each non-cash line, at the invoice's rate}
+     *   DR/CR Realized FX            {what the money is worth today against what AR carried}
+     *     CR Accounts Receivable     {everything settled, at the invoice's rate}
+     *     CR Customer Overpayments   {money received beyond the balance}
+     *
+     * AR clears at the rate it was booked at, so the exchange difference lands on the realized FX accounts and
+     * never stays inside receivables.
+     *
+     * @param list<InvoicePaymentAllocation> $adjustments the non-cash allocations recorded with this payment
+     * @param float $excessNative money received beyond the invoice, kept as the customer's credit
+     * @param float|null $cashFxRate the payment day's rate; null books the money at the invoice's rate
+     */
     public function composePayment(
         Invoice $invoice,
         InvoicePaymentAllocation $allocation,
         AccountSubTypeEnum $cashAccountSubType = AccountSubTypeEnum::CASH_CHECKING,
+        array $adjustments = [],
+        float $excessNative = 0.0,
+        ?float $cashFxRate = null,
     ): JournalEntryData {
         $app = $invoice->app;
         $company = $invoice->company;
 
         $arAccount = $this->accountResolver->bySubType($app, $company, AccountSubTypeEnum::ACCOUNTS_RECEIVABLE);
-        $cashAccount = $this->accountResolver->bySubType($app, $company, $cashAccountSubType);
+        // The bank the payment names is where the money moved; the sub-type is only the fallback.
+        $cashAccount = $allocation->payment?->bankAccount?->glAccount
+            ?? $this->accountResolver->bySubType($app, $company, $cashAccountSubType);
 
+        $currency = $allocation->currency;
+        $fxRate = (float) $allocation->fx_rate_to_base;
+        $cashFxRate ??= $fxRate;
+
+        $cashNative = Money::stored(Money::of((float) $allocation->amount_native)->plus(Money::of($excessNative)));
+        // At one rate the parts are added, never re-converted as a whole: two roundings would leave a cent of
+        // "exchange difference" on a payment that has none.
+        $cashBase = $cashFxRate === $fxRate
+            ? Money::stored(
+                Money::of((float) $allocation->amount_base)->plus(Money::of(Money::toBase($excessNative, $cashFxRate)))
+            )
+            : Money::toBase($cashNative, $cashFxRate);
+        $settledNative = Money::of((float) $allocation->amount_native);
+        $settledBase = Money::of((float) $allocation->amount_base);
+
+        $lines = [
+            new JournalEntryLineData(
+                account_id: $cashAccount->id,
+                debit_native: $cashNative,
+                credit_native: 0.0,
+                debit_base: $cashBase,
+                credit_base: 0.0,
+                currency: $currency,
+                fx_rate_to_base: $cashFxRate,
+                sort_order: 0,
+                memo: "Invoice {$invoice->invoice_number} — Payment received",
+            ),
+        ];
+
+        foreach ($adjustments as $adjustment) {
+            $settledNative = $settledNative->plus(Money::of((float) $adjustment->amount_native));
+            $settledBase = $settledBase->plus(Money::of((float) $adjustment->amount_base));
+
+            $lines[] = new JournalEntryLineData(
+                account_id: $this->accountResolver->bySubType(
+                    $app,
+                    $company,
+                    AccountSubTypeEnum::from((string) $adjustment->metadata['account_sub_type'])
+                )->id,
+                debit_native: (float) $adjustment->amount_native,
+                credit_native: 0.0,
+                debit_base: (float) $adjustment->amount_base,
+                credit_base: 0.0,
+                currency: $currency,
+                fx_rate_to_base: $fxRate,
+                sort_order: count($lines),
+                memo: "Invoice {$invoice->invoice_number} — "
+                    . str_replace('_', ' ', (string) $adjustment->metadata['kind']),
+            );
+        }
+
+        $lines[] = new JournalEntryLineData(
+            account_id: $arAccount->id,
+            debit_native: 0.0,
+            credit_native: Money::stored($settledNative),
+            debit_base: 0.0,
+            credit_base: Money::stored($settledBase),
+            currency: $currency,
+            fx_rate_to_base: $fxRate,
+            sort_order: count($lines),
+            customer_billable_type: 'organization',
+            customer_billable_id: $invoice->customer_organization_id,
+            memo: "Invoice {$invoice->invoice_number} — AR cleared",
+        );
+
+        $excessBase = Money::of(0);
+
+        if ($excessNative > 0) {
+            $excessBase = Money::of(Money::toBase($excessNative, $cashFxRate));
+
+            $lines[] = new JournalEntryLineData(
+                account_id: $this->accountResolver->bySubType(
+                    $app,
+                    $company,
+                    AccountSubTypeEnum::CUSTOMER_OVERPAYMENTS
+                )->id,
+                debit_native: 0.0,
+                credit_native: $excessNative,
+                debit_base: 0.0,
+                credit_base: Money::stored($excessBase),
+                currency: $currency,
+                fx_rate_to_base: $cashFxRate,
+                sort_order: count($lines),
+                customer_billable_type: 'organization',
+                customer_billable_id: $invoice->customer_organization_id,
+                memo: "Invoice {$invoice->invoice_number} — Overpayment kept as customer credit",
+            );
+        }
+
+        // Cash at today's rate against AR at the invoice's: only the money line can differ, the non-cash lines
+        // and AR share one rate.
+        $fxDifference = Money::of($cashBase)
+            ->minus(Money::of((float) $allocation->amount_base))
+            ->minus($excessBase);
+
+        if (! $fxDifference->isZero()) {
+            $gain = $fxDifference->isPositive();
+            $amount = Money::stored($fxDifference->abs());
+
+            $lines[] = new JournalEntryLineData(
+                account_id: $this->accountResolver->bySubType(
+                    $app,
+                    $company,
+                    $gain ? AccountSubTypeEnum::REALIZED_FX_GAIN : AccountSubTypeEnum::REALIZED_FX_LOSS
+                )->id,
+                // The difference only exists in the ledger's currency: the customer paid the invoice in full.
+                debit_native: $gain ? 0.0 : $amount,
+                credit_native: $gain ? $amount : 0.0,
+                debit_base: $gain ? 0.0 : $amount,
+                credit_base: $gain ? $amount : 0.0,
+                currency: $this->accountResolver->ledgerCurrency($app, $company) ?? $currency,
+                fx_rate_to_base: 1.0,
+                sort_order: count($lines),
+                memo: "Invoice {$invoice->invoice_number} — Exchange difference",
+            );
+        }
+
+        return new JournalEntryData(
+            app: $app,
+            company: $company,
+            postedAt: $allocation->allocated_at,
+            sourceType: 'payment',
+            lines: new DataCollection(JournalEntryLineData::class, $lines),
+            sourceId: $allocation->payment_id,
+            memo: "Invoice {$invoice->invoice_number} payment",
+            source: $allocation->source,
+            externalId: $allocation->external_id,
+            origin: JournalEntryOriginEnum::KANVAS,
+        );
+    }
+
+    /**
+     * Applying money the customer already had with us (an earlier overpayment or a prepayment): the liability
+     * goes down and so does the receivable. No cash line, the money was banked when it arrived.
+     */
+    public function composeCreditApplication(
+        Invoice $invoice,
+        InvoicePaymentAllocation $allocation,
+        AccountSubTypeEnum $creditAccount,
+    ): JournalEntryData {
+        $app = $invoice->app;
+        $company = $invoice->company;
         $amountNative = (float) $allocation->amount_native;
         $amountBase = (float) $allocation->amount_base;
-        $currency = $allocation->currency;
         $fxRate = (float) $allocation->fx_rate_to_base;
 
         $lines = [
-            // DR Cash
             new JournalEntryLineData(
-                account_id: $cashAccount->id,
+                account_id: $this->accountResolver->bySubType($app, $company, $creditAccount)->id,
                 debit_native: $amountNative,
                 credit_native: 0.0,
                 debit_base: $amountBase,
                 credit_base: 0.0,
-                currency: $currency,
+                currency: $allocation->currency,
                 fx_rate_to_base: $fxRate,
                 sort_order: 0,
-                memo: "Invoice {$invoice->invoice_number} — Payment received",
+                customer_billable_type: 'organization',
+                customer_billable_id: $invoice->customer_organization_id,
+                memo: "Invoice {$invoice->invoice_number} — Customer credit applied",
             ),
-            // CR Accounts Receivable
             new JournalEntryLineData(
-                account_id: $arAccount->id,
+                account_id: $this->accountResolver->bySubType(
+                    $app,
+                    $company,
+                    AccountSubTypeEnum::ACCOUNTS_RECEIVABLE
+                )->id,
                 debit_native: 0.0,
                 credit_native: $amountNative,
                 debit_base: 0.0,
                 credit_base: $amountBase,
-                currency: $currency,
+                currency: $allocation->currency,
                 fx_rate_to_base: $fxRate,
                 sort_order: 1,
                 customer_billable_type: 'organization',
@@ -184,7 +350,7 @@ class InvoiceJournalEntryComposerService
             sourceType: 'payment',
             lines: new DataCollection(JournalEntryLineData::class, $lines),
             sourceId: $allocation->payment_id,
-            memo: "Invoice {$invoice->invoice_number} payment",
+            memo: "Invoice {$invoice->invoice_number} customer credit applied",
             source: $allocation->source,
             externalId: $allocation->external_id,
             origin: JournalEntryOriginEnum::KANVAS,

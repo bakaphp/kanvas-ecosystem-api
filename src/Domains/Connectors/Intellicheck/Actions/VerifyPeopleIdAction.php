@@ -34,6 +34,7 @@ use Throwable;
 class VerifyPeopleIdAction
 {
     protected const string REPORT_FILE_BASE = 'id-verification-report';
+    protected const string SELFIE_FIELD = 'face_image';
 
     public function __construct(
         protected People $people,
@@ -368,7 +369,7 @@ class VerifyPeopleIdAction
         bool $reuseExistingEngagement
     ): array {
         $fallback = $reuseExistingEngagement ? [] : $this->customFieldImages();
-        $resolved = ['face_image' => $images['face'] ?? null];
+        $resolved = [self::SELFIE_FIELD => $images['face'] ?? null];
 
         foreach (['front' => 'drivers_license_front', 'back' => 'drivers_license_back'] as $side => $fieldName) {
             $resolved[$fieldName] = $images[$side]
@@ -425,6 +426,10 @@ class VerifyPeopleIdAction
             $file->set('id_expired', (int) $isExpired);
             $file->set('id_verification_msg', $verificationResults['message']);
             $file->set('id_verification_status', $verificationResults['status'] ?? 'unknown');
+
+            if ($fieldName === self::SELFIE_FIELD) {
+                $this->fillPhotoFromSelfie($file);
+            }
         }
 
         new DriverLicenseCombinedPdfService($engagement->message, $this->lead)->attach(
@@ -433,6 +438,19 @@ class VerifyPeopleIdAction
             (string) ($verificationResults['message'] ?? ''),
             (string) ($verificationResults['status'] ?? 'unknown'),
         );
+    }
+
+    /**
+     * Only an empty slot: `addFile` repoints an existing `photo`, which would replace one a rep uploaded
+     * by hand with a scan selfie.
+     */
+    protected function fillPhotoFromSelfie(Filesystem $selfie): void
+    {
+        if ($this->people->getFileByName('photo') !== null) {
+            return;
+        }
+
+        $this->people->addFile($selfie, 'photo');
     }
 
     /**

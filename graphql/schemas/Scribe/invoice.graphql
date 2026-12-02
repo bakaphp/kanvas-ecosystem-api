@@ -63,6 +63,8 @@ type ScribeInvoice {
     paid_at: DateTime
     tax_metadata: Mixed
     regional_compliance: Mixed
+    "Empty for an invoice that never got a fiscal number."
+    fiscal_document: ScribeFiscalDocument @morphOne(relation: "fiscalDocument")
     notes: String
     internal_notes: String
     terms: String
@@ -79,6 +81,7 @@ type ScribeInvoice {
     allocations: [ScribeInvoicePaymentAllocation!]!
         @hasMany(relation: "allocations")
     order: Order @belongsTo(relation: "order")
+    quote: ScribeQuote @belongsTo(relation: "quote")
     parent_invoice: ScribeInvoice @belongsTo(relation: "parentInvoice")
     credit_notes: [ScribeInvoice!]! @hasMany(relation: "creditNotes")
     debit_notes: [ScribeInvoice!]! @hasMany(relation: "debitNotes")
@@ -124,10 +127,27 @@ type ScribeInvoiceTaxLine {
     metadata: Mixed
 }
 
+enum ScribeAllocationStatus {
+    PENDING @enum(value: "pending")
+    ACTIVE @enum(value: "active")
+    REVERSED @enum(value: "reversed")
+}
+
+enum ScribeAllocationSourceType {
+    PAYMENT @enum(value: "payment")
+    CREDIT_NOTE @enum(value: "credit_note")
+    PREPAYMENT @enum(value: "prepayment")
+    OVERPAYMENT @enum(value: "overpayment")
+    WALLET @enum(value: "wallet")
+    MANUAL @enum(value: "manual")
+    WRITE_OFF @enum(value: "write_off")
+    WITHHOLDING @enum(value: "withholding")
+}
+
 type ScribeInvoicePaymentAllocation {
     id: ID!
     payment: ScribePayment @belongsTo(relation: "payment")
-    status: String!
+    status: ScribeAllocationStatus!
     amount_native: Money!
     amount_base: Money!
     currency: String!
@@ -139,7 +159,7 @@ type ScribeInvoicePaymentAllocation {
     reversed_by: User @belongsTo(relation: "reversedBy")
     reversal_reason: String
     source: String!
-    source_type: String
+    source_type: ScribeAllocationSourceType
     external_id: String
     idempotency_key: String
     metadata: Mixed
@@ -211,6 +231,7 @@ extend type Query @guard {
         where: _
             @whereConditions(
                 columns: [
+                    "id"
                     "invoice_number"
                     "document_type"
                     "document_status"
@@ -250,10 +271,24 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\Invoices\\InvoiceMutation@create"
         )
-    "Edits a draft. On an issued e-CF the change is issued as credit/debit notes instead and the invoice comes back unchanged (see credit_notes / debit_notes)."
+    "A draft that holds a fiscal number or was already approved is refused, one made by a billing schedule keeps its total, and a pending approval is withdrawn and asked again. On an issued e-CF the change is issued as credit/debit notes and the invoice comes back unchanged."
     updateScribeInvoice(id: ID!, input: ScribeInvoiceInput!): ScribeInvoice!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\Invoices\\InvoiceMutation@update"
+        )
+    "Draft only. Only the notes sent change; an empty one is cleared. No line is rewritten and a pending approval is left alone."
+    updateScribeInvoiceNotes(id: ID!, notes: String, internal_notes: String): ScribeInvoice!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Invoices\\InvoiceMutation@updateNotes"
+        )
+    "Draft only, under the rules of updateScribeInvoice. All operations apply or none."
+    adjustScribeInvoiceLines(
+        id: ID!
+        operations: [ScribeDocumentLineChangeInput!]!
+        reason: String
+    ): ScribeInvoice!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Invoices\\InvoiceMutation@adjustLines"
         )
     issueScribeInvoice(id: ID!): ScribeInvoice!
         @field(

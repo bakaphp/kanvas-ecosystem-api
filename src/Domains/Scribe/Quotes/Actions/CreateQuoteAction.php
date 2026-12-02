@@ -37,7 +37,7 @@ class CreateQuoteAction
     public function execute(): Quote
     {
         return DB::connection('accounting')->transaction(function (): Quote {
-            [$totals, $baseTotals] = $this->computeTotals();
+            [$totals, $baseTotals] = DocumentTotals::ofLines($this->data->lines->all(), $this->data->fx_rate_to_base);
 
             $quote = new Quote();
             $quote->apps_id = $this->data->app->getId();
@@ -112,23 +112,5 @@ class CreateQuoteAction
 
             return $quote->fresh(['lines']);
         });
-    }
-
-    /**
-     * @return array{0: array{subtotal: float, tax: float, discount: float, total: float}, 1: array{subtotal: float, tax: float, discount: float, total: float}}
-     */
-    private function computeTotals(): array
-    {
-        return DocumentTotals::compute(
-            array_map(
-                static fn (QuoteLineData $line): array => [
-                    'subtotal' => $line->lineSubtotalNative(),
-                    'tax' => $line->tax_amount_native,
-                    'discount' => $line->discount_amount_native,
-                ],
-                $this->data->lines->all(),
-            ),
-            $this->data->fx_rate_to_base,
-        );
     }
 }

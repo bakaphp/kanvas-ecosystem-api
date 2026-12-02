@@ -71,16 +71,6 @@ trait PersistsBillLines
      */
     protected function computeTotals(BillData $data): array
     {
-        return DocumentTotals::compute(
-            array_map(
-                static fn (BillLineData $line): array => [
-                    'subtotal' => $line->lineSubtotalNative(),
-                    'tax' => $line->tax_amount_native,
-                    'discount' => $line->discount_amount_native,
-                ],
-                $data->lines->all(),
-            ),
-            $data->fx_rate_to_base,
-        );
+        return DocumentTotals::ofLines($data->lines->all(), $data->fx_rate_to_base);
     }
 }

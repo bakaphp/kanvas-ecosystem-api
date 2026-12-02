@@ -28,6 +28,54 @@ final class AccountingAgentEmailToolsTest extends ScribeTestCase
         }
     }
 
+    public function test_the_ap_agent_sends_a_purchase_order_only_while_a_person_is_asking(): void
+    {
+        $handler = AccountsPayableAgent::make();
+
+        $this->assertContains('send_purchase_order', $this->toolNames($handler, personAsking: true));
+        $this->assertNotContains('send_purchase_order', $this->toolNames($handler, personAsking: false));
+    }
+
+    public function test_the_ap_agent_records_received_goods_only_while_a_person_is_asking(): void
+    {
+        $handler = AccountsPayableAgent::make();
+
+        $this->assertContains('receive_purchase_order', $this->toolNames($handler, personAsking: true));
+        $this->assertNotContains('receive_purchase_order', $this->toolNames($handler, personAsking: false));
+        $this->assertContains('match_bill_to_purchase_order', $this->toolNames($handler, personAsking: false));
+    }
+
+    public function test_both_agents_reverse_a_payment_only_while_a_person_is_asking(): void
+    {
+        foreach ([AccountsPayableAgent::make(), AccountsReceivableAgent::make()] as $handler) {
+            $this->assertContains('reverse_payment', $this->toolNames($handler, personAsking: true), $handler::class);
+            $this->assertNotContains(
+                'reverse_payment',
+                $this->toolNames($handler, personAsking: false),
+                $handler::class
+            );
+        }
+    }
+
+    public function test_the_ar_agent_refunds_money_on_account_only_while_a_person_is_asking(): void
+    {
+        $handler = AccountsReceivableAgent::make();
+        $unattended = $this->toolNames($handler, personAsking: false);
+
+        $always = [
+            'list_customer_money_on_account',
+            'apply_customer_money_on_account',
+            'record_customer_prepayment',
+        ];
+
+        foreach ($always as $tool) {
+            $this->assertContains($tool, $unattended);
+        }
+
+        $this->assertNotContains('refund_customer_money_on_account', $unattended);
+        $this->assertContains('refund_customer_money_on_account', $this->toolNames($handler, personAsking: true));
+    }
+
     public function test_both_agents_read_and_annotate_the_sales_side_of_a_counterparty(): void
     {
         foreach ([AccountsPayableAgent::make(), AccountsReceivableAgent::make()] as $handler) {

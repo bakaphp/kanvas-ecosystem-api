@@ -1,5 +1,6 @@
 enum ScribeBillDocumentStatus {
     DRAFT @enum(value: "draft")
+    PENDING_APPROVAL @enum(value: "pending_approval")
     RECEIVED @enum(value: "received")
     PAID @enum(value: "paid")
     VOIDED @enum(value: "voided")
@@ -125,8 +126,7 @@ type ScribeBillPaymentAllocation {
     id: ID!
     payment: ScribePayment @belongsTo(relation: "payment")
     source_type: String!
-
-    status: String!
+    status: ScribeAllocationStatus!
     amount_native: Money!
     amount_base: Money!
     currency: String!

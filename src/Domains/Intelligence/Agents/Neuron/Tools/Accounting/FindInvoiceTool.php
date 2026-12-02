@@ -108,7 +108,7 @@ class FindInvoiceTool extends Tool
             'invoice_number' => $invoice->invoice_number,
             'fiscal_number' => EcfCompliance::hasNumber($invoice) ? EcfCompliance::number($invoice) : null,
             'quote_id' => $invoice->quote_id,
-            'customer' => $invoice->billable_display_name,
+            'customer' => $invoice->partyName(),
             'document_status' => $invoice->document_status->value,
             'collection_state' => $invoice->collection_state?->value,
             'approval' => $approval === null ? null : [

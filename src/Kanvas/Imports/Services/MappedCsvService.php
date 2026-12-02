@@ -15,6 +15,9 @@ use Kanvas\Filesystem\Services\CsvReaderService;
  * header line (portals print account or company details above it), keys every row by it, and turns the
  * text a mapping resolves into numbers and dates. The bank-statement and the WebPOS issued-e-CF parsers
  * both sit on it; what a row becomes is theirs.
+ *
+ * The `*Rows()` methods do the same on rows already read (a spreadsheet's first sheet), so header
+ * detection and keying exist once for every tabular format.
  */
 class MappedCsvService
 {
@@ -26,7 +29,9 @@ class MappedCsvService
      */
     public function matches(string $contents, array $mapping): bool
     {
-        return $this->headerLineIndex($this->lines($contents), $this->referencedColumns($mapping)) !== null;
+        $rows = $this->scanRows($this->lines($contents));
+
+        return $this->headerRowIndex($rows, $this->referencedColumns($mapping)) !== null;
     }
 
     /**
@@ -38,9 +43,24 @@ class MappedCsvService
     public function rowsUnderHeader(string $contents, array $mapping): ?array
     {
         $lines = $this->lines($contents);
-        $headerIndex = $this->headerLineIndex($lines, $this->referencedColumns($mapping));
+        $headerIndex = $this->headerRowIndex($this->scanRows($lines), $this->referencedColumns($mapping));
 
         return $headerIndex === null ? null : $this->records(array_slice($lines, $headerIndex));
+    }
+
+    /**
+     * {@see rowsUnderHeader()} for rows already read.
+     *
+     * @param list<list<string|null>> $rows
+     * @param array<string, mixed> $mapping
+     * @return list<array<string, string>>|null
+     */
+    public function recordsUnderHeader(array $rows, array $mapping): ?array
+    {
+        $rows = $this->withoutEmptyRows($rows);
+        $headerIndex = $this->headerRowIndex($rows, $this->referencedColumns($mapping));
+
+        return $headerIndex === null ? null : $this->keyByHeader(array_slice($rows, $headerIndex));
     }
 
     /**
@@ -52,29 +72,44 @@ class MappedCsvService
     {
         $lines = $this->lines($contents);
 
-        return $lines === [] ? [] : $this->records(array_slice($lines, $this->widestLineIndex($lines)));
+        return $lines === []
+            ? []
+            : $this->records(array_slice($lines, $this->widestRowIndex($this->scanRows($lines))));
     }
 
     /**
      * The likely header, a few rows under it and how many rows follow it, for a file no mapping recognises.
      * Only the sampled lines are parsed, so this costs the same on a file of any length.
      *
-     * @return array{header: list<string>, sample_rows: list<list<string>>, rows: int}
+     * @return array{header: list<string>, sample_rows: list<list<string>>, preamble: list<list<string>>, rows: int}
      */
-    public function peek(string $contents): array
+    public function peek(string $contents, int $sampleRows = self::SAMPLE_ROWS): array
     {
         $lines = $this->lines($contents);
-        $headerIndex = $this->widestLineIndex($lines);
-        $records = $this->rawRecords(array_slice($lines, $headerIndex, self::SAMPLE_ROWS + 1));
+        $headerIndex = $this->widestRowIndex($this->scanRows($lines));
 
         return [
-            'header' => array_map(fn ($cell): string => trim((string) $cell), $records[0] ?? []),
-            'sample_rows' => array_map(
-                fn (array $record): array => array_map(fn ($cell): string => trim((string) $cell), $record),
-                array_slice($records, 1),
+            ...$this->sample(
+                $this->rawRecords(array_slice($lines, $headerIndex, $sampleRows + 1)),
+                $this->rawRecords(array_slice($lines, 0, $headerIndex)),
             ),
             'rows' => max(0, count($lines) - $headerIndex - 1),
         ];
+    }
+
+    /**
+     * {@see peek()} for rows already read. `preamble` is what sits above the header (a PO's number and
+     * date, an account banner).
+     *
+     * @param list<list<string|null>> $rows
+     * @return array{header: list<string>, sample_rows: list<list<string>>, preamble: list<list<string>>}
+     */
+    public function peekRows(array $rows, int $sampleRows = self::SAMPLE_ROWS): array
+    {
+        $rows = $this->withoutEmptyRows($rows);
+        $headerIndex = $this->widestRowIndex($rows);
+
+        return $this->sample(array_slice($rows, $headerIndex, $sampleRows + 1), array_slice($rows, 0, $headerIndex));
     }
 
     /**
@@ -174,20 +209,32 @@ class MappedCsvService
     }
 
     /**
+     * Each of the first lines parsed on its own: a banner above the table must not decide the delimiter of
+     * the line under test.
+     *
      * @param list<string> $lines
+     * @return list<list<string|null>>
+     */
+    private function scanRows(array $lines): array
+    {
+        return array_map(
+            fn (string $line): array => $this->rawRecords([$line])[0] ?? [],
+            array_slice($lines, 0, self::HEADER_SCAN_LINES),
+        );
+    }
+
+    /**
+     * @param list<list<string|null>> $rows
      * @param list<string> $columns
      */
-    private function headerLineIndex(array $lines, array $columns): ?int
+    private function headerRowIndex(array $rows, array $columns): ?int
     {
         if ($columns === []) {
             return null;
         }
 
-        foreach (array_slice($lines, 0, self::HEADER_SCAN_LINES) as $index => $line) {
-            $cells = array_map(
-                fn ($cell): string => Str::lowerTrim((string) $cell),
-                $this->rawRecords([$line])[0] ?? [],
-            );
+        foreach (array_slice($rows, 0, self::HEADER_SCAN_LINES) as $index => $row) {
+            $cells = array_map(fn ($cell): string => Str::lowerTrim((string) $cell), $row);
 
             $missing = array_filter($columns, fn (string $column): bool => ! in_array(Str::lowerTrim($column), $cells, true));
 
@@ -200,15 +247,15 @@ class MappedCsvService
     }
 
     /**
-     * @param list<string> $lines
+     * @param list<list<string|null>> $rows
      */
-    private function widestLineIndex(array $lines): int
+    private function widestRowIndex(array $rows): int
     {
         $best = 0;
         $bestWidth = 0;
 
-        foreach (array_slice($lines, 0, self::HEADER_SCAN_LINES) as $index => $line) {
-            $width = count($this->rawRecords([$line])[0] ?? []);
+        foreach (array_slice($rows, 0, self::HEADER_SCAN_LINES) as $index => $row) {
+            $width = count(array_filter($row, fn ($cell): bool => trim((string) $cell) !== ''));
 
             if ($width > $bestWidth) {
                 $best = $index;
@@ -217,6 +264,57 @@ class MappedCsvService
         }
 
         return $best;
+    }
+
+    /**
+     * @param list<list<string|null>> $records the header first
+     * @param list<list<string|null>> $preamble the rows above the header
+     * @return array{header: list<string>, sample_rows: list<list<string>>, preamble: list<list<string>>}
+     */
+    private function sample(array $records, array $preamble): array
+    {
+        $trimmed = fn (array $record): array => array_map(fn ($cell): string => trim((string) $cell), $record);
+
+        return [
+            'header' => $trimmed($records[0] ?? []),
+            'sample_rows' => array_map($trimmed, array_slice($records, 1)),
+            'preamble' => array_map($trimmed, $preamble),
+        ];
+    }
+
+    /**
+     * Rows keyed by the first one. A short row is padded with empty cells, cells past the header dropped.
+     *
+     * @param list<list<string|null>> $rows
+     * @return list<array<string, string>>
+     */
+    private function keyByHeader(array $rows): array
+    {
+        $header = array_map(fn ($cell): string => trim((string) $cell), array_shift($rows) ?? []);
+        $width = count($header);
+
+        return array_map(
+            fn (array $row): array => array_combine(
+                $header,
+                array_map(
+                    fn ($cell): string => trim((string) $cell),
+                    array_pad(array_slice($row, 0, $width), $width, null)
+                ),
+            ),
+            $rows,
+        );
+    }
+
+    /**
+     * @param list<list<string|null>> $rows
+     * @return list<list<string|null>>
+     */
+    private function withoutEmptyRows(array $rows): array
+    {
+        return array_values(array_filter(
+            $rows,
+            fn (array $row): bool => array_filter($row, fn ($cell): bool => trim((string) $cell) !== '') !== [],
+        ));
     }
 
     /**

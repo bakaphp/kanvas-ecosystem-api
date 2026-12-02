@@ -9,7 +9,6 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Internal\Activities\GeneratePdfActivity;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Actions\CreateTemplateAction;
 use Kanvas\Templates\DataTransferObject\TemplateInput;
@@ -30,9 +29,7 @@ final class GeneratePdfActivityFileNameTest extends TestCase
     {
         parent::setUp();
 
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $this->templateName = 'pdf-file-name-' . uniqid();
 

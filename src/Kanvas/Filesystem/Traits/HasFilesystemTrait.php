@@ -184,20 +184,28 @@ trait HasFilesystemTrait
         $app = $this->app ?? app(Apps::class);
         $systemModule = SystemModulesRepository::getByModelName(get_class($this), $app);
 
-        return $this->hasManyThrough(
-            Filesystem::class,
-            FilesystemEntities::class,
+        return $this->filesThroughEntities()
+            ->where('filesystem_entities.system_modules_id', $systemModule->getId())
+            ->where('filesystem_entities.is_deleted', StateEnums::NO->getValue());
+    }
+
+    /**
+     * Both tables carry the ecosystem database name: inside a `whereHas()` the subquery runs on the
+     * parent's connection (inventory, crm, ...), where a bare `filesystem` does not exist.
+     */
+    protected function filesThroughEntities(): HasManyThrough
+    {
+        $filesystem = new Filesystem()->setTable(Filesystem::getFullTableName());
+        $entities = new FilesystemEntities()->setTable(FilesystemEntities::getFullTableName());
+
+        return $this->newHasManyThrough(
+            $filesystem->newQuery(),
+            $this,
+            $entities,
             'entity_id',
             'id',
             'id',
             'filesystem_id'
-        )->where(
-            'filesystem_entities.system_modules_id',
-            $systemModule->getId()
-        )
-        ->where(
-            'filesystem_entities.is_deleted',
-            StateEnums::NO->getValue()
         );
     }
 
@@ -231,14 +239,7 @@ trait HasFilesystemTrait
         $app = $this->app ?? app(Apps::class);
         $systemModule = SystemModulesRepository::getByModelName(static::class, $app);
 
-        $relation = $this->hasManyThrough(
-            Filesystem::class,
-            FilesystemEntities::class,
-            'entity_id',
-            'id',
-            'id',
-            'filesystem_id'
-        )
+        $relation = $this->filesThroughEntities()
             ->select(
                 'filesystem_entities.uuid',
                 'filesystem.uuid as filesystem_uuid',

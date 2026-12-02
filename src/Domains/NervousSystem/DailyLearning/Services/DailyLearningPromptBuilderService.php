@@ -120,9 +120,11 @@ PROMPT;
     }
 
     /**
+     * Also the transcript the skill authoring pass reads (AuthorSkillProposalAction).
+     *
      * @param Collection<int, AgentConversation> $conversations
      */
-    private function transcript(Collection $conversations): string
+    public function transcript(Collection $conversations): string
     {
         $blocks = [];
         foreach ($conversations as $conversation) {

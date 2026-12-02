@@ -1,0 +1,124 @@
+"What every payment receipt of the company prints besides the payment itself."
+type ScribePaymentReceiptSettings {
+    "Name printed under Recibido por."
+    received_by: String
+    signature_url: String
+    seal_url: String
+}
+
+input ScribePaymentReceiptSettingsInput {
+    "Sending it empty or null clears the name; leaving it out keeps it."
+    received_by: String
+    signature: Upload
+    seal: Upload
+}
+
+"The receipt given to a customer for one payment. The invoices it covered are as they were when it was issued."
+type ScribePaymentReceipt {
+    id: ID!
+    uuid: String!
+    receipt_number: String!
+    payment: ScribePayment! @belongsTo(relation: "payment")
+    customer: Organization @belongsTo(relation: "customer")
+    customer_name: String!
+    currency: String!
+    amount: Money!
+    invoices: [ScribePaymentReceiptInvoice!]!
+    payer_bank: String
+    instrument_number: String
+    instrument_date: Date
+    received_by: String
+    issued_at: DateTime!
+    issued_by: User @belongsTo(relation: "issuedBy")
+    "The last time it was emailed to the customer; null until it is sent."
+    sent_at: DateTime
+    "The addresses the last email went to, separated by commas."
+    sent_to: String
+    "Set when the payment was reversed. A void receipt stays on file and its number is not reused."
+    voided_at: DateTime
+    void_reason: String
+    "The receipt PDF is the file named payment_receipt_pdf."
+    files: [Filesystem!]!
+        @cacheRedis
+        @paginate(
+            defaultCount: 25
+            builder: "App\\GraphQL\\Ecosystem\\Queries\\Filesystem\\FilesystemQuery@getFileByGraphType"
+        )
+    created_at: DateTime!
+}
+
+type ScribePaymentReceiptInvoice {
+    invoice_id: ID!
+    invoice_number: String
+    "Everything the payment settled on the invoice, money or not."
+    amount: Money!
+    "The part of amount the customer withheld as tax; null on receipts issued before withholdings were recorded."
+    withheld: Money
+    "The part of amount written off (bank fees, a small difference)."
+    written_off: Money
+}
+
+input ScribeIssuePaymentReceiptInput {
+    "The customer's bank, printed on the receipt."
+    payer_bank: String
+    "The cheque or transfer number, printed on the receipt."
+    instrument_number: String
+    "The date on the cheque or transfer."
+    instrument_date: Date
+}
+
+extend type Query @guard {
+    scribePaymentReceiptSettings: ScribePaymentReceiptSettings!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Queries\\Setup\\PaymentReceiptSettingsQuery@current"
+        )
+
+    scribePaymentReceipts(
+        where: _
+            @whereConditions(
+                columns: [
+                    "id"
+                    "receipt_number"
+                    "payment_id"
+                    "customer_organization_id"
+                    "currency"
+                    "issued_at"
+                ]
+            )
+        orderBy: _
+            @orderBy(columns: ["id", "receipt_number", "issued_at", "amount"])
+    ): [ScribePaymentReceipt!]!
+        @paginate(
+            model: "Kanvas\\Scribe\\PaymentReceipts\\Models\\PaymentReceipt"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 50
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    "Sets the name, signature and seal printed on the company's payment receipts; anything left out stays as it is."
+    configureScribePaymentReceipt(input: ScribePaymentReceiptSettingsInput!): ScribePaymentReceiptSettings!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Setup\\PaymentReceiptSettingsMutation@configure"
+        )
+}
+
+extend type Mutation @guard {
+    "Issues the receipt for a confirmed customer payment applied to invoices, with its PDF. Asking again for the same payment returns the same receipt."
+    issueScribePaymentReceipt(
+        payment_id: ID!
+        input: ScribeIssuePaymentReceiptInput
+    ): ScribePaymentReceipt!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\PaymentReceipts\\PaymentReceiptMutation@issue"
+        )
+    "Emails the receipt PDF to the customer. With no recipients it goes to the customer's billing contacts. It can be sent again."
+    sendScribePaymentReceipt(
+        id: ID!
+        recipients: [String!]
+        message: String
+    ): ScribePaymentReceipt!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\PaymentReceipts\\PaymentReceiptMutation@send"
+        )
+}

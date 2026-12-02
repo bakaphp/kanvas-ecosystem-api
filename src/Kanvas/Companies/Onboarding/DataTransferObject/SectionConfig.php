@@ -125,7 +125,7 @@ final readonly class SectionConfig
             'slug' => 'setup_' . $this->setup,
             'kind' => 'setup',
             'setup' => $this->setup,
-            'name' => ucfirst($this->setup) . ' setup',
+            'name' => ucfirst(str_replace('_', ' ', $this->setup)) . ' setup',
             'description' => '',
             'requirements' => [],
         ];

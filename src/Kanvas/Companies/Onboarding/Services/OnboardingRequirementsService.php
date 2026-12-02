@@ -9,6 +9,7 @@ use Kanvas\Companies\Onboarding\DataTransferObject\SectionConfig;
 use Kanvas\Companies\Onboarding\Enums\RequirementModeEnum;
 use Kanvas\Companies\Onboarding\Enums\RequirementStatusEnum;
 use Kanvas\Companies\Onboarding\Models\CompanyOnboarding;
+use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\Services\AccountingInboxService;
 use Kanvas\Connectors\Mailgun\Services\AgentMailboxService;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -24,6 +25,14 @@ use Kanvas\Workflow\Models\Integrations;
  */
 class OnboardingRequirementsService
 {
+    /**
+     * `address_from` on a `kanvas_provided` requirement option → the Scribe inbox whose address it shows.
+     */
+    private const array INBOX_ADDRESSES = [
+        'accounting_inbox' => ScribeInboxEnum::ACCOUNTING,
+        'customer_po_inbox' => ScribeInboxEnum::CUSTOMER_PO,
+    ];
+
     private ?int $activeStatusId = null;
 
     public function __construct(
@@ -165,13 +174,15 @@ class OnboardingRequirementsService
         array $definition,
         array $item,
     ): ?string {
-        $fromAccountingInbox = array_any(
-            (array) ($definition['options'] ?? []),
-            fn (array $option): bool => ($option['mode'] ?? null) === RequirementModeEnum::KANVAS_PROVIDED->value
-                && ($option['address_from'] ?? null) === 'accounting_inbox',
-        );
-        if ($fromAccountingInbox) {
-            return new AccountingInboxService()->storedAddress($app, $row->company);
+        foreach (self::INBOX_ADDRESSES as $addressFrom => $inbox) {
+            $fromInbox = array_any(
+                (array) ($definition['options'] ?? []),
+                fn (array $option): bool => ($option['mode'] ?? null) === RequirementModeEnum::KANVAS_PROVIDED->value
+                    && ($option['address_from'] ?? null) === $addressFrom,
+            );
+            if ($fromInbox) {
+                return new AccountingInboxService()->storedAddress($app, $row->company, $inbox);
+            }
         }
 
         $fromMailbox = array_any(

@@ -26,6 +26,9 @@ type ScribeQuote {
     expired_at: DateTime
     converted_at: DateTime
     converted_invoice: ScribeInvoice @belongsTo(relation: "convertedInvoice")
+    "At least one line sells a catalog product, so the accepted quote converts to a sales order instead of an invoice."
+    has_stocked_products: Boolean! @method(name: "hasStockedProducts")
+    sales_order: ScribeSalesOrder @hasOne(relation: "salesOrder")
     superseded_by_quote_id: Int
     currency: String!
     fx_rate_to_base: Float!
@@ -113,12 +116,25 @@ input ScribeQuoteInput {
     lines: [ScribeQuoteLineInput!]!
 }
 
+type ScribeQuoteStatusTotal {
+    status: ScribeQuoteStatus!
+    currency: String!
+    count: Int!
+    total: Money!
+}
+
 extend type Query @guard {
+    "One row per status and currency; a status with no quote has no row."
+    scribeQuoteStatusTotals: [ScribeQuoteStatusTotal!]!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Queries\\Quotes\\QuoteStatusQuery@totals"
+        )
     scribeQuotes(
         search: String @search
         where: _
             @whereConditions(
                 columns: [
+                    "id"
                     "quote_number"
                     "status"
                     "currency"
@@ -171,6 +187,25 @@ extend type Mutation @guard {
     createScribeQuoteRevision(id: ID!, input: ScribeQuoteInput!): ScribeQuote!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\Quotes\\QuoteMutation@createRevision"
+        )
+    "Draft only. Only the notes sent change; an empty one is cleared."
+    updateScribeQuoteNotes(id: ID!, notes: String, internal_notes: String): ScribeQuote!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Quotes\\QuoteMutation@updateNotes"
+        )
+    "Draft or sent only; all operations apply or none. The quote is not rewritten: the answer is its next revision, a draft that supersedes it."
+    adjustScribeQuoteLines(
+        id: ID!
+        operations: [ScribeDocumentLineChangeInput!]!
+        reason: String
+    ): ScribeQuote!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Quotes\\QuoteMutation@adjustLines"
+        )
+    "Only an accepted quote that sells stocked products. Asked twice, it answers with the same sales order."
+    convertScribeQuoteToSalesOrder(id: ID!): ScribeSalesOrder!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Quotes\\QuoteMutation@convertToSalesOrder"
         )
     convertScribeQuoteToInvoice(id: ID!): ScribeInvoice!
         @field(

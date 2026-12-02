@@ -165,6 +165,26 @@ the second registered twice, under both types.
 
 Both `DatabaseSearchableTrait` and `DynamicSearchableTrait` alias `search as traitSearch`, so the pattern is the same.
 
+**A new `DynamicSearchableTrait` model does not write `search()` by hand.** It uses
+[`Kanvas\Search\Concerns\SearchesWithinTenant`](../../../src/Kanvas/Search/Concerns/SearchesWithinTenant.php) in place of
+`DynamicSearchableTrait`: app scope, the company `LocationContext::searchCompany()` names (location-aware), and
+`query_by` on Typesense from an optional `searchQueryBy()` hook. The Scribe documents are the reference
+(`Scribe\Concerns\IsSearchableDocument` adds only their index naming). The hand-written patterns below are what the
+older models carry, and the only option today for a `DatabaseSearchableTrait` model or one whose scope is
+deliberately different (a catalog that also returns `apps_id = 0` rows).
+
+**`searchableAs()` is one line.** Both searchable traits carry `searchIndexName($appSetting, $default)`
+(`Baka\Search\Concerns\ResolvesSearchIndex`): the app's own index name when it set one, else the default, under the
+Scout prefix, read from the record's own app (a record being removed from the index is read back first, so the
+delete reaches the index it lives in):
+
+```php
+public function searchableAs(): string
+{
+    return $this->searchIndexName('app_custom_agent_index', 'agents');
+}
+```
+
 ### Multi-Tenant Search Patterns
 
 **Standard pattern** (most models — Templates, simple entities):

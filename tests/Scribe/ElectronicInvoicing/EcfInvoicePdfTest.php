@@ -8,7 +8,6 @@ use Baka\Http\SafeUrlFetcher;
 use Database\Seeders\ScribeEcfInvoiceTemplateSeeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateInvoicePdfTool;
 use Kanvas\Scribe\ElectronicInvoicing\Actions\ApplyFiscalAnswerAction;
 use Kanvas\Scribe\ElectronicInvoicing\Contracts\FiscalRegimeInterface;
@@ -31,9 +30,7 @@ class EcfInvoicePdfTest extends EcfCompletionTestCase
 {
     public function test_generating_our_fiscal_pdf_refreshes_an_old_copy_with_the_current_company_logo(): void
     {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $this->company->set(ConfigurationEnum::ECF_PDF_SOURCE->value, EcfPdfSourceEnum::KANVAS->value);
         $invoice = $this->acceptedInvoice();
@@ -143,9 +140,7 @@ class EcfInvoicePdfTest extends EcfCompletionTestCase
 
     public function test_choosing_our_own_pdf_queues_the_render_and_it_attaches_under_its_own_field(): void
     {
-        if (! is_executable(PdfService::BINARY_PATH)) {
-            $this->markTestSkipped('wkhtmltopdf is not installed at ' . PdfService::BINARY_PATH);
-        }
+        $this->requirePdfBinary();
 
         $this->company->set(ConfigurationEnum::ECF_PDF_SOURCE->value, EcfPdfSourceEnum::KANVAS->value);
         FakeEcfProvider::$pdfBase64 = base64_encode('%PDF-1.4 provider copy');

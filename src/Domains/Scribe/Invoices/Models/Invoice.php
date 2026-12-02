@@ -9,7 +9,6 @@ use Baka\Contracts\EngageableInterface;
 use Baka\Contracts\PayableInterface;
 use Baka\Observers\ClearsLightHouseCacheObserver;
 use Baka\Support\Money;
-use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
@@ -18,12 +17,12 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Eloquent\Relations\MorphOne;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Contracts\DeliversApprovalNoticesInterface;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Contracts\ReactsToApprovalExpiryInterface;
 use Kanvas\Approvals\Traits\HasApprovals;
-use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\FollowUp\Traits\HasFollowUpState;
 use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
@@ -33,7 +32,10 @@ use Kanvas\Scribe\Approvals\Concerns\ReturnsToDraftOnApprovalExpiry;
 use Kanvas\Scribe\Approvals\Enums\ApprovalQueueStatusEnum;
 use Kanvas\Scribe\Approvals\Models\ApprovalQueueItem;
 use Kanvas\Scribe\Concerns\HasInternalNotes;
+use Kanvas\Scribe\Concerns\IsSearchableDocument;
 use Kanvas\Scribe\Delivery\Concerns\IsEngageableDocument;
+use Kanvas\Scribe\ElectronicInvoicing\Enums\FiscalDirectionEnum;
+use Kanvas\Scribe\ElectronicInvoicing\Models\FiscalDocument;
 use Kanvas\Scribe\Invoices\Actions\AmendInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\MarkInvoicePaidAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceAmendment;
@@ -45,9 +47,11 @@ use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Payments\Models\Payment;
+use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -124,14 +128,14 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
     use NotifiesApproversOnSlack;
     use ReturnsToDraftOnApprovalExpiry;
     use CanUseWorkflow;
-    use DynamicSearchableTrait {
-        search as public traitSearch;
-    }
+    use IsSearchableDocument;
     use EmitsLedgerEventsForEntity;
     use HasFollowUpState;
     use HasLightHouseCache;
     use IsEngageableDocument;
     use UuidTrait;
+
+    public const string EXTERNAL_PAID_HISTORY = 'external_paid_history';
 
     protected $table = 'invoices';
     protected $guarded = [];
@@ -260,6 +264,55 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
         return AgingBucketEnum::forInvoice($this->due_date, $today ?? Carbon::today());
     }
 
+    /**
+     * An imported invoice's payments stay in the system it came from, so each time that system reports another
+     * paid amount it is noted here with the day: the only dated trace an as-of report has for them. What the
+     * invoice already had paid before its first note has no day, and is kept as paid on every day.
+     */
+    public function recordExternalPaid(float $paidBase): void
+    {
+        $metadata = $this->metadata ?? [];
+        $history = $metadata[self::EXTERNAL_PAID_HISTORY] ?? [];
+        $paidBefore = (float) $this->getOriginal('paid_base');
+
+        if ($history === [] && $paidBefore > 0) {
+            $history[] = [
+                'at' => null,
+                'paid_base' => $paidBefore,
+            ];
+        }
+
+        $history[] = [
+            'at' => Carbon::now()->toIso8601String(),
+            'paid_base' => $paidBase,
+        ];
+        $metadata[self::EXTERNAL_PAID_HISTORY] = $history;
+        $this->metadata = $metadata;
+    }
+
+    /**
+     * What the source system had reported as paid by then. Null when nothing was ever noted: an invoice imported
+     * before the history was kept.
+     */
+    public function externalPaidAsOf(Carbon $cutoff): ?float
+    {
+        $history = $this->metadata[self::EXTERNAL_PAID_HISTORY] ?? null;
+
+        if ($history === null) {
+            return null;
+        }
+
+        $paid = 0.0;
+
+        foreach ($history as $entry) {
+            if ($entry['at'] === null || Carbon::parse($entry['at'])->lte($cutoff)) {
+                $paid = (float) $entry['paid_base'];
+            }
+        }
+
+        return $paid;
+    }
+
     public function isCreditNote(): bool
     {
         return $this->document_type === DocumentTypeEnum::CREDIT_NOTE;
@@ -357,6 +410,34 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
         return $this->belongsTo(Organization::class, 'customer_organization_id', 'id');
     }
 
+    public function partyName(): ?string
+    {
+        return $this->billable_display_name ?? $this->customer?->name;
+    }
+
+    /**
+     * The invoice as the tax authority knows it: its current fiscal document (an e-CF in the DR), null for an
+     * invoice that never got a fiscal number. The same row EcfCompliance::current() reads, as a relation so a
+     * list of invoices loads them in one query. A burned number stays readable here: it says why it was refused.
+     */
+    public function fiscalDocument(): MorphOne
+    {
+        return $this->morphOne(FiscalDocument::class, 'entity')->ofMany(
+            ['id' => 'max'],
+            static fn (Builder $documents) => $documents
+                ->where('direction', FiscalDirectionEnum::ISSUED->value)
+                ->whereNotNull('current_key')
+        );
+    }
+
+    /**
+     * The quote the invoice was made from, when it was made from one.
+     */
+    public function quote(): BelongsTo
+    {
+        return $this->belongsTo(Quote::class, 'quote_id', 'id');
+    }
+
     /**
      * The Souk order this invoice bills (B2B: one order, N invoices). Cross-connection, so never
      * `whereHas('order')` — it is silently empty; filter on `order_id` instead.
@@ -389,7 +470,7 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
     public function approvalDetails(): array
     {
         return [
-            'party' => $this->billable_display_name ?? $this->customer?->name,
+            'party' => $this->partyName(),
             'amount' => (float) $this->total_native,
             'currency' => $this->currency,
             'due_date' => $this->due_date?->toDateString(),
@@ -409,21 +490,6 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
     protected function sourceDomainForLedger(): string
     {
         return 'Scribe';
-    }
-
-    public function searchableAs(): string
-    {
-        $model = ! $this->searchableDeleteRecord() ? $this : $this->withTrashed()->find($this->id);
-        $app = $model->app ?? app(Apps::class);
-        $customIndex = $app->get('app_custom_scribe_invoice_index') ?? null;
-
-        return config('scout.prefix') . ($customIndex ?? 'scribe_invoice_index');
-    }
-
-    #[Override]
-    public function shouldBeSearchable(): bool
-    {
-        return ! $this->isDeleted();
     }
 
     public function toSearchableArray(): array
@@ -498,22 +564,25 @@ class Invoice extends BaseModel implements PayableInterface, DeliversApprovalNot
         ];
     }
 
-    public static function search($query = '', $callback = null)
+    public function assertTakesPayments(): void
     {
-        $app = app(Apps::class);
-        $searchQuery = self::traitSearch($query, $callback)->where('apps_id', $app->getId());
+        $open = [InvoiceDocumentStatusEnum::ISSUED, InvoiceDocumentStatusEnum::SENT];
 
-        $user = auth()->user();
-        if ($user instanceof UserInterface && ! $user->isAppOwner()) {
-            $searchQuery->where('companies_id', $user->getCurrentCompany()->getId());
+        if (! in_array($this->document_status, $open, true)) {
+            throw new RuntimeException(
+                "Invoice {$this->id} must be ISSUED or SENT to allocate a payment "
+                . "(current status: {$this->document_status->value}). Issue it first."
+            );
         }
+    }
 
-        if ($searchQuery->model->isTypesense()) {
-            $searchQuery->options([
-                'query_by' => 'invoice_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id',
-            ]);
-        }
+    protected static function searchIndexSlug(): string
+    {
+        return 'invoice';
+    }
 
-        return $searchQuery;
+    protected static function searchQueryBy(): string
+    {
+        return 'invoice_number,billable_display_name,billable_legal_name,billable_email,billable_tax_id,external_id';
     }
 }

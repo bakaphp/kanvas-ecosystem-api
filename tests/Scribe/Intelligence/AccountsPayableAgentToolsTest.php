@@ -229,6 +229,19 @@ class AccountsPayableAgentToolsTest extends ScribeTestCase
         $this->assertNotEmpty($result['lines']);
     }
 
+    public function test_find_bill_names_the_vendor_of_a_bill_that_has_no_name_snapshot_yet(): void
+    {
+        $bill = $this->receivedBill('Snapshotless Supply');
+        $bill->vendor_display_name = null;
+        $bill->saveOrFail();
+
+        $result = new FindBillTool()
+            ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
+            ->__invoke(bill_number: (string) $bill->bill_number);
+
+        $this->assertSame('Snapshotless Supply', $result['vendor']);
+    }
+
     public function test_add_bill_note_reports_not_found_for_unknown_bill(): void
     {
         $result = new AddBillNoteTool()
@@ -799,6 +812,66 @@ class AccountsPayableAgentToolsTest extends ScribeTestCase
         $bill = Bill::query()->where('id', $result['bill_id'])->firstOrFail();
         $this->assertCount(2, $bill->lines);
         $this->assertSame(125.0, (float) $bill->total_native);
+    }
+
+    public function test_create_ap_bill_keeps_a_lines_quantity_unit_price_and_sku(): void
+    {
+        $this->seedTestOrganization('Windwalk Games Corp');
+        $officeAccount = $this->accountCode(AccountSubTypeEnum::OFFICE_SUPPLIES);
+
+        $result = new CreateApBillTool()
+            ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
+            ->__invoke(
+                vendor_name: 'Windwalk Games Corp',
+                memo: 'Priced lines',
+                invoice_number: 'PRICED-1',
+                lines: [
+                    [
+                        'gl_account_number' => $officeAccount,
+                        'description' => 'Paper',
+                        'quantity' => 10,
+                        'unit_price' => 2.5,
+                        'sku' => 'PAPER-A4',
+                    ],
+                    ['gl_account_number' => $officeAccount, 'description' => 'Delivery', 'amount' => 5.0],
+                ],
+                approve_immediately: false,
+            );
+
+        $this->assertTrue($result['created']);
+        $this->assertSame(30.0, (float) $result['amount']);
+
+        $lines = Bill::query()->where('id', $result['bill_id'])->firstOrFail()->lines()->orderBy('sort_order')->get();
+        $this->assertSame(10.0, (float) $lines[0]->quantity);
+        $this->assertSame(2.5, (float) $lines[0]->unit_price_native);
+        $this->assertSame('PAPER-A4', $lines[0]->sku);
+        $this->assertSame(1.0, (float) $lines[1]->quantity);
+        $this->assertSame(5.0, (float) $lines[1]->unit_price_native);
+    }
+
+    public function test_create_ap_bill_refuses_a_line_whose_quantity_price_and_amount_disagree(): void
+    {
+        $this->seedTestOrganization('Windwalk Games Corp');
+        $officeAccount = $this->accountCode(AccountSubTypeEnum::OFFICE_SUPPLIES);
+        $tool = new CreateApBillTool()->withContext($this->kanvasApp, $this->company, static::$cachedUser);
+        $lines = [
+            'quantity without a price' => ['quantity' => 10],
+            'price without a quantity' => ['unit_price' => 2.5],
+            'amount that is not quantity times price' => ['quantity' => 10, 'unit_price' => 2.5, 'amount' => 30.0],
+        ];
+
+        foreach ($lines as $case => $line) {
+            $result = $tool->__invoke(
+                vendor_name: 'Windwalk Games Corp',
+                memo: 'Bad line',
+                invoice_number: 'BAD-' . md5($case),
+                lines: [['gl_account_number' => $officeAccount, 'description' => 'Paper', ...$line]],
+                approve_immediately: false,
+            );
+
+            $this->assertFalse($result['created'], $case);
+            $this->assertSame('line_invalid', $result['reason'], $case);
+        }
     }
 
     public function test_create_ap_bill_reports_account_not_found_for_an_invalid_line(): void

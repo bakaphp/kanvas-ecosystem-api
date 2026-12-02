@@ -8,6 +8,7 @@ use Baka\Contracts\PayeeInterface;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Scribe\Bills\Actions\Concerns\FreezesVendorSnapshot;
 use Kanvas\Scribe\Bills\Enums\BillCollectionStateEnum;
 use Kanvas\Scribe\Bills\Enums\BillDocumentStatusEnum;
 use Kanvas\Scribe\Bills\Models\Bill;
@@ -15,6 +16,7 @@ use Kanvas\Scribe\Bills\Services\BillJournalEntryComposerService;
 use Kanvas\Scribe\Bills\Services\BillStateMachineService;
 use Kanvas\Scribe\DocumentSequences\Enums\DocumentTypeEnum as SequenceDocumentTypeEnum;
 use Kanvas\Scribe\DocumentSequences\Services\DocumentNumberAllocatorService;
+use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
 use Kanvas\Scribe\Ledger\Actions\PostJournalEntryAction;
 
 /**
@@ -32,6 +34,9 @@ use Kanvas\Scribe\Ledger\Actions\PostJournalEntryAction;
  */
 class ReceiveBillAction
 {
+    use FreezesVendorSnapshot;
+    use LocksDocumentRow;
+
     public function __construct(
         public readonly Bill $bill,
         public readonly PayeeInterface $vendor,
@@ -50,7 +55,11 @@ class ReceiveBillAction
             return $this->bill;
         }
 
-        return DB::connection('accounting')->transaction(function (): Bill {
+        $received = DB::connection('accounting')->transaction(function (): ?Bill {
+            if (! $this->lockedStatusIsUnchanged($this->bill)) {
+                return null;
+            }
+
             $bill = $this->bill;
 
             $this->freezeVendorSnapshot($bill, $this->vendor);
@@ -85,16 +94,16 @@ class ReceiveBillAction
 
             return $bill->refresh();
         });
-    }
 
-    private function freezeVendorSnapshot(Bill $bill, PayeeInterface $vendor): void
-    {
-        $bill->vendor_organization_id = $vendor->getPayeeId();
-        $bill->vendor_display_name = $bill->vendor_display_name ?? $vendor->getPayeeDisplayName();
-        $bill->vendor_legal_name = $bill->vendor_legal_name ?? $vendor->getPayeeLegalName();
-        $bill->vendor_tax_id = $bill->vendor_tax_id ?? $vendor->getPayeeTaxId();
-        $bill->vendor_email = $bill->vendor_email ?? $vendor->getPayeeEmail();
-        $bill->vendor_address_snapshot = $bill->vendor_address_snapshot ?? $vendor->getPayeeAddressArray();
+        if ($received !== null) {
+            return $received;
+        }
+
+        // Another request received or moved the bill since this copy was loaded: nothing is posted a second time.
+        $this->bill->refresh();
+        $this->stateMachine->assertTransition($this->bill, BillDocumentStatusEnum::RECEIVED);
+
+        return $this->bill;
     }
 
     private function allocateBillNumberIfMissing(Bill $bill): void

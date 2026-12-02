@@ -38,8 +38,20 @@ class ProcessWebhookAttemptAction
             'payload' => $payload,
             // Preserve the exact bytes so deferred jobs can verify body-hash signatures
             // (Stripe, GitHub, …); re-serialising `payload` would change the bytes.
-            'raw_payload' => $this->request->getContent(),
+            'raw_payload' => $this->rawBody(),
         ]);
+    }
+
+    /**
+     * Not for an upload: a multipart body is the files themselves, which are stored as files when captured
+     * and are never what a signature hashes. Their bytes are not text the column can hold either: Octane hands
+     * us the raw multipart body, and a binary attachment in it fails the insert.
+     */
+    private function rawBody(): ?string
+    {
+        $contentType = strtolower((string) $this->request->headers->get('Content-Type'));
+
+        return str_starts_with($contentType, 'multipart/form-data') ? null : $this->request->getContent();
     }
 
     protected function captureUploadedFiles(): array

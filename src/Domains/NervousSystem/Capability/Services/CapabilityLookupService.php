@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Capability\DataTransferObject\ConnectorReadiness;
+use Kanvas\NervousSystem\Capability\Models\Skill;
 use Kanvas\NervousSystem\Capability\Models\Tool;
 
 /**
@@ -27,6 +28,9 @@ use Kanvas\NervousSystem\Capability\Models\Tool;
 class CapabilityLookupService
 {
     private const int MAX_RESULTS = 8;
+
+    /** Every skill offered is a line the model reads; a few is enough to point it the right way. */
+    private const int MAX_SKILLS = 4;
 
     /** Below this a term matches almost everything ("ai", "id", "a"), which is worse than no match. */
     private const int MIN_TERM_LENGTH = 3;
@@ -82,6 +86,7 @@ class CapabilityLookupService
      *     granted: array<int, array<string, mixed>>,
      *     available: array<int, array<string, mixed>>,
      *     needs_configuration: array<int, array<string, mixed>>,
+     *     skills: list<array{name: string, description: string, held: bool}>,
      *     not_found: bool,
      *     note: string
      * }
@@ -100,8 +105,9 @@ class CapabilityLookupService
         }
 
         $matches = $this->scoredMatches($terms, $category);
+        $skills = $this->matchingSkills($terms);
 
-        if ($matches->isEmpty()) {
+        if ($matches->isEmpty() && $skills === []) {
             return $this->emptyResult(
                 $topic,
                 "No Kanvas tool matches \"{$topic}\". Do NOT substitute a tool whose name merely sounds "
@@ -130,9 +136,56 @@ class CapabilityLookupService
                 fn (ConnectorReadiness $readiness): array => $readiness->toArray(),
                 $unconfigured,
             ),
+            'skills' => $skills,
             'not_found' => false,
-            'note' => $this->note($granted, $available, $unconfigured),
+            'note' => $this->note(
+                $granted,
+                $available,
+                $unconfigured,
+                $skills
+            ),
         ];
+    }
+
+    /**
+     * Procedures, not capabilities: a skill says how this company wants a kind of task done, using
+     * tools the agent already has. Only skills the agent could hold are offered, and a company's own
+     * skill hides the app-wide one of the same name, as it does when loaded.
+     *
+     * @param list<string> $terms
+     * @return list<array{name: string, description: string, held: bool}>
+     */
+    private function matchingSkills(array $terms): array
+    {
+        $provider = $this->agent->type?->provider;
+
+        $available = Skill::query()
+            ->availableTo($this->agent)
+            ->active()
+            ->when($provider !== null, fn (Builder $query) => $query->forFramework($provider));
+
+        // Choose the override before matching text, so a hidden shared description cannot match alone.
+        $companyNames = $available->clone()->where('companies_id', $this->agent->companies_id)->select('name');
+        $candidates = $available
+            ->where(fn (Builder $query) => $query
+                ->where('companies_id', $this->agent->companies_id)
+                ->orWhereNotIn('name', $companyNames))
+            ->where(fn (Builder $inner) => $this->matchTerms($inner, $terms))
+            ->orderByDesc('companies_id')
+            ->get(['id', 'name', 'description']);
+
+        $held = new CapabilityProvider()->getActiveSkills($this->agent)->pluck('id')->all();
+
+        return $candidates
+            ->sortByDesc(fn (Skill $skill): int => $this->score($skill->name, (string) $skill->description, $terms))
+            ->take(self::MAX_SKILLS)
+            ->map(fn (Skill $skill): array => [
+                'name' => $skill->name,
+                'description' => (string) $skill->description,
+                'held' => in_array($skill->getKey(), $held, true),
+            ])
+            ->values()
+            ->all();
     }
 
     /**
@@ -166,16 +219,7 @@ class CapabilityLookupService
         $query = Tool::query()
             ->active()
             ->fromAppOrGlobal($this->agent->app)
-            ->where(function (Builder $inner) use ($terms): void {
-                foreach ($terms as $term) {
-                    // Filter on the stem, not the whole term — the scorer can only rank rows the
-                    // query returned, so a narrower WHERE here silently caps what stemming can find.
-                    $needle = $this->stem($term) ?? $term;
-
-                    $inner->orWhere('name', 'LIKE', "%{$needle}%")
-                        ->orWhere('description', 'LIKE', "%{$needle}%");
-                }
-            });
+            ->where(fn (Builder $inner) => $this->matchTerms($inner, $terms));
 
         if ($category !== null && trim($category) !== '') {
             $query->inCategory(trim($category));
@@ -184,9 +228,22 @@ class CapabilityLookupService
         $scored = $query
             ->with(['category', 'agentTypes'])
             ->get()
-            ->sortByDesc(fn (Tool $tool): int => $this->score($tool, $terms));
+            ->sortByDesc(fn (Tool $tool): int => $this->score($tool->name, (string) $tool->description, $terms));
 
         return $this->withTermCoverage($scored, $terms);
+    }
+
+    /**
+     * @param list<string> $terms
+     */
+    private function matchTerms(Builder $query, array $terms): void
+    {
+        foreach ($terms as $term) {
+            // The scorer can only rank returned rows, so the query must use the same stems.
+            $needle = $this->stem($term) ?? $term;
+            $query->orWhere('name', 'LIKE', "%{$needle}%")
+                ->orWhere('description', 'LIKE', "%{$needle}%");
+        }
     }
 
     /**
@@ -249,10 +306,10 @@ class CapabilityLookupService
      *
      * @param list<string> $terms
      */
-    private function score(Tool $tool, array $terms): int
+    private function score(string $name, string $description, array $terms): int
     {
-        $name = strtolower($tool->name);
-        $description = strtolower((string) $tool->description);
+        $name = strtolower($name);
+        $description = strtolower($description);
 
         $score = 0;
 
@@ -339,10 +396,26 @@ class CapabilityLookupService
      * @param Collection<int, Tool> $granted
      * @param Collection<int, Tool> $available
      * @param list<ConnectorReadiness> $unconfigured
+     * @param list<array{name: string, description: string, held: bool}> $skills
      */
-    private function note(Collection $granted, Collection $available, array $unconfigured): string
-    {
+    private function note(
+        Collection $granted,
+        Collection $available,
+        array $unconfigured,
+        array $skills
+    ): string {
         $parts = [];
+
+        $held = array_column(array_filter($skills, fn (array $skill): bool => $skill['held']), 'name');
+        if ($held !== []) {
+            $parts[] = 'You hold the skill ' . implode(', ', $held) . ': load it with load_skill and follow it.';
+        }
+
+        $unheld = array_column(array_filter($skills, fn (array $skill): bool => ! $skill['held']), 'name');
+        if ($unheld !== []) {
+            $parts[] = 'This company has a written procedure for this that you were not assigned ('
+                . implode(', ', $unheld) . '). Tell the user, and ask an admin to assign it to you.';
+        }
 
         if ($granted->isNotEmpty()) {
             $parts[] = 'You already have: ' . $granted->pluck('name')->implode(', ') . '. Use these.';
@@ -381,6 +454,7 @@ class CapabilityLookupService
      *     granted: array<int, array<string, mixed>>,
      *     available: array<int, array<string, mixed>>,
      *     needs_configuration: array<int, array<string, mixed>>,
+     *     skills: list<array{name: string, description: string, held: bool}>,
      *     not_found: bool,
      *     note: string
      * }
@@ -393,6 +467,7 @@ class CapabilityLookupService
             'granted' => [],
             'available' => [],
             'needs_configuration' => [],
+            'skills' => [],
             'not_found' => true,
             'note' => $note,
         ];

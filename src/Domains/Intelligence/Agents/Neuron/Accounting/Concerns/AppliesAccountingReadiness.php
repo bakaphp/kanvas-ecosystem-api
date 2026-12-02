@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Accounting\Concerns;
 
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CheckAccountingSetupTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ConfigureEcfRangeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListEcfRangesTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolveCustomerPoLineTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RunAccountingSetupTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SetReminderCadenceTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Scribe\Setup\Services\AccountingReadinessService;
 use NeuronAI\Tools\ToolInterface;
 use Throwable;
@@ -65,6 +70,32 @@ trait AppliesAccountingReadiness
         }
 
         return $tools;
+    }
+
+    /**
+     * The customer PO intake, only for a company that has its PO mailbox: a company that sells services has no
+     * use for five more tool schemas on every round. Loaded together because each one's description sends the
+     * model to the others.
+     *
+     * @return list<object>
+     */
+    protected function customerPoIntakeTools(): array
+    {
+        if ($this->app === null || $this->company === null) {
+            return [];
+        }
+
+        if (! new AccountingReadinessService()->takesCustomerPos($this->app, $this->company)) {
+            return [];
+        }
+
+        return $this->addToolContext([
+            new ListWaitingCustomerPosTool(),
+            new SubmitCustomerPoTool(),
+            new ResolveCustomerPoLineTool(),
+            new AdjustCustomerPoLinesTool(),
+            new SendCustomerPoQuoteTool(),
+        ]);
     }
 
     /**

@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ParsesSpokenPaymentMethod;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTenantRecordForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsRepeatCalls;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -31,8 +34,10 @@ use RuntimeException;
  */
 abstract class AbstractApplyPaymentTool extends Tool
 {
+    use FindsTenantRecordForTool;
     use GuardsRepeatCalls;
     use HasKanvasContext;
+    use ParsesSpokenPaymentMethod;
     use ReportsToolOutcome;
     use TrackByInputs;
 
@@ -46,17 +51,39 @@ abstract class AbstractApplyPaymentTool extends Tool
 
     abstract protected function resolveDocument(int $id): ?BaseModel;
 
+    /**
+     * @param array<string, mixed> $options what the subclass's own extra parameters asked for
+     */
     abstract protected function allocatePayment(
         BaseModel $document,
         float $amount,
         string $reference,
-        PaymentMethodEnum $method
+        PaymentMethodEnum $method,
+        array $options = []
     ): Payment;
+
+    /**
+     * What the payment did beyond lowering the balance, for the result. Nothing by default.
+     *
+     * @return array<string, mixed>
+     */
+    protected function settlement(Payment $payment): array
+    {
+        return [];
+    }
 
     /**
      * @return array{remaining_balance: float, document_status: string}
      */
-    abstract protected function refreshedState(BaseModel $document): array;
+    protected function refreshedState(BaseModel $document): array
+    {
+        $fresh = $document->fresh();
+
+        return [
+            'remaining_balance' => $fresh->balance_due_native,
+            'document_status' => $fresh->document_status->value,
+        ];
+    }
 
     /**
      * @return array<int, ToolProperty>
@@ -96,16 +123,19 @@ abstract class AbstractApplyPaymentTool extends Tool
     }
 
     /**
+     * @param array<string, mixed> $options handed to allocatePayment() as they are
+     *
      * @return array<string, mixed>
      */
     protected function applyPayment(
         int $id,
         float $amount,
         string $reference,
-        ?string $method = null
+        ?string $method = null,
+        array $options = []
     ): array {
         $noun = $this->noun();
-        $paymentMethod = $this->paymentMethod($method);
+        $paymentMethod = $this->spokenPaymentMethod($method);
 
         if ($paymentMethod === null) {
             return $this->invalidArgs(
@@ -113,7 +143,7 @@ abstract class AbstractApplyPaymentTool extends Tool
                 [
                     'applied' => false,
                     'reason' => 'invalid_method',
-                    'message' => "Unknown payment method \"{$method}\": pass one of " . implode(', ', self::methodNames()) . '.',
+                    'message' => $this->unknownPaymentMethodMessage($method),
                 ],
                 guidance: 'The payment was NOT applied.',
             );
@@ -125,7 +155,8 @@ abstract class AbstractApplyPaymentTool extends Tool
                 $id,
                 $amount,
                 $reference,
-                $paymentMethod
+                $paymentMethod,
+                $options
             ),
             note: "This exact payment (same {$noun}, amount and reference) was already applied earlier in "
                 . 'this turn and is recorded ONCE. Nothing was posted now. Do not call this again — report '
@@ -141,7 +172,8 @@ abstract class AbstractApplyPaymentTool extends Tool
         int $id,
         float $amount,
         string $reference,
-        PaymentMethodEnum $method
+        PaymentMethodEnum $method,
+        array $options
     ): array {
         $noun = $this->noun();
         $idKey = $noun . '_id';
@@ -162,9 +194,10 @@ abstract class AbstractApplyPaymentTool extends Tool
                 $document,
                 $amount,
                 $reference,
-                $method
+                $method,
+                $options
             );
-        } catch (RuntimeException $e) {
+        } catch (RuntimeException | ValidationException $e) {
             return $this->invalidArgs(
                 $e->getMessage(),
                 [
@@ -184,61 +217,9 @@ abstract class AbstractApplyPaymentTool extends Tool
             'payment_ref' => $reference,
             'method' => $method->value,
             ...$this->refreshedState($document),
+            ...$this->settlement($payment),
             'next' => 'Payment allocated in Kanvas. Any external synchronization is handled by configured '
                 . 'workflow activities.',
         ]);
-    }
-
-    /**
-     * The methods a person names in chat; the rest of the enum (stripe, mercury_match, pdf_ingest_auto) is how a
-     * system recorded a payment, never something to type.
-     *
-     * @return list<PaymentMethodEnum>
-     */
-    private static function spokenMethods(): array
-    {
-        return [
-            PaymentMethodEnum::WIRE,
-            PaymentMethodEnum::ACH,
-            PaymentMethodEnum::CHECK,
-            PaymentMethodEnum::CASH,
-            PaymentMethodEnum::CARD,
-        ];
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function methodNames(): array
-    {
-        return array_map(static fn (PaymentMethodEnum $method): string => $method->value, self::spokenMethods());
-    }
-
-    /**
-     * Null for a method nobody can type; the default when none was given.
-     */
-    private function paymentMethod(?string $method): ?PaymentMethodEnum
-    {
-        $spoken = strtolower(trim((string) $method));
-
-        if ($spoken === '') {
-            return PaymentMethodEnum::CHECK;
-        }
-
-        $aliases = [
-            'bank transfer' => PaymentMethodEnum::WIRE,
-            'bank_transfer' => PaymentMethodEnum::WIRE,
-            'transfer' => PaymentMethodEnum::WIRE,
-            'transferencia' => PaymentMethodEnum::WIRE,
-            'wire transfer' => PaymentMethodEnum::WIRE,
-            'cheque' => PaymentMethodEnum::CHECK,
-            'efectivo' => PaymentMethodEnum::CASH,
-            'credit card' => PaymentMethodEnum::CARD,
-            'debit card' => PaymentMethodEnum::CARD,
-            'tarjeta' => PaymentMethodEnum::CARD,
-        ];
-        $resolved = $aliases[$spoken] ?? PaymentMethodEnum::tryFrom($spoken);
-
-        return $resolved !== null && in_array($resolved, self::spokenMethods(), true) ? $resolved : null;
     }
 }

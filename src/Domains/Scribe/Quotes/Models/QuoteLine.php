@@ -59,6 +59,17 @@ class QuoteLine extends EloquentModel
         return $this->belongsTo(Quote::class, 'quote_id', 'id');
     }
 
+    /**
+     * The catalog product the line sells, when it sells one: named by whoever built the quote from the catalog,
+     * or reached through the line's accounting item. A line with neither is a service or a charge.
+     */
+    public function catalogVariantId(): ?int
+    {
+        $id = $this->metadata['variant_id'] ?? $this->item?->inventory_variant_id;
+
+        return $id !== null ? (int) $id : null;
+    }
+
     public function item(): BelongsTo
     {
         return $this->belongsTo(Item::class, 'item_id', 'id');
