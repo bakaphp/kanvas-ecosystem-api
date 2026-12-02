@@ -20,9 +20,7 @@ use Kanvas\Inventory\Products\Actions\AddAttributeAction;
 use Kanvas\Inventory\Products\Actions\CreateProductAction;
 use Kanvas\Inventory\Products\DataTransferObject\Product as ProductsDto;
 use Kanvas\Inventory\Products\Models\Products as ProductsModel;
-use Kanvas\Inventory\ProductsTypes\Actions\CreateProductTypeAction;
 use Kanvas\Inventory\ProductsTypes\Actions\ResolveProductTypeAction;
-use Kanvas\Inventory\ProductsTypes\DataTransferObject\ProductsTypes;
 use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes as ProductsTypesModel;
 use Kanvas\Inventory\Regions\Models\Regions;
 use Kanvas\Inventory\Status\Actions\CreateStatusAction;
@@ -152,17 +150,14 @@ class ProductImporterAction
         if ($productType) {
             $this->product->update(['products_types_id' => $productType->id]);
         } else {
-            $productTypeDto = ProductsTypes::from([
-                'company' => $this->company,
-                'user' => $this->user,
-                'name' => $this->importedProduct->productType['name'],
-                'description' => $this->importedProduct->productType['description'] ?? null,
-                'weight' => $this->importedProduct->productType['weight'] ?? null,
-            ]);
+            $productType = new ResolveProductTypeAction($this->app, $this->company, $this->user)
+                ->execute(name: $this->importedProduct->productType['name']);
 
-            $productType = new CreateProductTypeAction($productTypeDto, $this->user)->execute();
-
-            if (isset($this->importedProduct->productType['source_id']) && $this->importedProduct->isFromThirdParty()) {
+            if (
+                isset($this->importedProduct->productType['source_id'])
+                && $this->importedProduct->isFromThirdParty()
+                && (int) $productType->companies_id === $this->company->getId()
+            ) {
                 $productType->setLinkedSource(
                     $this->importedProduct->source,
                     $this->importedProduct->productType['source_id']
