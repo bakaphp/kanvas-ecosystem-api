@@ -16,9 +16,14 @@ use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
+use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
+use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Users\Models\Users;
 use Override;
+use Throwable;
 
 /**
  * An agent's answer to an inbound message, on the conversation the message arrived on. The medium,
@@ -30,6 +35,10 @@ use Override;
  */
 class AgentChannelResponderAction extends BaseAgentChannelReplyAction
 {
+    public const string EMAIL_RECEIVED_EVENT = 'agent.email.received';
+
+    public const string EMAIL_REPLIED_EVENT = 'agent.email.replied';
+
     private readonly InboundTurn $turn;
 
     /**
@@ -87,6 +96,16 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
             $prompt = $this->asEmailToOwnMailbox(AttachmentPromptBuilder::withFilesystemMarkers($prompt, $this->message->files));
         }
 
+        // Before the turn, so an email whose turn fails is still on the record.
+        $this->recordOnAgentLedger(
+            self::EMAIL_RECEIVED_EVENT,
+            $this->message,
+            [
+                'from' => $this->turn->recipient,
+                'from_users_id' => $this->message->entity(Users::class)?->getId(),
+            ]
+        );
+
         $response = new AgentChatKernel(
             agent: $this->agent,
             session: $this->session,
@@ -118,6 +137,15 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         );
 
         $reply->addMessage([DeliverAgentReplyAction::ANSWERS_KEY => $this->message->getId()]);
+        $this->recordOnAgentLedger(
+            self::EMAIL_REPLIED_EVENT,
+            $reply,
+            [
+                'to' => $this->turn->recipient,
+                'answers_message_id' => $this->message->getId(),
+                'held_for_approval' => (bool) $reply->is_locked,
+            ]
+        );
 
         // A reply held for approval ships from the same action once a person approves it.
         if (! $reply->is_locked) {
@@ -149,7 +177,7 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
     {
         $mailbox = $this->turn->connection;
 
-        if (! $mailbox->isPersonalAddressOf($this->agent)) {
+        if (! $this->isEmailToOwnMailbox()) {
             return $prompt;
         }
 
@@ -162,6 +190,50 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
             $subject !== null ? ', subject "' . $subject . '"' : '',
             $prompt
         );
+    }
+
+    /**
+     * An email turn is one thread on one surface: without a ledger entry the agent asked about it in
+     * Slack or the web chat has no record it was written to. The event carries the message it is
+     * about, not its text. Only an internal agent's own mailbox: a company line or a customer-facing
+     * agent would write one per customer email.
+     *
+     * @param array<string, mixed> $payload
+     */
+    private function recordOnAgentLedger(string $eventType, Message $message, array $payload): void
+    {
+        if (! $this->isEmailToOwnMailbox() || $this->agent->conversesWithCustomer()) {
+            return;
+        }
+
+        try {
+            new AppendEventAction(new EventData(
+                app: $this->agent->app,
+                company: $this->agent->company,
+                sourceDomain: 'Communication',
+                eventType: $eventType,
+                status: EventStatusEnum::SUCCESS,
+                sourceEntityType: Message::class,
+                sourceEntityId: $message->getId(),
+                actorType: 'Agent',
+                actorId: $this->agent->getId(),
+                payload: [
+                    'message_id' => $message->getId(),
+                    'mailbox' => $this->turn->connection->account_key,
+                    'subject' => InboundTurn::subjectOf($this->message),
+                    'channel_id' => $this->channel->getId(),
+                    'session_id' => $this->session?->getId(),
+                    ...$payload,
+                ],
+            ))->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function isEmailToOwnMailbox(): bool
+    {
+        return $this->isEmail() && $this->turn->connection->isPersonalAddressOf($this->agent);
     }
 
     private function isEmail(): bool

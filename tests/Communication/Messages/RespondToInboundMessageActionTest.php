@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Communication\Messages;
 
 use ErrorException;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Communication\Connections\Models\Connection;
@@ -29,6 +30,7 @@ use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
+use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Approvals\AgentMessageApprovalHandler;
@@ -51,6 +53,7 @@ use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
 use Tests\Stubs\Intelligence\PartlessNeuronAgentStub;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\Stubs\Intelligence\StructuredNeuronAgentStub;
+use Tests\Stubs\Intelligence\SystemUserAgentStub;
 use Tests\TestCase;
 
 /**
@@ -668,6 +671,59 @@ final class RespondToInboundMessageActionTest extends TestCase
     }
 
     /**
+     * An email turn lives on one thread. The ledger is what tells the agent, asked on another surface,
+     * that it was written to and what it answered, and which message to open for the rest.
+     */
+    public function testAnEmailToAnInternalAgentsOwnMailboxIsOnItsLedger(): void
+    {
+        $mailbox = $this->connection('fake', 'ginny@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+        [$channel, $inbound] = $this->emailOn($mailbox, 'max@kanvas.test', 'Priority projects');
+
+        $this->respond($channel, $inbound, SystemUserAgentStub::class);
+
+        $events = $this->emailEventsOf($mailbox);
+        $reply = Message::getById($channel->fresh()->last_message_id, $this->currentApp());
+
+        $this->assertSame(
+            [AgentChannelResponderAction::EMAIL_RECEIVED_EVENT, AgentChannelResponderAction::EMAIL_REPLIED_EVENT],
+            $events->pluck('event_type')->all()
+        );
+
+        [$received, $replied] = $events->all();
+
+        $this->assertSame(Message::class, $received->source_entity_type);
+        $this->assertSame($inbound->getId(), $received->source_entity_id);
+        $this->assertSame('max@kanvas.test', $received->payload['from']);
+        $this->assertSame('ginny@kanvas.test', $received->payload['mailbox']);
+        $this->assertSame('Priority projects', $received->payload['subject']);
+        $this->assertArrayNotHasKey('content', $received->payload);
+
+        $this->assertSame($reply->getId(), $replied->source_entity_id);
+        $this->assertSame('max@kanvas.test', $replied->payload['to']);
+        $this->assertArrayNotHasKey('from', $replied->payload);
+        $this->assertSame($inbound->getId(), $replied->payload['answers_message_id']);
+        $this->assertFalse($replied->payload['held_for_approval']);
+    }
+
+    public function testACompanyLineAndACustomerFacingMailboxStayOffTheLedger(): void
+    {
+        LeadSummaryStubProviders::reset();
+        LeadSummaryStubProviders::$window = 50_000;
+
+        $line = $this->connection('fake', 'sales@kanvas.test');
+        [$lineChannel, $lineInbound] = $this->emailOn($line, 'ana@customer.test');
+        $this->respond($lineChannel, $lineInbound, SystemUserAgentStub::class);
+
+        $mailbox = $this->connection('fake', 'sofia@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+        [$ownChannel, $ownInbound] = $this->emailOn($mailbox, 'luis@customer.test');
+        $this->respond($ownChannel, $ownInbound, LeadSummaryCustomerAgentStub::class);
+
+        $this->assertCount(2, $this->transport->sent, 'both emails were answered');
+        $this->assertCount(0, $this->emailEventsOf($line));
+        $this->assertCount(0, $this->emailEventsOf($mailbox));
+    }
+
+    /**
      * An email can wait for a person to read it first; approving it sends the same draft in the
      * conversation it answers.
      */
@@ -897,6 +953,19 @@ final class RespondToInboundMessageActionTest extends TestCase
         }
 
         return new RespondToInboundMessageAction($channel, $inbound)->execute();
+    }
+
+    /**
+     * @return Collection<int, Event>
+     */
+    private function emailEventsOf(Connection $connection): Collection
+    {
+        return Event::query()
+            ->where('actor_type', 'Agent')
+            ->where('actor_id', $connection->fresh()->agent()->getId())
+            ->where('event_type', 'like', 'agent.email.%')
+            ->orderBy('id')
+            ->get();
     }
 
     private function lastPrompt(): string
