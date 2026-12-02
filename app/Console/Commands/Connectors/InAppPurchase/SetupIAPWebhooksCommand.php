@@ -8,6 +8,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\InAppPurchase\Enums\ConfigurationEnum;
 use Kanvas\Connectors\InAppPurchase\Enums\StoreProviderEnum;
 use Kanvas\Connectors\InAppPurchase\Jobs\ProcessAppleSubscriptionWebhookJob;
 use Kanvas\Connectors\InAppPurchase\Jobs\ProcessGoogleSubscriptionWebhookJob;
@@ -89,7 +90,11 @@ class SetupIAPWebhooksCommand extends Command
             $this->info("  UUID: {$receiver->uuid}");
 
             if ($provider === StoreProviderEnum::REVENUECAT) {
-                $this->setUpRevenueCatSecret($receiver);
+                // Sync: a failed RevenueCat API read must answer 5xx so RevenueCat redelivers;
+                // the async ack is always 200.
+                $receiver->run_async = false;
+                $receiver->save();
+                $this->setUpRevenueCatSecret($app);
             }
             $this->newLine();
         }
@@ -99,14 +104,14 @@ class SetupIAPWebhooksCommand extends Command
     }
 
     /**
-     * The secret is printed only when it is generated: it is the whole of the receiver's authentication.
+     * The secret is the app's private setting, not the receiver's configuration, which any company admin
+     * can write. It is printed only when generated.
      */
-    private function setUpRevenueCatSecret(ReceiverWebhook $receiver): void
+    private function setUpRevenueCatSecret(Apps $app): void
     {
-        $configuration = $receiver->configuration ?? [];
-        $hasSecret = ! empty($configuration[ProcessRevenueCatWebhookJob::AUTHORIZATION_CONFIG_KEY]);
+        $key = ConfigurationEnum::REVENUECAT_WEBHOOK_AUTHORIZATION->value;
 
-        if ($hasSecret && ! $this->option('rotate-revenuecat-secret')) {
+        if (! empty($app->get($key)) && ! $this->option('rotate-revenuecat-secret')) {
             $this->info('  Authorization header: already set (pass --rotate-revenuecat-secret to replace it)');
 
             return;
@@ -114,9 +119,7 @@ class SetupIAPWebhooksCommand extends Command
 
         // Not a Bearer value: RefreshTokenMiddleware rejects any Bearer header that is not a Kanvas JWT.
         $secret = 'rc_' . bin2hex(random_bytes(32));
-        $configuration[ProcessRevenueCatWebhookJob::AUTHORIZATION_CONFIG_KEY] = $secret;
-        $receiver->configuration = $configuration;
-        $receiver->saveOrFail();
+        $app->set($key, $secret);
 
         $this->warn("  Authorization header value (shown once, paste it into RevenueCat): {$secret}");
     }

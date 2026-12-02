@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\InAppPurchase\Services;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
 use Carbon\Carbon;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
@@ -35,6 +36,11 @@ class RevenueCatService
     public function hasApiAccess(): bool
     {
         return $this->secretKey() !== '' && $this->projectId() !== '';
+    }
+
+    public function webhookAuthorization(): ?string
+    {
+        return Str::trimToNull((string) $this->app->get(ConfigurationEnum::REVENUECAT_WEBHOOK_AUTHORIZATION->value));
     }
 
     /**
@@ -204,7 +210,9 @@ class RevenueCatService
     private function get(string $path, array $query = []): array
     {
         if (! $this->hasApiAccess()) {
-            throw new ValidationException('RevenueCat API access needs REVENUECAT_SECRET_KEY and REVENUECAT_PROJECT_ID');
+            throw new ValidationException(
+                'RevenueCat API access needs REVENUECAT_SECRET_KEY and REVENUECAT_PROJECT_ID'
+            );
         }
 
         $body = Http::withToken($this->secretKey())

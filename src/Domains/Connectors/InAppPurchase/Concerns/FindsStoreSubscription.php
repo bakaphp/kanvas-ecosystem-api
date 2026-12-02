@@ -29,8 +29,11 @@ trait FindsStoreSubscription
      * The customer row's stripe_id only holds the newest store id, so older lineages are found by the
      * subscription's own id.
      */
-    protected function findAppStoreSubscription(string $storeSubscriptionId, AppInterface $app, StoreProviderEnum $provider): ?CashierSubscription
-    {
+    protected function findAppStoreSubscription(
+        string $storeSubscriptionId,
+        AppInterface $app,
+        StoreProviderEnum $provider
+    ): ?CashierSubscription {
         $subscription = $this->findStoreSubscription($storeSubscriptionId);
         $owner = $subscription?->owner;
 
@@ -39,5 +42,26 @@ trait FindsStoreSubscription
             && $owner->provider === $provider->value;
 
         return $isOwnedByApp ? $subscription : null;
+    }
+
+    /**
+     * An orphaned row has no account to protect, so it may be adopted; one held by another user or app (or,
+     * when a provider is given, another provider) is refused rather than re-pointed.
+     */
+    protected function isOwnedByUserInApp(
+        ?CashierSubscription $subscription,
+        int $userId,
+        int $appId,
+        ?StoreProviderEnum $provider = null
+    ): bool {
+        $owner = $subscription?->owner;
+
+        if (! $owner instanceof AppsStripeCustomer) {
+            return true;
+        }
+
+        return (int) $owner->users_id === $userId
+            && (int) $owner->apps_id === $appId
+            && ($provider === null || $owner->provider === $provider->value);
     }
 }

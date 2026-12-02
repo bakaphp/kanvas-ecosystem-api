@@ -89,10 +89,15 @@ final readonly class RevenueCatSubscriptionState
         }
 
         $eventAt = self::msDate($event['event_timestamp_ms'] ?? null) ?? now();
-        $reason = RevenueCatReasonEnum::tryFrom((string) ($event['cancel_reason'] ?? $event['expiration_reason'] ?? ''));
+        $reasonValue = (string) ($event['cancel_reason'] ?? $event['expiration_reason'] ?? '');
+        $reason = RevenueCatReasonEnum::tryFrom($reasonValue);
         $isCancellation = $type === RevenueCatEventTypeEnum::CANCELLATION;
         $isRefund = $isCancellation && $reason === RevenueCatReasonEnum::CUSTOMER_SUPPORT;
-        $hasBillingIssue = $type === RevenueCatEventTypeEnum::BILLING_ISSUE || $reason === RevenueCatReasonEnum::BILLING_ERROR;
+        $hasBillingIssue = $type === RevenueCatEventTypeEnum::BILLING_ISSUE
+            || $reason === RevenueCatReasonEnum::BILLING_ERROR;
+        $isPaused = $type === RevenueCatEventTypeEnum::SUBSCRIPTION_PAUSED
+            || $reason === RevenueCatReasonEnum::SUBSCRIPTION_PAUSED;
+        $periodType = RevenueCatPeriodTypeEnum::fromValue($event['period_type'] ?? null);
 
         return new self(
             productId: (string) ($event['product_id'] ?? ''),
@@ -101,8 +106,8 @@ final readonly class RevenueCatSubscriptionState
             billingIssueAt: $hasBillingIssue ? $eventAt : null,
             gracePeriodExpiresAt: self::msDate($event['grace_period_expiration_at_ms'] ?? null),
             isUnsubscribed: $isCancellation,
-            isPaused: $type === RevenueCatEventTypeEnum::SUBSCRIPTION_PAUSED || $reason === RevenueCatReasonEnum::SUBSCRIPTION_PAUSED,
-            isTrial: RevenueCatPeriodTypeEnum::fromValue($event['period_type'] ?? null) === RevenueCatPeriodTypeEnum::TRIAL,
+            isPaused: $isPaused,
+            isTrial: $periodType === RevenueCatPeriodTypeEnum::TRIAL,
             environment: strtoupper((string) ($event['environment'] ?? '')),
             store: strtoupper((string) ($event['store'] ?? '')),
         );

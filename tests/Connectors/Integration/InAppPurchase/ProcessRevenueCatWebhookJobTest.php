@@ -5,14 +5,19 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\InAppPurchase;
 
 use Baka\Contracts\AppInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Illuminate\Testing\PendingCommand;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\InAppPurchase\Enums\ConfigurationEnum;
 use Kanvas\Connectors\InAppPurchase\Jobs\ProcessRevenueCatWebhookJob;
 use Kanvas\Connectors\InAppPurchase\Services\RevenueCatService;
 use Kanvas\Subscription\Subscriptions\Models\AppsStripeCustomer;
@@ -21,6 +26,7 @@ use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
 use Laravel\Cashier\Subscription as CashierSubscription;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 class ProcessRevenueCatWebhookJobTest extends TestCase
@@ -37,6 +43,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
     private const string PROMOTIONAL_PRODUCT_ID = 'rc_promo_pro_monthly';
 
     private string $originalTransactionId;
+    private mixed $originalWebhookSecret = null;
+    private bool $touchedWebhookSecret = false;
 
     protected function setUp(): void
     {
@@ -44,6 +52,15 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->originalTransactionId = (string) random_int(100000000000, 999999999999);
         Http::preventStrayRequests();
         $this->bindRevenueCat(apiKey: '', projectId: '');
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->touchedWebhookSecret) {
+            $this->restoreTheAppSetting();
+        }
+
+        parent::tearDown();
     }
 
     public function testRequestWithoutAuthorizationHeaderIsRejected(): void
@@ -62,12 +79,28 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         );
     }
 
-    public function testReceiverWithoutSecretRejectsEveryRequest(): void
+    public function testAppWithoutAWebhookSecretRejectsEveryRequest(): void
     {
-        $receiver = $this->createReceiver(['provider' => 'revenuecat']);
+        $this->bindRevenueCat(apiKey: '', projectId: '', webhookSecret: null);
+        $receiver = $this->createReceiver();
 
         $this->assertFalse(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], ''), $receiver));
         $this->assertFalse(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], 'Bearer '), $receiver));
+        $this->assertFalse(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([]), $receiver));
+        $this->assertFalse(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], null), $receiver));
+    }
+
+    public function testASecretChosenInTheReceiverConfigurationIsNotAccepted(): void
+    {
+        $receiver = $this->createReceiver(['provider' => 'revenuecat', 'authorization' => 'rc_attacker']);
+        $url = '/v1/receiver/' . $receiver->uuid;
+        $payload = $this->event('INITIAL_PURCHASE');
+
+        $this->assertFalse(
+            ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], 'rc_attacker'), $receiver)
+        );
+        $this->postJson($url, $payload, ['Authorization' => 'rc_attacker'])->assertStatus(401);
+        $this->assertNull($this->findSubscription());
     }
 
     public function testTheReceiverRouteAcceptsTheSecretThroughTheGlobalMiddleware(): void
@@ -202,7 +235,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
     public function testExpirationEndsAccess(): void
     {
-        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => now()->subMonth()->getTimestampMs()]));
+        $purchasedAt = now()->subMonth()->getTimestampMs();
+        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => $purchasedAt]));
         $expiredAt = now()->subMinute()->startOfSecond();
 
         $result = $this->dispatch($this->event('EXPIRATION', [
@@ -218,7 +252,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
     public function testRefundEndsAccessAtTheRefund(): void
     {
-        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => now()->subDays(3)->getTimestampMs()]));
+        $purchasedAt = now()->subDays(3)->getTimestampMs();
+        $this->dispatch($this->event('INITIAL_PURCHASE', ['event_timestamp_ms' => $purchasedAt]));
         $refundedAt = now()->subMinutes(5)->startOfSecond();
 
         $result = $this->dispatch($this->event('CANCELLATION', [
@@ -267,6 +302,36 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
             'app_user_id' => $unknown,
             'original_app_user_id' => $unknown,
             'aliases' => [$unknown],
+        ]));
+
+        $this->assertSame('skipped', $result['status']);
+        $this->assertNull($this->findSubscription());
+    }
+
+    public function testUserNotInThisAppIsSkipped(): void
+    {
+        $outsider = $this->createUser();
+        $this->moveToAnotherApp($outsider);
+
+        $result = $this->dispatch($this->event('INITIAL_PURCHASE', [
+            'app_user_id' => $outsider->uuid,
+            'original_app_user_id' => $outsider->uuid,
+            'aliases' => [$outsider->uuid],
+        ]));
+
+        $this->assertSame('skipped', $result['status']);
+        $this->assertNull($this->findSubscription());
+    }
+
+    public function testUserWhoseAppAssociationWasDeletedIsSkipped(): void
+    {
+        $former = $this->createUser();
+        $this->softDeleteAppAssociation($former);
+
+        $result = $this->dispatch($this->event('INITIAL_PURCHASE', [
+            'app_user_id' => $former->uuid,
+            'original_app_user_id' => $former->uuid,
+            'aliases' => [$former->uuid],
         ]));
 
         $this->assertSame('skipped', $result['status']);
@@ -353,9 +418,11 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertSame('PRODUCTION', $subscription->owner->config['environment']);
         $subscriptionsUrl = 'https://api.revenuecat.com/v2/projects/' . self::PROJECT_ID . '/customers/'
             . auth()->user()->uuid . '/subscriptions';
-        Http::assertSent(fn (HttpRequest $request): bool => $request->hasHeader('Authorization', 'Bearer ' . self::API_KEY)
-            && str_starts_with($request->url(), $subscriptionsUrl . '?')
-            && $request['environment'] === 'sandbox');
+        Http::assertSent(
+            fn (HttpRequest $request): bool => $request->hasHeader('Authorization', 'Bearer ' . self::API_KEY)
+                && str_starts_with($request->url(), $subscriptionsUrl . '?')
+                && $request['environment'] === 'sandbox'
+        );
     }
 
     public function testApiMatchesTheStoreProductAcrossPages(): void
@@ -556,7 +623,9 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
             'message' => "You're trying to use a secret API key incompatible with RevenueCat API V1.",
         ], 403)]);
 
-        $result = $this->dispatch($this->event('EXPIRATION', ['expiration_at_ms' => now()->subDay()->getTimestampMs()]));
+        $expiredAt = now()->subDay()->getTimestampMs();
+
+        $result = $this->dispatch($this->event('EXPIRATION', ['expiration_at_ms' => $expiredAt]));
 
         $this->assertNull($result);
         $this->assertSame($before, $this->findSubscription()->toArray());
@@ -567,7 +636,9 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $otherUser = $this->createUser();
         $this->seedSubscription($otherUser);
 
-        $result = $this->dispatch($this->event('EXPIRATION', ['expiration_at_ms' => now()->subDay()->getTimestampMs()]));
+        $expiredAt = now()->subDay()->getTimestampMs();
+
+        $result = $this->dispatch($this->event('EXPIRATION', ['expiration_at_ms' => $expiredAt]));
 
         $this->assertSame('rejected', $result['status']);
         $subscription = $this->findSubscription();
@@ -587,7 +658,8 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $ownRow = $this->findSubscription($this->promotionalLineage());
         $this->assertSame(app(Apps::class)->getId(), (int) $ownRow->owner->apps_id);
         $this->assertTrue($ownRow->active());
-        $this->assertSame($otherAppId, (int) $this->findSubscription($this->promotionalLineage($otherAppId))->owner->apps_id);
+        $otherAppRow = $this->findSubscription($this->promotionalLineage($otherAppId));
+        $this->assertSame($otherAppId, (int) $otherAppRow->owner->apps_id);
     }
 
     public function testTheSameTransactionIdInAnotherAppDoesNotBlockThisApp(): void
@@ -640,12 +712,13 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertSame($paidUntil->toDateTimeString(), $subscription->ends_at->toDateTimeString());
     }
 
-    public function testTransferToACustomerOutsideTheAppEndsAccess(): void
+    public function testTransferToAnAnonymousCustomerEndsAccess(): void
     {
         $previousOwner = $this->createUser();
         $this->seedSubscription($previousOwner);
+        $anonymous = '$RCAnonymousID:' . Str::random(32);
 
-        $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], ['$RCAnonymousID:' . Str::random(32)]));
+        $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], [$anonymous]));
 
         $this->assertSame([$this->lineage()], $result['ended']);
         $subscription = $this->findSubscription();
@@ -654,25 +727,235 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
         $this->assertFalse($subscription->active());
     }
 
-    public function testSetupCommandCreatesTheReceiverWithASecret(): void
+    public function testTransferToAUserNotInThisAppEndsAccess(): void
+    {
+        $previousOwner = $this->createUser();
+        $outsider = $this->createUser();
+        $this->moveToAnotherApp($outsider);
+        $this->seedSubscription($previousOwner);
+
+        $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], [$outsider->uuid]));
+
+        $this->assertSame([], $result['moved']);
+        $this->assertSame([$this->lineage()], $result['ended']);
+        $subscription = $this->findSubscription();
+        $this->assertSame($previousOwner->getId(), (int) $subscription->owner->users_id);
+        $this->assertSame('expired', $subscription->stripe_status);
+    }
+
+    public function testTransferLeavesTheOldOwnersRowsInOtherAppsAlone(): void
+    {
+        $previousOwner = $this->createUser();
+        $otherAppId = app(Apps::class)->getId() + 1000000;
+        $otherLineage = $this->lineage($otherAppId);
+        $this->seedSubscription($previousOwner);
+        $this->seedSubscription($previousOwner, $otherAppId, $otherLineage);
+        $otherEndsAt = $this->findSubscription($otherLineage)->ends_at;
+
+        $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], [auth()->user()->uuid]));
+
+        $this->assertSame([$this->lineage()], $result['moved']);
+        $this->assertSame([], $result['ended']);
+        $otherRow = $this->findSubscription($otherLineage);
+        $this->assertSame($previousOwner->getId(), (int) $otherRow->owner->users_id);
+        $this->assertSame($otherAppId, (int) $otherRow->owner->apps_id);
+        $this->assertSame('active', $otherRow->stripe_status);
+        $this->assertSame($otherEndsAt->toDateTimeString(), $otherRow->ends_at->toDateTimeString());
+    }
+
+    public function testTransferWhenTheOldOwnersHoldNoRowChangesNothing(): void
+    {
+        $previousOwner = $this->createUser();
+
+        $result = $this->dispatch($this->transferEvent([$previousOwner->uuid], [auth()->user()->uuid]));
+
+        $this->assertSame(
+            'No RevenueCat subscription of this app was held by the transferred_from customers',
+            $result['message']
+        );
+        $this->assertSame([], $result['moved']);
+        $this->assertSame([], $result['ended']);
+        $this->assertNull($this->findSubscription());
+    }
+
+    #[Group('serial')]
+    public function testSetupCommandStoresTheSecretAsAnAppSettingNotOnTheReceiver(): void
+    {
+        $this->useTheRealAppSetting();
+
+        $this->runSetupCommand(['--provider' => ['revenuecat']])->assertSuccessful();
+
+        $receiver = $this->revenueCatReceivers()->firstOrFail();
+        $secret = $this->storedSecret();
+        $this->assertStringStartsWith('rc_', $secret);
+        $this->assertArrayNotHasKey('authorization', $receiver->configuration);
+        $this->assertTrue(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], $secret), $receiver));
+    }
+
+    #[Group('serial')]
+    public function testSetupCommandKeepsTheSecretOnARerun(): void
+    {
+        $this->useTheRealAppSetting();
+        $this->runSetupCommand(['--provider' => ['revenuecat']])->assertSuccessful();
+        $secret = $this->storedSecret();
+
+        $this->runSetupCommand(['--provider' => ['revenuecat']])
+            ->expectsOutputToContain('already set')
+            ->doesntExpectOutputToContain($secret)
+            ->assertSuccessful();
+
+        $this->assertSame($secret, $this->storedSecret());
+    }
+
+    #[Group('serial')]
+    public function testSetupCommandRotatesTheSecretOnRequest(): void
+    {
+        $this->useTheRealAppSetting();
+        $this->runSetupCommand(['--provider' => ['revenuecat']])->assertSuccessful();
+        $oldSecret = $this->storedSecret();
+
+        $this->runSetupCommand(['--provider' => ['revenuecat'], '--rotate-revenuecat-secret' => true])
+            ->assertSuccessful();
+
+        $newSecret = $this->storedSecret();
+        $receiver = $this->revenueCatReceivers()->firstOrFail();
+        $this->assertNotSame($oldSecret, $newSecret);
+        $this->assertStringStartsWith('rc_', $newSecret);
+        $this->assertFalse(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], $oldSecret), $receiver));
+        $this->assertTrue(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], $newSecret), $receiver));
+    }
+
+    #[Group('serial')]
+    public function testSetupCommandCreatesTheRevenueCatReceiverSynchronous(): void
+    {
+        $this->useTheRealAppSetting();
+
+        $this->runSetupCommand(['--provider' => ['revenuecat']])->assertSuccessful();
+
+        $this->assertFalse($this->revenueCatReceivers()->firstOrFail()->refresh()->run_async);
+    }
+
+    #[Group('serial')]
+    public function testSetupCommandTurnsAnExistingAsyncRevenueCatReceiverSynchronous(): void
+    {
+        $this->useTheRealAppSetting();
+        $receiver = $this->createReceiver();
+        $receiver->update(['name' => 'RevenueCat Subscription Webhook']);
+        $receiver->run_async = true;
+        $receiver->save();
+
+        $this->runSetupCommand(['--provider' => ['revenuecat']])->assertSuccessful();
+
+        $this->assertSame(1, $this->revenueCatReceivers()->count());
+        $this->assertFalse($receiver->refresh()->run_async);
+    }
+
+    public function testAFailedApiReadAnswers500SoRevenueCatRedelivers(): void
+    {
+        Exceptions::fake();
+        $this->bindRevenueCat();
+        Http::fake(['api.revenuecat.com/*' => Http::response(['message' => 'unavailable'], 503)]);
+        $receiver = $this->createReceiver();
+        $receiver->run_async = false;
+        $receiver->save();
+
+        $this->postJson(
+            '/v1/receiver/' . $receiver->uuid,
+            $this->event('RENEWAL'),
+            ['Authorization' => self::SECRET]
+        )->assertStatus(500);
+
+        $this->assertNull($this->findSubscription());
+    }
+
+    public function testSetupCommandForAnotherProviderCreatesNoRevenueCatReceiver(): void
+    {
+        $this->runSetupCommand(['--provider' => ['apple']])->assertSuccessful();
+
+        $this->assertFalse($this->revenueCatReceivers()->exists());
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function runSetupCommand(array $options): PendingCommand
     {
         $user = auth()->user();
 
-        $this->artisan('kanvas:iap-webhook:setup', [
+        return $this->artisan('kanvas:iap-webhook:setup', [
             'app_id' => app(Apps::class)->getId(),
             'company_id' => $user->getCurrentCompany()->getId(),
             'user_id' => $user->getId(),
-            '--provider' => ['revenuecat'],
-        ])->assertSuccessful();
+        ] + $options);
+    }
 
-        $receiver = ReceiverWebhook::query()
+    private function revenueCatReceivers(): Builder
+    {
+        return ReceiverWebhook::query()
             ->forJob(ProcessRevenueCatWebhookJob::class)
             ->where('apps_id', app(Apps::class)->getId())
-            ->where('companies_id', $user->getCurrentCompany()->getId())
-            ->firstOrFail();
-        $secret = $receiver->configuration[ProcessRevenueCatWebhookJob::AUTHORIZATION_CONFIG_KEY];
-        $this->assertStringStartsWith('rc_', $secret);
-        $this->assertTrue(ProcessRevenueCatWebhookJob::authenticateRequest($this->request([], $secret), $receiver));
+            ->where('companies_id', auth()->user()->getCurrentCompany()->getId());
+    }
+
+    private function storedSecret(): string
+    {
+        return (string) Apps::getById(app(Apps::class)->getId())
+            ->get(ConfigurationEnum::REVENUECAT_WEBHOOK_AUTHORIZATION->value);
+    }
+
+    /**
+     * App settings live in Redis and on the ecosystem connection, neither of which a test rolls back, so
+     * the test starts from an empty setting and tearDown restores what was there.
+     */
+    private function useTheRealAppSetting(): void
+    {
+        $key = ConfigurationEnum::REVENUECAT_WEBHOOK_AUTHORIZATION->value;
+        $app = Apps::getById(app(Apps::class)->getId());
+
+        $this->originalWebhookSecret = $app->get($key);
+        $this->touchedWebhookSecret = true;
+        $app->del($key);
+        $this->app->bind(
+            RevenueCatService::class,
+            fn ($container, array $parameters): RevenueCatService => new RevenueCatService($parameters['app'])
+        );
+    }
+
+    private function restoreTheAppSetting(): void
+    {
+        $key = ConfigurationEnum::REVENUECAT_WEBHOOK_AUTHORIZATION->value;
+        $app = Apps::getById(app(Apps::class)->getId());
+
+        $app->del($key);
+
+        if ($this->originalWebhookSecret !== null) {
+            $app->set($key, $this->originalWebhookSecret);
+        }
+    }
+
+    private function moveToAnotherApp(Users $user): void
+    {
+        $moved = $this->thisAppAssociations($user)->update(['apps_id' => app(Apps::class)->getId() + 1000000]);
+
+        $this->assertGreaterThan(0, $moved);
+    }
+
+    private function softDeleteAppAssociation(Users $user): void
+    {
+        $deleted = $this->thisAppAssociations($user)->update(['is_deleted' => 1]);
+
+        $this->assertGreaterThan(0, $deleted);
+    }
+
+    /**
+     * Written on the default connection: it is the one the app-user lookup reads from and the one this test
+     * rolls back, so it sees a user created inside the test.
+     */
+    private function thisAppAssociations(Users $user): QueryBuilder
+    {
+        return DB::table('users_associated_apps')
+            ->where('users_id', $user->getId())
+            ->where('apps_id', app(Apps::class)->getId());
     }
 
     /**
@@ -820,30 +1103,47 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
 
             $productId = Str::afterLast($path, '/products/');
 
-            return isset($products[$productId])
-                ? Http::response(['object' => 'product', 'id' => $productId, 'store_identifier' => $products[$productId], 'type' => 'subscription'])
-                : Http::response(['message' => 'Not found'], 404);
+            if (! isset($products[$productId])) {
+                return Http::response(['message' => 'Not found'], 404);
+            }
+
+            return Http::response([
+                'object' => 'product',
+                'id' => $productId,
+                'store_identifier' => $products[$productId],
+                'type' => 'subscription',
+            ]);
         });
     }
 
     /**
      * Writing real app settings would leak them to parallel tests through Redis.
      */
-    private function bindRevenueCat(string $apiKey = self::API_KEY, string $projectId = self::PROJECT_ID): void
-    {
+    private function bindRevenueCat(
+        string $apiKey = self::API_KEY,
+        string $projectId = self::PROJECT_ID,
+        ?string $webhookSecret = self::SECRET
+    ): void {
         $this->app->bind(
             RevenueCatService::class,
             fn ($container, array $parameters): RevenueCatService => new class (
                 $parameters['app'],
                 $apiKey,
-                $projectId
+                $projectId,
+                $webhookSecret
             ) extends RevenueCatService {
                 public function __construct(
                     AppInterface $app,
                     private readonly string $apiKey,
-                    private readonly string $fakeProjectId
+                    private readonly string $fakeProjectId,
+                    private readonly ?string $fakeWebhookSecret
                 ) {
                     parent::__construct($app);
+                }
+
+                public function webhookAuthorization(): ?string
+                {
+                    return $this->fakeWebhookSecret;
                 }
 
                 protected function secretKey(): string
@@ -892,7 +1192,7 @@ class ProcessRevenueCatWebhookJobTest extends TestCase
     /**
      * @param array<string, mixed> $configuration
      */
-    private function createReceiver(array $configuration = ['authorization' => self::SECRET]): ReceiverWebhook
+    private function createReceiver(array $configuration = ['provider' => 'revenuecat']): ReceiverWebhook
     {
         $user = auth()->user();
         $action = WorkflowAction::firstOrCreate(

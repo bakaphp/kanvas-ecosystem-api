@@ -71,15 +71,15 @@ final class RevenueCatMcpSeedTest extends McpTestCase
         $this->seedRevenueCat();
         $this->seedRevenueCat();
 
-        $this->assertSame(1, DB::connection('workflow')->table('integrations')->where('name', self::SLUG)->count());
-        $this->assertSame(1, DB::connection('intelligence')->table('nervous_system_tools')->where('name', self::TITLE)->count());
+        $this->assertSame(1, $this->integrationRows());
+        $this->assertSame(1, $this->toolRows());
     }
 
     public function testTheCatalogRowIsNotSeededWithoutTheServerItPointsAt(): void
     {
         $this->migration(self::TOOL_MIGRATION)->up();
 
-        $this->assertSame(0, DB::connection('intelligence')->table('nervous_system_tools')->where('name', self::TITLE)->count());
+        $this->assertSame(0, $this->toolRows());
     }
 
     public function testDownRemovesBothRows(): void
@@ -89,8 +89,8 @@ final class RevenueCatMcpSeedTest extends McpTestCase
         $this->migration(self::TOOL_MIGRATION)->down();
         $this->migration(self::INTEGRATION_MIGRATION)->down();
 
-        $this->assertSame(0, DB::connection('intelligence')->table('nervous_system_tools')->where('name', self::TITLE)->count());
-        $this->assertSame(0, DB::connection('workflow')->table('integrations')->where('name', self::SLUG)->count());
+        $this->assertSame(0, $this->toolRows());
+        $this->assertSame(0, $this->integrationRows());
     }
 
     public function testTheServerTakesAKeyAndOffersNoOAuth(): void
@@ -164,6 +164,16 @@ final class RevenueCatMcpSeedTest extends McpTestCase
         $credentials = $this->credentials($agent, $this->integration());
         $this->assertSame('sk_revenuecat_key', $credentials->rawToken());
         $this->assertFalse($credentials->isOAuthGrant());
+    }
+
+    private function integrationRows(): int
+    {
+        return DB::connection('workflow')->table('integrations')->where('name', self::SLUG)->count();
+    }
+
+    private function toolRows(): int
+    {
+        return DB::connection('intelligence')->table('nervous_system_tools')->where('name', self::TITLE)->count();
     }
 
     private function seedRevenueCat(): void

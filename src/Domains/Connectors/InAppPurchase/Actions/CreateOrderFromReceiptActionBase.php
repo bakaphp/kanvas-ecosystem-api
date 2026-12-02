@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Closure;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Connectors\InAppPurchase\Concerns\FindsStoreSubscription;
 use Kanvas\Exceptions\ValidationException;
@@ -22,7 +23,6 @@ use Kanvas\Souk\Orders\DataTransferObject\OrderItem;
 use Kanvas\Souk\Orders\Enums\OrderFulfillmentStatusEnum;
 use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
-use Kanvas\Subscription\Subscriptions\Models\AppsStripeCustomer;
 use Laravel\Cashier\Subscription as CashierSubscription;
 use Spatie\LaravelData\DataCollection;
 
@@ -32,7 +32,7 @@ abstract class CreateOrderFromReceiptActionBase
 
     protected const string IAP_TAG = 'iap';
     protected const string IAP_SUBSCRIPTION_TAG = 'iap-subscription';
-    private const int PURCHASE_LOCK_WAIT_SECONDS = 15;
+    public const int PURCHASE_LOCK_WAIT_SECONDS = 15;
     private const string PURCHASE_LOCK_PREFIX = 'iap:store-purchase:';
     private const int PURCHASE_LOCK_SECONDS = 60;
 
@@ -274,14 +274,8 @@ abstract class CreateOrderFromReceiptActionBase
     protected function findOwnedCashierSubscription(string $storePurchaseId): ?CashierSubscription
     {
         $subscription = $this->findStoreSubscription($storePurchaseId);
-        $owner = $subscription?->owner;
 
-        // An orphaned row has no account to protect, so the caller may adopt it.
-        if (! $owner instanceof AppsStripeCustomer) {
-            return $subscription;
-        }
-
-        if ((int) $owner->users_id !== $this->user->getId() || (int) $owner->apps_id !== $this->app->getId()) {
+        if (! $this->isOwnedByUserInApp($subscription, $this->user->getId(), $this->app->getId())) {
             throw new ValidationException('This purchase belongs to another account');
         }
 
@@ -296,13 +290,17 @@ abstract class CreateOrderFromReceiptActionBase
      */
     protected function withStorePurchaseLock(string $storePurchaseId, Closure $findOrCreate): ModelsOrder
     {
-        return Cache::lock(self::storePurchaseLockName($storePurchaseId), self::PURCHASE_LOCK_SECONDS)
-            ->block($this->purchaseLockWaitSeconds(), $findOrCreate);
+        return self::storePurchaseLock($storePurchaseId)->block($this->purchaseLockWaitSeconds(), $findOrCreate);
     }
 
     protected function purchaseLockWaitSeconds(): int
     {
         return self::PURCHASE_LOCK_WAIT_SECONDS;
+    }
+
+    public static function storePurchaseLock(string $storePurchaseId): Lock
+    {
+        return Cache::lock(self::storePurchaseLockName($storePurchaseId), self::PURCHASE_LOCK_SECONDS);
     }
 
     public static function storePurchaseLockName(string $storePurchaseId): string

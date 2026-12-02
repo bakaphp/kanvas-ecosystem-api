@@ -9,7 +9,6 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\InAppPurchase\Actions\CreateOrderFromReceiptActionBase;
 use Kanvas\Connectors\InAppPurchase\Concerns\FindsStoreSubscription;
@@ -38,12 +37,9 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
 {
     use FindsStoreSubscription;
 
-    public const string AUTHORIZATION_CONFIG_KEY = 'authorization';
     // The Apple/Google paths store raw store ids, so a RevenueCat row never shares one with them.
     public const string LINEAGE_PREFIX = 'rc:';
     private const string ANONYMOUS_ID_PREFIX = '$RCAnonymousID';
-    private const int LOCK_SECONDS = 60;
-    private const int LOCK_WAIT_SECONDS = 15;
     private const string SOURCE_API = 'revenuecat_api';
     private const string SOURCE_EVENT = 'event';
 
@@ -57,13 +53,14 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
     }
 
     /**
-     * RevenueCat sends the configured string verbatim as the Authorization header. No secret on the
-     * receiver means every request is refused.
+     * RevenueCat sends the configured string verbatim as the Authorization header. The secret is the
+     * app's private REVENUECAT_WEBHOOK_AUTHORIZATION setting, never the receiver's configuration: any
+     * company admin can create a receiver and choose that. No setting means every request is refused.
      */
     #[Override]
     public static function authenticateRequest(Request $request, ReceiverWebhook $receiver): bool
     {
-        $secret = $receiver->configuration[self::AUTHORIZATION_CONFIG_KEY] ?? null;
+        $secret = app(RevenueCatService::class, ['app' => $receiver->app])->webhookAuthorization();
         $presented = $request->header('Authorization');
 
         return is_string($secret)
@@ -156,7 +153,14 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
             'stripe_id' => $lineageId,
         ];
 
-        if (! $this->isOwnedBy($subscription, $user)) {
+        $isOwner = $this->isOwnedByUserInApp(
+            $subscription,
+            $user->getId(),
+            $this->receiver->app->getId(),
+            StoreProviderEnum::REVENUECAT
+        );
+
+        if (! $isOwner) {
             return ['message' => 'This purchase belongs to another account', 'status' => 'rejected'] + $result;
         }
 
@@ -261,7 +265,10 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
                 continue;
             }
 
-            $this->withLineageLock($stripeId, fn (): CashierSubscription => $this->endSubscription($subscription, $event));
+            $this->withLineageLock(
+                $stripeId,
+                fn (): CashierSubscription => $this->endSubscription($subscription, $event)
+            );
             $ended[] = $stripeId;
         }
 
@@ -346,23 +353,6 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
                 return $subscription;
             }
         );
-    }
-
-    /**
-     * An orphaned row has no account to protect, so it may be adopted; one held by another user or app is
-     * refused rather than re-pointed.
-     */
-    private function isOwnedBy(?CashierSubscription $subscription, Users $user): bool
-    {
-        $owner = $subscription?->owner;
-
-        if (! $owner instanceof AppsStripeCustomer) {
-            return true;
-        }
-
-        return (int) $owner->users_id === $user->getId()
-            && (int) $owner->apps_id === $this->receiver->app->getId()
-            && $owner->provider === StoreProviderEnum::REVENUECAT->value;
     }
 
     private function customerFor(Users $user): AppsStripeCustomer
@@ -487,8 +477,8 @@ class ProcessRevenueCatWebhookJob extends ProcessWebhookJob
      */
     private function withLineageLock(string $lineageId, callable $sync): mixed
     {
-        return Cache::lock(CreateOrderFromReceiptActionBase::storePurchaseLockName($lineageId), self::LOCK_SECONDS)
-            ->block(self::LOCK_WAIT_SECONDS, $sync);
+        return CreateOrderFromReceiptActionBase::storePurchaseLock($lineageId)
+            ->block(CreateOrderFromReceiptActionBase::PURCHASE_LOCK_WAIT_SECONDS, $sync);
     }
 
     private function revenueCat(): RevenueCatService
