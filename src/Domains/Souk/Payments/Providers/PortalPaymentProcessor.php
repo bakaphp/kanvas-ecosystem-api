@@ -329,10 +329,20 @@ class PortalPaymentProcessor
     {
         $enrollmentStatus = (string) ($enrollmentData['status'] ?? '');
         $paymentStatus = $this->mapEnrollmentStatusToPaymentStatus($enrollmentStatus);
+        $consumerAuthentication = ConsumerAuthentication::from($enrollmentData['consumerAuthenticationInformation']);
+        $errors = $this->extractErrorsFromEnrollment($enrollmentData);
 
         if ($paymentStatus === null) {
             report(new UnexpectedValueException('Unmapped EchoPay enrollment status: ' . $enrollmentStatus));
             $paymentStatus = PaymentStatusEnum::FAILED->value;
+        }
+
+        if ($paymentStatus === PaymentStatusEnum::PENDING_AUTHORIZATION->value && ! $this->hasChallenge($consumerAuthentication)) {
+            $paymentStatus = PaymentStatusEnum::FAILED->value;
+            $errors = [
+                'message' => __('payment_errors.CONSUMER_AUTHENTICATION_FAILED', [], 'es'),
+                'code' => 'CONSUMER_AUTHENTICATION_FAILED',
+            ];
         }
 
         $payment->status = $paymentStatus;
@@ -347,8 +357,6 @@ class PortalPaymentProcessor
             'status' => $paymentStatus === PaymentStatusEnum::PENDING_AUTHORIZATION->value ? OrderStatusEnum::PENDING->value : OrderStatusEnum::FAILED->value,
         ]);
 
-        $consumerAuthentication = ConsumerAuthentication::from($enrollmentData['consumerAuthenticationInformation']);
-        $errors = $this->extractErrorsFromEnrollment($enrollmentData);
         $isFailure = $paymentStatus === PaymentStatusEnum::FAILED->value;
         $message = $isFailure && $errors['message'] !== '' ? $errors['message'] : $paymentStatus;
 
@@ -542,6 +550,11 @@ class PortalPaymentProcessor
                 ],
             ];
         }
+    }
+
+    private function hasChallenge(ConsumerAuthentication $consumerAuthentication): bool
+    {
+        return ! empty($consumerAuthentication->stepUpUrl) || ! empty($consumerAuthentication->acsUrl);
     }
 
     /**
