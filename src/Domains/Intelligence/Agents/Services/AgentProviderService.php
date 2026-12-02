@@ -106,8 +106,18 @@ class AgentProviderService
      */
     public static function appFallbackProvider(Agent $agent): ?AIProviderInterface
     {
-        $app = $agent->app;
-        $primary = self::resolveProviderEnum($agent);
+        $fallback = self::appFallback($agent->app, self::resolveProviderEnum($agent), self::resolveModel($agent));
+
+        return $fallback === null
+            ? null
+            : self::onAppKey($agent, $fallback['provider']->value, $fallback['model']);
+    }
+
+    /**
+     * @return array{provider: AgentLlmProviderEnum, model: string}|null
+     */
+    private static function appFallback(Apps $app, AgentLlmProviderEnum $primary, string $primaryModel): ?array
+    {
         $setting = Str::trimToNull((string) $app->get(ConfigurationEnum::AI_FALLBACK_PROVIDER->value));
 
         $provider = $setting !== null
@@ -125,11 +135,11 @@ class AgentProviderService
                 default => null,
             };
 
-        if ($model === null || ($provider === $primary && $model === self::resolveModel($agent))) {
+        if ($model === null || ($provider === $primary && $model === $primaryModel)) {
             return null;
         }
 
-        return self::onAppKey($agent, $provider->value, $model);
+        return ['provider' => $provider, 'model' => $model];
     }
 
     /**
@@ -138,13 +148,21 @@ class AgentProviderService
      */
     private static function onAppKey(Agent $agent, string $provider, ?string $model): AIProviderInterface
     {
-        return self::makeProvider($agent, [
+        return self::makeProvider($agent, self::namedSource($provider, $model));
+    }
+
+    /**
+     * @return array{provider: ?string, base_uri: ?string, key: ?string, model: ?string, parameters: array}
+     */
+    private static function namedSource(string $provider, ?string $model): array
+    {
+        return [
             'provider' => strtolower($provider),
             'base_uri' => null,
             'key' => null,
             'model' => $model,
             'parameters' => [],
-        ]);
+        ];
     }
 
     /**
@@ -346,7 +364,7 @@ class AgentProviderService
      */
     public static function llm(Agent $agent, ?string $model = null): KanvasLlm
     {
-        return self::llmFrom(self::resolveSource($agent), $agent->app, $model);
+        return self::withAppFallback(self::llmFrom(self::resolveSource($agent), $agent->app, $model), $agent->app);
     }
 
     /**
@@ -354,7 +372,22 @@ class AgentProviderService
      */
     public static function llmForApp(Apps $app, ?string $model = null): KanvasLlm
     {
-        return self::llmFrom(self::appSource($app), $app, $model);
+        return self::withAppFallback(self::llmFrom(self::appSource($app), $app, $model), $app);
+    }
+
+    /**
+     * The fallback a Neuron agent ends its failover chain with (appFallbackProvider()), carried for a
+     * laravel/ai call that asks for `providers()`.
+     */
+    private static function withAppFallback(KanvasLlm $llm, Apps $app): KanvasLlm
+    {
+        $fallback = self::appFallback($app, $llm->name, $llm->model);
+
+        return $fallback === null
+            ? $llm
+            : $llm->withFallback(
+                self::llmFrom(self::namedSource($fallback['provider']->value, $fallback['model']), $app, null)
+            );
     }
 
     /**

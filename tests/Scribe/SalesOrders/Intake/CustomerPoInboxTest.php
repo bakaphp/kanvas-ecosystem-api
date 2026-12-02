@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Scribe\SalesOrders\Intake;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
@@ -16,17 +17,21 @@ use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfIngestInput;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestStatusEnum;
+use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Models\PdfIngestLog;
+use Kanvas\Scribe\PdfIngest\Notifications\InboxUnreadDocumentNotification;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoIntakeResult;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoSubmission;
 use Kanvas\Scribe\SalesOrders\Intake\Notifications\CustomerPoIntakeNotification;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
 use Tests\Scribe\PdfIngest\Stubs\FakePdfClassifier;
 use Tests\Scribe\PdfIngest\Stubs\FakePdfContentHasher;
 use Tests\Scribe\SalesOrders\Intake\Concerns\BuildsCustomerPoTenant;
 use Tests\TestCase;
+use Throwable;
 
 /**
  * The PO mailbox is the accounting inbox's pipeline with one job: a customer PO becomes its sales order and the
@@ -120,11 +125,37 @@ class CustomerPoInboxTest extends TestCase
 
         $this->assertSame(PdfIngestStatusEnum::NEEDS_REVIEW, $log->status);
         $this->assertStringContainsString('Nobody We Know', (string) $log->rejected_reason);
-        Notification::assertSentTo(
-            $this->user,
-            CustomerPoIntakeNotification::class,
-            fn (CustomerPoIntakeNotification $notification): bool => $notification->getData()['kind'] === CustomerPoIntakeNotification::NEEDS_REVIEW
-        );
+        $this->assertOwnerToldItNeedsReview();
+    }
+
+    /**
+     * The waiting list only holds customer POs, so a failed read keeps that type: left unknown, the row is on
+     * no screen and the owner's email is its only trace.
+     */
+    public function testAPoThatCouldNotBeReadWaitsForAPersonAndIsReported(): void
+    {
+        Exceptions::fake();
+        $failure = new RuntimeException('Could not connect to AI provider [gemini].');
+
+        $log = $this->ingest('pdf', null, failure: $failure);
+
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
+        $this->assertSame(PdfIngestDocumentTypeEnum::CUSTOMER_PO, $log->document_type);
+        $this->assertContains($log->getKey(), $this->waitingIds());
+        Exceptions::assertReported(fn (RuntimeException $reported): bool => $reported === $failure);
+        $this->assertOwnerToldItNeedsReview();
+        Notification::assertNotSentTo($this->user, InboxUnreadDocumentNotification::class);
+    }
+
+    public function testAFileTypeNobodyCanReadIsRefusedAndDoesNotWait(): void
+    {
+        Exceptions::fake();
+
+        $log = $this->ingest('png', null, failure: new UnsupportedDocumentTypeException('image/gif'));
+
+        $this->assertSame(PdfIngestStatusEnum::FAILED, $log->status);
+        $this->assertNotContains($log->getKey(), $this->waitingIds());
+        Exceptions::assertNothingReported();
     }
 
     public function testAPoLeftForReviewIsReadAgainWhenItIsSentAgain(): void
@@ -254,6 +285,16 @@ class CustomerPoInboxTest extends TestCase
         ))->execute();
     }
 
+    private function assertOwnerToldItNeedsReview(): void
+    {
+        Notification::assertSentTo(
+            $this->user,
+            CustomerPoIntakeNotification::class,
+            fn (CustomerPoIntakeNotification $mail): bool => $mail->getData()['kind']
+                === CustomerPoIntakeNotification::NEEDS_REVIEW
+        );
+    }
+
     /**
      * @return list<int>
      */
@@ -279,12 +320,17 @@ class CustomerPoInboxTest extends TestCase
         string $fileType,
         ?PdfClassificationResult $classified,
         ?string $from = null,
-        ?Filesystem $file = null
+        ?Filesystem $file = null,
+        ?Throwable $failure = null
     ): PdfIngestLog {
         $classifier = new FakePdfClassifier();
 
         if ($classified !== null) {
             $classifier->queue($classified);
+        }
+
+        if ($failure !== null) {
+            $classifier->queueException($failure);
         }
 
         return new ProcessAccountingPdfAction(

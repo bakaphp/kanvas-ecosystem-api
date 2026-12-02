@@ -62,6 +62,10 @@ Unknown client, unreadable file or a failed intake: no sales order, so the recor
 definition of "waiting": the screen (`scribeCustomerPosWaiting`) and the agent (`list_customer_pos_waiting`) both
 read it, so never rebuild the filter beside it.
 
+- **A PO the model never read waits too.** When the read itself fails (`ProcessAccountingPdfAction::unread()`),
+  the PO inbox keeps the row as a `customer_po`, since everything sent there is one until read otherwise.
+  `submit_customer_po` on its file, or the same email again, reads it again. A file type nobody can read is
+  refused and does not wait.
 - **A person finishes one by telling the agent the client.** `list_customer_pos_waiting` gives the row's file and
   sender, `submit_customer_po` reads that file again with `customer_organization_id`. There is no mutation.
 - **The row closes itself.** `ReceiveCustomerPoAction` ends by running `SettleWaitingCustomerPoAction` whenever it
