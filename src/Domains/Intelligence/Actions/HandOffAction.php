@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Actions;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
 use Exception;
 use Illuminate\Support\Collection;
 use Kanvas\Companies\Services\CompanyManagerService;
@@ -18,12 +19,15 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\HandOffTemplateEnum;
 use Kanvas\Intelligence\Enums\HandOffTypeEnum;
 use Kanvas\Intelligence\Notifications\HandOffNotification;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
 use Kanvas\Users\Models\Users;
 
 class HandOffAction
 {
+    use ReportsToolOutcome;
+
     private const string DEFAULT_MANAGER_ROLE = 'Manager';
     private const string SERVICE_MANAGER_ROLE = 'ServiceManager';
     private const string HANDOFF_NOTIFICATIONS_ROLE = 'HandoffNotifications';
@@ -32,10 +36,20 @@ class HandOffAction
     private const string MAX_NOTIFICATIONS_SETTING = 'ai_handoff_max_notifications';
     private const int DEFAULT_MAX_NOTIFICATIONS = 1;
 
+    /** How far past the count a resend looks for a free sequence when a concurrent one took the next. */
+    private const int RESEND_CLAIM_ATTEMPTS = 5;
+    private const string NOT_PASSED_ALONG = 'Do not tell the customer this was passed along.';
+
+    /**
+     * @param bool $resend The caller knows the lead is already handed off and has a new request the
+     *                     owner must see. Never part of `$params`: that array is workflow input, and a
+     *                     retried activity must not be able to ask for another notification.
+     */
     public function __construct(
         protected readonly Lead $lead,
         protected readonly AppInterface $app,
         protected readonly array $params = [],
+        protected readonly bool $resend = false,
     ) {
     }
 
@@ -53,13 +67,9 @@ class HandOffAction
         $claimedSequence = $this->claimNotificationSlot($notificationsSent, $maxNotifications, $handOffType);
 
         if ($claimedSequence === null) {
-            return [
-                'success' => true,
-                'message' => 'Handoff already processed (duplicate notification prevented)',
-                'duplicate' => true,
-                'notifications_sent' => max($notificationsSent, $maxNotifications),
-                'max_notifications' => $maxNotifications,
-            ];
+            return $this->resend
+                ? $this->resendToOwner($handOffType, $notificationsSent, $maxNotifications)
+                : $this->alreadyHandedOff($notificationsSent, $maxNotifications);
         }
 
         $leadOwner = $this->getLeadOwner();
@@ -77,11 +87,7 @@ class HandOffAction
         );
         $managers = $this->handOffManagers($leadOwner, $handOffUserRole);
 
-        new CompanyNameNotificationService($this->lead->company, $this->lead->app)->send(
-            collect([$leadOwner])->merge($managers),
-            $handOffNotification,
-            fn (string $fromCompany) => $handOffNotification->getSubject() . $fromCompany
-        );
+        $this->notify(collect([$leadOwner])->merge($managers), $handOffNotification);
 
         return [
             'success' => true,
@@ -90,6 +96,88 @@ class HandOffAction
             'notifications_sent' => $claimedSequence,
             'max_notifications' => $maxNotifications,
         ];
+    }
+
+    /**
+     * No `success` key on purpose: an agent read `success: true` here as "the salesperson has it" and
+     * told the customer so, when nobody had been notified.
+     */
+    private function alreadyHandedOff(int $notificationsSent, int $maxNotifications): array
+    {
+        // `0` handoff notifications is the company's kill switch, and a resend honours it.
+        $resendAvailable = $maxNotifications > 0;
+
+        return $this->noop(
+            [
+                'message' => 'This lead was already handed off. Nobody was notified this time.',
+                'duplicate' => true,
+                'notified' => false,
+                'resend_available' => $resendAvailable,
+                'notifications_sent' => max($notificationsSent, $maxNotifications),
+                'max_notifications' => $maxNotifications,
+            ],
+            self::NOT_PASSED_ALONG . ' ' . ($resendAvailable
+                ? 'If the customer has made a new request the salesperson has to see, call again with '
+                    . 'resend: true and that request in conversation_summary.'
+                : 'Handoff notifications are turned off for this company.'),
+        );
+    }
+
+    /**
+     * Only notifies. The handoff trigger, the lead type and the handoff fields belong to the first
+     * handoff; running them again would re-apply the AI mode and re-open the workflow lane.
+     * Uncapped: every resend the agent asks for reaches the owner.
+     */
+    private function resendToOwner(
+        HandOffTypeEnum $handOffType,
+        int $notificationsSent,
+        int $maxNotifications
+    ): array {
+        if ($maxNotifications === 0) {
+            return $this->denied(
+                'Not sent: handoff notifications are turned off for this company.',
+                guidance: self::NOT_PASSED_ALONG,
+            );
+        }
+
+        if (Str::trimToNull($this->params['conversation_summary'] ?? null) === null) {
+            return $this->invalidArgs('A resend needs the new request in conversation_summary.');
+        }
+
+        $sequence = $this->claimNotificationSlot(
+            $notificationsSent,
+            $notificationsSent + self::RESEND_CLAIM_ATTEMPTS,
+            $handOffType
+        );
+
+        if ($sequence === null) {
+            return $this->failed(
+                'Not sent: the notification could not be recorded.',
+                guidance: self::NOT_PASSED_ALONG,
+            );
+        }
+
+        $owner = $this->currentOwner();
+        $notification = $this->createHandOffNotification($owner, $handOffType);
+        $notification->setSubject('Lead Handoff Update - ' . $this->lead->people->name);
+
+        $this->notify(collect([$owner]), $notification);
+
+        return $this->ok([
+            'message' => 'Resent to ' . $owner->displayname,
+            'resent' => true,
+            'notified' => true,
+            'notifications_sent' => $sequence,
+        ]);
+    }
+
+    private function notify(Collection $recipients, HandOffNotification $notification): void
+    {
+        new CompanyNameNotificationService($this->lead->company, $this->lead->app)->send(
+            $recipients,
+            $notification,
+            fn (string $fromCompany) => $notification->getSubject() . $fromCompany
+        );
     }
 
     protected function getLeadOwner(): Users
@@ -108,6 +196,11 @@ class HandOffAction
             }
         }
 
+        return $this->currentOwner();
+    }
+
+    private function currentOwner(): Users
+    {
         return $this->lead->owner ?? $this->lead->user;
     }
 
@@ -255,8 +348,11 @@ class HandOffAction
      * may already hold it, and a legacy lead's first notification has no row to count. The walk is
      * what keeps the ceiling exact in both cases — do not collapse it to one insert.
      */
-    protected function claimNotificationSlot(int $notificationsSent, int $maxNotifications, HandOffTypeEnum $handOffType): ?int
-    {
+    protected function claimNotificationSlot(
+        int $notificationsSent,
+        int $maxNotifications,
+        HandOffTypeEnum $handOffType
+    ): ?int {
         for ($sequence = $notificationsSent + 1; $sequence <= $maxNotifications; $sequence++) {
             $claimed = LeadHandOffNotification::query()->insertOrIgnore([
                 'apps_id' => $this->lead->apps_id,

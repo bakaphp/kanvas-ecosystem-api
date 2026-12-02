@@ -128,7 +128,9 @@ class ReportRefreshService
 
             // A multi-valued index rejects a non-array, and MySQL will not accept PHP arrays.
             if ($column->multiValued) {
-                $value = $value === null || $value === [] ? null : json_encode(array_values((array) $value));
+                $value = $value === null || $value === []
+                    ? null
+                    : json_encode($column->fitToIndex(array_values((array) $value)));
             }
 
             $normalised[$column->name] = $value;

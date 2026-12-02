@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Agents;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use ReflectionMethod;
 use Tests\TestCase;
@@ -64,6 +65,8 @@ class SalesManagerAgentTest extends TestCase
             'get_person',
             'add_person_note',
             'add_organization_note',
+            // A meeting routed to a deal tells the model to write its note with this tool.
+            'add_deal_note',
             'upload_file_to_lead',
             'upload_file_to_message',
             // A sales manager keeps the CRM itself: full create/update/delete over leads, people,
@@ -87,6 +90,33 @@ class SalesManagerAgentTest extends TestCase
         ] as $expected) {
             $this->assertContains($expected, $names, "Polly should expose {$expected}");
         }
+    }
+
+    /**
+     * The lot decides whose details a customer is given, so the tool that moves a lead between lots
+     * is held only by an agent whose type says it talks to staff.
+     */
+    public function testOnlyAStaffFacingPollyCanMoveALeadToAnotherLot(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($user->getCurrentCompany()->getId())
+            ->create();
+
+        $handler = new SalesManagerAgent();
+        $handler->setConfiguration(agent: $agent, user: $user);
+        $this->assertNotContains('set_lead_lot', $this->toolNames($handler));
+
+        $type = AgentType::factory()
+            ->withAppId($app->getId())
+            ->create(['provider' => 'neuron', 'handler' => SalesManagerAgent::class]);
+        $agent->forceFill(['agent_type_id' => $type->getId()])->saveOrFail();
+
+        $handler = new SalesManagerAgent();
+        $handler->setConfiguration(agent: $agent->refresh(), user: $user);
+        $this->assertContains('set_lead_lot', $this->toolNames($handler));
     }
 
     public function testReturnsNoToolsWhenUnconfigured(): void

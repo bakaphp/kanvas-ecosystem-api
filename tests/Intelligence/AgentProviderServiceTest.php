@@ -506,6 +506,43 @@ final class AgentProviderServiceTest extends TestCase
         $this->assertSame('us-west-2', $this->readProp($provider, 'bedrockRuntimeClient')->getRegion());
     }
 
+    /** With no limit in the request Bedrock stops Claude at 4,096 output tokens, thinking included. */
+    public function testClaudeOnBedrockIsGivenAnOutputLimitUnlessTheConfigCarriesItsOwn(): void
+    {
+        $app = app(Apps::class);
+        config(['ai.providers.bedrock.key' => 'platform-bedrock-key']);
+        $limitFor = fn (array $config): array => $this->readProp(
+            AgentProviderService::resolve(
+                AgentFactory::new()->withAppId($app->getId())->withCompanyId(0)->create(['config' => $config])
+            ),
+            'inferenceConfig',
+        );
+        $claude = [
+            'llm_provider' => AgentLlmProviderEnum::BEDROCK->value,
+            'model' => 'global.anthropic.claude-haiku-5-5',
+        ];
+
+        $this->assertSame(['maxTokens' => AgentProviderService::DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS], $limitFor($claude));
+        $this->assertSame(
+            ['maxTokens' => 2000],
+            $limitFor([...$claude, 'parameters' => ['maxTokens' => 2000]]),
+            'The selected config wins',
+        );
+        $this->assertSame(
+            [],
+            $limitFor([...$claude, 'model' => 'global.amazon.nova-2-lite-v1:0']),
+            'Another model keeps its own default: Nova refuses this one',
+        );
+
+        $app->set(AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS->value, 20000);
+
+        try {
+            $this->assertSame(['maxTokens' => 20000], $limitFor($claude), 'The app setting replaces the default');
+        } finally {
+            $app->del(AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS->value);
+        }
+    }
+
     /**
      * Flipping an app to Bedrock must not strand the agents that carry a Gemini model of their own:
      * agent.config.model wins over the app settings, and that id can never resolve on Bedrock.

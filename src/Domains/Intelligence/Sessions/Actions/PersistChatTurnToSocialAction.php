@@ -15,8 +15,6 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
-use Kanvas\Intelligence\Agents\Enums\CaptionTargetEnum;
-use Kanvas\Intelligence\Agents\Jobs\DescribeMessageAttachmentsJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Notifications\AgentReplyNotification;
 use Kanvas\Intelligence\Sessions\Jobs\GenerateChannelTitleJob;
@@ -87,11 +85,11 @@ class PersistChatTurnToSocialAction
 
         // Use a unique tag per upload — AttachFilesystemAction replaces on tag collision, so
         // a shared "attachment" tag would let later uploads silently overwrite earlier ones.
-        $uploadedNamesByUrl = [];
+        $attachedUrls = [];
         foreach ($this->attachments as $filesystem) {
             $tag = $filesystem->name !== '' ? $filesystem->name : 'attachment-' . (string) $filesystem->getId();
             $incoming->addFile($filesystem, $tag);
-            $uploadedNamesByUrl[(string) $filesystem->url] = (string) $filesystem->name;
+            $attachedUrls[(string) $filesystem->url] = true;
         }
 
         // Client-provided URL media (already hosted on the CDN, not uploaded this turn) isn't in
@@ -100,30 +98,16 @@ class PersistChatTurnToSocialAction
         // reference (no re-download). Reuse the existing Filesystem's real name (set when the file
         // was first uploaded) for the attachment tag so filesystem_entities mirrors the file's
         // actual name instead of the hashed URL basename.
-        $nativeMedia = array_values([...$this->images, ...$this->documents]);
-        $filenames = [];
-        foreach ($nativeMedia as $url) {
-            $name = $uploadedNamesByUrl[$url] ?? $this->resolveFileName($url);
-            $filenames[] = $name;
-
-            if (! isset($uploadedNamesByUrl[$url])) {
-                $incoming->addFileFromUrl($url, $name !== '' ? $name : Str::fileNameFromUrl($url, 'attachment-' . md5($url)), $this->app);
+        foreach ([...$this->images, ...$this->documents] as $url) {
+            if (isset($attachedUrls[$url])) {
+                continue;
             }
-        }
 
-        // Describe the prompt's attachments (image/audio/PDF) with the agent's own model so later
-        // turns — whose history is rebuilt from text only — still "remember" what was sent. Async:
-        // the current turn already saw the real bytes, the description only has to land before the
-        // next turn. The real filename lets the description name the file ("PDF \"invoice.pdf\": …").
-        if ($nativeMedia !== []) {
-            DescribeMessageAttachmentsJob::dispatch(
-                $this->app,
-                $this->agent,
-                $this->user,
-                CaptionTargetEnum::SOCIAL_MESSAGE,
-                (string) $incoming->getId(),
-                $nativeMedia,
-                $filenames,
+            $name = $this->resolveFileName($url);
+            $incoming->addFileFromUrl(
+                $url,
+                $name !== '' ? $name : Str::fileNameFromUrl($url, 'attachment-' . md5($url)),
+                $this->app
             );
         }
 

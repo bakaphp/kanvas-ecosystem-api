@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Memory;
 
 use Illuminate\Support\Facades\Log;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use Kanvas\Intelligence\Knowledge\Exceptions\CollectionUpdateInProgressException;
 use NeuronAI\Agent\AgentResources;
@@ -133,7 +134,7 @@ final class ConversationMemoryNode extends Node implements AgentNodeInterface
      */
     public static function transcript(string $question, string $answer): ?string
     {
-        $question = AgentTurnResponse::stripNoOpGuidance($question);
+        $question = SentAt::withoutStamps(AgentTurnResponse::stripNoOpGuidance($question));
         $answer = trim($answer);
 
         if ($question === '' || $answer === '' || AgentTurnResponse::isNoOp($answer)) {

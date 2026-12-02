@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\ChatHistory\KanvasHistoryTrimmer;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Users\Models\Users;
@@ -257,7 +258,10 @@ class LoadedHistoryTrimTest extends TestCase
         // Strictly alternating one-word turns, so nothing folds and the token window never binds:
         // exactly the newest $cap rows survive, oldest-first from row 100.
         $this->assertCount($cap, $loaded);
-        $this->assertSame('turn ' . ($total - $cap), (string) $loaded[0]->getContent());
-        $this->assertSame('turn ' . ($total - 1), (string) $loaded[array_key_last($loaded)]->getContent());
+        $this->assertSame('turn ' . ($total - $cap), SentAt::withoutStamps((string) $loaded[0]->getContent()));
+        $this->assertSame(
+            'turn ' . ($total - 1),
+            SentAt::withoutStamps((string) $loaded[array_key_last($loaded)]->getContent()),
+        );
     }
 }

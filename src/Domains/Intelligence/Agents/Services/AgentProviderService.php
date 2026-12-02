@@ -34,6 +34,11 @@ class AgentProviderService
 
     private const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
+    public const string DEFAULT_ATTACHMENT_DESCRIPTION_GEMINI_MODEL = 'gemini-3.1-flash-lite';
+
+    /** Gemini's output ceiling, so an answer that fits on one provider fits on the other. */
+    public const int DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS = 65_536;
+
     private const array KEYED_PROVIDER_CLASSES = [
         AgentLlmProviderEnum::ANTHROPIC->value => KanvasAnthropic::class,
         AgentLlmProviderEnum::OPENAI->value => KanvasOpenAIResponses::class,
@@ -124,8 +129,17 @@ class AgentProviderService
             return null;
         }
 
+        return self::onAppKey($agent, $provider->value, $model);
+    }
+
+    /**
+     * For a job that names its provider and model instead of taking the agent's: the app's key for that
+     * provider applies.
+     */
+    private static function onAppKey(Agent $agent, string $provider, ?string $model): AIProviderInterface
+    {
         return self::makeProvider($agent, [
-            'provider' => $provider->value,
+            'provider' => strtolower($provider),
             'base_uri' => null,
             'key' => null,
             'model' => $model,
@@ -150,7 +164,11 @@ class AgentProviderService
                 ?? BedrockClientService::platformKey()
                 ?? self::missingKey($provider);
 
-            return new KanvasBedrock(BedrockClientService::make($key, $region), $model, $parameters);
+            return new KanvasBedrock(
+                BedrockClientService::make($key, $region),
+                $model,
+                self::withClaudeOutputLimit($parameters, $model, $app),
+            );
         }
 
         $httpClient = new GuzzleHttpClient(
@@ -182,11 +200,12 @@ class AgentProviderService
         if ($provider === AgentLlmProviderEnum::GEMINI) {
             $tenantKey = self::tenantKey($source, $agent->app, $provider);
             $trialKey = $tenantKey === null ? TrialLlmService::geminiKeyFor($app) : null;
+            $model = $trialKey !== null ? TrialLlmService::model() : $model;
 
             return new KanvasGemini(
                 key: $tenantKey ?? $trialKey ?? self::missingKey($provider),
-                model: $trialKey !== null ? TrialLlmService::model() : $model,
-                parameters: self::withGeminiThinking($parameters, $app),
+                model: $model,
+                parameters: self::withGeminiThinking($parameters, $app, $model),
                 httpClient: $httpClient,
             );
         }
@@ -214,13 +233,7 @@ class AgentProviderService
         }
 
         try {
-            return self::makeProvider($agent, [
-                'provider' => AgentLlmProviderEnum::GEMINI->value,
-                'base_uri' => null,
-                'key' => null,
-                'model' => self::geminiModel($agent->app),
-                'parameters' => [],
-            ]);
+            return self::onAppKey($agent, AgentLlmProviderEnum::GEMINI->value, self::geminiModel($agent->app));
         } catch (ValidationException) {
             return null;
         }
@@ -250,18 +263,35 @@ class AgentProviderService
         $provider = Str::trimToNull((string) ($agent->app->get(AgentRunConfigurationEnum::SUMMARY_PROVIDER->value) ?? ''))
             ?? self::resolveProviderEnum($agent)->value;
 
-        return self::makeProvider($agent, [
-            'provider' => $provider,
-            'base_uri' => null,
-            'key' => null,
-            'model' => $model,
-            'parameters' => [],
-        ]);
+        return self::onAppKey($agent, $provider, $model);
     }
 
     public static function summaryProviderOrOwn(Agent $agent): AIProviderInterface
     {
         return self::summaryProvider($agent) ?? self::resolve($agent);
+    }
+
+    /**
+     * The provider that describes the files saved on a conversation: the app's provider on its cheapest
+     * model that reads a picture, unless the app names another (ATTACHMENT_DESCRIPTION_MODEL, optionally
+     * ATTACHMENT_DESCRIPTION_PROVIDER). The agent only carries the app whose keys apply.
+     */
+    public static function attachmentDescriptionProvider(Agent $agent): AIProviderInterface
+    {
+        $app = $agent->app;
+        $provider = AgentLlmProviderEnum::tryFrom(strtolower((string) (
+            Str::trimToNull((string) $app->get(AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_PROVIDER->value))
+            ?? $app->get(ConfigurationEnum::AI_PROVIDER->value)
+        ))) ?? AgentLlmProviderEnum::GEMINI;
+
+        $model = Str::trimToNull((string) $app->get(AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL->value))
+            ?? match ($provider) {
+                AgentLlmProviderEnum::GEMINI => self::DEFAULT_ATTACHMENT_DESCRIPTION_GEMINI_MODEL,
+                AgentLlmProviderEnum::BEDROCK => BedrockClientService::defaultModel(),
+                default => null,
+            };
+
+        return self::onAppKey($agent, $provider->value, $model);
     }
 
     /**
@@ -528,15 +558,43 @@ class AgentProviderService
     }
 
     /**
+     * With no limit in the request Bedrock stops Claude at 4,096 output tokens, thinking included, and a
+     * turn cut there before any text arrives as an empty reply. Other Bedrock models keep their own
+     * default: Nova refuses this one.
+     *
+     * @param array<string, mixed> $parameters
+     * @return array<string, mixed>
+     */
+    private static function withClaudeOutputLimit(array $parameters, string $model, Apps $app): array
+    {
+        if (isset($parameters['maxTokens']) || ! KanvasBedrock::isClaude($model)) {
+            return $parameters;
+        }
+
+        $setting = (int) $app->get(AgentRunConfigurationEnum::MAX_OUTPUT_TOKENS->value);
+        $parameters['maxTokens'] = $setting > 0 ? $setting : self::DEFAULT_CLAUDE_MAX_OUTPUT_TOKENS;
+
+        return $parameters;
+    }
+
+    /**
+     * Flash-Lite does not think and answers 400 to any thinking level or budget.
+     */
+    public static function geminiModelThinks(string $model): bool
+    {
+        return ! str_contains($model, 'flash-lite');
+    }
+
+    /**
      * The request body carries `generationConfig.thinkingConfig`; the app setting fills it when the
      * selected config did not.
      *
      * @param array<string, mixed> $parameters
      * @return array<string, mixed>
      */
-    private static function withGeminiThinking(array $parameters, Apps $app): array
+    private static function withGeminiThinking(array $parameters, Apps $app, string $model): array
     {
-        if (isset($parameters['generationConfig']['thinkingConfig'])) {
+        if (isset($parameters['generationConfig']['thinkingConfig']) || ! self::geminiModelThinks($model)) {
             return $parameters;
         }
 

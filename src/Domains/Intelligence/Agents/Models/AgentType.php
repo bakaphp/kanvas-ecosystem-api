@@ -103,6 +103,21 @@ class AgentType extends BaseModel
         return $record;
     }
 
+    /**
+     * Types are keyed by handler class, the name differs between environments. The app's own row
+     * wins over the platform one at apps_id = 0.
+     */
+    public static function forHandler(string $handler, ?Apps $app = null): ?self
+    {
+        return static::query()
+            ->where('handler', $handler)
+            ->whereIn('apps_id', [0, $app?->getId() ?? 0])
+            ->where('is_active', 1)
+            ->notDeleted()
+            ->orderByDesc('apps_id')
+            ->first();
+    }
+
     public function scopeFromAppOrGlobal(Builder $query, mixed $app = null): Builder
     {
         $app = $app instanceof Apps ? $app : app(Apps::class);

@@ -17,8 +17,8 @@ use Kanvas\Workflow\KanvasActivity;
 
 /**
  * Internal kernel-based channel responder: bind a Rule on Channel + `after-adding-message-to-channel`
- * to get an agent reply on any non-connector channel. Routes through AgentChatKernel (Neuron/Laravel/
- * ADK all work). Rule is_async = 0 runs it inline (blocking).
+ * to get an agent reply on any non-connector channel. Routes through AgentChatKernel (Neuron and
+ * Laravel both work). Rule is_async = 0 runs it inline (blocking).
  */
 #[WorkflowAction(
     name: 'Internal Agent Channel Responder',

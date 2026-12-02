@@ -8,11 +8,10 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsLeadOwnerForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
-use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
-use Kanvas\Intelligence\FollowUp\Enums\FollowUpTypeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
-use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -90,11 +89,8 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
             return $this->noop($payload, guidance: $enabled ? 'Follow-up was already on for this lead.' : 'Follow-up was already off for this lead.');
         }
 
-        $lead->set(
-            IntelligenceModeEnum::AI_FOLLOW_UP->value,
-            $enabled ? FollowUpTypeEnum::LEAD_FOLLOW_UP->value : FollowUpTypeEnum::NO_FOLLOW_UP->value,
-        );
-        new LeadConfigurationService()->setManualFollowUp($lead, $enabled);
+        $trigger = $enabled ? TriggersEnum::FOLLOW_UP_ON : TriggersEnum::FOLLOW_UP_OFF;
+        new ApplyAiModeAction($lead, $trigger->value)->execute();
         $lead->emitLedgerEvent('lead.follow_up.toggled', payload: [
             'stage_id' => $lead->pipeline_stage_id,
             'enabled' => $enabled,

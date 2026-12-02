@@ -20,7 +20,6 @@ use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Agents\Traits\DispatchesAttachmentDescriptionTrait;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Knowledge\Services\KnowledgeComponents;
@@ -49,8 +48,6 @@ use Throwable;
  */
 class BaseAgentChannelReplyAction
 {
-    use DispatchesAttachmentDescriptionTrait;
-
     protected string $messageTypeVerb = 'text';
     protected string $communicationChannel = '';
     protected bool $supportsHumanApproval = false;
@@ -107,8 +104,6 @@ class BaseAgentChannelReplyAction
         if ($message->is_un_response) {
             throw new AgentReplySkippedException('Message is responded previous');
         }
-
-        $this->dispatchAttachmentDescription($this->message, $this->agent, $this->channel);
     }
 
     /**
@@ -263,11 +258,10 @@ class BaseAgentChannelReplyAction
             new MarkLeadMessagesAsRespondedAction($lead, $newMessage, $message)->execute();
             new NotifyLeadStakeholdersService($lead)->onAgentReply($newMessage, isHuman: false);
 
-            // ADK is left alone: its remote memory depends on the per-protocol channel only.
             // Internal channels (the rep talking to the agent about the lead) opt out through
             // $mirrorsReplyToLeadChannels: that chatter is not a delivery and must not land in
             // the customer-facing lead conversation.
-            if ($this->mirrorsReplyToLeadChannels && ! $this->agent->isAdk()) {
+            if ($this->mirrorsReplyToLeadChannels) {
                 new LeadChannelService()->recordOnLeadAndPerson($newMessage, $lead, $user);
             }
         }

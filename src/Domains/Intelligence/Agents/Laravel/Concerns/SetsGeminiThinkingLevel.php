@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Laravel\Concerns;
 
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Laravel\Ai\Enums\Lab;
 use Override;
 
@@ -31,13 +32,13 @@ trait SetsGeminiThinkingLevel
     }
 
     /**
-     * Flash-Lite does not think and answers 400 to any level; Gemini 3 models take `minimal`; the
-     * 2.5 models reject `minimal`, and `low` is the cheapest level they accept.
+     * A model that does not think takes no level; Gemini 3 models take `minimal`; the 2.5 models reject
+     * `minimal`, and `low` is the cheapest level they accept.
      */
     private static function thinkingLevelFor(string $model): ?string
     {
         return match (true) {
-            str_contains($model, 'flash-lite') => null,
+            ! AgentProviderService::geminiModelThinks($model) => null,
             str_starts_with($model, 'gemini-3') => 'minimal',
             default => 'low',
         };

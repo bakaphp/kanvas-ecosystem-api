@@ -70,7 +70,7 @@ class BankStatementCsvParserService
      * The likely header and a few rows under it, for a file no mapping recognises — what the agent needs
      * to propose a mapping.
      *
-     * @return array{header: list<string>, sample_rows: list<list<string>>}
+     * @return array{header: list<string>, sample_rows: list<list<string>>, rows: int}
      */
     public function peek(string $contents): array
     {

@@ -69,7 +69,7 @@ class CreateAgentTypeCommand extends Command
 
         $provider = $this->choice(
             'Provider',
-            ['laravel', 'neuron', 'openclaw', 'adk'],
+            ['laravel', 'neuron', 'openclaw'],
             0
         );
 

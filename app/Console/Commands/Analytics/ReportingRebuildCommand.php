@@ -8,6 +8,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
+use Kanvas\Analytics\Reporting\Contracts\ReportDefinitionInterface;
 use Kanvas\Analytics\Reporting\Services\ReportRefreshService;
 use Kanvas\Analytics\Reporting\Services\ReportSchemaService;
 use Kanvas\Analytics\Reporting\Support\ReportRegistry;
@@ -40,17 +41,15 @@ class ReportingRebuildCommand extends Command
         // Operates on one app; Bouncer scope leaks between runs without this.
         $this->overwriteAppService($app);
 
-        $registry = new ReportRegistry();
-        $schema = new ReportSchemaService();
-        $refresh = new ReportRefreshService($schema);
-
-        $definitions = $registry->for($app);
+        $definitions = $this->definitions($app);
 
         if ($definitions === []) {
             $this->warn('No reporting models registered for app ' . $app->getId());
 
             return self::SUCCESS;
         }
+
+        $failed = 0;
 
         foreach ($this->companies($app) as $company) {
             foreach ($definitions as $definition) {
@@ -64,15 +63,10 @@ class ReportingRebuildCommand extends Command
                     continue;
                 }
 
-                $startedAt = date('Y-m-d H:i:s');
-
+                // One report's bad row must not leave every report and company after it stale, so a
+                // failure is counted and the run carries on.
                 try {
-                    $schema->sync($definition, $app->getId());
-                    $written = $refresh->refresh($definition, $app, $company);
-
-                    $pruned = $this->option('no-prune')
-                        ? 0
-                        : $refresh->pruneStale($definition, $app, $company, $startedAt);
+                    [$written, $pruned] = $this->rebuild($definition, $app, $company);
 
                     $this->info(sprintf(
                         '  company %-8d %-14s %d rows, %d stale removed',
@@ -82,14 +76,51 @@ class ReportingRebuildCommand extends Command
                         $pruned
                     ));
                 } catch (Throwable $e) {
-                    $this->error(sprintf('  company %d %s failed: %s', $company->getId(), $definition->model(), $e->getMessage()));
-
-                    return self::FAILURE;
+                    $failed++;
+                    $this->error(sprintf(
+                        '  company %d %s failed: %s',
+                        $company->getId(),
+                        $definition->model(),
+                        $e->getMessage()
+                    ));
                 }
             }
         }
 
+        if ($failed > 0) {
+            $this->error(sprintf('%d report rebuild(s) failed; every other one ran.', $failed));
+
+            return self::FAILURE;
+        }
+
         return self::SUCCESS;
+    }
+
+    /**
+     * @return array<string, ReportDefinitionInterface>
+     */
+    protected function definitions(Apps $app): array
+    {
+        return new ReportRegistry()->for($app);
+    }
+
+    /**
+     * @return array{0: int, 1: int} rows written, stale rows removed
+     */
+    protected function rebuild(RefreshableReportInterface $definition, Apps $app, Companies $company): array
+    {
+        $schema = new ReportSchemaService();
+        $refresh = new ReportRefreshService($schema);
+        $startedAt = date('Y-m-d H:i:s');
+
+        $schema->sync($definition, $app->getId());
+        $written = $refresh->refresh($definition, $app, $company);
+
+        $pruned = $this->option('no-prune')
+            ? 0
+            : $refresh->pruneStale($definition, $app, $company, $startedAt);
+
+        return [$written, $pruned];
     }
 
     /**

@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\ReadMessageContentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddDealNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddOrganizationNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddPeopleToCampaignTool;
@@ -55,8 +56,10 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReassignLeadOwnerTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadAiModeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadContactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadCustomFieldsTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadLotTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadStatusTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetOrganizationAddressTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetOrganizationCustomFieldsTool;
@@ -139,12 +142,14 @@ class SalesManagerAgent extends SystemUserAgent
         $core[] = new SetLeadStatusTool()->withContext($app, $company, $user);
         $core[] = new AddLeadNoteTool()->withContext($app, $company, $user);
         $core[] = new TagLeadTool()->withContext($app, $company, $user);
+        $core[] = new SetLeadLotTool()->withContext($app, $company, $user);
         $core[] = new FindPersonTool()->withContext($app, $company, $user);
         $core[] = new FindPeopleBulkTool()->withContext($app, $company, $user);
         $core[] = new ListPeopleTool()->withContext($app, $company, $user);
         $core[] = new GetPersonTool()->withContext($app, $company, $user);
         $core[] = new AddPersonNoteTool()->withContext($app, $company, $user);
         $core[] = new AddOrganizationNoteTool()->withContext($app, $company, $user);
+        $core[] = new AddDealNoteTool()->withContext($app, $company, $user);
         $core[] = new ReadLeadActivityTool()->withContext($app, $company, $user, $agent);
         $core[] = new ReadPersonActivityTool()->withContext($app, $company, $user, $agent);
         $core[] = new ReadOrganizationActivityTool()->withContext($app, $company, $user, $agent);
@@ -171,6 +176,13 @@ class SalesManagerAgent extends SystemUserAgent
         // A rep's own drip on a lead is a sales-manager capability, not teammate plumbing: any other
         // system-user agent gets these four from the catalog, by grant.
         $core = [...$core, ...$this->leadFollowUpPlanTools($agent, $this->requestingHuman() ?? $user)];
+
+        $core[] = new SetLeadAiModeTool()->withContext(
+            $this->app,
+            $this->company,
+            $this->requestingHuman() ?? $user,
+            $agent,
+        );
 
         return $this->mergeRegisteredTools(
             $core,

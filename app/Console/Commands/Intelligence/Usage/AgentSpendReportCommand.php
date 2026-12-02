@@ -27,9 +27,6 @@ use Kanvas\Intelligence\Agents\Services\ModelPricingCalculator;
  * The snapshot side is partitioned by `source`, NOT by agent_deployment_id: hosted Claude writes a
  * null deployment, so filtering on the FK drops it silently. Excluding the neuron/laravel sources is
  * what prevents double-counting the rollup of the same turns read live above.
- *
- * Blind spot worth stating out loud: ADK is in-process but metered by Google, so it writes neither
- * side and cannot appear here at all.
  */
 class AgentSpendReportCommand extends Command
 {
@@ -351,8 +348,6 @@ class AgentSpendReportCommand extends Command
                 number_format($unpriced)
             ));
         }
-
-        $this->line('<comment>ADK agents are metered by Google and record nothing locally, so they are absent.</comment>');
     }
 
     /**
