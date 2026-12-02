@@ -8,17 +8,15 @@ use Baka\Http\SafeUrlFetcher;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Laravel\Ai\Files\Document;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use Override;
 use RuntimeException;
 use Throwable;
-
-use function Laravel\Ai\agent;
 
 /**
  * One structured multimodal call extracts and classifies a document, on the app's provider
@@ -26,6 +24,8 @@ use function Laravel\Ai\agent;
  * fallback when that one cannot be reached.
  *
  * The bytes are fetched through SafeUrlFetcher and their type is read from them, never from `file_type`.
+ * The call is a StructuredRead: it names an output limit and refuses an answer cut off at it, because a long
+ * PO cut short comes back as a PO with no lines.
  *
  * Any failure (fetch, unsupported type, every provider down) raises: ProcessAccountingPdfAction stamps
  * `status=failed` on the log row and reports it. Sending the document again reads it again.
@@ -60,8 +60,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
         $llm = AgentProviderService::llmForApp($pdf->app, $this->modelOverride);
 
         try {
-            /** @var StructuredAgentResponse $response */
-            $response = agent(
+            $response = StructuredRead::of(
                 schema: fn ($s) => [
                     'document_type' => $s->string()
                         ->enum([
@@ -132,11 +131,12 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
                             ])),
                     ]),
                 ],
-            )->prompt(
+                app: $pdf->app,
+            )->promptOn(
+                $llm,
                 $prompt,
-                attachments: [Document::fromBase64(base64_encode($bytes), $mimeType)],
-                provider: $llm->providers(),
-                timeout: $this->timeoutSeconds,
+                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                $this->timeoutSeconds,
             );
         } catch (Throwable $e) {
             throw new RuntimeException(
@@ -293,7 +293,7 @@ PROMPT;
     }
 
     /**
-     * Convert the schema-validated dict from `agent()->structured` into the typed result. Defensive
+     * Convert the schema-validated dict from the structured answer into the typed result. Defensive
      * lookups stay because the schema's `->required()` only applies to top-level keys; nested
      * fields default to empty when not present.
      *

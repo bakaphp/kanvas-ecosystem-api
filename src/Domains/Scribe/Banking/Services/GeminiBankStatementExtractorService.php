@@ -10,18 +10,16 @@ use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\Banking\Contracts\BankStatementExtractorInterface;
 use Kanvas\Scribe\Banking\DataTransferObject\BankStatementLine;
 use Kanvas\Scribe\Banking\DataTransferObject\ParsedBankStatement;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
 use Laravel\Ai\Files\Document;
-use Laravel\Ai\Responses\StructuredAgentResponse;
 use Override;
 use RuntimeException;
 use Throwable;
-
-use function Laravel\Ai\agent;
 
 /**
  * One structured call per statement on the app's provider, the same transport the accounting inbox
@@ -50,8 +48,7 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
         $llm = AgentProviderService::llmForApp($this->app, $this->model);
 
         try {
-            /** @var StructuredAgentResponse $response */
-            $response = agent(
+            $response = StructuredRead::of(
                 schema: fn ($s) => [
                     'account_number' => $s->string()->description('Account number as printed (masked digits are fine). Empty when not shown.'),
                     'currency' => $s->string()->description('ISO 4217 currency of the account (DOP, USD, EUR). RD$ is DOP.'),
@@ -70,12 +67,12 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
                             'running_balance' => $s->number()->description('The balance column after this row, when printed.'),
                         ])),
                 ],
-            )->prompt(
+                app: $this->app,
+            )->promptOn(
+                $llm,
                 self::PROMPT,
-                attachments: [Document::fromBase64(base64_encode($bytes), $mimeType)],
-                provider: $llm->provider(),
-                model: $llm->model,
-                timeout: $this->timeoutSeconds,
+                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                $this->timeoutSeconds,
             );
         } catch (Throwable $e) {
             throw new RuntimeException('Bank statement extraction failed: ' . $e->getMessage(), previous: $e);
