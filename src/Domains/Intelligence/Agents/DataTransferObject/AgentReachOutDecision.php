@@ -29,19 +29,26 @@ final class AgentReachOutDecision extends Data
 
     /**
      * How the shape is asked for, in the turn that asks for the message.
+     *
+     * @param bool $mayDecline false once a message for the lead is filed on another channel: the
+     *                         question of whether to write is settled, only this channel's message is asked for
      */
-    public static function instruction(bool $withSubject): string
+    public static function instruction(bool $withSubject, bool $mayDecline = true): string
     {
         $send = $withSubject
             ? '{"send": true, "subject": "<concise email subject>", "response": "<the email body>"}'
             : '{"send": true, "response": "<the message>"}';
 
-        return 'Your answer is a decision, not the message: reply with one JSON object and nothing else. '
+        $asked = 'Your answer is a decision, not the message: reply with one JSON object and nothing else. '
             . 'To send, ' . $send . ': "response" is delivered to the customer exactly as written'
-            . ($withSubject ? ', and the subject line stays out of the body' : '') . '. '
-            . 'If this customer should not be written to, {"send": false, "reason": "<why, for the team>", '
-            . '"customer_asked_no_contact": <true only when the customer asked not to be contacted>}: '
-            . 'nothing is sent and the reason goes to the lead\'s owner.';
+            . ($withSubject ? ', and the subject line stays out of the body' : '') . '. ';
+
+        return $mayDecline
+            ? $asked . 'If this customer should not be written to, {"send": false, "reason": "<why, for the team>", '
+                . '"customer_asked_no_contact": <true only when the customer asked not to be contacted>}: '
+                . 'nothing is sent and the reason goes to the lead\'s owner.'
+            : $asked . 'A message to this customer is already on its way on another channel, so this one is '
+                . 'only about what to write here.';
     }
 
     /**

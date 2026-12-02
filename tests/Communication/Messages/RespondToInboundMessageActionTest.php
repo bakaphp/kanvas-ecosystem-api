@@ -36,7 +36,6 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Approvals\AgentMessageApprovalHandler;
 use Kanvas\Social\Messages\Models\Message;
-use Kanvas\Social\Messages\Support\HeldDraft;
 use Kanvas\Social\Messages\Support\MessageApproval;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\StatusEnum;
@@ -790,27 +789,6 @@ final class RespondToInboundMessageActionTest extends TestCase
         $this->assertSame('Edited by a person', $this->transport->sent[0]['text']);
         $this->assertSame('ana@customer.test', $this->transport->sent[0]['to']);
         $this->assertSame($draft->getId(), (int) Delivery::query()->where('connection_id', $connection->getId())->sole()->message_id);
-    }
-
-    // The approval mode is a company setting every paratest process reads.
-    #[Group('serial')]
-    public function testADraftTakenBackCannotBeApprovedIntoGoingOut(): void
-    {
-        $this->currentCompany()->set(IntelligenceConfigurationEnum::AGENT_AI_MODE->value, IntelligenceModeEnum::APPROVAL->value);
-        $connection = $this->connection('fake', 'sales@kanvas.test');
-        [$channel, $inbound] = $this->emailOn($connection, 'ana@customer.test');
-        $this->respond($channel, $inbound);
-        $draft = Message::getById($channel->fresh()->last_message_id, $this->currentApp());
-        $shownToTheApprover = Message::getById($draft->getId(), $this->currentApp());
-
-        HeldDraft::withdraw($draft);
-
-        try {
-            new ApproveAgentMessageAction($shownToTheApprover)->execute();
-            $this->fail('a withdrawn draft was approved');
-        } catch (ValidationException) {
-            $this->assertSame([], $this->transport->sent);
-        }
     }
 
     // The approval mode is a company setting every paratest process reads.

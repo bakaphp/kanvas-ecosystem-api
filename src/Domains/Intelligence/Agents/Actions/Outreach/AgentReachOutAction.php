@@ -22,7 +22,6 @@ use Kanvas\Intelligence\Notifications\LeadNotification;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Social\Messages\Models\Message;
-use Kanvas\Social\Messages\Support\HeldDraft;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
@@ -92,16 +91,15 @@ class AgentReachOutAction
 
     /**
      * How a run that wrote to nobody shows in the workflow history: a decline is a skipped run, a
-     * reach-out that failed on every channel a failed one. Null leaves the run as it is, which
-     * includes a decline that came after a message had already left.
+     * reach-out that failed on every channel a failed one. Null leaves the run as it is.
      *
      * @param array<string, mixed> $result what this action returned
      */
     public static function workflowStatusOf(array $result): ?StatusEnum
     {
-        return match ($result['status'] ?? null) {
-            AgentReachOutConfigEnum::STATUS_SKIPPED => ($result['declined'] ?? false) ? StatusEnum::SKIPPED : null,
-            AgentReachOutConfigEnum::STATUS_FAILED => StatusEnum::FAILED,
+        return match (true) {
+            ($result['declined'] ?? false) === true => StatusEnum::SKIPPED,
+            ($result['status'] ?? null) === AgentReachOutConfigEnum::STATUS_FAILED => StatusEnum::FAILED,
             default => null,
         };
     }
@@ -197,7 +195,6 @@ class AgentReachOutAction
         /** @var array<string, Message> $outbounds the message this run filed for each channel */
         $outbounds = [];
         $errors = [];
-        $declined = null;
         $unreadAnswer = false;
         $deferDelivery = $this->deferDelivery ?? $this->lead->isAiSupport();
 
@@ -210,15 +207,15 @@ class AgentReachOutAction
                     recipient: $pair['recipient'],
                     deferDelivery: $deferDelivery,
                     from: isset($this->params['from']) ? (string) $this->params['from'] : null,
+                    // The first answer decides for the lead. Once a message is filed nobody is asked
+                    // again whether to write, so a filed message never has to be taken back.
+                    mayDecline: $outbounds === [],
                 )->execute();
             } catch (AgentReachOutNotSentException $e) {
                 $this->keepUnsentAnswer($pair['channel_type'], $e);
 
-                // A decision not to write to this customer is about the customer, not the channel.
                 if ($e->decision !== null) {
-                    $declined = $e->decision;
-
-                    break;
+                    return $this->declined($agent, $e->decision);
                 }
 
                 $unreadAnswer = true;
@@ -229,22 +226,7 @@ class AgentReachOutAction
             }
         }
 
-        $decline = [];
-
-        if ($declined !== null) {
-            $outbounds = $this->withdrawWhatHasNotLeft($outbounds);
-            $decline = $this->declined($agent, $declined, array_keys($outbounds));
-        }
-
         if ($outbounds === []) {
-            if ($declined !== null) {
-                return [
-                    ...$this->skip('agent_declined: ' . $declined->reason, 'The agent declined to reach out'),
-                    ...$decline,
-                    'agent_id' => $agentId,
-                ];
-            }
-
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_FAILED);
             $this->lead->set(AgentReachOutConfigEnum::LAST_ERROR->value, json_encode($errors));
 
@@ -271,8 +253,7 @@ class AgentReachOutAction
             $messages
         ));
 
-        // After a decline only what already left is here, whatever the run set out to do.
-        if ($deferDelivery && $declined === null) {
+        if ($deferDelivery) {
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SCHEDULED);
             $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, []);
 
@@ -306,21 +287,17 @@ class AgentReachOutAction
             )),
             'message_ids_scheduled' => [],
             'errors' => $errors,
-            ...$decline,
         ];
     }
 
     /**
-     * The agent decided this customer should not be written to: the owner hears why. A message that
-     * already left on an earlier channel cannot be recalled, so the owner is told that too. Follow-up
-     * stays as it was unless the customer asked not to be contacted: any other reason (nothing to
-     * offer yet, a person should call first) is about this message, not about the lead.
+     * Nobody is written to, and the owner hears why. Follow-up stays as it was unless the customer
+     * asked not to be contacted: any other reason (nothing to offer yet, a person should call first)
+     * is about this message, not about the lead.
      *
-     * @param list<string> $alreadySentOn the channels a message had left on before the decline
-     *
-     * @return array{declined: true, reason: string, follow_up_turned_off: bool}
+     * @return array<string, mixed>
      */
-    private function declined(Agent $agent, AgentReachOutDecision $decision, array $alreadySentOn): array
+    private function declined(Agent $agent, AgentReachOutDecision $decision): array
     {
         $followUpTurnedOff = $decision->customerAskedNoContact
             && ! new LeadFollowUpEligibilityService()->aiFollowUpDisabled($this->lead);
@@ -331,33 +308,16 @@ class AgentReachOutAction
 
         $this->tellTheOwner(
             $agent,
-            $decision->reason
-                . ($followUpTurnedOff ? ' Follow-up was turned off for this lead.' : '')
-                . ($alreadySentOn !== []
-                    ? ' The ' . implode(' and ', $alreadySentOn) . ' message had already gone out.'
-                    : '')
+            $decision->reason . ($followUpTurnedOff ? ' Follow-up was turned off for this lead.' : '')
         );
 
         return [
+            ...$this->skip('agent_declined: ' . $decision->reason, 'The agent declined to reach out'),
             'declined' => true,
-            'reason' => (string) $decision->reason,
+            'reason' => $decision->reason,
             'follow_up_turned_off' => $followUpTurnedOff,
+            'agent_id' => $agent->getId(),
         ];
-    }
-
-    /**
-     * A decline is for the lead, whichever channel it came on. A message still held, for support
-     * mode's delay or for a person's approval, is taken back so it cannot go out later; one that
-     * already left stays. Settled with whoever delivers it (HeldDraft): the turn that declined took
-     * its time, and what this run filed may have been sent meanwhile.
-     *
-     * @param array<string, Message> $outbounds
-     *
-     * @return array<string, Message> the messages known to have left, as they are now
-     */
-    private function withdrawWhatHasNotLeft(array $outbounds): array
-    {
-        return array_filter(array_map(HeldDraft::withdraw(...), $outbounds));
     }
 
     /**

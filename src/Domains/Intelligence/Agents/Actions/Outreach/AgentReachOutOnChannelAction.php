@@ -46,6 +46,7 @@ class AgentReachOutOnChannelAction
         protected readonly string $recipient,
         protected readonly bool $deferDelivery = false,
         protected readonly ?string $from = null,
+        protected readonly bool $mayDecline = true,
     ) {
     }
 
@@ -230,7 +231,15 @@ class AgentReachOutOnChannelAction
                 ?? throw AgentReachOutNotSentException::unreadable($answer);
         }
 
-        return $decision->send ? $decision : throw AgentReachOutNotSentException::declined($decision, $answer);
+        if ($decision->send) {
+            return $decision;
+        }
+
+        // Not on offer once another channel's message is filed: a refusal there is one more answer
+        // that is not a message, and the first answer stands.
+        throw $this->mayDecline
+            ? AgentReachOutNotSentException::declined($decision, $answer)
+            : AgentReachOutNotSentException::unreadable($answer);
     }
 
     /**
@@ -241,7 +250,7 @@ class AgentReachOutOnChannelAction
         return sprintf(
             'Send the first reach-out %s message to this lead now. Use get_lead_ref to load context. ',
             $this->channelType,
-        ) . $this->whatThisLeadIs() . AgentReachOutDecision::instruction(withSubject: $this->isEmail());
+        ) . $this->whatThisLeadIs() . AgentReachOutDecision::instruction($this->isEmail(), $this->mayDecline);
     }
 
     /**
