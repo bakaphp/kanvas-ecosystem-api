@@ -54,14 +54,15 @@ class CreditApplication extends Data
     }
 
     /**
-     * Build from the submitted credit-app form data.
+     * Build from the submitted credit-app form data. The business credit app has no `housing`
+     * section and no SSN: its legal address sits under `personal` and the tax id stands in.
      *
      * @param array<string, mixed> $formData the `message['data']['form']` array
      */
     public static function fromMultiple(array $formData, People $people): self
     {
         $personal = $formData['personal'] ?? [];
-        $housing = $formData['housing'] ?? [];
+        $housing = $formData['housing'] ?? $personal;
         $financial = $formData['financial'] ?? [];
 
         $employmentDuration = DateHelper::parseDuration($financial['years_at_current_employment'] ?? '');
@@ -73,7 +74,8 @@ class CreditApplication extends Data
 
         return new self(
             name: $name !== '' ? $name : $people->getName(),
-            ssn: (string) ($personal['ssn'] ?? ''),
+            ssn: Str::trimToNull((string) ($personal['ssn'] ?? ''))
+                ?? (string) Str::trimToNull((string) ($personal['tax_id'] ?? '')),
             address: self::normalizeStreet($housing['address'] ?? ''),
             city: self::normalizeCity($housing['city'] ?? null),
             state: self::normalizeState($housing['state'] ?? null),
