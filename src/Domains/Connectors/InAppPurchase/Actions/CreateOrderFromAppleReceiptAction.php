@@ -491,12 +491,7 @@ class CreateOrderFromAppleReceiptAction extends CreateOrderFromReceiptActionBase
         ?CashierSubscription $subscription
     ): void {
         $appsStripeCustomer = AppsStripeCustomer::updateOrCreate(
-            [
-                'apps_id' => $this->app->getId(),
-                'companies_id' => 0,
-                'users_id' => $this->user->getId(),
-                'provider' => StoreProviderEnum::APPLE->value,
-            ],
+            $this->storeCustomerKey($this->app, $this->user->getId(), StoreProviderEnum::APPLE),
             [
                 'stripe_id' => $metadata['original_transaction_id'],
                 'config' => [
@@ -511,11 +506,12 @@ class CreateOrderFromAppleReceiptAction extends CreateOrderFromReceiptActionBase
         $cancellationDate = $this->toCarbon($metadata['cancellation_date']);
         $status = $this->resolveAppleSubscriptionStatus($cancellationDate, $expiresDate);
 
-        $subscription ??= new CashierSubscription();
-        $subscription->apps_stripe_customer_id = $appsStripeCustomer->getId();
-        $subscription->type = StoreProviderEnum::APPLE->value . ':' . $metadata['product_id'];
-        $subscription->stripe_id = $metadata['original_transaction_id'];
-        $subscription->stripe_price = $metadata['product_id'];
+        $subscription = $this->assignStoreLineage(
+            $subscription,
+            $appsStripeCustomer,
+            $metadata['original_transaction_id'],
+            $metadata['product_id']
+        );
         $subscription->stripe_status = $status->value;
         $subscription->quantity = $metadata['quantity'];
         // A refund ends access at the refund date; the future expiry would keep Cashier's active() true.

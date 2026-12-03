@@ -239,12 +239,7 @@ class CreateOrderFromGoogleReceiptAction extends CreateOrderFromReceiptActionBas
         $subscriptionExternalId = $receipt['purchaseToken'];
 
         $appsStripeCustomer = AppsStripeCustomer::updateOrCreate(
-            [
-                'apps_id' => $this->app->getId(),
-                'companies_id' => 0,
-                'users_id' => $this->user->getId(),
-                'provider' => StoreProviderEnum::GOOGLE_PLAY->value,
-            ],
+            $this->storeCustomerKey($this->app, $this->user->getId(), StoreProviderEnum::GOOGLE_PLAY),
             [
                 'stripe_id' => $subscriptionExternalId,
                 'config' => [
@@ -255,11 +250,12 @@ class CreateOrderFromGoogleReceiptAction extends CreateOrderFromReceiptActionBas
             ]
         );
 
-        $subscription ??= new CashierSubscription();
-        $subscription->apps_stripe_customer_id = $appsStripeCustomer->getId();
-        $subscription->type = StoreProviderEnum::GOOGLE_PLAY->value . ':' . $receipt['productId'];
-        $subscription->stripe_id = $subscriptionExternalId;
-        $subscription->stripe_price = $receipt['productId'];
+        $subscription = $this->assignStoreLineage(
+            $subscription,
+            $appsStripeCustomer,
+            $subscriptionExternalId,
+            $receipt['productId']
+        );
         $subscription->quantity = 1;
         GooglePlayBillingService::applyPurchaseState($subscription, $subscriptionPurchase, $receipt['productId']);
         $subscription->saveOrFail();
