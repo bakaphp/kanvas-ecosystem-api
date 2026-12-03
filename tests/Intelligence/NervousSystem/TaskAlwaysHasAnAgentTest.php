@@ -96,7 +96,7 @@ class TaskAlwaysHasAnAgentTest extends TestCase
         new UpdateTaskStatusAction(
             task: $question,
             newStatus: TaskStatusEnum::DONE,
-            result: ['worker_summary' => 'The app is a private health-records timeline.'],
+            result: ['worker_summary' => 'The app is a private recipe book.'],
         )->execute();
         new ResumeParentTaskJob($this->outcomeOf($question))->handle();
 
@@ -105,7 +105,7 @@ class TaskAlwaysHasAnAgentTest extends TestCase
             fn (WakeAgentForProjectJob $job): bool => $job->reason === WakeAgentForProjectJob::REASON_CHILD_OUTCOME
                 && $job->wakeAgent?->getId() === $pm->getId()
                 && $job->aboutPlan?->getId() === $plan->getId()
-                && str_contains((string) $job->triggerMessage, 'private health-records timeline'),
+                && str_contains((string) $job->triggerMessage, 'private recipe book'),
         );
         Bus::assertNotDispatched(WakeAgentForPlanJob::class);
         Bus::assertNotDispatched(RunTaskWorkerJob::class);

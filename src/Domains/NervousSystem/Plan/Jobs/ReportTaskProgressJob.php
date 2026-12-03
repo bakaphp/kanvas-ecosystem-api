@@ -104,7 +104,12 @@ class ReportTaskProgressJob implements ShouldQueue
         $plan = $this->task->plan;
         $this->overwriteAppService($plan->app);
 
-        $this->alsoPostToOriginConversation($plan, $this->line, 'task-progress', mention: false);
+        $this->alsoPostToOriginConversation(
+            $plan,
+            $this->line,
+            'task-progress',
+            mention: false
+        );
 
         $this->task->emitLedgerEvent('plan.task.progress_reported', payload: [
             'task_id' => $this->task->getId(),

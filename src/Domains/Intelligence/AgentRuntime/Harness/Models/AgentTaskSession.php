@@ -285,11 +285,13 @@ class AgentTaskSession extends BaseModel
      */
     public function minutesSinceLastMessage(): ?int
     {
-        if ($this->last_message_at === null) {
-            return null;
-        }
+        return $this->last_message_at !== null ? self::minutesSince((int) $this->last_message_at) : null;
+    }
 
-        return max(0, intdiv(Carbon::now()->getTimestampMs() - $this->last_message_at, 60_000));
+    /** Whole minutes since an epoch-milliseconds stamp, the runtime's unit and the one the run keeps. */
+    public static function minutesSince(int $epochMs): int
+    {
+        return max(0, intdiv(Carbon::now()->getTimestampMs() - $epochMs, 60_000));
     }
 
     public function scopeLive(Builder $query): Builder

@@ -55,10 +55,10 @@ class FactoryServeClient implements CodingFactory
 
         if ($taskRun) {
             $args[] = '--task';
-        }
 
-        if ($taskRun && $branch !== null) {
-            array_push($args, '--branch', $branch);
+            if ($branch !== null) {
+                array_push($args, '--branch', $branch);
+            }
         }
 
         if ($name !== null) {

@@ -115,10 +115,14 @@ class PollHarnessSessionJob implements ShouldQueue
         if ($tick->status === HarnessStatusEnum::RUNNING) {
             $silence = new RecoverSilentHarnessRunAction($session, $tick)->execute();
 
+            if ($silence !== null && $session->isChat()) {
+                $this->stopChatTurn($session, 'silence limit');
+
+                return;
+            }
+
             if ($silence !== null) {
-                $session->isChat()
-                    ? $this->stopChatTurn($session, 'silence limit')
-                    : $this->fail($session, $silence, HarnessStatusEnum::FAILED);
+                $this->fail($session, $silence, HarnessStatusEnum::FAILED);
 
                 return;
             }

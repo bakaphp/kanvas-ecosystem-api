@@ -309,7 +309,7 @@ class LaunchCodingChatJob implements ShouldQueue
     /**
      * A task run works in the one checkout a person or a chat uses, so a checkout someone holds is waited
      * for like the Mac itself, never a failure. A finished run of ours still holding it (its release never
-     * reached the Mac) is released first: a release commits what a run left uncommitted, so nothing is lost.
+     * reached the Mac) is released first: a release stashes what a run left uncommitted, so nothing is lost.
      */
     private function waitForTheCheckout(AgentTaskSession $session, CheckoutInUseException $e): void
     {
@@ -337,10 +337,11 @@ class LaunchCodingChatJob implements ShouldQueue
         }
 
         $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
+        $holderNotice = new CheckoutHolderNotice($session, $e->holder)->message();
         $this->tellTheOrchestrator(
             $session,
             TaskProgressEnum::WAITING_FOR_FACTORY,
-            'is waiting for its checkout on the factory Mac. ' . new CheckoutHolderNotice($session, $e->holder)->message(),
+            'is waiting for its checkout on the factory Mac. ' . $holderNotice,
         );
         self::dispatch($this->app, $this->sessionId, $this->instruction)
             ->delay(Carbon::now()->addSeconds(self::TURN_CHECK_SECONDS));

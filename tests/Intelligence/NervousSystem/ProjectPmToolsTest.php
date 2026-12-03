@@ -613,11 +613,11 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $records = $this->projectFor($agent, $app, $company, $user, 'Health Records App');
-        $this->projectFor($agent, $app, $company, $user, 'Fit Maxxing App');
+        $records = $this->projectFor($agent, $app, $company, $user, 'Recipe Book App');
+        $this->projectFor($agent, $app, $company, $user, 'Budget Tracker App');
         $session = $this->conversationWith($agent, $user);
 
-        $result = $this->switchProject($agent, $session)('health-records-app');
+        $result = $this->switchProject($agent, $session)('recipe-book-app');
 
         $this->assertTrue($result['success']);
         $this->assertSame($records->getId(), $result['project_id']);
@@ -628,7 +628,7 @@ class ProjectPmToolsTest extends TestCase
         $instructions = $pm->instructions();
 
         $this->assertStringContainsString('CURRENT PROJECT (authoritative', $instructions);
-        $this->assertStringContainsString('Health Records App', $instructions);
+        $this->assertStringContainsString('Recipe Book App', $instructions);
         $this->assertStringNotContainsString('YOU MANAGE SEVERAL PROJECTS', $instructions);
     }
 
@@ -636,15 +636,15 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $records = $this->projectFor($agent, $app, $company, $user, 'Health Records App');
-        $fit = $this->projectFor($agent, $app, $company, $user, 'Fit Maxxing App');
+        $records = $this->projectFor($agent, $app, $company, $user, 'Recipe Book App');
+        $fit = $this->projectFor($agent, $app, $company, $user, 'Budget Tracker App');
         $switch = $this->switchProject($agent, $this->conversationWith($agent, $user));
 
-        $this->assertSame($fit->getId(), $switch('Fit Maxxing')['project_id']);
+        $this->assertSame($fit->getId(), $switch('Budget Tracker')['project_id']);
         $this->assertSame($records->getId(), $switch('#' . $records->getId())['project_id']);
         $this->assertSame(
             $fit->getId(),
-            $switch('the fit maxxing project')['project_id'] ?? null,
+            $switch('the budget tracker project')['project_id'] ?? null,
             'words around the name'
         );
     }
@@ -683,17 +683,17 @@ class ProjectPmToolsTest extends TestCase
         $this->assertNull(ConversationProject::of($session, $agent));
     }
 
-    /** "Create the Fit Maxxing project" and every turn after it works there, without a "check X". */
+    /** "Create the Budget Tracker project" and every turn after it works there, without a "check X". */
     public function testAProjectThePmOpensBecomesTheConversationsProject(): void
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $this->projectFor($agent, $app, $company, $user, 'Health Records App');
+        $this->projectFor($agent, $app, $company, $user, 'Recipe Book App');
         $session = $this->conversationWith($agent, $user);
 
         $created = new CreateNervousSystemProjectTool($agent, $session)
             ->withContext($app, $company, $user)
-            ->__invoke(title: 'Fit Maxxing App', objective: 'Ship Fit Maxxing on iOS and Android.');
+            ->__invoke(title: 'Budget Tracker App', objective: 'Ship Budget Tracker on iOS and Android.');
 
         $this->assertSame($created['project_id'], ConversationProject::of($session, $agent)?->getId());
     }
@@ -714,7 +714,12 @@ class ProjectPmToolsTest extends TestCase
 
     private function switchProject(Agent $agent, Session $session): SwitchProjectTool
     {
-        return new SwitchProjectTool($session)->withContext($agent->app, $agent->company, $agent->user, $agent);
+        return new SwitchProjectTool($session)->withContext(
+            $agent->app,
+            $agent->company,
+            $agent->user,
+            $agent
+        );
     }
 
     /**

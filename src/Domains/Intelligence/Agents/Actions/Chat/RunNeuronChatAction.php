@@ -732,35 +732,38 @@ class RunNeuronChatAction
      */
     private function isProviderSetupProblem(Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if ($current instanceof BedrockRuntimeException) {
-                return in_array($current->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
-            }
-        }
+        $bedrock = $this->causeOf($e, BedrockRuntimeException::class);
 
-        return false;
+        return $bedrock instanceof BedrockRuntimeException
+            && in_array($bedrock->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
     }
 
     private function modelUnavailable(Throwable $e): ?AgentModelUnavailableException
     {
+        $cause = $this->causeOf($e, AgentModelUnavailableException::class);
+
+        return $cause instanceof AgentModelUnavailableException ? $cause : null;
+    }
+
+    private function isDuplicateEntryError(Throwable $e): bool
+    {
+        return $this->causeOf($e, UniqueConstraintViolationException::class) !== null;
+    }
+
+    /**
+     * The first exception of that class in the chain, the outermost first.
+     *
+     * @param class-string<Throwable> $class
+     */
+    private function causeOf(Throwable $e, string $class): ?Throwable
+    {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if ($current instanceof AgentModelUnavailableException) {
+            if ($current instanceof $class) {
                 return $current;
             }
         }
 
         return null;
-    }
-
-    private function isDuplicateEntryError(Throwable $e): bool
-    {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if ($current instanceof UniqueConstraintViolationException) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private function backfillChannelMessagesToLead(): void

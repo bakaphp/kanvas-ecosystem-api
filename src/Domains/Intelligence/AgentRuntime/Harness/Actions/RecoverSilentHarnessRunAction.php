@@ -49,7 +49,7 @@ final class RecoverSilentHarnessRunAction
         $nudgedAt = (int) $this->session->get(self::NUDGED_AT);
 
         if ($nudgedAt > (int) $this->session->last_message_at) {
-            $sinceNudge = max(0, intdiv(Carbon::now()->getTimestampMs() - $nudgedAt, 60_000));
+            $sinceNudge = AgentTaskSession::minutesSince($nudgedAt);
 
             return $sinceNudge < SessionPostMortemService::WEDGED_AFTER_MINUTES ? null : sprintf(
                 'The agent said nothing for %d minutes, and nothing again in the %d minutes after its hung '

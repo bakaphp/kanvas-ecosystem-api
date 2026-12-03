@@ -27,7 +27,7 @@ class SwitchProjectTool extends Tool implements RequiresSystemAgent
     protected string $name = 'switch_project';
 
     protected ?string $description = 'Make one of your projects the one this conversation works on, when the person '
-        . 'names it ("check the health records project", "let\'s work on Fit Maxxing", "go to project 12"). From then '
+        . 'names it ("check the recipe book project", "let\'s work on Budget Tracker", "go to project 12"). From then '
         . 'on every turn of this conversation loads that project\'s board, and you use its project_id, until the '
         . 'person names another. Accepts the project id, its title or the app\'s name or repository. When it matches '
         . 'several or none, it lists your projects: ask which one, or, for a new app, create its project with '
@@ -101,8 +101,8 @@ class SwitchProjectTool extends Tool implements RequiresSystemAgent
     }
 
     /**
-     * An id, else the name with or without its trailing "app": "health-records-app" is the project
-     * "Health Records App", and "Fit Maxxing" is "Fit Maxxing App".
+     * An id, else the name with or without its trailing "app": "recipe-book-app" is the project
+     * "Recipe Book App", and "Budget Tracker" is "Budget Tracker App".
      *
      * @param Collection<int, Project> $projects
      *
@@ -133,7 +133,7 @@ class SwitchProjectTool extends Tool implements RequiresSystemAgent
         foreach ([
             fn (string $title): bool => $title === $name,
             fn (string $title): bool => str_contains($title, $name),
-            // "the fit maxxing project" names "Fit Maxxing App" with words around it.
+            // "the budget tracker project" names "Budget Tracker App" with words around it.
             fn (string $title): bool => strlen($title) >= 3 && str_contains($name, $title),
         ] as $matches) {
             $found = $projects->filter(fn (Project $project): bool => $matches($titled[$project->getId()]))->values();
