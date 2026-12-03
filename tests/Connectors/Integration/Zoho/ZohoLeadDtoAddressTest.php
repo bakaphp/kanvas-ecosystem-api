@@ -47,6 +47,24 @@ final class ZohoLeadDtoAddressTest extends TestCase
         $this->assertSame('95014', $data['Zip_Code']);
     }
 
+    public function testAPlaceholderStreetOnThePersonFallsBackToTheStreetCustomField(): void
+    {
+        $lead = $this->leadWithStreetCustomFields();
+        $lead->people->addDefaultAddress(Address::fromArray([
+            'address' => 'Not Provided',
+            'city' => 'Springfield',
+            'state' => 'IL',
+            'zip' => '62704',
+            'is_default' => true,
+        ]));
+
+        $data = ZohoLead::fromLead($lead)->toArray();
+
+        $this->assertSame('1 Infinite Loop', $data['Street']);
+        $this->assertSame('Springfield', $data['City']);
+        $this->assertSame('62704', $data['Zip_Code']);
+    }
+
     public function testTheCompanyMapRenamesTheAddressFieldsOnTheWayOut(): void
     {
         $lead = $this->makeLead($this->makeZohoCompany());

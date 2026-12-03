@@ -125,13 +125,14 @@ trait SyncsZohoPerson
 
     /**
      * Street is the gate: CreatePeopleAction drops an address without one, so city or zip alone
-     * would be written on an update and silently skipped on a create.
+     * would be written on an update and silently skipped on a create. A stand-in street ("Not
+     * Provided") counts as none, so it never replaces an address Kanvas already has.
      */
     protected function personAddress(array $record, array $fieldMapping): ?Address
     {
         $street = $this->personValue($record, $fieldMapping, 'street');
 
-        if ($street === null) {
+        if ($street === null || Str::isPlaceholderAddress($street)) {
             return null;
         }
 
