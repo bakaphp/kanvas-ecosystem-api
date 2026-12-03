@@ -288,6 +288,60 @@ final class SubmitCreditApplicationTest extends TestCase
         $this->assertNull(CreditApplication::from($formData, $people)->comments);
     }
 
+    /**
+     * Mirrors a production business-credit-app submission: no SSN and no `housing` section, the
+     * company's tax id and legal address under `personal`. Synthetic values.
+     */
+    public function testBusinessCreditAppUsesTheTaxIdAsSsnAndTheLegalAddress(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $people = People::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create();
+
+        $formData = [
+            'personal' => [
+                'zip_code' => '31750',
+                'business_name' => 'Fixture Pharmacy LLC',
+                'tax_id' => '000000000',
+                'business_type' => 'LLC.',
+                'business_officer_first_name' => 'Test',
+                'business_officer_last_name' => 'Officer',
+                'years_in_business' => '3.0',
+                'business_phone_number' => '555-555-0101',
+                'address' => '1 Fixture Ave',
+                'state' => ['id' => '3621', 'name' => 'Georgia', 'code' => 'GA'],
+                'city' => 'Tifton',
+                'county' => 'Tift',
+            ],
+            'bank' => [],
+            'cojoint' => [],
+        ];
+
+        $application = CreditApplication::from($formData, $people);
+
+        $this->assertSame('000000000', $application->ssn);
+        $this->assertSame('1 Fixture Ave', $application->address);
+        $this->assertSame('Tifton', $application->city);
+        $this->assertSame('GA', $application->state);
+        $this->assertSame('31750', $application->zip);
+        $this->assertNull($application->housingType);
+        $this->assertNull($application->previousAddress);
+    }
+
+    public function testThePersonalSsnWinsOverATaxId(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $people = People::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create();
+
+        $formData = $this->formData();
+        $formData['personal']['tax_id'] = '000000000';
+
+        $this->assertSame('123-45-6789', CreditApplication::from($formData, $people)->ssn);
+    }
+
     public function testFromFormOmitsPreviousAddressWhenNotProvided(): void
     {
         $app = app(Apps::class);

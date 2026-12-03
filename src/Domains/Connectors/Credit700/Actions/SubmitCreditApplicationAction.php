@@ -35,13 +35,13 @@ class SubmitCreditApplicationAction
             throw new ValidationException('Credit application form data not found on the message.');
         }
 
-        if (empty($formData['personal']['ssn'])) {
-            throw new ValidationException('Credit application is missing the SSN.');
-        }
-
         $targetPeople = $this->people ?? $lead->people;
 
         $application = CreditApplication::from($formData, $targetPeople);
+
+        if ($application->ssn === '') {
+            throw new ValidationException('Credit application is missing the SSN.');
+        }
 
         // Keep the People row in sync so the next integration need not re-read this form.
         if ($application->driversLicenseNumber !== null) {
