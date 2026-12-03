@@ -8,7 +8,9 @@ use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Analytics\Reporting\Observers\ReportSourceObserver;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Intras\Client;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
@@ -267,14 +269,17 @@ class PullEventsFromIntrasAction
             $query->whereIn('evd.events_versions_id', $this->onlyVersionIds);
         }
 
-        $query->orderBy('evd.id')->chunk(500, function ($rows) use (&$counts) {
+        /** @var array<int, array<int, int>> $matched Kanvas version id => [Kanvas date id => SIPGO date id] */
+        $matched = [];
+
+        $query->orderBy('evd.id')->chunk(500, function ($rows) use (&$counts, &$matched) {
             foreach ($rows as $row) {
                 $kanvasVersionId = $this->mapId(EventVersion::class, $row->events_versions_id);
                 if ($kanvasVersionId === null) {
                     continue;
                 }
 
-                EventVersionDate::firstOrCreate([
+                $date = EventVersionDate::firstOrCreate([
                     'event_version_id' => $kanvasVersionId,
                     'event_date' => $row->event_date,
                     'start_time' => $row->start_time,
@@ -283,11 +288,105 @@ class PullEventsFromIntrasAction
                     'users_id' => $this->user->getId(),
                 ]);
 
+                $matched[$kanvasVersionId][$date->getId()] = (int) $row->id;
                 $counts['dates']++;
             }
         });
 
+        $this->markImportedDates($matched);
+        $counts['dates_removed'] = $this->removeDatesGoneFromSipgo($matched);
+
         $this->backfillVersionDateRange();
+    }
+
+    /**
+     * The SIPGO id on each date the import owns. Dates are not pushed back to SIPGO, so this is what
+     * tells a date SIPGO dropped apart from one added in Kanvas, which a pull must leave alone.
+     *
+     * @param array<int, array<int, int>> $matched
+     */
+    protected function markImportedDates(array $matched): void
+    {
+        $sipgoIdByDate = [];
+
+        foreach ($matched as $dates) {
+            $sipgoIdByDate += $dates;
+        }
+
+        $marked = $this->importedDateMarkers(array_keys($sipgoIdByDate));
+        $unmarked = array_keys(array_filter(
+            $sipgoIdByDate,
+            fn (int $sipgoId, int $dateId): bool => ($marked[$dateId] ?? null) !== (string) $sipgoId,
+            ARRAY_FILTER_USE_BOTH
+        ));
+
+        foreach (array_chunk($unmarked, 500) as $chunk) {
+            foreach (EventVersionDate::query()->whereIn('id', $chunk)->get() as $date) {
+                $date->set(CustomFieldEnum::INTRAS_EVENT_VERSION_DATE_ID->value, $sipgoIdByDate[$date->getId()]);
+            }
+        }
+    }
+
+    /**
+     * SIPGO deletes or moves a version's dates; without this the Kanvas copy keeps every date it ever
+     * had, and the derived `start_at` / `end_at` span all of them.
+     *
+     * A sync scoped to versions is someone asking for those versions to match SIPGO, so it mirrors them
+     * exactly, which also clears dates imported before the marker existed. The full pull removes only
+     * dates the import owns. Either way, only versions with at least one live SIPGO date are
+     * reconciled, so a pull that read nothing for a version never empties it.
+     *
+     * @param array<int, array<int, int>> $matched
+     */
+    protected function removeDatesGoneFromSipgo(array $matched): int
+    {
+        $staleIds = [];
+
+        foreach (array_chunk(array_keys($matched), 1000) as $versionIds) {
+            $liveDates = EventVersionDate::query()
+                ->whereIn('event_version_id', $versionIds)
+                ->where('is_deleted', 0)
+                ->get(['id', 'event_version_id']);
+
+            foreach ($liveDates as $date) {
+                if (! isset($matched[$date->event_version_id][$date->getId()])) {
+                    $staleIds[] = $date->getId();
+                }
+            }
+        }
+
+        if ($this->onlyVersionIds === null) {
+            $staleIds = array_keys($this->importedDateMarkers($staleIds));
+        }
+
+        foreach (array_chunk($staleIds, 1000) as $chunk) {
+            EventVersionDate::query()->whereIn('id', $chunk)->update(['is_deleted' => 1]);
+        }
+
+        return count($staleIds);
+    }
+
+    /**
+     * @param list<int> $dateIds
+     *
+     * @return array<int, string> Kanvas date id => SIPGO date id, for the dates that carry one
+     */
+    protected function importedDateMarkers(array $dateIds): array
+    {
+        $markers = [];
+
+        foreach (array_chunk($dateIds, 1000) as $chunk) {
+            $markers += DB::connection('ecosystem')->table('apps_custom_fields')
+                ->where('model_name', EventVersionDate::class)
+                ->where('name', CustomFieldEnum::INTRAS_EVENT_VERSION_DATE_ID->value)
+                ->whereIn('entity_id', $chunk)
+                ->where('is_deleted', 0)
+                ->pluck('value', 'entity_id')
+                ->mapWithKeys(fn ($value, $entityId) => [(int) $entityId => (string) $value])
+                ->all();
+        }
+
+        return $markers;
     }
 
     /**
@@ -298,7 +397,8 @@ class PullEventsFromIntrasAction
      * `ParticipantPass::scopeNoShow()` filters on `start_at`, the Gestor's event date range is a
      * version-level filter, and `rpt_inscripcion.fecha_inicio` / `fecha_fin` read from it.
      *
-     * One grouped query plus one UPDATE per version, rather than a query per version.
+     * Only a version whose range moved is written, and its report rows are refreshed then: the write
+     * is a query update, which fires no observer, and "Eventos asistidos" reads those rows.
      */
     protected function backfillVersionDateRange(): void
     {
@@ -310,25 +410,40 @@ class PullEventsFromIntrasAction
             $versionMap = array_intersect_key($versionMap, array_flip($this->onlyVersionIds));
         }
 
-        $versionIds = array_values($versionMap);
+        foreach (array_chunk(array_values($versionMap), 1000) as $versionIds) {
+            $ranges = EventVersionDate::query()
+                ->whereIn('event_version_id', $versionIds)
+                ->where('is_deleted', 0)
+                ->groupBy('event_version_id')
+                ->selectRaw('event_version_id, MIN(event_date) as starts, MAX(event_date) as ends')
+                ->get()
+                ->keyBy('event_version_id');
 
-        if ($versionIds === []) {
-            return;
+            $versions = EventVersion::query()->whereIn('id', $ranges->keys())->get();
+
+            foreach ($versions as $version) {
+                $range = $ranges[$version->getId()];
+
+                if ($this->sameInstant($version->start_at, $range->starts) && $this->sameInstant($version->end_at, $range->ends)) {
+                    continue;
+                }
+
+                EventVersion::where('id', $version->getId())->update([
+                    'start_at' => $range->starts,
+                    'end_at' => $range->ends,
+                ]);
+                new ReportSourceObserver()->saved($version->refresh());
+            }
+        }
+    }
+
+    private function sameInstant(mixed $current, mixed $derived): bool
+    {
+        if ($current === null || $derived === null) {
+            return $current === $derived;
         }
 
-        $ranges = EventVersionDate::query()
-            ->whereIn('event_version_id', $versionIds)
-            ->where('is_deleted', 0)
-            ->groupBy('event_version_id')
-            ->selectRaw('event_version_id, MIN(event_date) as starts, MAX(event_date) as ends')
-            ->get();
-
-        foreach ($ranges as $range) {
-            EventVersion::where('id', $range->event_version_id)->update([
-                'start_at' => $range->starts,
-                'end_at' => $range->ends,
-            ]);
-        }
+        return Carbon::parse($current)->equalTo(Carbon::parse($derived));
     }
 
     /**

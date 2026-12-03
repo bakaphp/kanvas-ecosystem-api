@@ -12,6 +12,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Intras\Client;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Intras\Mappers\RegistrationMapper;
+use Kanvas\Connectors\Intras\Support\LegacyIdMap;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Models\EventVersionParticipant;
 use Kanvas\Event\Participants\Models\Participant;
@@ -189,11 +190,12 @@ class PullRegistrationsFromIntrasAction
             CustomFieldEnum::INTRAS_EVENT_VERSION_ID->value,
         );
 
-        $this->peopleIdMap = self::loadIntrasMap(
+        // A merged-away participant's registrations belong to the survivor.
+        $this->peopleIdMap = LegacyIdMap::followPeopleMerges(self::loadIntrasMap(
             $companyId,
             People::class,
             CustomFieldEnum::INTRAS_PARTICIPANT_ID->value,
-        );
+        ));
 
         $this->participantTypeIdMap = self::loadIntrasMap(
             $companyId,

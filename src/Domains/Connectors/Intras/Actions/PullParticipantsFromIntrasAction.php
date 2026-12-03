@@ -15,6 +15,7 @@ use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Intras\Enums\SipgoEntityEnum;
 use Kanvas\Connectors\Intras\Mappers\ParticipantMapper;
 use Kanvas\Connectors\Intras\Support\LegacyIdMap;
+use Kanvas\Connectors\Intras\Support\ParticipantPhotos;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Customers\Classification\Jobs\ClassifyPeopleJob;
 use Kanvas\Guild\Customers\Classification\Services\PeopleClassificationSettings;
@@ -37,6 +38,14 @@ class PullParticipantsFromIntrasAction
 
     /** @var array<int, int> intras participants.id => kanvas peoples_id, scoped to this company */
     protected array $participantIdMap = [];
+
+    /**
+     * Legacy ids whose People row was merged into another. Their SIPGO profile is the secondary's, so
+     * the pull leaves the survivor alone; only their registrations follow it.
+     *
+     * @var array<int, int>
+     */
+    protected array $mergedLegacyIds = [];
 
     /** @var array<string, int>|null lowercased country name => kanvas countries.id */
     protected ?array $countryIdByName = null;
@@ -86,7 +95,11 @@ class PullParticipantsFromIntrasAction
         }
 
         if ($this->lastSyncAt !== null) {
-            $query->where('p.updated_at', '>=', $this->lastSyncAt);
+            $lastSyncAt = $this->lastSyncAt;
+            $query->where(
+                fn (QueryBuilder $changed) => $changed->where('p.updated_at', '>=', $lastSyncAt)
+                    ->orWhereIn('p.id', fn (QueryBuilder $sub) => ParticipantPhotos::participantsChangedSince($sub, $lastSyncAt))
+            );
         }
 
         if ($this->onlyParticipantIds !== null) {
@@ -143,8 +156,13 @@ class PullParticipantsFromIntrasAction
             $groupMap = self::loadGroupNames($client, $participantIds);
             $interestMap = self::loadInterestNames($client, $participantIds);
             $eventInterestMap = self::loadEventInterests($client, $participantIds, $this->eventIdMap);
+            $photoMap = ParticipantPhotos::load($client, $participantIds);
 
             foreach ($rows as $row) {
+                if (isset($this->mergedLegacyIds[(int) $row->id])) {
+                    continue;
+                }
+
                 $contactRows = $contactMap[(int) $row->id] ?? [];
                 $mapped = ParticipantMapper::fromIntras($row, $contactRows, $lookupNames);
 
@@ -199,6 +217,12 @@ class PullParticipantsFromIntrasAction
                     }
 
                     $people->set('referido', $eventInterest['referido']);
+                }
+
+                $photo = $photoMap[(int) $row->id] ?? null;
+
+                if ($photo !== null && ! $people->is_deleted) {
+                    ParticipantPhotos::attach($people, $photo);
                 }
 
                 $position = isset($row->position) ? trim((string) $row->position) : null;
@@ -285,6 +309,9 @@ class PullParticipantsFromIntrasAction
                     'contacts_types_id' => $typeId,
                 ],
                 [
+                    // The column's collation ignores case, so the lookup matches a stored
+                    // "JUAN@X.COM"; writing the value back is what lowercases it.
+                    'value' => $value,
                     'weight' => $contact['weight'],
                 ]
             );
@@ -429,7 +456,11 @@ class PullParticipantsFromIntrasAction
         }
 
         $deletedLegacyIds = array_flip($query->pluck('id')->all());
-        $peopleIds = array_values(array_intersect_key($this->participantIdMap, $deletedLegacyIds));
+        // A merged-away participant is archived in SIPGO on purpose; flagging it would delete the survivor.
+        $peopleIds = array_values(array_intersect_key(
+            array_diff_key($this->participantIdMap, $this->mergedLegacyIds),
+            $deletedLegacyIds
+        ));
 
         foreach (array_chunk($peopleIds, 500) as $chunk) {
             // People's global `is_deleted = 0` scope narrows this to the rows still live.
@@ -691,7 +722,9 @@ class PullParticipantsFromIntrasAction
      */
     protected function preloadParticipantIdMap(): void
     {
-        $this->participantIdMap = LegacyIdMap::load(People::class, CustomFieldEnum::INTRAS_PARTICIPANT_ID, $this->company);
+        $ownRows = LegacyIdMap::load(People::class, CustomFieldEnum::INTRAS_PARTICIPANT_ID, $this->company);
+        $this->participantIdMap = LegacyIdMap::followPeopleMerges($ownRows);
+        $this->mergedLegacyIds = array_diff_assoc($ownRows, $this->participantIdMap);
     }
 
     protected function preloadOrganizationMap(): void

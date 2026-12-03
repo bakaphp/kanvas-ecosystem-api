@@ -180,7 +180,8 @@ class ReportGraphQLTest extends TestCase
             'personId' => 8821,
         ])->assertSuccessful()->json('data');
 
-        $this->assertEquals(
+        // GROUP BY without ORDER BY: MySQL does not promise the group order.
+        $this->assertEqualsCanonicalizing(
             [['tipo' => 'Seminario', 'inscripciones' => 2], ['tipo' => 'Taller', 'inscripciones' => 1]],
             $data['byType']['rows'],
         );

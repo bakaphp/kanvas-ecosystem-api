@@ -245,7 +245,8 @@ final class PeopleClassificationIntrasSyncTest extends TestCase
             created_at DATETIME NULL,
             updated_at DATETIME NULL
         )");
-        $fixture->statement("DROP TABLE IF EXISTS `{$db}`.participants_groups, `{$db}`.`groups`, `{$db}`.participants_interests, `{$db}`.participants_events_interests, `{$db}`.companies_offices");
+        $fixture->statement("DROP TABLE IF EXISTS `{$db}`.participants_groups, `{$db}`.`groups`, `{$db}`.participants_interests, `{$db}`.participants_events_interests, `{$db}`.companies_offices, `{$db}`.files");
+        $fixture->statement("CREATE TABLE `{$db}`.files (id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY, files_subjects_id INT NULL, file_url TEXT NULL, participants_id INT UNSIGNED NULL, is_deleted INT UNSIGNED NOT NULL DEFAULT 0, created_at DATETIME NULL)");
         $fixture->statement("CREATE TABLE `{$db}`.`groups` (id INT UNSIGNED NOT NULL PRIMARY KEY, name VARCHAR(64) NULL)");
         $fixture->statement("CREATE TABLE `{$db}`.participants_groups (participants_id INT UNSIGNED NOT NULL, groups_id INT UNSIGNED NOT NULL, is_deleted TINYINT NOT NULL DEFAULT 0)");
         $fixture->statement("CREATE TABLE `{$db}`.participants_interests (participants_id INT UNSIGNED NOT NULL, name VARCHAR(64) NULL, is_deleted TINYINT NOT NULL DEFAULT 0)");
