@@ -13,6 +13,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\NetSuite\Actions\PullNetSuiteProductAction;
 use Kanvas\Connectors\NetSuite\Actions\PullNetSuiteProductPriceAction;
+use Kanvas\Connectors\NetSuite\Client;
 use Kanvas\Connectors\NetSuite\Enums\ConfigurationEnum;
 use Kanvas\Connectors\NetSuite\Enums\CustomFieldEnum;
 use Kanvas\Connectors\NetSuite\Importers\NetSuiteProductsImporter;
@@ -33,7 +34,6 @@ use Kanvas\Workflow\Integrations\Imports\Enums\IntegrationImportStatusEnum;
 use Kanvas\Workflow\Integrations\Imports\Jobs\RunIntegrationImportJob;
 use Kanvas\Workflow\Integrations\Imports\Models\IntegrationImport;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
-use NetSuite\Classes\InventoryItem;
 use NetSuite\Classes\ItemSearch;
 use NetSuite\Classes\ItemSearchAdvanced;
 use NetSuite\Classes\Location;
@@ -110,8 +110,8 @@ class NetSuiteProductsImporterTest extends TestCase
     public function testWithoutASavedSearchTheItemsOfTheChosenLocationsAreListedAcrossPages(): void
     {
         $this->client->soap->pages = [
-            [$this->item('SKU-1', '11'), $this->item('SKU-2', '12')],
-            [$this->item('SKU-3', '13')],
+            [$this->searchRow(itemId: 'SKU-1', internalId: '11'), $this->searchRow(itemId: 'SKU-2', internalId: '12')],
+            [$this->searchRow(itemId: 'SKU-3', internalId: '13'), $this->searchRow(itemId: 'SKU-1', internalId: '11')],
         ];
 
         $ids = $this->importer->list(['location_ids' => ['7', '4']]);
@@ -120,13 +120,26 @@ class NetSuiteProductsImporterTest extends TestCase
         $this->assertSame([2], $this->client->soap->morePages);
 
         $search = $this->client->soap->lastSearch->searchRecord;
-        $this->assertInstanceOf(ItemSearch::class, $search);
-        $this->assertFalse($search->basic->isInactive->searchValue);
-        $this->assertSame(['_inventoryItem'], $search->basic->type->searchValue);
+        $this->assertInstanceOf(ItemSearchAdvanced::class, $search);
+        $criteria = $search->criteria;
+        $this->assertInstanceOf(ItemSearch::class, $criteria);
+        $this->assertFalse($criteria->basic->isInactive->searchValue);
+        $this->assertSame(['_inventoryItem'], $criteria->basic->type->searchValue);
         $this->assertSame(
             ['7', '4'],
-            array_map(fn (object $ref) => $ref->internalId, $search->inventoryLocationJoin->internalId->searchValue)
+            array_map(fn (object $ref) => $ref->internalId, $criteria->inventoryLocationJoin->internalId->searchValue)
         );
+    }
+
+    public function testTheItemListingAsksOnlyForTheItemNumberInSmallPages(): void
+    {
+        $this->client->soap->searchResults = [$this->searchRow(itemId: 'SKU-1', internalId: '11')];
+
+        $this->importer->list(['location_ids' => ['7']]);
+
+        $columns = $this->client->soap->lastSearch->searchRecord->columns->basic;
+        $this->assertSame(['itemId'], array_keys(array_filter(get_object_vars($columns))));
+        $this->assertSame(Client::SEARCH_PAGE_SIZE, $this->client->soap->searchPageSize);
     }
 
     public function testPreparingKeepsTheLocationsAsStringsAndResolvesTheSavedSearch(): void
@@ -299,15 +312,6 @@ class NetSuiteProductsImporterTest extends TestCase
                 'itemId' => [(object) ['searchValue' => $itemId]],
             ],
         ];
-    }
-
-    private function item(string $itemId, string $internalId): InventoryItem
-    {
-        $item = new InventoryItem();
-        $item->itemId = $itemId;
-        $item->internalId = $internalId;
-
-        return $item;
     }
 
     private function variantStockedIn(Warehouses $warehouse, float $price): Variants

@@ -40,8 +40,16 @@ class FakeNetSuiteSoapService extends NetSuiteService
     /** @var list<string> "{type}:{internalId}" in call order */
     public array $gets = [];
 
+    public ?int $searchPageSize = null;
+
     public function __construct()
     {
+    }
+
+    public function setSearchPreferences($bodyFieldsOnly = true, $pageSize = 50, $returnSearchColumns = true)
+    {
+        $this->searchPageSize = $pageSize;
+        parent::setSearchPreferences($bodyFieldsOnly, $pageSize, $returnSearchColumns);
     }
 
     public function serve(string $type, Record $record): self
