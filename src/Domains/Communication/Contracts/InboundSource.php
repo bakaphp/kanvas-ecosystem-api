@@ -41,8 +41,8 @@ interface InboundSource
     public function downloadAttachment(Message $message, InboundAttachment $attachment): Filesystem;
 
     /**
-     * How a flurry from one person collapses into one turn. Null for a medium with real threading
-     * (email), which is announced as it arrives.
+     * How a flurry from one person collapses into one turn. Null when each message is announced as
+     * it arrives.
      */
     public function burstPolicy(InboundMessage $inbound, Companies $company): ?BurstPolicy;
 
