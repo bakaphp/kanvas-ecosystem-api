@@ -30,6 +30,16 @@ organization) and the ERP document are the seller's either way. `CustomerPoClien
 clients first, then the seller's other customers by a targeted query (a company can have 40,000 organizations:
 never load them to search).
 
+Who the PO is from is read off the email printed on it, then the sender's, then the printed name:
+- **An email names a customer** when it is the organization's own, on a domain the organization answers to, a
+  user of the linked company, or the email of a person on file for the organization
+  (`Organization::findByPersonEmail()`). An organization has several people and a PO carries one of theirs, so a
+  customer does not need an email of its own to be found.
+- **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
+- **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
+  Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+- A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
+
 The customer is the client's **Organization** on the seller's books, linked to its company through
 `organizations.linked_companies_id`. That link is the platform standard for "this organization is that company":
 read it with `Organization::linkedCompany` / `forLinkedCompany()` and write it only with

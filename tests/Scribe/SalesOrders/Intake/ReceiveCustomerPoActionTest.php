@@ -19,6 +19,7 @@ use Kanvas\Scribe\SalesOrders\Services\SalesOrderValidityService;
 use Kanvas\Souk\Orders\Models\Order;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Scribe\SalesOrders\Intake\Concerns\BuildsCustomerPoTenant;
+use Tests\Scribe\SalesOrders\Intake\Concerns\CreatesCustomerPeople;
 use Tests\Scribe\SalesOrders\Intake\Fakes\FakeErpCatalog;
 use Tests\TestCase;
 
@@ -31,6 +32,7 @@ use Tests\TestCase;
 class ReceiveCustomerPoActionTest extends TestCase
 {
     use BuildsCustomerPoTenant;
+    use CreatesCustomerPeople;
     use DatabaseTransactions;
 
     protected array $connectionsToTransact = ['mysql', 'ecosystem', 'inventory', 'commerce', 'crm', 'accounting'];
@@ -221,6 +223,35 @@ class ReceiveCustomerPoActionTest extends TestCase
         ))->execute();
 
         $this->assertSame($this->customer->getId(), (int) $result->salesOrder?->customer_organization_id);
+    }
+
+    public function testACustomerIsFoundByThePersonWhoseEmailIsOnThePo(): void
+    {
+        $walkIn = $this->customerOrganization($this->seller, 'Corner Art Shop');
+        $buyerEmail = $this->buyerEmail();
+        $this->personOf($walkIn, $this->seller, $buyerEmail);
+        $black = $this->variant('4511338002490');
+        CustomerPoColumnMapAgent::fake([[
+            'mapping' => self::MAP,
+            'skip_row_patterns' => [],
+            'buyer_name' => 'The ' . $walkIn->name,
+            'buyer_email' => $buyerEmail,
+        ]]);
+
+        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'email',
+            fileBytes: $this->csv([[$black->barcode, 'Black', 3, '2.90', '8.70']]),
+            senderEmail: 'rep-' . uniqid() . '@elsewhere.test',
+        ))->execute();
+
+        $this->assertSame(
+            $walkIn->getId(),
+            (int) $result->salesOrder?->customer_organization_id,
+            implode(' ', $result->problems)
+        );
     }
 
     private function submit(string $csv, ?string $poNumber = null, ?string $sender = null): CustomerPoIntakeResult

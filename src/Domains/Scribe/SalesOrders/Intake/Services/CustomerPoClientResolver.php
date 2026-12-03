@@ -22,6 +22,9 @@ use Kanvas\Users\Models\UsersAssociatedCompanies;
  */
 class CustomerPoClientResolver
 {
+    /** @var array<string, Collection<int, Organization>> */
+    private array $organizationsOfPeople = [];
+
     public function __construct(
         private readonly Apps $app,
         private readonly Companies $seller,
@@ -68,7 +71,8 @@ class CustomerPoClientResolver
     {
         foreach ($emails as $email) {
             $found = $this->theOnly($this->customers()->where('email', $email)->limit(2)->get())
-                ?? $this->theOnly(Organization::findByEmailDomain($this->app, $this->seller, $email));
+                ?? $this->theOnly(Organization::findByEmailDomain($this->app, $this->seller, $email))
+                ?? $this->theOnly($this->ofPersonWith($email));
 
             if ($found !== null) {
                 return $found;
@@ -101,8 +105,9 @@ class CustomerPoClientResolver
     }
 
     /**
-     * Whether the PO came from the client itself (its own address, its domain, a user of its company) rather
-     * than a rep forwarding it: that is the authorized signer a customer PO needs to be confirmed.
+     * Whether the PO came from the client itself (its own address, its domain, a user of its company, one of
+     * its people) rather than a rep forwarding it: that is the authorized signer a customer PO needs to be
+     * confirmed.
      */
     public function sentByClient(Organization $customer, ?string $senderEmail): bool
     {
@@ -121,8 +126,9 @@ class CustomerPoClientResolver
     }
 
     /**
-     * The organization's own email, then the email domain it answers to, then a user of the client's company:
-     * the person who places portal orders is often the one who emails the PO.
+     * The organization's own email, then the email domain it answers to, then a user of the client's company
+     * (the person who places portal orders is often the one who emails the PO), then one of the people on
+     * file for it: an organization has several, and the PO is printed with one of theirs.
      *
      * @param Collection<int, Organization> $clients
      */
@@ -133,19 +139,28 @@ class CustomerPoClientResolver
             $clients->filter(fn (Organization $client): bool => Str::lowerTrim($client->email) === $email)
         );
 
-        if ($byOwnEmail !== null) {
-            return $byOwnEmail;
-        }
+        return $byOwnEmail
+            ?? $this->theOnlyAmong($clients, Organization::findByEmailDomain($this->app, $this->seller, $email))
+            ?? $this->byCompanyUser($clients, $email)
+            ?? $this->theOnlyAmong($clients, $this->ofPersonWith($email));
+    }
 
-        $byDomain = $this->theOnly(
-            Organization::findByEmailDomain($this->app, $this->seller, $email)
-                ->filter(fn (Organization $organization): bool => $clients->contains('id', $organization->getId()))
-        );
+    /**
+     * Asked once per address: the portal clients and the other customers both read it.
+     *
+     * @return Collection<int, Organization>
+     */
+    private function ofPersonWith(string $email): Collection
+    {
+        return $this->organizationsOfPeople[Str::lowerTrim($email)]
+            ??= Organization::findByPersonEmail($this->app, $this->seller, $email);
+    }
 
-        if ($byDomain !== null) {
-            return $clients->firstWhere('id', $byDomain->getId());
-        }
-
+    /**
+     * @param Collection<int, Organization> $clients
+     */
+    private function byCompanyUser(Collection $clients, string $email): ?Organization
+    {
         $user = Users::query()->where('email', $email)->where('is_deleted', 0)->first();
 
         if ($user === null) {
@@ -158,10 +173,22 @@ class CustomerPoClientResolver
             ->pluck('companies_id')
             ->map(fn (mixed $id): int => (int) $id)
             ->all();
-        $byUser = $clients->filter(
-            fn (Organization $client): bool => in_array((int) $client->linked_companies_id, $userCompanyIds, true)
-        );
 
-        return $this->theOnly($byUser);
+        return $this->theOnly($clients->filter(
+            fn (Organization $client): bool => in_array((int) $client->linked_companies_id, $userCompanyIds, true)
+        ));
+    }
+
+    /**
+     * @param Collection<int, Organization> $clients
+     * @param Collection<int, Organization> $found
+     */
+    private function theOnlyAmong(Collection $clients, Collection $found): ?Organization
+    {
+        $ids = $found->map(fn (Organization $organization): int => (int) $organization->getId())->all();
+
+        return $this->theOnly(
+            $clients->filter(fn (Organization $client): bool => in_array((int) $client->getId(), $ids, true))
+        );
     }
 }
