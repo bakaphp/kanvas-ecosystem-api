@@ -59,6 +59,47 @@ final class BackfillImpoundPayerCommandTest extends TestCase
             ->assertSuccessful();
     }
 
+    public function testALimitedRunMovesTheNewestRetentionsFirst(): void
+    {
+        $app = app(Apps::class);
+        $operatorId = (int) auth()->user()->getId();
+        $payer = $this->payer();
+
+        $older = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
+        $this->pay($older, $payer);
+        $newer = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
+        $this->pay($newer, $payer);
+
+        $this->artisan(self::COMMAND, ['app_id' => $app->getId(), '--limit' => 1])->assertSuccessful();
+
+        $this->assertSame($payer->getId(), (int) $newer->refresh()->users_id);
+        $this->assertSame($operatorId, (int) $older->refresh()->users_id);
+    }
+
+    public function testAnExcludedPayerNeverTakesTheRetention(): void
+    {
+        $app = app(Apps::class);
+        $operatorId = (int) auth()->user()->getId();
+        $staff = $this->payer();
+        $customer = $this->payer();
+
+        $paidByCustomer = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
+        $this->pay($paidByCustomer, $customer);
+        $paidByStaff = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
+        $this->pay($paidByStaff, $staff);
+
+        $this->artisan(self::COMMAND, [
+            'app_id' => $app->getId(),
+            '--exclude-payer' => [$staff->getId()],
+            '--limit' => 1,
+        ])
+            ->expectsOutputToContain('1 moved, 0 skipped, 1 excluded')
+            ->assertSuccessful();
+
+        $this->assertSame($operatorId, (int) $paidByStaff->refresh()->users_id);
+        $this->assertSame($customer->getId(), (int) $paidByCustomer->refresh()->users_id);
+    }
+
     private function order(string $orderTypeName): Order
     {
         $app = app(Apps::class);
