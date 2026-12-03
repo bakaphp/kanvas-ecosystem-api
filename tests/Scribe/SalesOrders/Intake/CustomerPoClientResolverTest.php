@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Scribe\SalesOrders\Intake;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Organizations\Actions\LinkOrganizationToCompanyAction;
+use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPo;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoClientResolver;
+use Tests\Connectors\Traits\HasThrowawayCompany;
+use Tests\Scribe\SalesOrders\Intake\Concerns\CreatesCustomerPeople;
+use Tests\TestCase;
+
+/**
+ * A customer is known by its people as much as by its own name and address: the PO is printed with the email
+ * of whoever placed it, and an organization has several of them.
+ */
+class CustomerPoClientResolverTest extends TestCase
+{
+    use CreatesCustomerPeople;
+    use DatabaseTransactions;
+    use HasThrowawayCompany;
+
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'crm'];
+
+    private Companies $seller;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seller = $this->freshCompany();
+    }
+
+    public function testACustomerIsFoundByTheEmailOfAnyOfItsPeople(): void
+    {
+        $customer = $this->customerOrganization($this->seller, 'Corner Art Shop');
+        $owner = $this->buyerEmail();
+        $buyer = $this->buyerEmail();
+        $this->personOf($customer, $this->seller, $owner);
+        $this->personOf($customer, $this->seller, $buyer);
+
+        $printedOnThePo = $this->resolver()->resolve(
+            $this->po(buyerName: 'The Corner Art Shop', buyerEmail: strtoupper($buyer))
+        );
+        $sentByIt = $this->resolver()->resolve($this->po(buyerName: 'The Corner Art Shop'), $owner);
+
+        $this->assertSame($customer->getId(), $printedOnThePo?->getId(), 'The name differs, the buyer is on file.');
+        $this->assertSame($customer->getId(), $sentByIt?->getId());
+    }
+
+    public function testAPortalClientIsFoundByOneOfItsPeople(): void
+    {
+        $client = new LinkOrganizationToCompanyAction(
+            $this->customerOrganization($this->seller, 'Linked Art Shop'),
+            $this->freshCompany()
+        )->execute();
+        $buyer = $this->buyerEmail();
+        $this->personOf($client, $this->seller, $buyer);
+
+        $found = $this->resolver()->resolve($this->po(buyerEmail: $buyer));
+
+        $this->assertSame($client->getId(), $found?->getId());
+    }
+
+    public function testAPersonOfTwoCustomersNamesNeither(): void
+    {
+        $first = $this->customerOrganization($this->seller, 'First Art Shop');
+        $second = $this->customerOrganization($this->seller, 'Second Art Shop');
+        $buyer = $this->buyerEmail();
+        $second->addPeople($this->personOf($first, $this->seller, $buyer));
+
+        $this->assertNull($this->resolver()->resolve($this->po(buyerEmail: $buyer)));
+    }
+
+    public function testOnlyTheSellersOwnPeopleAndCustomersCount(): void
+    {
+        $other = $this->freshCompany();
+        $theirs = $this->buyerEmail();
+        $crossLinked = $this->buyerEmail();
+        $this->personOf($this->customerOrganization($other, 'Their Art Shop'), $other, $theirs);
+        $this->personOf($this->customerOrganization($this->seller, 'Our Art Shop'), $other, $crossLinked);
+
+        $this->assertNull($this->resolver()->resolve($this->po(buyerEmail: $theirs)));
+        $this->assertNull($this->resolver()->resolve($this->po(buyerEmail: $crossLinked)));
+    }
+
+    public function testAPersonNoLongerOnFileNamesNoOne(): void
+    {
+        $customer = $this->customerOrganization($this->seller, 'Corner Art Shop');
+        $buyer = $this->buyerEmail();
+        $this->personOf($customer, $this->seller, $buyer)->softDelete();
+
+        $this->assertNull($this->resolver()->resolve($this->po(buyerEmail: $buyer)));
+    }
+
+    public function testAPoSentByOneOfTheCustomersPeopleCameFromTheClient(): void
+    {
+        $customer = $this->customerOrganization($this->seller, 'Corner Art Shop');
+        $buyer = $this->buyerEmail();
+        $this->personOf($customer, $this->seller, $buyer);
+
+        $this->assertTrue($this->resolver()->sentByClient($customer, $buyer));
+        $this->assertFalse($this->resolver()->sentByClient($customer, $this->buyerEmail()));
+    }
+
+    private function resolver(): CustomerPoClientResolver
+    {
+        return new CustomerPoClientResolver(app(Apps::class), $this->seller);
+    }
+
+    private function po(?string $buyerName = null, ?string $buyerEmail = null): ParsedCustomerPo
+    {
+        return new ParsedCustomerPo(
+            status: CustomerPoParseStatusEnum::PARSED,
+            format: 'csv',
+            buyerName: $buyerName,
+            buyerEmail: $buyerEmail,
+        );
+    }
+}
