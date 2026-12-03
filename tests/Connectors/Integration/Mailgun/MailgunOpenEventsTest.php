@@ -54,126 +54,27 @@ final class MailgunOpenEventsTest extends TestCase
         $this->receiver = new CommunicationReceivers()->ensure($this->kanvasApp, $this->company, MailgunHandler::slug());
     }
 
-    public function testOpenedEventRecordsANoteOnThePeopleFromTheUserVariable(): void
-    {
-        $people = $this->seedPeople();
-
-        $result = $this->deliver([
-            'event-data' => [
-                'id' => 'evt-' . uniqid(),
-                'event' => 'opened',
-                'recipient' => 'prospect@example.com',
-                'user-variables' => ['people_id' => (string) $people->getId()],
-            ],
-        ]);
-
-        $this->assertSame($people->getId(), $result['people_id']);
-
-        $note = $people->notes->messages()->latest('id')->first();
-        $this->assertNotNull($note, 'The open must land a note in the people notes channel');
-        $this->assertStringContainsString('prospect@example.com', (string) ($note->message['content'] ?? ''));
-        $this->assertSame(1, $note->is_public);
-    }
-
-    public function testAnOpenMailgunFlagsAsABotPrefetchRecordsNothing(): void
-    {
-        $people = $this->seedPeople();
-        $before = $people->notes->messages()->count();
-
-        foreach (['apple', 'gmail', 'generic'] as $bot) {
-            $result = $this->deliver([
-                'event-data' => [
-                    'id' => 'evt-' . uniqid(),
-                    'event' => 'opened',
-                    'recipient' => 'prospect@example.com',
-                    'client-info' => ['bot' => $bot],
-                    'user-variables' => ['people_id' => (string) $people->getId()],
-                ],
-            ]);
-
-            $this->assertSame('Automated open (' . $bot . '), ignored', $result['message']);
-        }
-
-        $this->assertSame($before, $people->notes->messages()->count());
-    }
-
-    public function testAnOpenWithAnEmptyBotFieldIsAHumanAndIsRecorded(): void
-    {
-        $people = $this->seedPeople();
-
-        $result = $this->deliver([
-            'event-data' => [
-                'id' => 'evt-' . uniqid(),
-                'event' => 'opened',
-                'recipient' => 'prospect@example.com',
-                'client-info' => ['bot' => '', 'client-type' => 'browser'],
-                'user-variables' => ['people_id' => (string) $people->getId()],
-            ],
-        ]);
-
-        $this->assertSame($people->getId(), $result['people_id']);
-    }
-
-    public function testAnEventWithNoPeopleIdVariableIsIgnored(): void
-    {
-        $result = $this->deliver([
-            'event-data' => [
-                'id' => 'evt-' . uniqid(),
-                'event' => 'opened',
-                'recipient' => 'prospect@example.com',
-            ],
-        ]);
-
-        $this->assertSame('Event carries no people_id or lead_id, nothing to record against', $result['message']);
-    }
-
-    public function testAPeopleIdThatNoLongerExistsFailsGracefullyInsteadOfThrowing(): void
-    {
-        $result = $this->deliver([
-            'event-data' => [
-                'id' => 'evt-' . uniqid(),
-                'event' => 'opened',
-                'user-variables' => ['people_id' => '999999999'],
-            ],
-        ]);
-
-        $this->assertStringContainsString('no longer exists', $result['message']);
-    }
-
-    public function testTheSameEventIdDeliveredTwiceOnlyRecordsOneNote(): void
-    {
-        $people = $this->seedPeople();
-        $eventId = 'evt-' . uniqid();
-        $payload = [
-            'event-data' => [
-                'id' => $eventId,
-                'event' => 'opened',
-                'recipient' => 'prospect@example.com',
-                'user-variables' => ['people_id' => (string) $people->getId()],
-            ],
-        ];
-
-        $first = $this->deliver($payload);
-        $second = $this->deliver($payload);
-
-        $this->assertSame($people->getId(), $first['people_id']);
-        $this->assertSame('Duplicate delivery', $second['message']);
-        $this->assertSame(1, $people->notes->messages()->count());
-    }
-
-    public function testOpenedEventWithALeadIdRecordsOnTheLeadsOwnActivityNotThePeoplesNotes(): void
+    /**
+     * The open is the status of the email it opened. It used to add an "Opened email" line to the
+     * conversation as well, one per open.
+     */
+    public function testAnOpenAddsNoLineToTheLeadOrThePerson(): void
     {
         $lead = Lead::factory()
             ->withAppId($this->kanvasApp->getId())
             ->withCompanyId($this->company->getId())
             ->create();
-        $peopleNotesBefore = $lead->people->notes->messages()->count();
+        $delivery = $this->deliveryFor(null);
+        $leadLinesBefore = ($lead->systemNotes ?? $lead->notes)->messages()->count();
+        $peopleLinesBefore = $lead->people->notes->messages()->count();
 
         $result = $this->deliver([
             'event-data' => [
                 'id' => 'evt-' . uniqid(),
                 'event' => 'opened',
+                'timestamp' => microtime(true),
                 'recipient' => 'prospect@example.com',
+                'message' => ['headers' => ['message-id' => $delivery->external_id]],
                 'user-variables' => [
                     'people_id' => (string) $lead->people->getId(),
                     'lead_id' => (string) $lead->getId(),
@@ -181,15 +82,83 @@ final class MailgunOpenEventsTest extends TestCase
             ],
         ]);
 
-        $this->assertSame($lead->getId(), $result['lead_id']);
+        $this->assertSame('Recorded', $result['message']);
+        $this->assertSame('read', $delivery->fresh()->status->value);
+        $this->assertSame($leadLinesBefore, ($lead->systemNotes ?? $lead->notes)->messages()->count());
+        $this->assertSame($peopleLinesBefore, $lead->people->notes->messages()->count());
+    }
 
-        $leadNote = ($lead->systemNotes ?? $lead->notes)->messages()->latest('id')->first();
-        $this->assertNotNull($leadNote, 'The open must land a note on the lead\'s own activity feed');
-        $this->assertStringContainsString('prospect@example.com', (string) ($leadNote->message['content'] ?? ''));
-        $this->assertSame(1, $leadNote->is_public);
+    public function testAnOpenMailgunFlagsAsABotPrefetchRecordsNothing(): void
+    {
+        foreach (['apple', 'gmail', 'generic'] as $bot) {
+            $result = $this->deliver([
+                'event-data' => [
+                    'id' => 'evt-' . uniqid(),
+                    'event' => 'opened',
+                    'recipient' => 'prospect@example.com',
+                    'client-info' => ['bot' => $bot],
+                ],
+            ]);
 
-        // Went to the Lead's feed, not the underlying People's notes channel — the two must not merge.
-        $this->assertSame($peopleNotesBefore, $lead->people->notes->messages()->count());
+            $this->assertSame('Automated open (' . $bot . '), ignored', $result['message']);
+        }
+    }
+
+    public function testAnOpenWithAnEmptyBotFieldIsAHumanAndIsRecorded(): void
+    {
+        $delivery = $this->deliveryFor(null);
+
+        $result = $this->deliver([
+            'event-data' => [
+                'id' => 'evt-' . uniqid(),
+                'event' => 'opened',
+                'timestamp' => microtime(true),
+                'recipient' => 'prospect@example.com',
+                'client-info' => ['bot' => '', 'client-type' => 'browser'],
+                'message' => ['headers' => ['message-id' => $delivery->external_id]],
+            ],
+        ]);
+
+        $this->assertSame($delivery->getId(), $result['delivery_id']);
+        $this->assertSame('read', $delivery->fresh()->status->value);
+    }
+
+    public function testAnOpenOfAnEmailWithNoDeliveryOnRecordIsIgnored(): void
+    {
+        $people = $this->seedPeople();
+        $before = $people->notes->messages()->count();
+
+        $result = $this->deliver([
+            'event-data' => [
+                'id' => 'evt-' . uniqid(),
+                'event' => 'opened',
+                'recipient' => 'prospect@example.com',
+                'user-variables' => ['people_id' => (string) $people->getId()],
+            ],
+        ]);
+
+        $this->assertSame('Open matches no delivery or campaign recipient, nothing to record', $result['message']);
+        $this->assertSame($before, $people->notes->messages()->count());
+    }
+
+    public function testTheSameEventIdDeliveredTwiceIsRecordedOnce(): void
+    {
+        $delivery = $this->deliveryFor(null);
+        $payload = [
+            'event-data' => [
+                'id' => 'evt-' . uniqid(),
+                'event' => 'opened',
+                'timestamp' => microtime(true),
+                'recipient' => 'prospect@example.com',
+                'message' => ['headers' => ['message-id' => $delivery->external_id]],
+            ],
+        ];
+
+        $first = $this->deliver($payload);
+        $second = $this->deliver($payload);
+
+        $this->assertSame($delivery->getId(), $first['delivery_id']);
+        $this->assertSame('Duplicate delivery', $second['message']);
     }
 
     public function testTheFirstOpenOfACampaignEmailMarksTheSlotOpenedAndCountsOnTheCampaign(): void
@@ -201,7 +170,6 @@ final class MailgunOpenEventsTest extends TestCase
 
         $this->assertSame($recipient->getId(), $result['campaign_recipient_id']);
         $this->assertTrue($result['campaign_first_open']);
-        $this->assertSame($people->getId(), $result['people_id'], 'The people note must still be recorded');
 
         $recipient->refresh();
         $this->assertSame(CampaignRecipientStatusEnum::OPENED->value, $recipient->status);
@@ -245,7 +213,7 @@ final class MailgunOpenEventsTest extends TestCase
 
     /**
      * One sending domain serves several companies and Mailgun calls one receiver for all of them:
-     * the person an open names is looked up in the company that sent the mail.
+     * the open lands on the delivery of the company that sent the mail.
      */
     public function testAnOpenReachingAnotherCompanysReceiverIsRecordedOnTheCompanyThatSentTheMail(): void
     {
@@ -275,8 +243,8 @@ final class MailgunOpenEventsTest extends TestCase
         ]);
 
         $this->assertSame($delivery->getId(), $result['delivery_id']);
-        $this->assertSame($people->getId(), $result['people_id']);
-        $this->assertNotNull($people->notes->messages()->latest('id')->first());
+        $this->assertSame('read', $delivery->fresh()->status->value);
+        $this->assertSame(0, $people->notes->messages()->count());
     }
 
     public function testAnOpenMarksTheEmailsDeliveryAndItsMessageRead(): void
@@ -300,7 +268,7 @@ final class MailgunOpenEventsTest extends TestCase
         $this->assertSame($delivery->getId(), $result['delivery_id']);
         $this->assertSame('read', $delivery->fresh()->status->value);
         $this->assertSame('read', $message->fresh()->getMessage()['delivery']['status']);
-        $this->assertSame('Event carries no people_id or lead_id, nothing to record against', $result['message']);
+        $this->assertSame('Recorded', $result['message']);
     }
 
     public function testABotOpenDoesNotMarkTheDeliveryRead(): void

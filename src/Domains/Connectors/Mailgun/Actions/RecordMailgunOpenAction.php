@@ -10,17 +10,12 @@ use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Mailgun\Enums\DeliveryStatusEnum;
 use Kanvas\Connectors\Mailgun\Services\MailgunEngagementPayloadService;
-use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Campaigns\Actions\RecordCampaignRecipientOpenAction;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
-use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
-use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
-use Kanvas\Guild\Leads\Models\Lead;
 
 /**
- * A Mailgun `opened` event: the email's `read` on its delivery, the campaign slot opened, and a note
- * on the lead or person the sender stamped on the message (`v:lead_id` / `v:people_id`).
+ * A Mailgun `opened` event: the email's `read` on its delivery, which is the status its message
+ * shows, and the campaign slot opened. The conversation gets no line of its own for an open.
  */
 final class RecordMailgunOpenAction
 {
@@ -54,28 +49,25 @@ final class RecordMailgunOpenAction
         }
 
         $delivery = RecordEmailEventOnDeliveryAction::findDelivery($this->app, $this->payload);
-        // One sending domain serves several companies through one receiver, so the ids the event
-        // carries are looked up in the company that sent the mail, not the receiver's.
+        // One sending domain serves several companies through one receiver, so the campaign slot the
+        // event names is looked up in the company that sent the mail, not the receiver's.
         $company = $delivery?->company ?? $this->receiverCompany;
 
-        $trackingResult = [...$this->recordOnDelivery($delivery), ...$this->recordOnCampaignRecipient($company)];
+        $result = [...$this->recordOnDelivery($delivery), ...$this->recordOnCampaignRecipient($company)];
 
-        $leadId = $this->payload->userVariable('lead_id');
-        if ($leadId !== null && $leadId !== '') {
-            return [...$this->recordOnLead((int) $leadId, $company), ...$trackingResult];
-        }
+        $recorded = isset($result['delivery_id']) || isset($result['campaign_recipient_id']);
 
-        $peopleId = $this->payload->userVariable('people_id');
-        if ($peopleId === null || $peopleId === '') {
-            return ['message' => 'Event carries no people_id or lead_id, nothing to record against', ...$trackingResult];
-        }
-
-        return [...$this->recordOnPeople((int) $peopleId, $company), ...$trackingResult];
+        return [
+            'message' => $recorded
+                ? 'Recorded'
+                : 'Open matches no delivery or campaign recipient, nothing to record',
+            ...$result,
+        ];
     }
 
     /**
      * The open is the email's `read`, the same as WhatsApp's: matched by Message-Id like a delivery
-     * event, so it needs none of the user-variables the note does.
+     * event.
      *
      * @return array<string, mixed>
      */
@@ -117,46 +109,5 @@ final class RecordMailgunOpenAction
             'campaign_recipient_id' => $recipient->getId(),
             'campaign_first_open' => new RecordCampaignRecipientOpenAction($recipient)->execute(),
         ];
-    }
-
-    private function recordOnLead(int $leadId, Companies $company): array
-    {
-        try {
-            /** @var Lead $lead */
-            $lead = Lead::getByIdFromCompanyApp($leadId, $company, $this->app);
-        } catch (ModelNotFoundException) {
-            return ['message' => 'lead_id ' . $leadId . ' no longer exists in this tenant'];
-        }
-
-        new RecordLeadNoteAction($lead)->execute(
-            body: $this->noteBody(),
-            tag: 'email-opened',
-            messageTypeVerb: 'email_opened',
-        );
-
-        return ['message' => 'Recorded', 'lead_id' => $lead->getId()];
-    }
-
-    private function recordOnPeople(int $peopleId, Companies $company): array
-    {
-        try {
-            /** @var People $people */
-            $people = People::getByIdFromCompanyApp($peopleId, $company, $this->app);
-        } catch (ModelNotFoundException) {
-            return ['message' => 'people_id ' . $peopleId . ' no longer exists in this tenant'];
-        }
-
-        new RecordPeopleNoteAction($people)->execute(
-            body: $this->noteBody(),
-            tag: 'email-opened',
-            messageTypeVerb: 'email_opened',
-        );
-
-        return ['message' => 'Recorded', 'people_id' => $people->getId()];
-    }
-
-    private function noteBody(): string
-    {
-        return 'Opened email' . ($this->payload->recipient() !== '' ? ' (' . $this->payload->recipient() . ')' : '');
     }
 }
