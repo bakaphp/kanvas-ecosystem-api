@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\BrushCrazy\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -19,7 +20,10 @@ use Kanvas\Connectors\BrushCrazy\Support\IdMapRepository;
 use Kanvas\Connectors\BrushCrazy\Support\RefundLedger;
 use Kanvas\Connectors\BrushCrazy\Support\SaleRows;
 use Kanvas\Connectors\BrushCrazy\Support\SaleSource;
+use Kanvas\Connectors\BrushCrazy\Support\SiteBooking;
 use Kanvas\Connectors\BrushCrazy\Support\StudioContext;
+use Kanvas\Event\Events\Models\EventVersion;
+use Kanvas\Event\Events\Models\EventVersionParticipant;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
@@ -47,11 +51,12 @@ use Throwable;
  * numbered as the sale is reused only when its metadata names the same sale.
  *
  * A sale the site pushed (`sales.kanvas_order_uuid`) is the site's own order: it is adopted, never
- * rebuilt. Only its payment, refund and void state follow BrushCrazy, refunds go to
- * `private_metadata` because the site verifies `metadata` byte for byte, and `markAsPaid()` is never
- * called — it fires AFTER_PAYMENT_INTENT, which would push the sale back. Kanvas holds that sale's
- * money, so a refund staff book on it in BrushCrazy is recorded in the RefundLedger and returned to
- * the card by RefundOrderFromBrushCrazyJob after this write commits.
+ * rebuilt, and created here only when BrushCrazy charged it before the site had an order. Only its
+ * payment, refund and void state follow BrushCrazy, refunds go to `private_metadata` because the
+ * site verifies `metadata` byte for byte, and `markAsPaid()` is never called — it fires
+ * AFTER_PAYMENT_INTENT, which would push the sale back. Kanvas holds that sale's money, so a refund
+ * staff book on it in BrushCrazy is recorded in the RefundLedger and returned to the card by
+ * RefundOrderFromBrushCrazyJob after this write commits.
  *
  * Items are matched inside their own order by the `brushcrazy.sale_item_id` in their metadata —
  * OrderItem has no company, so a custom field on it would land under company 0 and could never be
@@ -223,7 +228,12 @@ class SyncSaleFromBrushCrazyAction
         $kanvasOrderUuid = $sale->kanvasOrderUuid();
 
         if ($kanvasOrderUuid !== null) {
-            $siteOrder = $this->adoptedOrders[$kanvasOrderUuid] ?? null;
+            $siteOrder = $this->adoptedOrders[$kanvasOrderUuid] ??= $this->createPaidSiteOrder(
+                $sale,
+                $kanvasOrderUuid,
+                $refunds,
+                $pricer
+            );
 
             if ($siteOrder === null) {
                 Log::warning('BrushCrazy sale names a Kanvas order this studio does not have; skipped', [
@@ -291,6 +301,65 @@ class SyncSaleFromBrushCrazyAction
         $this->remember($sale->id(), $order);
 
         return $order;
+    }
+
+    /**
+     * The site holds the seats and BrushCrazy charges the card before any order exists, so the paid
+     * sale is what creates it, under the uuid the seats already carry. From then on it is adopted
+     * like any other site order. Without those seats the sale belongs to no booking of this studio.
+     *
+     * @param  array<int, SaleRows>  $refunds
+     */
+    protected function createPaidSiteOrder(
+        SaleRows $sale,
+        string $uuid,
+        array $refunds,
+        AddonPricer $pricer
+    ): ?Order {
+        if (! SaleMapper::paidInBrushCrazy($sale)) {
+            return null;
+        }
+
+        $mapped = SaleMapper::map($sale, $refunds, $pricer);
+        $seats = $mapped['importable'] ? $this->siteSeats($mapped['items'], $uuid) : collect();
+
+        if ($seats->isEmpty()) {
+            return null;
+        }
+
+        $attributes = [
+            'uuid' => $uuid,
+            'metadata' => SiteBooking::orderMetadata($seats),
+            'people_id' => $this->buyerId($sale),
+            'users_id' => (int) ($seats->first()->metadata['organizer_user_id'] ?? 0) ?: $this->buyerUserId($sale),
+            'region_id' => $this->catalog->region()->getId(),
+        ] + $mapped['order'];
+
+        return DB::connection('commerce')->transaction(function () use ($attributes, $mapped, $sale) {
+            $order = $this->upsertOrder(null, $attributes, $sale->id());
+            $this->upsertItems($order, $mapped['items'], false);
+
+            return $order;
+        });
+    }
+
+    /**
+     * @param  array<int, array{attributes: array<string, mixed>}>  $items
+     * @return Collection<int, EventVersionParticipant>
+     */
+    protected function siteSeats(array $items, string $orderUuid): Collection
+    {
+        $eventVersionIds = $this->idMaps->loadFor(
+            $this->context->companyId(),
+            EventVersion::class,
+            CustomFieldEnum::BRUSHCRAZY_CALENDARABLE_KEY,
+            array_values(array_unique(array_filter(array_map(
+                fn (array $item) => $item['attributes']['metadata']['calendarable'] ?? null,
+                $items
+            )))),
+        );
+
+        return SiteBooking::seats(array_values($eventVersionIds), $orderUuid);
     }
 
     /**
@@ -431,9 +500,10 @@ class SyncSaleFromBrushCrazyAction
     {
         $createdAt = $attributes['created_at'] ?? null;
         $preferredNumber = (int) ($attributes['order_number'] ?? $saleId);
-        unset($attributes['created_at'], $attributes['order_number']);
+        $uuid = $attributes['uuid'] ?? null;
+        unset($attributes['created_at'], $attributes['order_number'], $attributes['uuid']);
 
-        return Order::withoutEvents(function () use ($existing, $attributes, $createdAt, $preferredNumber) {
+        return Order::withoutEvents(function () use ($existing, $attributes, $createdAt, $preferredNumber, $uuid) {
             if ($existing !== null) {
                 $existing->fill($attributes);
 
@@ -453,7 +523,7 @@ class SyncSaleFromBrushCrazyAction
 
             $order = new Order();
             $order->fill($attributes);
-            $order->uuid = Str::uuid()->toString();
+            $order->uuid = $uuid ?? Str::uuid()->toString();
             $order->apps_id = $this->app->getId();
             $order->companies_id = $this->context->companyId();
             $order->users_id ??= $this->user->getId();

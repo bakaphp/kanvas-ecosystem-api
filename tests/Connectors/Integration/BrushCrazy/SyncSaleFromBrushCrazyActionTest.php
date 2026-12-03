@@ -22,6 +22,8 @@ use Kanvas\Connectors\BrushCrazy\Support\RefundLedger;
 use Kanvas\Connectors\BrushCrazy\Support\SaleRows;
 use Kanvas\Connectors\BrushCrazy\Support\SaleSource;
 use Kanvas\Connectors\BrushCrazy\Support\StudioContext;
+use Kanvas\Event\Events\Models\EventVersion;
+use Kanvas\Event\Events\Models\EventVersionParticipant;
 use Kanvas\Event\Themes\Models\ThemeArea;
 use Kanvas\Guild\Customers\Models\PeopleType;
 use Kanvas\Inventory\Products\Models\Products;
@@ -30,13 +32,15 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Tests\TestCase;
+use Tests\Traits\BuildsEventVersionFixtures;
 
 final class SyncSaleFromBrushCrazyActionTest extends TestCase
 {
+    use BuildsEventVersionFixtures;
     use CreatesQuietOrders;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm', 'ecosystem', 'commerce', 'inventory'];
+    protected $connectionsToTransact = [null, 'crm', 'ecosystem', 'commerce', 'inventory', 'event'];
 
     private int $saleId;
 
@@ -289,6 +293,40 @@ final class SyncSaleFromBrushCrazyActionTest extends TestCase
         $this->assertSame($this->saleId, (int) $fresh->get(CustomFieldEnum::BRUSHCRAZY_SALE_ID->value));
         $this->assertSame(SyncSaleFromBrushCrazyAction::ORIGIN_KANVAS, $fresh->get(CustomFieldEnum::BRUSHCRAZY_ORIGIN->value));
         $this->assertSame(0, Order::withTrashed()->where('order_number', $this->saleId)->fromCompany($this->context->company)->count());
+    }
+
+    /** The site only holds the seats before paying: the sale BrushCrazy charged makes the order. */
+    public function testSalePaidInBrushCrazyCreatesTheOrderItsSeatsName(): void
+    {
+        $uuid = (string) Str::uuid();
+        $version = $this->heldSeats($uuid);
+        $sale = $this->sale(['kanvas_order_uuid' => $uuid]);
+
+        $order = $this->action()->fromRows($sale, [], AddonPricer::empty());
+        $again = $this->action()->fromRows($sale, [], AddonPricer::empty());
+
+        $fresh = $order->fresh();
+        $this->assertSame($order->getId(), $again->getId());
+        $this->assertSame($uuid, $fresh->uuid);
+        $this->assertSame(PaymentStatusEnum::PAID->value, $fresh->payment_status);
+        $this->assertSame(37.45, (float) $fresh->total_gross_amount);
+        $this->assertSame((int) auth()->id(), (int) $fresh->users_id);
+        $this->assertSame(1, OrderItem::where('order_id', $order->getId())->count());
+        $this->assertSame('brushcrazy.event-order.v1', $fresh->metadata['schema']);
+        $this->assertSame('res-key', $fresh->metadata['reservation_key']);
+        $this->assertSame((string) $version->getId(), $fresh->metadata['event_version_id']);
+        $this->assertSame([0, 1], array_column($fresh->metadata['attendees'], 'index'));
+        $this->assertSame(SyncSaleFromBrushCrazyAction::ORIGIN_KANVAS, $fresh->get(CustomFieldEnum::BRUSHCRAZY_ORIGIN->value));
+    }
+
+    public function testSaleKanvasChargedNeverCreatesItsMissingOrder(): void
+    {
+        $uuid = (string) Str::uuid();
+        $this->heldSeats($uuid);
+        $sale = $this->sale(['kanvas_order_uuid' => $uuid]);
+        $charged = new SaleRows($sale->sale, $sale->items, payments: [$this->payment(['type' => SaleMapper::KANVAS_PAYMENT_TYPE])]);
+
+        $this->assertNull($this->action()->fromRows($charged, [], AddonPricer::empty()));
     }
 
     public function testPushedSaleWhoseOrderIsGoneCreatesNothing(): void
@@ -548,6 +586,29 @@ final class SyncSaleFromBrushCrazyActionTest extends TestCase
                 return AddonPricer::empty();
             }
         };
+    }
+
+    private function heldSeats(string $orderUuid): EventVersion
+    {
+        $version = $this->createEventVersionWithParticipants(participantCount: 2);
+        $version->disableWorkflows();
+        $version->set(CustomFieldEnum::BRUSHCRAZY_CALENDARABLE_KEY->value, 'lesson:123');
+
+        EventVersionParticipant::where('event_version_id', $version->getId())->orderBy('id')->get()
+            ->each(function (EventVersionParticipant $seat, int $index) use ($orderUuid) {
+                $seat->metadata = [
+                    'schema' => 'brushcrazy.event-reservation.v1',
+                    'state' => 'held',
+                    'reservation_key' => 'res-key',
+                    'attendee_index' => $index,
+                    'variant_id' => '990001',
+                    'organizer_user_id' => (string) auth()->id(),
+                    'order_uuid' => $orderUuid,
+                ];
+                $seat->saveQuietly();
+            });
+
+        return $version;
     }
 
     /** A paid order the way the site leaves it: its own number, buyer, totals and verified metadata. */
