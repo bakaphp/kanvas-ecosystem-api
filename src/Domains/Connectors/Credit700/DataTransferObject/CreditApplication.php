@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Credit700\DataTransferObject;
 
 use Baka\Support\DateHelper;
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Baka\Traits\ScalarCoercionTrait;
 use Kanvas\Guild\Customers\DataTransferObject\Address as AddressData;
@@ -54,8 +55,9 @@ class CreditApplication extends Data
     }
 
     /**
-     * Build from the submitted credit-app form data. The business credit app has no `housing`
-     * section and no SSN: its legal address sits under `personal` and the tax id stands in.
+     * Build from the submitted credit-app form data. The business credit app has no `housing` or
+     * `financial` section: the officer, the company and its legal address all sit under `personal`,
+     * so each business field is the fallback for the consumer field it stands in for.
      *
      * @param array<string, mixed> $formData the `message['data']['form']` array
      */
@@ -65,31 +67,37 @@ class CreditApplication extends Data
         $housing = $formData['housing'] ?? $personal;
         $financial = $formData['financial'] ?? [];
 
-        $employmentDuration = DateHelper::parseDuration($financial['years_at_current_employment'] ?? '');
+        $employmentDuration = DateHelper::parseDuration(
+            $financial['years_at_current_employment'] ?? $personal['years_in_business'] ?? ''
+        );
 
         $peopleLicense = $people->getDriverLicense();
         $hasPreviousAddress = ! empty($housing['previous_address'] ?? null);
 
-        $name = trim(($personal['first_name'] ?? '') . ' ' . ($personal['last_name'] ?? ''));
+        $name = trim(
+            ($personal['first_name'] ?? $personal['business_officer_first_name'] ?? '') . ' '
+            . ($personal['last_name'] ?? $personal['business_officer_last_name'] ?? '')
+        );
 
         return new self(
             name: $name !== '' ? $name : $people->getName(),
-            ssn: Str::trimToNull((string) ($personal['ssn'] ?? ''))
-                ?? (string) Str::trimToNull((string) ($personal['tax_id'] ?? '')),
+            ssn: self::ssnOrBusinessTaxId($personal),
             address: self::normalizeStreet($housing['address'] ?? ''),
             city: self::normalizeCity($housing['city'] ?? null),
             state: self::normalizeState($housing['state'] ?? null),
             zip: self::normalizeZip($housing['zip_code'] ?? ''),
             dob: self::normalizeDob($personal['dob'] ?? null),
-            email: self::nullableString($personal['email'] ?? null),
-            phone: self::nullableString($personal['home_number'] ?? null),
+            email: self::nullableString($personal['email'] ?? $personal['business_email'] ?? null),
+            phone: self::nullableString($personal['home_number'] ?? $personal['business_phone_number'] ?? null),
             mobileNumber: self::nullableString($personal['mobile_number'] ?? null),
-            employer: self::nullableString($financial['current_employer'] ?? null),
+            employer: self::nullableString($financial['current_employer'] ?? $personal['business_name'] ?? null),
             employmentStatus: self::normalizeEmploymentStatus($financial['employment_status'] ?? null),
             position: self::nullableString($financial['current_employment_title'] ?? null),
             employmentYears: $employmentDuration['years'],
             employmentMonths: $employmentDuration['months'],
-            workPhone: self::nullableString($financial['current_employer_phone'] ?? null),
+            workPhone: self::nullableString(
+                $financial['current_employer_phone'] ?? $personal['business_phone_number'] ?? null
+            ),
             previousEmployer: self::nullableString($financial['previous_employer'] ?? null),
             previousEmploymentYears: self::normalizeYears($financial['years_at_previous_employment'] ?? null),
             previousEmploymentTitle: self::nullableString($financial['previous_employment_title'] ?? null),
@@ -114,8 +122,27 @@ class CreditApplication extends Data
             previousAddressPeriod: $hasPreviousAddress
                 ? self::normalizeYears($housing['previous_time_at_address'] ?? null)
                 : null,
-            comments: self::buildComments($housing, $financial),
+            comments: self::buildComments($personal, $housing, $financial),
         );
+    }
+
+    private static function ssnOrBusinessTaxId(array $personal): string
+    {
+        if (self::sendsBusinessTaxIdAsSsn($personal)) {
+            return trim((string) $personal['tax_id']);
+        }
+
+        return trim((string) ($personal['ssn'] ?? ''));
+    }
+
+    /**
+     * A business credit app collects the company's tax id and no SSN. RouteOne requires an SSN and
+     * the 700Credit spec (6.90) has no tax id field, so the tax id is sent as the SSN and COMMENTS
+     * tells the dealer, otherwise RouteOne would hold the company's EIN as the officer's SSN unflagged.
+     */
+    private static function sendsBusinessTaxIdAsSsn(array $personal): bool
+    {
+        return ! isset($personal['ssn']) && filled($personal['tax_id'] ?? null);
     }
 
     /**
@@ -160,20 +187,33 @@ class CreditApplication extends Data
      * RouteOne does not receive HOUSINGPAY or EMPLOYMENTSTATUS (spec 6.90, the R column is
      * blank for both), and HOUSING loses the form's wording once folded into the enum, so the
      * dealer would otherwise never see them. COMMENTS is the one free-text field RouteOne takes.
+     * The spec has no business fields at all, so a business app's company details ride here too,
+     * including the warning that SSN holds the company's tax id; capped at the spec's 255.
      */
-    private static function buildComments(array $housing, array $financial): ?string
+    private static function buildComments(array $personal, array $housing, array $financial): ?string
     {
         $residence = self::plainText($housing['residence_type'] ?? null);
         $rent = self::nullableFloat($housing['rent'] ?? null);
         $status = self::plainText($financial['employment_status'] ?? null);
+        $businessName = self::plainText($personal['business_name'] ?? null);
+        $dba = self::plainText($personal['dba'] ?? null);
+        $businessType = self::plainText($personal['business_type'] ?? null);
+        $yearsInBusiness = self::normalizeYears($personal['years_in_business'] ?? null);
+        $monthlyProfit = self::nullableFloat($personal['gross_monthly_profit'] ?? null);
 
         $parts = array_filter([
+            $businessName !== null ? 'Business Credit App: ' . $businessName : null,
+            $dba !== null ? 'DBA: ' . $dba : null,
+            $businessType !== null ? 'Business Type: ' . $businessType : null,
+            $yearsInBusiness !== null ? 'Years in Business: ' . $yearsInBusiness : null,
+            $monthlyProfit !== null ? 'Gross Monthly Profit: $' . Money::format($monthlyProfit) : null,
+            self::sendsBusinessTaxIdAsSsn($personal) ? 'SSN field holds the business Tax ID' : null,
             $residence !== null ? 'Housing: ' . $residence : null,
             $rent !== null ? 'Housing Payment: $' . round($rent) . ' per month' : null,
             $status !== null ? 'Employment Status: ' . $status : null,
         ]);
 
-        return $parts === [] ? null : implode('. ', $parts);
+        return $parts === [] ? null : mb_substr(implode('. ', $parts), 0, 255);
     }
 
     /**
