@@ -2,6 +2,7 @@
 
 namespace Kanvas\Connectors\Movipass\Actions;
 
+use Baka\Support\Str;
 use Exception;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\EchoPay\DataTransferObject\ConsumerAuthentication;
@@ -88,7 +89,11 @@ class ProcessPaymentAction
         ]);
 
         if (! $shouldCaptureValue) {
-            return $this->handleReversal($paymentProcessor, $bankTransaction, $result['message']);
+            return $this->handleReversal(
+                $paymentProcessor,
+                $bankTransaction,
+                Str::trimToNull($result['message'] ?? null) ?? 'Paso Rapido payment confirmation failed'
+            );
         }
 
         $captureResult = $paymentProcessor->capturePayment($this->payment, $this->order, $bankTransaction);
