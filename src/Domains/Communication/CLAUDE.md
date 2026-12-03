@@ -64,6 +64,10 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - Which connection: `fromAccount` when the caller names the number or mailbox, else the one the
   speaking agent owns (`from: Sender::agent($agent)`), else the channel's default. A named account
   the company does not have is no connection, never a fallback to another number.
+- **The channel's default** (`communication_channel_defaults`) is set by setup only when the
+  channel has none, so the first provider connected keeps it. When two providers serve one channel
+  (SMS on Twilio or Telnyx), the tenant switches with `communicationConnectionDefault(id:)`
+  (`MakeConnectionDefaultAction`), which points every channel that connection carries at it.
 - `toAddress` reaches the person on an address that is not their first contact of that kind.
 - Email-only extras ride on the content: `Content::text($body)->withEmail(new EmailOptions(cc: ...,
   template: ..., leadId: ..., trackOpens: true))`. Ids and scalars only — it is stored on the request.

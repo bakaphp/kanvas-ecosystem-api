@@ -89,7 +89,8 @@ class TwilioHandlers extends BaseIntegration implements CommunicationProvider
     }
 
     /**
-     * The number the company sends from, and every number one of its agents owns. A Twilio account
+     * The number the company sends from, and every number one of its agents owns that names Twilio
+     * as its provider or names none. A Twilio account
      * routinely holds numbers that belong to other tenants or other uses, so "every number on the
      * account" is never the selection. An agent's number carries the agent, which is who answers
      * what arrives on it; the company's own number is answered only when an agent holds it too.
@@ -98,8 +99,9 @@ class TwilioHandlers extends BaseIntegration implements CommunicationProvider
     public static function accounts(IntegrationsCompany $integrationCompany): array
     {
         $company = $integrationCompany->company;
-        $sendingNumber = self::sendingNumber($company);
+        $sendingNumber = Agent::smsNumberForProvider($integrationCompany, self::sendingNumber($company), self::slug());
         $messagingServiceSid = Str::trimToNull($company->get(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value));
+        $agentNumbers = Agent::smsNumbersCarriedBy($integrationCompany, self::slug(), claimsUnassigned: true);
         $accounts = [];
 
         if ($sendingNumber !== null) {
@@ -111,7 +113,7 @@ class TwilioHandlers extends BaseIntegration implements CommunicationProvider
             );
         }
 
-        foreach (self::agentNumbers($integrationCompany) as $number => $agent) {
+        foreach ($agentNumbers as $number => $agent) {
             $accounts[$number] = new AccountSelection(
                 key: $number,
                 label: $number . ' (' . $agent->name . ')',
@@ -124,30 +126,6 @@ class TwilioHandlers extends BaseIntegration implements CommunicationProvider
         }
 
         return array_values($accounts);
-    }
-
-    /**
-     * @return array<string, Agent> E.164 number => the agent that owns it; the oldest agent keeps a
-     *                              number two of them were given
-     */
-    private static function agentNumbers(IntegrationsCompany $integrationCompany): array
-    {
-        $numbers = [];
-
-        $agents = Agent::query()
-            ->ofIntegration($integrationCompany)
-            ->whereNotNull('sms_config')
-            ->get();
-
-        foreach ($agents as $agent) {
-            $number = Str::trimToNull(Str::toE164((string) $agent->smsPhoneNumber()));
-
-            if ($number !== null) {
-                $numbers[$number] ??= $agent;
-            }
-        }
-
-        return $numbers;
     }
 
     public static function sendingNumber(CompanyInterface $company): ?string
