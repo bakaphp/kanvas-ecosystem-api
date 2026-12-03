@@ -110,8 +110,9 @@ Two rules that are not obvious:
   `attachToBurst()` / `armBurstClose()` itself instead of `fileIntoBurst()` — see
   `WaSender\Actions\BaseInboundMessageAction::fileIntoBurstWithMedia()`.
 
-Email is the deliberate exception: it has real RFC threading headers (`In-Reply-To`/`References`) and
-does not need a time-based debounce.
+Email debounces too (`MailgunInbound::burstPolicy()`, keyed on the sender, 30 s idle / 120 s max,
+tunable as `mailgun_burst_*_seconds`). Threading headers say which conversation a mail belongs to, not
+which mails are one turn: a reply and the Gmail reaction under it arrive in the same second.
 
 ### A connector must not own a model or a table the platform reads
 
