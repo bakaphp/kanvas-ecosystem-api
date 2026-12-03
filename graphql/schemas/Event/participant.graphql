@@ -70,6 +70,10 @@ input PeopleEventVersionInput {
     custom_fields: [CustomFieldEntityInput!]
     tags: [TagInput!]
     files: [FilesystemInputUrl!]
+    "addPeopleToEventVersion only: add a second booking for a person who already has one, instead of reusing it."
+    as_new_participation: Boolean
+    "removePeopleInEventVersion only: remove exactly this participation of the person."
+    event_version_participant_id: ID
 }
 
 input CopyParticipantsInput {

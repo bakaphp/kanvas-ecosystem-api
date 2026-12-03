@@ -33,7 +33,10 @@ class EventParticipantManagementMutation
         $syncParticipant = new SyncPeopleWithParticipantAction($people, $user);
         $participant = $syncParticipant->execute();
 
-        $eventVersionParticipant = $eventVersion->addParticipant($participant);
+        $eventVersionParticipant = $eventVersion->addParticipant(
+            $participant,
+            asNew: (bool) ($input['as_new_participation'] ?? false)
+        );
 
         // Apply optional pivot fields (ticket_price, discount, invoice_date, metadata, participant_type)
         $pivotDirty = false;
@@ -84,7 +87,10 @@ class EventParticipantManagementMutation
         $syncParticipant = new SyncPeopleWithParticipantAction($people, $user);
         $participant = $syncParticipant->execute();
 
-        return $eventVersion->removeParticipant($participant);
+        return $eventVersion->removeParticipant(
+            $participant,
+            isset($input['event_version_participant_id']) ? (int) $input['event_version_participant_id'] : null
+        );
     }
 
     /**

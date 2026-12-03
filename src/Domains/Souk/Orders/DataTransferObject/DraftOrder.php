@@ -47,6 +47,7 @@ class DraftOrder extends Data
         public readonly ?string $phone = null,
         public readonly ?string $notes = null,
         public readonly mixed $metadata = null,
+        public readonly ?string $reference = null,
     ) {
     }
 
@@ -153,7 +154,8 @@ class DraftOrder extends Data
             phone: $request['input']['phone'] ?? null,
             notes: $request['input']['notes'] ?? null,
             metadata: $request['input']['metadata'] ?? null,
-            channel: $channel
+            channel: $channel,
+            reference: $request['input']['reference'] ?? null
         );
     }
 }

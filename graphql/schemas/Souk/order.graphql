@@ -319,6 +319,7 @@ input DraftOrderInput {
     note: String
     metadata: Mixed
     channel_id: ID
+    reference: String
 }
 
 input OrderLineItemInput {
