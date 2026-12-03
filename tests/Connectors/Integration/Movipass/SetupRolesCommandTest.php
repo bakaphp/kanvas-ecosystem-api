@@ -9,6 +9,7 @@ use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\AccessControlList\Models\Role;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Movipass\Enums\MovipassRolesEnum;
+use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
 final class SetupRolesCommandTest extends TestCase
@@ -67,6 +68,29 @@ final class SetupRolesCommandTest extends TestCase
         Bouncer::scope()->to(RolesEnums::getScope($this->kanvasApp));
 
         $this->assertNotContains('wallet-configure', $this->abilitiesOf(MovipassRolesEnum::PARKING_OPERATOR));
+    }
+
+    public function testRerunRenamesTheLegacyEventViewerRoleKeepingItsUsers(): void
+    {
+        $scope = RolesEnums::getScope($this->kanvasApp);
+        $sponsor = Bouncer::role()->where('name', MovipassRolesEnum::SPONSOR->value)
+            ->where('scope', $scope)
+            ->firstOrFail();
+        $sponsor->update(['name' => 'EventViewer', 'title' => 'EventViewer']);
+        $bankUser = Users::factory()->create(['email' => 'bank-' . uniqid() . '@example.test']);
+        Bouncer::assign('EventViewer')->to($bankUser);
+
+        $this->artisan('kanvas:movipass-setup-roles', ['app_id' => $this->kanvasApp->getId()])->assertSuccessful();
+        Bouncer::scope()->to($scope);
+        Bouncer::refreshFor($bankUser);
+
+        $this->assertFalse(Bouncer::role()->where('name', 'EventViewer')->where('scope', $scope)->exists());
+        $this->assertSame(
+            $sponsor->getKey(),
+            Bouncer::role()->where('name', MovipassRolesEnum::SPONSOR->value)->where('scope', $scope)->firstOrFail()->getKey()
+        );
+        $this->assertTrue(Bouncer::is($bankUser)->a(MovipassRolesEnum::SPONSOR->value));
+        $this->assertContains('view-event-reports', $this->abilitiesOf(MovipassRolesEnum::SPONSOR));
     }
 
     public function testGrantsStayReadableAfterSomethingSwapsTheRoleModel(): void
