@@ -21,6 +21,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
@@ -112,6 +113,16 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status === HarnessStatusEnum::RUNNING) {
+            $silence = new RecoverSilentHarnessRunAction($session, $tick)->execute();
+
+            if ($silence !== null) {
+                $session->isChat()
+                    ? $this->stopChatTurn($session, 'silence limit')
+                    : $this->fail($session, $silence, HarnessStatusEnum::FAILED);
+
+                return;
+            }
+
             new PostCodingChatProgressAction($session, $tick)->execute();
         }
 

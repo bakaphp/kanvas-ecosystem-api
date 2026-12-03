@@ -69,6 +69,14 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there
   would override all three rules.
+- **A hung step is caught by the agent's silence, not the heartbeat.** The heartbeat is Kanvas polling,
+  so it stays fresh while a step never returns (a wait inside `execute`, which has no timer, or a device
+  call that hangs). `RecoverSilentHarnessRunAction`, on every RUNNING tick: no new message from the agent
+  for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (15) cuts the step and tells the agent why, with
+  `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. Silent
+  that long again after being told (`silence_nudged_at` on the run), a task run fails and its task's
+  owner retries; a chat only has its turn stopped. Fifteen is above `.kanvas/device`'s ten-minute call
+  timeout, so a long build is never cut.
 - **Hitting a limit is a question when the tenant has a `coding_extension` policy.**
   `RequestSessionExtensionAction` parks the session as `awaiting_extension` *before* interrupting
   opencode, opens the approval with a post-mortem (`SessionPostMortemService`: stuck-vs-busy, files,
@@ -247,12 +255,21 @@ Things that bite:
   retries once. `WatchCodingChatJob` does the same within a minute when `health` reports `server: false`.
   Everything on the device side (emulator, adb, Metro, builds) the agent repairs itself with the factory's
   `.kanvas/device`; its chat rules tell it to, and to only report what it fixed.
-- **A task run never touches the shared checkout.** `open --worktree <branch>` gives it its own worktree
-  on `<agent name>/task-<task id>-<slug>` (e.g. `akira/task-42-login-screen`), cut from the app's base branch (`develop`, else `main`), with
-  `node_modules` linked from the checkout; `release` commits anything left uncommitted on that branch
-  before removing the folder. Task runs still take turns per Mac (`CODING_CHAT_MAX_TASK_RUNS`, default 1,
-  first come first served) because the simulator, emulator and Metro's port are machine-wide; a run
-  whose turn has not come waits in `waiting_for_factory` and re-checks every minute — never a failure.
+- **A task run works like a person at the Mac: in the app's one checkout, on its ticket's branch.**
+  `open --task --branch <b>` takes the same `locks/<App>` a chat takes and switches the real checkout
+  (`~/Documents/Projects/<App>`, the one on the Mac's screen) to the ticket's branch, creating it from the
+  repository's base when it exists nowhere yet. The branch is the ticket's `Branch:` line, else
+  `<agent name>/task-<ticket id>-<slug>` (`AgentTaskSession::taskRunBranch()`); a run with no ticket goes
+  to `TASK_BRANCH` in the repository's factory `settings.env` (default `factory/integration`), or a new
+  branch per run on a `FRESH_FROM_BASE` repository (kanvas-ecosystem-api). Never a worktree: a person
+  watching the Mac must see, in the one folder on screen, which ticket's branch the agents are on. Work
+  someone left uncommitted is stashed under a name that says why, at open and at a task run's release,
+  never carried onto the next ticket's branch. A checkout someone holds is waited for (`waiting_for_factory`,
+  the holder named to the orchestrator), and a finished run still holding it is released first.
+  `--worktree <branch>` from older Kanvas releases is read as `--task --branch <branch>`. Task runs take
+  turns per Mac (`CODING_CHAT_MAX_TASK_RUNS`, default 1, first come first served) because the
+  simulator, emulator and Metro's port are machine-wide; a run whose turn has not come waits in
+  `waiting_for_factory` and re-checks every minute — never a failure.
 - **A task says where it works with a `Repo: <folder>` line** (`CodingChatCheckouts::forTask()`). The line
   wins over any other checkout the text names, is looked up past the five-minute list cache, and a
   declared folder the Mac does not have blocks the task instead of falling back to
@@ -261,7 +278,7 @@ Things that bite:
   (the one checkout the text names, else the default).
 - **A ticket's tasks share one branch with a `Branch: <name>` line** (`TaskDirectives::branch()`, read
   only at the start of a line, never `main`/`master`/`develop`/`development`/`trunk`). Design, logic and
-  ship run one after the other on it, each in a fresh worktree of that branch, so each builds on the
+  ship run one after the other on `ticket/<n>-<slug>` in the app's checkout, so each builds on the
   commits before it. **Order is the plan's `sequence`, enforced, not trusted to the orchestrator**: a
   factory task assigned while an earlier top-level task of its plan is not done waits
   (`Task::waitsOnEarlierTasks()`, ledger `plan.task.queued`), and the worker that finishes a task DONE
@@ -308,9 +325,10 @@ Things that bite:
   default checkout.
 - **A one-off job on an app is a builder step too** (`start_factory_task`, `FactoryStage::task()`): run the
   app, show a screen, take screenshots, look at a device error. Nothing in Kanvas reaches the Mac any other
-  way, so without it the orchestrator answered "no tool can run the app". It starts from the app's newest
-  work (merges `factory/integration` when it exists, never pushes), changes and lands nothing, and its reply
-  is the answer; a named branch gets a `Branch:` line, a base branch none.
+  way, so without it the orchestrator answered "no tool can run the app". It runs on `factory/integration`,
+  the app's newest work (fast-forwards it, never pushes), changes and lands nothing, and its reply is the
+  answer; a named branch gets its own `Branch:` line, and a base branch (`develop`) is only looked at
+  detached, then the checkout goes back to `factory/integration`.
 - **A PM conversation works on one project at a time** (`ConversationProject`, a custom field on the
   session). "Check X" calls `switch_project`, and opening a project from the chat switches to it, so every
   later turn grounds on that project's board instead of "you manage several projects, ask which one".
@@ -321,8 +339,8 @@ Things that bite:
   checks no ticket's work was lost in the unifying, tests the whole app on both platforms, adds the dated
   changelog and opens the one pull request from it into `develop` that a person reviews. A backend gap
   (API not deployed, a message type to create) lands the ticket with a "Waiting on backend" list instead
-  of BLOCKED, and the release pull request gathers them. The branching lives in the task text, not in
-  `serve.sh`, so the Mac needs no change for it.
+  of BLOCKED, and the release pull request gathers them. A one-off `start_factory_task` runs on the
+  same branch; asked for `develop`, it detaches to `origin/develop` and switches back when done.
 - **Mixed plans: a Kanvas step waits for the factory step ahead of it** (`Task::waitsOnEarlierFactoryWork()`),
   and the factory worker that finishes starts it. A reopened task on a factory-owned plan, or one that runs
   on the Mac, is woken as a task; its blocked plan unblocks itself (`Plan::resumeIfNothingBlocks()`), only
@@ -344,7 +362,7 @@ Things that bite:
   `.kanvas/new-app create <Name>` (`scripts/new-app.sh`: private repository, clone with the template as
   `upstream`, `main` + `develop`, dependencies); the next task names the new folder and sets the identity
   with `.kanvas/new-app identity`. Env keys, `eas init` and store accounts stay a person's.
-- **One lock per checkout, on the Mac — for chats.** `open` takes `locks/<App>`; every environment pointing at the
+- **One lock per checkout, on the Mac — chats and task runs alike.** `open` takes `locks/<App>`; every environment pointing at the
   same Mac shares it, so a local test chat holds a checkout production then cannot open ("in use"). A
   refusal carries the lock's `holder` (`CheckoutInUseException`); `CheckoutHolderNotice` turns it into
   words, describing only a holder in the same app and company, and links the person's own conversation;

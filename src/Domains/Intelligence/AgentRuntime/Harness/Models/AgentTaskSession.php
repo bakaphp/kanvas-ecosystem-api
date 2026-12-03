@@ -279,6 +279,19 @@ class AgentTaskSession extends BaseModel
         $this->heartbeat_at = Carbon::now();
     }
 
+    /**
+     * How long the agent itself has said nothing. Not the heartbeat: that is Kanvas polling, and it stays
+     * fresh while a hung step keeps the agent silent. `last_message_at` is the runtime's epoch milliseconds.
+     */
+    public function minutesSinceLastMessage(): ?int
+    {
+        if ($this->last_message_at === null) {
+            return null;
+        }
+
+        return max(0, intdiv(Carbon::now()->getTimestampMs() - $this->last_message_at, 60_000));
+    }
+
     public function scopeLive(Builder $query): Builder
     {
         return $query->whereNotIn('status', HarnessStatusEnum::terminalValues());

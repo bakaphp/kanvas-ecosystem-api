@@ -138,7 +138,7 @@ class WakeAgentForProjectJob implements ShouldQueue
         return $this->reason === self::REASON_MENTION
             || $this->reason === self::REASON_CHILD_OUTCOME
             || $this->reportsOn !== null
-            || $this->isDelegatedOutcome();
+            || $this->answersTheAsker();
     }
 
     private function subjectPlan(): ?Plan
@@ -157,6 +157,25 @@ class WakeAgentForProjectJob implements ShouldQueue
         $agent = $this->subjectPlan() !== null ? $this->agentToWake() : null;
 
         return $agent !== null && $this->project->isHandedOffBy($agent);
+    }
+
+    /**
+     * The person who asked for the plan waits in the conversation they asked in, so any outcome of it is
+     * answered there: work the woken agent handed off, or a plan it created from that conversation on a
+     * board it runs itself, where the board is not where that person is.
+     */
+    private function answersTheAsker(): bool
+    {
+        if ($this->isDelegatedOutcome()) {
+            return true;
+        }
+
+        $plan = $this->subjectPlan();
+
+        return $this->reason === self::REASON_PLAN_OUTCOME
+            && $plan !== null
+            && $plan->isAwaitedInAConversation()
+            && (bool) $this->agentToWake()?->is($plan->createdByAgent);
     }
 
     private function agentToWake(): ?Agent
@@ -323,10 +342,10 @@ class WakeAgentForProjectJob implements ShouldQueue
      */
     private function answerWhereThePlanWasAskedFor(Agent $agent, string $response): void
     {
-        // A finish always; any other outcome only for work that was handed off, or an answer the agent
-        // was waiting on in the middle of the person's request, where nobody else would tell the person.
+        // A finish always; any other outcome when the person who asked is waiting on it, or an answer the
+        // agent was waiting on in the middle of the person's request, where nobody else would tell them.
         $plan = $this->reportsOn
-            ?? ($this->isDelegatedOutcome() || $this->reason === self::REASON_CHILD_OUTCOME ? $this->aboutPlan : null);
+            ?? ($this->answersTheAsker() || $this->reason === self::REASON_CHILD_OUTCOME ? $this->aboutPlan : null);
 
         if ($plan === null || ! $agent->is($plan->createdByAgent)) {
             return;
@@ -358,8 +377,8 @@ class WakeAgentForProjectJob implements ShouldQueue
     }
 
     /**
-     * The plan whose done alert was held back for this wake's answer: a reported finish, or a handed-off
-     * plan closed directly.
+     * The plan whose done alert was held back for this wake's answer: a reported finish, or a plan its
+     * asker waits on, closed directly.
      */
     private function finishAnswerPlan(): ?Plan
     {
@@ -367,7 +386,7 @@ class WakeAgentForProjectJob implements ShouldQueue
             return $this->reportsOn;
         }
 
-        $plan = $this->isDelegatedOutcome() ? $this->aboutPlan : null;
+        $plan = $this->answersTheAsker() ? $this->aboutPlan : null;
 
         return $plan?->status === PlanStatusEnum::DONE->value ? $plan : null;
     }

@@ -769,11 +769,11 @@ class CodingChatTest extends TestCase
         );
     }
 
-    public function testTheFactoryClientAsksForAWorktreeForATaskRun(): void
+    public function testTheFactoryClientOpensTheCheckoutItselfForATaskRun(): void
     {
         $client = $this->factory(json_encode([
-            'directory' => '/Users/joseceron/Documents/Projects/opencode-factory/worktrees/Quorum-app-owner-1',
-            'branch' => 'akira/task-7-build-the-login-screen',
+            'directory' => '/Users/joseceron/Documents/Projects/Quorum-app',
+            'branch' => 'ticket/7-login-screen',
             'port' => '4097',
             'password' => 'pw',
             'provider' => 'kanvas-openrouter',
@@ -783,10 +783,18 @@ class CodingChatTest extends TestCase
         $client->open(
             repo: 'Quorum-app',
             owner: 'owner-1',
-            worktreeBranch: 'akira/task-7-build-the-login-screen',
+            taskRun: true,
+            branch: 'ticket/7-login-screen',
         );
+        $client->open(repo: 'Quorum-app', owner: 'owner-2', taskRun: true);
+        $client->open(repo: 'Quorum-app', owner: 'owner-3', branch: 'ignored-for-a-chat');
 
-        $this->assertStringContainsString("'--worktree' 'akira/task-7-build-the-login-screen'", $client->commands[0]);
+        $this->assertStringContainsString("'--task' '--branch' 'ticket/7-login-screen'", $client->commands[0]);
+        $this->assertStringContainsString("'--task'", $client->commands[1]);
+        $this->assertStringNotContainsString("'--branch'", $client->commands[1]);
+        $this->assertStringNotContainsString("'--task'", $client->commands[2]);
+        $this->assertStringNotContainsString("'--branch'", $client->commands[2]);
+        $this->assertStringNotContainsString('--worktree', implode(' ', $client->commands));
     }
 
     public function testATaskRunWaitsItsTurnWhileAnotherRunsOnTheMacWithoutFailingItsTask(): void
@@ -933,54 +941,63 @@ class CodingChatTest extends TestCase
     }
 
     /**
-     * A ticket's design and logic share a branch. A design run whose worktree outlived it held the branch, and
-     * the logic step's launch failed on it.
+     * A ticket's steps run one after the other in the one checkout. A design run whose release never reached
+     * the Mac still held it, and the logic step must not wait forever behind a run that is over.
      */
-    public function testALaunchFreesItsBranchFromAFinishedRunThenTriesOnceMore(): void
+    public function testALaunchFreesTheCheckoutFromAFinishedRunThenTriesOnceMore(): void
     {
         Queue::fake();
         [$design, $logic] = $this->ticketLine();
         $designRun = $this->startFactoryRun($design);
         new RunTaskWorkerJob($logic->refresh())->handle();
         $logicRun = $this->factoryRunOf($logic);
-        // Both steps work on the same Mac; the design run finished on the ticket's branch.
         $designRun->forceFill([
-            'branch' => 'ticket/12-login-screen',
             'status' => HarnessStatusEnum::COMPLETED->value,
             'agent_machine_id' => $logicRun->agent_machine_id,
         ])->saveOrFail();
-        $machine = new AgentMachine();
-        $machine->name = 'factory-box';
-        $factory = new class ($machine, CodingChatSettingEnum::DEFAULT_FACTORY_DIR) extends FactoryServeClient {
-            /** @var list<string> */
-            public array $commands = [];
-
-            #[Override]
-            protected function run(string $command, int $timeout): string
-            {
-                $this->commands[] = $command;
-
-                return str_contains($command, "'open'")
-                    ? '{"error":"could not create a worktree for example-app on ticket/12-login-screen from origin/develop"}'
-                    : '{"repo":"example-app","released":"true"}';
-            }
-        };
-        $this->app->bind(FactoryServeClient::class, static fn (): FactoryServeClient => $factory);
+        $factory = $this->bindFactory(json_encode([
+            'error' => 'Quorum-app is in use by ' . $designRun->uuid . '; release it first',
+            'holder' => $designRun->uuid,
+        ]));
 
         new LaunchCodingChatJob(app(Apps::class), $logicRun->getId(), 'the brief')->handle();
 
         $released = collect($factory->commands)->first(fn (string $command): bool => str_contains($command, "'release'"));
-        $this->assertNotNull($released, 'the finished run on the branch was released');
+        $this->assertNotNull($released, 'the finished run holding the checkout was released');
         $this->assertStringContainsString($designRun->uuid, (string) $released);
         $this->assertTrue($logicRun->refresh()->isLive(), 'the launch is tried again, not failed');
         Queue::assertPushed(
             LaunchCodingChatJob::class,
             fn (LaunchCodingChatJob $job): bool => $job->sessionId === $logicRun->getId() && $job->retriedAfterRelease
         );
+    }
 
-        new LaunchCodingChatJob(app(Apps::class), $logicRun->getId(), 'the brief', retriedAfterRelease: true)->handle();
+    /** A person's chat open on the app is someone at the Mac: the task waits for them, it never fails. */
+    public function testATaskRunWaitsForACheckoutALiveChatHolds(): void
+    {
+        Queue::fake();
+        [$agent, $chat] = $this->chatAgent();
+        $holder = $this->liveChatOnAMachine($agent, $chat, HarnessStatusEnum::IDLE);
+        $task = $this->factoryTask($this->factoryAgent(), 'Build the login screen');
+        new RunTaskWorkerJob($task)->handle();
+        $run = $this->factoryRunOf($task);
+        $factory = $this->bindFactory(json_encode([
+            'error' => 'Quorum-app is in use by ' . $holder->uuid . '; release it first',
+            'holder' => $holder->uuid,
+        ]));
 
-        $this->assertStringContainsString('Could not start', (string) $logicRun->refresh()->error_message, 'only once');
+        new LaunchCodingChatJob(app(Apps::class), $run->getId(), 'the brief')->handle();
+
+        $run->refresh();
+        $this->assertTrue($run->isLive(), 'waiting for the checkout is not a failure');
+        $this->assertSame(LaunchStageEnum::WAITING_FOR_FACTORY, $run->launchStage());
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
+        $this->assertTrue($holder->refresh()->isLive(), 'the person\'s chat keeps its checkout');
+        $this->assertEmpty(array_filter($factory->commands, fn (string $command): bool => str_contains($command, "'release'")));
+        Queue::assertPushed(
+            LaunchCodingChatJob::class,
+            fn (LaunchCodingChatJob $job): bool => $job->sessionId === $run->getId() && $job->delay !== null
+        );
     }
 
     public function testATaskWithNoCheckoutToWorkInIsBlockedWithWhatToDo(): void

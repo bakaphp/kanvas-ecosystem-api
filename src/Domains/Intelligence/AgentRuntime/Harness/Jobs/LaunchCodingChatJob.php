@@ -45,9 +45,6 @@ class LaunchCodingChatJob implements ShouldQueue
 
     private const int TURN_CHECK_SECONDS = 60;
 
-    /** What the factory answers when the branch a task run needs is checked out in another worktree. */
-    private const string BRANCH_TAKEN = 'could not create a worktree';
-
     public int $tries = 1;
 
     public function __construct(
@@ -95,7 +92,8 @@ class LaunchCodingChatJob implements ShouldQueue
                 owner: $session->uuid,
                 name: $agent->name,
                 persona: CodingChatSettingEnum::personaFor($agent),
-                worktreeBranch: $session->taskRunBranch(),
+                taskRun: $session->isTaskRun(),
+                branch: $session->taskRunBranch(),
             );
 
             // `open` runs the baseline, for minutes. A chat ended or switched meanwhile was closed under
@@ -163,21 +161,16 @@ class LaunchCodingChatJob implements ShouldQueue
                 $harness->steer($session, $held);
             }
         } catch (CheckoutInUseException $e) {
-            $this->refuseHeldCheckout($session, $e);
-
-            return;
-        } catch (Throwable $e) {
-            if (! $this->retriedAfterRelease && $this->releasedFinishedRunsOnItsBranch($session, $e)) {
-                self::dispatch(
-                    $this->app,
-                    $this->sessionId,
-                    $this->instruction,
-                    retriedAfterRelease: true,
-                );
+            if ($session->isTaskRun()) {
+                $this->waitForTheCheckout($session, $e);
 
                 return;
             }
 
+            $this->refuseHeldCheckout($session, $e);
+
+            return;
+        } catch (Throwable $e) {
             // An unreachable or refusing Mac is said in the chat; anything else is a fault worth tracking.
             if (! $e instanceof HarnessTransportException) {
                 report($e);
@@ -251,8 +244,8 @@ class LaunchCodingChatJob implements ShouldQueue
     }
 
     /**
-     * Workflow task runs take turns on the Mac, first come first served: each has its own worktree, but
-     * the simulator, the emulator and Metro's port are one per machine. A run whose turn has not come
+     * Workflow task runs take turns on the Mac, first come first served: an app has one checkout, and the
+     * simulator, the emulator and Metro's port are one per machine. A run whose turn has not come
      * stays queued and asks again in a minute — waiting is never a failure, so the task never blocks for it.
      */
     private function waitsForItsTurn(AgentTaskSession $session, Agent $agent): bool
@@ -314,45 +307,48 @@ class LaunchCodingChatJob implements ShouldQueue
     }
 
     /**
-     * The steps of one ticket share a branch, and a finished step's worktree that outlived its run still
-     * holds it, so the next step cannot check the branch out. Releasing the finished runs on that branch
-     * frees it without losing anything: a release commits what a run left uncommitted on the branch.
+     * A task run works in the one checkout a person or a chat uses, so a checkout someone holds is waited
+     * for like the Mac itself, never a failure. A finished run of ours still holding it (its release never
+     * reached the Mac) is released first: a release commits what a run left uncommitted, so nothing is lost.
      */
-    private function releasedFinishedRunsOnItsBranch(AgentTaskSession $session, Throwable $e): bool
+    private function waitForTheCheckout(AgentTaskSession $session, CheckoutInUseException $e): void
     {
-        $branch = $session->taskRunBranch();
-
-        if ($branch === null || ! str_contains($e->getMessage(), self::BRANCH_TAKEN)) {
-            return false;
-        }
-
-        $finished = AgentTaskSession::query()
+        /** @var AgentTaskSession|null $holder */
+        $holder = AgentTaskSession::query()
             ->fromApp($this->app)
-            ->where('agent_machine_id', $session->agent_machine_id)
-            ->where('repo_slug', $session->repo_slug)
-            ->where('branch', $branch)
-            ->whereIn('status', HarnessStatusEnum::terminalValues())
+            ->where('uuid', $e->holder)
             ->whereKeyNot($session->getId())
-            ->get();
+            ->first();
 
-        $factory = HarnessFactory::codingFactoryFor($session);
-        $released = false;
-
-        foreach ($finished as $run) {
+        if (! $this->retriedAfterRelease && $holder !== null && ! $holder->isLive()) {
             try {
-                $factory?->release((string) $run->repo_slug, $run->uuid);
-                $released = true;
+                HarnessFactory::codingFactoryFor($session)?->release((string) $session->repo_slug, $holder->uuid);
             } catch (Throwable) {
             }
+
+            self::dispatch(
+                $this->app,
+                $this->sessionId,
+                $this->instruction,
+                retriedAfterRelease: true,
+            );
+
+            return;
         }
 
-        return $released;
+        $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::WAITING_FOR_FACTORY,
+            'is waiting for its checkout on the factory Mac. ' . new CheckoutHolderNotice($session, $e->holder)->message(),
+        );
+        self::dispatch($this->app, $this->sessionId, $this->instruction)
+            ->delay(Carbon::now()->addSeconds(self::TURN_CHECK_SECONDS));
     }
 
     /**
      * Said in place of the generic "could not start": the notice already says what to do, and the generic
-     * one's "start again with /repo" would only be refused the same way. A task run carries it as its
-     * reason instead, which is what the task that started it is blocked with.
+     * one's "start again with /repo" would only be refused the same way.
      */
     private function refuseHeldCheckout(AgentTaskSession $session, CheckoutInUseException $e): void
     {
@@ -365,12 +361,6 @@ class LaunchCodingChatJob implements ShouldQueue
             notify: false,
         )->execute();
 
-        if (! $session->isTaskRun()) {
-            new PostCodingChatMessageAction($session, $notice)->execute();
-
-            return;
-        }
-
-        $this->tellCouldNotStart($session, $notice);
+        new PostCodingChatMessageAction($session, $notice)->execute();
     }
 }

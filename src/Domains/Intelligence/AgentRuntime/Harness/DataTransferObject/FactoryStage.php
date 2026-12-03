@@ -32,6 +32,8 @@ final readonly class FactoryStage
 
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
+    private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
+
     /** Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person. */
     private const string ARGENT_LOGIN = 'signed in through Argent with the test login it holds as secrets '
         . '(`{{secret:KANVAS_TEST_EMAIL}}` and `{{secret:KANVAS_TEST_PASSWORD}}`, never printed or committed)';
@@ -353,10 +355,10 @@ final readonly class FactoryStage
             $notes !== null ? "The tickets of this stage, from the orchestrator:\n" . TaskDirectives::neutralize($notes) : null,
             '',
             'Steps:',
-            '1. Read `CLAUDE.md` and the specs on commits, pull requests and the changelog. This worktree may have started '
-                . 'from `develop`: run `git fetch origin` and `git reset --hard origin/' . $integration . '` (nothing of '
-                . 'yours is on it yet). Merge `origin/develop` into it so the pull request has no conflict. If the branch '
-                . 'has nothing `develop` lacks, reply that there is nothing to release and stop.',
+            '1. Read `CLAUDE.md` and the specs on commits, pull requests and the changelog. Run `git fetch origin` and '
+                . '`git merge origin/' . $integration . '` so the checkout has every landed ticket, then merge '
+                . '`origin/develop` into it so the pull request has no conflict. If the branch has nothing `develop` '
+                . 'lacks, reply that there is nothing to release and stop.',
             '2. Make sure no ticket\'s work was lost or overwritten when they were unified: every ticket branch of this '
                 . 'stage (the ones listed above; without a list, the `origin/ticket/*` branches whose commits are in this '
                 . 'history) is an ancestor of HEAD (`git merge-base --is-ancestor`); nothing is left of a conflict '
@@ -395,8 +397,8 @@ final readonly class FactoryStage
     /**
      * A one-off job on an app's checkout outside the plan's tickets: run it, show it, check something on a
      * device, take screenshots. Nothing in Kanvas can reach the Mac, so "run the app" is a builder step like
-     * any other. It changes nothing, so it starts from the app's newest work without landing anything, and
-     * its reply is the answer.
+     * any other. It changes nothing, so it runs on the integration branch, where the app's newest work is,
+     * without landing anything, and its reply is the answer.
      */
     public static function task(
         Project $project,
@@ -411,17 +413,22 @@ final readonly class FactoryStage
 
         $text = implode("\n", array_filter([
             'Repo: ' . $repository,
-            $onBase ? null : 'Branch: ' . $branch,
+            $onBase ? self::ON_INTEGRATION : 'Branch: ' . $branch,
             '',
             'The person asked, in their words:',
             $request,
             '',
             'Steps:',
-            '1. ' . ($branch === null
-                ? 'Work on the app\'s newest work: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
-                    . '` exists, merge it into this branch (it holds what was built and not released yet). Never push.'
-                : 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch to '
-                    . '`origin/' . $branch . '`. Never push.'),
+            '1. ' . match (true) {
+                $branch === null => 'The checkout is on `' . self::INTEGRATION_BRANCH . '`, which holds what was built '
+                    . 'and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
+                    . '` exists, `git merge --ff-only origin/' . self::INTEGRATION_BRANCH . '`. Never push.',
+                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and `git switch --detach '
+                    . 'origin/' . $branch . '`. When you are done, `git switch ' . self::INTEGRATION_BRANCH . '` so the '
+                    . 'checkout is back where the app\'s work is. Never push.',
+                default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
+                    . 'to `origin/' . $branch . '`. Never push.',
+            },
             '2. Do what the person asked. To run the app use `.kanvas/device app` (iOS and Android, or only the '
                 . 'platform they named) and leave it open; reach a screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
                 . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',

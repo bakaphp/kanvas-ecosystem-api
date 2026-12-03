@@ -255,6 +255,7 @@ final class FactoryStageTest extends TestCase
         // Both steps start from where earlier tickets landed, and the ticket lands there with no one to wait for.
         $this->assertStringContainsString('merge it into this branch', (string) $design->description);
         $this->assertStringContainsString('git push origin HEAD:factory/integration', (string) $ship->description);
+        $this->assertTrue(FactoryStage::landsOnIntegration((string) $ship->description));
         $this->assertStringContainsString('never open a pull request', (string) $ship->description);
         // A backend gap lands the work and is listed, instead of stopping a line nobody is watching.
         // A ticket whose feature does not work against Kanvas yet is blocked on the board, never done.
@@ -388,7 +389,8 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('example-app', TaskDirectives::repo($steps[0]->fullText()));
         $text = (string) $steps[0]->description;
         $this->assertSame('factory/integration', TaskDirectives::branch($steps[0]->fullText()));
-        $this->assertStringContainsString('git reset --hard origin/factory/integration', $text);
+        $this->assertStringContainsString('git merge origin/factory/integration', $text);
+        $this->assertStringNotContainsString('reset --hard', $text, 'work not pushed yet is never thrown away');
         // Nothing a ticket did may be lost when they are unified, and the whole app is tested before the PR.
         $this->assertStringContainsString('git merge-base --is-ancestor', $text);
         $this->assertStringContainsString('do not overlap or break each other', $text);
@@ -688,7 +690,7 @@ final class FactoryStageTest extends TestCase
         $this->assertCount(1, $steps);
         $this->assertTrue($steps[0]->agent?->is($builder));
         $this->assertSame('example-app', TaskDirectives::repo($text));
-        $this->assertNull(TaskDirectives::branch($text), 'its own worktree from the base branch');
+        $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($text), 'the app\'s working branch');
         $this->assertStringContainsString('Run the app on iOS and Android', $text);
         $this->assertStringContainsString('.kanvas/device app', $text);
         $this->assertStringContainsString('origin/' . FactoryStage::INTEGRATION_BRANCH, $text, 'the newest work runs');
@@ -696,7 +698,7 @@ final class FactoryStageTest extends TestCase
         $this->assertFalse(FactoryStage::landsOnIntegration($text), 'nothing lands, so no next ticket is started');
     }
 
-    public function testATaskOnANamedBranchWorksThereAndTheBaseBranchNeedsNoLine(): void
+    public function testATaskOnANamedBranchWorksThereAndTheBaseBranchIsOnlyLookedAt(): void
     {
         Queue::fake();
         [$project] = $this->factoryProject();
@@ -707,8 +709,12 @@ final class FactoryStageTest extends TestCase
         $ticketStep = $this->stepsOf((int) $onTicket['plan_id'])[0];
 
         $this->assertSame('ticket/3-login', TaskDirectives::branch($ticketStep->fullText()));
+        $developText = $this->stepsOf((int) $onDevelop['plan_id'])[0]->fullText();
         $this->assertTrue($onDevelop['success'], 'develop is a base branch, not a refused one');
-        $this->assertNull(TaskDirectives::branch($this->stepsOf((int) $onDevelop['plan_id'])[0]->fullText()));
+        // The checkout stays on the working branch; develop is looked at, then left.
+        $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($developText));
+        $this->assertStringContainsString('git switch --detach origin/develop', $developText);
+        $this->assertStringContainsString('git switch factory/integration', $developText);
     }
 
     public function testWithoutABuilderNothingIsStarted(): void

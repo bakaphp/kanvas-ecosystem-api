@@ -15,6 +15,7 @@ use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
+use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplyCutOffException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
 use Kanvas\Intelligence\Agents\Exceptions\ProviderContentBlockedException;
@@ -688,6 +689,16 @@ class RunNeuronChatAction
                 . "An admin needs to check the agent's model and the AI provider account.";
         }
 
+        // Named, because the caller is often another agent or an app, and "a hiccup" sends it looking
+        // everywhere but the agent's own model setup.
+        $unavailable = $this->modelUnavailable($e);
+
+        if ($unavailable !== null) {
+            return 'I cannot answer right now: this agent has no AI model it can use. That is a setup problem, '
+                . 'not something in your message, so asking again will not help. An admin needs to fix it: '
+                . $unavailable->getMessage();
+        }
+
         return 'I ran into a hiccup processing that. Could you try rephrasing, '
             . 'or let me know if you want me to hand off to a human?';
     }
@@ -728,6 +739,17 @@ class RunNeuronChatAction
         }
 
         return false;
+    }
+
+    private function modelUnavailable(Throwable $e): ?AgentModelUnavailableException
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if ($current instanceof AgentModelUnavailableException) {
+                return $current;
+            }
+        }
+
+        return null;
     }
 
     private function isDuplicateEntryError(Throwable $e): bool
