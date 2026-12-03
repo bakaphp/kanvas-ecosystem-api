@@ -668,7 +668,7 @@ final class RespondToInboundMessageActionTest extends TestCase
 
     /**
      * From the company's address the answer is the company's email; from its own mailbox the agent
-     * writes the text as it is.
+     * writes the text as it is, closed by the company's agent user where there is one to sign.
      */
     public function testOnlyAnAgentsOwnMailboxWritesTheTextAsItIs(): void
     {
@@ -682,7 +682,8 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $this->assertSame(EmailComposer::REPLY_TEMPLATE, $this->transport->sent[0]['content']->email?->template);
         $this->assertTrue($this->transport->sent[0]['content']->email->companySignature);
-        $this->assertNull($this->transport->sent[1]['content']->email);
+        $this->assertNull($this->transport->sent[1]['content']->email?->template);
+        $this->assertTrue($this->transport->sent[1]['content']->email->companySignature);
     }
 
     public function testAnEmailToAnAgentsOwnMailboxReachesTheModelAsAnEmail(): void
