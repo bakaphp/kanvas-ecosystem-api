@@ -76,7 +76,7 @@ class that does not extend `IntegrationImporter` is refused.
 ## The run: `integration_imports`
 
 `IntegrationImport` (workflow connection) is one row per run: `status` (`queued`, `running`,
-`completed`, `failed`), `total`, `processed`, `created`, `updated`, `skipped`, `failed`, `errors`,
+`completed`, `failed`, `cancelled`), `total`, `processed`, `created`, `updated`, `skipped`, `failed`, `errors`,
 `summary`, `error` (why the whole run died), and the three timestamps.
 
 - **One run at a time per (company, integration, entity).** `StartIntegrationImportAction` takes a
@@ -108,6 +108,17 @@ class that does not extend `IntegrationImporter` is refused.
 - **A worker killed mid-chunk** never reaches `failed()` until the queue gives up on the job (its retry
   window), so the run stays `RUNNING` until then and is marked `FAILED` after. There is no resume:
   start the import again.
+- **Cancel** (`CancelIntegrationImportAction`) marks the latest `queued`/`running` run `CANCELLED`,
+  stale ones included, under the same lock as a start, so a cancel sent during `prepare()` cancels the
+  run that start creates. It does not interrupt a job: the job re-reads the status from the database
+  at every boundary (job start, after `list()`, before completing, in `failed()`), so the chunk in
+  progress finishes, its counters land, the next job drops the cached chunks and stops, and no
+  `completed()` follow-up starts. The job never writes a status over a cancel it has read; the checks
+  are reads, not a guarded update, so a cancel landing between a check and the job's next save (a
+  single query apart) can still be overwritten. A single-run
+  import can only really be stopped before it starts; cancelled mid-run, its work finishes and the run
+  stays `CANCELLED` without a summary. Cancel does not require the integration to be active, so a
+  disconnected integration's stuck run can still be cleared.
 
 ## GraphQL surface
 
@@ -120,6 +131,7 @@ Schema: `graphql/schemas/WorkFlow/integrationImports.graphql` and the `importabl
 | `integrationImportOptionChoices(integration_company_id, entity, option)` | The `choices` of one option, straight from the importer. |
 | `integrationImport(integration_company_id, entity, options)` | Validates, runs `prepare()`, creates the run in `QUEUED`, dispatches the job. |
 | `integrationImportStatus(integration_company_id, entity)` | The latest run of that entity, or `null`. For polling. |
+| `cancelIntegrationImport(integration_company_id, entity)` | Marks the in-progress run `CANCELLED`; refused with `There is no <entity> import in progress.` otherwise. |
 
 Rules every entry point shares:
 
@@ -131,7 +143,7 @@ Rules every entry point shares:
   response never says what exists.
 - `options` must be an object (`options must be an object.`).
 - The integration must be active (`is_active` and status `active`), else `This integration is not
-  active.`. A connection whose `setup()` failed is stored as `failed` and cannot import.
+  active.` (cancel excepted). A connection whose `setup()` failed is stored as `failed` and cannot import.
 - `StartIntegrationImportAction` rejects an unknown entity (listing the valid ones), an undeclared
   option, a missing required one and a wrong type, and drops `null`, `''` and `[]` options before
   checking.
@@ -143,5 +155,5 @@ Rules every entry point shares:
 - **Shopify** imports products and customers only: no orders (an order sync creates people and
   products and fires the paid-order notification) and no per-location stock (products land in the
   default warehouse of the integration's region, as the product webhook does).
-- No cancel, no per-record retry and no history list: the table keeps every run, but the API only
+- No per-record retry and no history list: the table keeps every run, but the API only
   exposes the latest per entity.
