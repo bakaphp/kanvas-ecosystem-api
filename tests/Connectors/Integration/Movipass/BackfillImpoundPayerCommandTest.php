@@ -59,6 +59,23 @@ final class BackfillImpoundPayerCommandTest extends TestCase
             ->assertSuccessful();
     }
 
+    public function testALimitedRunMovesTheNewestRetentionsFirst(): void
+    {
+        $app = app(Apps::class);
+        $operatorId = (int) auth()->user()->getId();
+        $payer = $this->payer();
+
+        $older = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
+        $this->pay($older, $payer);
+        $newer = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
+        $this->pay($newer, $payer);
+
+        $this->artisan(self::COMMAND, ['app_id' => $app->getId(), '--limit' => 1])->assertSuccessful();
+
+        $this->assertSame($payer->getId(), (int) $newer->refresh()->users_id);
+        $this->assertSame($operatorId, (int) $older->refresh()->users_id);
+    }
+
     private function order(string $orderTypeName): Order
     {
         $app = app(Apps::class);

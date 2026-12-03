@@ -38,7 +38,7 @@ class BackfillImpoundPayerCommand extends Command
             ->notDeleted()
             ->whereHas('orderType', fn ($query) => $query->where('name', OrderTypeEnum::IMPOUND_LOT->value))
             ->whereHas('payments', fn ($query) => $query->where('status', PaymentStatusEnum::PAID->value))
-            ->chunkById(500, function ($orders) use ($dryRun, $limit, &$counts) {
+            ->chunkByIdDesc(500, function ($orders) use ($dryRun, $limit, &$counts) {
                 foreach ($orders as $order) {
                     if ($limit !== null && $counts['moved'] >= $limit) {
                         return false;
