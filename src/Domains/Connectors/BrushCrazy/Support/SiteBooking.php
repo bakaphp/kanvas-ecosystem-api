@@ -201,6 +201,49 @@ final class SiteBooking
     }
 
     /**
+     * The seats the site tied to an order, removed ones included: staff can take a seat out before
+     * its paid sale is read.
+     *
+     * @param  list<int>  $eventVersionIds
+     * @return Collection<int, EventVersionParticipant>
+     */
+    public static function seats(array $eventVersionIds, string $orderUuid): Collection
+    {
+        return EventVersionParticipant::withTrashed()
+            ->whereIn('event_version_id', $eventVersionIds)
+            ->where('metadata->schema', self::RESERVATION_SCHEMA)
+            ->where('metadata->order_uuid', $orderUuid)
+            ->with(['participant.people', 'eventVersion'])
+            ->get()
+            ->sortBy(fn (EventVersionParticipant $seat) => (int) ($seat->metadata['attendee_index'] ?? PHP_INT_MAX))
+            ->values();
+    }
+
+    /**
+     * What the site writes on the orders it creates, so its account pages read both alike.
+     *
+     * @param  Collection<int, EventVersionParticipant>  $seats
+     * @return array<string, mixed>
+     */
+    public static function orderMetadata(Collection $seats): array
+    {
+        $first = $seats->first();
+
+        return [
+            'schema' => self::ORDER_SCHEMA,
+            'reservation_key' => $first->metadata['reservation_key'] ?? null,
+            'event_version_id' => (string) $first->event_version_id,
+            'event_version_uuid' => $first->eventVersion->uuid,
+            'location_company_id' => (string) $first->eventVersion->companies_id,
+            'attendees' => $seats->map(fn (EventVersionParticipant $seat) => [
+                'index' => (int) ($seat->metadata['attendee_index'] ?? 0),
+                'name' => trim((string) $seat->participant?->people?->getName()),
+                'variant_id' => (string) ($seat->metadata['variant_id'] ?? ''),
+            ])->all(),
+        ];
+    }
+
+    /**
      * @return list<array{name: string}>
      */
     public function attendees(): array
