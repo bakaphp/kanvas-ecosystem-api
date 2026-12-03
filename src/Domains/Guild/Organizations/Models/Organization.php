@@ -19,6 +19,7 @@ use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
@@ -37,6 +38,7 @@ use Kanvas\Guild\Concerns\HasNotesChannel;
 use Kanvas\Guild\Concerns\IsBillable;
 use Kanvas\Guild\Concerns\IsPayee;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Models\BaseModel;
@@ -409,6 +411,42 @@ class Organization extends BaseModel implements BillableInterface, PayeeInterfac
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
+            ->limit(10)
+            ->get()
+            ->collect();
+    }
+
+    /**
+     * The organizations a person holding this email belongs to. The link table has no tenant of its own, so
+     * the person and the organization are each checked, on explicit columns as in findByTaxId().
+     *
+     * @return Collection<int, Organization>
+     */
+    public static function findByPersonEmail(AppInterface $app, CompanyInterface $company, string $email): Collection
+    {
+        $email = Str::lowerTrim($email);
+        if ($email === '') {
+            return collect();
+        }
+
+        return self::query()
+            ->where('organizations.apps_id', $app->getId())
+            ->where('organizations.companies_id', $company->getId())
+            ->where('organizations.is_deleted', StateEnums::NO->getValue())
+            ->whereIn(
+                'organizations.id',
+                fn (QueryBuilder $members) => $members
+                    ->from('organizations_peoples as op')
+                    ->join('peoples as p', 'p.id', '=', 'op.peoples_id')
+                    ->join('peoples_contacts as c', 'c.peoples_id', '=', 'p.id')
+                    ->where('p.apps_id', $app->getId())
+                    ->where('p.companies_id', $company->getId())
+                    ->where('p.is_deleted', StateEnums::NO->getValue())
+                    ->where('c.is_deleted', StateEnums::NO->getValue())
+                    ->whereIn('c.contacts_types_id', Contact::EMAIL_TYPES)
+                    ->whereRaw('LOWER(c.value) = ?', [$email])
+                    ->select('op.organizations_id')
+            )
             ->limit(10)
             ->get()
             ->collect();
