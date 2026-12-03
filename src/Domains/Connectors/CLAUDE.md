@@ -208,6 +208,8 @@ VALUES ('{name}', UUID(), 0, '{"api_key": {"type": "text", "required": true}}', 
 
 `apps_id = 0` means global (available to all apps). Reference the `DriveCentric` row for format. `type` (`IntegrationTypeEnum`: `key` | `oauth` | `mcp`) is what the UIs filter on — see the `kanvas-connector` skill.
 
+Every new connector must also set `integrations.tool_category_id` to the id of its matching global row in `nervous_system_tool_categories` (`apps_id = 0`). Reuse the existing category set; add a category only when none fits.
+
 ### Register workflow activities
 
 Add `#[WorkflowAction]` (from `Kanvas\Workflow\Attributes\WorkflowAction`) on the class. The `kanvas:workflow-sync-actions` command (runs on deploy) auto-discovers every class that carries the attribute via `WorkflowActionDiscoveryService` — no manual registration needed. If the basename collides with another activity in a different connector, pass `#[WorkflowAction(name: 'Human Name')]` to disambiguate. A coverage test (`tests/Workflow/Integration/WorkflowActionCoverageTest.php`) fails if any `KanvasActivity` / `ProcessWebhookJob` subclass is missing the attribute.
@@ -221,4 +223,3 @@ sector, ...) are resolved by name through `Support/SipgoCatalog`, which refuses 
 names rather than guessing. Every `Pull*FromIntrasAction` calls `disableWorkflows()` on what it
 writes: an import is not an edit, and each `set()` would otherwise fire the sync rules. Wiring:
 `kanvas:intras-setup-sync-rules`. Spec and rollout: `docs/sipgo/sipgo-push-back-spec.md`.
-
