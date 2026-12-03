@@ -72,10 +72,7 @@ class AddOutBoundPhoneCallActivityToLeadAction
                 'content' => 'Sally just stopped the clock for lead ' . $this->lead->people->name,
                 'title' => 'Sally Stopped the Clock',
                 'message' => $this->message,
-                'lead_name' => $this->lead->people->name,
-                'lead_id' => $this->lead->getId(),
-                'people_id' => $this->lead->people->getId(),
-                'branch_id' => $this->lead->companies_branches_id,
+                ...$this->lead->pushDeepLinkData(),
             ],
             via: ['sms', 'push', 'expo', 'mail', 'database'],
             entity: $this->lead

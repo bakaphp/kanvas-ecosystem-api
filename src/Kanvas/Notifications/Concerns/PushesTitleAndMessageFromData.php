@@ -28,7 +28,7 @@ trait PushesTitleAndMessageFromData
             'message' => $this->data['message'] ?? '',
             'subtitle' => '',
             'apps_id' => $this->app->getId(),
-            'data' => $this->getData(),
+            'data' => $this->getPushData(),
         ];
     }
 }

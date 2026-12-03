@@ -154,10 +154,7 @@ class HandOffAction
                 'app' => $this->lead->app,
                 'user' => $leadOwner,
                 'handoff_type' => $handOffType->value,
-                'lead_name' => $this->lead->people->name,
-                'lead_id' => $this->lead->getId(),
-                'people_id' => $this->lead->people->getId(),
-                'branch_id' => $this->lead->companies_branches_id,
+                ...$this->lead->pushDeepLinkData(),
                 ...$this->params,
             ]
         );

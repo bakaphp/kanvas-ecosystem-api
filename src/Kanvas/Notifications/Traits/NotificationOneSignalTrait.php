@@ -35,7 +35,7 @@ trait NotificationOneSignalTrait
             'title' => $content['title'],
             'subtitle' => $content['subtitle'] ?? '',
             'apps_id' => $this->app->getId(),
-            'data' => $this->getData(),
+            'data' => $this->getPushData(),
         ];
     }
 }

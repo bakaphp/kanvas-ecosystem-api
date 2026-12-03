@@ -29,7 +29,7 @@ trait NotificationExpoTrait
             throw new ValidationException('Push notification has no message');
         }
 
-        $additionalData = $this->getData();
+        $additionalData = $this->getPushData();
 
         unset($additionalData['apps_id'],
             $additionalData['entity'],

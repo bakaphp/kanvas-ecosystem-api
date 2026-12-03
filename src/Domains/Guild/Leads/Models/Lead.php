@@ -50,6 +50,7 @@ use Kanvas\Intelligence\FollowUp\Traits\HasFollowUpState;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
+use Kanvas\Notifications\Interfaces\ProvidesPushDeepLinkData;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Follows\Traits\FollowersTrait;
@@ -93,7 +94,11 @@ use Throwable;
  * @property bool $is_deleted
  * @property Carbon|null $closed_at
  */
-class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext, EngageableInterface
+class Lead extends BaseModel implements
+    EventResourceInterface,
+    ProvidesAgentContext,
+    EngageableInterface,
+    ProvidesPushDeepLinkData
 {
     use HasAdminLink;
     use UuidTrait;
@@ -130,6 +135,24 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function people(): BelongsTo
     {
         return $this->belongsTo(People::class, 'people_id', 'id');
+    }
+
+    /**
+     * Scalar keys the mobile app reads from a push tap to open this lead: `people_id` is
+     * required (without it the tap is a silent no-op), `branch_id` switches branch first and
+     * `lead_name` titles the screen.
+     *
+     * @return array{lead_id: int, people_id: int, lead_name: string, branch_id: int|null}
+     */
+    #[Override]
+    public function pushDeepLinkData(): array
+    {
+        return [
+            'lead_id' => $this->getId(),
+            'people_id' => (int) $this->people_id,
+            'lead_name' => (string) ($this->people?->name ?? ''),
+            'branch_id' => $this->companies_branches_id,
+        ];
     }
 
     public function variantInterests(): HasMany

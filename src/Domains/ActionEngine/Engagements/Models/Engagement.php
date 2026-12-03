@@ -22,9 +22,11 @@ use Kanvas\ActionEngine\Pipelines\Models\PipelineStage;
 use Kanvas\ActionEngine\Pipelines\Models\PipelineStageMessage;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Notifications\Interfaces\ProvidesPushDeepLinkData;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Nevadskiy\Tree\AsTree;
+use Override;
 
 /**
  * Class Engagement.
@@ -47,7 +49,7 @@ use Nevadskiy\Tree\AsTree;
  * @property string $slug
  */
 #[ObservedBy(EngagementObserver::class)]
-class Engagement extends BaseModel
+class Engagement extends BaseModel implements ProvidesPushDeepLinkData
 {
     use UuidTrait;
     use AsTree;
@@ -71,6 +73,15 @@ class Engagement extends BaseModel
     public function lead(): BelongsTo
     {
         return $this->belongsTo(Lead::class, 'leads_id', 'id');
+    }
+
+    /**
+     * @return array<string, int|string|null>
+     */
+    #[Override]
+    public function pushDeepLinkData(): array
+    {
+        return $this->lead?->pushDeepLinkData() ?? [];
     }
 
     /**

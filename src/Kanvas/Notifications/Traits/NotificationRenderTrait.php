@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Notifications\Interfaces\ProvidesPushDeepLinkData;
 use Kanvas\Notifications\Models\NotificationTypes;
 use Kanvas\Notifications\Support\PushTemplateParser;
 use Kanvas\Notifications\Support\UserEmailSignature;
@@ -153,6 +154,21 @@ trait NotificationRenderTrait
     public function getData(): array
     {
         return $this->data;
+    }
+
+    /**
+     * What goes out as the push/expo additional data: the entity's deep-link keys (a lead's
+     * people_id, branch_id, ...) under whatever the notification set itself.
+     *
+     * @return array<string, mixed>
+     */
+    public function getPushData(): array
+    {
+        $deepLink = $this->entity instanceof ProvidesPushDeepLinkData
+            ? $this->entity->pushDeepLinkData()
+            : [];
+
+        return [...$deepLink, ...$this->getData()];
     }
 
     public function getTemplateName(): string
