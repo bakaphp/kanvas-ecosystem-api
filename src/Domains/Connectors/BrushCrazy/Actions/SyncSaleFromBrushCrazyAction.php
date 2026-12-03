@@ -51,11 +51,12 @@ use Throwable;
  * numbered as the sale is reused only when its metadata names the same sale.
  *
  * A sale the site pushed (`sales.kanvas_order_uuid`) is the site's own order: it is adopted, never
- * rebuilt, and created here only when BrushCrazy charged it before the site had an order. Only its payment, refund and void state follow BrushCrazy, refunds go to
- * `private_metadata` because the site verifies `metadata` byte for byte, and `markAsPaid()` is never
- * called — it fires AFTER_PAYMENT_INTENT, which would push the sale back. Kanvas holds that sale's
- * money, so a refund staff book on it in BrushCrazy is recorded in the RefundLedger and returned to
- * the card by RefundOrderFromBrushCrazyJob after this write commits.
+ * rebuilt, and created here only when BrushCrazy charged it before the site had an order. Only its
+ * payment, refund and void state follow BrushCrazy, refunds go to `private_metadata` because the
+ * site verifies `metadata` byte for byte, and `markAsPaid()` is never called — it fires
+ * AFTER_PAYMENT_INTENT, which would push the sale back. Kanvas holds that sale's money, so a refund
+ * staff book on it in BrushCrazy is recorded in the RefundLedger and returned to the card by
+ * RefundOrderFromBrushCrazyJob after this write commits.
  *
  * Items are matched inside their own order by the `brushcrazy.sale_item_id` in their metadata —
  * OrderItem has no company, so a custom field on it would land under company 0 and could never be
