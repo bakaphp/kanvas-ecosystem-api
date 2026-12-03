@@ -35,7 +35,13 @@ class AssignImpoundOrderToPayerAction
     {
         $payer = $this->payer();
 
-        return $payer !== null && $payer->getId() !== (int) $this->order->users_id;
+        if ($payer === null) {
+            return false;
+        }
+
+        $customer = new AssignCorporateOrderOwnerAction($this->order, $payer)->existingCustomer($payer);
+
+        return $customer === null || $customer->getId() !== (int) $this->order->people_id;
     }
 
     public function execute(): ?array
@@ -46,20 +52,21 @@ class AssignImpoundOrderToPayerAction
             return null;
         }
 
-        $previousUserId = (int) $this->order->users_id;
-        $previousPeopleId = (int) $this->order->people_id;
+        $customer = new AssignCorporateOrderOwnerAction($this->order, $payer)->resolveCustomer($payer);
 
-        if (new AssignCorporateOrderOwnerAction($this->order, $payer)->execute() === null) {
+        if ($customer === null || $customer->getId() === (int) $this->order->people_id) {
             return null;
         }
 
         $changes = [
             'payment_id' => $this->payment->getId(),
-            'previous_users_id' => $previousUserId,
-            'new_users_id' => (int) $this->order->users_id,
-            'previous_people_id' => $previousPeopleId,
-            'new_people_id' => (int) $this->order->people_id,
+            'previous_people_id' => (int) $this->order->people_id,
+            'new_people_id' => $customer->getId(),
         ];
+
+        $this->order->people_id = $customer->getId();
+        $this->order->saveQuietly();
+        $this->order->searchable();
 
         activity()
             ->causedBy($payer)
