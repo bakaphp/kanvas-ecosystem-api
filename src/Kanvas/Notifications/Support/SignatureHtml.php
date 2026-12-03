@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Notifications\Support;
 
+use Illuminate\Support\Facades\File;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Templates\Support\TemplateSandbox;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
 use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
 
@@ -25,6 +27,20 @@ final class SignatureHtml
     private const int MAX_LENGTH = 20000;
 
     private const array LAYOUT_ATTRIBUTES = ['style', 'width', 'height', 'align', 'valign', 'bgcolor'];
+
+    /**
+     * A signature partial rendered on one line: some company templates call nl2br(content), which
+     * would put a <br> between the table's tags.
+     *
+     * @param array<string, mixed> $data
+     */
+    public static function renderPartial(string $partial, array $data): string
+    {
+        return str_replace(["\r", "\n"], '', TemplateSandbox::renderHtml(
+            File::get(resource_path("views/emails/partials/{$partial}.twig")),
+            $data
+        ));
+    }
 
     /**
      * @return list<int>

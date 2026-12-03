@@ -207,17 +207,21 @@ final class LeadEmailThroughCommunicationTest extends TestCase
         );
     }
 
-    public function testAPersonWhoSwitchedTheirSignatureOffSendsNone(): void
+    public function testAPersonWithNoSavedSignatureClosesWithOneBuiltFromTheCompany(): void
     {
-        auth()->user()->set(UserEmailSignature::SETTING, ['append' => false, 'text' => 'Sales Rep']);
+        auth()->user()->set(UserEmailSignature::SETTING, ['append' => false, 'text' => 'Typed Title']);
+        $lead = $this->lead();
 
-        new SendMessageToLeadAction($this->lead())
+        new SendMessageToLeadAction($lead)
             ->sentByUser(auth()->user())
             ->execute(channel: 'email', message: 'Hello', signature: false);
 
         Notification::assertSentOnDemand(
             Blank::class,
-            fn (Blank $notification): bool => ! isset($notification->getData()['user_signature'])
+            fn (Blank $notification): bool => $notification->getData()['signature'] === false
+                && str_contains((string) $notification->getData()['user_signature'], e(auth()->user()->fullName()))
+                && str_contains((string) $notification->getData()['user_signature'], e((string) $lead->company->name))
+                && ! str_contains((string) $notification->getData()['user_signature'], 'Typed Title')
         );
     }
 

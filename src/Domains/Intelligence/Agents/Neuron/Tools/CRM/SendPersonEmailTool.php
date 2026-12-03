@@ -64,16 +64,15 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
                 description: 'The email body, written to the person in the first person on behalf of the business. '
                     . 'Markdown is supported (headings, bold, lists, links) and is rendered to HTML. '
                     . 'Do not add a greeting header image, a signature, or "Sent by AI" — the template handles branding. '
-                    . 'The saved email signature of the person you are talking with is added only when sign_as_me is true.',
+                    . 'The signature is added automatically: the business agent’s by default, or the signature of the person you are talking with when sign_as_me is true.',
                 required: true,
             ),
             new ToolProperty(
                 name: 'sign_as_me',
                 type: PropertyType::BOOLEAN,
-                description: 'Whose email this is. true = it is written as the person you are '
-                    . 'talking with (they asked you to send it as them, in their name or voice): their own saved email '
-                    . 'signature closes it. false or omitted = it is written as the business or its customer-facing '
-                    . 'assistant (e.g. "send it as Sally"): their personal signature is NOT added. '
+                description: 'Whose email this is, the person you are talking with or the business. '
+                    . self::SIGN_AS_ME_MEANING
+                    . 'Their personal signature is NOT added; the business agent’s closes it where the business has one. '
                     . 'Never set it to true for an email written in someone else’s name.',
                 required: false,
             ),
@@ -134,6 +133,7 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
                 fromAgent: $this->contextAgent(),
                 signatureOwner: $this->signatureOwner($sign_as_me ?? false),
                 cc: $ccResult['accepted'],
+                agentSignature: ! ($sign_as_me ?? false),
             );
         } catch (Throwable $e) {
             report($e);

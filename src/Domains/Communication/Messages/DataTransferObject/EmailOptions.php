@@ -17,7 +17,8 @@ final readonly class EmailOptions
      *                              writes
      * @param array<string, mixed> $templateData extra variables the template reads, laid over the
      *                                           text and the person; anything JSON can hold, never a model
-     * @param bool $companySignature the template closes with the company's own sign-off
+     * @param bool $companySignature the email closes with the company's own sign-off: the template's,
+     *                               or the one a company builds for its agents (CompanyEmailSignature)
      * @param int|null $signatureUserId the user whose personal signature closes the email
      * @param int|null $leadId the lead the email is about: the template's `lead`, and where an open
      *                         is noted
