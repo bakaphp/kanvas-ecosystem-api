@@ -4,16 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Workflow;
 
-use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class IntegrationCategoriesTest extends TestCase
 {
-    use DatabaseTransactions;
-
-    protected $connectionsToTransact = [null, 'workflow', 'intelligence'];
-
     public function testEveryGlobalIntegrationHasAGlobalCategory(): void
     {
         $integrations = DB::connection('workflow')->table('integrations')
@@ -28,7 +23,11 @@ class IntegrationCategoriesTest extends TestCase
             'Every global integration platform must be assigned a category.',
         );
 
-        $categoryIds = $integrations->pluck('tool_category_id')->unique()->values();
+        $categoryIds = $integrations->pluck('tool_category_id')
+            ->map(fn ($id): int => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
         $globalCategoryIds = DB::connection('intelligence')->table('nervous_system_tool_categories')
             ->where('apps_id', 0)
             ->whereIn('id', $categoryIds)
@@ -36,6 +35,6 @@ class IntegrationCategoriesTest extends TestCase
             ->map(fn ($id): int => (int) $id)
             ->all();
 
-        $this->assertEqualsCanonicalizing($categoryIds->map(fn ($id): int => (int) $id)->all(), $globalCategoryIds);
+        $this->assertEqualsCanonicalizing($categoryIds, $globalCategoryIds);
     }
 }

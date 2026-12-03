@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
-use RuntimeException;
 
+/**
+ * Lives under Intelligence, not Workflow, because Workflow migrations run first on a fresh database:
+ * from there the categories table would not exist yet, and the MCP integration rows that Intelligence
+ * migrations insert would be created after this ran.
+ */
 return new class () extends Migration {
-    protected $connection = 'workflow';
+    protected $connection = 'intelligence';
 
     private const array CATEGORIES = [
         'crm' => [
@@ -23,7 +27,7 @@ return new class () extends Migration {
         ],
         'communication' => [
             'mailgun', 'mailgun_mcp', 'meta_whatsapp', 'respond_io', 'slack_mcp', 'teams_mcp', 'twilio',
-            'voice_bridge', 'voicebridge', 'wa_sender', 'whatsapp_business_mcp',
+            'voice_bridge', 'voicebridge', 'wa_sender', 'whatsapp_business_mcp', 'slack', 'slack_notifications',
         ],
         'knowledge' => [
             'docusign_mcp', 'figma_mcp', 'google_drive_mcp', 'google_sheets', 'google_sheets_mcp', 'jina',
@@ -35,7 +39,7 @@ return new class () extends Migration {
             'azul', 'brex', 'cardnet', 'cardnet_ztrans', 'echo_pay', 'financial_modeling_prep',
             'financialmodelingprep', 'in_app_purchase', 'inapp_purchase', 'intellicheck', 'lendflow', 'mercury',
             'mercury_mcp', 'netsuite', 'odoo', 'odoo_mcp', 'ofac', 'payway', 'quickbooks', 'stripe',
-            'stripe_mcp', 'universal_assistance', 'universal_seguros', 'humano',
+            'stripe_mcp', 'universal_assistance', 'universal_seguros', 'humano', 'deel_mcp',
         ],
         'commerce' => [
             'bigcommerce_mcp', 'brushcrazy', 'dhl', 'esim_solution', 'esim_ventamobile', 'iplus', 'movipass',
@@ -47,13 +51,13 @@ return new class () extends Migration {
             'github', 'github_mcp', 'hermes', 'internal', 'kanvas', 'kernel_mcp', 'kias_mcp', 'linear_mcp',
             'mcp', 'meta_devtools_mcp', 'mssql_mcp', 'n8n_mcp', 'openclaw', 'pidev', 'playwright_mcp',
             'pomerado_mcp', 'prompt_mine', 'sap_btp_mcp', 'sentry_mcp', 'trigger-ai', 'typesafe',
-            'typesense_cloud_mcp', 'vercel_mcp',
+            'typesense_cloud_mcp', 'vercel_mcp', 'jira', 'trello',
         ],
         'marketing-analytics' => [
             'amplitude', 'amplitude_eu_mcp', 'amplitude_mcp', 'google_ads_mcp', 'google_analytics_admin_mcp',
             'google_analytics_mcp', 'google_keyword_planner_mcp', 'google_trends_mcp', 'higgsfield_mcp',
             'klaviyo_mcp', 'meta_ads_mcp', 'pipeboard_google_ads_mcp', 'pipeboard_meta_ads_mcp',
-            'recombee', 'scrapecreators_ad_library_mcp', 'shortio', 'tiktok_ads_mcp',
+            'recombee', 'scrapecreators_ad_library_mcp', 'shortio', 'tiktok_ads_mcp', 'hyperframes_mcp',
         ],
     ];
 
@@ -75,14 +79,7 @@ return new class () extends Migration {
         $now = now();
 
         foreach (self::MISSING_CATEGORIES as $slug => $category) {
-            if (DB::connection('intelligence')->table('nervous_system_tool_categories')
-                ->where('apps_id', 0)
-                ->where('slug', $slug)
-                ->exists()) {
-                continue;
-            }
-
-            DB::connection('intelligence')->table('nervous_system_tool_categories')->insert([
+            DB::connection('intelligence')->table('nervous_system_tool_categories')->insertOrIgnore([
                 ...$category,
                 'apps_id' => 0,
                 'slug' => $slug,
