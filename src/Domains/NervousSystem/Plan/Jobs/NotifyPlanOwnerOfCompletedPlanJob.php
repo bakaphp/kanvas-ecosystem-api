@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Jobs;
 
+use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -12,7 +13,6 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Str;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -176,7 +176,7 @@ class NotifyPlanOwnerOfCompletedPlanJob implements ShouldQueue
      */
     private function restatesThePlan(Plan $plan, Task $task): bool
     {
-        $title = rtrim(trim((string) $task->title), '.…');
+        $title = Str::withoutTrailingEllipsis((string) $task->title);
         $brief = trim((string) ($plan->description ?? ''));
 
         if ($title === '') {
@@ -184,7 +184,7 @@ class NotifyPlanOwnerOfCompletedPlanJob implements ShouldQueue
         }
 
         return str_starts_with($brief, $title)
-            || str_starts_with($title, rtrim($brief, '.…'))
+            || str_starts_with($title, Str::withoutTrailingEllipsis($brief))
             || str_contains((string) $plan->title, $title);
     }
 }

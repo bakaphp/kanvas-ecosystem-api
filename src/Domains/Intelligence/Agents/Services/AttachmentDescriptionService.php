@@ -9,6 +9,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FileColumnReader;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
+use Kanvas\Filesystem\Services\ImageOptimizerService;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -44,6 +45,13 @@ class AttachmentDescriptionService
     public const int MAX_TEXT_ATTACHMENT_BYTES = 200_000;
 
     private const int PREVIEW_CELL_CHARS = 80;
+
+    /** Under 5 MB once base64 grows it by a third: the direct API counts the encoded size, Bedrock the raw. */
+    public const int MAX_IMAGE_BYTES = 3_750_000;
+
+    private const int MAX_IMAGE_SIDE = 8000;
+
+    private const int SHRUNK_IMAGE_EDGE = 1568;
 
     /**
      * Container key a test binds a fake transcriber to; production resolves it from the agent.
@@ -214,15 +222,46 @@ class AttachmentDescriptionService
         // Normalized here rather than only inside nativeKind(): a stored file_type can carry a charset
         // and arbitrary casing, and it is handed straight to the provider as the block's media type.
         $mimeType = self::normalizeMimeType($mimeType ?? FilesystemServices::detectMimeTypeFromBytes($binary));
-        $base64 = base64_encode($binary);
 
         return match (self::nativeKind($mimeType, $allowStructuredText)) {
-            'image' => new ImageContent($base64, SourceType::BASE64, $mimeType),
-            'audio' => new AudioContent($base64, SourceType::BASE64, $mimeType),
-            'pdf' => new FileContent($base64, SourceType::BASE64, $mimeType),
+            'image' => self::imageBlock($binary, $mimeType),
+            'audio' => new AudioContent(base64_encode($binary), SourceType::BASE64, $mimeType),
+            'pdf' => new FileContent(base64_encode($binary), SourceType::BASE64, $mimeType),
             'text' => self::textBlock($binary, $mimeType),
             default => null,
         };
+    }
+
+    /**
+     * Claude, direct and on Bedrock, refuses an image over 5 MB or 8000 px a side, and the refusal fails
+     * the whole request, not just the picture. A full-size phone photo or screenshot is over that, so it
+     * is scaled to the 1568 px Claude reads at anyway. One that fits goes untouched: other models read
+     * the full resolution. Null when it still does not fit, which leaves its URL in the prompt.
+     */
+    private static function imageBlock(string $binary, string $mimeType): ?ImageContent
+    {
+        if (! self::imageNeedsShrinking($binary)) {
+            return new ImageContent(base64_encode($binary), SourceType::BASE64, $mimeType);
+        }
+
+        $shrunk = ImageOptimizerService::shrinkBinaryToJpeg($binary, self::SHRUNK_IMAGE_EDGE);
+
+        if ($shrunk === null || strlen($shrunk) > self::MAX_IMAGE_BYTES) {
+            return null;
+        }
+
+        return new ImageContent(base64_encode($shrunk), SourceType::BASE64, 'image/jpeg');
+    }
+
+    private static function imageNeedsShrinking(string $binary): bool
+    {
+        if (strlen($binary) > self::MAX_IMAGE_BYTES) {
+            return true;
+        }
+
+        $size = @getimagesizefromstring($binary);
+
+        return $size !== false && max($size[0], $size[1]) > self::MAX_IMAGE_SIDE;
     }
 
     /**

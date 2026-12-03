@@ -13,6 +13,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
@@ -99,7 +100,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
         $rows->loadMissing('message.files');
 
         // From the rows that stay: a second lead that only has rows left out is nothing to tell apart.
-        $leadTitleByMessage = $this->buildLeadTitleByMessage(
+        $leadLabelByMessage = $this->leadLabelByMessage(
             $rows->pluck('message_id')->filter()->unique()->all(),
         );
 
@@ -108,7 +109,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
 
         return $rows
             ->map(function (AppModuleMessage $appModuleMessage) use (
-                $leadTitleByMessage,
+                $leadLabelByMessage,
                 $identity,
                 $timezone
             ): ?Message {
@@ -128,7 +129,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
                     return null;
                 }
 
-                $leadPrefix = LeadLabel::for($leadTitleByMessage[$socialMessage->getId()] ?? '');
+                $leadPrefix = $leadLabelByMessage[$socialMessage->getId()] ?? '';
 
                 if ($fromIa) {
                     $clean = self::withoutHistoryMarks($text);
@@ -370,14 +371,17 @@ class EntityRollupMessageStore extends KanvasMessageStore
     }
 
     /**
-     * Bulk-fetch the Lead title for each message_id so a People-scoped history can prefix a turn with
-     * [Lead: <title>] and the LLM can separate cross-deal threads. No-op on Lead-scoped sessions, and
-     * when every message is about the same lead: there is nothing to tell apart.
+     * The label that says which of the person's leads a message is on. For a person on staff it is
+     * the lead's title, and only when the messages span several. A customer-facing agent with a lead
+     * in scope reads every other lead as earlier or later, with its status: a person who said no on a
+     * lead and opened another a month later is not saying no to the new one, and the old conversation
+     * is all there is to read when the new lead's first message is being written.
      *
      * @param list<int> $messageIds
-     * @return array<int, string> message_id => lead title
+     *
+     * @return array<int, string> message id → label
      */
-    private function buildLeadTitleByMessage(array $messageIds): array
+    private function leadLabelByMessage(array $messageIds): array
     {
         if ($messageIds === [] || ! ($this->entity instanceof People)) {
             return [];
@@ -389,23 +393,57 @@ class EntityRollupMessageStore extends KanvasMessageStore
             ->pluck('entity_id', 'message_id')
             ->all();
 
-        if (count(array_unique($messageToLeadId)) < 2) {
+        $leadIds = array_values(array_unique(array_map('intval', $messageToLeadId)));
+
+        // Only a customer-facing agent is told which lead is the one it is on: it always works one
+        // person and the lead they just opened, and it is the one that takes an old answer for a new
+        // one. A person on staff asking about a customer reads all their leads as equals.
+        $inScope = $this->includeInternal ? null : $this->currentLead;
+        $otherLeads = $inScope === null ? [] : array_diff($leadIds, [(int) $inScope->getId()]);
+
+        // Nothing to tell apart: every message is on one lead, and it is the one in scope when one is.
+        if (count($leadIds) < 2 && $otherLeads === []) {
             return [];
         }
 
-        $leadTitles = Lead::query()
-            ->whereIn('id', array_unique(array_values($messageToLeadId)))
-            ->pluck('title', 'id')
-            ->all();
+        $leads = Lead::query()
+            ->whereIn('id', $leadIds)
+            ->get(['id', 'title', 'leads_status_id'])
+            ->keyBy(fn (Lead $lead): int => (int) $lead->getId());
 
-        $out = [];
-        foreach ($messageToLeadId as $messageId => $leadId) {
-            if (isset($leadTitles[$leadId])) {
-                $out[(int) $messageId] = (string) $leadTitles[$leadId];
-            }
+        // The relation is not readable as a property: `status` is also a column of the lead.
+        $statusNames = $inScope === null
+            ? []
+            : LeadStatus::query()
+                ->whereIn('id', $leads->pluck('leads_status_id')->unique())
+                ->pluck('name', 'id')
+                ->all();
+
+        $labelByLead = $leads->map(fn (Lead $lead): string => LeadLabel::for(
+            (string) $lead->title,
+            self::whichLead($lead, $inScope, $statusNames[$lead->leads_status_id] ?? null)
+        ));
+
+        return array_filter(array_map(
+            fn (mixed $leadId): string => $labelByLead->get((int) $leadId, ''),
+            $messageToLeadId
+        ));
+    }
+
+    private static function whichLead(Lead $lead, ?Lead $inScope, ?string $status): string
+    {
+        if ($inScope === null) {
+            return '';
         }
 
-        return $out;
+        if ($lead->is($inScope)) {
+            return 'this lead';
+        }
+
+        return implode(', ', array_filter([
+            ($lead->getId() < $inScope->getId() ? 'earlier' : 'later') . ' lead #' . $lead->getId(),
+            $status,
+        ]));
     }
 
     /**

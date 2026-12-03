@@ -978,8 +978,37 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 - **Don't instantiate agent handlers manually.** Pre-refactor, every connector did `new $this->agent->type->handler()` + `setConfiguration()` by hand. This bypassed the kernel and the four backends got out of sync. Always go through `new AgentChatKernel(...)->execute()`.
 - **`EntityRollupMessageStore` rolls up cross-channel by design.** If you find yourself wanting to scope it to a specific channel, re-read its class docblock first — the rollup is the design intent for sales agents.
 - **A customer-facing history is the customer conversation and nothing else.** With `includeInternal: false` the rollup drops every staff-side row (`isStaffSide()`): an internal verb, anything on a Notes or AI Assist channel whoever wrote it, and an `ai-chat` turn with an agent that is not customer-facing. A row the agent wrote on the staff side reads back as its own reply: an AI Assist draft nobody approved ("Want me to send this text to her?") sat in a sales agent's history, the customer texted "Yes" to a follow-up, and the draft was sent to her. The filter listed `ai_assist` while the writer filed `ai-assist`, so **a message-type verb is written from `LeadMessageTypeEnum` / `AgentMessageTypeEnum`, never as a literal**. An internal agent (`includeInternal: true`) still reads everything. `EntityRollupAudienceTest`.
+- **A customer-facing history says which lead a message is on, relative to the lead in scope.** The
+  rollup is the person's, across every lead they had. For a customer-facing agent with a lead in scope
+  (`currentLead`, `includeInternal: false`), a message on another lead is marked
+  `[Lead: <title> · earlier lead #id, <status>]` (or `later lead`), and the lead's own messages
+  `· this lead` once there is another to tell it from, even when the lead in scope has no message yet:
+  that is every first reach-out to a returning person, and an agent read "not interested" from a lead
+  closed a month before as the answer to the new one. The title alone cannot tell them apart (a
+  person's leads often share one). A person with one lead gets no mark: it would cost tokens on every
+  turn and separate nothing. An internal assistant keeps the plain title label. The reach-out trigger
+  also states when the lead was opened and from which source. A customer-facing agent's own turns still
+  carry no label, so the marks are on the person's lines.
 - **`[Lead: …]` is history-only (`ChatHistory\LeadLabel`).** It is added only when the person's loaded messages span several leads, and never to a customer-facing agent's own turns: a model writes its next reply in the shape of its past ones. `ChatHelper::extractTextFromResponse()` strips a copied label from every reply a person reads, the lead send tools and the follow-up strip it from their text, and a stored reply is cleaned when read back. A reply whose reader is another agent (a sub-agent's report, the report a cut-short turn hands its continuation) goes through `extractReportFromResponse()`, which keeps it: stripped, it no longer says which lead is which.
 - **The email outreach anchors the thread subject on the lead.** `AgentReachOutOnChannelAction` calls `Lead::anchorEmailThread()` with the agent's email subject (first touch wins; the field is `title_email_follow_up`). The inbound email responder and the cron follow-up engine read it back through `Lead::emailThreadReplySubject()` so every email stays in one thread. Never read or write the field by name, and don't stop anchoring from the outreach without updating both readers — see [FollowUp/CLAUDE.md → "Email follow-ups thread under the original outreach"](../FollowUp/CLAUDE.md).
+- **A first reach-out answers with a decision, never with the message** (`AgentReachOutDecision`):
+  `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`.
+  Taken as the message, a decline is texted and emailed to the customer it is about (it happened).
+  Only a readable `send: true` goes out; anything else is asked for once more and then sends nothing
+  (`AgentReachOutNotSentException`, never reported). The second ask
+  repeats the request and quotes the rejected answer: a customer-facing history keeps a turn's tool
+  calls and nothing else, so neither is there to read. The first answer decides for the lead: a
+  decline ends the reach-out before any message exists, is a skipped run, and turns follow-up off only
+  when the customer asked for no contact. Once a message is filed, the remaining channels are asked
+  only what to write there and are not offered a decline (`mayDecline`), so a filed message never has
+  to be taken back: taking one back races whoever delivers it (the delayed send, an approval), and
+  that is machinery this does not need. A refusal on a later channel is one more answer that is not a
+  message. An answer that was never a decision, on every channel, is a failed run. The owner is
+  notified of a decline and of a failed run, not of a later channel that sent nothing. Whatever the
+  agent wrote in place of a message stays on the lead as a private **note** (`notes` verb,
+  `AgentReachOutAction::NOT_SENT_TAG`), not a private row of the channel: the rollup replays those as
+  the agent's own turns. Do not add a "treat plain text as the message" fallback: that fallback is the
+  hole. The follow-up engine has worked this way from the start (`AgentFollowUpResult`).
 - **A message store loads rows; it never folds or trims them.** `KanvasHistoryTrimmer` runs inside the
   `ChatHistory` that `resources()` builds. A store that pre-cuts hides rows from the fold and the two
   diverge. New store = extend `KanvasMessageStore`, implement `loadActive()` + `persist()`, pick it in

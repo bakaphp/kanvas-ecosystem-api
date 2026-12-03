@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\PasoRapido;
 
+use GuzzleHttp\Exception\RequestException;
+use GuzzleHttp\Psr7\Request;
+use GuzzleHttp\Psr7\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
 use Kanvas\Apps\Models\Apps;
@@ -519,6 +522,47 @@ final class PasoRapidoOrderTest extends TestCase
         $this->assertSame('error', $result['status']);
         $this->assertStringContainsString('RNC', (string) $result['message']);
         $this->assertSame(PaymentStatusEnum::FAILED->value, $order->fresh()->get(CustomFieldEnum::PASO_RAPIDO_PAYMENT_STATUS->value));
+        $this->assertSame('0', (string) $order->fresh()->get(EnumsCustomFieldEnum::ECHO_PAY_SHOULD_CAPTURE->value));
+    }
+
+    public function testAConfirmationErrorWithoutDescriptionStillReturnsAMessage(): void
+    {
+        $app = app(Apps::class);
+        $user = Auth::user();
+        $company = $user->getCurrentCompany();
+
+        $people = People::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId($user->getId())
+            ->create();
+
+        $order = Order::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId($user->getId())
+            ->withPeopleId($people->getId())
+            ->create([
+                'metadata' => [
+                    'data' => ['paso_rapido_tag' => '317169'],
+                ],
+            ]);
+
+        $order->set(EnumsCustomFieldEnum::ECHO_PAY_PAYMENT_INTENT_ID->value, 'intentId:7478925724996114' . rand(100000, 999999));
+
+        $serviceMock = Mockery::mock(PasoRapidoService::class);
+        $serviceMock->shouldReceive('confirmPayment')
+            ->once()
+            ->andThrow(new RequestException(
+                'Server error: 500',
+                new Request('POST', 'https://pasorapido.test/confirm'),
+                new Response(500, [], '{"error":"Internal Server Error"}')
+            ));
+
+        $result = new CreatePasoRapidoOrderAction($app, $order, $serviceMock)->execute();
+
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('Server error: 500', $result['message']);
         $this->assertSame('0', (string) $order->fresh()->get(EnumsCustomFieldEnum::ECHO_PAY_SHOULD_CAPTURE->value));
     }
 

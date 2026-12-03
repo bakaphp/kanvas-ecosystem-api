@@ -32,14 +32,20 @@ trait SetsGeminiThinkingLevel
     }
 
     /**
-     * A model that does not think takes no level; Gemini 3 models take `minimal`; the 2.5 models reject
-     * `minimal`, and `low` is the cheapest level they accept.
+     * `minimal` is the cheapest level, but a model that does not take it answers 400 to the whole request, and
+     * being a Gemini 3 model does not tell: gemini-3-flash-preview takes it, gemini-3.8-flash refuses it. So
+     * only a model checked against the API gets it; every other thinking model gets `low`, which they all take.
+     */
+    private const array TAKES_MINIMAL = ['gemini-3-flash-preview'];
+
+    /**
+     * A model that does not think takes no level.
      */
     private static function thinkingLevelFor(string $model): ?string
     {
         return match (true) {
             ! AgentProviderService::geminiModelThinks($model) => null,
-            str_starts_with($model, 'gemini-3') => 'minimal',
+            in_array($model, self::TAKES_MINIMAL, true) => 'minimal',
             default => 'low',
         };
     }

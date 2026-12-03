@@ -34,6 +34,15 @@ class ChatHelper
     }
 
     /**
+     * The same clean-up for a reply whose text is already known: no envelope is looked for, because
+     * a message may quote JSON of its own (`Reply with {"response":"YES"}`) and would be read as one.
+     */
+    public static function tidyReply(string $text): string
+    {
+        return LeadLabel::strip(self::collapseDuplicatedBody($text));
+    }
+
+    /**
      * For a reader that is another agent: its report may open a line with a record label of its own.
      */
     public static function extractReportFromResponse(string $response): string
@@ -47,7 +56,7 @@ class ChatHelper
         if ($data !== null) {
             // An answer that shows JSON beside its prose (a config, a payload) is not an envelope. Picking a
             // field from it drops the explanation, and returns '' when every value is an object.
-            if (self::hasProseOutsideJson($response) && self::knownContentField($data) === null) {
+            if (self::hasProseOutsideJson($response) && self::replyField($data) === null) {
                 return $response;
             }
 
@@ -114,10 +123,15 @@ class ChatHelper
     public static function extractSubjectFromResponse(string $response): ?string
     {
         $data = self::extractJsonEnvelope($response);
-        if ($data === null) {
-            return null;
-        }
 
+        return $data === null ? null : self::subjectField($data);
+    }
+
+    /**
+     * @param array<array-key, mixed> $data an envelope already decoded
+     */
+    public static function subjectField(array $data): ?string
+    {
         foreach (['subject', 'email_subject', 'title'] as $key) {
             if (isset($data[$key]) && is_string($data[$key]) && trim($data[$key]) !== '') {
                 return trim($data[$key]);
@@ -193,9 +207,13 @@ class ChatHelper
     }
 
     /**
+     * The field an envelope names as its reply, or null when it names none. Unlike
+     * {@see pickResponseField()} it never falls back to the longest string, which on an envelope
+     * with no reply (a refusal and its reason) is the reason.
+     *
      * @param array<array-key, mixed> $data
      */
-    private static function knownContentField(array $data): ?string
+    public static function replyField(array $data): ?string
     {
         $record = self::firstRecord($data) ?? [];
 
@@ -238,7 +256,7 @@ class ChatHelper
             return $record !== null ? self::pickResponseField($record) : '';
         }
 
-        $known = self::knownContentField($data);
+        $known = self::replyField($data);
         if ($known !== null) {
             return $known;
         }

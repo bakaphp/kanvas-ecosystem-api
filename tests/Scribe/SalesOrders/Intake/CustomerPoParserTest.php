@@ -13,6 +13,7 @@ use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
 use Kanvas\Users\Models\Users;
+use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\Connectors\Traits\HasThrowawayCompany;
@@ -211,6 +212,23 @@ class CustomerPoParserTest extends TestCase
         $po = $this->parser()->parseBytes("%PDF-1.4\n%fake\n");
 
         $this->assertFalse($po->isParsed());
+    }
+
+    /**
+     * The readers run on the platform's default Gemini model unless the tenant names one. A thinking level that
+     * model refuses fails the whole request with a 400, and the faked agents above never send it.
+     */
+    public function testTheReadersAskTheirDefaultModelForAThinkingLevelItTakes(): void
+    {
+        foreach ([new CustomerPoColumnMapAgent(), new CustomerPoDocumentAgent()] as $agent) {
+            $agent->setConfigurationWithoutAgent(app(Apps::class), $this->seller);
+
+            $this->assertSame(
+                ['generation_config' => ['thinking_level' => 'low']],
+                $agent->providerOptions(Lab::Gemini),
+                $agent::class
+            );
+        }
     }
 
     public function testChecksTheBarcodeCheckDigit(): void

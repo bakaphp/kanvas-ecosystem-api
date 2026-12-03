@@ -8,10 +8,21 @@ use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
+use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentReachOutDecision;
+use Kanvas\Intelligence\Agents\Exceptions\AgentReachOutNotSentException;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Notifications\LeadNotification;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Throwable;
 
@@ -24,6 +35,8 @@ use Throwable;
  */
 class AgentReachOutAction
 {
+    public const string NOT_SENT_TAG = 'agent-reach-out-not-sent';
+
     /**
      * @param array<string, mixed> $params
      * @param Agent|null $agent the agent a caller already holds; otherwise the one `agent_id`
@@ -74,6 +87,21 @@ class AgentReachOutAction
                 'message_ids_scheduled' => array_map('intval', $result['message_ids_scheduled'] ?? []),
             ]
         );
+    }
+
+    /**
+     * How a run that wrote to nobody shows in the workflow history: a decline is a skipped run, a
+     * reach-out that failed on every channel a failed one. Null leaves the run as it is.
+     *
+     * @param array<string, mixed> $result what this action returned
+     */
+    public static function workflowStatusOf(array $result): ?StatusEnum
+    {
+        return match (true) {
+            ($result['declined'] ?? false) === true => StatusEnum::SKIPPED,
+            ($result['status'] ?? null) === AgentReachOutConfigEnum::STATUS_FAILED => StatusEnum::FAILED,
+            default => null,
+        };
     }
 
     /**
@@ -164,48 +192,68 @@ class AgentReachOutAction
 
         $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_IN_PROGRESS);
 
-        $sentChannels = [];
-        $sentMessageIds = [];
-        $scheduledChannels = [];
-        $scheduledMessageIds = [];
+        /** @var array<string, Message> $outbounds the message this run filed for each channel */
+        $outbounds = [];
         $errors = [];
+        $unreadAnswer = false;
         $deferDelivery = $this->deferDelivery ?? $this->lead->isAiSupport();
 
         foreach ($channels as $pair) {
             try {
-                $outbound = new AgentReachOutOnChannelAction(
+                $outbounds[$pair['channel_type']] = new AgentReachOutOnChannelAction(
                     lead: $this->lead,
                     agent: $agent,
                     channelType: $pair['channel_type'],
                     recipient: $pair['recipient'],
                     deferDelivery: $deferDelivery,
                     from: isset($this->params['from']) ? (string) $this->params['from'] : null,
+                    // The first answer decides for the lead. Once a message is filed nobody is asked
+                    // again whether to write, so a filed message never has to be taken back.
+                    mayDecline: $outbounds === [],
                 )->execute();
-                if ($deferDelivery) {
-                    $scheduledChannels[] = $pair['channel_type'];
-                    $scheduledMessageIds[] = $outbound->getId();
-                } else {
-                    $sentChannels[] = $pair['channel_type'];
-                    if (! $outbound->isLocked()) {
-                        $sentMessageIds[] = $outbound->getId();
-                    }
+            } catch (AgentReachOutNotSentException $e) {
+                $this->keepUnsentAnswer($pair['channel_type'], $e);
+
+                if ($e->decision !== null) {
+                    return $this->declined($agent, $e->decision);
                 }
+
+                $unreadAnswer = true;
+                $errors[$pair['channel_type']] = $e->getMessage();
             } catch (Throwable $e) {
                 report($e);
                 $errors[$pair['channel_type']] = $e->getMessage();
             }
         }
 
-        if ($sentChannels === [] && $scheduledChannels === []) {
+        if ($outbounds === []) {
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_FAILED);
             $this->lead->set(AgentReachOutConfigEnum::LAST_ERROR->value, json_encode($errors));
 
-            return ['message' => 'All channels failed', 'errors' => $errors, 'agent_id' => $agentId];
+            if ($unreadAnswer) {
+                $this->tellTheOwner(
+                    $agent,
+                    'what it answered was not a message to send. Its answer is on the lead as a private note.'
+                );
+            }
+
+            return [
+                'message' => 'All channels failed',
+                'status' => AgentReachOutConfigEnum::STATUS_FAILED,
+                'errors' => $errors,
+                'agent_id' => $agentId,
+            ];
         }
 
         $this->lead->moveToNextPipelineStage();
 
-        if ($scheduledChannels !== []) {
+        $reached = array_keys($outbounds);
+        $idsOf = fn (array $messages): array => array_values(array_map(
+            fn (Message $outbound): int => (int) $outbound->getId(),
+            $messages
+        ));
+
+        if ($deferDelivery) {
             $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SCHEDULED);
             $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, []);
 
@@ -213,8 +261,8 @@ class AgentReachOutAction
                 'message' => 'Reach-out scheduled for support mode',
                 'status' => AgentReachOutConfigEnum::STATUS_SCHEDULED,
                 'agent_id' => $agentId,
-                'channels_scheduled' => $scheduledChannels,
-                'message_ids_scheduled' => $scheduledMessageIds,
+                'channels_scheduled' => $reached,
+                'message_ids_scheduled' => $idsOf($outbounds),
                 'message_ids_sent' => [],
                 'delay_minutes' => (int) ($this->lead->company->get(
                     CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value
@@ -225,17 +273,89 @@ class AgentReachOutAction
 
         $this->lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SENT);
         $this->lead->set(AgentReachOutConfigEnum::SENT_AT->value, now()->toDateTimeString());
-        $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, $sentChannels);
+        $this->lead->set(AgentReachOutConfigEnum::CHANNELS_SENT->value, $reached);
 
         return [
             'message' => 'Reach-out sent',
             'status' => AgentReachOutConfigEnum::STATUS_SENT,
             'agent_id' => $agentId,
-            'channels_sent' => $sentChannels,
-            'message_ids_sent' => $sentMessageIds,
+            'channels_sent' => $reached,
+            // An email held for a person's approval is on a channel reached, and has not left.
+            'message_ids_sent' => $idsOf(array_filter(
+                $outbounds,
+                fn (Message $outbound): bool => ! $outbound->isLocked()
+            )),
             'message_ids_scheduled' => [],
             'errors' => $errors,
         ];
+    }
+
+    /**
+     * Nobody is written to, and the owner hears why. Follow-up stays as it was unless the customer
+     * asked not to be contacted: any other reason (nothing to offer yet, a person should call first)
+     * is about this message, not about the lead.
+     *
+     * @return array<string, mixed>
+     */
+    private function declined(Agent $agent, AgentReachOutDecision $decision): array
+    {
+        $followUpTurnedOff = $decision->customerAskedNoContact
+            && ! new LeadFollowUpEligibilityService()->aiFollowUpDisabled($this->lead);
+
+        if ($followUpTurnedOff) {
+            new ApplyAiModeAction($this->lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+        }
+
+        $this->tellTheOwner(
+            $agent,
+            $decision->reason . ($followUpTurnedOff ? ' Follow-up was turned off for this lead.' : '')
+        );
+
+        return [
+            ...$this->skip('agent_declined: ' . $decision->reason, 'The agent declined to reach out'),
+            'declined' => true,
+            'reason' => $decision->reason,
+            'follow_up_turned_off' => $followUpTurnedOff,
+            'agent_id' => $agent->getId(),
+        ];
+    }
+
+    /**
+     * What the agent wrote in place of a message, kept where the people who work the lead read it.
+     * A note and not a private row of the channel: the agent's history replays every row of a
+     * channel type as something it said to the customer, and never a note.
+     */
+    private function keepUnsentAnswer(string $channel, AgentReachOutNotSentException $notSent): void
+    {
+        new RecordLeadNoteAction($this->lead)->execute(
+            body: sprintf('First %s message not sent. %s', $channel, $notSent->getMessage())
+                . ($notSent->decision === null ? ' It wrote: "' . $notSent->answer . '"' : ''),
+            tag: self::NOT_SENT_TAG,
+            isPublic: false,
+            messageTypeVerb: LeadMessageTypeEnum::NOTES->value,
+        );
+    }
+
+    private function tellTheOwner(Agent $agent, string $why): void
+    {
+        try {
+            new NotifyLeadStakeholdersService(
+                $this->lead,
+                new LeadNotification(
+                    lead: $this->lead,
+                    message: sprintf(
+                        '%s did not send a first message to %s: %s',
+                        $agent->name,
+                        $this->lead->people?->name ?? 'this lead',
+                        $why
+                    ),
+                    enabledChannels: ['mail', 'push'],
+                    title: 'First message not sent',
+                )
+            )->owner();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**

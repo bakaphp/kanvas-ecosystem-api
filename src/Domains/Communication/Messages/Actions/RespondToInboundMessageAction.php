@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Messages\Actions;
 
+use Baka\Support\Str;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\DataTransferObject\InboundTurn;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Exceptions\InboundNotAnsweredException;
+use Kanvas\Communication\Support\MessageReaction;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -29,6 +32,8 @@ use Kanvas\Users\Models\Users;
 final class RespondToInboundMessageAction
 {
     use HandlesSupportModeDelayedResponseTrait;
+
+    private const int MESSAGES_A_REACTION_CAN_QUOTE = 20;
 
     /**
      * @param array<string, mixed> $params `burst_text` when the turn is a closed burst
@@ -80,6 +85,13 @@ final class RespondToInboundMessageAction
             return $this->skipped($skipped);
         }
 
+        if ($turn->medium !== ChannelTypeEnum::EMAIL && $this->isReactionToOurMessage()) {
+            return $this->skipped(new InboundNotAnsweredException(
+                'reaction',
+                'A reaction to a message we sent, which nobody answers'
+            ));
+        }
+
         $lead = $waitForPerson ? $this->message->entity(Lead::class) : null;
 
         if ($lead instanceof Lead) {
@@ -112,6 +124,26 @@ final class RespondToInboundMessageAction
         } catch (AgentReplySkippedException | ValidationException $skipped) {
             return $this->skipped($skipped);
         }
+    }
+
+    /**
+     * A thumbs-up on one of our texts arrives as a text quoting it. Answered like a message, the
+     * agent reads its own words coming back approved; it once took that for a person signing off a
+     * draft and reported to "them" on the customer's thread.
+     */
+    private function isReactionToOurMessage(): bool
+    {
+        $text = Str::trimToNull($this->params['burst_text'] ?? null) ?? $this->message->contentText();
+
+        $ours = $this->channel->messages()
+            ->where('messages.id', '<', $this->message->getId())
+            ->orderByDesc('messages.id')
+            ->limit(self::MESSAGES_A_REACTION_CAN_QUOTE)
+            ->get()
+            ->filter(fn (Message $message): bool => (bool) ($message->message['from_me'] ?? false))
+            ->map(fn (Message $message): string => $message->contentText());
+
+        return MessageReaction::isReactionTo($text, $ours);
     }
 
     /**
