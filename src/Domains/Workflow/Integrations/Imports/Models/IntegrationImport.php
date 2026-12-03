@@ -6,9 +6,11 @@ namespace Kanvas\Workflow\Integrations\Imports\Models;
 
 use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
+use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Workflow\Integrations\Imports\DataTransferObject\ImportChunkResult;
 use Kanvas\Workflow\Integrations\Imports\Enums\IntegrationImportStatusEnum;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
@@ -44,6 +46,12 @@ class IntegrationImport extends BaseModel
 
     public const int STALE_AFTER_HOURS = 3;
     public const int MAX_ERRORS = 50;
+
+    /**
+     * Held across a start's prepare(), which may write and may call the external system: a start that
+     * is going to be refused must not get that far, and a cancel must not slip in before the run exists.
+     */
+    private const int LOCK_SECONDS = 120;
 
     protected $table = 'integration_imports';
 
@@ -105,6 +113,37 @@ class IntegrationImport extends BaseModel
             ->where('updated_at', '>', Carbon::now()->subHours(self::STALE_AFTER_HOURS))
             ->orderByDesc('id')
             ->first();
+    }
+
+    public static function lockFor(IntegrationsCompany $integrationCompany, string $entity): Lock
+    {
+        return Cache::lock(
+            sprintf(
+                'integration-import-start:%d:%d:%s',
+                $integrationCompany->companies_id,
+                $integrationCompany->integrations_id,
+                $entity
+            ),
+            self::LOCK_SECONDS
+        );
+    }
+
+    /**
+     * Read from the database, not the loaded row: the job holds its copy for a whole chunk while the
+     * cancel lands from a request.
+     */
+    public function wasCancelled(): bool
+    {
+        $status = self::query()->whereKey($this->getKey())->value('status');
+
+        return $status === IntegrationImportStatusEnum::CANCELLED;
+    }
+
+    public function cancel(): void
+    {
+        $this->status = IntegrationImportStatusEnum::CANCELLED;
+        $this->finished_at = Carbon::now();
+        $this->save();
     }
 
     public function markRunning(?int $total): void
