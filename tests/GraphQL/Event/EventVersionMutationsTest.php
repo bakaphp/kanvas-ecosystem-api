@@ -16,6 +16,7 @@ use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
 use Kanvas\Guild\Customers\DataTransferObject\Contact;
 use Kanvas\Guild\Customers\DataTransferObject\People as PeopleData;
+use Kanvas\Guild\Customers\Models\People;
 use Spatie\LaravelData\DataCollection;
 use Tests\TestCase;
 
@@ -60,6 +61,60 @@ class EventVersionMutationsTest extends TestCase
             'event_id' => $r->json('data.createEvent.id'),
             'version_id' => $r->json('data.createEvent.versions.data.0.id'),
         ];
+    }
+
+    protected function createPeople(string $lastname): People
+    {
+        $user = auth()->user();
+
+        return new CreatePeopleAction(new PeopleData(
+            app: app(Apps::class),
+            branch: $user->getCurrentBranch(),
+            user: $user,
+            firstname: 'Test',
+            lastname: $lastname . uniqid(),
+            contacts: Contact::collect([], DataCollection::class),
+            address: Address::collect([], DataCollection::class),
+        ))->execute();
+    }
+
+    protected function addPeople(int|string $versionId, People $people, array $input = []): void
+    {
+        $this->graphQL('
+            mutation($input: PeopleEventVersionInput!) {
+                addPeopleToEventVersion(input: $input) { id }
+            }
+        ', ['input' => [
+            'people_id' => $people->getId(),
+            'event_version_id' => $versionId,
+            ...$input,
+        ]])->assertSuccessful()->assertGraphQLErrorFree();
+    }
+
+    protected function removePeople(
+        int|string $versionId,
+        People $people,
+        array $input,
+        bool $removed = true
+    ): void {
+        $this->graphQL('
+            mutation($input: PeopleEventVersionInput!) {
+                removePeopleInEventVersion(input: $input)
+            }
+        ', ['input' => [
+            'people_id' => $people->getId(),
+            'event_version_id' => $versionId,
+            ...$input,
+        ]])->assertSuccessful()->assertJsonPath('data.removePeopleInEventVersion', $removed);
+    }
+
+    protected function activeParticipationIds(int|string $versionId): array
+    {
+        return EventVersionParticipant::where('event_version_id', $versionId)
+            ->where('is_deleted', 0)
+            ->orderBy('id')
+            ->pluck('id')
+            ->all();
     }
 
     public function testCreateEventVersion(): void
@@ -222,17 +277,7 @@ class EventVersionMutationsTest extends TestCase
         $app = app(Apps::class);
         $company = $user->getCurrentCompany();
 
-        // Create a person
-        $peopleDto = new PeopleData(
-            app: $app,
-            branch: $user->getCurrentBranch(),
-            user: $user,
-            firstname: 'Test',
-            lastname: 'Attendee' . uniqid(),
-            contacts: Contact::collect([], DataCollection::class),
-            address: Address::collect([], DataCollection::class),
-        );
-        $people = new CreatePeopleAction($peopleDto)->execute();
+        $people = $this->createPeople('Attendee');
 
         $participantType = ParticipantType::fromCompany($company)->fromApp($app)->first();
 
@@ -269,6 +314,63 @@ class EventVersionMutationsTest extends TestCase
         $this->assertSame(150.0, (float) $evp->ticket_price);
     }
 
+    public function testASecondBookingIsItsOwnParticipationAndIsRemovedAlone(): void
+    {
+        ['version_id' => $versionId] = $this->createBaseEvent();
+        $people = $this->createPeople('Twice');
+
+        $this->addPeople($versionId, $people, ['metadata' => ['booking' => 'first']]);
+        $this->addPeople($versionId, $people, ['metadata' => ['booking' => 'second'], 'as_new_participation' => true]);
+
+        $rows = EventVersionParticipant::where('event_version_id', $versionId)->orderBy('id')->get();
+        $this->assertSame(['first', 'second'], $rows->pluck('metadata.booking')->all());
+
+        $this->removePeople($versionId, $people, ['event_version_participant_id' => $rows[1]->getId()]);
+
+        $this->assertSame([$rows[0]->getId()], $this->activeParticipationIds($versionId));
+    }
+
+    public function testAddingAgainReusesTheActiveParticipationInsteadOfRestoringAReleasedOne(): void
+    {
+        ['version_id' => $versionId] = $this->createBaseEvent();
+        $people = $this->createPeople('Released');
+
+        $this->addPeople($versionId, $people);
+        $this->addPeople($versionId, $people, ['as_new_participation' => true]);
+
+        [$released, $active] = $this->activeParticipationIds($versionId);
+        $this->removePeople($versionId, $people, ['event_version_participant_id' => $released]);
+        $this->addPeople($versionId, $people);
+
+        $this->assertSame([$active], $this->activeParticipationIds($versionId));
+    }
+
+    public function testOnlyTheGivenParticipationOfThatPersonIsRemoved(): void
+    {
+        ['version_id' => $versionId] = $this->createBaseEvent();
+        $people = $this->createPeople('Owner');
+        $other = $this->createPeople('Other');
+
+        $this->addPeople($versionId, $people);
+        $this->addPeople($versionId, $other);
+        $ids = $this->activeParticipationIds($versionId);
+
+        $this->removePeople(
+            $versionId,
+            $other,
+            ['event_version_participant_id' => $ids[0]],
+            false
+        );
+        $this->removePeople(
+            $versionId,
+            $other,
+            ['event_version_participant_id' => '0'],
+            false
+        );
+
+        $this->assertSame($ids, $this->activeParticipationIds($versionId));
+    }
+
     public function testUpdateEventVersionParticipant(): void
     {
         ['version_id' => $versionId] = $this->createBaseEvent();
@@ -276,16 +378,7 @@ class EventVersionMutationsTest extends TestCase
         $app = app(Apps::class);
         $company = $user->getCurrentCompany();
 
-        $peopleDto = new PeopleData(
-            app: $app,
-            branch: $user->getCurrentBranch(),
-            user: $user,
-            firstname: 'Test',
-            lastname: 'Update' . uniqid(),
-            contacts: Contact::collect([], DataCollection::class),
-            address: Address::collect([], DataCollection::class),
-        );
-        $people = new CreatePeopleAction($peopleDto)->execute();
+        $people = $this->createPeople('Update');
         $participantType = ParticipantType::fromCompany($company)->fromApp($app)->first();
 
         $this->graphQL('

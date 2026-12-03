@@ -80,6 +80,7 @@ class OrderTest extends TestCase
             'email' => fake()->email(),
             'region_id' => $region->getId(),
             'metadata' => hash('sha256', random_bytes(10)),
+            'reference' => fake()->uuid(),
             'customer' => [
                 'firstname' => fake()->firstName(),
                 'lastname' => fake()->lastName(),
@@ -104,6 +105,7 @@ class OrderTest extends TestCase
             mutation createDraftOrder($input: DraftOrderInput!) {
                 createDraftOrder(input: $input) {
                     id
+                    reference
                     channel {
                         id
                     }
@@ -119,6 +121,7 @@ class OrderTest extends TestCase
         $orderData = $response->json()['data']['createDraftOrder'];
         $this->assertNotNull($orderData['channel']);
         $this->assertNotNull($orderData['channel']['id']);
+        $this->assertSame($data['reference'], $orderData['reference']);
     }
 
     public function testReturnOrderFromCart()

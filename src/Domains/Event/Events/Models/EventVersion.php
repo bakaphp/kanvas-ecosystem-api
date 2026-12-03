@@ -164,7 +164,11 @@ class EventVersion extends BaseModel implements ReadableAtLocation
         });
     }
 
-    public function addParticipant(Participant $participant): EventVersionParticipant
+    /**
+     * `$asNew` gives a second booking by the same person its own row; reusing the first would let
+     * whoever releases the second take the first one with it.
+     */
+    public function addParticipant(Participant $participant, bool $asNew = false): EventVersionParticipant
     {
         $participantType = ParticipantType::firstOrCreate(
             [
@@ -177,10 +181,12 @@ class EventVersion extends BaseModel implements ReadableAtLocation
             ]
         );
 
-        $eventVersionParticipant = EventVersionParticipant::withTrashed() // includes soft-deleted records
+        $eventVersionParticipant = $asNew ? null : EventVersionParticipant::withTrashed() // includes soft-deleted records
             ->where('event_version_id', $this->getId())
             ->where('participant_id', $participant->getId())
             ->where('participant_type_id', $participantType->getId())
+            ->orderBy('is_deleted') // an active row wins over restoring a released one
+            ->orderBy('id')
             ->first();
 
         if ($eventVersionParticipant) {
@@ -201,10 +207,14 @@ class EventVersion extends BaseModel implements ReadableAtLocation
         return $eventVersionParticipant;
     }
 
-    public function removeParticipant(Participant $participant): bool
+    public function removeParticipant(Participant $participant, ?int $eventVersionParticipantId = null): bool
     {
         $eventVersionParticipant = EventVersionParticipant::where('event_version_id', $this->getId())
              ->where('participant_id', $participant->getId())
+             ->when(
+                 $eventVersionParticipantId !== null,
+                 fn ($query) => $query->whereKey($eventVersionParticipantId)
+             )
              ->first();
 
         if ($eventVersionParticipant) {
