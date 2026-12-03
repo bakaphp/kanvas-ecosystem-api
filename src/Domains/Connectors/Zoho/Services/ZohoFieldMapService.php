@@ -34,6 +34,12 @@ final class ZohoFieldMapService
         'Date_of_Birth' => 'Date_of_Birth',
     ];
 
+    /**
+     * Street field names, Kanvas or Zoho, lowercased with separators stripped: `Mailing_Street` and
+     * `address_1` land here as `mailingstreet` and `address1`.
+     */
+    private const array STREET_FIELDS = ['street', 'address', 'address1', 'mailingstreet', 'billingstreet'];
+
     private const array CREDIT_SCORES = [
         1 => '720-950',
         'Excellent' => 'Excellent(720+)',
@@ -110,7 +116,7 @@ final class ZohoFieldMapService
 
             $value = $record[self::zohoFieldName($zohoConfig, $kanvasKey)] ?? null;
 
-            if (empty($value)) {
+            if (empty($value) || self::isPlaceholderStreet($kanvasKey, $value)) {
                 continue;
             }
 
@@ -183,7 +189,21 @@ final class ZohoFieldMapService
             'zip' => $address->zip,
         ];
 
+        if (Str::isPlaceholderAddress($values['street'])) {
+            unset($values['street']);
+        }
+
         return array_filter(array_map(fn ($value) => Str::trimToNull((string) $value), $values));
+    }
+
+    public static function isPlaceholderStreet(string $field, mixed $value): bool
+    {
+        return is_string($value) && self::isStreetField($field) && Str::isPlaceholderAddress($value);
+    }
+
+    private static function isStreetField(string $field): bool
+    {
+        return in_array(strtolower((string) preg_replace('/[^A-Za-z0-9]/', '', $field)), self::STREET_FIELDS, true);
     }
 
     /**

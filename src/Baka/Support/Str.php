@@ -184,6 +184,17 @@ class Str extends IlluminateStr
     }
 
     /**
+     * What partner lead feeds send for a street they don't have, e.g. LendingTree's "Not Provided".
+     */
+    public static function isPlaceholderAddress(?string $value): bool
+    {
+        return (bool) preg_match(
+            '/^(?:not\s+(?:provided|available|applicable|given)|n\s*\/?\s*a|none|unknown|null|undefined|tbd)$/i',
+            rtrim(trim((string) $value), '. ')
+        );
+    }
+
+    /**
      * A number written with separators (`131-79432-1`, `12.345.678`) is stored as its digits so it matches
      * however it was typed; anything carrying letters (`B12345678`, `GB123456789`) keeps its own form.
      * All zeros is the placeholder imports type for "unknown" (thousands of `000000000` RNCs), not an id.

@@ -139,7 +139,7 @@ class SyncZohoLeadAction
 
             $localLead = new CreateLeadAction($lead)->execute();
             $this->syncAddressCustomFields($localLead, $localLead->people?->getDefaultAddress());
-            $this->markInSyncWithZoho($localLead);
+            $this->markInSyncWithZoho($localLead, $record);
 
             return $localLead;
         }
@@ -186,22 +186,27 @@ class SyncZohoLeadAction
 
         $this->syncPerson($localLead->people, $record, $companyZohoMapFields);
         $this->syncAddressCustomFields($localLead, $localLead->people->getDefaultAddress());
-        $this->markInSyncWithZoho($localLead);
+        $this->markInSyncWithZoho($localLead, $record);
 
         return $localLead;
     }
 
     /**
      * Zoho is the source of truth: what the lead holds right after a pull is what Zoho has, so only
-     * a later change made in Kanvas is pushed back.
+     * a later change made in Kanvas is pushed back. A street Zoho holds only as a stand-in ("Not
+     * Provided") was kept from Kanvas, not pulled, so it stays unsynced and the next push sends it.
      */
-    protected function markInSyncWithZoho(Lead $lead): void
+    protected function markInSyncWithZoho(Lead $lead, array $record): void
     {
         $this->rememberSyncedFields(
             $lead,
             CustomFieldEnum::ZOHO_LEAD_SYNCED_FIELDS,
             $this->zohoLeadId,
-            ZohoLead::fromLead($lead)->toArray()
+            array_filter(
+                ZohoLead::fromLead($lead)->toArray(),
+                fn (string $field) => ! ZohoFieldMapService::isPlaceholderStreet($field, $record[$field] ?? null),
+                ARRAY_FILTER_USE_KEY
+            )
         );
     }
 

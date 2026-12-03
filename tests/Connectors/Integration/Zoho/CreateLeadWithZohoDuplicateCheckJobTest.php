@@ -458,6 +458,35 @@ final class CreateLeadWithZohoDuplicateCheckJobTest extends TestCase
         );
     }
 
+    public function testFillEmptyOnlyReplacesAPlaceholderStreetOnBothSides(): void
+    {
+        $email = $this->uniqueEmail();
+        $street = '12 Maple Avenue';
+        $existing = $this->existingFillOnlyLead($email, 'zl-23');
+        $existing->set('street', 'Not Provided');
+        auth()->user()->getCurrentCompany()->set(CustomFieldEnum::FIELDS_MAP->value, ['street' => 'Street']);
+        $origin = 'New submission from ' . $this->leadReceiver->name . ' on ' . now()->format('m/d/Y') . '.';
+
+        $module = $this->module();
+        $module->method('get')->willReturn(new Record([
+            'id' => 'zl-23',
+            'First_Name' => 'Dana',
+            'Last_Name' => 'Applicant',
+            'Email' => $email,
+            'Street' => 'Not Provided',
+        ], $module));
+        $module->expects($this->once())
+            ->method('update')
+            ->with('zl-23', [
+                'Street' => $street,
+                'Description' => $origin,
+            ]);
+
+        $this->runReceiver($this->payload($email, customFields: ['street' => $street]), $module);
+
+        $this->assertSame($street, $existing->fresh()->get('street'));
+    }
+
     public function testFillEmptyOnlyStillReassignsTheOwnerWhenTheZohoOwnerIsConfigured(): void
     {
         $email = $this->uniqueEmail();
@@ -562,8 +591,10 @@ final class CreateLeadWithZohoDuplicateCheckJobTest extends TestCase
         return $result;
     }
 
-    private function job(ReceiverWebhookCall $webhookRequest, ZohoRecordsModule $module): CreateLeadWithZohoDuplicateCheckJob
-    {
+    private function job(
+        ReceiverWebhookCall $webhookRequest,
+        ZohoRecordsModule $module
+    ): CreateLeadWithZohoDuplicateCheckJob {
         return new class ($webhookRequest, $module, $this) extends CreateLeadWithZohoDuplicateCheckJob {
             public function __construct(
                 ReceiverWebhookCall $webhookRequest,
