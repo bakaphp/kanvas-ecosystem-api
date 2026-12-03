@@ -231,6 +231,11 @@ class WakeProjectManagerOnPlanOutcomeListener
             return '';
         }
 
+        if (FactoryStage::isFix((string) $plan->title)) {
+            return ' This fix landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the person what changed '
+                . 'and how it was tested. It starts no ticket.';
+        }
+
         return ' This factory stage landed on `' . FactoryStage::INTEGRATION_BRANCH . '`. Right away, without asking '
             . 'anyone: start the next ticket of the approved plan with start_factory_ticket, or, if this was the '
             . 'last one, call start_factory_release with every ticket of the stage in notes.';

@@ -329,6 +329,13 @@ Things that bite:
   the app's newest work (fast-forwards it, never pushes), changes and lands nothing, and its reply is the
   answer; a named branch gets its own `Branch:` line, and a base branch (`develop`) is only looked at
   detached, then the checkout goes back to `factory/integration`.
+- **"Code it" is a builder step, never a coding tool** (`start_factory_fix`, `FactoryStage::fix()`). A change
+  no ticket of the plan covers (a bug, a value, a small addition asked in chat) goes to the builder on
+  `fix/<slug>` in the app's checkout, with the ticket's QA and Kanvas-data rules, and lands on
+  `factory/integration` like a ticket; its landing wake says it starts no ticket (`FactoryStage::isFix()`).
+  The PM's instructions carry the rule only where the company has a factory
+  (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
+  `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
 - **A PM conversation works on one project at a time** (`ConversationProject`, a custom field on the
   session). "Check X" calls `switch_project`, and opening a project from the chat switches to it, so every
   later turn grounds on that project's board instead of "you manage several projects, ask which one".

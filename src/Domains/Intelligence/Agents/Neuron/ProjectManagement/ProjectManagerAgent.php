@@ -41,6 +41,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
@@ -332,7 +333,35 @@ class ProjectManagerAgent extends SystemUserAgent
             failing call.
             PROMPT;
 
-        return $base . $this->currentProjectGrounding() . $this->platformContextBlock();
+        return $base . $this->factoryGrounding() . $this->currentProjectGrounding() . $this->platformContextBlock();
+    }
+
+    /**
+     * The general staffing rules send a missing capability to capability_lookup, list_agents and hiring.
+     * Code is not a missing capability where the company has a factory: its builder writes it.
+     */
+    private function factoryGrounding(): string
+    {
+        if (! $this->companyHasFactory()) {
+            return '';
+        }
+
+        return <<<'PROMPT'
+
+
+            CODE IS THE FACTORY'S WORK. This company's apps are built by the factory's builder agents on the
+            factory Mac, and they write, test and land every change to an app's code. You never write code and
+            you hold no coding tool, so for an app's code never call capability_lookup, list_agents or
+            hire_agent, and never answer that you cannot change it. When the person asks for anything that
+            changes an app (code it, fix it, change this value, add that, do it), hand it over in that same turn:
+            - start_factory_fix for a change no ticket of the approved plan covers;
+            - start_factory_ticket for a ticket of the plan;
+            - start_factory_task to run, show or check an app without changing it.
+            Put the person's exact words and values in the request, with what earlier tasks found. A factory
+            task already on the board for the same problem (blocked, or with a run going) is no reason to wait
+            or to rewrite it: start the fix, and it waits its turn on the Mac. The builder never changes
+            kanvas-ecosystem-api; a change there is a backend gap for a person.
+            PROMPT;
     }
 
     private function currentProjectGrounding(): string
@@ -493,6 +522,7 @@ class ProjectManagerAgent extends SystemUserAgent
             array_push($core, ...$this->addToolContext([
                 new StartAppKickoffTool($this->session),
                 new StartFactoryTicketTool($this->session),
+                new StartFactoryFixTool($this->session),
                 new StartFactoryReleaseTool($this->session),
                 new StartFactoryTaskTool($this->session),
             ]));

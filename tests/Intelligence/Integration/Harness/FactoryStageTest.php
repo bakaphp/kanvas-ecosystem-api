@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
@@ -500,13 +501,17 @@ final class FactoryStageTest extends TestCase
 
         $this->assertNotContains('start_app_kickoff', $this->toolNamesOf($pm->refresh()));
         $this->assertNotContains('answer_self_hosted_coding_permission', $this->toolNamesOf($pm));
+        $this->assertStringNotContainsString('CODE IS THE FACTORY\'S WORK', $this->instructionsOf($pm));
 
         $this->factoryAgent();
 
         $tools = $this->toolNamesOf($pm);
         $this->assertContains('start_app_kickoff', $tools);
         $this->assertContains('start_factory_ticket', $tools);
+        $this->assertContains('start_factory_fix', $tools);
         $this->assertContains('start_factory_release', $tools);
+        // "Code it" goes to the builder; looking for a coding tool told the person the app could not change.
+        $this->assertStringContainsString('CODE IS THE FACTORY\'S WORK', $this->instructionsOf($pm));
         $this->assertContains('answer_self_hosted_coding_permission', $tools);
         $this->assertContains('answer_self_hosted_coding_question', $tools);
     }
@@ -698,6 +703,76 @@ final class FactoryStageTest extends TestCase
         $this->assertFalse(FactoryStage::landsOnIntegration($text), 'nothing lands, so no next ticket is started');
     }
 
+    /** "Code it" about something no ticket covers: the builder changes it on its own branch and lands it. */
+    public function testAChangeNoTicketCoversIsOneBuilderStepThatLands(): void
+    {
+        Queue::fake();
+        [$project, $builder] = $this->factoryProject();
+
+        $result = $this->fix()(
+            $project->getId(),
+            'example-app',
+            'Reader agent id',
+            'Use agent 1357 to read documents instead of 18365.',
+        );
+
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        $text = $steps[0]->fullText();
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(1, $steps);
+        $this->assertTrue($steps[0]->agent?->is($builder));
+        $this->assertSame('example-app', TaskDirectives::repo($text));
+        $this->assertSame('fix/reader-agent-id', TaskDirectives::branch($text));
+        $this->assertStringContainsString('Use agent 1357 to read documents instead of 18365.', $text);
+        $this->assertStringContainsString('BOTH the iOS simulator and the Android emulator', $text);
+        $this->assertStringContainsString('Never change kanvas-ecosystem-api yourself', $text);
+        $this->assertTrue(FactoryStage::landsOnIntegration($text));
+        $this->assertTrue(FactoryStage::isFix((string) Plan::find($result['plan_id'])?->title));
+    }
+
+    public function testTheSameFixAgainReturnsTheOneOnTheBoard(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $first = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357.');
+        $again = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357, please.');
+
+        $this->assertSame($first['plan_id'], $again['plan_id']);
+        $this->assertTrue($again['reused']);
+    }
+
+    /** A fix is not a ticket of the plan, so finishing it must not move the orchestrator on to the next one. */
+    public function testAFinishedFixStartsNoTicket(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $result = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357.');
+        [$step] = $this->stepsOf((int) $result['plan_id']);
+
+        new UpdateTaskStatusAction($step, TaskStatusEnum::DONE)->execute();
+
+        Queue::assertPushed(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => $job->reason === WakeAgentForProjectJob::REASON_PLAN_OUTCOME
+                && str_contains((string) $job->triggerMessage, 'This fix landed')
+                && ! str_contains((string) $job->triggerMessage, 'start_factory_release')
+        );
+    }
+
+    public function testAFixWithNoNameStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()($project->getId(), 'example-app', '!!!', 'Use agent 1357.');
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('fix short name', (string) ($result['error'] ?? ''));
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
     public function testATaskOnANamedBranchWorksThereAndTheBaseBranchIsOnlyLookedAt(): void
     {
         Queue::fake();
@@ -807,6 +882,26 @@ final class FactoryStageTest extends TestCase
             $user,
             $this->orchestrator,
         );
+    }
+
+    private function fix(): StartFactoryFixTool
+    {
+        $user = static::$cachedUser;
+
+        return new StartFactoryFixTool()->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        );
+    }
+
+    private function instructionsOf(Agent $agent): string
+    {
+        $handler = new ProjectManagerAgent();
+        $handler->setConfiguration($agent, user: static::$cachedUser);
+
+        return $handler->instructions();
     }
 
     private function ticket(): StartFactoryTicketTool

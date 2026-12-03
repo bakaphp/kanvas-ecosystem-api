@@ -35,7 +35,8 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
         . 'look at an error on a device. This is how you run an app: never answer that no tool can run it. It starts '
         . 'from the app\'s newest work, changes no code and lands nothing; its reply (with screenshots) is the '
         . 'answer, and you are woken with it. Start it right away without asking, and tell the person in one line '
-        . 'that it is starting. Building or fixing something is a ticket (start_factory_ticket), not this. "Launch" '
+        . 'that it is starting. Changing code is start_factory_fix, or start_factory_ticket for a ticket of the '
+        . 'plan, never this. "Launch" '
         . 'can also mean publishing to the stores, which is the person\'s release; when it is not clear, ask in one '
         . 'line.';
 

@@ -30,6 +30,8 @@ final readonly class FactoryStage
 
     private const string RELEASE_TITLE = 'Release: ';
 
+    private const string FIX_TITLE = 'Fix: ';
+
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
     private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
@@ -302,16 +304,7 @@ final readonly class FactoryStage
         $ship = $lines . "\n\n" . $build
             . self::APP_QA . $designCheck . ' Save ' . ($needsDesign ? 'iOS and Android screenshots' : 'the test output')
             . ' with the QA report: the release pull request shows them. ' . self::landOnIntegration()
-            . ' The data comes from Kanvas, never '
-            . 'hard-coded or dummy data: a new kind of thing the app keeps is a Kanvas message with its own '
-            . 'message type (createMessage, the messages query, attachFileToMessage, tags), a single value is a '
-            . 'custom field. Never change kanvas-ecosystem-api yourself. When the Kanvas the app points at lacks '
-            . 'something the ticket needs (an API change not deployed yet, a message type an admin has to create), '
-            . 'that is a backend gap: build everything else, keep the screen in its unavailable state and land the '
-            . 'work so nothing is lost, but the ticket is NOT done. Start your reply with "BLOCKED — waiting on '
-            . 'backend", then name each gap and exactly what a person has to do about it: the ticket stays blocked '
-            . 'on the board until the backend landed and the feature was verified, and no release starts before '
-            . 'then.' . $quoted;
+            . ' ' . self::kanvasData('ticket') . $quoted;
 
         $shipStep = new FactoryStep('Ticket ' . $number . ' logic and landing: ' . $shortName, $ship, $builder);
 
@@ -392,6 +385,56 @@ final readonly class FactoryStage
             [new FactoryStep('Release ' . $date . ': test the unified app, pull request into develop', $text, $builder)],
             self::RELEASE_TITLE . Str::escapeLike($repository) . ' into develop (%',
         );
+    }
+
+    /**
+     * A change to an app that no ticket of its plan covers: a bug the person found, a value to change, a small
+     * addition asked in a chat. The builder makes it on a branch of its own in the app's checkout, runs the same
+     * QA a ticket runs and lands it, so "code it" never needs a ticket the plan does not have.
+     */
+    public static function fix(
+        Project $project,
+        string $repository,
+        string $shortName,
+        string $request
+    ): self {
+        $repository = self::folder($repository);
+        $shortName = self::required($shortName, 'fix short name');
+        $request = TaskDirectives::neutralize(self::required($request, 'request'));
+        $slug = TaskDirectives::branchSlug($shortName);
+
+        if ($slug === '') {
+            throw new ValidationException('The fix short name must name it in a few words, e.g. "reader agent id".');
+        }
+
+        $text = implode("\n", [
+            'Repo: ' . $repository,
+            'Branch: fix/' . $slug,
+            '',
+            'The person asked, in their words:',
+            $request,
+            '',
+            self::startFromIntegration() . ' Then make the change they asked for, and only that: find where it '
+                . 'lives in the code, change it, and add or update the tests that cover it. If what they asked is '
+                . 'not possible as stated, say why and what you did instead. ' . self::APP_QA . ' Save the test '
+                . 'output, and screenshots of any screen the change touches, with the QA report. '
+                . self::landOnIntegration() . ' ' . self::kanvasData('change'),
+        ]);
+
+        return new self(
+            $project,
+            self::FIX_TITLE . $shortName . ' (' . $repository . ')',
+            'A change outside the plan\'s tickets, made and tested on fix/' . $slug . ' and landed on `'
+                . self::INTEGRATION_BRANCH . '`.',
+            [new FactoryStep(self::FIX_TITLE . $shortName, $text, self::builder($project))],
+            self::FIX_TITLE . Str::escapeLike($shortName) . ' (' . Str::escapeLike($repository) . ')',
+        );
+    }
+
+    /** A fix lands like a ticket but is not one: nothing of the plan comes next because of it. */
+    public static function isFix(string $planTitle): bool
+    {
+        return str_starts_with($planTitle, self::FIX_TITLE);
     }
 
     /**
@@ -502,6 +545,20 @@ final readonly class FactoryStage
             . 'to `develop` and never open a pull request: the stage ends with one release pull request into '
             . '`develop`. Reply with the commit now at the tip of `' . self::INTEGRATION_BRANCH . '`, the checks you '
             . 'ran and the QA report.';
+    }
+
+    /** What the app keeps lives in Kanvas, and what Kanvas lacks is a person's to add, never the builder's. */
+    private static function kanvasData(string $work): string
+    {
+        return 'The data comes from Kanvas, never hard-coded or dummy data: a new kind of thing the app keeps is a '
+            . 'Kanvas message with its own message type (createMessage, the messages query, attachFileToMessage, '
+            . 'tags), a single value is a custom field. Never change kanvas-ecosystem-api yourself. When the Kanvas '
+            . 'the app points at lacks something the ' . $work . ' needs (an API change not deployed yet, a message '
+            . 'type an admin has to create), that is a backend gap: build everything else, keep the screen in its '
+            . 'unavailable state and land the work so nothing is lost, but the ' . $work . ' is NOT done. Start your '
+            . 'reply with "BLOCKED — waiting on backend", then name each gap and exactly what a person has to do '
+            . 'about it: the ' . $work . ' stays blocked on the board until the backend landed and the feature was '
+            . 'verified, and no release starts before then.';
     }
 
     private static function builder(Project $project): Agent
