@@ -15,7 +15,7 @@ use Override;
 
 #[WorkflowAction(
     name: 'Movipass: assign paid retention to its payer',
-    description: 'On a paid vehicle retention (impound_lot) order, moves the order owner and customer to the user who paid it.',
+    description: 'On a paid vehicle retention (impound_lot) order, makes the user who paid it the customer, keeping the operator who placed it.',
 )]
 class AssignImpoundOrderToPayerActivity extends KanvasActivity implements WorkflowActivityInterface
 {
