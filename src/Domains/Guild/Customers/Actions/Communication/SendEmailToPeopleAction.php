@@ -39,7 +39,7 @@ class SendEmailToPeopleAction
      *     the company and the signature keys stay the sender's own.
      * @param  bool  $trackOpens  Off for a test send to a teammate, so their open never lands on the person.
      * @param  bool  $agentSignature  The email is written as the company's agent, so its built signature
-     *     closes it. A company that builds none keeps sending these as it always has, unsigned.
+     *     closes it. A company that builds none sends these unsigned.
      */
     public function execute(
         string $to,

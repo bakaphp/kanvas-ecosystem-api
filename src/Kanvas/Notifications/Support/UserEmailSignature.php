@@ -5,9 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Notifications\Support;
 
 use Baka\Contracts\CompanyInterface;
-use Illuminate\Support\Facades\File;
 use Kanvas\Notifications\Interfaces\EmailSignature;
-use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -124,20 +122,16 @@ final readonly class UserEmailSignature implements EmailSignature
 
         $lines = preg_split('/\R/u', $this->text) ?: [$this->text];
 
-        // Some company templates call nl2br(content): avoid inserting <br> between table tags.
-        return str_replace(["\r", "\n"], '', TemplateSandbox::renderHtml(
-            File::get(resource_path('views/emails/partials/user-signature.twig')),
-            [
-                'name' => array_shift($lines),
-                'lines' => $lines,
-                'photo_url' => $this->photoUrl,
-            ]
-        ));
+        return SignatureHtml::renderPartial('user-signature', [
+            'name' => array_shift($lines),
+            'lines' => $lines,
+            'photo_url' => $this->photoUrl,
+        ]);
     }
 
     public function toText(): string
     {
-        return "Best Regards,\n" . $this->text;
+        return self::DEFAULT_SIGNOFF . "\n" . $this->text;
     }
 
     private static function enabledSetting(mixed $setting): ?array

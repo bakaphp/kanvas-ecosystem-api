@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Channels\Email;
 
+use Illuminate\Database\Eloquent\Model;
 use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
@@ -218,15 +219,18 @@ final class EmailComposer
         $people = $this->delivery->request?->people;
         $lead = $this->lead() ?? ($people !== null ? LeadsRepository::getPeopleCurrentLead($people) : null);
         // Oldest first, so a lead left with two lots signs the same way every time.
-        $slugs = $lead?->tags()->orderBy('tags_entities.id')->pluck('slug')->all() ?? [];
+        $slugsOf = static fn (?Model $tagged): array => $tagged?->tags()
+            ->orderBy('tags_entities.id')
+            ->pluck('slug')
+            ->all() ?? [];
 
         try {
             $membership = UsersRepository::belongsToThisApp($signer, $this->delivery->app, $this->delivery->company);
         } catch (ModelNotFoundException) {
-            return $slugs;
+            $membership = null;
         }
 
-        return [...$slugs, ...$membership->tags()->orderBy('tags_entities.id')->pluck('slug')->all()];
+        return [...$slugsOf($lead), ...$slugsOf($membership)];
     }
 
     private function lead(): ?Lead

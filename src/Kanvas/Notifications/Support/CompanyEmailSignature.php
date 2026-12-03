@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Notifications\Support;
 
-use Illuminate\Support\Facades\File;
+use Baka\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Notifications\Interfaces\EmailSignature;
-use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 
@@ -39,7 +38,6 @@ final readonly class CompanyEmailSignature implements EmailSignature
     public const string AGENT_USER_SETTING = 'email_signature_agent_user_id';
     public const string TITLE_SETTING = 'intro';
     public const string SIGNOFF_SETTING = 'email_signoff';
-    public const string DEFAULT_SIGNOFF = 'Best Regards,';
 
     private const string DEFAULT_ENTRY = 'default';
 
@@ -71,8 +69,8 @@ final readonly class CompanyEmailSignature implements EmailSignature
     }
 
     /**
-     * Whether an email that asks for the company's sign-off gets a built one. Where it does not, a
-     * caller keeps what it did before the signature could be built.
+     * Whether an email that asks for the company's sign-off gets a built one. Where it does not, the
+     * caller's own default stands: the template's sign-off, or none.
      */
     public static function signsAgentsOf(Companies $company, Apps $app): bool
     {
@@ -117,17 +115,21 @@ final readonly class CompanyEmailSignature implements EmailSignature
             static fn (string $slug): bool => $slug !== self::DEFAULT_ENTRY && is_array($config[$slug] ?? null)
         );
         $sources = [$lot !== null ? $config[$lot] : [], self::entry($config, self::DEFAULT_ENTRY), $config];
-        $pick = static fn (string $field): string => self::firstFilled(
-            ...array_map(static fn (array $source): string => self::text($source[$field] ?? null), $sources)
+        $pick = static fn (string $field): ?string => array_find(
+            array_map(
+                static fn (array $source): ?string => Str::trimmedStringOrNull($source[$field] ?? null),
+                $sources
+            ),
+            static fn (?string $value): bool => $value !== null
         );
 
         return new self(
-            signoff: self::firstFilled(self::text($signer->get(self::SIGNOFF_SETTING)), self::DEFAULT_SIGNOFF),
+            signoff: Str::trimmedStringOrNull($signer->get(self::SIGNOFF_SETTING)) ?? self::DEFAULT_SIGNOFF,
             name: $signer->fullName(),
-            title: self::text($signer->get(self::TITLE_SETTING)),
+            title: Str::trimmedStringOrNull($signer->get(self::TITLE_SETTING)) ?? '',
             photoUrl: UserEmailSignature::photoUrlOf($signer),
-            companyName: self::firstFilled($pick('name'), self::text($company->name)),
-            address: self::firstFilled($pick('address'), self::companyAddress($company)),
+            companyName: $pick('name') ?? Str::trimmedStringOrNull($company->name) ?? '',
+            address: $pick('address') ?? self::companyAddress($company),
             phones: array_map(
                 self::formatPhone(...),
                 self::listed(
@@ -135,7 +137,7 @@ final readonly class CompanyEmailSignature implements EmailSignature
                     'phone',
                     $pick('phone'),
                     $lot,
-                    self::text($company->phone)
+                    Str::trimmedStringOrNull($company->phone)
                 )
             ),
             websites: self::listed(
@@ -143,7 +145,7 @@ final readonly class CompanyEmailSignature implements EmailSignature
                 'website',
                 $pick('website'),
                 $lot,
-                self::text($company->website)
+                Str::trimmedStringOrNull($company->website)
             ),
             lot: $lot
         );
@@ -151,29 +153,28 @@ final readonly class CompanyEmailSignature implements EmailSignature
 
     public function toHtml(): string
     {
-        // Some company templates call nl2br(content): avoid inserting <br> between table tags.
-        return str_replace(["\r", "\n"], '', TemplateSandbox::renderHtml(
-            File::get(resource_path('views/emails/partials/company-signature.twig')),
-            [
-                'signoff' => $this->signoff,
-                'name' => $this->name,
-                'title' => $this->title,
-                'photo_url' => $this->photoUrl,
-                'company_name' => $this->companyName,
-                'address_lines' => preg_split('/\R/u', $this->address, flags: PREG_SPLIT_NO_EMPTY) ?: [],
-                'phones' => array_map(
-                    static fn (string $phone): array => ['label' => $phone, 'dial' => preg_replace('/[^\d+]/', '', $phone)],
-                    $this->phones
-                ),
-                'websites' => array_map(
-                    static fn (string $website): array => [
-                        'url' => preg_match('#^https?://#i', $website) === 1 ? $website : 'https://' . $website,
-                        'label' => rtrim((string) preg_replace('#^(https?://)?(www\.)?#i', '', $website), '/'),
-                    ],
-                    $this->websites
-                ),
-            ]
-        ));
+        return SignatureHtml::renderPartial('company-signature', [
+            'signoff' => $this->signoff,
+            'name' => $this->name,
+            'title' => $this->title,
+            'photo_url' => $this->photoUrl,
+            'company_name' => $this->companyName,
+            'address_lines' => preg_split('/\R/u', $this->address, flags: PREG_SPLIT_NO_EMPTY) ?: [],
+            'phones' => array_map(
+                static fn (string $phone): array => [
+                    'label' => $phone,
+                    'dial' => preg_replace('/[^\d+]/', '', $phone),
+                ],
+                $this->phones
+            ),
+            'websites' => array_map(
+                static fn (string $website): array => [
+                    'url' => preg_match('#^https?://#i', $website) === 1 ? $website : 'https://' . $website,
+                    'label' => rtrim((string) preg_replace('#^(https?://)?(www\.)?#i', '', $website), '/'),
+                ],
+                $this->websites
+            ),
+        ]);
     }
 
     public function toText(): string
@@ -213,11 +214,11 @@ final readonly class CompanyEmailSignature implements EmailSignature
     private static function listed(
         array $config,
         string $field,
-        string $own,
+        ?string $own,
         ?string $lot,
-        string $fromCompany
+        ?string $fromCompany
     ): array {
-        if ($own !== '') {
+        if ($own !== null) {
             return [$own];
         }
 
@@ -225,9 +226,11 @@ final readonly class CompanyEmailSignature implements EmailSignature
             $everyLot = [];
 
             foreach ($config as $key => $entry) {
-                $value = $key !== self::DEFAULT_ENTRY && is_array($entry) ? self::text($entry[$field] ?? null) : '';
+                $value = $key !== self::DEFAULT_ENTRY && is_array($entry)
+                    ? Str::trimmedStringOrNull($entry[$field] ?? null)
+                    : null;
 
-                if ($value !== '' && ! in_array($value, $everyLot, true)) {
+                if ($value !== null && ! in_array($value, $everyLot, true)) {
                     $everyLot[] = $value;
                 }
             }
@@ -237,17 +240,7 @@ final readonly class CompanyEmailSignature implements EmailSignature
             }
         }
 
-        return $fromCompany !== '' ? [$fromCompany] : [];
-    }
-
-    private static function firstFilled(string ...$values): string
-    {
-        return array_find($values, static fn (string $value): bool => $value !== '') ?? '';
-    }
-
-    private static function text(mixed $value): string
-    {
-        return is_string($value) ? trim($value) : '';
+        return $fromCompany !== null ? [$fromCompany] : [];
     }
 
     /**
@@ -265,11 +258,15 @@ final readonly class CompanyEmailSignature implements EmailSignature
 
     private static function companyAddress(Companies $company): string
     {
-        $filled = static fn (string $value): bool => $value !== '';
-        $street = implode(' ', array_filter([self::text($company->address), self::text($company->address_2)], $filled));
-        $region = implode(' ', array_filter([self::text($company->state), self::text($company->zip)], $filled));
-        $locality = implode(', ', array_filter([self::text($company->city), $region], $filled));
+        $joined = static fn (string $glue, ?string ...$parts): string => implode(
+            $glue,
+            array_filter($parts, static fn (?string $part): bool => $part !== null && $part !== '')
+        );
+        $text = Str::trimmedStringOrNull(...);
+        $street = $joined(' ', $text($company->address), $text($company->address_2));
+        $region = $joined(' ', $text($company->state), $text($company->zip));
+        $locality = $joined(', ', $text($company->city), $region);
 
-        return implode("\n", array_filter([$street, $locality], $filled));
+        return $joined("\n", $street, $locality);
     }
 }

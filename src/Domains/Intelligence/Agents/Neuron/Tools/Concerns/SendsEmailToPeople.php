@@ -38,6 +38,19 @@ trait SendsEmailToPeople
     ];
 
     /**
+     * How the model decides `sign_as_me`, word for word the same in every tool that takes it: by whose
+     * email the person means it to be, never by a phrase.
+     */
+    private const string SIGN_AS_ME_MEANING = 'Decide it from what the person means, in whatever words or '
+        . 'language they say it, never from a keyword. '
+        . 'true = the email is THEIRS: they want it to go out as themselves, from them, in their name or voice, '
+        . 'signed by them ("send it like me", "as me", "from me", "sign it with my signature", '
+        . '"que salga a mi nombre", "mándalo como si fuera yo", "con mi firma"). Their own signature closes it. '
+        . 'false or omitted = the email is the BUSINESS\'s: it goes out as you, as the assistant, as the '
+        . 'customer-facing agent or as the dealership ("like you", "as Sally", "send it yourself", '
+        . '"mándalo tú", "como Sally", "a nombre del dealer"), or they did not say whose it is. ';
+
+    /**
      * Whose signature closes the email. An internal assistant writes either as the person it is talking
      * with or as the business / its customer-facing persona, and only the model knows which one was
      * asked for — so it says so per send (`sign_as_me`). The person's own signature never closes an

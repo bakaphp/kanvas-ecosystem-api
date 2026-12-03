@@ -16,29 +16,33 @@ use Tests\TestCaseUnit;
 final class CompanyEmailSignatureTest extends TestCaseUnit
 {
     private const array LOTS = [
-        'default' => ['address' => '165, 178 & 181 New County Rd, Thomaston, ME 04861'],
+        'default' => ['address' => '10, 20 & 30 Harbor Rd, Springfield, ME 04000'],
         'toyota' => [
-            'name' => 'Shepard Toyota',
-            'address' => "181 New County Rd\nThomaston, ME 04861",
-            'phone' => '12075948424',
-            'website' => 'https://www.shepardtoyota.com/',
+            'name' => 'Example Toyota',
+            'address' => "30 Harbor Rd\nSpringfield, ME 04000",
+            'phone' => '12075550111',
+            'website' => 'https://www.toyota.example.com/',
         ],
         'select' => [
-            'name' => 'Shepard Select',
-            'phone' => '207-593-8966',
-            'website' => 'shepardselectcars.com',
+            'name' => 'Example Select',
+            'phone' => '207-555-0122',
+            'website' => 'select.example.com',
         ],
     ];
 
     public function testTheLeadsTagPicksTheLot(): void
     {
-        $signature = CompanyEmailSignature::for($this->company(self::LOTS), $this->signer(), ['hot-lead', 'toyota', 'select']);
+        $signature = CompanyEmailSignature::for(
+            $this->company(self::LOTS),
+            $this->signer(),
+            ['hot-lead', 'toyota', 'select']
+        );
 
         $this->assertSame('toyota', $signature->lot);
-        $this->assertSame('Shepard Toyota', $signature->companyName);
-        $this->assertSame("181 New County Rd\nThomaston, ME 04861", $signature->address);
-        $this->assertSame(['207-594-8424'], $signature->phones);
-        $this->assertSame(['https://www.shepardtoyota.com/'], $signature->websites);
+        $this->assertSame('Example Toyota', $signature->companyName);
+        $this->assertSame("30 Harbor Rd\nSpringfield, ME 04000", $signature->address);
+        $this->assertSame(['207-555-0111'], $signature->phones);
+        $this->assertSame(['https://www.toyota.example.com/'], $signature->websites);
         $this->assertSame('Jane Rep', $signature->name);
         $this->assertSame('Internet Sales', $signature->title);
         $this->assertSame('Cheers,', $signature->signoff);
@@ -49,13 +53,13 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         $signature = CompanyEmailSignature::for($this->company(self::LOTS), $this->signer(), ['select']);
 
         $this->assertSame('select', $signature->lot);
-        $this->assertSame('165, 178 & 181 New County Rd, Thomaston, ME 04861', $signature->address);
-        $this->assertSame(['207-593-8966'], $signature->phones);
+        $this->assertSame('10, 20 & 30 Harbor Rd, Springfield, ME 04000', $signature->address);
+        $this->assertSame(['207-555-0122'], $signature->phones);
 
         $onlyDefault = CompanyEmailSignature::for($this->company(['default' => []]), $this->signer());
 
-        $this->assertSame('Shepard Auto', $onlyDefault->companyName);
-        $this->assertSame("1 Main St\nThomaston, ME 04861", $onlyDefault->address);
+        $this->assertSame('Example Auto', $onlyDefault->companyName);
+        $this->assertSame("1 Main St\nSpringfield, ME 04000", $onlyDefault->address);
         $this->assertSame(['207-555-0100'], $onlyDefault->phones);
     }
 
@@ -64,20 +68,20 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         $signature = CompanyEmailSignature::for($this->company(self::LOTS), $this->signer(signoff: null), ['cdjr']);
 
         $this->assertNull($signature->lot);
-        $this->assertSame('Shepard Auto', $signature->companyName);
-        $this->assertSame(['207-594-8424', '207-593-8966'], $signature->phones);
-        $this->assertSame(['https://www.shepardtoyota.com/', 'shepardselectcars.com'], $signature->websites);
+        $this->assertSame('Example Auto', $signature->companyName);
+        $this->assertSame(['207-555-0111', '207-555-0122'], $signature->phones);
+        $this->assertSame(['https://www.toyota.example.com/', 'select.example.com'], $signature->websites);
         $this->assertSame(CompanyEmailSignature::DEFAULT_SIGNOFF, $signature->signoff);
     }
 
     public function testAMatchedLotWithNoPhoneFallsToTheCompanysNotToEveryLots(): void
     {
-        $lots = self::LOTS + ['cdjr' => ['name' => 'Shepard CDJR']];
+        $lots = self::LOTS + ['cdjr' => ['name' => 'Example CDJR']];
         $signature = CompanyEmailSignature::for($this->company($lots), $this->signer(), ['cdjr']);
 
-        $this->assertSame('Shepard CDJR', $signature->companyName);
+        $this->assertSame('Example CDJR', $signature->companyName);
         $this->assertSame(['207-555-0100'], $signature->phones);
-        $this->assertSame(['https://www.shepardauto.com'], $signature->websites);
+        $this->assertSame(['https://www.example.com'], $signature->websites);
     }
 
     public function testACompanyWithoutTheMapSignsWithItsOwnData(): void
@@ -87,10 +91,10 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
 
             $this->assertNull($signature->lot);
             $this->assertSame('Jane Rep', $signature->name);
-            $this->assertSame('Shepard Auto', $signature->companyName);
-            $this->assertSame("1 Main St\nThomaston, ME 04861", $signature->address);
+            $this->assertSame('Example Auto', $signature->companyName);
+            $this->assertSame("1 Main St\nSpringfield, ME 04000", $signature->address);
             $this->assertSame(['207-555-0100'], $signature->phones);
-            $this->assertSame(['https://www.shepardauto.com'], $signature->websites);
+            $this->assertSame(['https://www.example.com'], $signature->websites);
         }
     }
 
@@ -118,10 +122,10 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         $this->assertStringContainsString('Internet Sales', $html);
         $this->assertStringContainsString('A &amp; B &lt;script&gt;', $html);
         $this->assertStringNotContainsString('<script>', $html);
-        $this->assertStringContainsString('181 New County Rd<br>Thomaston, ME 04861', $html);
-        $this->assertStringContainsString('href="tel:2075948424"', $html);
-        $this->assertStringContainsString('href="https://www.shepardtoyota.com/"', $html);
-        $this->assertStringContainsString('>shepardtoyota.com</a>', $html);
+        $this->assertStringContainsString('30 Harbor Rd<br>Springfield, ME 04000', $html);
+        $this->assertStringContainsString('href="tel:2075550111"', $html);
+        $this->assertStringContainsString('href="https://www.toyota.example.com/"', $html);
+        $this->assertStringContainsString('>toyota.example.com</a>', $html);
         $this->assertStringContainsString('src="https://example.com/jane.png"', $html);
         $this->assertStringNotContainsString("\n", $html);
     }
@@ -132,7 +136,7 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
 
         $this->assertStringNotContainsString('<img', $html);
         $this->assertStringNotContainsString('background-color: #dddddd', $html);
-        $this->assertStringContainsString('href="https://shepardselectcars.com"', $html);
+        $this->assertStringContainsString('href="https://select.example.com"', $html);
     }
 
     public function testThePlainTextPartCarriesTheSameLines(): void
@@ -140,8 +144,8 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         $text = CompanyEmailSignature::for($this->company(self::LOTS), $this->signer(), ['toyota'])->toText();
 
         $this->assertSame(
-            "Cheers,\nJane Rep\nInternet Sales\nShepard Toyota\n181 New County Rd\nThomaston, ME 04861\n"
-            . "Sales: 207-594-8424\nhttps://www.shepardtoyota.com/",
+            "Cheers,\nJane Rep\nInternet Sales\nExample Toyota\n30 Harbor Rd\nSpringfield, ME 04000\n"
+            . "Sales: 207-555-0111\nhttps://www.toyota.example.com/",
             $text
         );
     }
@@ -150,13 +154,13 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
     {
         $company = Mockery::mock(Companies::class)->makePartial();
         $company->setRawAttributes([
-            'name' => 'Shepard Auto',
+            'name' => 'Example Auto',
             'phone' => '+1 (207) 555-0100',
-            'website' => 'https://www.shepardauto.com',
+            'website' => 'https://www.example.com',
             'address' => '1 Main St',
-            'city' => 'Thomaston',
+            'city' => 'Springfield',
             'state' => 'ME',
-            'zip' => '04861',
+            'zip' => '04000',
         ]);
         $company->shouldReceive('get')->with(CompanyEmailSignature::SETTING)->andReturn($setting);
 

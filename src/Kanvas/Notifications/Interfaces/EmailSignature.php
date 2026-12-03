@@ -10,6 +10,8 @@ namespace Kanvas\Notifications\Interfaces;
  */
 interface EmailSignature
 {
+    public const string DEFAULT_SIGNOFF = 'Best Regards,';
+
     public function toHtml(): string;
 
     /**

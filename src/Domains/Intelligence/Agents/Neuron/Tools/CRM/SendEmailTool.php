@@ -68,13 +68,7 @@ class SendEmailTool extends Tool
                 name: 'sign_as_me',
                 type: PropertyType::BOOLEAN,
                 description: 'Internal assistants only. Whose email this is, the person you are talking with or the business. '
-                    . 'Decide it from what the person means, in whatever words or language they say it, never from a keyword. '
-                    . 'true = the email is THEIRS: they want it to go out as themselves, from them, in their name or voice, '
-                    . 'signed by them ("send it like me", "as me", "from me", "sign it with my signature", '
-                    . '"que salga a mi nombre", "mándalo como si fuera yo", "con mi firma"). Their own signature closes it. '
-                    . 'false or omitted = the email is the BUSINESS\'s: it goes out as you, as the assistant, as the '
-                    . 'customer-facing agent or as the dealership ("like you", "as Sally", "send it yourself", '
-                    . '"mándalo tú", "como Sally", "a nombre del dealer"), or they did not say whose it is. '
+                    . self::SIGN_AS_ME_MEANING
                     . 'The business agent’s own signature closes it, never their personal one. '
                     . 'Never set it to true for an email written in someone else’s name.',
                 required: false,
