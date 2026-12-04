@@ -30,6 +30,11 @@ trait CreatesAiFileAttachments
         'image/heif',
     ];
 
+    /**
+     * What the model is told the bytes are, read from the bytes. `file_type` is not evidence: a file
+     * attached by URL — every email attachment — takes it from the URL's extension, and Gemini answers
+     * a mislabelled document with a bare 400 INVALID_ARGUMENT (KANVAS-ECOSYSTEM-6CH).
+     */
     protected function resolveMimeType(string $bytes): string
     {
         $mimeType = FilesystemServices::detectMimeTypeFromBytes($bytes);
@@ -53,15 +58,18 @@ trait CreatesAiFileAttachments
 
     private function heicAsJpeg(string $bytes): string
     {
-        return TempFile::using(function (string $source) use ($bytes): string {
-            LocalFile::put($source, $bytes);
-            $converted = ImageConversionService::convertImage($source, 'jpg');
+        return TempFile::using(
+            function (string $source) use ($bytes): string {
+                LocalFile::put($source, $bytes);
+                $converted = ImageConversionService::convertImage($source, 'jpg');
 
-            try {
-                return LocalFile::get($converted);
-            } finally {
-                TempFile::delete($converted);
-            }
-        }, 'heic');
+                try {
+                    return LocalFile::get($converted);
+                } finally {
+                    TempFile::delete($converted);
+                }
+            },
+            'heic'
+        );
     }
 }

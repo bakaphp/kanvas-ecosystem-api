@@ -249,11 +249,6 @@ values that aren't visible.
 PROMPT;
     }
 
-    /**
-     * What the model is told the bytes are, read from the bytes. `file_type` is not evidence: a file
-     * attached by URL — every email attachment — takes it from the URL's extension, and Gemini answers
-     * a mislabelled document with a bare 400 INVALID_ARGUMENT (KANVAS-ECOSYSTEM-6CH).
-     */
     protected function fetchPdfBytes(Filesystem $pdf): string
     {
         try {
