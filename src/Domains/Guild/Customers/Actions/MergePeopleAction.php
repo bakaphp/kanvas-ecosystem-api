@@ -34,9 +34,15 @@ class MergePeopleAction
         'google_contact_id',
         'apple_contact_id',
         'facebook_contact_id',
-        'linkedin_contact_id',
-        'twitter_contact_id',
-        'instagram_contact_id',
+    ];
+
+    /**
+     * CRM tables whose rows simply follow the survivor: table => its people column.
+     */
+    private const array REPOINTED_PEOPLE_COLUMNS = [
+        'leads' => 'people_id',
+        'deals' => 'people_id',
+        'leads_participants' => 'peoples_id',
     ];
 
     public function __construct(
@@ -71,26 +77,12 @@ class MergePeopleAction
 
         $sourceId = (int) $this->source->id;
         $targetId = (int) $this->target->id;
-        $crmSchema = DB::connection('crm')->getSchemaBuilder();
-
         $guildRewrittenCount = 0;
 
-        if ($crmSchema->hasTable('leads') && $crmSchema->hasColumn('leads', 'people_id')) {
-            $guildRewrittenCount += DB::connection('crm')->table('leads')
-                ->where('people_id', $sourceId)
-                ->update(['people_id' => $targetId]);
-        }
-
-        if ($crmSchema->hasTable('deals') && $crmSchema->hasColumn('deals', 'people_id')) {
-            $guildRewrittenCount += DB::connection('crm')->table('deals')
-                ->where('people_id', $sourceId)
-                ->update(['people_id' => $targetId]);
-        }
-
-        if ($crmSchema->hasTable('leads_participants') && $crmSchema->hasColumn('leads_participants', 'peoples_id')) {
-            $guildRewrittenCount += DB::connection('crm')->table('leads_participants')
-                ->where('peoples_id', $sourceId)
-                ->update(['peoples_id' => $targetId]);
+        foreach (self::REPOINTED_PEOPLE_COLUMNS as $table => $column) {
+            $guildRewrittenCount += DB::connection('crm')->table($table)
+                ->where($column, $sourceId)
+                ->update([$column => $targetId]);
         }
 
         // Read before anything moves: the companies the survivor works at now, and the job the
@@ -114,9 +106,7 @@ class MergePeopleAction
         $eventRecordsRebound = $this->rebindEventRecords($sourceId, $targetId);
 
         $this->source->is_deleted = true;
-        if ($crmSchema->hasColumn($this->source->getTable(), 'merged_into_people_id')) {
-            $this->source->merged_into_people_id = $targetId;
-        }
+        $this->source->merged_into_people_id = $targetId;
         $this->source->save();
 
         // Saved even when nothing is dirty: `saved` re-renders every derived row keyed to the
@@ -333,16 +323,12 @@ class MergePeopleAction
     }
 
     /**
-     * First and last date of the events this person registered in, when the app runs Events.
+     * First and last date of the events this person registered in.
      *
      * @return array{first: ?string, last: ?string}
      */
     private function eventDatesOf(int $peopleId): array
     {
-        if (! $this->hasEventTable('participants') || ! $this->hasEventTable('event_version_participants')) {
-            return ['first' => null, 'last' => null];
-        }
-
         $range = DB::connection('event')->table('event_version_participants as evp')
             ->join('participants as pt', 'pt.id', '=', 'evp.participant_id')
             ->join('event_versions as ev', 'ev.id', '=', 'evp.event_version_id')
@@ -369,10 +355,6 @@ class MergePeopleAction
         $rebound = 0;
 
         foreach (['participants', 'facilitators'] as $table) {
-            if (! $this->hasEventTable($table)) {
-                continue;
-            }
-
             $rebound += DB::connection('event')->table($table)
                 ->where('people_id', $sourceId)
                 ->where('apps_id', (int) $this->target->apps_id)
@@ -383,29 +365,14 @@ class MergePeopleAction
         return $rebound;
     }
 
-    private function hasEventTable(string $table): bool
-    {
-        try {
-            return DB::connection('event')->getSchemaBuilder()->hasTable($table);
-        } catch (Throwable) {
-            return false;
-        }
-    }
-
     /**
      * Fill the target's blank columns from the source. The survivor's own values always win.
      */
     private function fillEmptyAttributes(): int
     {
         $filled = 0;
-        $schema = DB::connection('crm')->getSchemaBuilder();
-        $table = $this->target->getTable();
 
         foreach (self::FILLABLE_WHEN_EMPTY as $column) {
-            if (! $schema->hasColumn($table, $column)) {
-                continue;
-            }
-
             $current = $this->target->getAttribute($column);
             $incoming = $this->source->getAttribute($column);
 
