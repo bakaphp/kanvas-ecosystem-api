@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Customers\Services;
 
 use Baka\Support\Str;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 
 /**
@@ -73,12 +74,12 @@ final class PeopleMatchScore
         if ($emails !== []) {
             $peopleEmails = $people->getEmails()
                 ->pluck('value')
-                ->map(fn ($value) => strtolower(trim((string) $value)))
+                ->map(fn ($value) => Contact::cleanEmail((string) $value))
                 ->all();
 
             foreach ($emails as $email) {
                 $total++;
-                $matched += in_array(strtolower($email), $peopleEmails, true) ? 1 : 0;
+                $matched += in_array(Contact::cleanEmail($email), $peopleEmails, true) ? 1 : 0;
             }
         }
 

@@ -168,7 +168,7 @@ class PeoplesRepository
         array $phones = []
     ): Builder {
         $emails = array_values(array_unique(array_filter(array_map(
-            fn ($email) => strtolower(trim((string) $email)),
+            fn ($email) => Contact::cleanEmail((string) $email),
             $emails
         ))));
         $phones = array_values(array_unique(array_filter($phones)));
