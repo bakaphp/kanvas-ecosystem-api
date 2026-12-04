@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Customers\Repositories;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Str;
 use Baka\Traits\SearchableTrait;
 use Exception;
 use Illuminate\Database\Eloquent\Builder;
@@ -168,7 +169,7 @@ class PeoplesRepository
         array $phones = []
     ): Builder {
         $emails = array_values(array_unique(array_filter(array_map(
-            fn ($email) => Contact::cleanEmail((string) $email),
+            fn ($email) => Str::lowerTrim((string) $email),
             $emails
         ))));
         $phones = array_values(array_unique(array_filter($phones)));
