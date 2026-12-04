@@ -176,6 +176,49 @@ class RunLaravelAgentChatActionTest extends TestCase
         $this->assertSame('I could not open that image.', $result);
     }
 
+    public function testAnImageNoModelCanTakeIsNotedInThePromptInsteadOfFailingTheTurn(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['user_id' => $user->getId()]);
+
+        $path = tempnam(sys_get_temp_dir(), 'img') . '.heic';
+        file_put_contents($path, "\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic");
+        $response = new AgentResponse('inv-5', 'I could not open that photo.', new TextUsage(1, 1), new Meta());
+
+        $handler = Mockery::mock(KanvasLaravelAgent::class);
+        $handler->shouldReceive('promptWithConfig')
+            ->once()
+            ->with(
+                Mockery::on(
+                    static fn (string $prompt): bool => str_starts_with($prompt, 'what is this?')
+                        && str_contains($prompt, 'Could not load'),
+                ),
+                [],
+            )
+            ->andReturn($response);
+
+        $result = new RunLaravelAgentChatAction(
+            agent: $agent,
+            session: null,
+            message: 'what is this?',
+            app: $app,
+            company: $company,
+            user: $user,
+            handler: $handler,
+            media: [$path],
+        )->execute();
+
+        unlink($path);
+
+        $this->assertSame('I could not open that photo.', $result);
+    }
+
     public function testDispatchesCaptionJobToRememberImagesInHistory(): void
     {
         Queue::fake();

@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Agents;
 
 use Imagick;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
+use Kanvas\Intelligence\Agents\Support\ModelImage;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
 use Tests\TestCase;
 
@@ -18,7 +19,7 @@ class AttachmentImageSizeTest extends TestCase
     public function testAnImageOverTheLimitIsShrunkToAJpegUnderIt(): void
     {
         $png = $this->noisePng(2000, 1500);
-        $this->assertGreaterThan(AttachmentDescriptionService::MAX_IMAGE_BYTES, strlen($png));
+        $this->assertGreaterThan(ModelImage::MAX_BYTES, strlen($png));
 
         $block = AttachmentDescriptionService::contentBlockFor($png, 'image/png');
 
@@ -26,7 +27,7 @@ class AttachmentImageSizeTest extends TestCase
         $this->assertSame('image/jpeg', $block->mediaType);
 
         $bytes = base64_decode($block->content, true);
-        $this->assertLessThanOrEqual(AttachmentDescriptionService::MAX_IMAGE_BYTES, strlen($bytes));
+        $this->assertLessThanOrEqual(ModelImage::MAX_BYTES, strlen($bytes));
 
         [$width, $height] = getimagesizefromstring($bytes);
         $this->assertSame(1568, max($width, $height));

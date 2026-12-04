@@ -7,7 +7,10 @@ namespace Tests\Scribe\PdfIngest;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
+use Laravel\Ai\Files\Document;
+use Laravel\Ai\Files\Image;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\Scribe\PdfIngest\Stubs\ClassifierWithBytes;
 use Tests\Scribe\ScribeTestCase;
 
@@ -36,6 +39,36 @@ final class ClassifierMimeTypeTest extends ScribeTestCase
             'gif' => ["GIF89a\x01\x00\x01\x00\x80\x00\x00"],
             'plain text' => ['Thanks for your order, see you soon.'],
         ];
+    }
+
+    public static function attachmentProvider(): array
+    {
+        return [
+            'pdf' => ['application/pdf', Document::class],
+            'jpeg' => ['image/jpeg', Image::class],
+            'png' => ['image/png', Image::class],
+            'webp' => ['image/webp', Image::class],
+        ];
+    }
+
+    #[DataProvider('attachmentProvider')]
+    public function test_supported_mime_types_use_the_matching_ai_attachment(
+        string $mimeType,
+        string $attachmentClass
+    ): void {
+        $attachment = $this->classifierReturning('test-bytes')->attachmentFor('test-bytes', $mimeType);
+
+        $this->assertInstanceOf($attachmentClass, $attachment);
+        $this->assertSame($mimeType, $attachment->mimeType());
+    }
+
+    public function test_a_heic_that_cannot_be_decoded_fails_instead_of_reaching_the_model(): void
+    {
+        $this->expectException(RuntimeException::class);
+
+        $header = "\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic";
+
+        $this->classifierReturning($header)->attachmentFor($header, 'image/heic');
     }
 
     #[DataProvider('readableProvider')]
