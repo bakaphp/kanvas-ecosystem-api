@@ -2236,16 +2236,16 @@
         },
         {
             "name": "google/apiclient",
-            "version": "v2.20.1",
+            "version": "v2.20.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/googleapis/google-api-php-client.git",
-                "reference": "31b577e7012c4e68d5289d63aaf7e6d471ec1ff1"
+                "reference": "f4cf91ee1a07caf553da523bf14318e11e187852"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/googleapis/google-api-php-client/zipball/31b577e7012c4e68d5289d63aaf7e6d471ec1ff1",
-                "reference": "31b577e7012c4e68d5289d63aaf7e6d471ec1ff1",
+                "url": "https://api.github.com/repos/googleapis/google-api-php-client/zipball/f4cf91ee1a07caf553da523bf14318e11e187852",
+                "reference": "f4cf91ee1a07caf553da523bf14318e11e187852",
                 "shasum": ""
             },
             "require": {
@@ -2258,17 +2258,17 @@
                 "php": "^8.1"
             },
             "require-dev": {
-                "cache/filesystem-adapter": "^1.1",
                 "composer/composer": "^2.9",
                 "phpcompatibility/php-compatibility": "^9.2",
                 "phpspec/prophecy-phpunit": "^2.1",
                 "phpunit/phpunit": "^9.6",
                 "squizlabs/php_codesniffer": "^3.8",
+                "symfony/cache": "^6.4||^7.0||^8.0",
                 "symfony/css-selector": "^5.4",
                 "symfony/dom-crawler": "^5.4"
             },
             "suggest": {
-                "cache/filesystem-adapter": "For caching certs and tokens (using Google\\Client::setCache)"
+                "symfony/cache": "For caching certs and tokens (using Google\\Client::setCache)"
             },
             "type": "library",
             "extra": {
@@ -2301,10 +2301,10 @@
             ],
             "support": {
                 "issues": "https://github.com/googleapis/google-api-php-client/issues",
-                "source": "https://github.com/googleapis/google-api-php-client/tree/v2.20.1"
+                "source": "https://github.com/googleapis/google-api-php-client/tree/v2.20.2"
             },
-            "time": "2026-09-25T18:54:19+00:00",
-            "published-time": "2026-09-25T18:54:32+00:00"
+            "time": "2026-12-03T16:40:38+00:00",
+            "published-time": "2026-12-03T16:40:56+00:00"
         },
         {
             "name": "google/apiclient-services",
@@ -2353,16 +2353,16 @@
         },
         {
             "name": "google/auth",
-            "version": "v1.55.3",
+            "version": "v1.55.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/googleapis/google-auth-library-php.git",
-                "reference": "81d6d2bd311ba5fb579e52f6c8aa2d660379de75"
+                "reference": "1e4e3c7dce5b907d3104731dc77f9f8392a91884"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/googleapis/google-auth-library-php/zipball/81d6d2bd311ba5fb579e52f6c8aa2d660379de75",
-                "reference": "81d6d2bd311ba5fb579e52f6c8aa2d660379de75",
+                "url": "https://api.github.com/repos/googleapis/google-auth-library-php/zipball/1e4e3c7dce5b907d3104731dc77f9f8392a91884",
+                "reference": "1e4e3c7dce5b907d3104731dc77f9f8392a91884",
                 "shasum": ""
             },
             "require": {
@@ -2417,23 +2417,23 @@
             "support": {
                 "docs": "https://cloud.google.com/php/docs/reference/auth/latest",
                 "issues": "https://github.com/googleapis/google-auth-library-php/issues",
-                "source": "https://github.com/googleapis/google-auth-library-php/tree/v1.55.3"
+                "source": "https://github.com/googleapis/google-auth-library-php/tree/v1.55.4"
             },
-            "time": "2026-10-28T23:00:54+00:00",
-            "published-time": "2026-10-29T13:53:15+00:00"
+            "time": "2026-12-03T00:17:29+00:00",
+            "published-time": "2026-12-03T16:36:49+00:00"
         },
         {
             "name": "google/cloud-core",
-            "version": "v1.74.0",
+            "version": "v1.74.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/googleapis/google-cloud-php-core.git",
-                "reference": "2ce0b5206407501dc3e6cf1536df3f8b4b30589f"
+                "reference": "189ea52c879d0728fb60716c53b546249f390325"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/googleapis/google-cloud-php-core/zipball/2ce0b5206407501dc3e6cf1536df3f8b4b30589f",
-                "reference": "2ce0b5206407501dc3e6cf1536df3f8b4b30589f",
+                "url": "https://api.github.com/repos/googleapis/google-cloud-php-core/zipball/189ea52c879d0728fb60716c53b546249f390325",
+                "reference": "189ea52c879d0728fb60716c53b546249f390325",
                 "shasum": ""
             },
             "require": {
@@ -2485,23 +2485,23 @@
             ],
             "description": "Google Cloud PHP shared dependency, providing functionality useful to all components.",
             "support": {
-                "source": "https://github.com/googleapis/google-cloud-php-core/tree/v1.74.0"
+                "source": "https://github.com/googleapis/google-cloud-php-core/tree/v1.74.1"
             },
-            "time": "2026-10-07T21:40:20+00:00",
-            "published-time": "2026-10-12T22:26:25+00:00"
+            "time": "2026-12-03T00:17:29+00:00",
+            "published-time": "2026-12-03T16:37:17+00:00"
         },
         {
             "name": "google/cloud-discoveryengine",
-            "version": "v1.17.0",
+            "version": "v1.18.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/googleapis/google-cloud-php-discoveryengine.git",
-                "reference": "5faadaf12fa8974f0e0d1419a2b856dac1ff63e7"
+                "reference": "e36f9c9d255ae309acd4613ffa70e1817a7ddeb7"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/googleapis/google-cloud-php-discoveryengine/zipball/5faadaf12fa8974f0e0d1419a2b856dac1ff63e7",
-                "reference": "5faadaf12fa8974f0e0d1419a2b856dac1ff63e7",
+                "url": "https://api.github.com/repos/googleapis/google-cloud-php-discoveryengine/zipball/e36f9c9d255ae309acd4613ffa70e1817a7ddeb7",
+                "reference": "e36f9c9d255ae309acd4613ffa70e1817a7ddeb7",
                 "shasum": ""
             },
             "require": {
@@ -2535,10 +2535,10 @@
             ],
             "description": "Google Cloud Discovery Engine Client for PHP",
             "support": {
-                "source": "https://github.com/googleapis/google-cloud-php-discoveryengine/tree/v1.17.0"
+                "source": "https://github.com/googleapis/google-cloud-php-discoveryengine/tree/v1.18.0"
             },
-            "time": "2026-11-17T00:25:19+00:00",
-            "published-time": "2026-11-17T19:15:52+00:00"
+            "time": "2026-12-03T00:17:29+00:00",
+            "published-time": "2026-12-03T16:37:33+00:00"
         },
         {
             "name": "google/cloud-recommendations-ai",
@@ -2712,16 +2712,16 @@
         },
         {
             "name": "google/gax",
-            "version": "v1.52.0",
+            "version": "v1.52.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/googleapis/gax-php.git",
-                "reference": "3d794528520c360cda2a8de74a1dbfbd3ae63e1e"
+                "reference": "b8aae856a21c0cac00329a4efe1db42127733dce"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/googleapis/gax-php/zipball/3d794528520c360cda2a8de74a1dbfbd3ae63e1e",
-                "reference": "3d794528520c360cda2a8de74a1dbfbd3ae63e1e",
+                "url": "https://api.github.com/repos/googleapis/gax-php/zipball/b8aae856a21c0cac00329a4efe1db42127733dce",
+                "reference": "b8aae856a21c0cac00329a4efe1db42127733dce",
                 "shasum": ""
             },
             "require": {
@@ -2769,10 +2769,10 @@
             ],
             "support": {
                 "issues": "https://github.com/googleapis/gax-php/issues",
-                "source": "https://github.com/googleapis/gax-php/tree/v1.52.0"
+                "source": "https://github.com/googleapis/gax-php/tree/v1.52.1"
             },
-            "time": "2026-11-17T00:25:19+00:00",
-            "published-time": "2026-11-17T19:15:57+00:00"
+            "time": "2026-12-03T00:17:29+00:00",
+            "published-time": "2026-12-03T16:37:45+00:00"
         },
         {
             "name": "google/grpc-gcp",
@@ -6508,12 +6508,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/SpartnerNL/Laravel-Excel.git",
-                "reference": "b9b46399ad647cbed7787d37ce4873ed9f7292b8"
+                "reference": "7a7ebdd5b60c259dd2541fe97e177db1522d3882"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/SpartnerNL/Laravel-Excel/zipball/b9b46399ad647cbed7787d37ce4873ed9f7292b8",
-                "reference": "b9b46399ad647cbed7787d37ce4873ed9f7292b8",
+                "url": "https://api.github.com/repos/SpartnerNL/Laravel-Excel/zipball/7a7ebdd5b60c259dd2541fe97e177db1522d3882",
+                "reference": "7a7ebdd5b60c259dd2541fe97e177db1522d3882",
                 "shasum": ""
             },
             "require": {
@@ -6590,8 +6590,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-26T09:33:49+00:00",
-            "published-time": "2026-12-02T10:03:02+00:00"
+            "time": "2026-12-03T22:44:02+00:00",
+            "published-time": "2026-12-03T22:44:34+00:00"
         },
         {
             "name": "maennchen/zipstream-php",
@@ -9904,16 +9904,16 @@
         },
         {
             "name": "phpstan/phpdoc-parser",
-            "version": "2.6.0",
+            "version": "2.6.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/phpstan/phpdoc-parser.git",
-                "reference": "516c0ce982f41343e4bb18dd6aa503a2d1fa72d0"
+                "reference": "1bc0488cf416c438c4b2194bebf57840f16c1eb6"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/phpstan/phpdoc-parser/zipball/516c0ce982f41343e4bb18dd6aa503a2d1fa72d0",
-                "reference": "516c0ce982f41343e4bb18dd6aa503a2d1fa72d0",
+                "url": "https://api.github.com/repos/phpstan/phpdoc-parser/zipball/1bc0488cf416c438c4b2194bebf57840f16c1eb6",
+                "reference": "1bc0488cf416c438c4b2194bebf57840f16c1eb6",
                 "shasum": ""
             },
             "require": {
@@ -9945,10 +9945,10 @@
             "description": "PHPDoc parser with support for nullable, intersection and generic types",
             "support": {
                 "issues": "https://github.com/phpstan/phpdoc-parser/issues",
-                "source": "https://github.com/phpstan/phpdoc-parser/tree/2.6.0"
+                "source": "https://github.com/phpstan/phpdoc-parser/tree/2.6.1"
             },
-            "time": "2026-12-01T16:31:50+00:00",
-            "published-time": "2026-12-01T16:33:19+00:00"
+            "time": "2026-12-03T16:54:54+00:00",
+            "published-time": "2026-12-03T17:01:37+00:00"
         },
         {
             "name": "powersync/authorizenet-sdk-php",
@@ -13424,16 +13424,16 @@
         },
         {
             "name": "swoole/ide-helper",
-            "version": "6.2.5",
+            "version": "6.2.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/swoole/ide-helper.git",
-                "reference": "7babe0825e72d1b4705fd137621f5eb755e07f12"
+                "reference": "d05b7940213e814248586a04b7807cbfb3f53f35"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/swoole/ide-helper/zipball/7babe0825e72d1b4705fd137621f5eb755e07f12",
-                "reference": "7babe0825e72d1b4705fd137621f5eb755e07f12",
+                "url": "https://api.github.com/repos/swoole/ide-helper/zipball/d05b7940213e814248586a04b7807cbfb3f53f35",
+                "reference": "d05b7940213e814248586a04b7807cbfb3f53f35",
                 "shasum": ""
             },
             "type": "library",
@@ -13450,10 +13450,10 @@
             "description": "IDE help files for Swoole.",
             "support": {
                 "issues": "https://github.com/swoole/ide-helper/issues",
-                "source": "https://github.com/swoole/ide-helper/tree/6.2.5"
+                "source": "https://github.com/swoole/ide-helper/tree/6.2.7"
             },
-            "time": "2026-11-07T03:27:41+00:00",
-            "published-time": "2026-11-07T03:31:14+00:00"
+            "time": "2026-12-03T23:28:33+00:00",
+            "published-time": "2026-12-03T23:32:20+00:00"
         },
         {
             "name": "symfony/cache",
@@ -17915,16 +17915,16 @@
         },
         {
             "name": "twilio/sdk",
-            "version": "8.14.1",
+            "version": "8.15.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/twilio/twilio-php.git",
-                "reference": "5c40955d6591ce4276fd423da8d4b6fb45fe4a7b"
+                "reference": "647b83972c504c9e74a305a04b3ad16460491200"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/twilio/twilio-php/zipball/5c40955d6591ce4276fd423da8d4b6fb45fe4a7b",
-                "reference": "5c40955d6591ce4276fd423da8d4b6fb45fe4a7b",
+                "url": "https://api.github.com/repos/twilio/twilio-php/zipball/647b83972c504c9e74a305a04b3ad16460491200",
+                "reference": "647b83972c504c9e74a305a04b3ad16460491200",
                 "shasum": ""
             },
             "require": {
@@ -17963,10 +17963,10 @@
             ],
             "support": {
                 "issues": "https://github.com/twilio/twilio-php/issues",
-                "source": "https://github.com/twilio/twilio-php/tree/8.14.1"
+                "source": "https://github.com/twilio/twilio-php/tree/8.15.0"
             },
-            "time": "2026-11-17T09:50:22+00:00",
-            "published-time": "2026-11-17T09:55:44+00:00"
+            "time": "2026-12-03T10:51:19+00:00",
+            "published-time": "2026-12-03T10:56:45+00:00"
         },
         {
             "name": "typesense/typesense-php",
@@ -18464,16 +18464,16 @@
         },
         {
             "name": "webonyx/graphql-php",
-            "version": "v15.44.3",
+            "version": "v15.49.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/webonyx/graphql-php.git",
-                "reference": "7b1a52a52d0959f06b21212a36fe2c0afdb209aa"
+                "reference": "2dc041cb18c211b67edb80916daf31f807b6405b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/webonyx/graphql-php/zipball/7b1a52a52d0959f06b21212a36fe2c0afdb209aa",
-                "reference": "7b1a52a52d0959f06b21212a36fe2c0afdb209aa",
+                "url": "https://api.github.com/repos/webonyx/graphql-php/zipball/2dc041cb18c211b67edb80916daf31f807b6405b",
+                "reference": "2dc041cb18c211b67edb80916daf31f807b6405b",
                 "shasum": ""
             },
             "require": {
@@ -18526,7 +18526,7 @@
             ],
             "support": {
                 "issues": "https://github.com/webonyx/graphql-php/issues",
-                "source": "https://github.com/webonyx/graphql-php/tree/v15.44.3"
+                "source": "https://github.com/webonyx/graphql-php/tree/v15.49.0"
             },
             "funding": [
                 {
@@ -18538,8 +18538,8 @@
                     "type": "open_collective"
                 }
             ],
-            "time": "2026-12-02T16:27:26+00:00",
-            "published-time": "2026-12-02T16:29:25+00:00"
+            "time": "2026-12-03T17:16:39+00:00",
+            "published-time": "2026-12-03T17:22:36+00:00"
         },
         {
             "name": "yakovenko/laravel-lighthouse-graphql-multi-schema",
@@ -18825,16 +18825,16 @@
         },
         {
             "name": "filp/whoops",
-            "version": "2.19.3",
+            "version": "2.19.4",
             "source": {
                 "type": "git",
                 "url": "https://github.com/filp/whoops.git",
-                "reference": "d5480d53f10069dc4620a39f87e38e8945d47322"
+                "reference": "288a6cf33ce1fc97118b5e04e8c9ab0b59d261fb"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/filp/whoops/zipball/d5480d53f10069dc4620a39f87e38e8945d47322",
-                "reference": "d5480d53f10069dc4620a39f87e38e8945d47322",
+                "url": "https://api.github.com/repos/filp/whoops/zipball/288a6cf33ce1fc97118b5e04e8c9ab0b59d261fb",
+                "reference": "288a6cf33ce1fc97118b5e04e8c9ab0b59d261fb",
                 "shasum": ""
             },
             "require": {
@@ -18884,7 +18884,7 @@
             ],
             "support": {
                 "issues": "https://github.com/filp/whoops/issues",
-                "source": "https://github.com/filp/whoops/tree/2.19.3"
+                "source": "https://github.com/filp/whoops/tree/2.19.4"
             },
             "funding": [
                 {
@@ -18892,8 +18892,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-09T23:30:17+00:00",
-            "published-time": "2026-11-09T23:32:45+00:00"
+            "time": "2026-12-04T01:02:35+00:00",
+            "published-time": "2026-12-04T01:15:19+00:00"
         },
         {
             "name": "hamcrest/hamcrest-php",
