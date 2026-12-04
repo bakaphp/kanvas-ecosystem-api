@@ -6,14 +6,12 @@ namespace Kanvas\Scribe\PdfIngest\Services;
 
 use Baka\Http\SafeUrlFetcher;
 use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\PdfIngest\Concerns\CreatesAiFileAttachments;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
-use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Override;
 use RuntimeException;
 use Throwable;
@@ -36,15 +34,6 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
 
     /** A PO of a few hundred lines is returned whole in this one call: 60 seconds cut a 70-line PO off. */
     public const int DEFAULT_TIMEOUT_SECONDS = 180;
-
-    public const array SUPPORTED_MIME_TYPES = [
-        'application/pdf',
-        'image/jpeg',
-        'image/png',
-        'image/webp',
-        'image/heic',
-        'image/heif',
-    ];
 
     public function __construct(
         protected readonly ?string $modelOverride = null,
@@ -265,17 +254,6 @@ PROMPT;
      * attached by URL — every email attachment — takes it from the URL's extension, and Gemini answers
      * a mislabelled document with a bare 400 INVALID_ARGUMENT (KANVAS-ECOSYSTEM-6CH).
      */
-    protected function resolveMimeType(string $bytes): string
-    {
-        $mimeType = FilesystemServices::detectMimeTypeFromBytes($bytes);
-
-        if (! in_array($mimeType, self::SUPPORTED_MIME_TYPES, true)) {
-            throw new UnsupportedDocumentTypeException($mimeType);
-        }
-
-        return $mimeType;
-    }
-
     protected function fetchPdfBytes(Filesystem $pdf): string
     {
         try {

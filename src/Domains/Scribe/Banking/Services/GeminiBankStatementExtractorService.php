@@ -8,15 +8,12 @@ use Baka\Support\DateHelper;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\Banking\Contracts\BankStatementExtractorInterface;
 use Kanvas\Scribe\Banking\DataTransferObject\BankStatementLine;
 use Kanvas\Scribe\Banking\DataTransferObject\ParsedBankStatement;
 use Kanvas\Scribe\PdfIngest\Concerns\CreatesAiFileAttachments;
-use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
-use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
 use Override;
 use RuntimeException;
 use Throwable;
@@ -41,11 +38,7 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
     #[Override]
     public function extract(string $bytes): ParsedBankStatement
     {
-        $mimeType = FilesystemServices::detectMimeTypeFromBytes($bytes);
-
-        if (! in_array($mimeType, GeminiPdfClassifierService::SUPPORTED_MIME_TYPES, true)) {
-            throw new UnsupportedDocumentTypeException($mimeType);
-        }
+        $mimeType = $this->resolveMimeType($bytes);
 
         $llm = AgentProviderService::llmForApp($this->app, $this->model);
 
