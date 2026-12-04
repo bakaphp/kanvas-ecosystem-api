@@ -7,6 +7,7 @@ use Kanvas\Connectors\Google\Enums\ConfigurationEnum as GoogleConfigurationEnum;
 use Kanvas\Connectors\Mailgun\Handlers\MailgunHandler;
 use Kanvas\Connectors\Meta\Handlers\MetaWhatsAppHandler;
 use Kanvas\Connectors\RespondIO\Handlers\RespondIOHandler;
+use Kanvas\Connectors\Telnyx\Handlers\TelnyxHandler;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Connectors\WaSender\Handlers\WaSenderHandler;
 use Kanvas\Social\Messages\Workflows\Activities\PrivatizeConversationMessageActivity;
@@ -18,6 +19,7 @@ return [
      */
     'providers' => [
         TwilioHandlers::class,
+        TelnyxHandler::class,
         MailgunHandler::class,
         MetaWhatsAppHandler::class,
         RespondIOHandler::class,
@@ -41,6 +43,7 @@ return [
      */
     'retention' => [
         'twilio' => (int) env('COMMUNICATION_RETENTION_TWILIO_HOURS', 72),
+        'telnyx' => (int) env('COMMUNICATION_RETENTION_TELNYX_HOURS', 72),
         'mailgun' => (int) env('COMMUNICATION_RETENTION_MAILGUN_HOURS', 168),
         'meta' => (int) env('COMMUNICATION_RETENTION_META_HOURS', 168),
         'respondio' => (int) env('COMMUNICATION_RETENTION_RESPONDIO_HOURS', 168),

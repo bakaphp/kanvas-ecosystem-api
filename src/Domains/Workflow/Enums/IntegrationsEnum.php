@@ -40,6 +40,7 @@ enum IntegrationsEnum: string
     case OFAC = 'ofac';
     case TEE_TIME = 'teetime';
     case TWILIO = 'twilio';
+    case TELNYX = 'telnyx';
     case MAILGUN = 'mailgun';
     case DEALERSOCKET = 'dealersocket';
     case SUPERCARROS = 'supercarros';

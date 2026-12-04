@@ -64,6 +64,12 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - Which connection: `fromAccount` when the caller names the number or mailbox, else the one the
   speaking agent owns (`from: Sender::agent($agent)`), else the channel's default. A named account
   the company does not have is no connection, never a fallback to another number.
+- **The channel's default** (`communication_channel_defaults`) is set by setup only when the
+  channel has none, so the first provider connected keeps it. When two providers serve one channel
+  (SMS on Twilio or Telnyx), the tenant switches with `communicationConnectionDefault(id:)`
+  (`MakeConnectionDefaultAction`), which points every channel that connection carries at it.
+  `CommunicationConnection.default_for` lists the channels a connection is the default for. Only
+  new sends move: a reply stays on its conversation's connection.
 - `toAddress` reaches the person on an address that is not their first contact of that kind.
 - Email-only extras ride on the content: `Content::text($body)->withEmail(new EmailOptions(cc: ...,
   template: ..., leadId: ..., trackOpens: true))`. Ids and scalars only — it is stored on the request.
@@ -91,7 +97,7 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 | `Contracts/` — `CommunicationProvider`, `Transport`, `InboundSource`, `Provisioner` | the classes that implement them |
 | `Webhooks/ProcessCommunicationWebhookJob`, `Messages/Actions/ReceiveMessageAction` | signature check and payload parsing (`InboundSource`) |
 | `Connections/` — setup, claims, cleanup, shared registrations | vendor registration calls (`Provisioner`) |
-| channel rules that hold for any vendor (`Channels/Sms/Rules/BodyLength`) | anything that names the vendor |
+| channel rules that hold for any vendor (`Channels/Sms/Rules/`: `BodyLength`, and `OutboundText`, the checks every SMS transport runs before it calls its vendor) | anything that names the vendor |
 
 **This domain imports no `Kanvas\Connectors\*` class.** `CommunicationLayoutTest` fails CI on one.
 The two meet in `config/communication.php`, the same way `config/scribe.php` joins Scribe to its
@@ -164,6 +170,14 @@ The pieces every provider would otherwise write again:
 | the integration row for a company served by app-level credentials | `Connections\Actions\EnsureProviderIntegrationAction` |
 | a lead for a conversation with none (type, source, receiver, pipeline) | `Guild\Leads\Actions\Communication\OpenLeadFromConversationAction` |
 | retiring the receivers and the responder rule from before the cutover | `RetireLegacyInboundAction`, then `Connection::candidateOwner()` / `handTo()` |
+| the URL a send names for its delivery statuses (the company's receiver, null while it has none) | `CommunicationReceivers::activeUrl()` |
+| an SMS transport's checks before it calls its vendor (body length, media cap, own number) | `Channels/Sms/Rules/OutboundText::check()` |
+| which SMS provider carries an agent's number (`agents.sms_config.provider`, none = Twilio) | `Agent::smsNumbersCarriedBy()` / `smsNumberForProvider()` in `accounts()` |
+
+**A second provider for a channel files under the same conversation as the first.** An SMS
+provider uses `SessionChannelService::createChannelSlug('sms', $theirNumber)` as its conversation
+slug and `sms:<number>` as its burst key, as Twilio and Telnyx both do, so a company that switches
+providers keeps each customer's history in one conversation.
 
 Nothing under `src/Domains/Communication` changes. If it has to, the contract is missing something:
 extend the contract, not the core.
