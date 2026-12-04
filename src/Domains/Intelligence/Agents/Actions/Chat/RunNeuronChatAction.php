@@ -178,20 +178,18 @@ class RunNeuronChatAction
                 continue;
             }
 
-            if (! $budget->admits($attachment, strlen($binary))) {
-                continue;
-            }
-
             $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
 
             if ($this->handler instanceof BehavesAsKanvasAgent && $this->needsTranscript($this->handler, $mimeType)) {
-                $userMessage->addContent(new TextContent($this->voiceNoteText($this->handler, $binary, $mimeType)));
+                if ($budget->admits($attachment, strlen($binary))) {
+                    $userMessage->addContent(new TextContent($this->voiceNoteText($this->handler, $binary, $mimeType)));
+                }
 
                 continue;
             }
 
             $block = AttachmentDescriptionService::contentBlockFor($binary, $mimeType, allowStructuredText: $allowStructuredText);
-            if ($block !== null) {
+            if ($block !== null && $budget->admitsBlock($attachment, $block)) {
                 $userMessage->addContent($block);
             }
         }
