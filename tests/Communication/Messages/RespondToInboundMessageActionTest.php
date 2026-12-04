@@ -80,7 +80,7 @@ final class RespondToInboundMessageActionTest extends TestCase
     private const string GMAIL_REACTION = "💖\n\nAna Pérez reacted via Gmail <https://www.google.com/gmail/about/"
         . '?utm_source=gmail-in-product&utm_medium=et&utm_campaign=emojireactionemail#app>';
 
-    /** What an agent that decided not to answer wrote before replies were a decision. */
+    /** What an agent that decides not to answer writes for staff, in place of a reply. */
     private const string STAFF_REPORT = 'I have not replied to him, because the standing instruction is that '
         . 'Pat confirms scope and pricing first.';
 
