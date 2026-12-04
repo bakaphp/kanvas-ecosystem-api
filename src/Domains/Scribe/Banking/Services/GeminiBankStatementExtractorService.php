@@ -14,9 +14,9 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\Banking\Contracts\BankStatementExtractorInterface;
 use Kanvas\Scribe\Banking\DataTransferObject\BankStatementLine;
 use Kanvas\Scribe\Banking\DataTransferObject\ParsedBankStatement;
+use Kanvas\Scribe\PdfIngest\Concerns\CreatesAiFileAttachments;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
-use Laravel\Ai\Files\Document;
 use Override;
 use RuntimeException;
 use Throwable;
@@ -29,6 +29,8 @@ use Throwable;
  */
 class GeminiBankStatementExtractorService implements BankStatementExtractorInterface
 {
+    use CreatesAiFileAttachments;
+
     public function __construct(
         protected readonly Apps $app,
         protected readonly ?string $model = null,
@@ -71,7 +73,7 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
             )->promptOn(
                 $llm,
                 self::PROMPT,
-                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                [$this->attachmentForMimeType($bytes, $mimeType)],
                 $this->timeoutSeconds,
             );
         } catch (Throwable $e) {

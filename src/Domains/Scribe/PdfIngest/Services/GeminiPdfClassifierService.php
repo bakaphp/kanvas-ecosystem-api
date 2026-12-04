@@ -9,11 +9,11 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\Scribe\PdfIngest\Concerns\CreatesAiFileAttachments;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
-use Laravel\Ai\Files\Document;
 use Override;
 use RuntimeException;
 use Throwable;
@@ -32,6 +32,8 @@ use Throwable;
  */
 class GeminiPdfClassifierService implements PdfClassifierServiceInterface
 {
+    use CreatesAiFileAttachments;
+
     /** A PO of a few hundred lines is returned whole in this one call: 60 seconds cut a 70-line PO off. */
     public const int DEFAULT_TIMEOUT_SECONDS = 180;
 
@@ -135,7 +137,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
             )->promptOn(
                 $llm,
                 $prompt,
-                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                [$this->attachmentForMimeType($bytes, $mimeType)],
                 $this->timeoutSeconds,
             );
         } catch (Throwable $e) {
