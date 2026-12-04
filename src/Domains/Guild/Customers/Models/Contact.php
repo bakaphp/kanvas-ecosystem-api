@@ -197,8 +197,8 @@ class Contact extends BaseModel
     }
 
     /**
-     * The form an email is stored in. Mailboxes are case-insensitive in practice, and a stored
-     * "Ana@Example.COM" is what reached exports and sends exactly as typed.
+     * The form an email is stored and compared in. Mailboxes are case-insensitive in practice, so the
+     * case it was typed in carries nothing worth keeping.
      */
     public static function cleanEmail(string $value): string
     {

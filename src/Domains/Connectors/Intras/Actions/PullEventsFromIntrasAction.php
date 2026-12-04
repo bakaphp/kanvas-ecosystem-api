@@ -424,7 +424,10 @@ class PullEventsFromIntrasAction
             foreach ($versions as $version) {
                 $range = $ranges[$version->getId()];
 
-                if ($this->sameInstant($version->start_at, $range->starts) && $this->sameInstant($version->end_at, $range->ends)) {
+                $unchanged = $this->sameInstant($version->start_at, $range->starts)
+                    && $this->sameInstant($version->end_at, $range->ends);
+
+                if ($unchanged) {
                     continue;
                 }
 

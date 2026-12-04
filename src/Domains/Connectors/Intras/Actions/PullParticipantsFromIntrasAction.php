@@ -95,10 +95,12 @@ class PullParticipantsFromIntrasAction
         }
 
         if ($this->lastSyncAt !== null) {
-            $lastSyncAt = $this->lastSyncAt;
             $query->where(
-                fn (QueryBuilder $changed) => $changed->where('p.updated_at', '>=', $lastSyncAt)
-                    ->orWhereIn('p.id', fn (QueryBuilder $sub) => ParticipantPhotos::participantsChangedSince($sub, $lastSyncAt))
+                fn (QueryBuilder $changed) => $changed->where('p.updated_at', '>=', $this->lastSyncAt)
+                    ->orWhereIn(
+                        'p.id',
+                        fn (QueryBuilder $sub) => ParticipantPhotos::participantsChangedSince($sub, $this->lastSyncAt)
+                    )
             );
         }
 

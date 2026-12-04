@@ -91,7 +91,11 @@ class ParticipantPhotos
      */
     private static function encoded(string $url): string
     {
-        return (string) preg_replace_callback('/[^\x21-\x7E]/u', fn (array $match): string => rawurlencode($match[0]), $url);
+        return (string) preg_replace_callback(
+            '/[^\x21-\x7E]/u',
+            fn (array $match): string => rawurlencode($match[0]),
+            $url
+        );
     }
 
     private static function isLinkable(string $url): bool
