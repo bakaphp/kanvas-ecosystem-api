@@ -18,6 +18,9 @@ use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
  * request past the ceiling; the provider answers 400, 400 is deliberately not retryable, and the
  * turn surfaces as "I ran into a hiccup" with the real cause nowhere in sight.
  *
+ * An image is charged as it is sent, after ModelImage shrinks it: charged at upload size, a 16 MB
+ * screenshot was dropped as too large when its shrunk copy fits in under 4 MB.
+ *
  * Counts raw bytes, not base64: the 4/3 inflation is applied by the provider client, and 10MB raw
  * lands near 13MB encoded — inside Gemini's inline-request cap with room for the prompt itself.
  */

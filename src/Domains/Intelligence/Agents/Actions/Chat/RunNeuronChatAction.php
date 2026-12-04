@@ -34,6 +34,7 @@ use Kanvas\Intelligence\Agents\Services\AttachmentFetchService;
 use Kanvas\Intelligence\Agents\Services\LlmHttpRetryService;
 use Kanvas\Intelligence\Agents\Services\NeuronResponderProviderFallback;
 use Kanvas\Intelligence\Agents\Services\UnbackedRecordClaimsService;
+use Kanvas\Intelligence\Agents\Support\ModelImage;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
@@ -178,11 +179,23 @@ class RunNeuronChatAction
                 continue;
             }
 
+            $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
+
+            if (AttachmentDescriptionService::nativeKind($mimeType, $allowStructuredText) === 'image') {
+                $image = ModelImage::from($binary, $mimeType);
+
+                if ($image === null) {
+                    $userMessage->addContent(new TextContent(AttachmentFetchService::unavailableNote($attachment)));
+
+                    continue;
+                }
+
+                [$binary, $mimeType] = [$image->bytes, $image->mimeType];
+            }
+
             if (! $budget->admits($attachment, strlen($binary))) {
                 continue;
             }
-
-            $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
 
             if ($this->handler instanceof BehavesAsKanvasAgent && $this->needsTranscript($this->handler, $mimeType)) {
                 $userMessage->addContent(new TextContent($this->voiceNoteText($this->handler, $binary, $mimeType)));

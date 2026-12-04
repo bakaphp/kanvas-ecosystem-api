@@ -26,6 +26,7 @@ use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Files\Audio;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\File;
+use Laravel\Ai\Files\Image;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 
 class RunLaravelAgentChatAction
@@ -176,12 +177,25 @@ class RunLaravelAgentChatAction
                 continue;
             }
 
+            $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
+            $kind = AttachmentDescriptionService::nativeKind($mimeType, $allowStructuredText);
+
+            if ($kind === 'image') {
+                $image = ModelImage::from($binary, $mimeType);
+
+                if ($image === null) {
+                    $promptBlocks[] = AttachmentFetchService::unavailableNote($url);
+
+                    continue;
+                }
+
+                [$binary, $mimeType] = [$image->bytes, $image->mimeType];
+            }
+
             if (! $budget->admits($url, strlen($binary))) {
                 continue;
             }
 
-            $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
-            $kind = AttachmentDescriptionService::nativeKind($mimeType, $allowStructuredText);
             $file = $this->wrapAttachment($binary, $mimeType, $kind);
 
             if ($file !== null) {
@@ -192,10 +206,6 @@ class RunLaravelAgentChatAction
 
             if ($kind === 'text') {
                 $promptBlocks[] = AttachmentDescriptionService::wrapTextForBlock($binary, $mimeType);
-            }
-
-            if ($kind === 'image') {
-                $promptBlocks[] = AttachmentFetchService::unavailableNote($url);
             }
         }
 
@@ -211,7 +221,7 @@ class RunLaravelAgentChatAction
     private function wrapAttachment(string $binary, string $mimeType, ?string $kind): ?File
     {
         return match ($kind) {
-            'image' => ModelImage::from($binary, $mimeType)?->toAttachment(),
+            'image' => Image::fromBase64(base64_encode($binary), $mimeType),
             'audio' => Audio::fromBase64(base64_encode($binary), $mimeType),
             'pdf' => Document::fromBase64(base64_encode($binary), $mimeType),
             default => null,

@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Agents;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Imagick;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunLaravelAgentChatAction;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
@@ -16,6 +17,7 @@ use Kanvas\Intelligence\Agents\Laravel\Concerns\RemembersConversationsWithinBudg
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentHistory;
+use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\Files\Base64Document;
@@ -219,6 +221,55 @@ class RunLaravelAgentChatActionTest extends TestCase
         $this->assertSame('I could not open that photo.', $result);
     }
 
+    /**
+     * A 16 MB screenshot was charged against the turn's 10 MB budget at full size and dropped as too large,
+     * when the shrink it would have had brings it under 3.75 MB.
+     */
+    public function testAnImageOverTheTurnBudgetIsShrunkAndSentInsteadOfDropped(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['user_id' => $user->getId()]);
+
+        $path = tempnam(sys_get_temp_dir(), 'img') . '.png';
+        file_put_contents($path, $this->noisePng(2400, 1600));
+        $this->assertGreaterThan(AttachmentBudgetService::MAX_TURN_BYTES, filesize($path));
+        $response = new AgentResponse('inv-6', 'A screenshot.', new TextUsage(1, 1), new Meta());
+
+        $handler = Mockery::mock(KanvasLaravelAgent::class);
+        $handler->shouldReceive('promptWithConfig')
+            ->once()
+            ->with(
+                'what is this?',
+                Mockery::on(
+                    static fn (array $attachments): bool => count($attachments) === 1
+                        && $attachments[0] instanceof Base64Image
+                        && $attachments[0]->mimeType() === 'image/jpeg',
+                ),
+            )
+            ->andReturn($response);
+
+        $result = new RunLaravelAgentChatAction(
+            agent: $agent,
+            session: null,
+            message: 'what is this?',
+            app: $app,
+            company: $company,
+            user: $user,
+            handler: $handler,
+            media: [$path],
+        )->execute();
+
+        unlink($path);
+
+        $this->assertSame('A screenshot.', $result);
+    }
+
     public function testDispatchesCaptionJobToRememberImagesInHistory(): void
     {
         Queue::fake();
@@ -403,6 +454,19 @@ class RunLaravelAgentChatActionTest extends TestCase
         unlink($pdfPath);
 
         $this->assertTrue(true);
+    }
+
+    private function noisePng(int $width, int $height): string
+    {
+        $image = new Imagick();
+        $image->setSize($width, $height);
+        $image->setFormat('rgb');
+        $image->setOption('depth', '8');
+        $image->readImageBlob(random_bytes($width * $height * 3));
+        $image->setFormat('png');
+        $image->setImageFormat('png');
+
+        return $image->getImageBlob();
     }
 
     private function writeTempPng(): string
