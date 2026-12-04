@@ -24,13 +24,29 @@ final class MessageReaction
     /** A phone cuts a long quote short; a few words are not enough to say it is ours. */
     private const int MIN_CUT_QUOTE_LENGTH = 20;
 
+    /** One or more emoji, each with its variation selector or skin tone. */
+    private const string EMOJI = '(?:\p{Extended_Pictographic}[\x{FE0F}\x{1F3FB}-\x{1F3FF}]?\s*)+';
+
     /** An emoji with or without "to" (`👍 to`, `Reacted 😂 to`), or a tapback as iOS spells it out. */
     private const string MARKER = '/^(?:'
-        . '(?:reacted\s+)?(?:\p{Extended_Pictographic}[\x{FE0F}\x{1F3FB}-\x{1F3FF}]?\s*)+(?:to|a)?'
+        . '(?:reacted\s+)?' . self::EMOJI . '(?:to|a)?'
         . '|liked|loved|disliked|laughed at|emphasized|questioned'
         . '|removed an? (?:like|heart|dislike|laugh|exclamation|question mark) from'
         . '|le gustó|le encantó|no le gustó|se ri[oó] de|enfatizó|cuestionó'
         . ')$/iu';
+
+    /**
+     * Gmail mails a reaction as a reply of its own: the emoji, then `<name> reacted via Gmail <link>`.
+     * The wording follows the reader's language; the link's campaign tag does not, so the emoji and
+     * the link are what is matched, whole, and a mail that says anything more is a message.
+     */
+    private const string GMAIL_REACTION = '/^' . self::EMOJI
+        . '[^<>]{1,200}<?https:\/\/www\.google\.com\/gmail\/about\/\S*utm_campaign=emojireactionemail[^\s>]*>?$/u';
+
+    public static function isEmailReaction(string $inbound): bool
+    {
+        return preg_match(self::GMAIL_REACTION, self::normalize($inbound)) === 1;
+    }
 
     /**
      * @param iterable<string> $ourMessages what our side sent on the conversation

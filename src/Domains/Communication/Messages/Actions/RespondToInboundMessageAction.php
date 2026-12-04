@@ -85,7 +85,7 @@ final class RespondToInboundMessageAction
             return $this->skipped($skipped);
         }
 
-        if ($turn->medium !== ChannelTypeEnum::EMAIL && $this->isReactionToOurMessage()) {
+        if ($this->isReactionToOurMessage($turn->medium)) {
             return $this->skipped(new InboundNotAnsweredException(
                 'reaction',
                 'A reaction to a message we sent, which nobody answers'
@@ -129,11 +129,16 @@ final class RespondToInboundMessageAction
     /**
      * A thumbs-up on one of our texts arrives as a text quoting it. Answered like a message, the
      * agent reads its own words coming back approved; it once took that for a person signing off a
-     * draft and reported to "them" on the customer's thread.
+     * draft and reported to "them" on the customer's thread. Gmail mails a reaction as a reply, which
+     * threading already ties to the mail it reacts to.
      */
-    private function isReactionToOurMessage(): bool
+    private function isReactionToOurMessage(ChannelTypeEnum $medium): bool
     {
         $text = Str::trimToNull($this->params['burst_text'] ?? null) ?? $this->message->contentText();
+
+        if ($medium === ChannelTypeEnum::EMAIL) {
+            return MessageReaction::isEmailReaction($text);
+        }
 
         $ours = $this->channel->messages()
             ->where('messages.id', '<', $this->message->getId())
