@@ -288,6 +288,93 @@ final class SubmitCreditApplicationTest extends TestCase
         $this->assertNull(CreditApplication::from($formData, $people)->comments);
     }
 
+    /**
+     * Shaped like a production business-credit-app submission: no `housing` or `financial`
+     * section, the officer, company and legal address under `personal`. Synthetic values.
+     */
+    private function businessFormData(): array
+    {
+        return [
+            'personal' => [
+                'zip_code' => '60601',
+                'business_name' => 'Fixture Pharmacy LLC',
+                'dba' => 'Fixture Drugs',
+                'tax_id' => '900000001',
+                'business_type' => 'LLC.',
+                'business_officer_first_name' => 'Test',
+                'business_officer_last_name' => 'Officer',
+                'years_in_business' => '3.0',
+                'gross_monthly_profit' => '1000',
+                'business_phone_number' => '555-555-0101',
+                'business_email' => 'officer@example.test',
+                'address' => '1 Fixture Ave',
+                'state' => ['id' => '3625', 'name' => 'Illinois', 'code' => 'IL'],
+                'city' => 'Worktown',
+                'county' => 'Test',
+            ],
+            'bank' => [],
+            'cojoint' => [],
+        ];
+    }
+
+    public function testBusinessCreditAppMapsTheCompanyAndOfficer(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $people = People::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create();
+
+        $application = CreditApplication::from($this->businessFormData(), $people);
+
+        $this->assertSame('Test Officer', $application->name);
+        $this->assertSame('900000001', $application->ssn);
+        $this->assertSame('1 Fixture Ave', $application->address);
+        $this->assertSame('Worktown', $application->city);
+        $this->assertSame('IL', $application->state);
+        $this->assertSame('60601', $application->zip);
+        $this->assertSame('officer@example.test', $application->email);
+        $this->assertSame('555-555-0101', $application->phone);
+        $this->assertSame('Fixture Pharmacy LLC', $application->employer);
+        $this->assertSame('555-555-0101', $application->workPhone);
+        $this->assertSame(3, $application->employmentYears);
+        $this->assertNull($application->monthlyIncome);
+        $this->assertNull($application->housingType);
+        $this->assertSame(
+            'Business Credit App: Fixture Pharmacy LLC. DBA: Fixture Drugs. Business Type: LLC. '
+            . 'Years in Business: 3. Gross Monthly Profit: $1,000.00. SSN field holds the business Tax ID',
+            $application->comments
+        );
+    }
+
+    public function testAnSsnOnTheFormWinsOverATaxId(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $people = People::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create();
+
+        $formData = $this->formData();
+        $formData['personal']['tax_id'] = '900000001';
+
+        $application = CreditApplication::from($formData, $people);
+
+        $this->assertSame('123-45-6789', $application->ssn);
+        $this->assertStringNotContainsString('Tax ID', (string) $application->comments);
+    }
+
+    public function testCommentsAreCappedAtTheSpecLength(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $people = People::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create();
+
+        $formData = $this->businessFormData();
+        $formData['personal']['business_name'] = str_repeat('Long Name ', 40);
+
+        $this->assertSame(255, mb_strlen((string) CreditApplication::from($formData, $people)->comments));
+    }
+
     public function testFromFormOmitsPreviousAddressWhenNotProvided(): void
     {
         $app = app(Apps::class);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Observers;
 
+use Baka\Support\Str;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -12,12 +13,12 @@ class ContactObserver
 {
     public function creating(Contact $contact): void
     {
-        $this->cleanPhoneNumber($contact);
+        $this->cleanValue($contact);
     }
 
     public function updating(Contact $contact): void
     {
-        $this->cleanPhoneNumber($contact);
+        $this->cleanValue($contact);
     }
 
     public function created(Contact $contact): void
@@ -45,10 +46,18 @@ class ContactObserver
         $this->reindexPeople($contact);
     }
 
-    private function cleanPhoneNumber(Contact $contact): void
+    private function cleanValue(Contact $contact): void
     {
-        if (! empty($contact->value) && Contact::isPhoneType((int) $contact->contacts_types_id)) {
+        if (empty($contact->value)) {
+            return;
+        }
+
+        $typeId = (int) $contact->contacts_types_id;
+
+        if (Contact::isPhoneType($typeId)) {
             $contact->value = Contact::cleanPhone($contact->value);
+        } elseif (Contact::isEmailType($typeId)) {
+            $contact->value = Str::lowerTrim($contact->value);
         }
     }
 

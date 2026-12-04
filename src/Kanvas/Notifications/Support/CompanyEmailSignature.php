@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Notifications\Interfaces\EmailSignature;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
@@ -30,12 +31,6 @@ final readonly class CompanyEmailSignature implements EmailSignature
 {
     /** The company setting holding the map. A user's own `email_signature` is UserEmailSignature's. */
     public const string SETTING = 'email_signature';
-    /**
-     * The user the company's agents sign as. Not the agent's own user: agents usually share one bot
-     * user whose name and title are not a persona's, and an internal assistant writing as the
-     * customer-facing agent has to close with that agent's name, not its own.
-     */
-    public const string AGENT_USER_SETTING = 'email_signature_agent_user_id';
     public const string TITLE_SETTING = 'intro';
     public const string SIGNOFF_SETTING = 'email_signoff';
 
@@ -78,13 +73,17 @@ final readonly class CompanyEmailSignature implements EmailSignature
     }
 
     /**
-     * Only a member of the company signs for its agents: the setting holds a bare user id, and a
-     * stranger's name must never close a company's email.
+     * The company's agents sign as the user who writes their messages (`ai-agent-user-id`), the same
+     * way a person signs their own: the persona is a user like any other. Only a member of the
+     * company signs: the setting holds a bare user id, and a stranger's name must never close a
+     * company's email.
      */
     public static function agentSigner(Companies $company, Apps $app): ?Users
     {
-        $userId = (int) $company->get(self::AGENT_USER_SETTING);
-        $user = $userId > 0 ? Users::query()->notDeleted()->find($userId) : null;
+        $userId = $company->get(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value);
+        $user = is_numeric($userId) && (int) $userId > 0
+            ? Users::query()->notDeleted()->find((int) $userId)
+            : null;
 
         if ($user === null) {
             return null;

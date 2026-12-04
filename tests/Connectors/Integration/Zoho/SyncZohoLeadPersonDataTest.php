@@ -8,6 +8,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Zoho\Actions\SyncZohoLeadAction;
 use Kanvas\Connectors\Zoho\DataTransferObject\ZohoLead;
 use Kanvas\Connectors\Zoho\Enums\CustomFieldEnum;
+use Kanvas\Guild\Customers\DataTransferObject\Address;
 use Kanvas\Guild\Leads\Actions\CreateLeadReceiverAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadReceiver as LeadReceiverData;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -197,6 +198,50 @@ final class SyncZohoLeadPersonDataTest extends TestCase
         $this->assertSame('Springfield', $lead->get('city'));
         $this->assertSame('IL', $lead->get('state'));
         $this->assertEquals('62704', $lead->get('zip'));
+    }
+
+    public function testANewLeadKeepsNoPlaceholderStreetFromZoho(): void
+    {
+        $zohoLeadId = 'zoho-' . uniqid();
+
+        $lead = $this->syncAction($zohoLeadId)->execute($this->zohoRecord($zohoLeadId, 'Not Provided'));
+
+        $this->assertNull($lead->people->getDefaultAddress());
+        $this->assertNull($lead->get('street'));
+        $this->assertNull($lead->get('address'));
+        $this->assertEquals('62704', $lead->get('zip'));
+    }
+
+    /**
+     * An apply form saves the real street, then pulls from Zoho before the queued
+     * push has run, so Zoho still holds LendingTree's "Not Provided". That pull must neither write the
+     * stand-in back nor mark Street as synced, or the push never sends the real street.
+     */
+    public function testAPlaceholderStreetInZohoKeepsTheKanvasStreetAndThePushSendsIt(): void
+    {
+        $zohoLeadId = 'zoho-' . uniqid();
+        $street = '12 Maple Avenue';
+        $lead = $this->syncAction($zohoLeadId)->execute($this->zohoRecord($zohoLeadId, 'Not Provided'));
+        $lead->set('street', $street);
+        $lead->people->replaceDefaultAddress(Address::fromArray([
+            'address' => $street,
+            'city' => 'Springfield',
+            'state' => 'IL',
+            'zip' => '62704',
+            'is_default' => true,
+        ]));
+
+        $lead = $this->syncAction($zohoLeadId)->execute($this->zohoRecord($zohoLeadId, 'Not Provided'));
+
+        $this->assertSame($street, $lead->people->fresh()->getDefaultAddress()->address);
+        $this->assertSame($street, $lead->get('street'));
+        $this->assertSame($street, $lead->get('address'));
+
+        $module = $this->createMock(ZohoRecordsModule::class);
+        $module->method('get')->willReturn(new Record(['id' => $zohoLeadId], $module));
+        $module->expects($this->once())->method('update')->with($zohoLeadId, ['Street' => $street]);
+
+        $this->action($lead->fresh(), $module)->execute();
     }
 
     /**

@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\InboundAttachment;
 use Kanvas\Communication\Messages\DataTransferObject\InboundMessage;
 use Kanvas\Communication\Messages\DataTransferObject\InboundSenderPolicy;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Mailgun\Actions\RecordMailgunDeliveryEventAction;
 use Kanvas\Connectors\Mailgun\Actions\RecordMailgunOpenAction;
 use Kanvas\Connectors\Mailgun\Actions\VerifyMailgunWebhookSignatureAction;
@@ -21,6 +22,7 @@ use Kanvas\Connectors\Mailgun\Services\MailgunPayloadService;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Social\Messages\DataTransferObject\BurstPolicy;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Override;
@@ -97,6 +99,24 @@ class MailgunInbound implements InboundSource
         $file = Filesystem::getById((int) $attachment->url, $message->app);
 
         return $file;
+    }
+
+    /**
+     * Threading headers say which conversation a mail belongs to, not which mails are one turn: a
+     * reply and the Gmail reaction under it arrive in the same second. Nobody expects an email
+     * answer within seconds, so the window is wider than SMS's.
+     */
+    #[Override]
+    public function burstPolicy(InboundMessage $inbound, Companies $company): BurstPolicy
+    {
+        return BurstPolicy::fromCompanySettings(
+            company: $company,
+            prefix: 'mailgun',
+            correlationKeys: ['email:' . $inbound->from],
+            idleSeconds: 30,
+            maxSeconds: 120,
+            jitterSeconds: 0,
+        );
     }
 
     private function isRouteForward(array $payload): bool

@@ -259,16 +259,17 @@ class CreateLeadWithZohoDuplicateCheckJob extends CreateLeadsFromReceiverJob
 
         return array_filter(
             $fields,
-            fn (mixed $value, string $key) => ! $this->isUnfilled($value)
+            fn (mixed $value, string $key) => ! $this->isUnfilled($value, $key)
                 && ! in_array($key, self::NEVER_FILLED_FIELDS, true)
-                && $this->isUnfilled($zohoRecord[$key] ?? null),
+                && $this->isUnfilled($zohoRecord[$key] ?? null, $key),
             ARRAY_FILTER_USE_BOTH
         );
     }
 
-    private function isUnfilled(mixed $value): bool
+    private function isUnfilled(mixed $value, string $field): bool
     {
-        return in_array(is_string($value) ? trim($value) : $value, self::UNFILLED_VALUES, true);
+        return in_array(is_string($value) ? trim($value) : $value, self::UNFILLED_VALUES, true)
+            || ZohoFieldMapService::isPlaceholderStreet($field, $value);
     }
 
     /**
@@ -278,8 +279,10 @@ class CreateLeadWithZohoDuplicateCheckJob extends CreateLeadsFromReceiverJob
     private function fillEmptyKanvasFields(Lead $lead): void
     {
         foreach ($this->submissionCustomFields() as $key => $value) {
-            if (! $this->isUnfilled($value) && $this->isUnfilled($lead->get((string) $key))) {
-                $lead->set((string) $key, $value);
+            $key = (string) $key;
+
+            if (! $this->isUnfilled($value, $key) && $this->isUnfilled($lead->get($key), $key)) {
+                $lead->set($key, $value);
             }
         }
     }

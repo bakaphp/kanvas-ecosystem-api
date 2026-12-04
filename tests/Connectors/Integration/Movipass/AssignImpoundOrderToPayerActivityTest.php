@@ -32,7 +32,7 @@ final class AssignImpoundOrderToPayerActivityTest extends TestCase
         Queue::fake();
     }
 
-    public function testAPaidRetentionMovesToItsPayerAndThePayersCustomer(): void
+    public function testAPaidRetentionTakesThePayerAsCustomerAndKeepsItsOperator(): void
     {
         $payer = $this->payer();
         $order = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
@@ -43,22 +43,22 @@ final class AssignImpoundOrderToPayerActivityTest extends TestCase
 
         $order->refresh();
         $this->assertSame('success', $result['status']);
-        $this->assertSame($payer->getId(), (int) $order->users_id);
-        $this->assertNotSame($operatorId, (int) $order->users_id);
+        $this->assertSame($operatorId, (int) $order->users_id);
         $this->assertSame($payer->email, People::find($order->people_id)?->getEmails()->first()?->value);
     }
 
-    public function testARetentionAlreadyOwnedByItsPayerIsLeftAlone(): void
+    public function testARetentionAlreadyBelongingToThePayersCustomerIsLeftAlone(): void
     {
         $payer = $this->payer();
         $order = $this->order(OrderTypeEnum::IMPOUND_LOT->value);
         $this->pay($order, $payer);
         $this->activity()->execute($order, app(Apps::class), []);
+        $peopleId = (int) $order->refresh()->people_id;
 
-        $result = $this->activity()->execute($order->refresh(), app(Apps::class), []);
+        $result = $this->activity()->execute($order, app(Apps::class), []);
 
         $this->assertSame('skipped', $result['status']);
-        $this->assertSame($payer->getId(), (int) $order->refresh()->users_id);
+        $this->assertSame($peopleId, (int) $order->refresh()->people_id);
     }
 
     public function testOtherOrderTypesAreNotTouched(): void

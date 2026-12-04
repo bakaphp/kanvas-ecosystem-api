@@ -15,12 +15,14 @@ use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Notifications\Support\CompanyEmailSignature;
 use Kanvas\Notifications\Support\UserEmailSignature;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Actions\AssignCompanyAction;
 use Kanvas\Users\Models\Users;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
@@ -46,7 +48,12 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
         'select' => ['name' => 'Example Select', 'phone' => '2075550122', 'website' => 'exampleselect.com'],
     ];
 
+    /** The user who writes the company's agent messages, and so the one who signs them. */
+    private const string AGENT_USER_SETTING = IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value;
+
     private Companies $company;
+
+    private mixed $agentUserBefore = null;
 
     /** @var list<Users> */
     private array $signers = [];
@@ -60,6 +67,8 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
         $this->company = auth()->user()->getCurrentCompany();
         $this->company->set(CompanyEmailSignature::SETTING, self::LOTS);
+        $this->agentUserBefore = $this->company->get(self::AGENT_USER_SETTING);
+        $this->company->del(self::AGENT_USER_SETTING);
         auth()->user()->set(CompanyEmailSignature::TITLE_SETTING, 'Internet Sales');
     }
 
@@ -69,7 +78,12 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
     protected function tearDown(): void
     {
         $this->company->del(CompanyEmailSignature::SETTING);
-        $this->company->del(CompanyEmailSignature::AGENT_USER_SETTING);
+        $this->company->del(self::AGENT_USER_SETTING);
+
+        if ($this->agentUserBefore !== null) {
+            $this->company->set(self::AGENT_USER_SETTING, $this->agentUserBefore);
+        }
+
         auth()->user()->del(CompanyEmailSignature::TITLE_SETTING);
         auth()->user()->del(UserEmailSignature::SETTING);
 
@@ -124,7 +138,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
     public function testAnAssistantWritingAsThePersonSignsAsThemForTheLot(): void
     {
-        $this->company->set(CompanyEmailSignature::AGENT_USER_SETTING, $this->agentSigner()->getId());
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner()->getId());
 
         new SendMessageToLeadAction($this->lead('toyota'))
             ->withSignatureOwner(auth()->user())
@@ -144,7 +158,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
     public function testAnAssistantWritingAsTheBusinessSignsAsTheCompanysAgentSigner(): void
     {
-        $this->company->set(CompanyEmailSignature::AGENT_USER_SETTING, $this->agentSigner()->getId());
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner()->getId());
 
         new SendMessageToLeadAction($this->lead('toyota'))
             ->withSignatureOwner(null)
@@ -165,7 +179,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
     public function testTheCustomerFacingAgentSignsAsTheCompanysAgentSigner(): void
     {
-        $this->company->set(CompanyEmailSignature::AGENT_USER_SETTING, $this->agentSigner()->getId());
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner()->getId());
 
         new SendMessageToLeadAction($this->lead('select'))->execute(
             channel: 'email',
@@ -179,9 +193,57 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
         $this->assertStringContainsString('Example Select', $signature);
     }
 
+    public function testTheAgentSignsFromTheCompanysOwnDataWhereThereIsNoMap(): void
+    {
+        $this->company->del(CompanyEmailSignature::SETTING);
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner()->getId());
+
+        new SendMessageToLeadAction($this->lead('select'))->execute(
+            channel: 'email',
+            message: 'Hello',
+            fromAgent: $this->agent(internal: false, signs: false),
+        );
+
+        $signature = $this->sentSignature(templateSignOff: false);
+
+        $this->assertStringContainsString('Sally', $signature);
+        $this->assertStringContainsString($this->company->name, $signature);
+        $this->assertStringNotContainsString('Example Select', $signature);
+    }
+
+    #[DataProvider('agentUsersThatCannotSign')]
+    public function testAnAgentUserThatNoLongerExistsLeavesTheTemplatesOwnSignOff(mixed $agentUser): void
+    {
+        $this->company->set(self::AGENT_USER_SETTING, $agentUser);
+
+        new SendMessageToLeadAction($this->lead('toyota'))->execute(
+            channel: 'email',
+            message: 'Hello',
+            fromAgent: $this->agent(internal: false, signs: false),
+        );
+
+        Notification::assertSentOnDemand(
+            Blank::class,
+            fn (Blank $notification): bool => $notification->getData()['signature'] === true
+                && ! isset($notification->getData()['user_signature'])
+        );
+    }
+
+    /**
+     * @return array<string, array{mixed}>
+     */
+    public static function agentUsersThatCannotSign(): array
+    {
+        return [
+            'a user that was removed' => [999999999],
+            'not a user id' => ['abc'],
+            'zero' => [0],
+        ];
+    }
+
     public function testAnEmailToThePersonWrittenAsTheBusinessSignsAsTheAgentSignerForTheirLeadsLot(): void
     {
-        $this->company->set(CompanyEmailSignature::AGENT_USER_SETTING, $this->agentSigner()->getId());
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner()->getId());
         $lead = $this->lead('select');
 
         new SendEmailToPeopleAction($lead->people)->execute(
@@ -215,7 +277,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
     public function testAnAgentSignerFromOutsideTheCompanyNeverSigns(): void
     {
-        $this->company->set(CompanyEmailSignature::AGENT_USER_SETTING, $this->agentSigner(member: false)->getId());
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner(member: false)->getId());
 
         new SendMessageToLeadAction($this->lead('toyota'))->execute(
             channel: 'email',
@@ -247,7 +309,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
     public function testAnAssistantWithoutTheGrantStillSendsNoSignatureWhenWritingAsThePerson(): void
     {
-        $this->company->set(CompanyEmailSignature::AGENT_USER_SETTING, $this->agentSigner()->getId());
+        $this->company->set(self::AGENT_USER_SETTING, $this->agentSigner()->getId());
 
         new SendMessageToLeadAction($this->lead('toyota'))
             ->withSignatureOwner(auth()->user())

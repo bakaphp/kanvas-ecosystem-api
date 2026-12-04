@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAppAction;
 use Kanvas\Connectors\Movipass\Enums\OrderTypeEnum;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderTypes;
 use Kanvas\Souk\Payments\Actions\CreatePaymentAction;
@@ -46,13 +47,14 @@ final class BackfillImpoundPayerCommandTest extends TestCase
         $this->artisan(self::COMMAND, ['app_id' => $app->getId(), '--dry-run' => true])
             ->expectsOutputToContain("Order {$paidRetention->getId()}: user {$operatorId} -> {$payer->getId()}")
             ->assertSuccessful();
-        $this->assertSame($operatorId, (int) $paidRetention->refresh()->users_id);
+        $this->assertNotSame($payer->email, $this->customerEmail($paidRetention));
 
         $this->artisan(self::COMMAND, ['app_id' => $app->getId()])->assertSuccessful();
 
-        $this->assertSame($payer->getId(), (int) $paidRetention->refresh()->users_id);
-        $this->assertSame($operatorId, (int) $unpaidRetention->refresh()->users_id);
-        $this->assertSame($operatorId, (int) $paidParking->refresh()->users_id);
+        $this->assertSame($payer->email, $this->customerEmail($paidRetention));
+        $this->assertSame($operatorId, (int) $paidRetention->users_id);
+        $this->assertNotSame($payer->email, $this->customerEmail($unpaidRetention));
+        $this->assertNotSame($payer->email, $this->customerEmail($paidParking));
 
         $this->artisan(self::COMMAND, ['app_id' => $app->getId(), '--dry-run' => true])
             ->doesntExpectOutputToContain("Order {$paidRetention->getId()}:")
@@ -72,8 +74,13 @@ final class BackfillImpoundPayerCommandTest extends TestCase
 
         $this->artisan(self::COMMAND, ['app_id' => $app->getId(), '--limit' => 1])->assertSuccessful();
 
-        $this->assertSame($payer->getId(), (int) $newer->refresh()->users_id);
-        $this->assertSame($operatorId, (int) $older->refresh()->users_id);
+        $this->assertSame($payer->email, $this->customerEmail($newer));
+        $this->assertNotSame($payer->email, $this->customerEmail($older));
+    }
+
+    private function customerEmail(Order $order): ?string
+    {
+        return People::find($order->refresh()->people_id)?->getEmails()->first()?->value;
     }
 
     private function order(string $orderTypeName): Order

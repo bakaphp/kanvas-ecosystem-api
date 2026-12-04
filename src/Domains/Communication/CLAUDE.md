@@ -127,8 +127,8 @@ when the company has no default connection for email — a connected provider al
   email transport. A transport only decides how it leaves; never compose in one.
 - The signature is built by `CompanyEmailSignature` from the company's own name, address, phone and
   website, for the person named in `signatureUserId`; when the email asks for `companySignature`, the
-  member in `email_signature_agent_user_id` signs for the agents and the template gets
-  `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
+  company's agent user (`ai-agent-user-id`, a member of the company) signs for the agents and the
+  template gets `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
   lots keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`): the lot
   is the first tag of the email's lead that the map knows, and the built signature is then the only
   one. Without the map, a signature the person saved for themselves comes before the built one. The
