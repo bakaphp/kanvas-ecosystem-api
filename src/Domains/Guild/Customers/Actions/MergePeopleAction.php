@@ -247,7 +247,13 @@ class MergePeopleAction
                 && ($sourcePosition === '' || $this->samePosition($sourcePosition, $targetPosition));
 
             if (! $sameJob && ! $this->targetHasEmployment($targetId, $organizationId, $sourcePosition)) {
-                $this->recordPastEmployment($targetId, $organizationId, $sourcePosition, $row->created_at, $sourceEventDates);
+                $this->recordPastEmployment(
+                    $targetId,
+                    $organizationId,
+                    $sourcePosition,
+                    $row->created_at,
+                    $sourceEventDates,
+                );
                 $historyCreated++;
             }
 
@@ -426,7 +432,8 @@ class MergePeopleAction
     private function transferContacts(int $sourceId, int $targetId): int
     {
         $transferred = 0;
-        $contactKey = fn (Contact $c): string => Contact::normalizeValue($c->value, $c->contacts_types_id) . '_' . $c->contacts_types_id;
+        $contactKey = fn (Contact $c): string => Contact::normalizeValue($c->value, $c->contacts_types_id)
+            . '_' . $c->contacts_types_id;
 
         $targetContacts = Contact::query()
             ->where('peoples_id', $targetId)
