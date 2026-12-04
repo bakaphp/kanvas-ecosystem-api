@@ -282,6 +282,17 @@ class Task extends BaseModel
         return in_array($this->status, TaskStatusEnum::terminalStatusValues(), true);
     }
 
+    /** An answer resumes whoever holds the task, so one nobody holds would be delivered to no one. */
+    public function holdIfUnheld(Agent $agent): void
+    {
+        if ($this->agent_id !== null) {
+            return;
+        }
+
+        $this->agent_id = $agent->getId();
+        $this->saveQuietly();
+    }
+
     /**
      * The agent does the work, so an agent-assigned task's lifecycle events are attributed to the
      * Agent (own agent_id, else the parent plan's) even though a human may have created the plan.

@@ -691,7 +691,7 @@ class RunNeuronChatAction
 
         // Named, because the caller is often another agent or an app, and "a hiccup" sends it looking
         // everywhere but the agent's own model setup.
-        $unavailable = $this->modelUnavailable($e);
+        $unavailable = $this->causeOf($e, AgentModelUnavailableException::class);
 
         if ($unavailable !== null) {
             return 'I cannot answer right now: this agent has no AI model it can use. That is a setup problem, '
@@ -734,15 +734,7 @@ class RunNeuronChatAction
     {
         $bedrock = $this->causeOf($e, BedrockRuntimeException::class);
 
-        return $bedrock instanceof BedrockRuntimeException
-            && in_array($bedrock->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
-    }
-
-    private function modelUnavailable(Throwable $e): ?AgentModelUnavailableException
-    {
-        $cause = $this->causeOf($e, AgentModelUnavailableException::class);
-
-        return $cause instanceof AgentModelUnavailableException ? $cause : null;
+        return $bedrock !== null && in_array($bedrock->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
     }
 
     private function isDuplicateEntryError(Throwable $e): bool
@@ -753,7 +745,11 @@ class RunNeuronChatAction
     /**
      * The first exception of that class in the chain, the outermost first.
      *
-     * @param class-string<Throwable> $class
+     * @template T of Throwable
+     *
+     * @param class-string<T> $class
+     *
+     * @return T|null
      */
     private function causeOf(Throwable $e, string $class): ?Throwable
     {

@@ -16,14 +16,23 @@ trait SwitchesAppSetting
 {
     protected function withAppSetting(string $key, bool $enabled, Closure $work): void
     {
-        $this->withSetting(app(Apps::class), $key, $enabled ? 1 : null, $work);
+        $this->withSetting(
+            app(Apps::class),
+            $key,
+            $enabled ? 1 : null,
+            $work
+        );
     }
 
     /**
      * @param Model $holder a model with settings (`HashTableTrait`); a null `$value` removes the setting
      */
-    protected function withSetting(Model $holder, string $key, mixed $value, Closure $work): void
-    {
+    protected function withSetting(
+        Model $holder,
+        string $key,
+        mixed $value,
+        Closure $work
+    ): void {
         $before = $holder->get($key);
         $value === null ? $holder->del($key) : $holder->set($key, $value);
 

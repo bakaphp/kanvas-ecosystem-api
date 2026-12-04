@@ -34,8 +34,6 @@ final readonly class FactoryStage
 
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
-    private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
-
     /** Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person. */
     private const string ARGENT_LOGIN = 'signed in through Argent with the test login it holds as secrets '
         . '(`{{secret:KANVAS_TEST_EMAIL}}` and `{{secret:KANVAS_TEST_PASSWORD}}`, never printed or committed)';
@@ -454,9 +452,9 @@ final readonly class FactoryStage
         $branch = Str::trimToNull((string) $branch);
         $onBase = $branch === null || in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
 
-        $text = implode("\n", array_filter([
+        $text = implode("\n", [
             'Repo: ' . $repository,
-            $onBase ? self::ON_INTEGRATION : 'Branch: ' . $branch,
+            'Branch: ' . ($onBase ? self::INTEGRATION_BRANCH : $branch),
             '',
             'The person asked, in their words:',
             $request,
@@ -466,9 +464,9 @@ final readonly class FactoryStage
                 $branch === null => 'The checkout is on `' . self::INTEGRATION_BRANCH . '`, which holds what was built '
                     . 'and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
                     . '` exists, `git merge --ff-only origin/' . self::INTEGRATION_BRANCH . '`. Never push.',
-                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and `git switch --detach '
-                    . 'origin/' . $branch . '`. When you are done, `git switch ' . self::INTEGRATION_BRANCH . '` so the '
-                    . 'checkout is back where the app\'s work is. Never push.',
+                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and '
+                    . '`git switch --detach origin/' . $branch . '`. When you are done, `git switch '
+                    . self::INTEGRATION_BRANCH . '` so the checkout is back where the app\'s work is. Never push.',
                 default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
                     . 'to `origin/' . $branch . '`. Never push.',
             },
@@ -479,7 +477,7 @@ final readonly class FactoryStage
                 . 'change, say what and where, and stop there: changes go through a ticket or a fix.',
             '4. Reply with what you did and what you saw, a screenshot of each screen you were asked about on each '
                 . 'platform, and every error, warning or crash, word for word.',
-        ], fn (?string $line): bool => $line !== null));
+        ]);
 
         $summary = Str::limit((string) Str::of($request)->before("\n")->squish(), 60);
 

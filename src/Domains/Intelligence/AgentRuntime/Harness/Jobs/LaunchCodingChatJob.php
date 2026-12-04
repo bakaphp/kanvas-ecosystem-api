@@ -233,7 +233,7 @@ class LaunchCodingChatJob implements ShouldQueue
     private function waitingLine(AgentTaskSession $session, Collection $running): string
     {
         $since = $session->started_at ?? $session->created_at;
-        $minutes = $since !== null ? max(0, intdiv(now()->getTimestamp() - $since->getTimestamp(), 60)) : 0;
+        $minutes = $since !== null ? AgentTaskSession::minutesSince($since->getTimestampMs()) : 0;
         $holder = $running->first();
         $holding = $holder?->task?->parent?->title ?? $holder?->task?->title;
 

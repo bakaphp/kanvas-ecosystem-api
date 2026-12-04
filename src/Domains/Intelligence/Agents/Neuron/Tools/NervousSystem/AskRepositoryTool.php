@@ -113,12 +113,10 @@ class AskRepositoryTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        // The answer resumes whoever holds the task; a task nobody holds would get it delivered to no one.
         $asker = $this->contextAgent();
 
-        if ($task->agent_id === null && $asker !== null) {
-            $task->agent_id = $asker->getId();
-            $task->saveQuietly();
+        if ($asker !== null) {
+            $task->holdIfUnheld($asker);
         }
 
         $title = Str::limit('Read ' . $checkout . ': ' . $question, 120);

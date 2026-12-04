@@ -103,15 +103,24 @@ class ProjectPmToolsTest extends TestCase
         )->execute();
     }
 
-    private function projectFor(Agent $agent, Apps $app, Companies $company, Users $user, string $title): Project
+    private function projectFor(Agent $agent, string $title): Project
     {
         return new CreateProjectAction(
-            ProjectData::from($app, $user, $company, ['title' => $title, 'agent_id' => $agent->id]),
+            ProjectData::from(
+                $agent->app,
+                $agent->user,
+                $agent->company,
+                ['title' => $title, 'agent_id' => $agent->id],
+            ),
         )->execute();
     }
 
-    private function planUnderProject(Project $project, Apps $app, Companies $company, Users $user): Plan
-    {
+    private function planUnderProject(
+        Project $project,
+        Apps $app,
+        Companies $company,
+        Users $user
+    ): Plan {
         $plan = new CreatePlanAction(
             new PlanData(
                 app: $app,
@@ -613,8 +622,8 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $records = $this->projectFor($agent, $app, $company, $user, 'Recipe Book App');
-        $this->projectFor($agent, $app, $company, $user, 'Budget Tracker App');
+        $records = $this->projectFor($agent, 'Recipe Book App');
+        $this->projectFor($agent, 'Budget Tracker App');
         $session = $this->conversationWith($agent, $user);
 
         $result = $this->switchProject($agent, $session)('recipe-book-app');
@@ -636,8 +645,8 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $records = $this->projectFor($agent, $app, $company, $user, 'Recipe Book App');
-        $fit = $this->projectFor($agent, $app, $company, $user, 'Budget Tracker App');
+        $records = $this->projectFor($agent, 'Recipe Book App');
+        $fit = $this->projectFor($agent, 'Budget Tracker App');
         $switch = $this->switchProject($agent, $this->conversationWith($agent, $user));
 
         $this->assertSame($fit->getId(), $switch('Budget Tracker')['project_id']);
@@ -653,8 +662,8 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $one = $this->projectFor($agent, $app, $company, $user, 'Board One');
-        $this->projectFor($agent, $app, $company, $user, 'Board Two');
+        $one = $this->projectFor($agent, 'Board One');
+        $this->projectFor($agent, 'Board Two');
         $session = $this->conversationWith($agent, $user);
         $switch = $this->switchProject($agent, $session);
         $switch((string) $one->getId());
@@ -674,7 +683,7 @@ class ProjectPmToolsTest extends TestCase
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
         $other = $this->makeAgent($app, $company, $user);
-        $this->projectFor($other, $app, $company, $user, 'Someone Elses App');
+        $this->projectFor($other, 'Someone Elses App');
         $session = $this->conversationWith($agent, $user);
 
         $result = $this->switchProject($agent, $session)('Someone Elses App');
@@ -688,7 +697,7 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $this->projectFor($agent, $app, $company, $user, 'Recipe Book App');
+        $this->projectFor($agent, 'Recipe Book App');
         $session = $this->conversationWith($agent, $user);
 
         $created = new CreateNervousSystemProjectTool($agent, $session)
@@ -905,8 +914,8 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $this->projectFor($agent, $app, $company, $user, 'First board');
-        $second = $this->projectFor($agent, $app, $company, $user, 'Second board');
+        $this->projectFor($agent, 'First board');
+        $second = $this->projectFor($agent, 'Second board');
 
         $pm = new ProjectManagerAgent();
         $pm->setConfiguration($agent, $second, $user);
@@ -922,8 +931,8 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $first = $this->projectFor($agent, $app, $company, $user, 'Ambiguous board A');
-        $second = $this->projectFor($agent, $app, $company, $user, 'Ambiguous board B');
+        $first = $this->projectFor($agent, 'Ambiguous board A');
+        $second = $this->projectFor($agent, 'Ambiguous board B');
 
         $pm = new ProjectManagerAgent();
         $pm->setConfiguration($agent, user: $user);
@@ -945,8 +954,8 @@ class ProjectPmToolsTest extends TestCase
     {
         [$app, $company, $user] = $this->context();
         $agent = $this->makeAgent($app, $company, $user);
-        $this->projectFor($agent, $app, $company, $user, 'Thanked board A');
-        $this->projectFor($agent, $app, $company, $user, 'Thanked board B');
+        $this->projectFor($agent, 'Thanked board A');
+        $this->projectFor($agent, 'Thanked board B');
 
         $pm = new ProjectManagerAgent();
         $pm->setConfiguration($agent, user: $user);
@@ -980,8 +989,8 @@ class ProjectPmToolsTest extends TestCase
                 'is_active' => true,
             ]);
 
-        $this->projectFor($agent, $app, $company, $user, 'Wake board A');
-        $second = $this->projectFor($agent, $app, $company, $user, 'Wake board B');
+        $this->projectFor($agent, 'Wake board A');
+        $second = $this->projectFor($agent, 'Wake board B');
 
         CapturingProjectManagerAgentStub::$lastInstructions = '';
 

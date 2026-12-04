@@ -993,7 +993,9 @@ class CodingChatTest extends TestCase
         $this->assertSame(LaunchStageEnum::WAITING_FOR_FACTORY, $run->launchStage());
         $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
         $this->assertTrue($holder->refresh()->isLive(), 'the person\'s chat keeps its checkout');
-        $this->assertEmpty(array_filter($factory->commands, fn (string $command): bool => str_contains($command, "'release'")));
+        $this->assertEmpty(
+            array_filter($factory->commands, fn (string $command): bool => str_contains($command, "'release'"))
+        );
         Queue::assertPushed(
             LaunchCodingChatJob::class,
             fn (LaunchCodingChatJob $job): bool => $job->sessionId === $run->getId() && $job->delay !== null

@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesTaskForTool;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use NeuronAI\Tools\PropertyType;
@@ -29,8 +30,9 @@ use Throwable;
 class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAgent
 {
     use HasKanvasContext;
-    use TrackByInputs;
+    use ReportsToolOutcome;
     use ResolvesTaskForTool;
+    use TrackByInputs;
 
     protected string $name = 'update_nervous_system_task_status';
 
@@ -163,7 +165,7 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
                 worker: $this->contextAgent(),
             )->execute();
         } catch (ValidationException $e) {
-            return ['error' => $e->getMessage() . ' Nothing changed.'];
+            return $this->denied($e->getMessage() . ' Nothing changed.');
         }
 
         return [
