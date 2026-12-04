@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Models;
 
+use Baka\Support\Str;
 use Baka\Traits\NoAppRelationshipTrait;
 use Baka\Traits\NoCompanyRelationshipTrait;
 use Baka\Traits\SoftDeletesTrait;
@@ -196,15 +197,6 @@ class Contact extends BaseModel
         return (string) preg_replace('/\D/', '', $value);
     }
 
-    /**
-     * The form an email is stored and compared in. Mailboxes are case-insensitive in practice, so the
-     * case it was typed in carries nothing worth keeping.
-     */
-    public static function cleanEmail(string $value): string
-    {
-        return mb_strtolower(trim($value));
-    }
-
     public function opOut(): bool
     {
         $this->is_opt_out = 1;
@@ -247,7 +239,7 @@ class Contact extends BaseModel
         // Every email type, not just the first: a `Primary Email` normalized by trim() alone dedups
         // case-sensitively, so "Snow@X.io" and "snow@x.io" are stored as two contacts for one address.
         if (self::isEmailType($contactsTypesId)) {
-            return self::cleanEmail($value);
+            return Str::lowerTrim($value);
         }
 
         return trim($value);

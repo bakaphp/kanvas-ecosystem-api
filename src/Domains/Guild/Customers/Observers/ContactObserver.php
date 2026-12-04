@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Observers;
 
+use Baka\Support\Str;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -56,7 +57,7 @@ class ContactObserver
         if (Contact::isPhoneType($typeId)) {
             $contact->value = Contact::cleanPhone($contact->value);
         } elseif (Contact::isEmailType($typeId)) {
-            $contact->value = Contact::cleanEmail($contact->value);
+            $contact->value = Str::lowerTrim($contact->value);
         }
     }
 
