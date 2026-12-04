@@ -46,7 +46,7 @@ final class LeadSearchablePhonesTest extends TestCase
         );
         $this->assertSame(['main@acme.test'], $doc['emails']);
         $this->assertSame('8495557777', $doc['phone']);
-        $this->assertSame('Main@Acme.test', $doc['email'], 'a lead without its own email falls back to the person\'s');
+        $this->assertSame('main@acme.test', $doc['email'], 'a lead without its own email falls back to the person\'s');
     }
 
     public function testLeadWithoutItsOwnPhoneFallsBackToThePersonsPhone(): void

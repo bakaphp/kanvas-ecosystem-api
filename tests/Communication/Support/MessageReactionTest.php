@@ -13,6 +13,9 @@ final class MessageReactionTest extends TestCase
     private const string OURS = "Hi Pat! I'm the sales assistant here. Would you like to come by today or Thursday?\n\n"
         . 'Reply STOP to opt out.';
 
+    private const string GMAIL_LINK = 'https://www.google.com/gmail/about/?utm_source=gmail-in-product'
+        . '&utm_medium=et&utm_campaign=emojireactionemail#app';
+
     #[DataProvider('reactions')]
     public function testAQuoteOfOurOwnTextBehindAFewWordsIsAReaction(string $inbound): void
     {
@@ -79,5 +82,50 @@ final class MessageReactionTest extends TestCase
     public function testAShortTextOfOursQuotedWholeIsAReaction(): void
     {
         $this->assertTrue(MessageReaction::isReactionTo('Liked "Ok"', ['Ok.']));
+    }
+
+    #[DataProvider('gmailReactions')]
+    public function testGmailsReactionMailIsAReaction(string $inbound): void
+    {
+        $this->assertTrue(MessageReaction::isEmailReaction($inbound));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function gmailReactions(): array
+    {
+        return [
+            'as Mailgun forwards it' => ["💖\n\nAna Pérez reacted via Gmail <" . self::GMAIL_LINK . '>'],
+            'in another language' => ["👍\n\nAna Pérez reaccionó mediante Gmail <" . self::GMAIL_LINK . '>'],
+            'a skin tone, the link bare' => ['👍🏽 Ana reacted via Gmail ' . self::GMAIL_LINK],
+            'padded with blank lines' => ["\n\n😂\u{200B}\n\nAna reacted via Gmail <" . self::GMAIL_LINK . ">\n\n"],
+        ];
+    }
+
+    #[DataProvider('emailMessages')]
+    public function testAnyOtherMailIsAMessage(string $inbound): void
+    {
+        $this->assertFalse(MessageReaction::isEmailReaction($inbound));
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function emailMessages(): array
+    {
+        return [
+            'a thank-you' => ['No problem at all.  Thank you so much'],
+            'an emoji alone' => ['💖'],
+            'the words without the link' => ['💖 Ana reacted via Gmail'],
+            'a customer quoting the words' => ['My wife reacted via Gmail to your last email, can you resend it?'],
+            'a reply and the reaction in one burst' => [
+                "No problem at all.  Thank you so much\n💖\n\nAna reacted via Gmail <" . self::GMAIL_LINK . '>',
+            ],
+            'the reaction, then a question in the same burst' => [
+                "💖\n\nAna reacted via Gmail <" . self::GMAIL_LINK . ">\nAre you open on Saturday?",
+            ],
+            'another Google link' => ['💖 Ana reacted via Gmail <https://www.google.com/gmail/about/>'],
+        ];
     }
 }
