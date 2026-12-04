@@ -7,6 +7,7 @@ namespace Kanvas\Communication\Messages\Activities;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Actions\RespondToInboundMessageAction;
+use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
@@ -43,6 +44,11 @@ class RespondToInboundMessageActivity extends KanvasActivity
 
         if ($result === null) {
             return $this->skipWorkflow('not_owned');
+        }
+
+        // The customer got no answer and nobody chose that: failed, where a decline is a skip.
+        if (($result['reason'] ?? null) === AgentMessageNotSentException::NOT_A_DECISION) {
+            return $this->failWorkflow(['message' => $result['message'], 'entity' => null]);
         }
 
         if (isset($result['reason'])) {

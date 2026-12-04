@@ -4,15 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Outreach;
 
-use Kanvas\Intelligence\Agents\DataTransferObject\AgentReachOutDecision;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
-final class AgentReachOutDecisionTest extends TestCase
+final class AgentSendDecisionTest extends TestCase
 {
     public function testAnAnswerThatSaysSendCarriesTheMessageAndItsSubject(): void
     {
-        $decision = AgentReachOutDecision::tryParse(
+        $decision = AgentSendDecision::tryParse(
             '{"send": true, "subject": "Your trade-in", "response": "Hi Pat, thanks for reaching out."}'
         );
 
@@ -25,18 +25,18 @@ final class AgentReachOutDecisionTest extends TestCase
     {
         $body = 'Please reply with {"response":"YES"} to confirm.';
 
-        $decision = AgentReachOutDecision::tryParse(json_encode(['send' => true, 'response' => $body]));
+        $decision = AgentSendDecision::tryParse(json_encode(['send' => true, 'response' => $body]));
 
         $this->assertSame($body, $decision->message);
     }
 
     public function testACopiedHistoryLabelAndARepeatedBodyAreCleanedFromTheMessage(): void
     {
-        $labelled = AgentReachOutDecision::tryParse(json_encode([
+        $labelled = AgentSendDecision::tryParse(json_encode([
             'send' => true,
             'response' => '[Lead: Pat Rivera Opp] Hi Pat.',
         ]));
-        $repeated = AgentReachOutDecision::tryParse(json_encode([
+        $repeated = AgentSendDecision::tryParse(json_encode([
             'send' => true,
             'response' => "Hi Pat.\n\nSee you Thursday.\n\nHi Pat.\n\nSee you Thursday.",
         ]));
@@ -47,7 +47,7 @@ final class AgentReachOutDecisionTest extends TestCase
 
     public function testADeclineCarriesItsReasonAndWhetherTheCustomerAskedForNoContact(): void
     {
-        $decision = AgentReachOutDecision::tryParse(
+        $decision = AgentSendDecision::tryParse(
             "```json\n{\"send\": false, \"reason\": \"They asked us to stop.\", "
                 . "\"customer_asked_no_contact\": true}\n```"
         );
@@ -60,7 +60,7 @@ final class AgentReachOutDecisionTest extends TestCase
 
     public function testADeclineWithNoReasonStillDeclines(): void
     {
-        $decision = AgentReachOutDecision::tryParse('{"send": false}');
+        $decision = AgentSendDecision::tryParse('{"send": false}');
 
         $this->assertFalse($decision->send);
         $this->assertFalse($decision->customerAskedNoContact);
@@ -73,7 +73,7 @@ final class AgentReachOutDecisionTest extends TestCase
     #[DataProvider('answersThatAreNotADecision')]
     public function testAnythingElseIsNotADecision(string $answer): void
     {
-        $this->assertNull(AgentReachOutDecision::tryParse($answer));
+        $this->assertNull(AgentSendDecision::tryParse($answer));
     }
 
     /**

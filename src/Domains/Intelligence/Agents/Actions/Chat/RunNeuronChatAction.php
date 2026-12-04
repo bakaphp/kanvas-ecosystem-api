@@ -88,6 +88,8 @@ class RunNeuronChatAction
 
     private bool $endedOnToolBudget = false;
 
+    private bool $endedOnFallback = false;
+
     private AgentTurnTimingService $timing;
 
     /** @var list<string> */
@@ -288,6 +290,8 @@ class RunNeuronChatAction
                 report($e);
             }
 
+            $this->endedOnFallback = true;
+
             return $fallback;
         }
 
@@ -377,6 +381,14 @@ class RunNeuronChatAction
     public function executedToolCalls(): array
     {
         return $this->executedToolCalls;
+    }
+
+    /**
+     * True when the turn failed and its answer is the fallback copy, not anything the agent said.
+     */
+    public function endedOnFallback(): bool
+    {
+        return $this->endedOnFallback;
     }
 
     /**

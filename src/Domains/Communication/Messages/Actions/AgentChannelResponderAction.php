@@ -13,7 +13,6 @@ use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Intelligence\Agents\Actions\BaseAgentChannelReplyAction;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
-use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
@@ -99,10 +98,10 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         // Before the turn, so an email whose turn fails is still on the record.
         $this->recordEmailReceived();
 
-        $response = new AgentChatKernel(
+        $turn = fn (string $message): AgentChatKernel => new AgentChatKernel(
             agent: $this->agent,
             session: $this->session,
-            message: $prompt,
+            message: $message,
             user: $this->message->company->getAiAgentUserOrFail(),
             currentLead: $lead instanceof Lead ? $lead : null,
             images: $images,
@@ -115,10 +114,11 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
             // fails the job instead.
             fallbackOnFailure: ! $this->isEmail(),
             burstMessageIds: $burstMessageIds,
-        )->execute();
+        );
+        ['text' => $answer, 'raw' => $response] = $this->replyFrom($turn, $prompt);
 
         // Before the reply is filed, so a reply held for approval stores the body it will ship.
-        $text = $this->prepareReply(ChatHelper::extractTextFromResponse($response));
+        $text = $this->prepareReply($answer);
 
         $reply = $this->createMessage(
             $text,
@@ -169,10 +169,12 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
         $subject = InboundTurn::subjectOf($this->message);
 
         return sprintf(
-            "[Email from %s to your own address %s%s. Your answer is emailed back to them as you write it.]\n\n%s",
+            "[Email from %s to your own address %s%s.%s]\n\n%s",
             $this->turn->recipient,
             $mailbox->account_key,
             $subject !== null ? ', subject "' . $subject . '"' : '',
+            // A customer-facing agent is told what goes back by the decision it is asked for.
+            $this->agent->conversesWithCustomer() ? '' : ' Your answer is emailed back to them as you write it.',
             $prompt
         );
     }

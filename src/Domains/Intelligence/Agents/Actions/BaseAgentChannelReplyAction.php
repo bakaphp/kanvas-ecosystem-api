@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Actions;
 
 use Baka\Support\DateHelper;
 use Baka\Support\Str;
+use Closure;
 use Exception;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
@@ -17,6 +18,9 @@ use Kanvas\Guild\Leads\Actions\Communication\MarkLeadMessagesAsRespondedAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
+use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
+use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -48,6 +52,9 @@ use Throwable;
  */
 class BaseAgentChannelReplyAction
 {
+    /** On the private note that keeps a reply the agent did not send. */
+    public const string NOT_SENT_TAG = 'agent-reply-not-sent';
+
     protected string $messageTypeVerb = 'text';
     protected string $communicationChannel = '';
     protected bool $supportsHumanApproval = false;
@@ -103,6 +110,81 @@ class BaseAgentChannelReplyAction
 
         if ($message->is_un_response) {
             throw new AgentReplySkippedException('Message is responded previous');
+        }
+    }
+
+    /**
+     * The text this turn sends. A customer-facing agent answers with a decision (AgentSendDecision),
+     * never with the message itself, so a refusal or a report to staff cannot reach the customer. An
+     * agent that talks to staff writes its answer for them and is taken at its word.
+     *
+     * @param Closure(string): AgentChatKernel $turn the agent's turn on a prompt, not yet run
+     *
+     * @return array{text: string, raw: string} the reply, and the turn's own answer
+     *
+     * @throws AgentMessageNotSentException when the agent declines, or never answers with a decision
+     */
+    protected function replyFrom(Closure $turn, string $prompt): array
+    {
+        if (! $this->agent->conversesWithCustomer()) {
+            $raw = $turn($prompt)->execute();
+
+            return ['text' => ChatHelper::extractTextFromResponse($raw), 'raw' => $raw];
+        }
+
+        $request = AgentSendDecision::askedOf($prompt);
+        $kernel = $turn($request);
+        $raw = $kernel->execute();
+
+        // The persona's fallback for a failed turn is not the agent's word on anything.
+        if ($kernel->endedOnFallback()) {
+            return ['text' => ChatHelper::extractTextFromResponse($raw), 'raw' => $raw];
+        }
+
+        try {
+            $decision = AgentSendDecision::settle(
+                $request,
+                $raw,
+                function (string $again) use ($turn, &$raw): string {
+                    return $raw = $turn($again)->execute();
+                }
+            );
+        } catch (AgentMessageNotSentException $notSent) {
+            $this->keepUnsentReply($notSent);
+
+            throw $notSent;
+        }
+
+        return ['text' => (string) $decision->message, 'raw' => $raw];
+    }
+
+    /**
+     * A decline is the agent's call and needs nobody. An answer that was never a decision left the
+     * customer unanswered without anyone choosing that, so the lead's owner hears of it.
+     */
+    private function keepUnsentReply(AgentMessageNotSentException $notSent): void
+    {
+        $record = $this->message->entity(Lead::class)
+            ?? $this->message->entity(People::class)
+            ?? $this->session?->entity();
+
+        if (! $record instanceof Lead && ! $record instanceof People) {
+            return;
+        }
+
+        $unsent = new RecordUnsentAgentMessageAction($record);
+        $unsent->execute('Reply', $notSent, self::NOT_SENT_TAG);
+
+        if ($notSent->decision === null && $record instanceof Lead) {
+            $unsent->tellTheOwner(
+                'Reply not sent',
+                sprintf(
+                    '%s did not answer %s: %s Its answer is on the lead as a private note.',
+                    $this->agent->name,
+                    $record->people?->name ?? 'this lead',
+                    $notSent->getMessage()
+                )
+            );
         }
     }
 

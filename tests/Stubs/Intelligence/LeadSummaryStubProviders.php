@@ -21,7 +21,7 @@ final class LeadSummaryStubProviders
 
     public static function reset(): void
     {
-        self::$chats = new FakeNeuronProvider('ok');
+        self::$chats = new DecisionAnsweringProvider('ok');
         self::$summaries = null;
         self::$window = 40;
     }
