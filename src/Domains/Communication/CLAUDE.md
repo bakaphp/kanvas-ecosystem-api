@@ -95,7 +95,7 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 | `Contracts/` — `CommunicationProvider`, `Transport`, `InboundSource`, `Provisioner` | the classes that implement them |
 | `Webhooks/ProcessCommunicationWebhookJob`, `Messages/Actions/ReceiveMessageAction` | signature check and payload parsing (`InboundSource`) |
 | `Connections/` — setup, claims, cleanup, shared registrations | vendor registration calls (`Provisioner`) |
-| channel rules that hold for any vendor (`Channels/Sms/Rules/BodyLength`) | anything that names the vendor |
+| channel rules that hold for any vendor (`Channels/Sms/Rules/`: `BodyLength`, and `OutboundText`, the checks every SMS transport runs before it calls its vendor) | anything that names the vendor |
 
 **This domain imports no `Kanvas\Connectors\*` class.** `CommunicationLayoutTest` fails CI on one.
 The two meet in `config/communication.php`, the same way `config/scribe.php` joins Scribe to its

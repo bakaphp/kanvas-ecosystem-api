@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Telnyx;
 
 use Baka\Support\Str;
-use Kanvas\Communication\Channels\Sms\Rules\BodyLength;
+use Kanvas\Communication\Channels\Sms\Rules\OutboundText;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Contracts\Transport;
-use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
@@ -38,36 +37,19 @@ class SmsTransport implements Transport
     public function send(Delivery $delivery, Content $content): TransportResult
     {
         $company = $delivery->company;
-        $configuredLimit = (int) $company->get(ConfigurationEnum::MAX_MESSAGE_BODY_LENGTH->value);
+        $text = OutboundText::check(
+            $delivery,
+            $content,
+            (int) $company->get(ConfigurationEnum::MAX_MESSAGE_BODY_LENGTH->value),
+            self::MAX_MEDIA
+        );
 
-        if (BodyLength::exceeds($content->text, $configuredLimit)) {
-            return TransportResult::failed(
-                'content_too_long',
-                'The text exceeds ' . BodyLength::limit($configuredLimit) . ' characters.'
-            );
-        }
-
-        $media = array_map(fn (Attachment $attachment): string => $attachment->url, $content->attachments);
-        $warnings = [];
-
-        if (count($media) > self::MAX_MEDIA) {
-            if ($content->attachmentsRequired) {
-                return TransportResult::failed(
-                    'too_many_attachments',
-                    'A text carries at most ' . self::MAX_MEDIA . ' attachments.'
-                );
-            }
-
-            $warnings[] = 'attachments_truncated';
-            $media = array_slice($media, 0, self::MAX_MEDIA);
+        if ($text->refusal !== null) {
+            return $text->refusal;
         }
 
         $to = Str::toE164((string) $delivery->to_address);
         $from = Str::toE164((string) $delivery->connection->account_key);
-
-        if ($from === $to) {
-            return TransportResult::failed('same_number', 'A text cannot be sent to the number it leaves from.');
-        }
 
         // A permanent failure is known without asking Telnyx, and is never paid for twice.
         if ($delivery->request?->people?->isPhoneUndeliverable($to) === true) {
@@ -87,7 +69,7 @@ class SmsTransport implements Transport
             'from' => $from,
             'to' => $to,
             'text' => $content->text,
-            'media_urls' => $media,
+            'media_urls' => $text->media,
             'webhook_url' => TelnyxInbound::statusWebhookUrl($delivery->app, $company),
         ], fn (mixed $value): bool => $value !== null && $value !== '' && $value !== []);
 
@@ -99,7 +81,7 @@ class SmsTransport implements Transport
             return TransportResult::failed($refused->telnyxCode, $refused->getMessage(), $refused->isOptOut());
         }
 
-        return TransportResult::accepted((string) $message['id'], $warnings);
+        return TransportResult::accepted((string) $message['id'], $text->warnings);
     }
 
     #[Override]

@@ -9,6 +9,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Kanvas\Communication\Channels\Sms\Rules\BodyLength;
 use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
@@ -132,6 +133,21 @@ final class SmsTransportTest extends TestCase
         $result = new SmsTransport()->send($delivery, Content::text('Hello'));
 
         $this->assertSame('undeliverable_number', $result->errorCode);
+        Http::assertNothingSent();
+    }
+
+    public function testATextThatCannotLeaveIsRefusedBeforeTelnyxIsCalled(): void
+    {
+        Http::fake();
+        $delivery = $this->queuedDelivery();
+        $overTheLimit = Content::text(str_repeat('a', BodyLength::CARRIER_SAFE_LIMIT + 1));
+
+        $tooLong = new SmsTransport()->send($delivery, $overTheLimit);
+        $delivery->to_address = self::TELNYX_NUMBER;
+        $toItself = new SmsTransport()->send($delivery, Content::text('Hello'));
+
+        $this->assertSame('content_too_long', $tooLong->errorCode);
+        $this->assertSame('same_number', $toItself->errorCode);
         Http::assertNothingSent();
     }
 

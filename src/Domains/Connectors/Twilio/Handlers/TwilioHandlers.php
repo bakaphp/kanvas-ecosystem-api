@@ -90,10 +90,10 @@ class TwilioHandlers extends BaseIntegration implements CommunicationProvider
 
     /**
      * The number the company sends from, and every number one of its agents owns that names Twilio
-     * as its provider or names none. A Twilio account
-     * routinely holds numbers that belong to other tenants or other uses, so "every number on the
-     * account" is never the selection. An agent's number carries the agent, which is who answers
-     * what arrives on it; the company's own number is answered only when an agent holds it too.
+     * as its provider or names none. A Twilio account routinely holds numbers that belong to other
+     * tenants or other uses, so "every number on the account" is never the selection. An agent's
+     * number carries the agent, which is who answers what arrives on it; the company's own number
+     * is answered only when an agent holds it too.
      */
     #[Override]
     public static function accounts(IntegrationsCompany $integrationCompany): array
