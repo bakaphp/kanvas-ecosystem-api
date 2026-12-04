@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Jobs;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
@@ -26,6 +27,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
 use Throwable;
 
 /**
@@ -41,9 +44,6 @@ class LaunchCodingChatJob implements ShouldQueue
     use SerializesModels;
 
     private const int TURN_CHECK_SECONDS = 60;
-
-    /** What the factory answers when the branch a task run needs is checked out in another worktree. */
-    private const string BRANCH_TAKEN = 'could not create a worktree';
 
     public int $tries = 1;
 
@@ -70,6 +70,8 @@ class LaunchCodingChatJob implements ShouldQueue
         $machine = $session->machine;
 
         if ($agent === null || $machine === null || $session->repo_slug === null) {
+            $this->tellCouldNotStart($session, 'the run lost its agent, machine or repository.');
+
             new CloseCodingChatAction(
                 $session,
                 'The chat lost its agent, machine or repository before it could start.',
@@ -90,7 +92,8 @@ class LaunchCodingChatJob implements ShouldQueue
                 owner: $session->uuid,
                 name: $agent->name,
                 persona: CodingChatSettingEnum::personaFor($agent),
-                worktreeBranch: $session->taskRunBranch(),
+                taskRun: $session->isTaskRun(),
+                branch: $session->taskRunBranch(),
             );
 
             // `open` runs the baseline, for minutes. A chat ended or switched meanwhile was closed under
@@ -158,25 +161,22 @@ class LaunchCodingChatJob implements ShouldQueue
                 $harness->steer($session, $held);
             }
         } catch (CheckoutInUseException $e) {
-            $this->refuseHeldCheckout($session, $e);
-
-            return;
-        } catch (Throwable $e) {
-            if (! $this->retriedAfterRelease && $this->releasedFinishedRunsOnItsBranch($session, $e)) {
-                self::dispatch(
-                    $this->app,
-                    $this->sessionId,
-                    $this->instruction,
-                    retriedAfterRelease: true,
-                );
+            if ($session->isTaskRun()) {
+                $this->waitForTheCheckout($session, $e);
 
                 return;
             }
 
+            $this->refuseHeldCheckout($session, $e);
+
+            return;
+        } catch (Throwable $e) {
             // An unreachable or refusing Mac is said in the chat; anything else is a fault worth tracking.
             if (! $e instanceof HarnessTransportException) {
                 report($e);
             }
+
+            $this->tellCouldNotStart($session, $e->getMessage());
 
             new CloseCodingChatAction($session, 'Could not start: ' . $e->getMessage(), HarnessStatusEnum::FAILED)->execute();
 
@@ -185,11 +185,67 @@ class LaunchCodingChatJob implements ShouldQueue
 
         $session->markLaunchStage(null);
         PollHarnessSessionJob::dispatch($this->app, $session->getId());
+
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::LAUNCHED,
+            sprintf(
+                'is running on the factory Mac: %s in %s, branch `%s`.',
+                $agent->name,
+                (string) $session->repo_slug,
+                (string) $session->branch,
+            ),
+        );
     }
 
     /**
-     * Workflow task runs take turns on the Mac, first come first served: each has its own worktree, but
-     * the simulator, the emulator and Metro's port are one per machine. A run whose turn has not come
+     * A run is said through the task it works, to the agent that handed that task over: the run itself
+     * lives on a plan of its own that nobody is watching.
+     */
+    private function tellTheOrchestrator(AgentTaskSession $session, TaskProgressEnum $progress, string $what): void
+    {
+        $ticket = $session->isTaskRun() ? $session->task?->parent : null;
+
+        if ($ticket === null) {
+            return;
+        }
+
+        ReportTaskProgressJob::tell(
+            $ticket,
+            $progress,
+            '"' . $ticket->title . '" ' . $what,
+            $session,
+        );
+    }
+
+    private function tellCouldNotStart(AgentTaskSession $session, string $reason): void
+    {
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::LAUNCH_FAILED,
+            'could not start on the factory Mac: ' . $reason,
+        );
+    }
+
+    /**
+     * @param Collection<int, AgentTaskSession> $running
+     */
+    private function waitingLine(AgentTaskSession $session, Collection $running): string
+    {
+        $since = $session->started_at ?? $session->created_at;
+        $minutes = $since !== null ? AgentTaskSession::minutesSince($since->getTimestampMs()) : 0;
+        $holder = $running->first();
+        $holding = $holder?->task?->parent?->title ?? $holder?->task?->title;
+
+        return sprintf('is waiting for the factory Mac (%d min so far): ', $minutes)
+            . ($holder !== null
+                ? sprintf('%s is working "%s" there.', $holder->agent?->name ?? 'another agent', (string) $holding)
+                : 'another run is ahead of it in line.');
+    }
+
+    /**
+     * Workflow task runs take turns on the Mac, first come first served: an app has one checkout, and the
+     * simulator, the emulator and Metro's port are one per machine. A run whose turn has not come
      * stays queued and asks again in a minute — waiting is never a failure, so the task never blocks for it.
      */
     private function waitsForItsTurn(AgentTaskSession $session, Agent $agent): bool
@@ -204,12 +260,12 @@ class LaunchCodingChatJob implements ShouldQueue
             ->get()
             ->filter(static fn (AgentTaskSession $other): bool => $other->isTaskRun());
 
-        $running = $others->filter(static fn (AgentTaskSession $other): bool => $other->isProvisioned())->count();
+        $running = $others->filter(static fn (AgentTaskSession $other): bool => $other->isProvisioned());
         $aheadInLine = $others->contains(
             static fn (AgentTaskSession $other): bool => ! $other->isProvisioned() && $other->getId() < $session->getId()
         );
 
-        if ($running < CodingChatSettingEnum::maxTaskRunsFor($agent) && ! $aheadInLine) {
+        if ($running->count() < CodingChatSettingEnum::maxTaskRunsFor($agent) && ! $aheadInLine) {
             if ($session->launchStage() === LaunchStageEnum::WAITING_FOR_FACTORY) {
                 $session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             }
@@ -218,6 +274,11 @@ class LaunchCodingChatJob implements ShouldQueue
         }
 
         $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::WAITING_FOR_FACTORY,
+            $this->waitingLine($session, $running),
+        );
         self::dispatch($this->app, $this->sessionId, $this->instruction)
             ->delay(Carbon::now()->addSeconds(self::TURN_CHECK_SECONDS));
 
@@ -236,6 +297,8 @@ class LaunchCodingChatJob implements ShouldQueue
             $session = AgentTaskSession::findInApp($this->sessionId, $this->app);
 
             if ($session !== null && $session->isLive()) {
+                $this->tellCouldNotStart($session, $e->getMessage());
+
                 new CloseCodingChatAction($session, 'Could not start: ' . $e->getMessage(), HarnessStatusEnum::FAILED)->execute();
             }
         } catch (Throwable $closing) {
@@ -244,45 +307,49 @@ class LaunchCodingChatJob implements ShouldQueue
     }
 
     /**
-     * The steps of one ticket share a branch, and a finished step's worktree that outlived its run still
-     * holds it, so the next step cannot check the branch out. Releasing the finished runs on that branch
-     * frees it without losing anything: a release commits what a run left uncommitted on the branch.
+     * A task run works in the one checkout a person or a chat uses, so a checkout someone holds is waited
+     * for like the Mac itself, never a failure. A finished run of ours still holding it (its release never
+     * reached the Mac) is released first: a release stashes what a run left uncommitted, so nothing is lost.
      */
-    private function releasedFinishedRunsOnItsBranch(AgentTaskSession $session, Throwable $e): bool
+    private function waitForTheCheckout(AgentTaskSession $session, CheckoutInUseException $e): void
     {
-        $branch = $session->taskRunBranch();
-
-        if ($branch === null || ! str_contains($e->getMessage(), self::BRANCH_TAKEN)) {
-            return false;
-        }
-
-        $finished = AgentTaskSession::query()
+        /** @var AgentTaskSession|null $holder */
+        $holder = AgentTaskSession::query()
             ->fromApp($this->app)
-            ->where('agent_machine_id', $session->agent_machine_id)
-            ->where('repo_slug', $session->repo_slug)
-            ->where('branch', $branch)
-            ->whereIn('status', HarnessStatusEnum::terminalValues())
+            ->where('uuid', $e->holder)
             ->whereKeyNot($session->getId())
-            ->get();
+            ->first();
 
-        $factory = HarnessFactory::codingFactoryFor($session);
-        $released = false;
-
-        foreach ($finished as $run) {
+        if (! $this->retriedAfterRelease && $holder !== null && ! $holder->isLive()) {
             try {
-                $factory?->release((string) $run->repo_slug, $run->uuid);
-                $released = true;
+                HarnessFactory::codingFactoryFor($session)?->release((string) $session->repo_slug, $holder->uuid);
             } catch (Throwable) {
             }
+
+            self::dispatch(
+                $this->app,
+                $this->sessionId,
+                $this->instruction,
+                retriedAfterRelease: true,
+            );
+
+            return;
         }
 
-        return $released;
+        $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
+        $holderNotice = new CheckoutHolderNotice($session, $e->holder)->message();
+        $this->tellTheOrchestrator(
+            $session,
+            TaskProgressEnum::WAITING_FOR_FACTORY,
+            'is waiting for its checkout on the factory Mac. ' . $holderNotice,
+        );
+        self::dispatch($this->app, $this->sessionId, $this->instruction)
+            ->delay(Carbon::now()->addSeconds(self::TURN_CHECK_SECONDS));
     }
 
     /**
      * Said in place of the generic "could not start": the notice already says what to do, and the generic
-     * one's "start again with /repo" would only be refused the same way. A task run carries it as its
-     * reason instead, which is what the task that started it is blocked with.
+     * one's "start again with /repo" would only be refused the same way.
      */
     private function refuseHeldCheckout(AgentTaskSession $session, CheckoutInUseException $e): void
     {
@@ -295,8 +362,6 @@ class LaunchCodingChatJob implements ShouldQueue
             notify: false,
         )->execute();
 
-        if (! $session->isTaskRun()) {
-            new PostCodingChatMessageAction($session, $notice)->execute();
-        }
+        new PostCodingChatMessageAction($session, $notice)->execute();
     }
 }

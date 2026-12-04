@@ -12,6 +12,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
+use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasAnthropic;
@@ -186,7 +187,7 @@ class AgentProviderService
             unset($parameters['region']);
             $key = self::tenantKey($source, $agent->app, $provider)
                 ?? BedrockClientService::platformKey()
-                ?? self::missingKey($provider);
+                ?? self::missingKey($provider, $agent);
 
             return new KanvasBedrock(
                 BedrockClientService::make($key, $region),
@@ -227,7 +228,7 @@ class AgentProviderService
             $model = $trialKey !== null ? TrialLlmService::model() : $model;
 
             return new KanvasGemini(
-                key: $tenantKey ?? $trialKey ?? self::missingKey($provider),
+                key: $tenantKey ?? $trialKey ?? self::missingKey($provider, $agent),
                 model: $model,
                 parameters: self::withGeminiThinking($parameters, $app, $model),
                 httpClient: $httpClient,
@@ -693,7 +694,7 @@ class AgentProviderService
      */
     private static function requireKey(array $source, Agent $agent, AgentLlmProviderEnum $provider): string
     {
-        return self::tenantKey($source, $agent->app, $provider) ?? self::missingKey($provider);
+        return self::tenantKey($source, $agent->app, $provider) ?? self::missingKey($provider, $agent);
     }
 
     /**
@@ -706,10 +707,24 @@ class AgentProviderService
         return is_string($key) ? Str::trimToNull($key) : null;
     }
 
-    private static function missingKey(AgentLlmProviderEnum $provider): never
+    /**
+     * A config the agent cannot use (another company's, inactive or deleted) is skipped without a word, so
+     * the provider that then has no key is not the one anybody chose: the message says which was skipped.
+     */
+    private static function missingKey(AgentLlmProviderEnum $provider, Agent $agent): never
     {
-        throw new ValidationException(
-            $provider->value . ' API key is not configured for this agent or app.'
+        $skipped = $agent->agent_llm_config_id !== null && self::selectedConfig($agent) === null
+            ? sprintf(
+                ' Agent #%d is set to LLM config #%d, which it cannot use (inactive, deleted or another company\'s),'
+                . ' so it fell back to the app\'s %s provider: pick one of its own company\'s LLM configs.',
+                $agent->getId(),
+                $agent->agent_llm_config_id,
+                $provider->value,
+            )
+            : '';
+
+        throw new AgentModelUnavailableException(
+            $provider->value . ' API key is not configured for this agent or app.' . $skipped
             . ' Set it on the selected LLM config, agent.config.key, or the app '
             . self::appKeySetting($provider)->value . ' setting.'
         );
