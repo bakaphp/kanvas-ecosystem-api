@@ -387,9 +387,12 @@ class MergePeopleAction
         return $filled;
     }
 
+    /**
+     * `blank()` plus `0`: an unset `people_types_id` is stored as 0, and must not keep a real type out.
+     */
     private function isBlank(mixed $value): bool
     {
-        return $value === null || trim((string) $value) === '' || (string) $value === '0';
+        return blank($value) || (string) $value === '0';
     }
 
     /**
