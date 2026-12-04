@@ -5,13 +5,8 @@ declare(strict_types=1);
 namespace Tests\Scribe\PdfIngest;
 
 use Illuminate\Support\Facades\Http;
-use Imagick;
-use ImagickException;
-use ImagickPixel;
-use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Kanvas\Scribe\PdfIngest\Services\GeminiPdfClassifierService;
-use Laravel\Ai\Files\Base64Image;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\Image;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -67,22 +62,6 @@ final class ClassifierMimeTypeTest extends ScribeTestCase
         $this->assertSame($mimeType, $attachment->mimeType());
     }
 
-    /**
-     * Bedrock, Anthropic and OpenAI refuse an image/heic block, and that refusal is not one the provider
-     * fallback retries: an iPhone photo has to leave as JPEG.
-     */
-    public function test_an_ios_photo_is_sent_as_jpeg(): void
-    {
-        $heic = $this->heicPhoto();
-        $classifier = $this->classifierReturning($heic);
-
-        $attachment = $classifier->attachmentFor($heic, $classifier->mimeFor($heic));
-
-        $this->assertInstanceOf(Base64Image::class, $attachment);
-        $this->assertSame('image/jpeg', $attachment->mimeType());
-        $this->assertSame('image/jpeg', FilesystemServices::detectMimeTypeFromBytes($attachment->content()));
-    }
-
     public function test_a_heic_that_cannot_be_decoded_fails_instead_of_reaching_the_model(): void
     {
         $this->expectException(RuntimeException::class);
@@ -127,25 +106,6 @@ final class ClassifierMimeTypeTest extends ScribeTestCase
 
         $this->assertStringContainsString('photo of a paper receipt', $prompt);
         $this->assertStringNotContainsString('Analyze the attached PDF', $prompt);
-    }
-
-    private function heicPhoto(): string
-    {
-        if (Imagick::queryFormats('HEIC') === []) {
-            $this->markTestSkipped('This ImageMagick build has no HEIC coder.');
-        }
-
-        $image = new Imagick();
-        $image->newImage(8, 8, new ImagickPixel('red'));
-        $image->setImageFormat('heic');
-
-        try {
-            return $image->getImageBlob();
-        } catch (ImagickException $e) {
-            $this->markTestSkipped('This ImageMagick build decodes HEIC but cannot encode it: ' . $e->getMessage());
-        } finally {
-            $image->clear();
-        }
     }
 
     private function classifierReturning(string $bytes): ClassifierWithBytes

@@ -4,20 +4,17 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\PdfIngest\Concerns;
 
-use Baka\Support\TempFile;
-use Illuminate\Support\Facades\File as LocalFile;
 use Kanvas\Filesystem\Services\FilesystemServices;
-use Kanvas\Filesystem\Services\ImageConversionService;
+use Kanvas\Intelligence\Agents\Support\ModelImage;
 use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\File;
-use Laravel\Ai\Files\Image;
+use RuntimeException;
 
 /**
- * An image sent as a Document reaches Bedrock as a document block with no format, which it rejects, so
- * each type goes out as its own attachment kind. Bedrock, Anthropic and OpenAI also refuse HEIC/HEIF (an
- * iPhone's default photo) and that refusal is not one the provider fallback retries, so those are sent
- * as JPEG, which every provider reads.
+ * The file types an accounting document may be, and the attachment each goes out as. An image sent as a
+ * Document reaches Bedrock with no format ("Document format is required"); how an image is made one every
+ * provider takes is ModelImage's.
  */
 trait CreatesAiFileAttachments
 {
@@ -48,28 +45,11 @@ trait CreatesAiFileAttachments
 
     protected function attachmentForMimeType(string $bytes, string $mimeType): File
     {
-        return match ($mimeType) {
-            'application/pdf' => Document::fromBase64(base64_encode($bytes), $mimeType),
-            'image/jpeg', 'image/png', 'image/webp' => Image::fromBase64(base64_encode($bytes), $mimeType),
-            'image/heic', 'image/heif' => Image::fromBase64(base64_encode($this->heicAsJpeg($bytes)), 'image/jpeg'),
-            default => throw new UnsupportedDocumentTypeException($mimeType),
-        };
-    }
+        if ($mimeType === 'application/pdf') {
+            return Document::fromBase64(base64_encode($bytes), $mimeType);
+        }
 
-    private function heicAsJpeg(string $bytes): string
-    {
-        return TempFile::using(
-            function (string $source) use ($bytes): string {
-                LocalFile::put($source, $bytes);
-                $converted = ImageConversionService::convertImage($source, 'jpg');
-
-                try {
-                    return LocalFile::get($converted);
-                } finally {
-                    TempFile::delete($converted);
-                }
-            },
-            'heic'
-        );
+        return ModelImage::from($bytes, $mimeType)?->toAttachment()
+            ?? throw new RuntimeException("The {$mimeType} image does not decode, or does not fit the model.");
     }
 }

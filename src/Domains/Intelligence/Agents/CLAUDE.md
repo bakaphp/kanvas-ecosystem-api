@@ -1073,6 +1073,12 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   `ConfigurationEnum::STRUCTURED_READ_MAX_OUTPUT_TOKENS`, kept apart from the agents' `agent_max_output_tokens`
   because the fallback model refuses the value agents run with. In a test fake `StructuredRead`, not
   `StructuredAnonymousAgent`: laravel/ai fakes by exact class.
+- **An image reaches a model only through `ModelImage`** (`Agents/Support`), whichever framework sends it:
+  JPEG, PNG and WebP go as they are, anything else (HEIC, an iPhone photo) goes as JPEG, and anything over
+  Claude's 5 MB / 8000 px is shrunk. Bedrock, Anthropic and OpenAI refuse the rest, and that refusal is not
+  one the provider fallback retries. A PDF is a `Document`; an image sent as one fails on Bedrock with
+  "Document format is required". Neuron (`AttachmentDescriptionService`), laravel/ai chat and the Scribe
+  inbox all use it.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.

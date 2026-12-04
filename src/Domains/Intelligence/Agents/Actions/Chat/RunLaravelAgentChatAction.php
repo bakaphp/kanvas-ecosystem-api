@@ -18,6 +18,7 @@ use Kanvas\Intelligence\Agents\Models\AgentHistory;
 use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
 use Kanvas\Intelligence\Agents\Services\AttachmentFetchService;
+use Kanvas\Intelligence\Agents\Support\ModelImage;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
@@ -25,7 +26,6 @@ use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Files\Audio;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\File;
-use Laravel\Ai\Files\Image;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 
 class RunLaravelAgentChatAction
@@ -193,6 +193,10 @@ class RunLaravelAgentChatAction
             if ($kind === 'text') {
                 $promptBlocks[] = AttachmentDescriptionService::wrapTextForBlock($binary, $mimeType);
             }
+
+            if ($kind === 'image') {
+                $promptBlocks[] = AttachmentFetchService::unavailableNote($url);
+            }
         }
 
         $overBudget = $budget->skippedNote();
@@ -206,12 +210,10 @@ class RunLaravelAgentChatAction
     /** Takes the resolved $kind rather than re-deriving it, so the customer-facing gate can't be bypassed here. */
     private function wrapAttachment(string $binary, string $mimeType, ?string $kind): ?File
     {
-        $base64 = base64_encode($binary);
-
         return match ($kind) {
-            'image' => Image::fromBase64($base64, $mimeType),
-            'audio' => Audio::fromBase64($base64, $mimeType),
-            'pdf' => Document::fromBase64($base64, $mimeType),
+            'image' => ModelImage::from($binary, $mimeType)?->toAttachment(),
+            'audio' => Audio::fromBase64(base64_encode($binary), $mimeType),
+            'pdf' => Document::fromBase64(base64_encode($binary), $mimeType),
             default => null,
         };
     }
