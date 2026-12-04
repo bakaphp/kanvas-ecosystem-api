@@ -23,7 +23,7 @@ use Override;
 
 /**
  * A skill never leaves its app. Inside it, a skill is shared by every company (`companies_id = 0`) or
- * belongs to one. `definition` is `{instructions, files: {path: content}}`, the SKILL.md shape.
+ * belongs to one. `definition` is `{instructions, files: {path: content}, tools: [name]}`.
  *
  * @property int $id
  * @property string $uuid
@@ -62,6 +62,8 @@ class Skill extends BaseModel
 
     /** The file list rides every first load. */
     public const int MAX_FILES = 10;
+
+    public const int MAX_TOOLS = 20;
 
     /** Loading every file in one turn stays well inside the turn's tool-output budget. */
     public const int MAX_PACKAGE_LENGTH = 60000;
@@ -176,6 +178,21 @@ class Skill extends BaseModel
     public function instructions(): string
     {
         return trim((string) ($this->definition['instructions'] ?? ''));
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function declaredTools(): array
+    {
+        $tools = $this->definition['tools'] ?? [];
+        if (! is_array($tools) || ! array_is_list($tools)) {
+            return [];
+        }
+
+        $tools = array_map('trim', array_filter($tools, 'is_string'));
+
+        return array_values(array_unique(array_filter($tools, static fn (string $tool): bool => $tool !== '')));
     }
 
     /** Admin edits may keep the version; grant counters and timestamps do not change the procedure. */
