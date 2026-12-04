@@ -224,6 +224,10 @@ answers as the owning agent through `Communication::reply()`.
   quote alone is not enough: `What do you mean by "…"` quotes us too. A wording the class does not know
   is answered as a message, and so is a quote followed by more words: answering a reaction is a
   nuisance, ignoring a customer's question is not.
+  Gmail mails a reaction as a reply: the emoji, then `<name> reacted via Gmail <link>`
+  (`MessageReaction::isEmailReaction()`). The wording is in the reader's language, so the match is the
+  emoji and the link's `emojireactionemail` tag, whole. A reaction that lands in the same burst as a
+  real reply is answered with it, once.
 - Every other channel that fires the event (Microsoft email) has no connection on its messages, so
   the activity skips it. A rule a tenant wrote on the event still hears every turn.
 - Ownership is read from the agent (`sms_config.phone_number`, `whatsapp_config.phone_number`) by the

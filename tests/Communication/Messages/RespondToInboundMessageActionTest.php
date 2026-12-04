@@ -70,6 +70,9 @@ final class RespondToInboundMessageActionTest extends TestCase
 
     private const string ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
+    private const string GMAIL_REACTION = "💖\n\nAna Pérez reacted via Gmail <https://www.google.com/gmail/about/"
+        . '?utm_source=gmail-in-product&utm_medium=et&utm_campaign=emojireactionemail#app>';
+
     private FakeTransport $transport;
 
     protected function setUp(): void
@@ -243,6 +246,56 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $this->assertArrayNotHasKey('skipped', $result);
         $this->assertCount(2, $this->transport->sent);
+    }
+
+    public function testAGmailReactionIsFiledAndNotAnswered(): void
+    {
+        $connection = $this->connection('fake', 'sales@kanvas.test');
+        [$channel, $reaction] = $this->emailOn(
+            $connection,
+            'ana@customer.test',
+            'Re: Your quote',
+            self::GMAIL_REACTION
+        );
+        $this->own($connection, $this->agent(SalesNeuronAgentStub::class));
+
+        [$activity, $result] = $this->runActivity($channel, $reaction);
+
+        $this->assertTrue($result['skipped']);
+        $this->assertSame('reaction', $result['message']);
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertTrue($reaction->hasTag(['communication-reaction']));
+        $this->assertSame([], $this->transport->sent);
+    }
+
+    /**
+     * Gmail sends the reaction in the same second as the reply it sits under; the burst makes them
+     * one turn, and that turn has a reply in it to answer.
+     */
+    public function testAReplyAndItsGmailReactionInOneBurstAreAnsweredOnce(): void
+    {
+        $connection = $this->connection('fake', 'sales@kanvas.test');
+        [$channel, $reply, $lead] = $this->emailOn(
+            $connection,
+            'ana@customer.test',
+            'Re: Your quote',
+            'No problem at all.  Thank you so much'
+        );
+        $reaction = $this->fileInConversation(
+            $channel,
+            $lead,
+            'fake-email',
+            [...$reply->message, 'content' => self::GMAIL_REACTION]
+        );
+        $this->own($connection, $this->agent(SalesNeuronAgentStub::class));
+
+        [, $result] = $this->runActivity($channel, $reply, [
+            'burst_text' => $reply->contentText() . "\n" . $reaction->contentText(),
+            'burst_message_ids' => [$reply->getId(), $reaction->getId()],
+        ]);
+
+        $this->assertArrayNotHasKey('skipped', $result);
+        $this->assertCount(1, $this->transport->sent);
     }
 
     public function testTheActivityAnswersAsTheOwnerAndIsNeverRetried(): void
@@ -905,8 +958,12 @@ final class RespondToInboundMessageActionTest extends TestCase
     /**
      * @return array{Channel, Message, Lead}
      */
-    private function emailOn(Connection $connection, string $from, string $subject = 'Availability'): array
-    {
+    private function emailOn(
+        Connection $connection,
+        string $from,
+        string $subject = 'Availability',
+        string $text = 'Is it still available?'
+    ): array {
         $lead = $this->leadOf($this->personWithCellphone('+1809555' . random_int(1000, 9999)));
         $channel = $this->conversationChannel($lead, 'fake-email-');
 
@@ -915,7 +972,7 @@ final class RespondToInboundMessageActionTest extends TestCase
             $lead,
             'fake-email',
             [
-                'content' => 'Is it still available?',
+                'content' => $text,
                 'from_me' => false,
                 'chat_jid' => $from,
                 'raw_data' => ['sender' => $from, 'recipient' => $connection->account_key, 'subject' => $subject],
