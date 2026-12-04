@@ -311,14 +311,14 @@ class CreateLeadsFromReceiverJobTest extends TestCase
         $this->assertSame('Flat Post', trim($lead->title));
         $this->assertSame('Flat', $lead->people->firstname);
         $this->assertSame('Post', $lead->people->lastname);
-        $this->assertSame($email, $lead->email);
+        $this->assertSame(Str::lower($email), $lead->email, 'emails are stored lowercased');
         $this->assertSame('3902394230', $lead->phone);
 
         $contactsByType = $lead->people->contacts
             ->groupBy('contacts_types_id')
             ->map(fn ($group) => $group->pluck('value')->all());
 
-        $this->assertContains($email, $contactsByType[ContactTypeEnum::EMAIL->value] ?? []);
+        $this->assertContains(Str::lower($email), $contactsByType[ContactTypeEnum::EMAIL->value] ?? []);
         $this->assertContains('3902394230', $contactsByType[ContactTypeEnum::PHONE->value] ?? []);
 
         $this->assertSame('Acme Lending', $lead->get('Company'));
