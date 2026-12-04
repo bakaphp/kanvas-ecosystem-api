@@ -19,6 +19,32 @@ use Throwable;
 
 class MergePeopleAction
 {
+    /**
+     * Columns the source may fill on the target when the target's are blank.
+     */
+    private const array FILLABLE_WHEN_EMPTY = [
+        'firstname',
+        'middlename',
+        'lastname',
+        'dob',
+        'people_types_id',
+        'license_number',
+        'license_expiration_date',
+        'license_state',
+        'google_contact_id',
+        'apple_contact_id',
+        'facebook_contact_id',
+    ];
+
+    /**
+     * CRM tables whose rows simply follow the survivor: table => its people column.
+     */
+    private const array REPOINTED_PEOPLE_COLUMNS = [
+        'leads' => 'people_id',
+        'deals' => 'people_id',
+        'leads_participants' => 'peoples_id',
+    ];
+
     public function __construct(
         public readonly People $source,
         public readonly People $target,
@@ -51,39 +77,41 @@ class MergePeopleAction
 
         $sourceId = (int) $this->source->id;
         $targetId = (int) $this->target->id;
-        $crmSchema = DB::connection('crm')->getSchemaBuilder();
-
         $guildRewrittenCount = 0;
 
-        if ($crmSchema->hasTable('leads') && $crmSchema->hasColumn('leads', 'people_id')) {
-            $guildRewrittenCount += DB::connection('crm')->table('leads')
-                ->where('people_id', $sourceId)
-                ->update(['people_id' => $targetId]);
+        foreach (self::REPOINTED_PEOPLE_COLUMNS as $table => $column) {
+            $guildRewrittenCount += DB::connection('crm')->table($table)
+                ->where($column, $sourceId)
+                ->update([$column => $targetId]);
         }
 
-        if ($crmSchema->hasTable('deals') && $crmSchema->hasColumn('deals', 'people_id')) {
-            $guildRewrittenCount += DB::connection('crm')->table('deals')
-                ->where('people_id', $sourceId)
-                ->update(['people_id' => $targetId]);
-        }
+        // Read before anything moves: the companies the survivor works at now, and the job the
+        // discarded profile held, so that job is kept as history instead of overwriting them.
+        $targetOrganizationIds = $this->currentOrganizationIds($targetId);
+        $sourcePosition = $this->positionOf($this->source);
+        $sourceEventDates = $this->eventDatesOf($sourceId);
 
-        if ($crmSchema->hasTable('leads_participants') && $crmSchema->hasColumn('leads_participants', 'peoples_id')) {
-            $guildRewrittenCount += DB::connection('crm')->table('leads_participants')
-                ->where('peoples_id', $sourceId)
-                ->update(['peoples_id' => $targetId]);
-        }
-
-        $employmentHistoryRebound = $this->rebindEmploymentHistory($sourceId, $targetId);
-        $organizationsPeoplesRebound = $this->rebindOrganizationsPeoples($sourceId, $targetId);
+        $employmentHistoryRebound = $this->rebindEmploymentHistory($sourceId, $targetId, $targetOrganizationIds);
+        [$organizationsPeoplesRebound, $employmentHistoryCreated] = $this->rebindOrganizationsPeoples(
+            $sourceId,
+            $targetId,
+            $targetOrganizationIds,
+            $sourcePosition,
+            $sourceEventDates,
+        );
         $contactsTransferred = $this->transferContacts($sourceId, $targetId);
         $addressesTransferred = $this->transferAddresses($sourceId, $targetId);
         $customFieldsAdopted = $this->adoptCustomFields();
+        $attributesFilled = $this->fillEmptyAttributes();
+        $eventRecordsRebound = $this->rebindEventRecords($sourceId, $targetId);
 
         $this->source->is_deleted = true;
-        if ($crmSchema->hasColumn($this->source->getTable(), 'merged_into_people_id')) {
-            $this->source->merged_into_people_id = $targetId;
-        }
+        $this->source->merged_into_people_id = $targetId;
         $this->source->save();
+
+        // Saved even when nothing is dirty: `saved` re-renders every derived row keyed to the
+        // survivor, including the registrations it inherited above.
+        $this->target->save();
 
         $this->recordMergeEvent(
             $sourceId,
@@ -94,6 +122,9 @@ class MergePeopleAction
             $contactsTransferred,
             $addressesTransferred,
             $customFieldsAdopted,
+            $employmentHistoryCreated,
+            $attributesFilled,
+            $eventRecordsRebound,
         );
 
         new MarkDuplicateGroupsResolvedAction(
@@ -119,10 +150,13 @@ class MergePeopleAction
     }
 
     /**
-     * Move every (source, organizations_id) row to (target, organizations_id). When the target
-     * already has a row for the same org+position, the source row is deleted.
+     * Move every source employment-history row to the target. When the target already has a row for
+     * the same org+position, the source row is deleted. A row the source marked current (status 1)
+     * at a company the survivor does not work at becomes a past job: the survivor's job wins.
+     *
+     * @param array<int, int> $targetOrganizationIds
      */
-    private function rebindEmploymentHistory(int $sourceId, int $targetId): int
+    private function rebindEmploymentHistory(int $sourceId, int $targetId, array $targetOrganizationIds): int
     {
         $rebound = 0;
         $sourceRows = DB::connection('crm')->table('peoples_employment_history')
@@ -130,21 +164,22 @@ class MergePeopleAction
             ->get();
 
         foreach ($sourceRows as $row) {
-            $existingOnTarget = DB::connection('crm')->table('peoples_employment_history')
-                ->where('peoples_id', $targetId)
-                ->where('organizations_id', $row->organizations_id)
-                ->where('position', $row->position)
-                ->exists();
-
-            if ($existingOnTarget) {
+            if ($this->targetHasEmployment($targetId, (int) $row->organizations_id, (string) $row->position)) {
                 DB::connection('crm')->table('peoples_employment_history')->where('id', $row->id)->delete();
 
                 continue;
             }
 
+            $changes = ['peoples_id' => $targetId];
+            if ((int) $row->status === 1
+                && $targetOrganizationIds !== []
+                && ! in_array((int) $row->organizations_id, $targetOrganizationIds, true)) {
+                $changes['status'] = 0;
+            }
+
             DB::connection('crm')->table('peoples_employment_history')
                 ->where('id', $row->id)
-                ->update(['peoples_id' => $targetId]);
+                ->update($changes);
             $rebound++;
         }
 
@@ -152,35 +187,212 @@ class MergePeopleAction
     }
 
     /**
-     * Move every (source, organizations_id) row to (target, organizations_id). When the target
-     * already has the same organizations_id, the source row is deleted (no need to keep a
-     * duplicate pivot row).
+     * The source's company links. When the target has no company, the source's become the
+     * target's (a blank is filled). Otherwise the target keeps its own: each source company — or
+     * the same company under a different position — is recorded as a past job in the target's
+     * employment history, and the source's link is dropped.
+     *
+     * @param array<int, int> $targetOrganizationIds
+     * @param array{first: ?string, last: ?string} $sourceEventDates
+     *
+     * @return array{0: int, 1: int} [links rebound, history rows created]
      */
-    private function rebindOrganizationsPeoples(int $sourceId, int $targetId): int
-    {
+    private function rebindOrganizationsPeoples(
+        int $sourceId,
+        int $targetId,
+        array $targetOrganizationIds,
+        string $sourcePosition,
+        array $sourceEventDates,
+    ): array {
         $rebound = 0;
+        $historyCreated = 0;
+        $targetPosition = $this->positionOf($this->target);
         $sourceRows = OrganizationPeople::query()
             ->where('peoples_id', $sourceId)
             ->get();
 
         foreach ($sourceRows as $row) {
-            $existingOnTarget = OrganizationPeople::query()
-                ->where('peoples_id', $targetId)
-                ->where('organizations_id', $row->organizations_id)
-                ->first();
+            $organizationId = (int) $row->organizations_id;
 
-            if ($existingOnTarget !== null) {
-                $row->delete();
+            if ($targetOrganizationIds === []) {
+                $alreadyLinked = OrganizationPeople::query()
+                    ->where('peoples_id', $targetId)
+                    ->where('organizations_id', $organizationId)
+                    ->exists();
+
+                if ($alreadyLinked) {
+                    $row->delete();
+
+                    continue;
+                }
+
+                $row->peoples_id = $targetId;
+                $row->save();
+                $rebound++;
 
                 continue;
             }
 
-            $row->peoples_id = $targetId;
-            $row->save();
-            $rebound++;
+            $sameJob = in_array($organizationId, $targetOrganizationIds, true)
+                && ($sourcePosition === '' || $this->samePosition($sourcePosition, $targetPosition));
+
+            if (! $sameJob && ! $this->targetHasEmployment($targetId, $organizationId, $sourcePosition)) {
+                $this->recordPastEmployment(
+                    $targetId,
+                    $organizationId,
+                    $sourcePosition,
+                    $row->created_at,
+                    $sourceEventDates,
+                );
+                $historyCreated++;
+            }
+
+            $row->delete();
+        }
+
+        return [$rebound, $historyCreated];
+    }
+
+    /**
+     * Dated by the best evidence of when they were there: the events attended under the discarded
+     * profile, else when that profile was linked to the company or created.
+     *
+     * @param array{first: ?string, last: ?string} $sourceEventDates
+     */
+    private function recordPastEmployment(
+        int $targetId,
+        int $organizationId,
+        string $position,
+        mixed $linkedAt,
+        array $sourceEventDates,
+    ): void {
+        $starts = array_map(
+            fn (string $date): string => substr($date, 0, 10),
+            array_filter([
+                $sourceEventDates['first'],
+                $linkedAt !== null ? (string) $linkedAt : null,
+                $this->source->created_at !== null ? (string) $this->source->created_at : null,
+            ]),
+        );
+        sort($starts);
+        $now = date('Y-m-d H:i:s');
+
+        DB::connection('crm')->table('peoples_employment_history')->insert([
+            'apps_id' => (int) $this->target->apps_id,
+            'peoples_id' => $targetId,
+            'organizations_id' => $organizationId,
+            'position' => $position,
+            'start_date' => $starts[0] ?? date('Y-m-d'),
+            'end_date' => $sourceEventDates['last'] !== null ? substr($sourceEventDates['last'], 0, 10) : null,
+            'status' => 0,
+            'is_deleted' => 0,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
+    private function targetHasEmployment(int $targetId, int $organizationId, string $position): bool
+    {
+        return DB::connection('crm')->table('peoples_employment_history')
+            ->where('peoples_id', $targetId)
+            ->where('organizations_id', $organizationId)
+            ->pluck('position')
+            ->contains(fn ($existing): bool => $this->samePosition((string) $existing, $position));
+    }
+
+    private function samePosition(string $a, string $b): bool
+    {
+        return mb_strtolower(trim($a)) === mb_strtolower(trim($b));
+    }
+
+    /**
+     * @return array<int, int>
+     */
+    private function currentOrganizationIds(int $peopleId): array
+    {
+        return OrganizationPeople::query()
+            ->where('peoples_id', $peopleId)
+            ->pluck('organizations_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+    }
+
+    private function positionOf(People $people): string
+    {
+        return trim((string) ($people->get('position') ?? $people->get('title') ?? ''));
+    }
+
+    /**
+     * First and last date of the events this person registered in.
+     *
+     * @return array{first: ?string, last: ?string}
+     */
+    private function eventDatesOf(int $peopleId): array
+    {
+        $range = DB::connection('event')->table('event_version_participants as evp')
+            ->join('participants as pt', 'pt.id', '=', 'evp.participant_id')
+            ->join('event_versions as ev', 'ev.id', '=', 'evp.event_version_id')
+            ->where('pt.people_id', $peopleId)
+            ->where('pt.apps_id', (int) $this->source->apps_id)
+            ->where('pt.companies_id', (int) $this->source->companies_id)
+            ->where('evp.is_deleted', 0)
+            ->whereNotNull('ev.start_at')
+            ->selectRaw('MIN(ev.start_at) as first_at, MAX(COALESCE(ev.end_at, ev.start_at)) as last_at')
+            ->first();
+
+        return [
+            'first' => $range?->first_at !== null ? (string) $range->first_at : null,
+            'last' => $range?->last_at !== null ? (string) $range->last_at : null,
+        ];
+    }
+
+    /**
+     * The source's event participations and facilitator records move to the survivor, so every
+     * registration, attendance, pass and certificate keyed to them follows.
+     */
+    private function rebindEventRecords(int $sourceId, int $targetId): int
+    {
+        $rebound = 0;
+
+        foreach (['participants', 'facilitators'] as $table) {
+            $rebound += DB::connection('event')->table($table)
+                ->where('people_id', $sourceId)
+                ->where('apps_id', (int) $this->target->apps_id)
+                ->where('companies_id', (int) $this->target->companies_id)
+                ->update(['people_id' => $targetId]);
         }
 
         return $rebound;
+    }
+
+    /**
+     * Fill the target's blank columns from the source. The survivor's own values always win.
+     */
+    private function fillEmptyAttributes(): int
+    {
+        $filled = 0;
+
+        foreach (self::FILLABLE_WHEN_EMPTY as $column) {
+            $current = $this->target->getAttribute($column);
+            $incoming = $this->source->getAttribute($column);
+
+            if (! $this->isBlank($current) || $this->isBlank($incoming)) {
+                continue;
+            }
+
+            $this->target->setAttribute($column, $incoming);
+            $filled++;
+        }
+
+        return $filled;
+    }
+
+    /**
+     * `blank()` plus `0`: an unset `people_types_id` is stored as 0, and must not keep a real type out.
+     */
+    private function isBlank(mixed $value): bool
+    {
+        return blank($value) || (string) $value === '0';
     }
 
     /**
@@ -190,19 +402,26 @@ class MergePeopleAction
     private function transferContacts(int $sourceId, int $targetId): int
     {
         $transferred = 0;
+        $contactKey = fn (Contact $c): string => Contact::normalizeValue($c->value, $c->contacts_types_id)
+            . '_' . $c->contacts_types_id;
 
-        $existingTargetKeys = Contact::query()
+        $targetContacts = Contact::query()
             ->where('peoples_id', $targetId)
-            ->get(['value', 'contacts_types_id'])
-            ->map(fn ($c) => Contact::normalizeValue($c->value, $c->contacts_types_id) . '_' . $c->contacts_types_id)
-            ->all();
+            ->get()
+            ->keyBy($contactKey);
 
         $sourceContacts = Contact::query()->where('peoples_id', $sourceId)->get();
 
         foreach ($sourceContacts as $contact) {
-            $key = Contact::normalizeValue($contact->value, $contact->contacts_types_id) . '_' . $contact->contacts_types_id;
+            $key = $contactKey($contact);
+            $twin = $targetContacts->get($key);
 
-            if (in_array($key, $existingTargetKeys, true)) {
+            if ($twin !== null) {
+                // Consent outlives the duplicate: an opt-out on the discarded copy binds the survivor's.
+                if ($contact->isOptedOut() && ! $twin->isOptedOut()) {
+                    $twin->opOut();
+                }
+
                 $contact->delete();
 
                 continue;
@@ -210,7 +429,7 @@ class MergePeopleAction
 
             $contact->peoples_id = $targetId;
             $contact->save();
-            $existingTargetKeys[] = $key;
+            $targetContacts->put($key, $contact);
             $transferred++;
         }
 
@@ -330,6 +549,9 @@ class MergePeopleAction
         int $contactsTransferred,
         int $addressesTransferred,
         int $customFieldsAdopted,
+        int $employmentHistoryCreated,
+        int $attributesFilled,
+        int $eventRecordsRebound,
     ): void {
         try {
             new AppendEventAction(
@@ -354,6 +576,9 @@ class MergePeopleAction
                         'contacts_transferred' => $contactsTransferred,
                         'addresses_transferred' => $addressesTransferred,
                         'custom_fields_adopted' => $customFieldsAdopted,
+                        'employment_history_created' => $employmentHistoryCreated,
+                        'attributes_filled' => $attributesFilled,
+                        'event_records_rebound' => $eventRecordsRebound,
                     ],
                 ),
             )->execute();
