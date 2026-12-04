@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents;
 
 use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
+use NeuronAI\Chat\Enums\SourceType;
+use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
+use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use Tests\TestCase;
 
 /**
@@ -22,6 +25,18 @@ class AttachmentBudgetServiceTest extends TestCase
         $this->assertTrue($budget->admits('a.png', 600));
         $this->assertTrue($budget->admits('b.png', 400));
         $this->assertFalse($budget->admits('c.png', 1));
+    }
+
+    /** A binary block is charged its decoded size, a text block its length. */
+    public function testABlockIsChargedWhatTheProviderIsSent(): void
+    {
+        $budget = new AttachmentBudgetService(1000);
+
+        $image = new ImageContent(base64_encode(str_repeat('x', 600)), SourceType::BASE64, 'image/png');
+
+        $this->assertTrue($budget->admitsBlock('a.png', $image));
+        $this->assertTrue($budget->admitsBlock('b.csv', new TextContent(str_repeat('y', 400))));
+        $this->assertFalse($budget->admitsBlock('c.csv', new TextContent('z')));
     }
 
     /** A file bigger than the whole budget is skipped, not allowed through as a special case. */

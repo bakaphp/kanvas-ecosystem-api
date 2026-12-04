@@ -24,6 +24,9 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\Concerns\RemembersConversations;
 use Laravel\Ai\Files\Audio;
+use Laravel\Ai\Files\Base64Audio;
+use Laravel\Ai\Files\Base64Document;
+use Laravel\Ai\Files\Base64Image;
 use Laravel\Ai\Files\Document;
 use Laravel\Ai\Files\File;
 use Laravel\Ai\Responses\StructuredAgentResponse;
@@ -176,22 +179,24 @@ class RunLaravelAgentChatAction
                 continue;
             }
 
-            if (! $budget->admits($url, strlen($binary))) {
-                continue;
-            }
-
             $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
             $kind = AttachmentDescriptionService::nativeKind($mimeType, $allowStructuredText);
             $file = $this->wrapAttachment($binary, $mimeType, $kind);
 
             if ($file !== null) {
-                $attachments[] = $file;
+                if ($budget->admitsBase64($url, $file->base64)) {
+                    $attachments[] = $file;
+                }
 
                 continue;
             }
 
             if ($kind === 'text') {
-                $promptBlocks[] = AttachmentDescriptionService::wrapTextForBlock($binary, $mimeType);
+                $block = AttachmentDescriptionService::wrapTextForBlock($binary, $mimeType);
+
+                if ($budget->admits($url, strlen($block))) {
+                    $promptBlocks[] = $block;
+                }
             }
 
             if ($kind === 'image') {
@@ -208,8 +213,11 @@ class RunLaravelAgentChatAction
     }
 
     /** Takes the resolved $kind rather than re-deriving it, so the customer-facing gate can't be bypassed here. */
-    private function wrapAttachment(string $binary, string $mimeType, ?string $kind): ?File
-    {
+    private function wrapAttachment(
+        string $binary,
+        string $mimeType,
+        ?string $kind
+    ): Base64Image|Base64Audio|Base64Document|null {
         return match ($kind) {
             'image' => ModelImage::from($binary, $mimeType)?->toAttachment(),
             'audio' => Audio::fromBase64(base64_encode($binary), $mimeType),
