@@ -127,8 +127,9 @@ class CreateLeadWithZohoDuplicateCheckJob extends CreateLeadsFromReceiverJob
 
     /**
      * Saved without workflows: the regular Zoho push rewrites every mapped field from the Kanvas copy,
-     * and the Zoho lead may have been edited since. That push also rebuilds Description, so the origin
-     * line goes on both sides. The custom field covers a matched lead whose first push is still queued.
+     * and the Zoho lead may have been edited since. The origin line goes on both sides: the push only
+     * fills an empty Zoho Description, so Zoho's own copy is appended to here. The custom field covers a
+     * matched lead whose first push is still queued.
      */
     private function reassignExistingLead(LeadReceiver $leadReceiver, ?string $zohoOwnerId): array
     {

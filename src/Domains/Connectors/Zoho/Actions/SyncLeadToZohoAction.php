@@ -114,6 +114,12 @@ class SyncLeadToZohoAction
             } else {
                 $zohoLeadInfo = $leadModule->get((string) $zohoLeadId)->getData();
                 if (! empty($zohoLeadInfo)) {
+                    // Reps keep their notes in Description in Zoho and they rarely reach Kanvas, so a
+                    // push would replace them with the Kanvas copy. Kanvas only fills an empty one.
+                    if (Str::trimToNull((string) ($zohoLeadInfo['Description'] ?? '')) !== null) {
+                        unset($zohoData['Description']);
+                    }
+
                     $zohoData = $this->updateChangedFields(
                         $leadModule,
                         $lead,
