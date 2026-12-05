@@ -16,7 +16,8 @@ use Override;
 #[WorkflowAction(
     name: 'Zoho Deal Updates Lead Status',
     description: 'Receiver that moves a Kanvas lead\'s status when its Zoho deal changes, so the pipeline '
-        . 'reflects what sales did in Zoho. Inbound one-way, status only.',
+        . 'reflects what sales did in Zoho, and keeps the deal\'s amount and closing date on the lead. '
+        . 'Inbound one-way.',
     integration: IntegrationsEnum::ZOHO,
 )]
 class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
@@ -25,7 +26,6 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
     public function execute(): array
     {
         $zohoDealId = $this->webhookRequest->payload['DealID'] ?? null;
-        //$memberNumber = $this->webhookRequest->payload['MemberNumber'] ?? null;
 
         if ($zohoDealId === null) {
             return [
@@ -33,9 +33,7 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
             ];
         }
 
-        $zohoCrm = Client::getInstance($this->receiver->app, $this->receiver->company);
-
-        $zohoDealInfo = $zohoCrm->deals->get((string) $zohoDealId)->getData();
+        $zohoDealInfo = $this->fetchDeal((string) $zohoDealId);
 
         if (empty($zohoDealInfo)) {
             return [
@@ -43,13 +41,6 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
                 'zoho_data' => $zohoDealInfo,
             ];
         }
-
-        /*   $zohoLead = $zohoCrm->leads->update(
-              (string) $zohoLeadId,
-              [
-                  'Description' => 'Lead updated via webhook',
-              ]
-          ); */
 
         $dealDescription = $zohoDealInfo['Description'] ?? 'No Description';
         $agentNotes = $zohoDealInfo['Agent_Notes'] ?? 'No Agent Notes';
@@ -67,7 +58,7 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
         /**
          * @todo  make this dynamic to find the lead by other custom fields
          */
-        $lead = Lead::getByCustomField(
+        $lead = Lead::getByCustomFieldTransactionSafe(
             CustomFieldEnum::ZOHO_LEAD_ID->value,
             (string) $leadId,
             $this->receiver->company
@@ -87,29 +78,54 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
             ];
         }
 
-        if ($lead) {
-            $lead->set('agent_notes', $agentNotes);
-            $lead->set('uw_notes', $userWritingNotes);
-            $lead->description = $dealDescription;
+        $lead->set('agent_notes', $agentNotes);
+        $lead->set('uw_notes', $userWritingNotes);
+        $this->syncDealOutcome($lead, $zohoDealInfo);
+        $lead->description = $dealDescription;
 
-            $leadStatus = LeadStatus::firstOrCreate(
-                [
-                    'name' => $dealStage,
-                ],
-                [
-                    'is_default' => 0,
-                ]
-            );
+        $leadStatus = LeadStatus::firstOrCreate(
+            [
+                'name' => $dealStage,
+            ],
+            [
+                'is_default' => 0,
+            ]
+        );
 
-            $lead->leads_status_id = $leadStatus->id;
-            $lead->saveOrFail();
-        }
+        $lead->leads_status_id = $leadStatus->id;
+        $lead->saveOrFail();
 
         return [
             'message' => 'Zoho Lead updated from Deal webhook successfully',
             'zoho_info' => $zohoDealInfo,
-            'lead_id' => $lead->id ?? null,
-            'lead' => $lead?->toArray() ?? null,
+            'lead_id' => $lead->id,
+            'lead' => $lead->toArray(),
         ];
+    }
+
+    protected function fetchDeal(string $zohoDealId): array
+    {
+        return Client::getInstance($this->receiver->app, $this->receiver->company)
+            ->deals
+            ->get($zohoDealId)
+            ->getData();
+    }
+
+    /**
+     * Each set() is a Redis write, a DB upsert and a workflow event, so a deal that never had an amount
+     * or date writes nothing.
+     */
+    protected function syncDealOutcome(Lead $lead, array $zohoDealInfo): void
+    {
+        $outcome = [
+            CustomFieldEnum::ZOHO_DEAL_AMOUNT->value => $zohoDealInfo['Amount'] ?? null,
+            CustomFieldEnum::ZOHO_DEAL_CLOSING_DATE->value => $zohoDealInfo['Closing_Date'] ?? null,
+        ];
+
+        foreach ($outcome as $key => $value) {
+            if ($value !== null || $lead->get($key) !== null) {
+                $lead->set($key, $value);
+            }
+        }
     }
 }
