@@ -138,6 +138,16 @@ trait ScalarCoercionTrait
     }
 
     /**
+     * A string or number, trimmed. Blank is null, and so is a bool or an array, which are never text.
+     */
+    protected static function nullableText(mixed $value): ?string
+    {
+        return is_string($value) || is_int($value) || is_float($value)
+            ? Str::trimToNull((string) $value)
+            : null;
+    }
+
+    /**
      * A yes/no answer as a form sends it: true / false, 1 / 0, "yes" / "no", "on" / "off".
      * Missing, blank or unreadable is null, so a caller can omit it rather than send false;
      * `filter_var` alone reads a blank string as false.

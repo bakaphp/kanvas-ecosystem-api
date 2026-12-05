@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Filesystem\Services;
 
 use Baka\Support\Str;
+use Baka\Traits\ScalarCoercionTrait;
 use Baka\Validations\Date;
 
 /**
@@ -15,6 +16,8 @@ use Baka\Validations\Date;
  */
 final class FilesystemRowMapper
 {
+    use ScalarCoercionTrait;
+
     private const array EXPRESSIONS = ['$concat', '$coalesce', '$map'];
 
     public static function isExpression(mixed $value): bool
@@ -52,14 +55,14 @@ final class FilesystemRowMapper
      */
     public static function resolveText(mixed $template, array $row): ?string
     {
-        return self::text(self::resolve($template, $row));
+        return self::nullableText(self::resolve($template, $row));
     }
 
     private static function concat(array $expression, array $row): string
     {
         $parts = [];
         foreach ((array) $expression['$concat'] as $part) {
-            $text = self::text(self::resolve($part, $row));
+            $text = self::nullableText(self::resolve($part, $row));
             if ($text !== null) {
                 $parts[] = $text;
             }
@@ -87,7 +90,7 @@ final class FilesystemRowMapper
 
     private static function lookup(array $expression, array $row): mixed
     {
-        $key = Str::lowerTrim(self::text(self::resolve($expression['$map'], $row)));
+        $key = Str::lowerTrim(self::nullableText(self::resolve($expression['$map'], $row)));
 
         $values = [];
         foreach ((array) ($expression['values'] ?? []) as $from => $to) {
@@ -95,12 +98,5 @@ final class FilesystemRowMapper
         }
 
         return array_key_exists($key, $values) ? $values[$key] : ($expression['default'] ?? null);
-    }
-
-    private static function text(mixed $value): ?string
-    {
-        return is_string($value) || is_int($value) || is_float($value)
-            ? Str::trimToNull((string) $value)
-            : null;
     }
 }

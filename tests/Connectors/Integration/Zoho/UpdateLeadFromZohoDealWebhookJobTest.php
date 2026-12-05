@@ -80,6 +80,58 @@ final class UpdateLeadFromZohoDealWebhookJobTest extends TestCase
         $this->assertSame('2026-12-04', $lead->get(CustomFieldEnum::ZOHO_DEAL_CLOSING_DATE->value));
     }
 
+    public function testAnEmptyDealNoteLeavesTheLeadsNotesAlone(): void
+    {
+        $this->lead->description = 'Time In Business (Months): 19';
+        $this->lead->saveQuietly();
+        $this->lead->set('agent_notes', 'Best time to call: mornings');
+
+        $this->runWebhook(['Stage' => 'In Underwriting']);
+
+        $lead = $this->lead->fresh();
+        $this->assertSame('Time In Business (Months): 19', $lead->description);
+        $this->assertSame('Best time to call: mornings', $lead->get('agent_notes'));
+        $this->assertNull($lead->get('uw_notes'));
+    }
+
+    public function testADealNoteGoesBelowTheLeadsOwnAndIsNotAddedTwice(): void
+    {
+        $this->lead->set('agent_notes', 'Best time to call: mornings');
+
+        $this->runWebhook(['Stage' => 'In Underwriting', 'Agent_Notes' => 'Sent to TORO']);
+        $this->runWebhook(['Stage' => 'Paid - Won', 'Agent_Notes' => 'Sent to TORO']);
+
+        $this->assertSame("Best time to call: mornings\n\nSent to TORO", $this->lead->fresh()->get('agent_notes'));
+    }
+
+    public function testAnEditedDealNoteReplacesItsEarlierCopy(): void
+    {
+        $this->lead->set('agent_notes', 'Best time to call: mornings');
+
+        $this->runWebhook(['Agent_Notes' => 'Sent to TORO']);
+        $this->runWebhook(['Agent_Notes' => 'Sent to TORO, approved 25k']);
+
+        $this->assertSame(
+            "Best time to call: mornings\n\nSent to TORO, approved 25k",
+            $this->lead->fresh()->get('agent_notes')
+        );
+    }
+
+    public function testALeadWithNoNoteTakesTheDealsAndAKnownNoteIsNotRepeated(): void
+    {
+        $this->lead->description = 'Purchase vehicle for the business';
+        $this->lead->saveQuietly();
+
+        $this->runWebhook([
+            'Underwriter_Notes1' => 'Approved',
+            'Description' => 'Purchase vehicle for the business',
+        ]);
+
+        $lead = $this->lead->fresh();
+        $this->assertSame('Approved', $lead->get('uw_notes'));
+        $this->assertSame('Purchase vehicle for the business', $lead->description);
+    }
+
     private function runWebhook(array $deal): array
     {
         $receiver = ReceiverWebhook::factory()->create([
@@ -99,7 +151,7 @@ final class UpdateLeadFromZohoDealWebhookJobTest extends TestCase
             'results' => [],
         ]);
 
-        $zohoDeal = ['ZCRM_Lead_ID' => $this->zohoLeadId, ...$deal];
+        $zohoDeal = ['ZCRM_Lead_ID' => $this->zohoLeadId, 'Stage' => 'In Underwriting', ...$deal];
 
         $job = new class ($call, $zohoDeal) extends UpdateLeadFromZohoDealWebhookJob {
             public function __construct(ReceiverWebhookCall $call, private readonly array $zohoDeal)

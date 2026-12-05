@@ -32,6 +32,11 @@ enum CustomFieldEnum: string
      */
     case ZOHO_DEAL_AMOUNT = 'ZOHO_DEAL_AMOUNT';
     case ZOHO_DEAL_CLOSING_DATE = 'ZOHO_DEAL_CLOSING_DATE';
+
+    /**
+     * Lead field => the deal note last appended to it, so a repeated deal webhook appends nothing.
+     */
+    case ZOHO_DEAL_APPENDED_NOTES = 'ZOHO_DEAL_APPENDED_NOTES';
     case ZOHO_MESSAGE_SYNC_FILES = 'ZOHO_MESSAGE_SYNC_FILES';
     case ZOHO_DEAL_SYNC_FILES = 'ZOHO_DEAL_SYNC_FILES';
     case ZOHO_DEAL_PULLED_ATTACHMENTS = 'ZOHO_DEAL_PULLED_ATTACHMENTS';
