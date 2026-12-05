@@ -114,6 +114,11 @@ class SyncLeadToZohoAction
             } else {
                 $zohoLeadInfo = $leadModule->get((string) $zohoLeadId)->getData();
                 if (! empty($zohoLeadInfo)) {
+                    if ($company->get(CustomFieldEnum::ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE->value)
+                        && Str::trimToNull((string) ($zohoLeadInfo['Description'] ?? '')) !== null) {
+                        unset($zohoData['Description']);
+                    }
+
                     $zohoData = $this->updateChangedFields(
                         $leadModule,
                         $lead,
