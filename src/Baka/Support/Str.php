@@ -184,6 +184,15 @@ class Str extends IlluminateStr
     }
 
     /**
+     * Compares keys however a form spells them: `Do_you_have_a_Co_Applicant_1` and
+     * `do-you-have-a-co-applicant1` are the same field.
+     */
+    public static function alphanumericLower(?string $value): string
+    {
+        return strtolower((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $value));
+    }
+
+    /**
      * What partner lead feeds send for a street they don't have, e.g. LendingTree's "Not Provided".
      */
     public static function isPlaceholderAddress(?string $value): bool
