@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Zoho\Jobs;
 
+use Baka\Support\Str;
+use Baka\Traits\ScalarCoercionTrait;
 use Kanvas\Connectors\Zoho\Client;
 use Kanvas\Connectors\Zoho\Enums\CustomFieldEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -22,6 +24,17 @@ use Override;
 )]
 class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
 {
+    use ScalarCoercionTrait;
+
+    /**
+     * Lead field => the Zoho deal field appended to it.
+     */
+    private const array DEAL_NOTE_FIELDS = [
+        'description' => 'Description',
+        'agent_notes' => 'Agent_Notes',
+        'uw_notes' => 'Underwriter_Notes1',
+    ];
+
     #[Override]
     public function execute(): array
     {
@@ -42,9 +55,6 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
             ];
         }
 
-        $dealDescription = $zohoDealInfo['Description'] ?? 'No Description';
-        $agentNotes = $zohoDealInfo['Agent_Notes'] ?? 'No Agent Notes';
-        $userWritingNotes = $zohoDealInfo['Underwriter_Notes1'] ?? 'No User Writing Notes';
         $leadId = $zohoDealInfo['ZCRM_Lead_ID'] ?? null;
         $dealStage = $zohoDealInfo['Stage'] ?? null;
 
@@ -78,10 +88,8 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
             ];
         }
 
-        $lead->set('agent_notes', $agentNotes);
-        $lead->set('uw_notes', $userWritingNotes);
+        $this->appendDealNotes($lead, $zohoDealInfo);
         $this->syncDealOutcome($lead, $zohoDealInfo);
-        $lead->description = $dealDescription;
 
         $leadStatus = LeadStatus::firstOrCreate(
             [
@@ -109,6 +117,72 @@ class UpdateLeadFromZohoDealWebhookJob extends ProcessWebhookJob
             ->deals
             ->get($zohoDealId)
             ->getData();
+    }
+
+    /**
+     * The lead keeps what it had (a form's answers, a rep's notes) and the deal's note goes below it.
+     * Zoho calls on every stage or note change, so the note last appended is remembered: the same note
+     * is not added twice, and an edited one replaces its earlier copy while that copy is still last.
+     * An empty deal note changes nothing.
+     */
+    protected function appendDealNotes(Lead $lead, array $zohoDealInfo): void
+    {
+        $appended = $lead->get(CustomFieldEnum::ZOHO_DEAL_APPENDED_NOTES->value);
+        $appended = is_array($appended) ? $appended : [];
+        $before = $appended;
+
+        foreach (self::DEAL_NOTE_FIELDS as $leadField => $zohoField) {
+            $dealNote = self::nullableText($zohoDealInfo[$zohoField] ?? null);
+            $previous = $appended[$leadField] ?? null;
+
+            if ($dealNote === null || $dealNote === $previous) {
+                continue;
+            }
+
+            $current = $this->readNote($lead, $leadField);
+            $merged = $this->mergeNote($current, $previous, $dealNote);
+
+            if ($merged !== $current) {
+                $this->writeNote($lead, $leadField, $merged);
+            }
+
+            $appended[$leadField] = $dealNote;
+        }
+
+        if ($appended !== $before) {
+            $lead->set(CustomFieldEnum::ZOHO_DEAL_APPENDED_NOTES->value, $appended);
+        }
+    }
+
+    private function mergeNote(?string $current, ?string $previous, string $dealNote): string
+    {
+        if ($current === null) {
+            return $dealNote;
+        }
+
+        if ($previous !== null && str_ends_with($current, $previous)) {
+            $current = Str::trimToNull(substr($current, 0, -strlen($previous)));
+
+            return $current === null ? $dealNote : $current . "\n\n" . $dealNote;
+        }
+
+        return str_contains($current, $dealNote) ? $current : $current . "\n\n" . $dealNote;
+    }
+
+    private function readNote(Lead $lead, string $leadField): ?string
+    {
+        return self::nullableText($leadField === 'description' ? $lead->description : $lead->get($leadField));
+    }
+
+    private function writeNote(Lead $lead, string $leadField, string $note): void
+    {
+        if ($leadField === 'description') {
+            $lead->description = $note;
+
+            return;
+        }
+
+        $lead->set($leadField, $note);
     }
 
     /**

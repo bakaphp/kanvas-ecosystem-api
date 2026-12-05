@@ -127,9 +127,7 @@ class Enquiry extends Data
 
     private static function text(array $form, string ...$keys): ?string
     {
-        $value = self::value($form, ...$keys);
-
-        return is_scalar($value) ? Str::trimToNull((string) $value) : null;
+        return self::nullableText(self::value($form, ...$keys));
     }
 
     private static function number(array $form, string $key): int|float|null

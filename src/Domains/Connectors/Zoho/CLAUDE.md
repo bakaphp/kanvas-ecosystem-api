@@ -361,7 +361,7 @@ Two receivers take Zoho deal changes, and a tenant wires each one from its own Z
 
 | Receiver action | Writes | Fires when |
 |---|---|---|
-| `Zoho Deal Updates Lead Status` | the lead: status = deal `Stage`, `agent_notes`, `uw_notes`, description, `ZOHO_DEAL_AMOUNT`, `ZOHO_DEAL_CLOSING_DATE` | the rule's trigger fields change |
+| `Zoho Deal Updates Lead Status` | the lead: status = deal `Stage`, `agent_notes`, `uw_notes` and description (appended, never replaced), `ZOHO_DEAL_AMOUNT`, `ZOHO_DEAL_CLOSING_DATE` | the rule's trigger fields change |
 | `Zoho Deal Webhook` | the Kanvas deal (`PullZohoDealAction`): mapped fields, `ZOHO_DEAL_RAW`, attachments | the rule's trigger fields change |
 
 A Kanvas deal is only as fresh as the last call to `Zoho Deal Webhook`, so read a deal's outcome (won,
