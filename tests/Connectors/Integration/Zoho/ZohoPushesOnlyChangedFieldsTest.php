@@ -62,15 +62,18 @@ final class ZohoPushesOnlyChangedFieldsTest extends TestCase
         $this->action($lead, $module)->execute();
     }
 
-    public function testAnUpdateKeepsTheDescriptionZohoAlreadyHas(): void
+    public function testACompanyCanKeepZohoDescriptionOutOfLeadUpdates(): void
     {
-        $lead = $this->makeLead($this->makeZohoCompany());
+        $company = $this->makeZohoCompany();
+        $company->set(CustomFieldEnum::ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE->value, true);
+        $lead = $this->makeLead($company);
         $lead->description = 'First note';
         $lead->saveOrFail();
 
         $module = $this->module();
         $module->method('create')->willReturn(new Record(['id' => 'zl-5'], $module));
-        $module->method('get')->willReturn(new Record(['id' => 'zl-5', 'Description' => 'Rep notes typed in Zoho'], $module));
+        $module->method('get')
+            ->willReturn(new Record(['id' => 'zl-5', 'Description' => 'Rep notes typed in Zoho'], $module));
         $module->expects($this->never())->method('update');
 
         $this->action($lead, $module)->execute();
@@ -81,9 +84,34 @@ final class ZohoPushesOnlyChangedFieldsTest extends TestCase
         $this->assertSame([], $this->action($lead, $module)->execute());
     }
 
-    public function testAnUpdateFillsAnEmptyZohoDescription(): void
+    public function testWithoutTheSettingALeadUpdateStillSendsTheDescription(): void
     {
         $lead = $this->makeLead($this->makeZohoCompany());
+        $lead->description = 'First note';
+        $lead->saveOrFail();
+
+        $module = $this->module();
+        $module->method('create')->willReturn(new Record(['id' => 'zl-7'], $module));
+        $module->method('get')
+            ->willReturn(new Record(['id' => 'zl-7', 'Description' => 'First note'], $module));
+        $module->expects($this->once())
+            ->method('update')
+            ->with('zl-7', ['Description' => 'Second note'])
+            ->willReturn(new Record(['id' => 'zl-7'], $module));
+
+        $this->action($lead, $module)->execute();
+
+        $lead->description = 'Second note';
+        $lead->saveOrFail();
+
+        $this->action($lead, $module)->execute();
+    }
+
+    public function testTheDescriptionSettingStillFillsAnEmptyZohoDescription(): void
+    {
+        $company = $this->makeZohoCompany();
+        $company->set(CustomFieldEnum::ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE->value, true);
+        $lead = $this->makeLead($company);
         $lead->description = 'First note';
         $lead->saveOrFail();
 
