@@ -9,10 +9,9 @@ reads nothing back and touches no Zoho record. A client on a Zoho data center ot
 
 ## Which leads are sent
 
-The workflow rule (`Boosted CRM Send Lead` on lead created) can run for every new lead of the company.
-The form decides: only a lead whose submission carried a truthy `send_to_boosted_crm` is sent, so the
-company's other forms are skipped. A lead is sent once (`BOOSTED_CRM_SENT_AT`); a failed call leaves
-it unmarked.
+The workflow rule decides. `Boosted CRM Send Lead` sends every lead it runs for, so the rule on lead
+created carries the condition that picks the form, e.g. `lead.get('apply_funnel') == 'apply3'`. The
+activity checks nothing itself; a rule with no condition sends every new lead of the company.
 
 ## Payload
 
@@ -26,9 +25,9 @@ left out.
 
 1. `integrationCompany` with `boosted_crm` and `api_key` = the `zapikey` value from the URL Boosted
    sends.
-2. A workflow rule on lead created running `Boosted CRM Send Lead`.
-3. The form posts `"send_to_boosted_crm": true`, and its receiver template keeps that key and the
-   form's answers as lead custom fields.
+2. A workflow rule on lead created running `Boosted CRM Send Lead`, with a condition on a field the
+   form sets (above).
+3. The form's receiver template keeps that field and the form's answers as lead custom fields.
 
 A submission that creates no lead (for example a receiver that matches an existing one) fires no
 lead created rule, so it is not sent.

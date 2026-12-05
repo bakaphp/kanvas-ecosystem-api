@@ -11,7 +11,6 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\BoostedCrm\Activities\SendLeadToBoostedCrmActivity;
 use Kanvas\Connectors\BoostedCrm\Enums\ConfigurationEnum;
-use Kanvas\Connectors\BoostedCrm\Enums\CustomFieldEnum;
 use Kanvas\Connectors\BoostedCrm\Handlers\BoostedCrmHandler;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
@@ -57,7 +56,6 @@ final class SendLeadToBoostedCrmActivityTest extends TestCase
     public function testSendsTheFormSubmissionInTheirFieldNames(): void
     {
         $lead = $this->lead([
-            CustomFieldEnum::SEND_TO_BOOSTED_CRM->value => true,
             'Company_Name' => 'Sample Holdings LLC',
             'Source' => 'ApplyPath 3',
             'Lead_Source' => 'Apply Path',
@@ -79,7 +77,6 @@ final class SendLeadToBoostedCrmActivityTest extends TestCase
         $result = $this->runActivity($lead);
 
         $this->assertSame('Lead sent to Boosted CRM', $result['message']);
-        $this->assertNotNull($lead->get(CustomFieldEnum::SENT_AT->value));
 
         $people = $lead->people;
         Http::assertSentCount(1);
@@ -106,60 +103,35 @@ final class SendLeadToBoostedCrmActivityTest extends TestCase
         });
     }
 
-    public function testSkipsALeadWhoseFormDidNotAskForIt(): void
+    public function testARejectedCallIsReportedAsAnError(): void
     {
-        $lead = $this->lead(['Source' => 'Another Form']);
-        Http::fake();
-
-        $result = $this->runActivity($lead);
-
-        $this->assertStringContainsString('skipping', $result['message']);
-        $this->assertNull($lead->get(CustomFieldEnum::SENT_AT->value));
-        Http::assertNothingSent();
-    }
-
-    public function testSendsALeadOnlyOnce(): void
-    {
-        $lead = $this->lead([CustomFieldEnum::SEND_TO_BOOSTED_CRM->value => 'yes']);
-        $this->fakeSuccess();
-
-        $this->runActivity($lead);
-        $second = $this->runActivity($lead);
-
-        $this->assertStringContainsString('already sent', $second['message']);
-        Http::assertSentCount(1);
-    }
-
-    public function testARejectedCallIsNotMarkedSent(): void
-    {
-        $lead = $this->lead([CustomFieldEnum::SEND_TO_BOOSTED_CRM->value => true]);
+        $lead = $this->lead();
         Http::fake([
             'www.zohoapis.com/*' => Http::response(['code' => 'INVALID_API_KEY', 'message' => 'Invalid key'], 401),
         ]);
 
-        $this->runActivity($lead);
+        $result = $this->runActivity($lead);
 
-        $this->assertNull($lead->get(CustomFieldEnum::SENT_AT->value));
+        $this->assertStringContainsString('INVALID_API_KEY', $result['error']);
     }
 
     public function testARedirectIsNotFollowed(): void
     {
-        $lead = $this->lead([CustomFieldEnum::SEND_TO_BOOSTED_CRM->value => true]);
+        $lead = $this->lead();
         Http::fake([
             'www.zohoapis.com/*' => Http::response('', 302, ['Location' => 'https://example.com/elsewhere']),
             '*' => Http::response(['code' => 'success'], 200),
         ]);
 
-        $this->runActivity($lead);
+        $result = $this->runActivity($lead);
 
         Http::assertSentCount(1);
-        $this->assertNull($lead->get(CustomFieldEnum::SENT_AT->value));
+        $this->assertArrayHasKey('error', $result);
     }
 
     public function testThePersonsAddressWinsAndAPlaceholderStreetFallsBackToTheForm(): void
     {
         $lead = $this->lead([
-            CustomFieldEnum::SEND_TO_BOOSTED_CRM->value => true,
             'Address_1_Street_Address' => '123 Main Street',
             'Address_1_City' => 'Dallas',
         ]);
@@ -210,7 +182,7 @@ final class SendLeadToBoostedCrmActivityTest extends TestCase
         );
     }
 
-    private function lead(array $customFields): Lead
+    private function lead(array $customFields = []): Lead
     {
         $user = auth()->user();
 

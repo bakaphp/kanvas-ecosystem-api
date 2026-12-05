@@ -6,7 +6,6 @@ namespace Kanvas\Connectors\BoostedCrm\Actions;
 
 use Kanvas\Connectors\BoostedCrm\Client;
 use Kanvas\Connectors\BoostedCrm\DataTransferObject\Enquiry;
-use Kanvas\Connectors\BoostedCrm\Enums\CustomFieldEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 
 class SendLeadToBoostedCrmAction
@@ -28,8 +27,6 @@ class SendLeadToBoostedCrmAction
     {
         $payload = Enquiry::fromLead($this->lead)->toArray();
         $response = new Client($this->lead->company)->executeFunction(self::FUNCTION_NAME, $payload);
-
-        $this->lead->set(CustomFieldEnum::SENT_AT->value, now()->toIso8601String());
 
         return [
             'payload' => $payload,
