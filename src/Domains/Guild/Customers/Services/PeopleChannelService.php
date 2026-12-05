@@ -52,6 +52,34 @@ class PeopleChannelService
         Companies $company,
         ?Users $user = null,
     ): void {
+        $this->placeOnChannel($message, $people, $app, $company, $user);
+
+        $message->addEntity($people);
+    }
+
+    /**
+     * On the person's channel and nothing else: the message gets no link to the person, so a message
+     * that is about something else (a lead's timeline event, shared by every person on the lead)
+     * keeps the one link it was given.
+     */
+    public function placeOnPersonChannel(Message $message, People $people): void
+    {
+        $this->placeOnChannel(
+            $message,
+            $people,
+            $message->app,
+            $message->company,
+            null
+        );
+    }
+
+    private function placeOnChannel(
+        Message $message,
+        People $people,
+        Apps $app,
+        Companies $company,
+        ?Users $user,
+    ): void {
         $channel = $this->findOrCreateForPeople($people, $app, $company, $user);
         $owner = $this->resolveOwnerUser($people, $company, $user);
 
@@ -67,8 +95,6 @@ class PeopleChannelService
                 'is_deleted' => 0,
             ]);
         }
-
-        $message->addEntity($people);
     }
 
     /**
