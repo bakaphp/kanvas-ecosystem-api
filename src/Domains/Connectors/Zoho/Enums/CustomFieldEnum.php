@@ -26,6 +26,12 @@ enum CustomFieldEnum: string
     case ZOHO_DEAL_ID = 'ZOHO_DEAL_ID';
     case ZOHO_DEAL_FIELDS_MAP = 'ZOHO_DEAL_FIELDS_MAP';
     case ZOHO_DEAL_RAW = 'ZOHO_DEAL_RAW';
+
+    /**
+     * The lead's Zoho deal Amount and Closing_Date, so its funded outcome is readable from the lead.
+     */
+    case ZOHO_DEAL_AMOUNT = 'ZOHO_DEAL_AMOUNT';
+    case ZOHO_DEAL_CLOSING_DATE = 'ZOHO_DEAL_CLOSING_DATE';
     case ZOHO_MESSAGE_SYNC_FILES = 'ZOHO_MESSAGE_SYNC_FILES';
     case ZOHO_DEAL_SYNC_FILES = 'ZOHO_DEAL_SYNC_FILES';
     case ZOHO_DEAL_PULLED_ATTACHMENTS = 'ZOHO_DEAL_PULLED_ATTACHMENTS';
