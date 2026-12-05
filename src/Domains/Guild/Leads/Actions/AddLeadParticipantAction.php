@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Actions;
 
+use Kanvas\Guild\Leads\Actions\Timeline\AttachLeadEventsToPersonAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadsParticipant;
 use Kanvas\Guild\Leads\Models\LeadParticipant;
 use Kanvas\Workflow\Enums\WorkflowEnum;
+use Throwable;
 
 class AddLeadParticipantAction
 {
@@ -29,6 +31,17 @@ class AddLeadParticipantAction
         ], [
             'participants_types_id' => $this->leadParticipant->relationship ? $this->leadParticipant->relationship->id : 0,
         ]);
+
+        if ($participant->wasRecentlyCreated) {
+            try {
+                new AttachLeadEventsToPersonAction(
+                    $this->leadParticipant->lead,
+                    $this->leadParticipant->people
+                )->execute();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
 
         if ($this->runWorkflow) {
             $participant->fireWorkflow(
