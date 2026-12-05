@@ -24,11 +24,12 @@ class Number extends IlluminateNumber
     /**
      * Assumes en-US grouping ("1,299.99") except for a dot followed by exactly
      * three digits ("20.000"), which no price writes as decimals but every
-     * Spanish-speaking shopper writes as thousands.
+     * Spanish-speaking shopper writes as thousands. A leading `$` is dropped: forms and feeds send
+     * "$50,000" as often as "50000".
      */
     public static function toFloat(string $raw): ?float
     {
-        $raw = rtrim(trim($raw), '.,');
+        $raw = rtrim(ltrim(trim($raw), '$ '), '.,');
 
         if (preg_match('/^\d{1,3}(\.\d{3})+$/', $raw) === 1) {
             $raw = str_replace('.', '', $raw);

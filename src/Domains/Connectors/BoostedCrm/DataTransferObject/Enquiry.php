@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\BoostedCrm\DataTransferObject;
 use Baka\Support\DateHelper;
 use Baka\Support\Number;
 use Baka\Support\Str;
+use Baka\Traits\ScalarCoercionTrait;
 use Kanvas\Guild\Leads\Models\Lead;
 use Override;
 use Spatie\LaravelData\Data;
@@ -18,6 +19,8 @@ use Spatie\LaravelData\Data;
  */
 class Enquiry extends Data
 {
+    use ScalarCoercionTrait;
+
     public function __construct(
         public ?string $Name = null,
         public ?string $First_Name = null,
@@ -66,9 +69,9 @@ class Enquiry extends Data
             Verifiable_Income: self::number($form, 'Verifiable_Income'),
             Credit_Score: self::text($form, 'Credit_Score'),
             Date_Of_Birth: self::date($form, 'Date_Of_Birth'),
-            Credit_Pull_Approved: self::boolean($form, 'Credit_Pull_Approved'),
-            I_understand: self::boolean($form, 'I_understand'),
-            Do_you_have_a_co_applicant1: self::boolean($form, 'Do_you_have_a_co_applicant1'),
+            Credit_Pull_Approved: self::nullableBool(self::value($form, 'Credit_Pull_Approved')),
+            I_understand: self::nullableBool(self::value($form, 'I_understand')),
+            Do_you_have_a_co_applicant1: self::nullableBool(self::value($form, 'Do_you_have_a_co_applicant1')),
             Address_1_Street_Address: (Str::isPlaceholderAddress($street) ? null : $street)
                 ?? self::text($form, 'Address_1_Street_Address'),
             Address_1_City: Str::trimToNull($address?->city)
@@ -132,20 +135,13 @@ class Enquiry extends Data
     private static function number(array $form, string $key): int|float|null
     {
         $value = self::text($form, $key);
-        $number = $value === null ? null : Number::toFloat(str_replace('$', '', $value));
+        $number = $value === null ? null : Number::toFloat($value);
 
         if ($number === null) {
             return null;
         }
 
         return floor($number) === $number ? (int) $number : $number;
-    }
-
-    private static function boolean(array $form, string $key): ?bool
-    {
-        $value = self::value($form, $key);
-
-        return $value === null ? null : filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
     }
 
     private static function date(array $form, string $key): ?string

@@ -20,6 +20,13 @@ class NumberTest extends TestCase
         $this->assertNull(Number::toFloat('abc'));
     }
 
+    public function testALeadingDollarSignIsDropped(): void
+    {
+        $this->assertSame(50000.0, Number::toFloat('$50,000'));
+        $this->assertSame(1299.99, Number::toFloat('$ 1,299.99'));
+        $this->assertNull(Number::toFloat('$'));
+    }
+
     public function testMeasurementWithUnitAndSuffix(): void
     {
         $this->assertSame(['value' => 62000.0, 'unit' => 'mi'], Number::parseMeasurement('62,000 mi'));
