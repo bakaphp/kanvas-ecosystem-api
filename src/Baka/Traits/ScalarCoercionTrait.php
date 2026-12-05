@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Baka\Traits;
 
+use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use JsonException;
 use Throwable;
@@ -134,6 +135,20 @@ trait ScalarCoercionTrait
     protected static function nullableFloat(mixed $value): ?float
     {
         return $value === null || $value === '' ? null : (float) $value;
+    }
+
+    /**
+     * A yes/no answer as a form sends it: true / false, 1 / 0, "yes" / "no", "on" / "off".
+     * Missing, blank or unreadable is null, so a caller can omit it rather than send false;
+     * `filter_var` alone reads a blank string as false.
+     */
+    protected static function nullableBool(mixed $value): ?bool
+    {
+        if ($value === null || (is_string($value) && Str::trimToNull($value) === null)) {
+            return null;
+        }
+
+        return filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
     }
 
     /**
