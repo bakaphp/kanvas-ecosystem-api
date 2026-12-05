@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AddBillNoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AddOrganizationApproverTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApplyApPaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AttachBillFileTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AttachExpenseReceiptTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\BankStatementCoverageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\BuildPaymentRunTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CancelPurchaseOrderTool;
@@ -197,6 +198,7 @@ class AccountsPayableAgent extends SystemUserAgent
         $person = $this->personAsking();
         if ($person !== null && $this->app !== null && $this->company !== null) {
             $tools[] = new RecordCompanyCardExpenseTool()->withContext($this->app, $this->company, $person);
+            $tools[] = new AttachExpenseReceiptTool()->withContext($this->app, $this->company, $person);
             $tools[] = new IngestBankStatementTool()->withContext($this->app, $this->company, $person);
             $tools[] = new RecordBillPaymentTool()->withContext($this->app, $this->company, $person);
             $tools[] = new SettleFromSuspenseTool()->withContext($this->app, $this->company, $person);
@@ -260,6 +262,9 @@ class AccountsPayableAgent extends SystemUserAgent
             . 'paid. Approval matters here beyond policy: the bank feed only recognises '
             . 'an APPROVED expense as already on the books, so a card charge left pending gets booked a second '
             . 'time when the statement lands.',
+            '- "Add this voucher / this photo to that expense" → attach_expense_receipt with the expense_id and '
+            . 'the new file. It adds the file beside the receipts already there; never refile, void or cancel '
+            . 'an expense just to add a file.',
             '- "Which bills are outstanding" / "what\'s due soon" / a vendor\'s unpaid bills → list_open_bills '
             . '(set only_overdue for past-due focus).',
             '- "What has vendor X got on order" / matching an invoice to a PO → find_vendor to resolve '

@@ -65,4 +65,29 @@ trait ResolvesExpenseForTool
 
         return $result;
     }
+
+    /**
+     * Filed OR paid by the caller. A company-card expense has no payer (`paid_by_users_id` stays null
+     * so nobody is owed for it), so the person who filed it is the only one it belongs to.
+     *
+     * @return Expense|array{status: string, message: string}
+     */
+    protected function resolveOwnExpenseOrError(int $expenseId, int $callerUsersId): Expense|array
+    {
+        $result = $this->resolveExpenseOrError($expenseId);
+
+        if (is_array($result)) {
+            return $result;
+        }
+
+        if ((int) $result->users_id !== $callerUsersId && (int) $result->paid_by_users_id !== $callerUsersId) {
+            return [
+                'status' => 'error',
+                'message' => "Expense {$expenseId} was filed by someone else, so you cannot act on it. Tell the "
+                    . 'person it belongs to someone else and that nothing was changed.',
+            ];
+        }
+
+        return $result;
+    }
 }
