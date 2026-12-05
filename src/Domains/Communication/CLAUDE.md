@@ -216,6 +216,10 @@ answers as the owning agent through `Communication::reply()`.
 - A turn that is refused (switched off, stale, no counterpart) is tagged `communication-<reason>` on
   the message and recorded as skipped with that reason. `$tries = 1`: a retry after a send would
   message the customer twice.
+- A customer-facing agent's reply is a decision, not the text it writes: only `send: true` goes out, a
+  decline is skipped with reason `agent_declined`, and an answer that is not a decision (asked twice) is
+  failed with `not_a_decision` and the lead's owner is told. See `AgentSendDecision` in
+  [Agents/CLAUDE.md](../Intelligence/Agents/CLAUDE.md). An agent that talks to staff is taken at its word.
 - A reaction to one of our texts is not a turn (`Support\MessageReaction`, reason `reaction`). A phone
   sends a thumbs-up as a text that quotes ours (`Liked "…"`, `👍 to "…"`); answered like a message, the
   agent read its own words coming back approved and replied as if to a person on staff. Both halves

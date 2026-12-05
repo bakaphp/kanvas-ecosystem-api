@@ -8,19 +8,13 @@ use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
-use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
-use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
-use Kanvas\Intelligence\Agents\DataTransferObject\AgentReachOutDecision;
-use Kanvas\Intelligence\Agents\Exceptions\AgentReachOutNotSentException;
+use Kanvas\Intelligence\Agents\Actions\RecordUnsentAgentMessageAction;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
+use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
-use Kanvas\Intelligence\Notifications\LeadNotification;
-use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
-use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -197,6 +191,7 @@ class AgentReachOutAction
         $errors = [];
         $unreadAnswer = false;
         $deferDelivery = $this->deferDelivery ?? $this->lead->isAiSupport();
+        $unsent = new RecordUnsentAgentMessageAction($this->lead);
 
         foreach ($channels as $pair) {
             try {
@@ -211,11 +206,15 @@ class AgentReachOutAction
                     // again whether to write, so a filed message never has to be taken back.
                     mayDecline: $outbounds === [],
                 )->execute();
-            } catch (AgentReachOutNotSentException $e) {
-                $this->keepUnsentAnswer($pair['channel_type'], $e);
+            } catch (AgentMessageNotSentException $e) {
+                $followUpTurnedOff = $unsent->execute(
+                    sprintf('First %s message', $pair['channel_type']),
+                    $e,
+                    self::NOT_SENT_TAG
+                );
 
                 if ($e->decision !== null) {
-                    return $this->declined($agent, $e->decision);
+                    return $this->declined($agent, $e->decision, $followUpTurnedOff);
                 }
 
                 $unreadAnswer = true;
@@ -291,21 +290,12 @@ class AgentReachOutAction
     }
 
     /**
-     * Nobody is written to, and the owner hears why. Follow-up stays as it was unless the customer
-     * asked not to be contacted: any other reason (nothing to offer yet, a person should call first)
-     * is about this message, not about the lead.
+     * Nobody is written to, and the owner hears why.
      *
      * @return array<string, mixed>
      */
-    private function declined(Agent $agent, AgentReachOutDecision $decision): array
+    private function declined(Agent $agent, AgentSendDecision $decision, bool $followUpTurnedOff): array
     {
-        $followUpTurnedOff = $decision->customerAskedNoContact
-            && ! new LeadFollowUpEligibilityService()->aiFollowUpDisabled($this->lead);
-
-        if ($followUpTurnedOff) {
-            new ApplyAiModeAction($this->lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
-        }
-
         $this->tellTheOwner(
             $agent,
             $decision->reason . ($followUpTurnedOff ? ' Follow-up was turned off for this lead.' : '')
@@ -320,42 +310,17 @@ class AgentReachOutAction
         ];
     }
 
-    /**
-     * What the agent wrote in place of a message, kept where the people who work the lead read it.
-     * A note and not a private row of the channel: the agent's history replays every row of a
-     * channel type as something it said to the customer, and never a note.
-     */
-    private function keepUnsentAnswer(string $channel, AgentReachOutNotSentException $notSent): void
-    {
-        new RecordLeadNoteAction($this->lead)->execute(
-            body: sprintf('First %s message not sent. %s', $channel, $notSent->getMessage())
-                . ($notSent->decision === null ? ' It wrote: "' . $notSent->answer . '"' : ''),
-            tag: self::NOT_SENT_TAG,
-            isPublic: false,
-            messageTypeVerb: LeadMessageTypeEnum::NOTES->value,
-        );
-    }
-
     private function tellTheOwner(Agent $agent, string $why): void
     {
-        try {
-            new NotifyLeadStakeholdersService(
-                $this->lead,
-                new LeadNotification(
-                    lead: $this->lead,
-                    message: sprintf(
-                        '%s did not send a first message to %s: %s',
-                        $agent->name,
-                        $this->lead->people?->name ?? 'this lead',
-                        $why
-                    ),
-                    enabledChannels: ['mail', 'push'],
-                    title: 'First message not sent',
-                )
-            )->owner();
-        } catch (Throwable $e) {
-            report($e);
-        }
+        new RecordUnsentAgentMessageAction($this->lead)->tellTheOwner(
+            'First message not sent',
+            sprintf(
+                '%s did not send a first message to %s: %s',
+                $agent->name,
+                $this->lead->people?->name ?? 'this lead',
+                $why
+            )
+        );
     }
 
     /**

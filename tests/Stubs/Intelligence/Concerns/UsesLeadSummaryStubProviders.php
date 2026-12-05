@@ -6,7 +6,7 @@ namespace Tests\Stubs\Intelligence\Concerns;
 
 use NeuronAI\Providers\AIProviderInterface;
 use Override;
-use Tests\Stubs\Intelligence\FakeNeuronProvider;
+use Tests\Stubs\Intelligence\DecisionAnsweringProvider;
 use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
 use Tests\Stubs\Intelligence\ScriptedStructuredNeuronProvider;
 
@@ -20,7 +20,7 @@ trait UsesLeadSummaryStubProviders
     #[Override]
     protected function provider(): AIProviderInterface
     {
-        return LeadSummaryStubProviders::$chats ??= new FakeNeuronProvider('ok');
+        return LeadSummaryStubProviders::$chats ??= new DecisionAnsweringProvider('ok');
     }
 
     #[Override]

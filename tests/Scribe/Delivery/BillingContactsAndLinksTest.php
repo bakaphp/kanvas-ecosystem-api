@@ -10,11 +10,11 @@ use Kanvas\ActionEngine\Engagements\Models\Engagement;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Organizations\Models\OrganizationPeople;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GetDocumentLinkTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendInvoiceTool;
 use Kanvas\Intelligence\FollowUp\Actions\FollowUpInvoiceAction;
-use Kanvas\Intelligence\FollowUp\DataTransferObject\AgentFollowUpResult;
 use Kanvas\Intelligence\FollowUp\Services\InvoiceDunningComposer;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Scribe\Delivery\Enums\DocumentActionEnum;
@@ -102,8 +102,8 @@ class BillingContactsAndLinksTest extends DocumentDeliveryTestCase
                 Agent $agent,
                 int $step,
                 ?Carbon $openedAt
-            ): AgentFollowUpResult {
-                return new AgentFollowUpResult(shouldRespond: true, advanceStage: false, message: 'Recordatorio.');
+            ): AgentSendDecision {
+                return new AgentSendDecision(send: true, message: 'Recordatorio.');
             }
         });
 
