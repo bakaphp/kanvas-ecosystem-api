@@ -16,6 +16,7 @@ use Kanvas\Intelligence\Agents\Laravel\Concerns\RemembersConversationsWithinBudg
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentHistory;
+use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Laravel\Ai\Files\Base64Document;
@@ -28,10 +29,13 @@ use Laravel\Ai\Responses\Data\ToolResult;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Mockery;
 use Stringable;
+use Tests\Intelligence\Concerns\MakesTestImages;
 use Tests\TestCase;
 
 class RunLaravelAgentChatActionTest extends TestCase
 {
+    use MakesTestImages;
+
     public function testPersistsToolCallsAndResultsOnTheConversationMessage(): void
     {
         $app = app(Apps::class);
@@ -174,6 +178,96 @@ class RunLaravelAgentChatActionTest extends TestCase
         )->execute();
 
         $this->assertSame('I could not open that image.', $result);
+    }
+
+    public function testAnImageNoModelCanTakeIsNotedInThePromptInsteadOfFailingTheTurn(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['user_id' => $user->getId()]);
+
+        $path = tempnam(sys_get_temp_dir(), 'img') . '.heic';
+        file_put_contents($path, "\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic");
+        $response = new AgentResponse('inv-5', 'I could not open that photo.', new TextUsage(1, 1), new Meta());
+
+        $handler = Mockery::mock(KanvasLaravelAgent::class);
+        $handler->shouldReceive('promptWithConfig')
+            ->once()
+            ->with(
+                Mockery::on(
+                    static fn (string $prompt): bool => str_starts_with($prompt, 'what is this?')
+                        && str_contains($prompt, 'Could not load'),
+                ),
+                [],
+            )
+            ->andReturn($response);
+
+        $result = new RunLaravelAgentChatAction(
+            agent: $agent,
+            session: null,
+            message: 'what is this?',
+            app: $app,
+            company: $company,
+            user: $user,
+            handler: $handler,
+            media: [$path],
+        )->execute();
+
+        unlink($path);
+
+        $this->assertSame('I could not open that photo.', $result);
+    }
+
+    public function testAPhotoOverTheTurnBudgetIsShrunkAndSentNotSkipped(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['user_id' => $user->getId()]);
+
+        $photo = $this->noisePng(2200, 1700);
+        $this->assertGreaterThan(AttachmentBudgetService::MAX_TURN_BYTES, strlen($photo));
+
+        $path = tempnam(sys_get_temp_dir(), 'img') . '.png';
+        file_put_contents($path, $photo);
+        $response = new AgentResponse('inv-6', 'Got the receipt.', new TextUsage(1, 1), new Meta());
+
+        $handler = Mockery::mock(KanvasLaravelAgent::class);
+        $handler->shouldReceive('promptWithConfig')
+            ->once()
+            ->with(
+                Mockery::on(static fn (string $prompt): bool => ! str_contains($prompt, 'too large')),
+                Mockery::on(
+                    static fn (array $attachments): bool => count($attachments) === 1
+                        && $attachments[0] instanceof Base64Image
+                        && $attachments[0]->mimeType() === 'image/jpeg',
+                ),
+            )
+            ->andReturn($response);
+
+        $result = new RunLaravelAgentChatAction(
+            agent: $agent,
+            session: null,
+            message: 'here is the receipt',
+            app: $app,
+            company: $company,
+            user: $user,
+            handler: $handler,
+            media: [$path],
+        )->execute();
+
+        unlink($path);
+
+        $this->assertSame('Got the receipt.', $result);
     }
 
     public function testDispatchesCaptionJobToRememberImagesInHistory(): void

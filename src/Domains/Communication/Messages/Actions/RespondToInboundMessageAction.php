@@ -13,6 +13,7 @@ use Kanvas\Communication\Support\MessageReaction;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Traits\HandlesSupportModeDelayedResponseTrait;
@@ -199,6 +200,7 @@ final class RespondToInboundMessageAction
             // carries ids in its sentence and has no code of its own.
             'reason' => match (true) {
                 $skipped instanceof InboundNotAnsweredException => $skipped->reason,
+                $skipped instanceof AgentMessageNotSentException => $skipped->reason,
                 $skipped instanceof AgentReplySkippedException => 'agent_skipped',
                 default => 'turn_refused',
             },

@@ -18,6 +18,6 @@ class ReceptionistNeuronAgentStub extends ReceptionistAgent
     #[Override]
     protected function provider(): AIProviderInterface
     {
-        return new FakeNeuronProvider('Hola, gracias por escribir. ¿En qué le puedo ayudar hoy?');
+        return new DecisionAnsweringProvider('Hola, gracias por escribir. ¿En qué le puedo ayudar hoy?');
     }
 }

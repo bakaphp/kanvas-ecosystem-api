@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Memory;
 
 use Illuminate\Support\Facades\Log;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use Kanvas\Intelligence\Knowledge\Exceptions\CollectionUpdateInProgressException;
 use NeuronAI\Agent\AgentResources;
@@ -130,10 +131,16 @@ final class ConversationMemoryNode extends Node implements AgentNodeInterface
     /**
      * The live node and the reindex sweep both write through here, so the rules on what is a memory
      * live here: a declined turn (NO_UPDATE) is the agent not speaking, and the guidance that invited
-     * it is prompt, not conversation.
+     * it is prompt, not conversation. A reply asked for as a decision is remembered as what was sent:
+     * a decline, or an answer that was no decision, never reached the customer.
      */
     public static function transcript(string $question, string $answer): ?string
     {
+        if (AgentSendDecision::wasAsked($question)) {
+            $question = AgentSendDecision::withoutAsk($question);
+            $answer = (string) AgentSendDecision::tryParse($answer)?->message;
+        }
+
         $question = SentAt::withoutStamps(AgentTurnResponse::stripNoOpGuidance($question));
         $answer = trim($answer);
 

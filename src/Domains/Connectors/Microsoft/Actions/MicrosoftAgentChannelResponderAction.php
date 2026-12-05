@@ -10,7 +10,6 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\BaseAgentChannelReplyAction;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
-use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Notifications\Support\MarkdownEmailRenderer;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
@@ -92,10 +91,10 @@ class MicrosoftAgentChannelResponderAction extends BaseAgentChannelReplyAction
     {
         $entity = $this->session?->entity() ?? $this->message->preferredEntity(Lead::class);
 
-        $responseContent = new AgentChatKernel(
+        $turn = fn (string $message): AgentChatKernel => new AgentChatKernel(
             agent: $this->agent,
             session: $this->session,
-            message: (string) $this->message->message['content'],
+            message: $message,
             user: $this->message->company->getAiAgentUserOrFail(),
             currentLead: $entity instanceof Lead ? $entity : null,
             sourceChannel: $this->channel,
@@ -104,9 +103,9 @@ class MicrosoftAgentChannelResponderAction extends BaseAgentChannelReplyAction
             // The fallback copy is written for staff; an outside sender must never be emailed it
             // (KANVAS-ECOSYSTEM-6GW). A failed turn sends nothing and fails the webhook call instead.
             fallbackOnFailure: false,
-        )->execute();
+        );
 
-        return ChatHelper::extractTextFromResponse($responseContent);
+        return $this->replyFrom($turn, (string) $this->message->message['content'])->text;
     }
 
     /**
