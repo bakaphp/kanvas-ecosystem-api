@@ -267,7 +267,7 @@
             "required": false,
             "shared": true,
             "options": [
-              { "label": "HubSpot", "integration_name": "hubspot_mcp", "mode": "request_setup" },
+              { "label": "HubSpot", "integration_name": "hubspot", "mode": "connect" },
               { "label": "Salesforce", "integration_name": "salesforce", "mode": "connect" }
             ],
             "allow_not_used": true,

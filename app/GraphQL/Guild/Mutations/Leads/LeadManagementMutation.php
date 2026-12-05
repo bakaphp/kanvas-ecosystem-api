@@ -19,6 +19,7 @@ use Kanvas\Guild\Leads\DataTransferObject\LeadUpdateInput;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 
 class LeadManagementMutation
 {
@@ -50,8 +51,12 @@ class LeadManagementMutation
         return $lead;
     }
 
-    public function getLeadById(int $id, UserInterface $user, CompaniesBranches $branch, AppInterface $app): ModelsLead
-    {
+    public function getLeadById(
+        int $id,
+        UserInterface $user,
+        CompaniesBranches $branch,
+        AppInterface $app
+    ): ModelsLead {
         if (! $user->isAppOwner()) {
             return ModelsLead::getByIdFromBranch($id, $branch, $app);
         }
@@ -119,6 +124,12 @@ class LeadManagementMutation
             $user->getCurrentBranch(),
             app(Apps::class)
         );
+
+        // Before the wipe: a CRM sync reads its external id off the lead to delete the record there too.
+        $lead->fireWorkflow(WorkflowEnum::DELETED->value, params: [
+            'app' => $lead->app,
+            'company' => $lead->company,
+        ]);
 
         $lead->deleteAllCustomFields();
 
