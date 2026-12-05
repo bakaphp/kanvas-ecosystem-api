@@ -105,7 +105,7 @@ class MicrosoftAgentChannelResponderAction extends BaseAgentChannelReplyAction
             fallbackOnFailure: false,
         );
 
-        return $this->replyFrom($turn, (string) $this->message->message['content'])['text'];
+        return $this->replyFrom($turn, (string) $this->message->message['content'])->text;
     }
 
     /**

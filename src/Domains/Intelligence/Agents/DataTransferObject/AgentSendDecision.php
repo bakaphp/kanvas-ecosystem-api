@@ -7,12 +7,13 @@ namespace Kanvas\Intelligence\Agents\DataTransferObject;
 use Baka\Support\Str;
 use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
+use RuntimeException;
 use Spatie\LaravelData\Data;
 
 /**
- * What a customer-facing agent answers when its words would go to a customer: send this, or do not
- * send and why. The answer is a decision and never the message itself, so a refusal, an apology or a
- * note to staff cannot go out as one.
+ * What an agent answers when its words would go to a customer (a first reach-out, a reply, a
+ * follow-up, an invoice reminder): send this, or do not send and why. The answer is a decision and
+ * never the message itself, so a refusal, an apology or a note to staff cannot go out as one.
  */
 final class AgentSendDecision extends Data
 {
@@ -31,6 +32,7 @@ final class AgentSendDecision extends Data
         public readonly ?string $subject = null,
         public readonly ?string $reason = null,
         public readonly bool $customerAskedNoContact = false,
+        public readonly bool $advanceStage = false,
     ) {
     }
 
@@ -121,6 +123,19 @@ final class AgentSendDecision extends Data
     }
 
     /**
+     * The decision for a caller that has no second ask: the follow-up skips the tick and tries again
+     * on the next one, with the answer in the report.
+     *
+     * @throws RuntimeException when the answer is not a decision
+     */
+    public static function parse(string $answer): self
+    {
+        return self::tryParse($answer) ?? throw new RuntimeException(
+            'The agent answered without a send decision: ' . Str::limit($answer, self::REJECTED_ANSWER_SHOWN)
+        );
+    }
+
+    /**
      * Null when the answer is not a decision. A message with no `send`, or prose, is read as nothing:
      * guessing that it was meant for the customer is how a refusal gets delivered.
      */
@@ -128,23 +143,30 @@ final class AgentSendDecision extends Data
     {
         $record = ChatHelper::firstRecord(ChatHelper::extractJsonEnvelope($answer) ?? []);
 
-        // Asked for first: an absent `send` filters to false, and a plain message would read as a decline.
-        $send = isset($record['send']) && $record['send'] !== ''
-            ? filter_var($record['send'], FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE)
+        // `should_respond` is the follow-up agents' name for it, kept in prompts companies have rewritten.
+        $flag = $record['send'] ?? $record['should_respond'] ?? null;
+
+        // Asked for first: an absent flag filters to false, and a plain message would read as a decline.
+        $send = $flag !== null && $flag !== ''
+            ? filter_var($flag, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE)
             : null;
 
         if ($send === null) {
             return null;
         }
 
+        $reason = Str::trimmedStringOrNull($record['reason'] ?? null);
+        $advanceStage = filter_var($record['advance_stage'] ?? false, FILTER_VALIDATE_BOOL);
+
         if (! $send) {
             return new self(
                 send: false,
-                reason: Str::trimmedStringOrNull($record['reason'] ?? null) ?? self::NO_REASON,
+                reason: $reason ?? self::NO_REASON,
                 customerAskedNoContact: filter_var(
                     $record['customer_asked_no_contact'] ?? false,
                     FILTER_VALIDATE_BOOL
                 ),
+                advanceStage: $advanceStage,
             );
         }
 
@@ -158,6 +180,8 @@ final class AgentSendDecision extends Data
             send: true,
             message: ChatHelper::tidyReply($reply),
             subject: ChatHelper::subjectField($record),
+            reason: $reason,
+            advanceStage: $advanceStage,
         );
     }
 }

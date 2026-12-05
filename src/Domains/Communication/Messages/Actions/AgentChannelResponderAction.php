@@ -115,10 +115,10 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
             fallbackOnFailure: ! $this->isEmail(),
             burstMessageIds: $burstMessageIds,
         );
-        ['text' => $answer, 'raw' => $response] = $this->replyFrom($turn, $prompt);
+        $answer = $this->replyFrom($turn, $prompt);
 
         // Before the reply is filed, so a reply held for approval stores the body it will ship.
-        $text = $this->prepareReply($answer);
+        $text = $this->prepareReply($answer->text);
 
         $reply = $this->createMessage(
             $text,
@@ -126,7 +126,7 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
             $this->message,
             $this->channel,
             $this->turn->connection->account_key,
-            rawResponse: $response
+            rawResponse: $answer->raw
         );
 
         $reply->addMessage([DeliverAgentReplyAction::ANSWERS_KEY => $this->message->getId()]);
@@ -139,7 +139,7 @@ class AgentChannelResponderAction extends BaseAgentChannelReplyAction
 
         return [
             'message' => $prompt,
-            'responseText' => $response,
+            'responseText' => $answer->raw,
             'response' => $text,
         ];
     }

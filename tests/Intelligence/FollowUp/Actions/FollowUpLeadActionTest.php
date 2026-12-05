@@ -2237,10 +2237,9 @@ class FollowUpLeadActionTest extends TestCase
 
     public function testInvalidJsonAgentResponseSkipsWithRawOutputInReason(): void
     {
-        // Agent returns non-JSON. AgentFollowUpResult::fromKernelResponse now
-        // throws a RuntimeException with the raw output truncated to 2000 chars.
-        // The action's try/catch reports + skips with 'agent_call_failed: ...'
-        // so the lead retries next tick (was: terminal exhaust on invalid JSON).
+        // An answer that is not a decision: AgentSendDecision::parse() throws with the raw output,
+        // and the action reports it and skips with 'agent_call_failed: ...' so the lead retries
+        // next tick.
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             ['type' => 'sms', 'enabled' => true, 'template_name' => null],

@@ -1013,8 +1013,11 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
   - **Reply:** a decline is a skipped run, reason `agent_declined`, and notifies nobody (the agent calls
     `handoff_lead` when a person must act). An answer that was never a decision is a failed run, reason
     `not_a_decision`, and the lead's owner is told the customer got no answer.
-  Do not add a "treat plain text as the message" fallback: that fallback is the hole. The follow-up
-  engine has worked this way from the start (`should_respond`).
+  - **Follow-up and invoice dunning:** the same class reads their answer (`should_respond` is read as
+    `send`, plus `advance_stage`) through `AgentSendDecision::parse()`, which throws: the engine skips
+    the tick, reports it, and tries again on the next one.
+  Do not add a "treat plain text as the message" fallback: that fallback is the hole. Do not add a
+  second parser for a new sender either: a flag cast with `(bool)` reads the text "false" as true.
 - **A message store loads rows; it never folds or trims them.** `KanvasHistoryTrimmer` runs inside the
   `ChatHistory` that `resources()` builds. A store that pre-cuts hides rows from the fold and the two
   diverge. New store = extend `KanvasMessageStore`, implement `loadActive()` + `persist()`, pick it in

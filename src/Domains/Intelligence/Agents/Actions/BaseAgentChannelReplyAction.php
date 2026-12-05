@@ -19,6 +19,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentReply;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
@@ -120,16 +121,14 @@ class BaseAgentChannelReplyAction
      *
      * @param Closure(string): AgentChatKernel $turn the agent's turn on a prompt, not yet run
      *
-     * @return array{text: string, raw: string} the reply, and the turn's own answer
-     *
      * @throws AgentMessageNotSentException when the agent declines, or never answers with a decision
      */
-    protected function replyFrom(Closure $turn, string $prompt): array
+    protected function replyFrom(Closure $turn, string $prompt): AgentReply
     {
         if (! $this->agent->conversesWithCustomer()) {
             $raw = $turn($prompt)->execute();
 
-            return ['text' => ChatHelper::extractTextFromResponse($raw), 'raw' => $raw];
+            return new AgentReply(ChatHelper::extractTextFromResponse($raw), $raw);
         }
 
         $request = AgentSendDecision::askedOf($prompt);
@@ -138,7 +137,7 @@ class BaseAgentChannelReplyAction
 
         // The persona's fallback for a failed turn is not the agent's word on anything.
         if ($kernel->endedOnFallback()) {
-            return ['text' => ChatHelper::extractTextFromResponse($raw), 'raw' => $raw];
+            return new AgentReply(ChatHelper::extractTextFromResponse($raw), $raw);
         }
 
         try {
@@ -155,7 +154,7 @@ class BaseAgentChannelReplyAction
             throw $notSent;
         }
 
-        return ['text' => (string) $decision->message, 'raw' => $raw];
+        return new AgentReply((string) $decision->message, $raw);
     }
 
     /**

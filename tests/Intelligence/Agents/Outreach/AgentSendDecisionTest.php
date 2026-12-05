@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Agents\Outreach;
 
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 final class AgentSendDecisionTest extends TestCase
@@ -56,6 +57,72 @@ final class AgentSendDecisionTest extends TestCase
         $this->assertSame('They asked us to stop.', $decision->reason);
         $this->assertTrue($decision->customerAskedNoContact);
         $this->assertNull($decision->message);
+    }
+
+    /**
+     * The follow-up and invoice dunning agents answer `should_respond` / `message`, and companies have
+     * rewritten those agents' output instructions, so their shape is the same decision.
+     */
+    public function testTheFollowUpShapeIsTheSameDecision(): void
+    {
+        $decision = AgentSendDecision::tryParse(
+            '{"should_respond": true, "advance_stage": false, "message": "Hi Pat, still interested?", '
+                . '"reason": "One polite nudge."}'
+        );
+
+        $this->assertTrue($decision->send);
+        $this->assertSame('Hi Pat, still interested?', $decision->message);
+        $this->assertSame('One polite nudge.', $decision->reason);
+        $this->assertFalse($decision->advanceStage);
+    }
+
+    public function testAStageCanAdvanceWithNothingSent(): void
+    {
+        $decision = AgentSendDecision::tryParse(
+            '{"should_respond": false, "advance_stage": true, "reason": "The visit is confirmed."}'
+        );
+
+        $this->assertFalse($decision->send);
+        $this->assertTrue($decision->advanceStage);
+        $this->assertSame('The visit is confirmed.', $decision->reason);
+    }
+
+    /**
+     * Cast with (bool), the text "false" is true: a declined follow-up was sent.
+     */
+    #[DataProvider('flagsWrittenAsText')]
+    public function testAFlagWrittenAsTextIsReadAsWhatItSays(string $answer): void
+    {
+        $this->assertFalse(AgentSendDecision::tryParse($answer)->send);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function flagsWrittenAsText(): array
+    {
+        return [
+            'should_respond' => ['{"should_respond": "false", "message": "Hi Pat", "reason": "Too soon."}'],
+            'send' => ['{"send": "false", "reason": "Too soon."}'],
+        ];
+    }
+
+    public function testADecisionAfterASentenceIsStillRead(): void
+    {
+        $decision = AgentSendDecision::tryParse(
+            'Here is my decision: {"should_respond": true, "message": "Hi Pat, the invoice is due Friday."}'
+        );
+
+        $this->assertTrue($decision->send);
+        $this->assertSame('Hi Pat, the invoice is due Friday.', $decision->message);
+    }
+
+    public function testParseNamesTheAnswerWhenItIsNotADecision(): void
+    {
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage("Sorry, I can't help with that");
+
+        AgentSendDecision::parse("Sorry, I can't help with that request right now.");
     }
 
     public function testADeclineWithNoReasonStillDeclines(): void
