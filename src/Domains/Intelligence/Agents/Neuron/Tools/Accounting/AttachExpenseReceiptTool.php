@@ -39,10 +39,10 @@ class AttachExpenseReceiptTool extends Tool
 
     protected string $name = 'attach_expense_receipt';
 
-    protected ?string $description = 'Adds another photo or file to an expense that is already filed (a card voucher, a '
-        . 'second page, a receipt found later) without changing, voiding or refiling the expense. The file is '
-        . 'added beside the receipts already there, never replacing them. Only for an expense YOU filed or paid, '
-        . 'and not once it is voided or rejected. Call it once per file.';
+    protected ?string $description = 'Adds another photo or file to an expense that is already filed (a card '
+        . 'voucher, a second page, a receipt found later) without changing, voiding or refiling the expense. The '
+        . 'file is added beside the receipts already there, never replacing them. Only for an expense YOU filed or '
+        . 'paid, and not once it is voided or rejected. Call it once per file.';
 
     /**
      * @return array<int, ToolProperty>
