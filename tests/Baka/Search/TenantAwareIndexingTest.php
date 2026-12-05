@@ -6,9 +6,16 @@ namespace Tests\Baka\Search;
 
 use Baka\Search\Jobs\TenantAwareMakeSearchable;
 use Baka\Search\Jobs\TenantAwareRemoveFromSearch;
+use Illuminate\Bus\UniqueLock;
+use Illuminate\Contracts\Cache\Repository as Cache;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Testing\Fakes\QueueFake;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Users\Models\Users;
 use Laravel\Scout\Scout;
+use Override;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
 
@@ -56,5 +63,80 @@ final class TenantAwareIndexingTest extends TestCase
         new TenantAwareMakeSearchable(new Collection())->handle();
 
         $this->assertSame($scope, Bouncer::scope()->get());
+    }
+
+    public function testRepeatSavesOfARowQueueOneJobWhileItWaits(): void
+    {
+        Queue::fake();
+        $user = $this->unsavedUser();
+
+        $user->queueMakeSearchable(new Collection([$user]));
+        $user->queueMakeSearchable(new Collection([$user]));
+        $user->queueRemoveFromSearch(new Collection([$user]));
+        $user->queueRemoveFromSearch(new Collection([$user]));
+
+        Queue::assertPushed(TenantAwareMakeSearchable::class, 1);
+        Queue::assertPushed(TenantAwareRemoveFromSearch::class, 1);
+    }
+
+    public function testDifferentRowsQueueTheirOwnJobs(): void
+    {
+        Queue::fake();
+        $first = $this->unsavedUser();
+        $second = $this->unsavedUser();
+
+        $first->queueMakeSearchable(new Collection([$first]));
+        $second->queueMakeSearchable(new Collection([$second]));
+        $first->queueMakeSearchable(new Collection([$first, $second]));
+
+        Queue::assertPushed(TenantAwareMakeSearchable::class, 3);
+    }
+
+    public function testTheSameRowsForAnotherAppAreAnotherJob(): void
+    {
+        $user = $this->unsavedUser();
+        $job = new TenantAwareMakeSearchable(new Collection([$user]));
+        $otherApp = new TenantAwareMakeSearchable(new Collection([$user]));
+        $otherApp->appId = $job->appId + 1;
+
+        $this->assertNotSame($job->uniqueId(), $otherApp->uniqueId());
+    }
+
+    /**
+     * Unique only while waiting: a save that lands while the job is indexing must still queue its
+     * own job, or that change never reaches the index.
+     */
+    public function testTheLockDropsWhenTheJobStartsNotWhenItEnds(): void
+    {
+        $this->assertInstanceOf(
+            ShouldBeUniqueUntilProcessing::class,
+            new TenantAwareMakeSearchable(new Collection())
+        );
+        $this->assertInstanceOf(
+            ShouldBeUniqueUntilProcessing::class,
+            new TenantAwareRemoveFromSearch(new Collection())
+        );
+    }
+
+    #[Override]
+    protected function tearDown(): void
+    {
+        if (Queue::getFacadeRoot() instanceof QueueFake) {
+            $lock = new UniqueLock(app(Cache::class));
+
+            foreach ([TenantAwareMakeSearchable::class, TenantAwareRemoveFromSearch::class] as $class) {
+                Queue::pushed($class)->each(fn ($job) => $lock->release($job));
+            }
+        }
+
+        parent::tearDown();
+    }
+
+    private function unsavedUser(): Users
+    {
+        $user = new Users();
+        $user->id = random_int(900_000_000, 999_999_999);
+
+        return $user;
     }
 }
