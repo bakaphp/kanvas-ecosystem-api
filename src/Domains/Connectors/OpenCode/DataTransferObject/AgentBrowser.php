@@ -1,0 +1,86 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Connectors\OpenCode\DataTransferObject;
+
+use Baka\Support\Str;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\AgentBrowserProfile;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentMachine;
+
+/**
+ * The logged-in Chrome an agent's opencode drives, as the Playwright MCP server entry of `opencode.json`.
+ *
+ * Extension mode (`--extension`) attaches to the Chrome a person keeps open; launching a browser of our
+ * own cannot read its logins (Playwright starts Chrome with `--use-mock-keychain`). Host machines only:
+ * a container has no person's Chrome to attach to.
+ *
+ * `--user-data-dir` is not optional. The launchd job's HOME is the agent's own `.home`, and Playwright
+ * finds Chrome's folder through HOME, so without it every call fails with "Playwright Extension not found".
+ *
+ * The token is referenced, never copied: opencode reads `{file:…}` when it starts the server, so the
+ * secret stays in one file on the Mac. A missing file resolves to an empty value and the extension falls
+ * back to its connect page, which a person approves with a click.
+ */
+final readonly class AgentBrowser
+{
+    public const string SERVER_NAME = 'playwright';
+
+    public const string TAB_GROUP = 'Kanvas agent';
+
+    /** Relative to the machine's workspace root. */
+    public const string TOKEN_FILE = '.kanvas-browser/token';
+
+    /** Relative to the session's workspace; under `.kanvas/`, so it never reaches a diff. */
+    public const string SNAPSHOT_DIRECTORY = '.kanvas/playwright';
+
+    public function __construct(
+        public string $profile,
+        public string $chromeDirectory,
+        public string $tokenFile,
+    ) {
+    }
+
+    public static function for(Agent $agent, AgentMachine $machine, string $workspaceRoot): ?self
+    {
+        $profile = AgentBrowserProfile::of($agent);
+        $user = Str::trimToNull($machine->ssh_user);
+
+        if ($profile === null || $user === null || $machine->runtimeMode() !== MachineRuntimeEnum::HOST) {
+            return null;
+        }
+
+        return new self(
+            profile: $profile,
+            chromeDirectory: '/Users/' . $user . '/Library/Application Support/Google/Chrome',
+            tokenFile: rtrim($workspaceRoot, '/') . '/' . self::TOKEN_FILE,
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function mcpServer(string $workspace): array
+    {
+        return [
+            'type' => 'local',
+            'enabled' => true,
+            'command' => [
+                'playwright-mcp',
+                '--extension',
+                '--browser', 'chrome',
+                '--user-data-dir', $this->chromeDirectory,
+                '--profile-dir-name', $this->profile,
+                '--session-name', self::TAB_GROUP,
+                '--background',
+                '--output-dir', rtrim($workspace, '/') . '/' . self::SNAPSHOT_DIRECTORY,
+                '--image-responses', 'omit',
+            ],
+            'environment' => [
+                'PLAYWRIGHT_MCP_EXTENSION_TOKEN' => '{file:' . $this->tokenFile . '}',
+            ],
+        ];
+    }
+}

@@ -6,7 +6,9 @@ namespace Kanvas\Connectors\OpenCode\Services;
 
 use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Actions\PrepareSessionWorktreeAction;
+use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionOutputFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionScreenshotsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\CodingRepositoryMemory;
@@ -43,6 +45,7 @@ class SessionContextBuilder
         private readonly array $hostTools = [],
         private readonly ?string $simulatorName = null,
         private readonly ?int $packagerPort = null,
+        private readonly bool $browser = false,
     ) {
     }
 
@@ -73,9 +76,53 @@ class SessionContextBuilder
         $lines[] = '## Rules of engagement';
         $lines[] = '';
         $lines[] = CodingPolicy::BLOCK;
-        $lines = [...$lines, ...$this->hostToolsSection(), ...$this->appStoreConnectSection()];
+        $lines = [
+            ...$lines,
+            ...$this->hostToolsSection(),
+            ...$this->appStoreConnectSection(),
+            ...$this->browserSection(),
+        ];
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * Each rule is a failure from the first live runs: a model clicking record by record ran out of
+     * context where the site's export took one step, a run that met a login wall quietly switched to a
+     * public site, and a person watching reads the job only through the notes it writes.
+     *
+     * @return list<string>
+     */
+    private function browserSection(): array
+    {
+        if (! $this->browser) {
+            return [];
+        }
+
+        $output = CollectSessionOutputFilesAction::OUTPUT_DIRECTORY;
+
+        return [
+            '',
+            '## The browser',
+            '',
+            'You drive a real Chrome that a person keeps logged in to the sites you need, through the '
+                . 'Playwright tools (search your tools for "browser" if you do not see them). Your tabs open '
+                . 'in their own "' . AgentBrowser::TAB_GROUP . '" group.',
+            '',
+            'When the task is research rather than code, the result is files plus your final answer: write '
+                . 'them to `' . $output . '/` as you go (CSV unless the task says otherwise), so a stopped job '
+                . 'keeps its work. Kanvas hands everything in `' . $output . '/` to the person.',
+            '',
+            '- Use the site the task names. Never switch to another source without saying so first.',
+            '- If the site can export (Excel/CSV), export instead of opening records one by one.',
+            '- After each stage write one short progress note ("155 comps found, exporting"). The person '
+                . 'follows the job through those notes.',
+            '- A login page, a verification code, a captcha or a block: stop and ask with your question '
+                . 'tool. Never guess a code and never type a password.',
+            '- Work only in tabs you open, and close only those. Never touch the person\'s own tabs.',
+            '- Never invent data. Leave a field blank and say "not found".',
+            '- Finish with the files you wrote, the counts, and what you could not get.',
+        ];
     }
 
     /**

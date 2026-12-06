@@ -34,6 +34,7 @@ use Override;
  * @property int|null $plan_id
  * @property int $task_id
  * @property int|null $chat_session_id
+ * @property int|null $attended_session_id
  * @property int|null $agent_machine_id
  * @property string|null $repo_slug
  * @property string $harness
@@ -129,6 +130,11 @@ class AgentTaskSession extends BaseModel
         return $this->belongsTo(Session::class, 'chat_session_id', 'id');
     }
 
+    public function attendedSession(): BelongsTo
+    {
+        return $this->belongsTo(Session::class, 'attended_session_id', 'id');
+    }
+
     /**
      * A coding chat: a conversation drives this session turn by turn in the factory's own checkout. It
      * never finalizes on `idle` (the next message is the next turn), never pushes (the agent does, as
@@ -137,6 +143,15 @@ class AgentTaskSession extends BaseModel
     public function isChat(): bool
     {
         return $this->chat_session_id !== null;
+    }
+
+    /**
+     * A job a person started from a conversation (`run_browser_job`): it reports to that conversation
+     * and hears it while live, but finishes like any job — unlike a chat, which parks between turns.
+     */
+    public function isAttended(): bool
+    {
+        return $this->attended_session_id !== null;
     }
 
     /**
@@ -186,6 +201,19 @@ class AgentTaskSession extends BaseModel
             ->useWritePdo()
             ->where('agent_id', $agent->getId())
             ->where('chat_session_id', $chat->getId())
+            ->notDeleted()
+            ->live()
+            ->latest('id')
+            ->first();
+    }
+
+    public static function liveAttendedBy(Agent $agent, Session $conversation): ?self
+    {
+        /** @var self|null */
+        return self::query()
+            ->useWritePdo()
+            ->where('agent_id', $agent->getId())
+            ->where('attended_session_id', $conversation->getId())
             ->notDeleted()
             ->live()
             ->latest('id')
@@ -272,6 +300,13 @@ class AgentTaskSession extends BaseModel
         }
 
         return (int) $this->heartbeat_at->diffInSeconds(Carbon::now(), absolute: true);
+    }
+
+    public function markRunning(): void
+    {
+        $this->status = HarnessStatusEnum::RUNNING->value;
+        $this->touchHeartbeat();
+        $this->saveOrFail();
     }
 
     public function touchHeartbeat(): void
