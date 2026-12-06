@@ -25,6 +25,10 @@ type IntegrationsCompanies {
     is_active: Boolean!
     "Opens the provider's consent screen for an OAuth integration (e.g. Microsoft). Null for the rest."
     oauth_url: String @method(name: "getOAuthUrl")
+    "How far a connection that completes in steps has got (HubSpot: awaiting_consent, setting_up, synced, setup_failed, needs_reconnect). Null for the rest."
+    sync_state: String @method(name: "getSyncState")
+    "What the connection can't sync and is waiting on the customer for (HubSpot: a pipeline the account refused, whose leads stay in Kanvas). Empty when everything syncs."
+    sync_issues: [String!]! @method(name: "getSyncIssues")
     "What this integration can import, in the order to run a first import. Empty unless it is active."
     importables: [IntegrationImportable!]! @method(name: "getImportables")
     updated_at: DateTime

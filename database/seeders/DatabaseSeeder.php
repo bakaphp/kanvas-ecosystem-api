@@ -28,6 +28,7 @@ class DatabaseSeeder extends Seeder
             TemplateSeeder::class,
             AgentRuntimeEmailTemplateSeeder::class,
             CapabilityGapEmailTemplateSeeder::class,
+            HubSpotEmailTemplateSeeder::class,
             CustomerUpdateEmailTemplateSeeder::class,
             ScribeSowTemplateSeeder::class,
             ScribeEcfInvoiceTemplateSeeder::class,
