@@ -19,7 +19,7 @@ use Kanvas\Scribe\Invoices\Models\Invoice;
  *
  * Frozen on the document when its number is assigned, so every later send (a retry, a resend) declares the same
  * rate: a person's stated rate wins, a note takes its parent's (it modifies the same local value), otherwise the
- * regime's official rate in force on the issue date (DR: Banco Central buy rate).
+ * regime's official rate in force on the issue date (DR: Banco Central sell rate).
  */
 final class EcfExchangeRate
 {

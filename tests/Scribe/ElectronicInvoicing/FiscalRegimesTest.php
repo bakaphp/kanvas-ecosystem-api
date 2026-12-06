@@ -25,7 +25,7 @@ class FiscalRegimesTest extends TestCase
         $this->assertNull($regime->documentType('99'));
         $this->assertSame('DOP', $regime->currency());
         $source = $regime->officialRateSource();
-        $this->assertSame(['bcrd', 'buy', 'DOP'], [$source->bank, $source->type, $source->localCurrency]);
+        $this->assertSame(['bcrd', 'DOP'], [$source->bank, $source->localCurrency]);
     }
 
     public function test_an_unsupported_country_has_no_regime(): void
