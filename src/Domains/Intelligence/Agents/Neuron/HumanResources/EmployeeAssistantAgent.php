@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\HumanResources;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AttachExpenseReceiptTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CancelMyExpenseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ExtractExpenseReceiptTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListMyExpensesTool;
@@ -58,6 +59,7 @@ class EmployeeAssistantAgent extends SystemUserAgent
             new WhatDoesTheCompanyOweMeTool()->withContext($this->app, $this->company, $this->user),
             new ExtractExpenseReceiptTool()->withContext($this->app, $this->company, $this->user),
             new SubmitMyExpenseTool()->withContext($this->app, $this->company, $this->user),
+            new AttachExpenseReceiptTool()->withContext($this->app, $this->company, $this->user),
             new RecordCompanyCardExpenseTool()->withContext($this->app, $this->company, $this->user),
             new ListMyExpensesTool()->withContext($this->app, $this->company, $this->user),
             new CancelMyExpenseTool()->withContext($this->app, $this->company, $this->user),
@@ -105,7 +107,9 @@ class EmployeeAssistantAgent extends SystemUserAgent
                 . 'of it — the company paid its own card, so saying nobody is owed only raises a question '
                 . 'that was never on the table.',
             '- If it comes back with an attachment_warning, say so plainly — the expense exists but the receipt is '
-                . 'not on it, and someone will have to add the file by hand.',
+                . 'not on it; ask for the file again and add it with attach_expense_receipt.',
+            '- "Add this photo / the card voucher to that expense" → attach_expense_receipt with the expense_id and '
+                . 'the new file. Never refile or cancel an expense just to add a file.',
             '- An expense only appears there once it is APPROVED. If they say they submitted something and it is '
                 . 'missing, it is most likely still waiting on their manager — say that rather than guessing it was '
                 . 'lost. Nothing appears at all if the expense was filed as company-paid rather than paid by them.',

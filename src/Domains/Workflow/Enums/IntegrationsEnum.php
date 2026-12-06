@@ -79,4 +79,5 @@ enum IntegrationsEnum: string
     case DHL = 'dhl';
     case READ_AI = 'read_ai';
     case HUBSPOT = 'hubspot';
+    case BOOSTED_CRM = 'boosted_crm';
 }

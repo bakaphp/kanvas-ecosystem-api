@@ -37,8 +37,8 @@ class FactoryServeClient implements CodingFactory
      * `$name` and `$persona` replace the factory's own agent name and "Who you are" section for this
      * checkout. They travel base64-encoded: free text from a tenant, one argument each.
      *
-     * `$worktreeBranch` is for a workflow task: it works in its own worktree on that branch, cut from the
-     * app's base branch, instead of the shared checkout a chat holds the lock on.
+     * `$taskRun` is a workflow task: it takes the checkout's lock like a chat and works in that same
+     * checkout, switched to `$branch` or, without one, to the app's working branch.
      *
      * @return array{repo: string, directory: string, branch: string, port: int, password: string, provider: string, model: string}
      */
@@ -48,12 +48,17 @@ class FactoryServeClient implements CodingFactory
         string $owner,
         ?string $name = null,
         ?string $persona = null,
-        ?string $worktreeBranch = null
+        bool $taskRun = false,
+        ?string $branch = null
     ): array {
         $args = ['open', $repo, $owner];
 
-        if ($worktreeBranch !== null) {
-            array_push($args, '--worktree', $worktreeBranch);
+        if ($taskRun) {
+            $args[] = '--task';
+
+            if ($branch !== null) {
+                array_push($args, '--branch', $branch);
+            }
         }
 
         if ($name !== null) {

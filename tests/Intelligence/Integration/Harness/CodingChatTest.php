@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Integration\Harness;
 
+use Closure;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Bus;
@@ -41,6 +42,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunCodingChatAction;
+use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
@@ -52,7 +54,9 @@ use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
 use Kanvas\NervousSystem\Plan\Jobs\RunTaskWorkerJob;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -64,11 +68,13 @@ use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\Users\Models\Users;
 use Override;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use RuntimeException;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
+use Tests\Traits\SwitchesAppSetting;
 
 /**
  * A coding chat: the agent's conversation drives one opencode session in the factory checkout, turn by
@@ -79,6 +85,7 @@ class CodingChatTest extends TestCase
     use CreatesTaskSessions;
     use DatabaseTransactions;
     use MakesPlans;
+    use SwitchesAppSetting;
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
@@ -762,11 +769,11 @@ class CodingChatTest extends TestCase
         );
     }
 
-    public function testTheFactoryClientAsksForAWorktreeForATaskRun(): void
+    public function testTheFactoryClientOpensTheCheckoutItselfForATaskRun(): void
     {
         $client = $this->factory(json_encode([
-            'directory' => '/Users/joseceron/Documents/Projects/opencode-factory/worktrees/Quorum-app-owner-1',
-            'branch' => 'akira/task-7-build-the-login-screen',
+            'directory' => '/Users/joseceron/Documents/Projects/Quorum-app',
+            'branch' => 'ticket/7-login-screen',
             'port' => '4097',
             'password' => 'pw',
             'provider' => 'kanvas-openrouter',
@@ -776,10 +783,18 @@ class CodingChatTest extends TestCase
         $client->open(
             repo: 'Quorum-app',
             owner: 'owner-1',
-            worktreeBranch: 'akira/task-7-build-the-login-screen',
+            taskRun: true,
+            branch: 'ticket/7-login-screen',
         );
+        $client->open(repo: 'Quorum-app', owner: 'owner-2', taskRun: true);
+        $client->open(repo: 'Quorum-app', owner: 'owner-3', branch: 'ignored-for-a-chat');
 
-        $this->assertStringContainsString("'--worktree' 'akira/task-7-build-the-login-screen'", $client->commands[0]);
+        $this->assertStringContainsString("'--task' '--branch' 'ticket/7-login-screen'", $client->commands[0]);
+        $this->assertStringContainsString("'--task'", $client->commands[1]);
+        $this->assertStringNotContainsString("'--branch'", $client->commands[1]);
+        $this->assertStringNotContainsString("'--task'", $client->commands[2]);
+        $this->assertStringNotContainsString("'--branch'", $client->commands[2]);
+        $this->assertStringNotContainsString('--worktree', implode(' ', $client->commands));
     }
 
     public function testATaskRunWaitsItsTurnWhileAnotherRunsOnTheMacWithoutFailingItsTask(): void
@@ -803,6 +818,110 @@ class CodingChatTest extends TestCase
         );
     }
 
+    #[Group('serial')]
+    public function testTheOrchestratorHearsWhenItsFactoryTaskStarts(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $task = $this->factoryTask($builder, 'Build the login screen');
+        $this->askedInAConversation($task);
+
+        $this->withProgressUpdates(true, fn () => new RunTaskWorkerJob($task)->handle());
+
+        Queue::assertPushed(
+            ReportTaskProgressJob::class,
+            fn (ReportTaskProgressJob $job): bool => $job->task->is($task)
+                && $job->progress === TaskProgressEnum::STARTED
+                && str_contains($job->line, $builder->name . ' started "Build the login screen" on the factory Mac')
+        );
+    }
+
+    /**
+     * A run waiting its turn re-checks every minute; the orchestrator hears it once, with what holds the
+     * Mac, and again only after a quarter hour.
+     */
+    #[Group('serial')]
+    public function testTheOrchestratorHearsARunWaitingForTheMacAndWhatHoldsIt(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $this->startFactoryRun($this->factoryTask($builder, 'Build the login screen'));
+        $second = $this->factoryTask($builder, 'Build the settings screen');
+        $this->askedInAConversation($second);
+
+        $this->withProgressUpdates(true, function () use ($second): void {
+            new RunTaskWorkerJob($second)->handle();
+            $waiting = $this->factoryRunOf($second);
+
+            new LaunchCodingChatJob(app(Apps::class), $waiting->getId(), 'the brief')->handle();
+            new LaunchCodingChatJob(app(Apps::class), $waiting->getId(), 'the brief')->handle();
+        });
+
+        Queue::assertPushed(
+            ReportTaskProgressJob::class,
+            fn (ReportTaskProgressJob $job): bool => $job->progress === TaskProgressEnum::WAITING_FOR_FACTORY
+                && $job->task->is($second)
+                && str_contains($job->line, '"Build the settings screen" is waiting for the factory Mac')
+                && str_contains($job->line, $builder->name . ' is working "Build the login screen" there')
+        );
+        $this->assertSame(
+            1,
+            Queue::pushed(
+                ReportTaskProgressJob::class,
+                fn (ReportTaskProgressJob $job): bool => $job->progress === TaskProgressEnum::WAITING_FOR_FACTORY
+            )->count(),
+            'the minute re-check does not repeat it'
+        );
+    }
+
+    #[Group('serial')]
+    public function testTheOrchestratorHearsARunThatCouldNotStartOnTheMac(): void
+    {
+        Queue::fake();
+        $task = $this->factoryTask($this->factoryAgent(), 'Build the login screen');
+        $this->askedInAConversation($task);
+
+        $this->withProgressUpdates(true, function () use ($task): void {
+            new RunTaskWorkerJob($task)->handle();
+            new LaunchCodingChatJob(app(Apps::class), $this->factoryRunOf($task)->getId(), 'the brief')->handle();
+        });
+
+        Queue::assertPushed(
+            ReportTaskProgressJob::class,
+            fn (ReportTaskProgressJob $job): bool => $job->progress === TaskProgressEnum::LAUNCH_FAILED
+                && $job->task->is($task)
+                && str_contains($job->line, '"Build the login screen" could not start on the factory Mac')
+        );
+    }
+
+    #[Group('serial')]
+    public function testAFactoryTaskThatCannotBeHandedToTheMacIsSaidAsNotStarted(): void
+    {
+        Queue::fake();
+        $task = $this->factoryTask($this->factoryAgent(defaultRepo: null), 'Fix the spinner');
+        $this->askedInAConversation($task);
+
+        $this->withProgressUpdates(true, fn () => new RunTaskWorkerJob($task)->handle());
+
+        Queue::assertPushed(
+            ReportTaskProgressJob::class,
+            fn (ReportTaskProgressJob $job): bool => $job->progress === TaskProgressEnum::LAUNCH_FAILED
+                && str_contains($job->line, 'CODING_CHAT_DEFAULT_REPO')
+        );
+    }
+
+    #[Group('serial')]
+    public function testNoProgressIsSaidInAnAppThatHasNotTurnedItOn(): void
+    {
+        Queue::fake();
+        $task = $this->factoryTask($this->factoryAgent(), 'Build the login screen');
+        $this->askedInAConversation($task);
+
+        $this->withProgressUpdates(false, fn () => new RunTaskWorkerJob($task)->handle());
+
+        Queue::assertNotPushed(ReportTaskProgressJob::class);
+    }
+
     public function testATaskRunGoesStraightToTheMacWhenNothingElseRunsThere(): void
     {
         Queue::fake();
@@ -822,54 +941,65 @@ class CodingChatTest extends TestCase
     }
 
     /**
-     * A ticket's design and logic share a branch. A design run whose worktree outlived it held the branch, and
-     * the logic step's launch failed on it.
+     * A ticket's steps run one after the other in the one checkout. A design run whose release never reached
+     * the Mac still held it, and the logic step must not wait forever behind a run that is over.
      */
-    public function testALaunchFreesItsBranchFromAFinishedRunThenTriesOnceMore(): void
+    public function testALaunchFreesTheCheckoutFromAFinishedRunThenTriesOnceMore(): void
     {
         Queue::fake();
         [$design, $logic] = $this->ticketLine();
         $designRun = $this->startFactoryRun($design);
         new RunTaskWorkerJob($logic->refresh())->handle();
         $logicRun = $this->factoryRunOf($logic);
-        // Both steps work on the same Mac; the design run finished on the ticket's branch.
         $designRun->forceFill([
-            'branch' => 'ticket/12-login-screen',
             'status' => HarnessStatusEnum::COMPLETED->value,
             'agent_machine_id' => $logicRun->agent_machine_id,
         ])->saveOrFail();
-        $machine = new AgentMachine();
-        $machine->name = 'factory-box';
-        $factory = new class ($machine, CodingChatSettingEnum::DEFAULT_FACTORY_DIR) extends FactoryServeClient {
-            /** @var list<string> */
-            public array $commands = [];
-
-            #[Override]
-            protected function run(string $command, int $timeout): string
-            {
-                $this->commands[] = $command;
-
-                return str_contains($command, "'open'")
-                    ? '{"error":"could not create a worktree for example-app on ticket/12-login-screen from origin/develop"}'
-                    : '{"repo":"example-app","released":"true"}';
-            }
-        };
-        $this->app->bind(FactoryServeClient::class, static fn (): FactoryServeClient => $factory);
+        $factory = $this->bindFactory(json_encode([
+            'error' => 'Quorum-app is in use by ' . $designRun->uuid . '; release it first',
+            'holder' => $designRun->uuid,
+        ]));
 
         new LaunchCodingChatJob(app(Apps::class), $logicRun->getId(), 'the brief')->handle();
 
         $released = collect($factory->commands)->first(fn (string $command): bool => str_contains($command, "'release'"));
-        $this->assertNotNull($released, 'the finished run on the branch was released');
+        $this->assertNotNull($released, 'the finished run holding the checkout was released');
         $this->assertStringContainsString($designRun->uuid, (string) $released);
         $this->assertTrue($logicRun->refresh()->isLive(), 'the launch is tried again, not failed');
         Queue::assertPushed(
             LaunchCodingChatJob::class,
             fn (LaunchCodingChatJob $job): bool => $job->sessionId === $logicRun->getId() && $job->retriedAfterRelease
         );
+    }
 
-        new LaunchCodingChatJob(app(Apps::class), $logicRun->getId(), 'the brief', retriedAfterRelease: true)->handle();
+    /** A person's chat open on the app is someone at the Mac: the task waits for them, it never fails. */
+    public function testATaskRunWaitsForACheckoutALiveChatHolds(): void
+    {
+        Queue::fake();
+        [$agent, $chat] = $this->chatAgent();
+        $holder = $this->liveChatOnAMachine($agent, $chat, HarnessStatusEnum::IDLE);
+        $task = $this->factoryTask($this->factoryAgent(), 'Build the login screen');
+        new RunTaskWorkerJob($task)->handle();
+        $run = $this->factoryRunOf($task);
+        $factory = $this->bindFactory(json_encode([
+            'error' => 'Quorum-app is in use by ' . $holder->uuid . '; release it first',
+            'holder' => $holder->uuid,
+        ]));
 
-        $this->assertStringContainsString('Could not start', (string) $logicRun->refresh()->error_message, 'only once');
+        new LaunchCodingChatJob(app(Apps::class), $run->getId(), 'the brief')->handle();
+
+        $run->refresh();
+        $this->assertTrue($run->isLive(), 'waiting for the checkout is not a failure');
+        $this->assertSame(LaunchStageEnum::WAITING_FOR_FACTORY, $run->launchStage());
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
+        $this->assertTrue($holder->refresh()->isLive(), 'the person\'s chat keeps its checkout');
+        $this->assertEmpty(
+            array_filter($factory->commands, fn (string $command): bool => str_contains($command, "'release'"))
+        );
+        Queue::assertPushed(
+            LaunchCodingChatJob::class,
+            fn (LaunchCodingChatJob $job): bool => $job->sessionId === $run->getId() && $job->delay !== null
+        );
     }
 
     public function testATaskWithNoCheckoutToWorkInIsBlockedWithWhatToDo(): void
@@ -2113,6 +2243,22 @@ class CodingChatTest extends TestCase
         $run->saveOrFail();
 
         return $run;
+    }
+
+    /**
+     * The orchestrator handed the task over from its conversation, as `StartFactoryStageAction` does.
+     */
+    private function askedInAConversation(Task $task): void
+    {
+        $plan = $task->plan;
+        $plan->created_by_agent_id = $plan->agent_id;
+        $plan->origin_session_id = $this->chatSession($plan->agent)->getId();
+        $plan->saveOrFail();
+    }
+
+    private function withProgressUpdates(bool $enabled, Closure $work): void
+    {
+        $this->withAppSetting(AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES->value, $enabled, $work);
     }
 
     private function factoryRunOf(Task $task): AgentTaskSession

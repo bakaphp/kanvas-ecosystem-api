@@ -7,6 +7,8 @@ namespace Kanvas\NervousSystem\Plan\Actions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -32,6 +34,7 @@ class UpdateTaskStatusAction
         protected readonly ?Carbon $wakeAt = null,
         protected readonly ?int $firingWakeId = null,
         protected readonly ?int $sessionId = null,
+        protected readonly ?Agent $worker = null,
     ) {
     }
 
@@ -40,6 +43,10 @@ class UpdateTaskStatusAction
         return DB::connection('intelligence')->transaction(function (): Task {
             $oldStatus = $this->task->status;
             $newStatus = $this->newStatus->value;
+
+            if (in_array($this->newStatus, [TaskStatusEnum::IN_PROGRESS, TaskStatusEnum::WAITING], true)) {
+                $this->assignWorker();
+            }
 
             if ($newStatus === TaskStatusEnum::IN_PROGRESS->value
                 && $this->task->started_at === null
@@ -172,6 +179,30 @@ class UpdateTaskStatusAction
 
             return $this->task->fresh() ?? $this->task;
         });
+    }
+
+    /**
+     * Work in progress, or parked to be resumed, always belongs to an agent. A task with none is reached
+     * by nothing: no wake, no answer it waits on, no heartbeat nudge, and it sits in progress for good.
+     * The agent moving it takes it, else the plan's own agent; with neither the move is refused.
+     */
+    private function assignWorker(): void
+    {
+        if ($this->task->agent_id !== null) {
+            return;
+        }
+
+        $worker = $this->worker ?? $this->task->plan?->agent;
+
+        if ($worker === null) {
+            throw new ValidationException(sprintf(
+                'Task #%d has no agent, so it cannot be %s: assign it to an agent first.',
+                $this->task->getId(),
+                str_replace('_', ' ', $this->newStatus->value),
+            ));
+        }
+
+        $this->task->agent_id = $worker->getId();
     }
 
     /**

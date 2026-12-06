@@ -163,7 +163,7 @@ class FollowUpInvoiceAction
             return $this->skip(FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': ' . $e->getMessage());
         }
 
-        if (! $result->shouldRespond || $result->message === null) {
+        if (! $result->send || $result->message === null) {
             return $this->skip('agent: ' . ($result->reason ?? 'declined'));
         }
 

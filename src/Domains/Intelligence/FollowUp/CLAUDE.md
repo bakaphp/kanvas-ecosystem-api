@@ -17,7 +17,7 @@ The folder mixes two kinds of code intentionally. Know which kind a file is befo
 | `Traits/HasFollowUpState.php` | Adds `follow_up_state` custom-field accessors/mutators to any `HasCustomFields` model |
 | `DataTransferObject/FollowUpConfig.php` | Typed reader for `pipelines_stages.config.follow_up` JSON |
 | `DataTransferObject/TimeBasedConfig.php`, `GoalBasedConfig.php`, `ChannelConfig.php` | Sub-DTOs |
-| `DataTransferObject/FollowUpOutcome.php`, `AgentFollowUpResult.php` | Return types |
+| `DataTransferObject/FollowUpOutcome.php` | Return type. The agent's answer is the shared `Agents\DataTransferObject\AgentSendDecision` (`should_respond` is read as `send`) |
 | `Enums/FollowUpMode.php`, `ExhaustedAction.php`, `ChannelSelection.php` | Discriminators |
 
 **Rules for generic files:**

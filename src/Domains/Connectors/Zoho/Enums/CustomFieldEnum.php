@@ -43,6 +43,13 @@ enum CustomFieldEnum: string
     case ZOHO_DEAL_SKIP_STAGE_ON_UPDATE = 'ZOHO_DEAL_SKIP_STAGE_ON_UPDATE';
 
     /**
+     * Company setting: an update to an existing Zoho lead never replaces a Description Zoho already has,
+     * for a company whose reps keep their notes there and never get them pulled back to Kanvas. An empty
+     * one is still filled, and the create still sends it.
+     */
+    case ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE = 'ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE';
+
+    /**
      * Company maps of Zoho field => URL template, one per module. Placeholders: {zoho_lead_id},
      * {lead_id}, {lead_uuid} (deal: {zoho_deal_id}, {deal_id}, {deal_uuid}).
      */

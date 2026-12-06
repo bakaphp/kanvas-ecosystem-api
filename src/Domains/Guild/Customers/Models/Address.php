@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Models;
 
+use Baka\Support\Str;
 use Baka\Traits\NoAppRelationshipTrait;
 use Baka\Traits\NoCompanyRelationshipTrait;
 use Baka\Traits\SoftDeletesTrait;
@@ -52,6 +53,11 @@ class Address extends BaseModel
     public function trashed()
     {
         return (bool) $this->{$this->getDeletedAtColumn()};
+    }
+
+    public function streetLine(): ?string
+    {
+        return Str::trimToNull($this->address . ' ' . $this->address_2);
     }
 
     public function people(): BelongsTo

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Memory;
 
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Neuron\Memory\ConversationMemoryNode;
 use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use NeuronAI\Agent\AgentResources;
@@ -85,6 +86,45 @@ class ConversationMemoryNodeTest extends TestCase
                 '[Mon 2026-11-30 15:42] How many plans are open on my board?',
                 'Three plans are open.',
             ),
+        );
+    }
+
+    /**
+     * A customer-facing reply is asked for as a decision: the ask is prompt, not conversation, and only
+     * what was sent happened.
+     */
+    public function testAReplyAskedForAsADecisionIsRememberedAsWhatWasSent(): void
+    {
+        $asked = AgentSendDecision::askedOf('[Mon 2026-11-30 15:42] Is the blue truck still on the lot?');
+
+        $this->assertSame(
+            "User: Is the blue truck still on the lot?\nAssistant: Yes, it is. Want to see it Thursday?",
+            ConversationMemoryNode::transcript(
+                $asked,
+                '{"send": true, "response": "Yes, it is. Want to see it Thursday?"}'
+            ),
+        );
+        $this->assertNull(
+            ConversationMemoryNode::transcript($asked, '{"send": false, "reason": "Pat confirms pricing first."}'),
+            'nothing was said to the customer'
+        );
+        $this->assertNull(
+            ConversationMemoryNode::transcript(
+                $asked,
+                'I have not replied to him, because Pat confirms pricing first.'
+            ),
+            'an answer that was not a decision was never sent'
+        );
+    }
+
+    public function testTheSecondAskOfAReplyIsRememberedWithoutTheRejectedAnswer(): void
+    {
+        $again = AgentSendDecision::askedOf('Is the blue truck still on the lot?')
+            . "\n\nYou were asked this a moment ago and answered:\nI have not replied to him.";
+
+        $this->assertSame(
+            "User: Is the blue truck still on the lot?\nAssistant: Yes, it is.",
+            ConversationMemoryNode::transcript($again, '{"send": true, "response": "Yes, it is."}'),
         );
     }
 

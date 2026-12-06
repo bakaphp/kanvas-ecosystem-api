@@ -13,7 +13,7 @@ class SalesNeuronAgentStub extends KanvasGenericNeuronAgent
     #[Override]
     protected function provider(): AIProviderInterface
     {
-        return new ReachOutAnsweringProvider('Hola Mundo');
+        return new DecisionAnsweringProvider('Hola Mundo');
     }
 
     #[Override]

@@ -79,9 +79,25 @@ the agent could hold (`Skill::availableTo()`, active, its framework), each marke
 tells the model to load a held one and to ask an admin for the others. A skill match alone is a
 match: `not_found` is false.
 
-## Agents learn skills: nightly, and only through a person (Max, 2026-11-29)
+## Agents learn skills, and only through a person (Max, 2026-11-29 / 2026-12-05)
 
-No agent writes a skill mid-conversation; there is no `create_skill` tool. The only path:
+Two paths write a draft; neither reaches a prompt until a person approves it. Both open the request
+through `OpenSkillProposalAction`, so steps 5 and 6 below are the same for both.
+
+**A teammate asks in a conversation** (`propose_skill`, `ProposeSkillTool`). Internal users only, held
+in three places: the tool is `RequiresSystemAgent` (never on a customer-facing agent), it uses
+`RequiresHumanCaller` (a turn the agent runs as itself, an inbound email or a wake, is refused), and
+`ProposeSkillFromConversationAction` refuses anyone who is not a member of the agent's company (an app
+user who reached an internal agent is a person, not staff). `SystemUserAgent::followThroughTools()` adds
+it only with `personAtKeyboard()`, so a scheduled wake never sees it, and `WorkerToolPolicy` denies it
+to task workers. The agent writes the text in the turn; there is no recurrence gate and no extra model
+call. Same name rules as the nightly path, but a name it cannot propose is refused with the reason (a
+draft, a rejected draft, a skill not assigned to the agent, one with a proposal waiting). At most
+`MAX_OPEN_PER_AGENT` (3) of these wait per agent. The request carries `source: conversation`,
+`requested_by_user_id`, `reason` and `session_id`; the requester is the teammate. The agent never proposes
+a skill on its own in a turn: that is the nightly path.
+
+**The nightly pass**, `source: nightly`:
 
 1. The nightly summary writes the day's `skills_emerged` and queues `ProposeAgentSkillJob`.
 2. `SkillCandidateService` is the recurrence gate: one name on 3+ of the last 14 days, mean
@@ -105,11 +121,11 @@ No agent writes a skill mid-conversation; there is no `create_skill` tool. The o
    `AgentSkillService::recordUse()`). Rejecting keeps the draft inactive, so the name is never proposed
    again; an admin can still edit and activate it.
 
-Switch: app setting `agent_skill_proposals_enabled` (`SkillConfigurationEnum`), on by default. The
-authoring call, like the nightly summary, runs on the provider the agent's app is set to
-(`AgentProviderService::llm()`, see `Intelligence/Agents/CLAUDE.md`); `SKILL_AUTHORING_MODEL` only pins
-a model on that provider. `Skill` keeps `HasApprovals` lifecycle triggers off: an
-admin's own edit never opens an approval.
+Switch: app setting `agent_skill_proposals_enabled` (`SkillConfigurationEnum`), on by default; off
+stops both paths. The nightly authoring call, like the nightly summary, runs on the provider the agent's
+app is set to (`AgentProviderService::llm()`, see `Intelligence/Agents/CLAUDE.md`);
+`SKILL_AUTHORING_MODEL` only pins a model on that provider. `Skill` keeps `HasApprovals` lifecycle
+triggers off: an admin's own edit never opens an approval.
 
-Tests: `tests/Intelligence/NervousSystem/{AgentSkillsTest,ReleasedSkillsTest,SkillProposalTest,CapabilityLookupServiceTest}`,
+Tests: `tests/Intelligence/NervousSystem/{AgentSkillsTest,ReleasedSkillsTest,SkillProposalTest,SkillFromConversationTest,CapabilityLookupServiceTest}`,
 `tests/Intelligence/Agents/AgentSkillLoadingTest`, `tests/GraphQL/NervousSystem/SkillScopeMutationTest`.

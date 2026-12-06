@@ -6,6 +6,8 @@ namespace Kanvas\Intelligence\Agents\Services;
 
 use Baka\Support\Str;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
+use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
+use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 
 /**
  * Bounds what one turn's attachments may add to the prompt.
@@ -50,6 +52,19 @@ final class AttachmentBudgetService
         $this->used += $bytes;
 
         return true;
+    }
+
+    /** Charged what the provider is sent, not what was downloaded: a 14 MB phone photo goes out as a ~1 MB JPEG. */
+    public function admitsBlock(string $source, ContentBlockInterface $block): bool
+    {
+        return $block instanceof TextContent
+            ? $this->admits($source, strlen($block->getContent()))
+            : $this->admitsBase64($source, $block->getContent());
+    }
+
+    public function admitsBase64(string $source, string $base64): bool
+    {
+        return $this->admits($source, intdiv(strlen($base64) * 3, 4));
     }
 
     /**

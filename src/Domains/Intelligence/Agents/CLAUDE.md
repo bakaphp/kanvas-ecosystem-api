@@ -991,24 +991,33 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
   carry no label, so the marks are on the person's lines.
 - **`[Lead: …]` is history-only (`ChatHistory\LeadLabel`).** It is added only when the person's loaded messages span several leads, and never to a customer-facing agent's own turns: a model writes its next reply in the shape of its past ones. `ChatHelper::extractTextFromResponse()` strips a copied label from every reply a person reads, the lead send tools and the follow-up strip it from their text, and a stored reply is cleaned when read back. A reply whose reader is another agent (a sub-agent's report, the report a cut-short turn hands its continuation) goes through `extractReportFromResponse()`, which keeps it: stripped, it no longer says which lead is which.
 - **The email outreach anchors the thread subject on the lead.** `AgentReachOutOnChannelAction` calls `Lead::anchorEmailThread()` with the agent's email subject (first touch wins; the field is `title_email_follow_up`). The inbound email responder and the cron follow-up engine read it back through `Lead::emailThreadReplySubject()` so every email stays in one thread. Never read or write the field by name, and don't stop anchoring from the outreach without updating both readers — see [FollowUp/CLAUDE.md → "Email follow-ups thread under the original outreach"](../FollowUp/CLAUDE.md).
-- **A first reach-out answers with a decision, never with the message** (`AgentReachOutDecision`):
-  `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`.
-  Taken as the message, a decline is texted and emailed to the customer it is about (it happened).
-  Only a readable `send: true` goes out; anything else is asked for once more and then sends nothing
-  (`AgentReachOutNotSentException`, never reported). The second ask
-  repeats the request and quotes the rejected answer: a customer-facing history keeps a turn's tool
-  calls and nothing else, so neither is there to read. The first answer decides for the lead: a
-  decline ends the reach-out before any message exists, is a skipped run, and turns follow-up off only
-  when the customer asked for no contact. Once a message is filed, the remaining channels are asked
-  only what to write there and are not offered a decline (`mayDecline`), so a filed message never has
-  to be taken back: taking one back races whoever delivers it (the delayed send, an approval), and
-  that is machinery this does not need. A refusal on a later channel is one more answer that is not a
-  message. An answer that was never a decision, on every channel, is a failed run. The owner is
-  notified of a decline and of a failed run, not of a later channel that sent nothing. Whatever the
-  agent wrote in place of a message stays on the lead as a private **note** (`notes` verb,
-  `AgentReachOutAction::NOT_SENT_TAG`), not a private row of the channel: the rollup replays those as
-  the agent's own turns. Do not add a "treat plain text as the message" fallback: that fallback is the
-  hole. The follow-up engine has worked this way from the start (`AgentFollowUpResult`).
+- **A customer-facing agent answers with a decision, never with the message** (`AgentSendDecision`):
+  `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`,
+  on the first reach-out and on every reply to an inbound email, text or Outlook mail
+  (`BaseAgentChannelReplyAction::replyFrom()`, gated on `conversesWithCustomer()`). Taken as the
+  message, a decline is sent to the customer it is about: a reach-out refusal was texted and emailed,
+  and a reply that said "I have not replied to him, because…" was emailed to a vendor. Only a readable
+  `send: true` goes out. `AgentSendDecision::settle()` asks once more for anything else, repeating the
+  request and quoting the rejected answer (a customer-facing history keeps a turn's tool calls and
+  nothing else, so neither is there to read), and then sends nothing (`AgentMessageNotSentException`, a
+  skip, never reported). What the agent wrote in place of a message stays on the lead (or the person,
+  with no lead) as a private **note** (`RecordUnsentAgentMessageAction`, `notes` verb), never a private
+  row of the channel: the rollup replays those as the agent's own turns. Follow-up is turned off only
+  when the customer asked for no contact. A failed turn's persona fallback is not an answer and goes
+  out unchanged (`AgentChatKernel::endedOnFallback()`). An agent that talks to staff is never asked.
+  - **Reach-out:** the first answer decides for the lead. A decline ends it before any message exists,
+    is a skipped run and notifies the owner. Once a message is filed, the remaining channels are asked
+    only what to write and are not offered a decline (`mayDecline`), so a filed message never has to be
+    taken back: taking one back races whoever delivers it (the delayed send, an approval). An answer
+    that was never a decision, on every channel, is a failed run and notifies the owner.
+  - **Reply:** a decline is a skipped run, reason `agent_declined`, and notifies nobody (the agent calls
+    `handoff_lead` when a person must act). An answer that was never a decision is a failed run, reason
+    `not_a_decision`, and the lead's owner is told the customer got no answer.
+  - **Follow-up and invoice dunning:** the same class reads their answer (`should_respond` is read as
+    `send`, plus `advance_stage`) through `AgentSendDecision::parse()`, which throws: the engine skips
+    the tick, reports it, and tries again on the next one.
+  Do not add a "treat plain text as the message" fallback: that fallback is the hole. Do not add a
+  second parser for a new sender either: a flag cast with `(bool)` reads the text "false" as true.
 - **A message store loads rows; it never folds or trims them.** `KanvasHistoryTrimmer` runs inside the
   `ChatHistory` that `resources()` builds. A store that pre-cuts hides rows from the fold and the two
   diverge. New store = extend `KanvasMessageStore`, implement `loadActive()` + `persist()`, pick it in
@@ -1073,6 +1082,12 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   `ConfigurationEnum::STRUCTURED_READ_MAX_OUTPUT_TOKENS`, kept apart from the agents' `agent_max_output_tokens`
   because the fallback model refuses the value agents run with. In a test fake `StructuredRead`, not
   `StructuredAnonymousAgent`: laravel/ai fakes by exact class.
+- **An image reaches a model only through `ModelImage`** (`Agents/Support`), whichever framework sends it:
+  JPEG, PNG and WebP go as they are, anything else (HEIC, an iPhone photo) goes as JPEG, and anything over
+  Claude's 5 MB / 8000 px is shrunk. Bedrock, Anthropic and OpenAI refuse the rest, and that refusal is not
+  one the provider fallback retries. A PDF is a `Document`; an image sent as one fails on Bedrock with
+  "Document format is required". Neuron (`AttachmentDescriptionService`), laravel/ai chat and the Scribe
+  inbox all use it.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.

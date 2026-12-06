@@ -222,6 +222,14 @@ class SyncCalendarableFromBrushCrazyAction
             'event_category_id' => $this->resolveCategoryId($morph, $row, $classValue),
         ];
 
+        // A grouped Event is shared by every class of its painting: a class cancelled at the source
+        // must not delete the Event its live siblings point at (EventVersion.event is non-null).
+        if ($attributes['is_deleted']
+            && $morph->isGrouped()
+            && $this->hasOtherLiveClass($attributes['slug'], (int) $row->id)) {
+            $attributes['is_deleted'] = false;
+        }
+
         $event = $this->upsertMirrored(
             Event::class,
             ['slug' => $attributes['slug']],
@@ -232,6 +240,20 @@ class SyncCalendarableFromBrushCrazyAction
         $this->writeMirroredFields($event, [CustomFieldEnum::BRUSHCRAZY_EVENT_GROUP_KEY->value => $mapped['group_key']]);
 
         return $event;
+    }
+
+    protected function hasOtherLiveClass(string $eventSlug, int $bcId): bool
+    {
+        $eventId = Event::withTrashed()
+            ->where('apps_id', $this->app->getId())
+            ->where('companies_id', $this->context->companyId())
+            ->where('slug', $eventSlug)
+            ->value('id');
+
+        return $eventId !== null && EventVersion::query()
+            ->where('event_id', $eventId)
+            ->where('version', '!=', $bcId)
+            ->exists();
     }
 
     /**

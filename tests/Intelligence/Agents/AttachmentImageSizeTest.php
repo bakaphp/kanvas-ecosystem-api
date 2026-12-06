@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents;
 
-use Imagick;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
+use Kanvas\Intelligence\Agents\Support\ModelImage;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
+use Tests\Intelligence\Concerns\MakesTestImages;
 use Tests\TestCase;
 
 /**
@@ -15,10 +16,12 @@ use Tests\TestCase;
  */
 class AttachmentImageSizeTest extends TestCase
 {
+    use MakesTestImages;
+
     public function testAnImageOverTheLimitIsShrunkToAJpegUnderIt(): void
     {
         $png = $this->noisePng(2000, 1500);
-        $this->assertGreaterThan(AttachmentDescriptionService::MAX_IMAGE_BYTES, strlen($png));
+        $this->assertGreaterThan(ModelImage::MAX_BYTES, strlen($png));
 
         $block = AttachmentDescriptionService::contentBlockFor($png, 'image/png');
 
@@ -26,7 +29,7 @@ class AttachmentImageSizeTest extends TestCase
         $this->assertSame('image/jpeg', $block->mediaType);
 
         $bytes = base64_decode($block->content, true);
-        $this->assertLessThanOrEqual(AttachmentDescriptionService::MAX_IMAGE_BYTES, strlen($bytes));
+        $this->assertLessThanOrEqual(ModelImage::MAX_BYTES, strlen($bytes));
 
         [$width, $height] = getimagesizefromstring($bytes);
         $this->assertSame(1568, max($width, $height));
@@ -53,28 +56,5 @@ class AttachmentImageSizeTest extends TestCase
         $this->assertInstanceOf(ImageContent::class, $block);
         $this->assertSame('image/png', $block->mediaType);
         $this->assertSame(base64_encode($png), $block->content);
-    }
-
-    private function noisePng(int $width, int $height): string
-    {
-        $image = new Imagick();
-        $image->setSize($width, $height);
-        $image->setFormat('rgb');
-        $image->setOption('depth', '8');
-        $image->readImageBlob(random_bytes($width * $height * 3));
-        // Both, or the blob comes back as the raw RGB it was read as.
-        $image->setFormat('png');
-        $image->setImageFormat('png');
-
-        return $image->getImageBlob();
-    }
-
-    private function solidPng(int $width, int $height): string
-    {
-        $image = new Imagick();
-        $image->newImage($width, $height, 'white');
-        $image->setImageFormat('png');
-
-        return $image->getImageBlob();
     }
 }
