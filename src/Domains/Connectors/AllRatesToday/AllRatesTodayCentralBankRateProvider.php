@@ -52,7 +52,7 @@ class AllRatesTodayCentralBankRateProvider implements CentralBankRateProviderInt
         $rate = $response->json('rate');
         $rateDate = $response->json('rate_date');
 
-        // The tax authority names one rate (DGII: buy); a provider that answers with another type is not used.
+        // A provider that answers with another rate type than the one asked for is not used.
         if ($response->json('rate_type') !== $source->type || ! is_numeric($rate) || ! is_string($rateDate)) {
             return null;
         }
