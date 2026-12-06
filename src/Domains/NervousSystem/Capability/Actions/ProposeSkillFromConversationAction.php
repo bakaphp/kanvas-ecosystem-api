@@ -76,37 +76,13 @@ class ProposeSkillFromConversationAction
         )->execute();
     }
 
-    /**
-     * The same names the nightly path accepts: a new one, or a live skill the agent holds with no
-     * proposal open. A draft, a rejected draft or a skill the agent was never given belongs to an admin.
-     */
     private function existingSkill(string $name): ?Skill
     {
-        $existing = Skill::query()
-            ->availableTo($this->agent)
-            ->where('name', $name)
-            ->notDeleted()
-            ->orderByDesc('companies_id')
-            ->first();
+        $existing = Skill::query()->namedFor($this->agent, $name)->notDeleted()->first();
+        $refusal = $existing?->whyNotRevisableBy($this->agent);
 
-        if ($existing === null) {
-            return null;
-        }
-
-        if ($existing->pendingApproval(SkillProposalPolicyService::APPROVAL_TYPE) !== null) {
-            throw new ValidationException("A proposal for the skill \"{$name}\" is already waiting for approval.");
-        }
-
-        if (! $existing->is_active) {
-            throw new ValidationException(
-                "A skill named \"{$name}\" exists but is switched off; an admin can edit and turn it on."
-            );
-        }
-
-        if (! $existing->isHeldBy($this->agent)) {
-            throw new ValidationException(
-                "A skill named \"{$name}\" exists but is not assigned to this agent; ask an admin to assign it."
-            );
+        if ($refusal !== null) {
+            throw new ValidationException($refusal);
         }
 
         return $existing;
