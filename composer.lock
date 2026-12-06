@@ -392,16 +392,16 @@
         },
         {
             "name": "aws/aws-sdk-php",
-            "version": "3.411.1",
+            "version": "3.412.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/aws/aws-sdk-php.git",
-                "reference": "78e62e72b3863f6fde996d63a21c6c8aa3e405ba"
+                "reference": "7c50a367dec51d78d3d82c0df232dc25fdf035ad"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/aws/aws-sdk-php/zipball/78e62e72b3863f6fde996d63a21c6c8aa3e405ba",
-                "reference": "78e62e72b3863f6fde996d63a21c6c8aa3e405ba",
+                "url": "https://api.github.com/repos/aws/aws-sdk-php/zipball/7c50a367dec51d78d3d82c0df232dc25fdf035ad",
+                "reference": "7c50a367dec51d78d3d82c0df232dc25fdf035ad",
                 "shasum": ""
             },
             "require": {
@@ -483,10 +483,10 @@
             "support": {
                 "forum": "https://github.com/aws/aws-sdk-php/discussions",
                 "issues": "https://github.com/aws/aws-sdk-php/issues",
-                "source": "https://github.com/aws/aws-sdk-php/tree/3.411.1"
+                "source": "https://github.com/aws/aws-sdk-php/tree/3.412.0"
             },
-            "time": "2026-12-02T16:21:07+00:00",
-            "published-time": "2026-12-02T16:28:45+00:00"
+            "time": "2026-12-04T19:04:16+00:00",
+            "published-time": "2026-12-04T19:11:50+00:00"
         },
         {
             "name": "azuyalabs/yasumi",
@@ -3234,16 +3234,16 @@
         },
         {
             "name": "guzzlehttp/psr7",
-            "version": "2.13.6",
+            "version": "2.13.7",
             "source": {
                 "type": "git",
                 "url": "https://github.com/guzzle/psr7.git",
-                "reference": "2bd3dccf56e99cdacf74b1ad5e06a08a5a7739f2"
+                "reference": "efbd6638fa19e42cefbe89ed4f3467ed473991bb"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/guzzle/psr7/zipball/2bd3dccf56e99cdacf74b1ad5e06a08a5a7739f2",
-                "reference": "2bd3dccf56e99cdacf74b1ad5e06a08a5a7739f2",
+                "url": "https://api.github.com/repos/guzzle/psr7/zipball/efbd6638fa19e42cefbe89ed4f3467ed473991bb",
+                "reference": "efbd6638fa19e42cefbe89ed4f3467ed473991bb",
                 "shasum": ""
             },
             "require": {
@@ -3333,7 +3333,7 @@
             ],
             "support": {
                 "issues": "https://github.com/guzzle/psr7/issues",
-                "source": "https://github.com/guzzle/psr7/tree/2.13.6"
+                "source": "https://github.com/guzzle/psr7/tree/2.13.7"
             },
             "funding": [
                 {
@@ -3349,8 +3349,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-11-21T23:48:40+00:00",
-            "published-time": "2026-11-21T23:49:39+00:00"
+            "time": "2026-12-06T00:13:21+00:00",
+            "published-time": "2026-12-06T00:14:32+00:00"
         },
         {
             "name": "guzzlehttp/uri-template",
@@ -3869,16 +3869,16 @@
         },
         {
             "name": "intervention/image",
-            "version": "4.4.2",
+            "version": "4.4.3",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Intervention/image.git",
-                "reference": "7d8ef63ee95368f5ca13636b5d32acf4b48ca2db"
+                "reference": "659a5cd661cc323467b141178940b6714ab80629"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Intervention/image/zipball/7d8ef63ee95368f5ca13636b5d32acf4b48ca2db",
-                "reference": "7d8ef63ee95368f5ca13636b5d32acf4b48ca2db",
+                "url": "https://api.github.com/repos/Intervention/image/zipball/659a5cd661cc323467b141178940b6714ab80629",
+                "reference": "659a5cd661cc323467b141178940b6714ab80629",
                 "shasum": ""
             },
             "require": {
@@ -3925,7 +3925,7 @@
             ],
             "support": {
                 "issues": "https://github.com/Intervention/image/issues",
-                "source": "https://github.com/Intervention/image/tree/4.4.2"
+                "source": "https://github.com/Intervention/image/tree/4.4.3"
             },
             "funding": [
                 {
@@ -3941,8 +3941,8 @@
                     "type": "ko_fi"
                 }
             ],
-            "time": "2026-11-25T15:23:13+00:00",
-            "published-time": "2026-11-28T12:42:39+00:00"
+            "time": "2026-12-03T15:25:38+00:00",
+            "published-time": "2026-12-05T07:10:56+00:00"
         },
         {
             "name": "jean85/pretty-package-versions",
@@ -4134,16 +4134,16 @@
         },
         {
             "name": "laminas/laminas-diactoros",
-            "version": "3.10.0",
+            "version": "3.10.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/laminas/laminas-diactoros.git",
-                "reference": "5939fbc03e9043e5d27050ed584de263b869c57f"
+                "reference": "b8c8c3cd636e3b56fb421688470ce14fffa231d2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/laminas/laminas-diactoros/zipball/5939fbc03e9043e5d27050ed584de263b869c57f",
-                "reference": "5939fbc03e9043e5d27050ed584de263b869c57f",
+                "url": "https://api.github.com/repos/laminas/laminas-diactoros/zipball/b8c8c3cd636e3b56fb421688470ce14fffa231d2",
+                "reference": "b8c8c3cd636e3b56fb421688470ce14fffa231d2",
                 "shasum": ""
             },
             "require": {
@@ -4219,8 +4219,8 @@
                     "type": "custom"
                 }
             ],
-            "time": "2026-11-04T10:34:30+00:00",
-            "published-time": "2026-11-04T10:56:11+00:00"
+            "time": "2026-12-04T14:56:46+00:00",
+            "published-time": "2026-12-04T14:57:48+00:00"
         },
         {
             "name": "laragraph/utils",
@@ -7000,16 +7000,16 @@
         },
         {
             "name": "mindee/mindee",
-            "version": "v3.4.0",
+            "version": "v3.5.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/mindee/mindee-api-php.git",
-                "reference": "bfdeda908564c0c80cd9bd24d3bcf582d3ccf62f"
+                "reference": "690fc1519335e4dde0c6677efa308a98087684fc"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/mindee/mindee-api-php/zipball/bfdeda908564c0c80cd9bd24d3bcf582d3ccf62f",
-                "reference": "bfdeda908564c0c80cd9bd24d3bcf582d3ccf62f",
+                "url": "https://api.github.com/repos/mindee/mindee-api-php/zipball/690fc1519335e4dde0c6677efa308a98087684fc",
+                "reference": "690fc1519335e4dde0c6677efa308a98087684fc",
                 "shasum": ""
             },
             "require": {
@@ -7057,10 +7057,10 @@
             "description": "Mindee Client Library for PHP",
             "support": {
                 "issues": "https://github.com/mindee/mindee-api-php/issues",
-                "source": "https://github.com/mindee/mindee-api-php/tree/v3.4.0"
+                "source": "https://github.com/mindee/mindee-api-php/tree/v3.5.0"
             },
-            "time": "2026-10-28T17:56:21+00:00",
-            "published-time": "2026-10-28T18:03:28+00:00"
+            "time": "2026-12-03T18:09:21+00:00",
+            "published-time": "2026-12-04T12:13:45+00:00"
         },
         {
             "name": "mll-lab/graphql-php-scalars",
@@ -13424,16 +13424,16 @@
         },
         {
             "name": "swoole/ide-helper",
-            "version": "6.2.7",
+            "version": "6.3.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/swoole/ide-helper.git",
-                "reference": "d05b7940213e814248586a04b7807cbfb3f53f35"
+                "reference": "2896ca78594008b4015c95c2adc118c06098e3cb"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/swoole/ide-helper/zipball/d05b7940213e814248586a04b7807cbfb3f53f35",
-                "reference": "d05b7940213e814248586a04b7807cbfb3f53f35",
+                "url": "https://api.github.com/repos/swoole/ide-helper/zipball/2896ca78594008b4015c95c2adc118c06098e3cb",
+                "reference": "2896ca78594008b4015c95c2adc118c06098e3cb",
                 "shasum": ""
             },
             "type": "library",
@@ -13450,10 +13450,10 @@
             "description": "IDE help files for Swoole.",
             "support": {
                 "issues": "https://github.com/swoole/ide-helper/issues",
-                "source": "https://github.com/swoole/ide-helper/tree/6.2.7"
+                "source": "https://github.com/swoole/ide-helper/tree/6.3.0"
             },
-            "time": "2026-12-03T23:28:33+00:00",
-            "published-time": "2026-12-03T23:32:20+00:00"
+            "time": "2026-12-04T02:18:24+00:00",
+            "published-time": "2026-12-04T02:24:37+00:00"
         },
         {
             "name": "symfony/cache",
@@ -15314,16 +15314,16 @@
         },
         {
             "name": "symfony/polyfill-deepclone",
-            "version": "v1.43.2",
+            "version": "v1.44.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/polyfill-deepclone.git",
-                "reference": "82274308b59f6e96f53a3fb37fc40877d843e5a5"
+                "reference": "cd7a13b7105f67b3a4c72fc1ba7809053804353a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/polyfill-deepclone/zipball/82274308b59f6e96f53a3fb37fc40877d843e5a5",
-                "reference": "82274308b59f6e96f53a3fb37fc40877d843e5a5",
+                "url": "https://api.github.com/repos/symfony/polyfill-deepclone/zipball/cd7a13b7105f67b3a4c72fc1ba7809053804353a",
+                "reference": "cd7a13b7105f67b3a4c72fc1ba7809053804353a",
                 "shasum": ""
             },
             "require": {
@@ -15377,7 +15377,7 @@
                 "shim"
             ],
             "support": {
-                "source": "https://github.com/symfony/polyfill-deepclone/tree/v1.43.2"
+                "source": "https://github.com/symfony/polyfill-deepclone/tree/v1.44.1"
             },
             "funding": [
                 {
@@ -15397,21 +15397,21 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-14T07:17:09+00:00",
-            "published-time": "2026-10-14T09:42:25+00:00"
+            "time": "2026-12-05T08:29:24+00:00",
+            "published-time": "2026-12-05T15:40:29+00:00"
         },
         {
             "name": "symfony/polyfill-intl-grapheme",
-            "version": "v1.43.3",
+            "version": "v1.44.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/polyfill-intl-grapheme.git",
-                "reference": "5a8f33c87aeecffce24e721b5064fab05f4becf8"
+                "reference": "68f4e4ee12c3f5195dc32ba01e9a2fb56c998ea9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/polyfill-intl-grapheme/zipball/5a8f33c87aeecffce24e721b5064fab05f4becf8",
-                "reference": "5a8f33c87aeecffce24e721b5064fab05f4becf8",
+                "url": "https://api.github.com/repos/symfony/polyfill-intl-grapheme/zipball/68f4e4ee12c3f5195dc32ba01e9a2fb56c998ea9",
+                "reference": "68f4e4ee12c3f5195dc32ba01e9a2fb56c998ea9",
                 "shasum": ""
             },
             "require": {
@@ -15460,7 +15460,7 @@
                 "shim"
             ],
             "support": {
-                "source": "https://github.com/symfony/polyfill-intl-grapheme/tree/v1.43.3"
+                "source": "https://github.com/symfony/polyfill-intl-grapheme/tree/v1.44.1"
             },
             "funding": [
                 {
@@ -15480,21 +15480,21 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-15T09:18:53+00:00",
-            "published-time": "2026-10-28T10:07:44+00:00"
+            "time": "2026-12-05T12:29:26+00:00",
+            "published-time": "2026-12-05T15:40:28+00:00"
         },
         {
             "name": "symfony/polyfill-intl-icu",
-            "version": "v1.43.3",
+            "version": "v1.44.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/polyfill-intl-icu.git",
-                "reference": "aad9cd259a9a4d2810e7ba778ed093bbd76a5ab9"
+                "reference": "db3908fddc18608cda2443a800ec8b0d1549ce06"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/polyfill-intl-icu/zipball/aad9cd259a9a4d2810e7ba778ed093bbd76a5ab9",
-                "reference": "aad9cd259a9a4d2810e7ba778ed093bbd76a5ab9",
+                "url": "https://api.github.com/repos/symfony/polyfill-intl-icu/zipball/db3908fddc18608cda2443a800ec8b0d1549ce06",
+                "reference": "db3908fddc18608cda2443a800ec8b0d1549ce06",
                 "shasum": ""
             },
             "require": {
@@ -15549,7 +15549,7 @@
                 "shim"
             ],
             "support": {
-                "source": "https://github.com/symfony/polyfill-intl-icu/tree/v1.43.3"
+                "source": "https://github.com/symfony/polyfill-intl-icu/tree/v1.44.1"
             },
             "funding": [
                 {
@@ -15569,8 +15569,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-27T15:55:21+00:00",
-            "published-time": "2026-10-28T10:07:46+00:00"
+            "time": "2026-11-19T17:49:06+00:00",
+            "published-time": "2026-12-05T15:40:24+00:00"
         },
         {
             "name": "symfony/polyfill-intl-idn",
@@ -15748,16 +15748,16 @@
         },
         {
             "name": "symfony/polyfill-mbstring",
-            "version": "v1.43.3",
+            "version": "v1.44.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/polyfill-mbstring.git",
-                "reference": "122889ed24dc000165bcbfd77ec412f15cbdfc6a"
+                "reference": "405fab322b57b5de45db8af1b1ef00d2190c8637"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/polyfill-mbstring/zipball/122889ed24dc000165bcbfd77ec412f15cbdfc6a",
-                "reference": "122889ed24dc000165bcbfd77ec412f15cbdfc6a",
+                "url": "https://api.github.com/repos/symfony/polyfill-mbstring/zipball/405fab322b57b5de45db8af1b1ef00d2190c8637",
+                "reference": "405fab322b57b5de45db8af1b1ef00d2190c8637",
                 "shasum": ""
             },
             "require": {
@@ -15809,7 +15809,7 @@
                 "shim"
             ],
             "support": {
-                "source": "https://github.com/symfony/polyfill-mbstring/tree/v1.43.3"
+                "source": "https://github.com/symfony/polyfill-mbstring/tree/v1.44.1"
             },
             "funding": [
                 {
@@ -15829,8 +15829,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-28T09:35:49+00:00",
-            "published-time": "2026-10-28T10:07:45+00:00"
+            "time": "2026-12-05T12:29:41+00:00",
+            "published-time": "2026-12-05T15:40:28+00:00"
         },
         {
             "name": "symfony/polyfill-php80",
@@ -16243,16 +16243,16 @@
         },
         {
             "name": "symfony/polyfill-php86",
-            "version": "v1.43.0",
+            "version": "v1.44.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/polyfill-php86.git",
-                "reference": "8840df45b24f33a49dc419fa18dc0057231ae1d8"
+                "reference": "f21550b79a9ab7aafc90c05837329890eed078af"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/polyfill-php86/zipball/8840df45b24f33a49dc419fa18dc0057231ae1d8",
-                "reference": "8840df45b24f33a49dc419fa18dc0057231ae1d8",
+                "url": "https://api.github.com/repos/symfony/polyfill-php86/zipball/f21550b79a9ab7aafc90c05837329890eed078af",
+                "reference": "f21550b79a9ab7aafc90c05837329890eed078af",
                 "shasum": ""
             },
             "require": {
@@ -16299,7 +16299,7 @@
                 "shim"
             ],
             "support": {
-                "source": "https://github.com/symfony/polyfill-php86/tree/v1.43.0"
+                "source": "https://github.com/symfony/polyfill-php86/tree/v1.44.1"
             },
             "funding": [
                 {
@@ -16319,8 +16319,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-09-25T15:46:47+00:00",
-            "published-time": "2026-09-30T10:23:43+00:00"
+            "time": "2026-12-05T12:28:43+00:00",
+            "published-time": "2026-12-05T15:40:21+00:00"
         },
         {
             "name": "symfony/polyfill-time",
@@ -18464,16 +18464,16 @@
         },
         {
             "name": "webonyx/graphql-php",
-            "version": "v15.49.0",
+            "version": "v15.52.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/webonyx/graphql-php.git",
-                "reference": "2dc041cb18c211b67edb80916daf31f807b6405b"
+                "reference": "c173db0f9d454b43c400dd82de0f52b285ff8915"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/webonyx/graphql-php/zipball/2dc041cb18c211b67edb80916daf31f807b6405b",
-                "reference": "2dc041cb18c211b67edb80916daf31f807b6405b",
+                "url": "https://api.github.com/repos/webonyx/graphql-php/zipball/c173db0f9d454b43c400dd82de0f52b285ff8915",
+                "reference": "c173db0f9d454b43c400dd82de0f52b285ff8915",
                 "shasum": ""
             },
             "require": {
@@ -18526,7 +18526,7 @@
             ],
             "support": {
                 "issues": "https://github.com/webonyx/graphql-php/issues",
-                "source": "https://github.com/webonyx/graphql-php/tree/v15.49.0"
+                "source": "https://github.com/webonyx/graphql-php/tree/v15.52.1"
             },
             "funding": [
                 {
@@ -18538,8 +18538,8 @@
                     "type": "open_collective"
                 }
             ],
-            "time": "2026-12-03T17:16:39+00:00",
-            "published-time": "2026-12-03T17:22:36+00:00"
+            "time": "2026-12-04T13:47:02+00:00",
+            "published-time": "2026-12-04T13:47:10+00:00"
         },
         {
             "name": "yakovenko/laravel-lighthouse-graphql-multi-schema",
@@ -19200,16 +19200,16 @@
         },
         {
             "name": "larastan/larastan",
-            "version": "v3.15.0",
+            "version": "v3.16.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/larastan/larastan.git",
-                "reference": "ffb29680700b7e56000183ddacd68fab991f690b"
+                "reference": "46fba71fa94df5011c123b279ebab7688c6b9b2b"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/larastan/larastan/zipball/ffb29680700b7e56000183ddacd68fab991f690b",
-                "reference": "ffb29680700b7e56000183ddacd68fab991f690b",
+                "url": "https://api.github.com/repos/larastan/larastan/zipball/46fba71fa94df5011c123b279ebab7688c6b9b2b",
+                "reference": "46fba71fa94df5011c123b279ebab7688c6b9b2b",
                 "shasum": ""
             },
             "require": {
@@ -19222,7 +19222,7 @@
                 "illuminate/pipeline": "^11.44.2 || ^12.4.1 || ^13",
                 "illuminate/support": "^11.44.2 || ^12.4.1 || ^13",
                 "php": "^8.2",
-                "phpstan/phpstan": "^2.3.5"
+                "phpstan/phpstan": "^2.4.0"
             },
             "require-dev": {
                 "doctrine/coding-standard": "^14",
@@ -19277,7 +19277,7 @@
             ],
             "support": {
                 "issues": "https://github.com/larastan/larastan/issues",
-                "source": "https://github.com/larastan/larastan/tree/v3.15.0"
+                "source": "https://github.com/larastan/larastan/tree/v3.16.0"
             },
             "funding": [
                 {
@@ -19285,8 +19285,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-11T15:06:29+00:00",
-            "published-time": "2026-11-11T15:14:16+00:00"
+            "time": "2026-12-04T11:33:53+00:00",
+            "published-time": "2026-12-04T15:03:20+00:00"
         },
         {
             "name": "laravel/agent-detector",
@@ -20122,11 +20122,11 @@
         },
         {
             "name": "phpstan/phpstan",
-            "version": "2.3.7",
+            "version": "2.4.0",
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/phpstan/phpstan/zipball/90c91c2498849ab8cc4e873864bbf1cb2bf6ea12",
-                "reference": "90c91c2498849ab8cc4e873864bbf1cb2bf6ea12",
+                "url": "https://api.github.com/repos/phpstan/phpstan/zipball/ea68c21b4f16a6969196a8c663dcf58e7bae5504",
+                "reference": "ea68c21b4f16a6969196a8c663dcf58e7bae5504",
                 "shasum": ""
             },
             "require": {
@@ -20182,8 +20182,8 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-11-19T10:31:11+00:00",
-            "published-time": "2026-11-19T10:31:27+00:00"
+            "time": "2026-12-04T09:27:29+00:00",
+            "published-time": "2026-12-04T09:28:08+00:00"
         },
         {
             "name": "phpunit/php-code-coverage",
@@ -21639,16 +21639,16 @@
         },
         {
             "name": "symfony/polyfill-php83",
-            "version": "v1.43.0",
+            "version": "v1.44.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/polyfill-php83.git",
-                "reference": "80ccff923a8d61f73ebe9da0aa94e25232f004ce"
+                "reference": "8d93f651f4021e21a5f4bf8d993062bd7665d1b0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/polyfill-php83/zipball/80ccff923a8d61f73ebe9da0aa94e25232f004ce",
-                "reference": "80ccff923a8d61f73ebe9da0aa94e25232f004ce",
+                "url": "https://api.github.com/repos/symfony/polyfill-php83/zipball/8d93f651f4021e21a5f4bf8d993062bd7665d1b0",
+                "reference": "8d93f651f4021e21a5f4bf8d993062bd7665d1b0",
                 "shasum": ""
             },
             "require": {
@@ -21695,7 +21695,7 @@
                 "shim"
             ],
             "support": {
-                "source": "https://github.com/symfony/polyfill-php83/tree/v1.43.0"
+                "source": "https://github.com/symfony/polyfill-php83/tree/v1.44.1"
             },
             "funding": [
                 {
@@ -21715,8 +21715,8 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-09-25T15:50:05+00:00",
-            "published-time": "2026-09-30T10:23:43+00:00"
+            "time": "2026-12-05T12:29:41+00:00",
+            "published-time": "2026-12-05T15:40:21+00:00"
         },
         {
             "name": "theseer/tokenizer",
