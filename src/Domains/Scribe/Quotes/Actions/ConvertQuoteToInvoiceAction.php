@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Quotes\Actions;
 
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Scribe\FxRates\Services\FxRateService;
 use Kanvas\Scribe\Invoices\Actions\CreateInvoiceAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceLine as InvoiceLineData;
@@ -64,7 +66,13 @@ class ConvertQuoteToInvoiceAction
                 billable: null,                                  // billable_type/id copied from quote; snapshot freezes at Issue
                 lines: new DataCollection(InvoiceLineData::class, $invoiceLineData),
                 currency: $quote->currency,
-                fx_rate_to_base: (float) $quote->fx_rate_to_base,
+                // Booked at the rate of the day it is invoiced, not the day it was quoted.
+                fx_rate_to_base: new FxRateService()->rateToLedger(
+                    $quote->app,
+                    $quote->company,
+                    (string) $quote->currency,
+                    Carbon::today()
+                ),
                 net_terms_days: $this->netTermsDays,
                 notes: $quote->notes,
                 internal_notes: $quote->internal_notes,

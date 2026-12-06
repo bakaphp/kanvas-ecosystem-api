@@ -11,7 +11,10 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\PresentsInvoiceTerms;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesBillingScheduleForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesCustomerForTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesInvoiceForTool;
 use Kanvas\Scribe\BillingSchedules\Actions\CreateBillingScheduleAction;
+use Kanvas\Scribe\BillingSchedules\Actions\CreateBillingScheduleFromInvoiceAction;
+use Kanvas\Scribe\BillingSchedules\Actions\DeleteBillingScheduleAction;
 use Kanvas\Scribe\BillingSchedules\Actions\RunBillingScheduleAction;
 use Kanvas\Scribe\BillingSchedules\Actions\UpdateBillingScheduleAction;
 use Kanvas\Scribe\BillingSchedules\DataTransferObject\BillingSchedule as BillingScheduleData;
@@ -30,7 +33,7 @@ use Override;
 use Throwable;
 
 /**
- * Creates, updates, pauses, resumes or bills a billing schedule.
+ * Creates (from scratch or from an existing invoice), updates, pauses, resumes, deletes or bills a billing schedule.
  *
  * Billing runs through the schedule, never around it. A milestone a person wants billed before its date (handover
  * came early, the customer wants to prepay) is `bill_now`: the schedule's own run makes the invoice, linked to the
@@ -44,16 +47,22 @@ class ScheduleBillingTool extends Tool
     use PresentsInvoiceTerms;
     use ResolvesBillingScheduleForTool;
     use ResolvesCustomerForTool;
+    use ResolvesInvoiceForTool;
     use TrackByInputs;
 
-    private const array ACTIONS = ['create', 'update', 'pause', 'resume', 'bill_now'];
+    private const array ACTIONS = ['create', 'make_recurring', 'update', 'pause', 'resume', 'delete', 'bill_now'];
 
     protected string $name = 'schedule_billing';
 
     protected ?string $description = 'Sets up billing that repeats (a monthly retainer, hosting, support) or happens once '
         . 'on a date. Each period the schedule creates a DRAFT invoice and sends it for approval; it never issues one '
-        . 'by itself. action "create" needs customer_name, lines and cadence; "update" changes a schedule '
-        . '(billing_schedule_id) for periods not billed yet; "pause" and "resume" stop and restart it; "bill_now" '
+        . 'by itself. action "create" needs customer_name, lines and cadence; "make_recurring" repeats an existing '
+        . 'invoice (invoice_id from find_invoice) with its lines, currency and terms, starting one period after it '
+        . 'unless start_date says otherwise; "update" changes a schedule '
+        . '(billing_schedule_id) for periods not billed yet; "pause" and "resume" stop and restart it (the months it '
+        . 'was paused are not billed); "delete" '
+        . 'removes it for good (the invoices it already made stay; a SOW\'s payment schedule is paused, never '
+        . 'deleted); "bill_now" '
         . 'bills the schedule\'s next period today, before its date, and hands back the draft invoice: use it when a '
         . 'person asks for a SOW milestone or a scheduled payment ahead of schedule, after telling them its planned '
         . 'date. Schedules otherwise bill on their date in a nightly run. Only on the user\'s explicit request. A '
@@ -70,13 +79,20 @@ class ScheduleBillingTool extends Tool
             new ToolProperty(
                 name: 'action',
                 type: PropertyType::STRING,
-                description: 'One of: create, update, pause, resume, bill_now.',
+                description: 'One of: create, make_recurring, update, pause, resume, delete, bill_now.',
                 required: true,
             ),
             new ToolProperty(
                 name: 'billing_schedule_id',
                 type: PropertyType::INTEGER,
-                description: 'Required for update, pause, resume and bill_now (list_billing_schedules returns it).',
+                description: 'Required for update, pause, resume, delete and bill_now (list_billing_schedules '
+                    . 'returns it).',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'invoice_id',
+                type: PropertyType::INTEGER,
+                description: 'Required for make_recurring: the invoice to repeat (find_invoice returns it).',
                 required: false,
             ),
             new ToolProperty(
@@ -182,6 +198,7 @@ class ScheduleBillingTool extends Tool
         ?string $currency = null,
         ?int $net_terms_days = null,
         ?string $name = null,
+        ?int $invoice_id = null,
     ): array {
         if (! $this->hasTenantContext()) {
             return ['saved' => false, ...$this->tenantContextMissingError('billing schedule')];
@@ -217,9 +234,11 @@ class ScheduleBillingTool extends Tool
         ], static fn (mixed $value): bool => $value !== null);
 
         try {
-            return $action === 'create'
-                ? $this->create($customer_name, $input)
-                : $this->change($action, $billing_schedule_id, $input);
+            return match ($action) {
+                'create' => $this->create($customer_name, $input),
+                'make_recurring' => $this->makeRecurring($invoice_id, $input),
+                default => $this->change($action, $billing_schedule_id, $input),
+            };
         } catch (ValidationException $e) {
             return ['saved' => false, 'reason' => 'invalid_schedule', 'message' => $e->getMessage()];
         } catch (Throwable $e) {
@@ -276,6 +295,44 @@ class ScheduleBillingTool extends Tool
      *
      * @return array<string, mixed>
      */
+    private function makeRecurring(?int $invoiceId, array $input): array
+    {
+        if ($invoiceId === null) {
+            return [
+                'saved' => false,
+                'reason' => 'invoice_id_required',
+                'message' => 'action make_recurring needs invoice_id; find_invoice returns it.',
+            ];
+        }
+
+        $invoice = $this->resolveInvoice($invoiceId);
+
+        if (is_array($invoice)) {
+            return ['saved' => false, ...$invoice];
+        }
+
+        $schedule = new CreateBillingScheduleFromInvoiceAction(
+            invoice: $invoice,
+            input: $input,
+            user: $this->contextUser(),
+        )->execute();
+
+        return [
+            'saved' => true,
+            'action' => 'make_recurring',
+            ...$this->presentBillingSchedule($schedule->refresh()),
+            'source_invoice_id' => $invoice->getId(),
+            'message' => "The invoice now repeats {$schedule->cadence->value} from "
+                . "{$schedule->next_run_at?->toDateString()}: each period the schedule creates a DRAFT invoice with "
+                . 'its lines and sends it for approval. The original invoice is not billed again.',
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $input
+     *
+     * @return array<string, mixed>
+     */
     private function change(string $action, ?int $scheduleId, array $input): array
     {
         if ($scheduleId === null) {
@@ -302,6 +359,10 @@ class ScheduleBillingTool extends Tool
             return $this->billNow($schedule);
         }
 
+        if ($action === 'delete') {
+            return $this->delete($schedule);
+        }
+
         $updated = new UpdateBillingScheduleAction(
             $schedule,
             BillingScheduleData::forUpdate($schedule, $input),
@@ -317,8 +378,8 @@ class ScheduleBillingTool extends Tool
         }
 
         // A change that lands a period on or before today bills it now; left to the nightly run, the person is told
-        // the invoice is coming and nothing happens for hours. One period: a schedule that fell behind while paused
-        // catches up on the nightly run, one invoice each, so a resume never floods the customer in one turn.
+        // the invoice is coming and nothing happens for hours. One period: a schedule that fell behind catches up on
+        // the nightly run, one invoice each, so a change never floods the customer in one turn.
         $invoice = $this->runOnce($updated);
         $updated->refresh();
         $morePeriodsDue = $updated->isDue(Carbon::today());
@@ -361,8 +422,9 @@ class ScheduleBillingTool extends Tool
                 ...$this->presentBillingSchedule($schedule),
                 'message' => "Billing schedule {$schedule->getId()} is {$schedule->cadence->value}: it bills on its day, "
                     . "next on {$schedule->next_run_at->toDateString()}. bill_now is for a one-time payment (a SOW "
-                    . 'milestone). To bill a recurring schedule on another day, change its anchor_day or start_date '
-                    . 'with update; a change that lands a period today bills it at once.',
+                    . 'milestone). Once a schedule has billed, its next date stays: a new anchor_day with update moves '
+                    . 'the periods after it. A schedule that has not billed yet moves with a new start_date or '
+                    . 'anchor_day, and a change that lands a period today bills it at once.',
             ];
         }
 
@@ -395,6 +457,24 @@ class ScheduleBillingTool extends Tool
                 )
                 : 'This period is already billed or its draft is awaiting submission, so nothing new was created; '
                 . 'find_invoice shows it.',
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function delete(BillingSchedule $schedule): array
+    {
+        $presented = $this->presentBillingSchedule($schedule);
+        new DeleteBillingScheduleAction($schedule)->execute();
+
+        return [
+            'saved' => true,
+            'action' => 'delete',
+            ...$presented,
+            'deleted' => true,
+            'message' => 'Billing schedule deleted: it bills nothing more. The invoices it already created stay as '
+                . 'they are; void_ar_invoice or discard_draft_invoice handles one that should not stand.',
         ];
     }
 

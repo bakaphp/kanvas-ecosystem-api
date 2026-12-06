@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\FxRates\Services;
 
 use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Money;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Carbon;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\FxRates\Models\FxRate;
+use Kanvas\Scribe\Ledger\Services\AccountResolverService;
 
 /**
  * The rate in force on a date: the latest published on or before it. The central bank publishes on business days
@@ -75,5 +78,32 @@ class FxRateService
         return $inverse !== null && $inverse->rate > 0
             ? Money::of(1)->dividedBy(Money::of($inverse->rate), self::RATE_SCALE, RoundingMode::HalfUp)->toFloat()
             : null;
+    }
+
+    /**
+     * The rate a document in `$currency` is booked at in the company's ledger on `$date`. A company with no chart
+     * yet has no ledger currency to convert to. With no published rate it refuses instead of booking at parity.
+     */
+    public function rateToLedger(
+        AppInterface $app,
+        CompanyInterface $company,
+        string $currency,
+        Carbon $date
+    ): float {
+        $ledger = new AccountResolverService()->ledgerCurrency($app, $company);
+
+        if ($ledger === null) {
+            return 1.0;
+        }
+
+        return $this->conversionRate(
+            $app,
+            $currency,
+            $ledger,
+            $date
+        ) ?? throw new ValidationException(
+            "No {$currency}/{$ledger} exchange rate is published for {$date->toDateString()}, so the document cannot "
+            . 'be valued in the ledger. Sync the rates (scribe:sync-fx-rates) or state the rate.'
+        );
     }
 }
