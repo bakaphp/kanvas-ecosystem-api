@@ -372,7 +372,11 @@ Things that bite:
   logged to the transcript, so the model reads it next turn.
 - **Every factory task names the Kanvas the app runs against** (`FactoryEnvironmentEnum`, an `Environment:`
   line): `start_factory_task` refuses without one, so the orchestrator asks the person "dev or prod?" and
-  never picks; tickets, fixes and the release default to dev; the kickoff is dev. On the Mac,
+  never picks; tickets, fixes and the release default to dev; the kickoff is dev. **Local is never the
+  model's choice**: every stage tool refuses `local` unless one of the person's last three typed messages in
+  that chat says "local" or "localhost" (`StartsFactoryStage::personSaidLocal()`, read off the transcript
+  through `AgentConversation::ofSession()`, never off the tool's arguments; `.env.local` does not count),
+  and `.kanvas/device` never carries local over to a command that left `--env` out. On the Mac,
   `.kanvas/device … --env dev|prod|local` loads that environment's values into Metro itself with
   `EXPO_NO_DOTENV=1` (opencode-factory `scripts/dotenv.py`), so the agent never reads an env file and a
   checkout's `.env.local` (`localhost:8090` on the local factory) only counts on `local`. The QA text tells the

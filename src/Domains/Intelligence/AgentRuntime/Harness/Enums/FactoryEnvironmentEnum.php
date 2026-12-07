@@ -28,6 +28,15 @@ enum FactoryEnvironmentEnum: string
         };
     }
 
+    /**
+     * Whether a person's own words name local Kanvas. A file name (`.env.local`) is not asking for it, and
+     * "never local" still counts: the guard only stops a model choosing local on nobody's word.
+     */
+    public static function saysLocal(string $words): bool
+    {
+        return preg_match('/(?<![.\w])local(host)?\b/i', $words) === 1;
+    }
+
     /** Production is real people's data: a run there looks, and writes only what the person asked for. */
     public function taskLine(): string
     {

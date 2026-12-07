@@ -7,7 +7,9 @@ namespace Tests\Intelligence\Integration\Harness;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
@@ -26,6 +28,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
@@ -36,6 +39,7 @@ use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use Tests\TestCase;
@@ -844,7 +848,7 @@ final class FactoryStageTest extends TestCase
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
         );
-        $onLocal = $this->fix()(
+        $onLocal = $this->fix($this->chatWhereThePersonSaid('Allow 20 MB uploads and test it on localhost'))(
             project_id: $project->getId(),
             short_name: 'Upload limit',
             request: 'Allow 20 MB uploads.',
@@ -858,6 +862,52 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString("\nEnvironment: local\n", $localText);
         $this->assertStringContainsString('`.kanvas/device app` and the environment on this task', $devText);
         $this->assertStringContainsString('never `yarn ios`', $devText);
+    }
+
+    /**
+     * Local is the person's word, read off what they typed, never the model's argument: a model that picks it
+     * puts the app on a laptop's Kanvas. A file name is not asking for it.
+     */
+    public function testLocalIsRefusedUnlessThePersonSaidIt(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $noChat = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Run the app',
+            environment: 'local',
+        );
+        $fileNameOnly = $this->task($this->chatWhereThePersonSaid('Run the app, the .env.local is wrong'))(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Run the app',
+            environment: 'local',
+        );
+        $fixOnLocal = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Upload limit',
+            request: 'Allow 20 MB uploads.',
+            environment: 'local',
+        );
+
+        foreach ([$noChat, $fileNameOnly, $fixOnLocal] as $result) {
+            $this->assertFalse($result['success']);
+            $this->assertStringContainsString('only when the person says "local"', (string) $result['error']);
+        }
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+
+        $asked = $this->task($this->chatWhereThePersonSaid('Run the app on local'))(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Run the app',
+            environment: 'local',
+        );
+
+        $this->assertTrue($asked['success']);
+        $this->assertSame('local', $asked['environment']);
     }
 
     /** The person's words are quoted into the task; an "Environment:" line among them is not the task's. */
@@ -1019,11 +1069,11 @@ final class FactoryStageTest extends TestCase
         );
     }
 
-    private function task(): StartFactoryTaskTool
+    private function task(?Session $chat = null): StartFactoryTaskTool
     {
         $user = static::$cachedUser;
 
-        return new StartFactoryTaskTool()->withContext(
+        return new StartFactoryTaskTool($chat)->withContext(
             app(Apps::class),
             $user->getCurrentCompany(),
             $user,
@@ -1031,16 +1081,60 @@ final class FactoryStageTest extends TestCase
         );
     }
 
-    private function fix(): StartFactoryFixTool
+    private function fix(?Session $chat = null): StartFactoryFixTool
     {
         $user = static::$cachedUser;
 
-        return new StartFactoryFixTool()->withContext(
+        return new StartFactoryFixTool($chat)->withContext(
             app(Apps::class),
             $user->getCurrentCompany(),
             $user,
             $this->orchestrator,
         );
+    }
+
+    /** The orchestrator's chat, with the person's typed message already in its transcript as a turn opens. */
+    private function chatWhereThePersonSaid(string $words): Session
+    {
+        $user = static::$cachedUser;
+        $session = Session::create([
+            'uuid' => 'factory-chat-' . fake()->unique()->lexify('??????'),
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $user->getCurrentCompany()->getId(),
+            'entity_namespace' => Users::class,
+            'entity_id' => $user->getId(),
+            'agents_id' => $this->orchestrator->getId(),
+            'content' => '',
+            'user' => ['id' => $user->getId()],
+        ]);
+        $conversationId = (string) Str::uuid7();
+
+        DB::connection('intelligence')->table('agent_conversations')->insert([
+            'id' => $conversationId,
+            'user_id' => $user->getId(),
+            'agent_id' => $this->orchestrator->getId(),
+            'apps_id' => $session->apps_id,
+            'companies_id' => $session->companies_id,
+            'title' => $session->uuid,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::connection('intelligence')->table('agent_conversation_messages')->insert([
+            'id' => (string) Str::uuid7(),
+            'conversation_id' => $conversationId,
+            'user_id' => $user->getId(),
+            'agent' => ProjectManagerAgent::class,
+            'role' => 'user',
+            'content' => $words,
+            'attachments' => '[]',
+            'usage' => '[]',
+            'meta' => '[]',
+            'status' => 'completed',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $session;
     }
 
     private function instructionsOf(Agent $agent): string

@@ -11,8 +11,11 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\Agents\Models\AgentConversation;
+use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Models\Project;
+use NeuronAI\Chat\Enums\MessageRole;
 
 /**
  * The shared half of the factory stage tools: the host builds the stage, this puts it on the board and
@@ -22,6 +25,9 @@ use Kanvas\NervousSystem\Project\Models\Project;
  */
 trait StartsFactoryStage
 {
+    /** "Run the app" → "dev or prod?" → "local": the word can be a couple of messages back. */
+    private const int LOCAL_ASKED_WITHIN_MESSAGES = 3;
+
     /**
      * `$repository` may be left out once the project knows its app's repository: the first stage that names
      * one records it, so the orchestrator never has to retype the folder name right.
@@ -115,11 +121,45 @@ trait StartsFactoryStage
             return $default;
         }
 
-        return FactoryEnvironmentEnum::fromAsked($asked) ?? $this->invalidArgs(
-            'Which Kanvas should the app run against: dev or prod? Only the person decides; local only when they '
-            . 'say local.',
-            guidance: 'Nothing was started. Ask the person "dev or prod?" in one line, then call it again with '
-                . 'environment.'
-        );
+        $environment = FactoryEnvironmentEnum::fromAsked($asked);
+
+        if ($environment === null) {
+            return $this->invalidArgs(
+                'Which Kanvas should the app run against: dev or prod? Only the person decides; local only when '
+                . 'they say local.',
+                guidance: 'Nothing was started. Ask the person "dev or prod?" in one line, then call it again with '
+                    . 'environment.'
+            );
+        }
+
+        if ($environment === FactoryEnvironmentEnum::LOCAL && ! $this->personSaidLocal()) {
+            return $this->invalidArgs(
+                'Local Kanvas runs only when the person says "local" themselves, and they have not.',
+                guidance: 'Nothing was started. Use dev or prod; if you do not know which, ask the person "dev or '
+                    . 'prod?" in one line.'
+            );
+        }
+
+        return $environment;
+    }
+
+    /**
+     * Read off what the person typed in this chat, never off the arguments: a model that picked local on its
+     * own would put the app on a laptop's Kanvas, and the person would only see it when nothing works.
+     */
+    private function personSaidLocal(): bool
+    {
+        if ($this->session === null) {
+            return false;
+        }
+
+        return AgentConversationMessage::query()
+            ->whereIn('conversation_id', AgentConversation::query()->ofSession($this->session)->select('id'))
+            ->where('role', MessageRole::USER->value)
+            ->whereNull('kind')
+            ->latest('created_at')
+            ->limit(self::LOCAL_ASKED_WITHIN_MESSAGES)
+            ->pluck('content')
+            ->contains(fn (mixed $words): bool => FactoryEnvironmentEnum::saysLocal((string) $words));
     }
 }
