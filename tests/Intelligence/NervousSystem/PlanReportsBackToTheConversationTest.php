@@ -13,13 +13,16 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -683,6 +686,65 @@ final class PlanReportsBackToTheConversationTest extends TestCase
     }
 
     /**
+     * The Mac answers every poll while a step hangs, so the task row still says in progress: the update
+     * reads the run's own last step instead, and says it is not moving.
+     */
+    public function testARunWithNoNewStepIsNotCalledStillWorking(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(HarnessStatusEnum::RUNNING, [
+            'endpoint' => 'http://127.0.0.1:4097',
+            'last_message_at' => now()->subMinutes(5)->getTimestampMs(),
+        ]);
+
+        $this->assertStringContainsString('Not moving right now', $content);
+        $this->assertStringNotContainsString('Still working', $content);
+        $this->assertStringContainsString('has made no new step for 5 min on "Audit the template"', $content);
+        $this->assertStringContainsString(
+            'the step is stopped at ' . SessionPostMortemService::WEDGED_AFTER_MINUTES . ' min',
+            $content
+        );
+    }
+
+    public function testARunWhoseHungStepWasCutSaysSo(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(
+            HarnessStatusEnum::RUNNING,
+            [
+                'endpoint' => 'http://127.0.0.1:4097',
+                'last_message_at' => now()->subMinutes(14)->getTimestampMs(),
+            ],
+            nudgedMinutesAgo: 2
+        );
+
+        $this->assertStringContainsString('its hung step was stopped', $content);
+        $this->assertStringContainsString(
+            'within ' . RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES . ' min',
+            $content
+        );
+    }
+
+    public function testARunThatJustMadeAStepIsStillWorking(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(HarnessStatusEnum::RUNNING, [
+            'endpoint' => 'http://127.0.0.1:4097',
+            'last_message_at' => now()->subMinute()->getTimestampMs(),
+        ]);
+
+        $this->assertStringContainsString('Still working on it', $content);
+        $this->assertStringContainsString('is on "Audit the template" · 7 min so far', $content);
+    }
+
+    /** A run that has not reached the Mac is queued, not working. */
+    public function testARunWaitingForTheMacSaysItIsQueued(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(HarnessStatusEnum::STARTING, [
+            'launch_stage' => LaunchStageEnum::WAITING_FOR_FACTORY->value,
+        ]);
+
+        $this->assertStringContainsString('is waiting for its turn on the factory Mac on "Audit the template"', $content);
+    }
+
+    /**
      * A factory run is a chat nobody types into, and its plan's asker is the orchestrator's bot user: a
      * permission it asked for reached no one and the run sat until the time limit.
      */
@@ -832,7 +894,10 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         return [$step, $run];
     }
 
-    private function runSession(Task $run, HarnessStatusEnum $status): AgentTaskSession
+    /**
+     * @param array<string, mixed> $attributes
+     */
+    private function runSession(Task $run, HarnessStatusEnum $status, array $attributes = []): AgentTaskSession
     {
         $session = new AgentTaskSession();
         $session->apps_id = $run->apps_id;
@@ -844,9 +909,35 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         $session->chat_session_id = random_int(900000, 999999);
         $session->harness = HarnessEnum::OPENCODE->value;
         $session->status = $status->value;
+        $session->forceFill($attributes);
         $session->saveOrFail();
 
         return $session;
+    }
+
+    /**
+     * The update a silent chat gets while its factory step's run is in this state.
+     *
+     * @param array<string, mixed> $runAttributes
+     */
+    private function stillWorkingUpdateWhileTheRunIs(
+        HarnessStatusEnum $status,
+        array $runAttributes,
+        ?int $nudgedMinutesAgo = null
+    ): string {
+        [$plan, $pm, $session] = $this->plannedInAConversation();
+        [, $run] = $this->factoryStepWithItsRun($plan);
+        $runSession = $this->runSession($run, $status, $runAttributes);
+
+        if ($nudgedMinutesAgo !== null) {
+            $runSession->set(RecoverSilentHarnessRunAction::NUDGED_AT, now()->subMinutes($nudgedMinutesAgo)->getTimestampMs());
+        }
+
+        $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 4);
+
+        new PostStillWorkingUpdateJob($session)->handle();
+
+        return (string) $this->lastMessageOn($session->channel_id)?->message['content'];
     }
 
     private function runningTask(Plan $plan, int $startedMinutesAgo): Task

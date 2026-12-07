@@ -16,12 +16,15 @@ use Throwable;
  * A step that never returns (a wait that can never resolve, a device call that hangs) leaves a run
  * RUNNING while the runtime still answers every poll: the heartbeat stays fresh, so neither the dead-run
  * sweep nor the stalled-task check sees it, and only the time limit would end it, an hour later. Silent
- * past `WEDGED_AFTER_MINUTES`, the step is cut and the agent is told why; silent that long again after
- * being told, the run is given up so whoever handed the task over can retry it.
+ * past `WEDGED_AFTER_MINUTES`, the step is cut and the agent is told why; no answer within
+ * `ANSWER_AFTER_NUDGE_MINUTES` of being told, the run is given up so whoever handed the task over can retry it.
  */
 final class RecoverSilentHarnessRunAction
 {
     public const string NUDGED_AT = 'silence_nudged_at';
+
+    /** Told its step was cut, a live agent answers within seconds; the next long step starts with a message. */
+    public const int ANSWER_AFTER_NUDGE_MINUTES = 5;
 
     public const string PROMPT = 'Your last step produced nothing for %d minutes, so it was stopped: it was most '
         . 'likely hung, a wait that can never finish or a command that never returns. Never wait inside '
@@ -51,7 +54,7 @@ final class RecoverSilentHarnessRunAction
         if ($nudgedAt > (int) $this->session->last_message_at) {
             $sinceNudge = AgentTaskSession::minutesSince($nudgedAt);
 
-            return $sinceNudge < SessionPostMortemService::WEDGED_AFTER_MINUTES ? null : sprintf(
+            return $sinceNudge < self::ANSWER_AFTER_NUDGE_MINUTES ? null : sprintf(
                 'The agent said nothing for %d minutes, and nothing again in the %d minutes after its hung '
                 . 'step was stopped.',
                 $silent,

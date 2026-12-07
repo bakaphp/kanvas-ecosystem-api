@@ -21,7 +21,7 @@ use Tests\TestCase;
 
 /**
  * A hung step keeps a run RUNNING while every poll still answers. The agent's own silence is what
- * gives it away: the step is cut and the agent told once, and a second silence gives the run up.
+ * gives it away: the step is cut and the agent told once, and no answer to that gives the run up.
  */
 class SilentRunRecoveryTest extends TestCase
 {
@@ -46,7 +46,10 @@ class SilentRunRecoveryTest extends TestCase
             array_map(fn (array $request): array => [$request[0], $request[1]], $transport->requests)
         );
         $this->assertSame('queue', $transport->requests[1][2]['delivery'] ?? null);
-        $this->assertStringContainsString('25 minutes', (string) ($transport->requests[1][2]['text'] ?? ''));
+        $this->assertStringContainsString(
+            (SessionPostMortemService::WEDGED_AFTER_MINUTES + 10) . ' minutes',
+            (string) ($transport->requests[1][2]['text'] ?? '')
+        );
         $this->assertSame(3, (int) $session->refresh()->turn_offset, 'the interrupted turn is skipped');
         $this->assertGreaterThan(0, (int) $session->get(RecoverSilentHarnessRunAction::NUDGED_AT));
     }
@@ -60,12 +63,13 @@ class SilentRunRecoveryTest extends TestCase
         $this->assertSame([], $transport->requests);
     }
 
-    public function testSilentAgainAfterBeingToldTheRunIsGivenUp(): void
+    /** Not another full silence window: a live agent answers a telling within seconds. */
+    public function testNoAnswerSoonAfterBeingToldTheRunIsGivenUp(): void
     {
         $session = $this->runSilentFor(SessionPostMortemService::WEDGED_AFTER_MINUTES * 3);
         $session->set(
             RecoverSilentHarnessRunAction::NUDGED_AT,
-            Carbon::now()->subMinutes(SessionPostMortemService::WEDGED_AFTER_MINUTES + 1)->getTimestampMs()
+            Carbon::now()->subMinutes(RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES + 1)->getTimestampMs()
         );
         $transport = $this->transport();
 

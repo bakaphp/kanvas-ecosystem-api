@@ -14,7 +14,9 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -28,6 +30,9 @@ use Kanvas\NervousSystem\Plan\Models\Task;
  * chat stays silent until it ends, so a working agent and a stuck one look the same. After three silent
  * minutes the chat hears what is still running and for how long. The update is itself activity, so the
  * next one comes three minutes after it.
+ *
+ * "Running" is read off the run itself, never off the task row: a run whose Mac still answers every poll
+ * can sit on a hung step for many minutes, and calling that "still working" is the lie this exists to stop.
  */
 class PostStillWorkingUpdateJob implements ShouldQueue
 {
@@ -96,7 +101,9 @@ class PostStillWorkingUpdateJob implements ShouldQueue
      */
     private function update(Collection $plans): string
     {
-        $lines = $plans->map(function (Plan $plan): string {
+        $stalled = false;
+
+        $lines = $plans->map(function (Plan $plan) use (&$stalled): string {
             $task = $this->workingTask($plan);
             $run = $task?->status === TaskStatusEnum::WAITING->value
                 ? $task->children()->runningRecently()->latest('id')->first()
@@ -108,13 +115,42 @@ class PostStillWorkingUpdateJob implements ShouldQueue
                 : null;
 
             $step = Str::trimToNull((string) $task?->title);
+            $on = $step !== null ? ' on "' . $step . '"' : '';
+            $soFar = $minutes !== null ? ' · ' . $minutes . ' min so far' : '';
+            $runSession = $run !== null ? $this->sessionOf($run) : null;
 
-            if ($run !== null && $this->waitsOnAPerson($run)) {
+            if ($runSession?->harnessStatus()->isWaitingOnAHuman()) {
                 return sprintf(
                     '• %s: %s is waiting for your answer%s (the request is above)',
                     (string) $plan->title,
                     $agent,
-                    $step !== null ? ' on "' . $step . '"' : '',
+                    $on
+                );
+            }
+
+            if ($runSession !== null && ! $runSession->isProvisioned() && $runSession->launchStage() !== null) {
+                return sprintf(
+                    '• %s: %s is %s%s%s',
+                    (string) $plan->title,
+                    $agent,
+                    $runSession->launchStage()->label(),
+                    $on,
+                    $soFar
+                );
+            }
+
+            $quiet = $runSession?->minutesSinceLastMessage();
+
+            if ($quiet !== null && $quiet >= intdiv(self::SILENT_SECONDS, 60)) {
+                $stalled = true;
+
+                return sprintf(
+                    '• %s: %s has made no new step for %d min%s · %s',
+                    (string) $plan->title,
+                    $agent,
+                    $quiet,
+                    $on,
+                    $this->recoveryOf($runSession, $agent)
                 );
             }
 
@@ -123,20 +159,32 @@ class PostStillWorkingUpdateJob implements ShouldQueue
                 (string) $plan->title,
                 $agent,
                 $step !== null ? 'is on "' . $step . '"' : 'is working on it',
-                $minutes !== null ? ' · ' . $minutes . ' min so far' : '',
+                $soFar,
             );
         });
 
-        return "⏳ Still working on it. I'll tell you here when it's done.\n" . $lines->implode("\n");
+        $header = $stalled
+            ? "⚠️ Not moving right now. I'll tell you here when it moves again, is done, or is given up."
+            : "⏳ Still working on it. I'll tell you here when it's done.";
+
+        return $header . "\n" . $lines->implode("\n");
     }
 
-    /** A run parked on a permission or a question is not working, and saying so hides the ask. */
-    private function waitsOnAPerson(Task $run): bool
+    private function sessionOf(Task $run): ?AgentTaskSession
     {
-        /** @var AgentTaskSession|null $session */
-        $session = AgentTaskSession::query()->forTask($run->getId())->latest('id')->first();
+        /** @var AgentTaskSession|null */
+        return AgentTaskSession::query()->forTask($run->getId())->latest('id')->first();
+    }
 
-        return $session?->harnessStatus()->isWaitingOnAHuman() ?? false;
+    /** What the silence guard (`RecoverSilentHarnessRunAction`) has done about it, or will. */
+    private function recoveryOf(AgentTaskSession $runSession, string $agent): string
+    {
+        $nudgedAt = (int) $runSession->get(RecoverSilentHarnessRunAction::NUDGED_AT);
+
+        return $nudgedAt > (int) $runSession->last_message_at
+            ? 'its hung step was stopped and ' . $agent . ' was told to carry on; the run is given up if it does'
+                . ' not answer within ' . RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES . ' min'
+            : 'the step is stopped at ' . SessionPostMortemService::WEDGED_AFTER_MINUTES . ' min with no step';
     }
 
     /** The step on this plan itself, never a sub-step under it. */

@@ -72,11 +72,14 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **A hung step is caught by the agent's silence, not the heartbeat.** The heartbeat is Kanvas polling,
   so it stays fresh while a step never returns (a wait inside `execute`, which has no timer, or a device
   call that hangs). `RecoverSilentHarnessRunAction`, on every RUNNING tick: no new message from the agent
-  for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (15) cuts the step and tells the agent why, with
-  `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. Silent
-  that long again after being told (`silence_nudged_at` on the run), a task run fails and its task's
-  owner retries; a chat only has its turn stopped. Fifteen is above `.kanvas/device`'s ten-minute call
-  timeout, so a long build is never cut.
+  for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (12) cuts the step and tells the agent why, with
+  `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. No answer
+  within `ANSWER_AFTER_NUDGE_MINUTES` (5) of being told (`silence_nudged_at` on the run), a task run fails
+  and its task's owner retries; a chat only has its turn stopped. Twelve is just above `.kanvas/device`'s
+  ten-minute call timeout, so a long build is never cut, and no higher: a dead run is reported in about 17
+  minutes. The chat hears it sooner: `PostStillWorkingUpdateJob` reads the run's own last step, never the
+  task row, and from three quiet minutes says the run is not moving and what the guard did or will do
+  (2026-12-07: a hung Argent `execute` sat 15 minutes under "⏳ Still working", the Mac answering every poll).
 - **A machine out of reach is not a dead run.** The transport throws `MachineUnreachableException` when
   the command never reached the machine (SSH refused or timed out, a tunnel that did not resolve, curl that
   never ran on a host), and the poller keeps the heartbeat fresh on it: the run may be working the whole
