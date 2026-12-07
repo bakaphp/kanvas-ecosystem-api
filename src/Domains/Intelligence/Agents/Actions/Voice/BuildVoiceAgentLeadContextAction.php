@@ -138,7 +138,7 @@ class BuildVoiceAgentLeadContextAction
         $messages = $this->recentMessages($person);
         $summary = $name !== null
             ? "We already know this contact: {$name}."
-            : "We have this number on file, but not their name yet.";
+            : 'We have this number on file, but not their name yet.';
 
         return [
             'lead_id' => null,
