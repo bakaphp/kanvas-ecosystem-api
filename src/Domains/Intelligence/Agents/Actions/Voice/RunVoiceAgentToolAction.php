@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Actions\Voice;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\VoiceAgentSpecService;
+use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Services\CapabilityProvider;
 use NeuronAI\Exceptions\InvalidToolInput;
@@ -23,6 +24,11 @@ use Throwable;
  * The tool gets the agent's app, company and AI user as its context. Entity ids arrive as
  * tool arguments, and NeuronAI's Tool::execute() maps and dispatches them exactly as on the
  * in-process agent path.
+ *
+ * On an inbound call from a number that belongs to exactly one active user of the company, that
+ * user is the person the tool acts for, as in chat (forConversationHuman / forRequestingUser):
+ * "my expenses" are theirs, and admin-only tools check their role. Nobody is set on outbound calls,
+ * so a customer called by the agent never acts as a company user.
  */
 class RunVoiceAgentToolAction
 {
@@ -33,6 +39,8 @@ class RunVoiceAgentToolAction
         private readonly Agent $agent,
         private readonly string $toolName,
         private readonly array $arguments,
+        private readonly ?string $callerNumber = null,
+        private readonly ?string $callDirection = null,
     ) {
     }
 
@@ -50,6 +58,7 @@ class RunVoiceAgentToolAction
         if ($company !== null && method_exists($handler, 'withContext')) {
             $handler->withContext($this->agent->app, $company, $company->getAiAgentUserOrFail());
         }
+        $this->identifyCaller($handler);
 
         try {
             $handler->setInputs($this->arguments);
@@ -63,6 +72,26 @@ class RunVoiceAgentToolAction
         $decoded = json_decode($result, true);
 
         return json_last_error() === JSON_ERROR_NONE ? $decoded : $result;
+    }
+
+    private function identifyCaller(NeuronTool $handler): void
+    {
+        $company = $this->agent->company;
+        if ($company === null || $this->callDirection !== 'inbound' || $this->callerNumber === null) {
+            return;
+        }
+
+        $user = VoiceCallerLookupService::companyUser($this->agent->app, $company, $this->callerNumber);
+        if ($user === null) {
+            return;
+        }
+
+        if (method_exists($handler, 'forConversationHuman')) {
+            $handler->forConversationHuman($user);
+        }
+        if (method_exists($handler, 'forRequestingUser')) {
+            $handler->forRequestingUser($user);
+        }
     }
 
     /**

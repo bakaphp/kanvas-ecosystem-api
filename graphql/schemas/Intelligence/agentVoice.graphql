@@ -122,6 +122,10 @@ extend type Mutation @guardByAppKey {
         agent_uuid: String!
         tool_name: String!
         arguments: Mixed
+        "The other party's number. On an inbound call it identifies a company user calling in (exactly one active user with that phone)."
+        caller_number: String
+        "inbound or outbound. Only inbound calls identify a company user."
+        call_direction: String
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentToolMutation@run"

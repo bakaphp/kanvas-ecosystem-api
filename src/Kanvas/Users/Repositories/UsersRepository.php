@@ -280,6 +280,36 @@ class UsersRepository
     }
 
     /**
+     * Active members of the company in the app whose phone or cell phone is one of `$phoneDigits`,
+     * compared on digits only (pass Str::phoneSearchTerms()). Several people can share a number,
+     * so callers decide what a second match means. Membership is read first and on its own:
+     * users_associated_apps lives on another connection than users, so they can't be joined.
+     *
+     * @param list<string> $phoneDigits
+     */
+    public static function getActiveCompanyAppUsersByPhone(CompanyInterface $company, AppInterface $app, array $phoneDigits): Builder
+    {
+        $memberIds = UsersAssociatedApps::query()
+            ->where('apps_id', $app->getId())
+            ->where('companies_id', $company->getId())
+            ->where('is_deleted', 0)
+            ->where('is_active', 1)
+            ->where(fn (Builder $query) => $query->whereNull('banned')->orWhere('banned', 0))
+            ->pluck('users_id')
+            ->all();
+
+        return Users::query()
+            ->whereKey($memberIds)
+            ->where(function (Builder $query) use ($phoneDigits) {
+                foreach ($phoneDigits as $digits) {
+                    $query->orWhereRaw("REGEXP_REPLACE(cell_phone_number, '[^0-9]', '') = ?", [$digits])
+                        ->orWhereRaw("REGEXP_REPLACE(phone_number, '[^0-9]', '') = ?", [$digits]);
+                }
+            })
+            ->notDeleted();
+    }
+
+    /**
      * @param array<int> $userIds
      * @return array<int> the users among `$userIds` who belong to more than one company of the app
      */
