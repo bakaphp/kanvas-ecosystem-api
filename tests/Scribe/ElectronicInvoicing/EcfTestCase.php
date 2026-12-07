@@ -68,11 +68,14 @@ abstract class EcfTestCase extends ScribeTestCase
         ]);
 
         // What a configured environment has: the Banco Central rate in force on the fixtures' issue date, so a USD
-        // document can declare its DOP value. Tests of the missing-rate path delete it.
-        FxRate::query()->updateOrCreate(
-            ['apps_id' => $this->kanvasApp->getId(), 'base_currency' => 'USD', 'quote_currency' => 'DOP', 'rate_date' => '2026-06-15'],
-            ['rate' => self::USD_DOP_RATE, 'source' => 'manual']
-        );
+        // document can declare its DOP value, and today's, so a DOP document dated today can be valued in this
+        // company's USD ledger. Tests of the missing-rate path delete them.
+        foreach (['2026-06-15', Carbon::today()->toDateString()] as $rateDate) {
+            FxRate::query()->updateOrCreate(
+                ['apps_id' => $this->kanvasApp->getId(), 'base_currency' => 'USD', 'quote_currency' => 'DOP', 'rate_date' => $rateDate],
+                ['rate' => self::USD_DOP_RATE, 'source' => 'manual']
+            );
+        }
 
         if ($this->companyIssuesEcf()) {
             $company->set(ConfigurationEnum::ECF_PROVIDER->value, 'fake');
