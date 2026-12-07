@@ -48,4 +48,11 @@ interface CodingFactory
      * The machine as a whole: crashes are reported since `$since`, on the machine's own clock.
      */
     public function health(int $since): FactoryHealth;
+
+    /**
+     * Argent is one per machine and types the test login of the app it was started from, so it follows the
+     * app a person switched their chat to. Refused with `CheckoutInUseException` while someone works in the
+     * app Argent serves now: pulled from under a run, it would type the wrong app's login there.
+     */
+    public function pointArgentAt(string $repo): void;
 }

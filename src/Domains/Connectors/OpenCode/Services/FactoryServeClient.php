@@ -131,6 +131,12 @@ class FactoryServeClient implements CodingFactory
         return FactoryHealth::from($this->call(['health', (string) $since], self::RELEASE_TIMEOUT_SECONDS));
     }
 
+    #[Override]
+    public function pointArgentAt(string $repo): void
+    {
+        $this->call(['argent', $repo], self::RELEASE_TIMEOUT_SECONDS);
+    }
+
     /**
      * @param list<string> $args
      * @return array<string, mixed>

@@ -382,6 +382,14 @@ Things that bite:
   checkout's `.env.local` (`localhost:8090` on the local factory) only counts on `local`. The QA text tells the
   builder to start the app that way, never with `yarn ios` / `yarn android`. A `prod` line also says to look
   and read only. `TaskDirectives::neutralize()` quotes an `Environment:` line in the person's words.
+- **Argent follows the app the chat is on.** Argent is one tool server per Mac and types the test login of the
+  app it was started from (`.argent/secrets.env` in that folder, before `~/.argent/secrets.env`), so a person
+  testing by hand after another app's run signed in with that app's account. `ConversationProject::focus()`
+  queues `PointArgentAtProjectAppJob` for a project with a `factory_app_repo`, which calls `serve.sh argent
+  <App>` on the builder's machine (`CodingFactory::pointArgentAt()`); `serve.sh open` does the same for every
+  run that claims a checkout. The Mac refuses while the app Argent serves is locked (a run testing it), and the
+  job logs that and gives up: the next run there moves it. A project that is not one app (a general factory
+  board) must not carry `factory_app_repo`, or opening it moves Argent to whatever app its first stage named.
 - **A project remembers its app's repository** (`FactoryProjectSettingEnum::APP_REPO`, `factory_app_repo`): the
   first stage that names one records it, and every stage tool but the kickoff takes `repository` as
   optional after that (`StartsFactoryStage::startStage()`), so a mistyped folder name cannot send a step to

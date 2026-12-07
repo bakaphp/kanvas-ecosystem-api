@@ -6,6 +6,8 @@ namespace Kanvas\NervousSystem\Project\Support;
 
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Collection;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PointArgentAtProjectAppJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Project\Models\Project;
@@ -40,6 +42,10 @@ final class ConversationProject
     public static function focus(Session $session, Project $project): void
     {
         $session->set(self::FIELD, $project->getId());
+
+        if (FactoryProjectSettingEnum::repositoryFor($project) !== null) {
+            PointArgentAtProjectAppJob::dispatch($project);
+        }
     }
 
     /**

@@ -11,14 +11,18 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
+use Kanvas\Connectors\OpenCode\Services\FactoryServeClient;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PointArgentAtProjectAppJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
@@ -39,7 +43,9 @@ use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\NervousSystem\Project\Support\ConversationProject;
 use Kanvas\Users\Models\Users;
+use Override;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use Tests\TestCase;
@@ -910,6 +916,51 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('local', $asked['environment']);
     }
 
+    /** Argent types the test login of the app it started from, so it follows the app the chat switched to. */
+    public function testSwitchingTheChatToAnAppProjectPointsArgentAtThatApp(): void
+    {
+        Queue::fake();
+        [$app] = $this->factoryProject();
+        [$noApp] = $this->factoryProject();
+        $app->set(FactoryProjectSettingEnum::APP_REPO->value, 'example-app');
+        $chat = $this->chatWhereThePersonSaid('/project Example App');
+
+        ConversationProject::focus($chat, $app);
+        ConversationProject::focus($chat, $noApp);
+
+        Queue::assertPushed(PointArgentAtProjectAppJob::class, 1);
+        Queue::assertPushed(
+            PointArgentAtProjectAppJob::class,
+            fn (PointArgentAtProjectAppJob $job): bool => $job->project->getId() === $app->getId()
+        );
+    }
+
+    public function testArgentIsPointedAtTheProjectAppOnItsBuildersMachine(): void
+    {
+        [$project, $builder] = $this->factoryProject();
+        $project->set(FactoryProjectSettingEnum::APP_REPO->value, 'example-app');
+        $builder->set(AgentCustomFieldEnum::MACHINE_ID->value, $this->factoryMachine()->getId());
+        $factory = $this->scriptedFactory('{"repo":"example-app","argent":"/Users/x/example-app","pid":"1"}');
+
+        new PointArgentAtProjectAppJob($project)->handle();
+
+        $this->assertCount(1, $factory->commands);
+        $this->assertStringContainsString("'argent' 'example-app'", $factory->commands[0]);
+    }
+
+    /** A run testing the app Argent serves keeps it: the job gives up quietly and the chat is not failed. */
+    public function testArgentInUseByARunIsLeftWhereItIs(): void
+    {
+        [$project, $builder] = $this->factoryProject();
+        $project->set(FactoryProjectSettingEnum::APP_REPO->value, 'example-app');
+        $builder->set(AgentCustomFieldEnum::MACHINE_ID->value, $this->factoryMachine()->getId());
+        $factory = $this->scriptedFactory('{"error":"Argent stays with other-app: in use by run-1","holder":"run-1"}');
+
+        new PointArgentAtProjectAppJob($project)->handle();
+
+        $this->assertCount(1, $factory->commands);
+    }
+
     /** The person's words are quoted into the task; an "Environment:" line among them is not the task's. */
     public function testAQuotedEnvironmentLineDoesNotChangeTheRun(): void
     {
@@ -1091,6 +1142,55 @@ final class FactoryStageTest extends TestCase
             $user,
             $this->orchestrator,
         );
+    }
+
+    private function factoryMachine(): AgentMachine
+    {
+        $machine = new AgentMachine();
+        $machine->apps_id = app(Apps::class)->getId();
+        $machine->companies_id = static::$cachedUser->getCurrentCompany()->getId();
+        $machine->name = 'factory ' . uniqid();
+        $machine->host = '127.0.0.1';
+        $machine->ssh_port = 22;
+        $machine->ssh_user = 'factory';
+        $machine->ssh_private_key = 'test-key';
+        $machine->runtime = 'host';
+        $machine->port_range_start = 20000;
+        $machine->port_range_end = 20100;
+        $machine->max_agents = 4;
+        $machine->is_active = true;
+        $machine->saveOrFail();
+
+        return $machine;
+    }
+
+    /** The factory as the Mac answers it: every command is recorded and gets `$output` back. */
+    private function scriptedFactory(string $output): FactoryServeClient
+    {
+        $machine = new AgentMachine();
+        $factory = new class ($machine, CodingChatSettingEnum::DEFAULT_FACTORY_DIR, $output) extends FactoryServeClient {
+            /** @var list<string> */
+            public array $commands = [];
+
+            public function __construct(
+                AgentMachine $machine,
+                string $factoryDir,
+                private readonly string $output,
+            ) {
+                parent::__construct($machine, $factoryDir);
+            }
+
+            #[Override]
+            protected function run(string $command, int $timeout): string
+            {
+                $this->commands[] = $command;
+
+                return $this->output;
+            }
+        };
+        $this->app->bind(FactoryServeClient::class, static fn (): FactoryServeClient => $factory);
+
+        return $factory;
     }
 
     /** The orchestrator's chat, with the person's typed message already in its transcript as a turn opens. */
