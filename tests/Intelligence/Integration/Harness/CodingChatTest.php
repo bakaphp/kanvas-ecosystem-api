@@ -31,6 +31,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CheckoutInUseException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\RuntimeNotListeningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\DeliverMentionToFactoryRunJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\LaunchCodingChatJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\ReleaseFactoryCheckoutJob;
@@ -43,6 +44,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunCodingChatAction;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
+use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
@@ -53,6 +55,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTas
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Models\Event;
+use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -66,6 +69,8 @@ use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
 use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
+use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
@@ -969,6 +974,96 @@ class CodingChatTest extends TestCase
         Queue::assertPushed(
             LaunchCodingChatJob::class,
             fn (LaunchCodingChatJob $job): bool => $job->sessionId === $logicRun->getId() && $job->retriedAfterRelease
+        );
+    }
+
+    /** Answered by its Kanvas chat, a factory agent said it had no model and the instruction never reached the work. */
+    public function testAMessageToAFactoryAgentOnItsPlanGoesIntoItsRun(): void
+    {
+        Queue::fake();
+        $worker = $this->factoryAgent();
+        $task = $this->factoryTask($worker, 'Fix the reader');
+        $this->startFactoryRun($task);
+        $comment = new PostPlanActivityMessageAction(
+            $task->plan,
+            'Use agent 1357 instead of 18365.',
+            author: $this->user(),
+        )->execute();
+        $transport = $this->transport();
+
+        $route = $task->plan->handleAgentMention($worker, $comment, (int) $comment->getId());
+        new DeliverMentionToFactoryRunJob($task->plan, $worker, $comment, $transport)->handle();
+
+        $this->assertInstanceOf(DeliverMentionToFactoryRunJob::class, $route);
+        $this->assertSame('/api/session/ses_run/prompt', $transport->requests[0][1]);
+        $this->assertSame('steer', $transport->requests[0][2]['delivery']);
+        $this->assertStringContainsString('Use agent 1357 instead of 18365.', $transport->requests[0][2]['text']);
+    }
+
+    public function testAMessageToAFactoryAgentWithNothingRunningIsAnsweredOnThePlanNotByAModel(): void
+    {
+        Queue::fake();
+        $worker = $this->factoryAgent();
+        $task = $this->factoryTask($worker, 'Fix the reader');
+        $comment = new PostPlanActivityMessageAction(
+            $task->plan,
+            'Use agent 1357 instead of 18365.',
+            author: $this->user(),
+        )->execute();
+        $transport = $this->transport();
+
+        new DeliverMentionToFactoryRunJob($task->plan, $worker, $comment, $transport)->handle();
+
+        $reply = Message::query()->where('users_id', $worker->user?->getId())->latest('id')->first();
+        $this->assertSame([], $transport->requests);
+        $this->assertStringContainsString('did not reach the factory', (string) $reply?->contentText());
+        Queue::assertNotPushed(RespondToMentionJob::class);
+    }
+
+    /** A person need not know handles: a plain comment on a plan a factory agent owns reaches its run too. */
+    public function testACommentOnAPlanAFactoryAgentOwnsGoesToItsRun(): void
+    {
+        Queue::fake();
+        $worker = $this->factoryAgent();
+        $task = $this->factoryTask($worker, 'Fix the reader');
+        $plan = $task->plan;
+        $plan->agent_id = $worker->getId();
+        $plan->saveOrFail();
+
+        new PostChannelMessageAction(
+            channel: $plan->socialChannels->firstOrFail(),
+            author: $this->user(),
+            verb: 'comment',
+            content: 'Also keep real-data reads off.',
+        )->execute();
+
+        Queue::assertPushed(
+            DeliverMentionToFactoryRunJob::class,
+            fn (DeliverMentionToFactoryRunJob $job): bool => $job->agent->is($worker) && $job->plan->is($plan)
+        );
+    }
+
+    /**
+     * A network outage hides a run, it does not end it: polled through the outage, its heartbeat stays fresh,
+     * so the sweep does not cancel it as silent ten minutes in.
+     */
+    public function testARunWhoseMacCannotBeReachedIsStillWatchedNotSweptAsSilent(): void
+    {
+        Queue::fake();
+        $run = $this->startFactoryRun($this->factoryTask($this->factoryAgent(), 'Fix the reader'));
+        $run->port = 4097;
+        $run->heartbeat_at = Carbon::now()->subMinutes(30);
+        $run->saveOrFail();
+
+        new PollHarnessSessionJob(app(Apps::class), $run->getId())->handle();
+
+        $run->refresh();
+        $this->assertTrue($run->isLive());
+        $this->assertTrue($run->heartbeat_at?->gt(Carbon::now()->subMinute()), 'still watched');
+        $this->assertStringContainsString('over ssh', (string) $run->error_message);
+        Queue::assertPushed(
+            PollHarnessSessionJob::class,
+            fn (PollHarnessSessionJob $job): bool => $job->sessionId === $run->getId() && $job->attempt === 2
         );
     }
 

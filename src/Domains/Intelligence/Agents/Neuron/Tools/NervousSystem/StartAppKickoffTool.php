@@ -125,7 +125,8 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
 
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::kickoff(
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::kickoff(
                 $project,
                 $repository,
                 $display_name,

@@ -59,8 +59,10 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
-                description: 'The app\'s repository name, e.g. example-app.',
-                required: true,
+                description: 'Only when the project does not know its app\'s repository yet (the first stage of an app): the '
+                    . 'app\'s repository name on the factory Mac, e.g. example-app. Leave it out after that; the '
+                    . 'project remembers it.',
+                required: false,
             ),
             new ToolProperty(
                 name: 'ticket_number',
@@ -96,15 +98,16 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
      */
     public function __invoke(
         int $project_id,
-        string $repository,
         int $ticket_number,
         string $short_name,
         string $ticket,
-        ?bool $has_screens = null
+        ?bool $has_screens = null,
+        ?string $repository = null
     ): array {
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::ticket(
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::ticket(
                 $project,
                 $repository,
                 $ticket_number,

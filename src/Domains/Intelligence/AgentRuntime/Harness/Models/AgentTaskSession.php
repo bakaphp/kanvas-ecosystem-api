@@ -173,6 +173,30 @@ class AgentTaskSession extends BaseModel
         return ($owner !== '' ? $owner : 'agent') . '/task-' . $ticket->getId() . ($slug !== '' ? '-' . $slug : '');
     }
 
+    /**
+     * The agent's run going on a plan, for a message to reach it: on the run's own plan, or on the plan of
+     * the step it works (a factory step's run sits on a plan of its own, under that step).
+     */
+    public static function liveRunOn(Plan $plan, Agent $agent): ?self
+    {
+        /** @var self|null $run */
+        $run = self::query()
+            ->fromApp($plan->app)
+            ->fromCompany($plan->company)
+            ->where('agent_id', $agent->getId())
+            ->live()
+            ->where(
+                fn (Builder $onThePlan): Builder => $onThePlan
+                    ->where('plan_id', $plan->getId())
+                    ->orWhereHas('task', fn (Builder $task): Builder => $task->where('plan_id', $plan->getId()))
+                    ->orWhereHas('task.parent', fn (Builder $step): Builder => $step->where('plan_id', $plan->getId()))
+            )
+            ->latest('id')
+            ->first();
+
+        return $run;
+    }
+
     public static function findInApp(int $id, Apps $app): ?self
     {
         /** @var self|null */

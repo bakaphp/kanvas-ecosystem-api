@@ -19,6 +19,9 @@ enum FactoryProjectSettingEnum: string
     case DESIGNER_AGENT = 'factory_designer_agent_id';
     case TEMPLATE_REPO = 'factory_template_repo';
 
+    /** The app's own repository: one project is one app, so it is the project's alone, never the company's. */
+    case APP_REPO = 'factory_app_repo';
+
     public const string DEFAULT_TEMPLATE = 'kanvas-mobile-skeleton';
 
     public static function builderFor(Project $project): ?Agent
@@ -35,6 +38,19 @@ enum FactoryProjectSettingEnum: string
     public static function templateFor(Project $project): string
     {
         return self::TEMPLATE_REPO->valueFor($project) ?? self::DEFAULT_TEMPLATE;
+    }
+
+    public static function repositoryFor(Project $project): ?string
+    {
+        return Str::trimToNull((string) $project->get(self::APP_REPO->value));
+    }
+
+    /** The first repository a stage names is the app's; a later one named for a single stage changes nothing. */
+    public static function rememberRepository(Project $project, string $repository): void
+    {
+        if (self::repositoryFor($project) === null) {
+            $project->set(self::APP_REPO->value, $repository);
+        }
     }
 
     private function valueFor(Project $project): ?string

@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\DeliverMentionToFactoryRunJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Contracts\HandlesAgentMention;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -335,6 +337,12 @@ class Plan extends BaseModel implements HandlesAgentMention
     {
         if ($this->is_deleted) {
             return null;
+        }
+
+        // A factory agent works on the Mac: what it is told on a plan goes to its run there, never to a
+        // Kanvas chat turn it has no model for.
+        if (CodingChatSettingEnum::isEnabledFor($agent)) {
+            return new DeliverMentionToFactoryRunJob($this, $agent, $mention);
         }
 
         $project = $this->project;

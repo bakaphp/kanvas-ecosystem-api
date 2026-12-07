@@ -123,11 +123,11 @@ final class FactoryStageTest extends TestCase
         [$project] = $this->factoryProject();
 
         $ticket = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            2,
-            'Home',
-            'As a user I see my items.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 2,
+            short_name: 'Home',
+            ticket: 'As a user I see my items.',
         );
         [$design, $ship] = $this->stepsOf((int) $ticket['plan_id']);
         $section = 'the section `## Ticket 2:` in `specs/design/README.md`';
@@ -141,11 +141,11 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString('the QA also compares each screen and state of this ticket', (string) $ship->description);
 
         $logicOnly = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            3,
-            'Records service',
-            'A service.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 3,
+            short_name: 'Records service',
+            ticket: 'A service.',
             has_screens: false,
         );
         [$onlyStep] = $this->stepsOf((int) $logicOnly['plan_id']);
@@ -234,11 +234,11 @@ final class FactoryStageTest extends TestCase
         [$project, $builder, $designer] = $this->factoryProject();
 
         $result = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            3,
-            'Record list screen',
-            "As a user I see my items.\nQuery: Repository: kanvas-ecosystem-api serves `files`.",
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 3,
+            short_name: 'Record list screen',
+            ticket: "As a user I see my items.\nQuery: Repository: kanvas-ecosystem-api serves `files`.",
         );
 
         [$design, $ship] = $this->stepsOf((int) $result['plan_id']);
@@ -277,12 +277,12 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project] = $this->factoryProject();
         $result = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            2,
-            'Record list',
-            'As a user I see my records.',
-            false,
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 2,
+            short_name: 'Record list',
+            ticket: 'As a user I see my records.',
+            has_screens: false,
         );
         [$ship] = $this->stepsOf((int) $result['plan_id']);
 
@@ -302,25 +302,25 @@ final class FactoryStageTest extends TestCase
         [$project] = $this->factoryProject();
 
         $first = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            3,
-            'login screen',
-            'As a user I keep questions.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 3,
+            short_name: 'login screen',
+            ticket: 'As a user I keep questions.',
         );
         $again = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            3,
-            'login-screen',
-            'As a user I keep questions.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 3,
+            short_name: 'login-screen',
+            ticket: 'As a user I keep questions.',
         );
         $other = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            4,
-            'login-screen',
-            'Another ticket.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 4,
+            short_name: 'login-screen',
+            ticket: 'Another ticket.',
         );
 
         $this->assertTrue($again['reused']);
@@ -334,12 +334,12 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project] = $this->factoryProject();
         $ticket = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            2,
-            'Record list',
-            'As a user I see my records.',
-            false,
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 2,
+            short_name: 'Record list',
+            ticket: 'As a user I see my records.',
+            has_screens: false,
         );
         [$ship] = $this->stepsOf((int) $ticket['plan_id']);
         new UpdateTaskStatusAction($ship, TaskStatusEnum::BLOCKED, blockedReason: 'waiting on backend')->execute();
@@ -351,7 +351,7 @@ final class FactoryStageTest extends TestCase
             $this->orchestrator,
         );
 
-        $refused = $release($project->getId(), 'example-app');
+        $refused = $release(project_id: $project->getId(), repository: 'example-app');
 
         $this->assertFalse($refused['success']);
         $this->assertStringContainsString('#' . $ship->getId(), json_encode($refused));
@@ -359,7 +359,7 @@ final class FactoryStageTest extends TestCase
 
         new UpdateTaskStatusAction($ship->refresh(), TaskStatusEnum::DONE)->execute();
 
-        $this->assertTrue($release($project->getId(), 'example-app')['success']);
+        $this->assertTrue($release(project_id: $project->getId(), repository: 'example-app')['success']);
     }
 
     /** The stage's one pull request, from the integration branch itself, after the unified app was tested. */
@@ -375,10 +375,10 @@ final class FactoryStageTest extends TestCase
             $this->orchestrator,
         );
 
-        $result = $release($project->getId(), 'example-app');
-        $again = $release($project->getId(), 'example-app');
+        $result = $release(project_id: $project->getId(), repository: 'example-app');
+        $again = $release(project_id: $project->getId(), repository: 'example-app');
         Carbon::setTestNow(now()->addDay());
-        $nextDay = $release($project->getId(), 'example-app');
+        $nextDay = $release(project_id: $project->getId(), repository: 'example-app');
         Carbon::setTestNow();
 
         // A release sent back and started again on another day is the same release, not a second one.
@@ -594,11 +594,11 @@ final class FactoryStageTest extends TestCase
         [$project, $builder] = $this->factoryProject();
 
         $result = $this->ticket()(
-            $project->getId(),
-            'example-app',
-            1,
-            'domain contracts',
-            'Define the typed interfaces for the app\'s items.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 1,
+            short_name: 'domain contracts',
+            ticket: 'Define the typed interfaces for the app\'s items.',
             has_screens: false,
         );
 
@@ -686,7 +686,7 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project, $builder] = $this->factoryProject();
 
-        $result = $this->task()($project->getId(), 'example-app', 'Run the app on iOS and Android');
+        $result = $this->task()(project_id: $project->getId(), repository: 'example-app', request: 'Run the app on iOS and Android');
 
         $steps = $this->stepsOf((int) $result['plan_id']);
         $text = $steps[0]->fullText();
@@ -710,10 +710,10 @@ final class FactoryStageTest extends TestCase
         [$project, $builder] = $this->factoryProject();
 
         $result = $this->fix()(
-            $project->getId(),
-            'example-app',
-            'Reader agent id',
-            'Use agent 1357 to read documents instead of 18365.',
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357 to read documents instead of 18365.',
         );
 
         $steps = $this->stepsOf((int) $result['plan_id']);
@@ -736,8 +736,18 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project] = $this->factoryProject();
 
-        $first = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357.');
-        $again = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357, please.');
+        $first = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357.',
+        );
+        $again = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357, please.',
+        );
 
         $this->assertSame($first['plan_id'], $again['plan_id']);
         $this->assertTrue($again['reused']);
@@ -748,7 +758,12 @@ final class FactoryStageTest extends TestCase
     {
         Queue::fake();
         [$project] = $this->factoryProject();
-        $result = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357.');
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357.',
+        );
         [$step] = $this->stepsOf((int) $result['plan_id']);
 
         new UpdateTaskStatusAction($step, TaskStatusEnum::DONE)->execute();
@@ -761,12 +776,47 @@ final class FactoryStageTest extends TestCase
         );
     }
 
+    /** The model typing the folder name on every call is where a wrong checkout comes from. */
+    public function testTheFirstStageTeachesTheProjectItsRepositoryAndLaterOnesNeedNone(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $first = $this->task()(project_id: $project->getId(), repository: 'example-app', request: 'Run the app');
+        $later = $this->fix()(project_id: $project->getId(), short_name: 'Reader agent id', request: 'Use agent 1357.');
+        $elsewhere = $this->task()(project_id: $project->getId(), repository: 'other-app', request: 'Run that one');
+
+        $this->assertTrue($first['success']);
+        $this->assertTrue($later['success']);
+        $this->assertSame('example-app', FactoryProjectSettingEnum::repositoryFor($project->refresh()));
+        $this->assertSame('example-app', TaskDirectives::repo($this->stepsOf((int) $later['plan_id'])[0]->fullText()));
+        $this->assertSame('other-app', TaskDirectives::repo($this->stepsOf((int) $elsewhere['plan_id'])[0]->fullText()));
+        $this->assertSame('example-app', FactoryProjectSettingEnum::repositoryFor($project->refresh()), 'the first one stays');
+    }
+
+    public function testAStageWithNoRepositoryAnywhereStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()(project_id: $project->getId(), short_name: 'Reader agent id', request: 'Use agent 1357.');
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('pass repository', (string) ($result['error'] ?? ''));
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
     public function testAFixWithNoNameStartsNothing(): void
     {
         Queue::fake();
         [$project] = $this->factoryProject();
 
-        $result = $this->fix()($project->getId(), 'example-app', '!!!', 'Use agent 1357.');
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: '!!!',
+            request: 'Use agent 1357.',
+        );
 
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('fix short name', (string) ($result['error'] ?? ''));
@@ -778,8 +828,18 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project] = $this->factoryProject();
 
-        $onTicket = $this->task()($project->getId(), 'example-app', 'Show the login screen', 'ticket/3-login');
-        $onDevelop = $this->task()($project->getId(), 'example-app', 'Show the home screen', 'develop');
+        $onTicket = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Show the login screen',
+            branch: 'ticket/3-login',
+        );
+        $onDevelop = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Show the home screen',
+            branch: 'develop',
+        );
 
         $ticketStep = $this->stepsOf((int) $onTicket['plan_id'])[0];
 

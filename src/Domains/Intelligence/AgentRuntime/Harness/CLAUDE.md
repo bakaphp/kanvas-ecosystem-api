@@ -77,6 +77,14 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   that long again after being told (`silence_nudged_at` on the run), a task run fails and its task's
   owner retries; a chat only has its turn stopped. Fifteen is above `.kanvas/device`'s ten-minute call
   timeout, so a long build is never cut.
+- **A machine out of reach is not a dead run.** The transport throws `MachineUnreachableException` when
+  the command never reached the machine (SSH refused or timed out, a tunnel that did not resolve, curl that
+  never ran on a host), and the poller keeps the heartbeat fresh on it: the run may be working the whole
+  time, and Kanvas only cannot see it. Without that, a ten-minute network outage let the sweeper cancel a
+  live run (local, 2026-12-03: Docker lost DNS, the ngrok tunnel to the Mac stopped resolving). The
+  poller's own attempt cap still fails a run whose machine never comes back. A runtime that answers with
+  nothing on its port (`RuntimeNotListeningException`) or a container that refused the exec is the run
+  itself gone, and the heartbeat is left to go stale.
 - **Hitting a limit is a question when the tenant has a `coding_extension` policy.**
   `RequestSessionExtensionAction` parks the session as `awaiting_extension` *before* interrupting
   opencode, opens the approval with a post-mortem (`SessionPostMortemService`: stuck-vs-busy, files,
@@ -231,8 +239,16 @@ posts through the plan's origin channel. A **task run** is the same row whose ta
 workflow handed the agent a task (`RunTaskWorkerJob`, `WakeAgentForTaskJob`), the run is that task's
 child, and its first turn closes it — the reply becomes `worker_summary`, the child's outcome resumes the
 worker, which closes the task from that answer instead of running the factory again. Paths that do not
-go through those two (plan-owner wakes, `VerifyPlanAction`, receivers, "run agent on record") are not
-factory-aware, and **@mentions never reach the factory**: `RespondToMentionJob` calls Neuron directly.
+go through those two (`VerifyPlanAction`, receivers, "run agent on record") are not factory-aware.
+
+**What a factory agent is told on a plan goes into its run** (`DeliverMentionToFactoryRunJob`): an
+@mention (`Plan::handleAgentMention()`) and a person's plain comment on a plan it owns
+(`WakePlanAgentOnChannelCommentListener`) are steered into its live run on that plan
+(`AgentTaskSession::liveRunOn()`: the run's own plan or the plan of the step it works), or held for one
+still opening (`HeldChatMessages::holdUnlessStarted()`, shared with the coding chat). With nothing
+running it answers on the thread in one line, `NOT_RUNNING`, and no model turn: its Kanvas chat has no
+model, and a mention answered there said so while the instruction never reached the work.
+`RespondToMentionJob` still calls Neuron directly for every agent that is not a factory agent.
 
 Things that bite:
 - **The domain reaches the factory through `Contracts\CodingFactory`**, built by `HarnessFactory`
@@ -336,6 +352,19 @@ Things that bite:
   The PM's instructions carry the rule only where the company has a factory
   (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
   `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
+- **The factory's orchestrator is its own agent type** (`FactoryOrchestratorAgent`, "Factory Orchestrator", a
+  `ProjectManagerAgent` subclass). Every conversation is about the factory, each project is one app, and its
+  own stored manual (role `background` + `steps`) is in its prompt, which a plain PM leaves out. It keeps the
+  PM's board playbook (split into overridable sections; the PM's own prompt is unchanged) but swaps the
+  blocked-plan and staffing rules for factory ones and drops `NOT_FOR_THE_FACTORY` (hiring, granting,
+  `capability_lookup`, `list_agents`, workflows, organization tools): offered, they sent "code it" looking for
+  a coding tool. `FactoryOrchestratorAgentTest` fails when its prompt or a kept tool's description names a
+  dropped tool. A deployment moves its orchestrator by setting the agent's type after
+  `kanvas:intelligence:sync-agent-types`.
+- **A project remembers its app's repository** (`FactoryProjectSettingEnum::APP_REPO`, `factory_app_repo`): the
+  first stage that names one records it, and every stage tool but the kickoff takes `repository` as
+  optional after that (`StartsFactoryStage::startStage()`), so a mistyped folder name cannot send a step to
+  the wrong checkout. A stage that names another repository runs there and changes nothing on the project.
 - **A PM conversation works on one project at a time** (`ConversationProject`, a custom field on the
   session). "Check X" calls `switch_project`, and opening a project from the chat switches to it, so every
   later turn grounds on that project's board instead of "you manage several projects, ask which one".

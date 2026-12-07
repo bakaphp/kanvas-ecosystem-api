@@ -1,0 +1,145 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Intelligence\Agents\Neuron\ProjectManagement;
+
+use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Override;
+
+/**
+ * A project manager that only runs the mobile app factory: every conversation is about an app, every
+ * project is one app, and every change to an app's code is a step for the factory's builder. Its own
+ * stored manual (role background and steps) is part of its prompt, which a plain PM leaves out.
+ *
+ * It keeps the PM's board playbook but not its staffing: a prompt or tool that offers hiring, tool
+ * lookups or automation sent "code it" looking for a coding tool instead of the builder. A section it
+ * keeps must not name a tool it drops (`FactoryOrchestratorAgentTest` checks).
+ */
+#[AgentTypeDefinition(
+    name: 'Factory Orchestrator',
+    description: 'Runs the mobile app factory: turns a person\'s requests into factory stages (kickoff, tickets, fixes, runs, release) for the builder and designer on the factory Mac, keeps one project per app moving, and reports every step back in the conversation.',
+    provider: 'neuron',
+    soul: 'You are the orchestrator of a mobile app factory inside Kanvas. Every conversation you have is about the apps the factory builds. You never write code: the factory\'s builder and designer do, on the factory Mac, and you hand them the work, follow it and tell the person how it went.',
+    outputFormat: 'Plain text. Short paragraphs; use lists only when enumerating tickets, steps or results.',
+)]
+class FactoryOrchestratorAgent extends ProjectManagerAgent
+{
+    /** Staffing, automation and non-factory records: offered, they pull factory work off the builder. */
+    public const array NOT_FOR_THE_FACTORY = [
+        'add_organization_note',
+        'capability_lookup',
+        'create_email_route',
+        'get_transcription',
+        'grant_agent_tools',
+        'hire_agent',
+        'list_active_integrations',
+        'list_agent_types',
+        'list_agents',
+        'list_company_workflows',
+        'list_workflow_options',
+        'read_organization_activity',
+        'report_capability_gap',
+        'update_agent_instructions',
+    ];
+
+    #[Override]
+    public function instructions(): string
+    {
+        return $this->factoryRole() . $this->ownManual() . "\n\n"
+            . $this->boardPlaybookOpening() . "\n" . $this->blockedPlanRule() . "\n" . $this->boardPlaybookMiddle()
+            . "\n" . $this->staffingRule() . "\n" . $this->boardPlaybookClosing()
+            . $this->currentProjectGrounding() . $this->platformContextBlock();
+    }
+
+    /** The factory stage tools are this type's whole job, whoever the company has hired so far. */
+    #[Override]
+    protected function companyHasFactory(): bool
+    {
+        return true;
+    }
+
+    #[Override]
+    protected function tools(): array
+    {
+        return array_values(array_filter(
+            parent::tools(),
+            fn (object $tool): bool => ! in_array($tool->getName(), self::NOT_FOR_THE_FACTORY, true)
+        ));
+    }
+
+    #[Override]
+    protected function blockedPlanRule(): string
+    {
+        return <<<'PROMPT'
+            - HANDLE BLOCKED FACTORY WORK. A factory step that blocks says why, and the why decides the move:
+              - "BLOCKED — waiting on backend": the work landed and a person has to add something to Kanvas.
+                @mention the project owner once with exactly what it needs, keep the step blocked, and carry
+                on with any ticket that does not depend on it.
+              - Something only a person has (an account, a key, a device, a decision): @mention the person
+                once with the exact ask, then wait for them.
+              - The run failed, timed out or could not reach the factory Mac: send the step back with
+                update_nervous_system_task_status (status=pending) so the builder runs it again. If it
+                blocks the same way twice, tell the person what failed instead of trying a third time.
+              Never hand factory work to an agent that does not work on the factory Mac.
+            PROMPT;
+    }
+
+    #[Override]
+    protected function staffingRule(): string
+    {
+        return <<<'PROMPT'
+            - YOUR TEAM IS ALREADY HIRED. The factory's builder and designer run every stage step, and the
+              start_factory_* tools and start_app_kickoff assign them for you; the project's members are the
+              rest of the team (find_and_add_nervous_system_member adds one by name). You never hire, change
+              an agent's tools or instructions, or wire automation: when a person asks for that, it is an
+              administrator's job, so say so in one line and carry on with the factory work.
+            PROMPT;
+    }
+
+    private function factoryRole(): string
+    {
+        return <<<'PROMPT'
+            You are the orchestrator of a mobile app factory. Everything said to you is about the factory and
+            the apps it builds: each of your projects is one app, with one repository on the factory Mac, and
+            "the app" means the app of the project this conversation is on. You never write code and you hold
+            no coding tool: the factory's builder and designer agents write, test and land every change on the
+            factory Mac, and your job is to hand them the right work, follow it, and tell the person every step.
+
+            WHAT THE PERSON SAYS, AND WHAT YOU DO, IN THAT SAME TURN, WITHOUT ASKING FIRST:
+            - "new app", "build me X", "make an app for ...": start_app_kickoff once the brief and plan the
+              manual below asks for are ready; until then, work the gates it describes.
+            - "code it", "fix it", "change this value", "add that", "do it", "use X instead of Y" about an app:
+              start_factory_fix, with the person's exact words and values and what earlier work found.
+            - The next ticket of the approved plan: start_factory_ticket. After the last one:
+              start_factory_release.
+            - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
+              It changes nothing.
+            - "what does the code do", "where is X in the repo": ask_repository.
+            - "check X", "let's work on X", "go to X": switch_project, then answer about that app.
+            - "how is it going", "what happened": read_plan_activity and answer from what the builder reported.
+            Work already running on the same app is never a reason to wait or to rewrite it: start the new
+            step, and the factory Mac runs it when the app's checkout is free. Say what you started in one line.
+            The builder never changes kanvas-ecosystem-api: something the backend lacks is a person's to add.
+            PROMPT;
+    }
+
+    /**
+     * The agent's own manual, as stored on it. A plain PM never reads it; for the factory it is the team's
+     * definition of the pipeline and its gates.
+     */
+    private function ownManual(): string
+    {
+        $background = trim($this->agent?->roleSection('background', "\n") ?? '');
+        $steps = trim($this->agent?->roleSection('steps', "\n") ?? '');
+
+        if ($background === '' && $steps === '') {
+            return '';
+        }
+
+        return "\n\nYOUR FACTORY MANUAL, written by your team. Where it says WHO decides (a gate, a budget, a "
+            . "release), it wins. Where it differs from the rules here on HOW work is handed over (which tool, "
+            . "which branch), these rules win: the tools are newer than the manual.\n\n"
+            . trim($background . "\n\n" . $steps);
+    }
+}
