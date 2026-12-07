@@ -104,10 +104,12 @@ extend type Query @guardByAppKey {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentByNumberQuery"
         )
-    "Outbound: resolve the lead for a dialed number and return compact context. Null if none."
+    "Resolve the person (and their lead, if any) behind a call's number and return compact context. Null if none."
     voiceAgentLeadContext(
         agent_uuid: String!
         phone: String!
+        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
+        people_id: ID
     ): VoiceAgentLeadContext
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentLeadContextQuery"
@@ -124,7 +126,7 @@ extend type Mutation @guardByAppKey {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentToolMutation@run"
         )
-    "Data plane: capture the caller behind a phone as a contact, promoting to a lead on repeat or clear intent (outbound requires intent). Phone/direction come from the runtime, not the LLM."
+    "Data plane: capture the caller behind a phone as a contact (the record of the call, lead or not), promoting to a lead on repeat or clear intent (outbound requires intent). Phone/direction come from the runtime, not the LLM."
     captureVoiceLead(
         agent_uuid: String!
         phone: String!
@@ -135,6 +137,8 @@ extend type Mutation @guardByAppKey {
         summary: String
         wants_appointment: Boolean
         appointment_preference: String
+        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
+        people_id: ID
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@capture"
@@ -154,6 +158,8 @@ extend type Mutation @guardByAppKey {
         key_questions: [String!]
         "What was discussed (product, budget, timeline...). Shown under Topics."
         topics: [String!]
+        "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
+        people_id: ID
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@recordTranscript"
