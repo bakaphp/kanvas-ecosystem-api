@@ -191,8 +191,10 @@ class ImportFromBrushCrazyCommand extends Command
 
             return self::SUCCESS;
         } catch (Throwable $e) {
+            // Reported, not printed: the scheduled net reports only the tail of this output, and a
+            // printed trace pushed the message out of it, so Sentry saw stack frames and no cause.
+            report($e);
             $this->error("Import failed: {$e->getMessage()}");
-            $this->error($e->getTraceAsString());
 
             return self::FAILURE;
         }
