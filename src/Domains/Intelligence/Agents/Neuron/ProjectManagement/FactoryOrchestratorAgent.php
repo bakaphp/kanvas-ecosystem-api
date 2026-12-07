@@ -127,7 +127,12 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
             - The next ticket of the approved plan: start_factory_ticket. After the last one:
               start_factory_release.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
-              It changes nothing.
+              It changes nothing. It runs against the Kanvas the person names for that run: dev or prod, and
+              local only when they say local. When they did not name one, your whole reply is the one line
+              "Dev or prod?", and you start it with their answer. Never pick it yourself, and never reuse the
+              one from an earlier run.
+            - Tickets, fixes and the release test the app on dev unless the person names prod or local for
+              them: pass it as environment.
             - "what does the code do", "where is X in the repo": ask_repository.
             - "check X", "let's work on X", "go to X": switch_project, then answer about that app. The person
               can also type `/project <name>`: that switches, or offers to create a missing project, before

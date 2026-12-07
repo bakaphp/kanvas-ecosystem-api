@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -45,7 +46,9 @@ final readonly class FactoryStage
      * its task names, so the task names it.
      */
     private const string APP_QA = 'Before the work leaves this branch, get the app running your change from Metro on BOTH the '
-        . 'iOS simulator and the Android emulator, with the app\'s own run scripts (`yarn ios` / `yarn android`). A '
+        . 'iOS simulator and the Android emulator, with `.kanvas/device app` and the environment on this task\'s '
+        . '`Environment:` line (`--env dev`, `--env prod` or `--env local`); never `yarn ios`, `yarn android` or '
+        . '`yarn start`, which load whatever env files the checkout holds and can point the app at another Kanvas. A '
         . 'Metro, simulator, emulator or adb problem is yours to fix, not to report: repair devices with the '
         . 'factory\'s `.kanvas/device`, and remember Android reaches Metro only through `adb reverse` on the port your '
         . 'Metro uses. Then run the post-change QA the app\'s `CLAUDE.md` and `specs/` require, scoped to what you '
@@ -58,7 +61,8 @@ final readonly class FactoryStage
         . 'BLOCKED saying exactly what is missing. Argent is also the gate: start with its environment check, and '
         . 'treat anything it finds as yours to fix before the work goes anywhere: a red screen, a "Failed to '
         . 'compile" or bundling error (a Metro left over from another run serving the device counts: stop it and '
-        . 'start your own), a crash, an error in the LogBox or in the JS and network logs (read them through '
+        . 'start your own with `.kanvas/device`), a crash, an error in the LogBox or in the JS and network logs '
+        . '(read them through '
         . 'Argent\'s log tools), or a check that did not pass. Its severity does not matter: a finding called '
         . 'minor, polish or pre-existing is fixed too. Fix it, run Argent again, and repeat until it '
         . 'reports nothing; never land the work, open a pull request or mark one ready while Argent reports an '
@@ -140,6 +144,7 @@ final readonly class FactoryStage
         $configure = implode("\n", array_filter([
             'Repo: ' . $repository,
             'Branch: kickoff/setup',
+            FactoryEnvironmentEnum::DEV->taskLine(),
             '',
             'Kickoff 2: configure ' . $displayName . '.',
             '- Display name: ' . $displayName,
@@ -201,6 +206,7 @@ final readonly class FactoryStage
         return implode("\n", array_filter([
             'Repo: ' . $repository,
             'Branch: kickoff/design',
+            FactoryEnvironmentEnum::DEV->taskLine(),
             '',
             'Kickoff 3: design ' . $displayName . ' ticket by ticket from its approved technical plan: the one design '
                 . 'every ticket is built and checked against.',
@@ -256,7 +262,8 @@ final readonly class FactoryStage
         int $number,
         string $shortName,
         string $ticket,
-        bool $needsDesign = true
+        bool $needsDesign = true,
+        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
     ): self {
         $repository = self::folder($repository);
         $shortName = self::required($shortName, 'ticket short name');
@@ -270,7 +277,7 @@ final readonly class FactoryStage
         $designer = FactoryProjectSettingEnum::designerFor($project) ?? $builder;
         $slug = TaskDirectives::branchSlug($shortName);
         $branch = 'ticket/' . $number . ($slug !== '' ? '-' . $slug : '');
-        $lines = 'Repo: ' . $repository . "\nBranch: " . $branch;
+        $lines = 'Repo: ' . $repository . "\nBranch: " . $branch . "\n" . $environment->taskLine();
         $quoted = "\n\nTicket " . $number . ":\n" . $ticket;
 
         $mockups = self::mockupSection($number);
@@ -330,8 +337,12 @@ final readonly class FactoryStage
      * unified app was tested as a whole: each ticket was tested alone, and what breaks when they meet (a
      * conflict resolved the wrong way, one feature overwriting another) only shows on the unified branch.
      */
-    public static function release(Project $project, string $repository, ?string $notes = null): self
-    {
+    public static function release(
+        Project $project,
+        string $repository,
+        ?string $notes = null,
+        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
+    ): self {
         $repository = self::folder($repository);
         $builder = self::builder($project);
         self::assertBoardIsDone($project);
@@ -342,6 +353,7 @@ final readonly class FactoryStage
         $text = implode("\n", array_filter([
             'Repo: ' . $repository,
             'Branch: ' . $integration,
+            $environment->taskLine(),
             '',
             'Release: test the unified app on `' . $integration . '` and open the one pull request of this stage, from '
                 . '`' . $integration . '` into `develop`.',
@@ -396,7 +408,8 @@ final readonly class FactoryStage
         Project $project,
         string $repository,
         string $shortName,
-        string $request
+        string $request,
+        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
     ): self {
         $repository = self::folder($repository);
         $shortName = self::required($shortName, 'fix short name');
@@ -410,6 +423,7 @@ final readonly class FactoryStage
         $text = implode("\n", [
             'Repo: ' . $repository,
             'Branch: fix/' . $slug,
+            $environment->taskLine(),
             '',
             'The person asked, in their words:',
             $request,
@@ -447,6 +461,7 @@ final readonly class FactoryStage
         Project $project,
         string $repository,
         string $request,
+        FactoryEnvironmentEnum $environment,
         ?string $branch = null
     ): self {
         $repository = self::folder($repository);
@@ -457,6 +472,7 @@ final readonly class FactoryStage
         $text = implode("\n", array_filter([
             'Repo: ' . $repository,
             $onBase ? self::ON_INTEGRATION : 'Branch: ' . $branch,
+            $environment->taskLine(),
             '',
             'The person asked, in their words:',
             $request,
@@ -472,8 +488,9 @@ final readonly class FactoryStage
                 default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
                     . 'to `origin/' . $branch . '`. Never push.',
             },
-            '2. Do what the person asked. To run the app use `.kanvas/device app` (iOS and Android, or only the '
-                . 'platform they named) and leave it open; reach a screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
+            '2. Do what the person asked. To run the app use ' . $environment->deviceCommand() . ' (iOS and Android, '
+                . 'or `android` / `ios` in place of `app` for the platform they named) and leave it open; reach a '
+                . 'screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
                 . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',
             '3. Change no code, commit nothing, push nothing and open no pull request. If what they asked needs a '
                 . 'change, say what and where, and stop there: changes go through a ticket or a fix.',

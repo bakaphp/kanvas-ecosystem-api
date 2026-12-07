@@ -9,6 +9,7 @@ use Closure;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Models\Project;
@@ -29,8 +30,12 @@ trait StartsFactoryStage
      *
      * @return array<string, mixed>
      */
-    protected function startStage(int $projectId, ?string $repository, Closure $build): array
-    {
+    protected function startStage(
+        int $projectId,
+        ?string $repository,
+        Closure $build,
+        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
+    ): array {
         $project = $this->resolveProjectOrError($projectId);
 
         if (is_array($project)) {
@@ -83,7 +88,7 @@ trait StartsFactoryStage
         ];
 
         return $this->ok(
-            $payload,
+            $payload + ['environment' => $environment->value],
             $action->reused()
                 ? 'This stage is already on the board as plan ' . $plan->getId() . '. Nothing new was started: tell '
                     . 'the person where it stands.'
@@ -93,6 +98,28 @@ trait StartsFactoryStage
                     . 'or start_factory_release after the last one. A fix lands there too and starts no ticket: '
                     . 'tell the person what changed. A release ends with a pull request into develop: '
                     . 'give the person its link, the one thing they review and merge.'
+        );
+    }
+
+    /**
+     * Which Kanvas the app talks to on the Mac. With no `$default` the person has to have said it: a model
+     * left to pick would run a person's request against the wrong backend without anyone noticing.
+     *
+     * @return FactoryEnvironmentEnum|array<string, mixed>
+     */
+    protected function environmentOrError(
+        ?string $asked,
+        ?FactoryEnvironmentEnum $default = null
+    ): FactoryEnvironmentEnum|array {
+        if ($default !== null && Str::trimToNull($asked) === null) {
+            return $default;
+        }
+
+        return FactoryEnvironmentEnum::fromAsked($asked) ?? $this->invalidArgs(
+            'Which Kanvas should the app run against: dev or prod? Only the person decides; local only when they '
+            . 'say local.',
+            guidance: 'Nothing was started. Ask the person "dev or prod?" in one line, then call it again with '
+                . 'environment.'
         );
     }
 }

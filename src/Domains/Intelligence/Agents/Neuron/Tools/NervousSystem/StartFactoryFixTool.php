@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -58,6 +59,13 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
                 required: true,
             ),
             new ToolProperty(
+                name: 'environment',
+                type: PropertyType::STRING,
+                description: 'The Kanvas its QA runs the app against: dev unless the person named prod, or local '
+                    . 'when they said local. Leave it out for dev.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
                 description: 'Only when the project does not know its app\'s repository yet (the first stage of an app): the '
@@ -88,8 +96,15 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         int $project_id,
         string $short_name,
         string $request,
+        ?string $environment = null,
         ?string $repository = null
     ): array {
+        $environment = $this->environmentOrError($environment, FactoryEnvironmentEnum::DEV);
+
+        if (is_array($environment)) {
+            return $environment;
+        }
+
         return $this->startStage(
             $project_id,
             $repository,
@@ -97,8 +112,10 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
                 $project,
                 $repository,
                 $short_name,
-                $request
+                $request,
+                $environment
             ),
+            $environment,
         );
     }
 }

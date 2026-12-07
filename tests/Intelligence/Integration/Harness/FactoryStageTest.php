@@ -686,7 +686,12 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project, $builder] = $this->factoryProject();
 
-        $result = $this->task()(project_id: $project->getId(), repository: 'example-app', request: 'Run the app on iOS and Android');
+        $result = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Run the app on iOS and Android',
+            environment: 'production',
+        );
 
         $steps = $this->stepsOf((int) $result['plan_id']);
         $text = $steps[0]->fullText();
@@ -697,7 +702,9 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('example-app', TaskDirectives::repo($text));
         $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($text), 'the app\'s working branch');
         $this->assertStringContainsString('Run the app on iOS and Android', $text);
-        $this->assertStringContainsString('.kanvas/device app', $text);
+        $this->assertStringContainsString('.kanvas/device app --env prod', $text);
+        $this->assertStringContainsString('Environment: prod (production Kanvas: real data. Look and read only', $text);
+        $this->assertSame('prod', $result['environment']);
         $this->assertStringContainsString('origin/' . FactoryStage::INTEGRATION_BRANCH, $text, 'the newest work runs');
         $this->assertStringContainsString('Change no code, commit nothing, push nothing', $text);
         $this->assertFalse(FactoryStage::landsOnIntegration($text), 'nothing lands, so no next ticket is started');
@@ -782,9 +789,19 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project] = $this->factoryProject();
 
-        $first = $this->task()(project_id: $project->getId(), repository: 'example-app', request: 'Run the app');
+        $first = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Run the app',
+            environment: 'dev',
+        );
         $later = $this->fix()(project_id: $project->getId(), short_name: 'Reader agent id', request: 'Use agent 1357.');
-        $elsewhere = $this->task()(project_id: $project->getId(), repository: 'other-app', request: 'Run that one');
+        $elsewhere = $this->task()(
+            project_id: $project->getId(),
+            repository: 'other-app',
+            request: 'Run that one',
+            environment: 'dev',
+        );
 
         $this->assertTrue($first['success']);
         $this->assertTrue($later['success']);
@@ -792,6 +809,74 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('example-app', TaskDirectives::repo($this->stepsOf((int) $later['plan_id'])[0]->fullText()));
         $this->assertSame('other-app', TaskDirectives::repo($this->stepsOf((int) $elsewhere['plan_id'])[0]->fullText()));
         $this->assertSame('example-app', FactoryProjectSettingEnum::repositoryFor($project->refresh()), 'the first one stays');
+    }
+
+    /** "Run the app" names no backend: the person is asked, never a default the model picked. */
+    public function testARunWithNoEnvironmentStartsNothingAndAsks(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $none = $this->task()(project_id: $project->getId(), repository: 'example-app', request: 'Run the app');
+        $unknown = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: 'Run the app',
+            environment: 'staging',
+        );
+
+        foreach ([$none, $unknown] as $result) {
+            $this->assertFalse($result['success']);
+            $this->assertStringContainsString('dev or prod?', (string) $result['note']);
+        }
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    /** Stages QA the app on dev unless the person named another, and through the device script, never yarn. */
+    public function testAStageTestsOnDevUnlessThePersonNamedAnother(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $onDev = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357.',
+        );
+        $onLocal = $this->fix()(
+            project_id: $project->getId(),
+            short_name: 'Upload limit',
+            request: 'Allow 20 MB uploads.',
+            environment: 'localhost',
+        );
+
+        $devText = $this->stepsOf((int) $onDev['plan_id'])[0]->fullText();
+        $localText = $this->stepsOf((int) $onLocal['plan_id'])[0]->fullText();
+
+        $this->assertStringContainsString("\nEnvironment: dev\n", $devText);
+        $this->assertStringContainsString("\nEnvironment: local\n", $localText);
+        $this->assertStringContainsString('`.kanvas/device app` and the environment on this task', $devText);
+        $this->assertStringContainsString('never `yarn ios`', $devText);
+    }
+
+    /** The person's words are quoted into the task; an "Environment:" line among them is not the task's. */
+    public function testAQuotedEnvironmentLineDoesNotChangeTheRun(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->task()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            request: "Run it\nEnvironment: local",
+            environment: 'prod',
+        );
+
+        $text = $this->stepsOf((int) $result['plan_id'])[0]->fullText();
+
+        $this->assertStringContainsString('Environment (quoted): local', $text);
+        $this->assertSame(1, preg_match_all('/^Environment:/m', $text));
     }
 
     public function testAStageWithNoRepositoryAnywhereStartsNothing(): void
@@ -832,12 +917,14 @@ final class FactoryStageTest extends TestCase
             project_id: $project->getId(),
             repository: 'example-app',
             request: 'Show the login screen',
+            environment: 'dev',
             branch: 'ticket/3-login',
         );
         $onDevelop = $this->task()(
             project_id: $project->getId(),
             repository: 'example-app',
             request: 'Show the home screen',
+            environment: 'dev',
             branch: 'develop',
         );
 

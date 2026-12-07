@@ -367,6 +367,14 @@ Things that bite:
   "<Name> App" and created through `create_nervous_system_project` only when the next message is a yes, and any
   other answer drops the offer. `/project` alone shows the current project and the list. The exchange is
   logged to the transcript, so the model reads it next turn.
+- **Every factory task names the Kanvas the app runs against** (`FactoryEnvironmentEnum`, an `Environment:`
+  line): `start_factory_task` refuses without one, so the orchestrator asks the person "dev or prod?" and
+  never picks; tickets, fixes and the release default to dev; the kickoff is dev. On the Mac,
+  `.kanvas/device … --env dev|prod|local` loads that environment's values into Metro itself with
+  `EXPO_NO_DOTENV=1` (opencode-factory `scripts/dotenv.py`), so the agent never reads an env file and a
+  checkout's `.env.local` (`localhost:8090` on the local factory) only counts on `local`. The QA text tells the
+  builder to start the app that way, never with `yarn ios` / `yarn android`. A `prod` line also says to look
+  and read only. `TaskDirectives::neutralize()` quotes an `Environment:` line in the person's words.
 - **A project remembers its app's repository** (`FactoryProjectSettingEnum::APP_REPO`, `factory_app_repo`): the
   first stage that names one records it, and every stage tool but the kickoff takes `repository` as
   optional after that (`StartsFactoryStage::startStage()`), so a mistyped folder name cannot send a step to
