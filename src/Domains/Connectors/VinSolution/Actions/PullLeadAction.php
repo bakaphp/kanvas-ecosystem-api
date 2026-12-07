@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Kanvas\ActionEngine\Tasks\Models\TaskList;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadTradeIn;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as DataTransferObjectLead;
@@ -386,7 +387,10 @@ class PullLeadAction
             $vehicleTradeIn = $this->findLatestNonEmptyTradeIn($items);
 
             if ($vehicleTradeIn !== null) {
-                $lead->set(LeadCustomFieldEnum::TRADE_IN->value, $vehicleTradeIn);
+                $lead->set(
+                    LeadCustomFieldEnum::TRADE_IN->value,
+                    LeadTradeIn::fromCrm($vehicleTradeIn)->toCustomField()
+                );
                 new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::TRADE_IN)->execute();
             }
         } catch (Throwable $e) {

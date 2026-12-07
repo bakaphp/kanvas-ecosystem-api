@@ -14,6 +14,7 @@ use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Reynolds\Exceptions\ReynoldsException;
 use Kanvas\Connectors\Reynolds\Services\SalespersonResolver;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadTradeIn;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People as PeopleModel;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
@@ -107,11 +108,13 @@ class PullLeadAction
         }
 
         if (! empty($entity->potentialTrade)) {
-            $data = $entity->potentialTrade;
-            $data['firstName'] = $entity->customer->firstName;
-            $data['lastName'] = $entity->customer->lastName;
-            $data['fullName'] = $entity->customer->firstName . ' ' . $entity->customer->lastName;
-            $customFields[CustomFieldEnum::TRADE_IN->value] = $this->buildTradeInCustomField($data);
+            $customFields[CustomFieldEnum::TRADE_IN->value] = LeadTradeIn::fromCrm([
+                ...$entity->potentialTrade,
+                'condition' => 'UNKNOWN',
+                'firstName' => $entity->customer->firstName,
+                'lastName' => $entity->customer->lastName,
+                'fullName' => $entity->customer->firstName . ' ' . $entity->customer->lastName,
+            ])->toCustomField();
         }
 
         $leadData = LeadData::from([
@@ -288,37 +291,6 @@ class PullLeadAction
     private function resolveOwnerId(LeadEntity $entity): ?int
     {
         return SalespersonResolver::resolveUserId($entity->primarySalesPerson, $this->company);
-    }
-
-    /**
-     * Map R&R's five trade fields into the VinSolution TradeIn shape so the
-     * shared VehicleTradeInTool reads it; the rest default to VinSolution's
-     * neutral values.
-     */
-    private function buildTradeInCustomField(array $trade): array
-    {
-        return [
-            'vin' => $trade['vin'] ?? null,
-            'year' => isset($trade['year']) ? (string) $trade['year'] : null,
-            'make' => $trade['make'] ?? null,
-            'model' => $trade['model'] ?? null,
-            'trim' => null,
-            'exteriorColor' => null,
-            'interiorColor' => null,
-            'bodyStyle' => null,
-            'engineName' => null,
-            'transmission' => null,
-            'driveTrain' => null,
-            'doors' => null,
-            'mileage' => isset($trade['odometer']) ? (int) str_replace(',', '', (string) $trade['odometer']) : 0,
-            'value' => 0.0,
-            'condition' => 'UNKNOWN',
-            'description' => null,
-            'payOff' => 0.0,
-            'firstName' => $trade['firstName'],
-            'lastName' => $trade['lastName'],
-            'fullName' => $trade['firstName'] . ' ' . $trade['lastName'],
-        ];
     }
 
     private function resolveTypeId(?string $name, ?int $currentId = null): int
