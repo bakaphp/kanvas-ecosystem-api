@@ -8,7 +8,6 @@ use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Actions\PrepareSessionWorktreeAction;
 use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
-use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionOutputFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionScreenshotsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\CodingRepositoryMemory;
@@ -28,6 +27,28 @@ use Kanvas\Intelligence\Agents\Models\Agent;
  */
 class SessionContextBuilder
 {
+    /**
+     * `.kanvas/send <file>` — the agent's one way to hand a file to the person. It only copies into
+     * `.kanvas/out/` beside itself; Kanvas collects that folder on every poll. No network, no key, so a
+     * steered browser agent cannot turn it into an exfiltration channel. The factory chat gets its own
+     * copy from the factory repo; this is the browser-job copy the provisioner writes.
+     *
+     * Copied under a `.part` name and renamed: the collector matches by extension and removes what it
+     * uploads, so a poll landing mid-copy would otherwise deliver a truncated file and delete it.
+     */
+    public const string SEND_SCRIPT = <<<'SH'
+        #!/bin/sh
+        # .kanvas/send <file>... — give files to the person in the chat. Kanvas picks them up within a minute.
+        out="$(cd "$(dirname "$0")" && pwd)/out"
+        mkdir -p "$out"
+        for f in "$@"; do
+          [ -f "$f" ] || { echo "no such file: $f" >&2; exit 1; }
+          name="$(basename "$f")"
+          cp "$f" "$out/$name.part" && mv "$out/$name.part" "$out/$name" || exit 1
+          echo "queued for the chat: $name"
+        done
+        SH;
+
     private const int HISTORY_LIMIT = 5;
     private const int MEMORY_LIMIT = 25;
     private const int MEMORY_PER_CATEGORY = 6;
@@ -99,8 +120,6 @@ class SessionContextBuilder
             return [];
         }
 
-        $output = CollectSessionOutputFilesAction::OUTPUT_DIRECTORY;
-
         return [
             '',
             '## The browser',
@@ -109,19 +128,25 @@ class SessionContextBuilder
                 . 'Playwright tools (search your tools for "browser" if you do not see them). Your tabs open '
                 . 'in their own "' . AgentBrowser::TAB_GROUP . '" group.',
             '',
-            'When the task is research rather than code, the result is files plus your final answer: write '
-                . 'them to `' . $output . '/` as you go (CSV unless the task says otherwise), so a stopped job '
-                . 'keeps its work. Kanvas hands everything in `' . $output . '/` to the person.',
+            'To hand the person a file, run `.kanvas/send <path>` the moment it is ready — a CSV, an export, '
+                . 'a PDF. They get it in the chat within a minute, while you keep working, so send each '
+                . 'result when its stage is done rather than holding everything to the end. Write your '
+                . 'working files anywhere in the workspace. Never paste a file\'s contents into your answer '
+                . 'instead of sending it.',
             '',
+            '- Keep each step short: one page action or one command per call. The person reaches you only '
+                . 'between your steps, so a long one-shot script means minutes in which they cannot.',
             '- Use the site the task names. Never switch to another source without saying so first.',
             '- If the site can export (Excel/CSV), export instead of opening records one by one.',
             '- After each stage write one short progress note ("155 comps found, exporting"). The person '
                 . 'follows the job through those notes.',
             '- A login page, a verification code, a captcha or a block: stop and ask with your question '
                 . 'tool. Never guess a code and never type a password.',
+            '- A credential, a cookie or a token is never a file to send: report that you captured it and '
+                . 'stop. It goes to Kanvas through a secure path, not the chat.',
             '- Work only in tabs you open, and close only those. Never touch the person\'s own tabs.',
             '- Never invent data. Leave a field blank and say "not found".',
-            '- Finish with the files you wrote, the counts, and what you could not get.',
+            '- Finish with the files you sent, the counts, and what you could not get.',
         ];
     }
 

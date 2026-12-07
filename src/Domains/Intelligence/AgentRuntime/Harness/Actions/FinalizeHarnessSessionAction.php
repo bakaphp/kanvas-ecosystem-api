@@ -8,7 +8,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
-use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
@@ -20,7 +19,6 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\VerifyHarnessDiffJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
-use Kanvas\Social\Messages\Models\Message;
 use Throwable;
 
 /**
@@ -315,41 +313,6 @@ class FinalizeHarnessSessionAction
         $message = $this->announceCodingResult($plan, $title, $body);
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
-    }
-
-    /**
-     * @param list<Filesystem> $files
-     */
-    private function fileLines(string $heading, array $files): string
-    {
-        if ($files === []) {
-            return '';
-        }
-
-        return "\n\n" . $heading . ":\n" . implode("\n", array_map(
-            static fn (Filesystem $file): string => '· ' . $file->name . ' — ' . $file->url,
-            $files
-        ));
-    }
-
-    /**
-     * On the board message as real attachments, so the files show in the thread and not only as links.
-     *
-     * @param list<Filesystem> $files
-     */
-    private function attachFiles(?Message $message, array $files, string $fieldName): void
-    {
-        if ($message === null) {
-            return;
-        }
-
-        foreach ($files as $file) {
-            try {
-                $message->addFile($file, $fieldName);
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
     }
 
     private function costLine(): string

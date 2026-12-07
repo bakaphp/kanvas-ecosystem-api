@@ -89,7 +89,9 @@ class AgentBrowserTest extends TestCase
         $document = new SessionContextBuilder($agent, browser: true)->agentDocument();
 
         $this->assertStringContainsString('## The browser', $document);
-        $this->assertStringContainsString('`out/`', $document);
+        $this->assertStringContainsString('`.kanvas/send <path>`', $document);
+        $this->assertStringContainsString('Keep each step short', $document);
+        $this->assertStringContainsString('never a file to send', $document);
         $this->assertStringContainsString('Never guess a code', $document);
         $this->assertStringNotContainsString('## The browser', new SessionContextBuilder($agent)->agentDocument());
     }
