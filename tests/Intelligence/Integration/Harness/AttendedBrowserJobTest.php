@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
@@ -224,6 +226,9 @@ class AttendedBrowserJobTest extends TestCase
      */
     public function testAFinishedBrowserJobWithFilesEndsAsDoneNotAsAPush(): void
     {
+        // Finishing the task resumes the one it was delegated from and tells the asker; neither is this test.
+        Bus::fake();
+        Notification::fake();
         [$agent, $conversation] = $this->agentInConversation();
         [, $child, $job] = $this->delegatedCodingJob(branch: null, attributes: [
             'expects_changes' => false,
