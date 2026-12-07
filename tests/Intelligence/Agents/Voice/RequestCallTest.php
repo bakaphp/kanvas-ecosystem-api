@@ -495,8 +495,51 @@ class RequestCallTest extends TestCase
         $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
     }
 
-    private function transcript(People $people, string $requestRef, string $summary): void
+    public function testAStatusThatArrivesWhileTheCallIsBeingPlacedIsKept(): void
     {
+        Notification::fake();
+        $maria = $this->person('María', '8095550125');
+        new CallRequestLog($maria)->add(['ref' => 'call:early', 'date' => '2026-12-08', 'requested_by' => auth()->user()->getId(), 'status' => CallRequestLog::PLACING]);
+
+        $this->postJson(CallStatusUrl::for($maria->getId(), 'call:early'), ['status' => 'failed', 'twilio_status' => 'busy'])->assertNoContent();
+        // What RequestCallAction does once the runtime answers: only while still placing.
+        $moved = new CallRequestLog($maria->fresh())->update('call:early', ['call_id' => 'call_9'], onlyIfStatus: CallRequestLog::PLACING, status: CallRequestLog::PLACED);
+
+        $this->assertFalse($moved);
+        $this->assertSame('busy', new CallRequestLog($maria->fresh())->find('call:early')['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testTheRuntimesOutcomeWinsOverTheSummaryHeader(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550126');
+        $placed = $this->request($maria);
+
+        $this->transcript($maria, $placed['request_ref'], 'Left a short message.', outcome: 'voicemail');
+
+        $this->assertSame('voicemail', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+    }
+
+    public function testAStatusForADeletedPersonChangesNothing(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550127');
+        $placed = $this->request($maria);
+        $url = CallStatusUrl::for($maria->getId(), $placed['request_ref']);
+        $maria->softDelete();
+
+        $this->postJson($url, ['status' => 'failed', 'twilio_status' => 'no-answer'])->assertNoContent();
+
+        Notification::assertNothingSent();
+    }
+
+    private function transcript(
+        People $people,
+        string $requestRef,
+        string $summary,
+        ?string $outcome = null
+    ): void {
         new RecordVoiceTranscriptAction(
             agent: $this->caller,
             phone: '+1' . substr((string) $people->getAllPhones()->first()->value, -10),
@@ -506,6 +549,7 @@ class RequestCallTest extends TestCase
             summary: $summary,
             peopleId: $people->getId(),
             requestRef: $requestRef,
+            outcome: $outcome,
         )->execute();
     }
 

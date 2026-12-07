@@ -22,8 +22,12 @@ class RequestedCallStatusController extends Controller
         'no-answer' => RecordCallOutcomeAction::NO_ANSWER,
     ];
 
-    public function store(Request $request, int $people, string $ref, string $signature): Response
-    {
+    public function store(
+        Request $request,
+        int $people,
+        string $ref,
+        string $signature
+    ): Response {
         if (! CallStatusUrl::isValid($people, $ref, $signature)) {
             return response('', 403);
         }
@@ -34,9 +38,17 @@ class RequestedCallStatusController extends Controller
             default => null,
         };
 
-        $person = People::find($people);
-        if ($outcome !== null && $person !== null) {
-            new RecordCallOutcomeAction($person, $ref, $outcome)->execute();
+        if ($outcome === null) {
+            return response('', 204);
+        }
+
+        $person = People::query()->whereKey($people)->notDeleted()->first();
+        if ($person !== null) {
+            new RecordCallOutcomeAction(
+                people: $person,
+                requestRef: $ref,
+                outcome: $outcome,
+            )->execute();
         }
 
         return response('', 204);

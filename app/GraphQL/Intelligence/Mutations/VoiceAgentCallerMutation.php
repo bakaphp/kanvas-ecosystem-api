@@ -80,6 +80,7 @@ class VoiceAgentCallerMutation
             topics: $args['topics'] ?? [],
             peopleId: self::peopleId($args),
             requestRef: $args['request_ref'] ?? null,
+            outcome: $args['outcome'] ?? null,
         )->execute();
     }
 

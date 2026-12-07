@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\RequestedCalls\Actions;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallSubjects;
@@ -41,20 +42,32 @@ class RecordCallOutcomeAction
      */
     public function execute(): bool
     {
-        $log = new CallRequestLog($this->people);
-        $request = $log->find($this->requestRef);
+        try {
+            // Read and written under the person's lock: a status and a transcript arriving together
+            // must not both see the call as still under way.
+            $request = new CallRequestLog($this->people)->locked(function (CallRequestLog $log): ?array {
+                $request = $log->find($this->requestRef);
+                if ($request !== null) {
+                    $log->update($this->requestRef, array_filter([
+                        'summary' => $this->summary,
+                        'ended_at' => now('UTC')->toIso8601String(),
+                    ], fn (?string $value): bool => $value !== null), status: $this->outcome);
+                }
+
+                return $request;
+            });
+        } catch (LockTimeoutException $e) {
+            report($e);
+
+            return false;
+        }
+
         if ($request === null) {
             return false;
         }
 
-        $firstEnd = ($request['status'] ?? null) === 'placed';
-        $log->update($this->requestRef, array_filter([
-            'status' => $this->outcome,
-            'summary' => $this->summary,
-            'ended_at' => now('UTC')->toIso8601String(),
-        ], fn (?string $value): bool => $value !== null));
-
-        if ($firstEnd) {
+        // Still under way (placing, or placed) means this is the first end: announce it once.
+        if (in_array($request['status'] ?? null, [CallRequestLog::PLACING, CallRequestLog::PLACED], true)) {
             $this->announce($request);
         }
 

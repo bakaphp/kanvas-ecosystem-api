@@ -19,6 +19,7 @@ Route::post('/receiver/{uuid}', [ReceiverController::class, 'store']);
 Route::get('/receiver/{uuid}', [ReceiverController::class, 'verify']);
 Route::post('/voice/requested-calls/{people}/{ref}/status/{signature}', [RequestedCallStatusController::class, 'store'])
     ->whereNumber('people')
+    ->middleware('throttle:60,1')
     ->name(CallStatusUrl::ROUTE);
 Route::get('/oauth/callback', [OAuthIntegrationController::class, 'callbackByState']);
 Route::get('/oauth/{uuid}', [OAuthIntegrationController::class, 'auth']);

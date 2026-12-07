@@ -78,6 +78,7 @@ class RecordVoiceTranscriptAction
         private readonly array $topics = [],
         private readonly ?int $peopleId = null,
         private readonly ?string $requestRef = null,
+        private readonly ?string $outcome = null,
     ) {
     }
 
@@ -162,11 +163,12 @@ class RecordVoiceTranscriptAction
 
         // A call someone requested: they hear how it went (RecordCallOutcomeAction announces it once).
         if ($this->requestRef !== null) {
-            // The runtime's summary header ends with the call's outcome: `[voice outbound <time> UTC, voicemail]`.
-            $outcome = $summary !== null && str_contains($summary, ', voicemail]')
-                ? RecordCallOutcomeAction::VOICEMAIL
-                : RecordCallOutcomeAction::ANSWERED;
-            new RecordCallOutcomeAction($people, $this->requestRef, $outcome, $summary)->execute();
+            new RecordCallOutcomeAction(
+                people: $people,
+                requestRef: $this->requestRef,
+                outcome: $this->callOutcome($summary),
+                summary: $summary,
+            )->execute();
         }
 
         return [
@@ -175,6 +177,19 @@ class RecordVoiceTranscriptAction
             'lead_id' => $lead?->getId(),
             'saved' => $saved ? 0 : 1,
         ];
+    }
+
+    /**
+     * Voicemail or answered: from the runtime's `outcome` when it sends one, else from the summary
+     * header, which ends with it (`[voice outbound <time> UTC, voicemail]`).
+     */
+    private function callOutcome(?string $summary): string
+    {
+        $voicemail = $this->outcome !== null
+            ? $this->outcome === 'voicemail'
+            : $summary !== null && str_contains($summary, ', voicemail]');
+
+        return $voicemail ? RecordCallOutcomeAction::VOICEMAIL : RecordCallOutcomeAction::ANSWERED;
     }
 
     /**
