@@ -414,8 +414,10 @@ A browser job is **attended** (`attended_session_id`, the conversation it was st
 child of the collector folder with an allowed extension. A unix filename cannot hold `/` but can hold
 a newline, so a newline-delimited listing reads one crafted name as two entries, and the second is a
 path the collector would download and, since it removes what it stores, delete. The size is checked again on
-the downloaded bytes. A credential is never a file to send: the browser rules say so, and a captured
-credential needs its own path into the connector's config, never the chat.
+the downloaded bytes. A credential is never a file to send and never goes in the answer. A job may hand
+one to a local command the task names (VinSolutions: a script on the Mac that stores the session as a bot
+user), and the agent reports only that command's output; with no such command it reports the capture
+and stops.
 
 ## The `coding` queue is not optional
 

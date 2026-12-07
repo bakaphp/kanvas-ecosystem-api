@@ -142,8 +142,9 @@ class SessionContextBuilder
                 . 'follows the job through those notes.',
             '- A login page, a verification code, a captcha or a block: stop and ask with your question '
                 . 'tool. Never guess a code and never type a password.',
-            '- A credential, a cookie or a token is never a file to send: report that you captured it and '
-                . 'stop. It goes to Kanvas through a secure path, not the chat.',
+            '- A credential, a cookie or a token is never a file to send and never goes in your answer. If '
+                . 'the task names a local command to hand it to, pipe it into that command without printing '
+                . 'it and report only what the command prints; otherwise report that you captured it and stop.',
             '- Work only in tabs you open, and close only those. Never touch the person\'s own tabs.',
             '- Never invent data. Leave a field blank and say "not found".',
             '- Finish with the files you sent, the counts, and what you could not get.',
