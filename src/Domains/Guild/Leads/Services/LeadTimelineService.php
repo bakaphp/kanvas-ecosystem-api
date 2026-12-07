@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Services;
 
+use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Customers\Models\People;
@@ -76,7 +77,7 @@ class LeadTimelineService
             ? ''
             : '-' . ($at ?? Carbon::now())->getTimestamp();
 
-        return $this->slugPrefix($lead) . $event->slugSuffix() . $moment;
+        return $this->slugPrefix($lead) . Str::after($event->value, '.') . $moment;
     }
 
     public function find(Lead $lead, string $slug): ?Message

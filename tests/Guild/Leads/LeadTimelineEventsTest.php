@@ -80,6 +80,7 @@ final class LeadTimelineEventsTest extends TestCase
         $this->assertSame(Lead::class, $links->first()->system_modules);
         $this->assertSame($lead->getId(), (int) $links->first()->entity_id);
         $this->assertSame('lead-event', $event->messageType->verb);
+        $this->assertSame('lead-event-' . $lead->getId() . '-opened', $event->slug);
     }
 
     public function testTheEventIsNotMistakenForTheLeadsConversation(): void

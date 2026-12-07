@@ -18,13 +18,4 @@ enum LeadTimelineEventEnum: string
             self::REOPENED => 'Lead reopened',
         };
     }
-
-    public function slugSuffix(): string
-    {
-        return match ($this) {
-            self::OPENED => 'opened',
-            self::CLOSED => 'closed',
-            self::REOPENED => 'reopened',
-        };
-    }
 }
