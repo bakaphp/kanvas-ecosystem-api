@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\DriveCentric\Actions;
 
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadTradeIn;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
 use Kanvas\Guild\Leads\Models\Lead as LeadModel;
@@ -27,7 +28,7 @@ class AddTradeInToDealAction
             return [];
         }
 
-        $this->lead->set(LeadCustomFieldEnum::TRADE_IN->value, $tradeIn);
+        $this->lead->set(LeadCustomFieldEnum::TRADE_IN->value, LeadTradeIn::fromCrm($tradeIn)->toCustomField());
         new RecordLeadVehicleNotesAction($this->lead, LeadVehicleNoteEnum::TRADE_IN)->execute();
 
         $pushLeadAction = new PushLeadAction($this->lead);
