@@ -22,14 +22,7 @@ class TableViewMutation
     {
         $ctx = $this->actingContext();
 
-        return new CreateTableViewAction(
-            TableViewData::from(
-                $ctx->app,
-                $ctx->user,
-                $ctx->company,
-                $request['input']
-            ),
-        )->execute();
+        return new CreateTableViewAction($this->data($ctx, $request['input']))->execute();
     }
 
     public function update(mixed $rootValue, array $request): TableView
@@ -38,12 +31,7 @@ class TableViewMutation
 
         return new UpdateTableViewAction(
             $this->findVisible($ctx, (int) $request['id']),
-            TableViewData::from(
-                $ctx->app,
-                $ctx->user,
-                $ctx->company,
-                $request['input']
-            ),
+            $this->data($ctx, $request['input']),
         )->execute();
     }
 
@@ -68,6 +56,16 @@ class TableViewMutation
             entity: (string) $request['entity'],
             ids: $request['ids'],
         )->execute();
+    }
+
+    private function data(ActingContext $ctx, array $input): TableViewData
+    {
+        return TableViewData::from(
+            $ctx->app,
+            $ctx->user,
+            $ctx->company,
+            $input
+        );
     }
 
     private function findVisible(ActingContext $ctx, int $id): TableView

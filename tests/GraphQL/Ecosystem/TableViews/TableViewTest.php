@@ -137,6 +137,9 @@ class TableViewTest extends TestCase
         $this->assertFalse($this->listViews()[0]['can_edit']);
         $this->updateView($own['id'], ['name' => 'Changed', 'visibility' => 'COMPANY'])
             ->assertGraphQLErrorMessage('You are not allowed to edit this view.');
+        $this->deleteView($own['id'])
+            ->assertGraphQLErrorMessage('You are not allowed to delete this view.');
+        $this->assertFalse(TableView::find($own['id'])->is_deleted);
     }
 
     public function testCanLockIsTrueOnlyForAdminsOnTeamViews(): void
