@@ -43,7 +43,7 @@ class VoiceToolCallerTest extends TestCase
         $this->agent = Agent::factory()
             ->withAppId($this->testApp->getId())
             ->withCompanyId($this->company->getId())
-            ->create();
+            ->create(['voice_config' => ['recognize_staff_by_phone' => true]]);
 
         $tool = new CreateToolAction(
             new ToolData(
@@ -57,6 +57,14 @@ class VoiceToolCallerTest extends TestCase
         $this->agent->selectedTools()->sync([$tool->getId()]);
     }
 
+    protected function tearDown(): void
+    {
+        // Company settings are cached past the test's transaction.
+        $this->company->del(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value);
+
+        parent::tearDown();
+    }
+
     public function testAStaffMemberCallingInIsWhoTheToolActsFor(): void
     {
         $staff = $this->member('+1 (809) 555-7101');
@@ -65,6 +73,18 @@ class VoiceToolCallerTest extends TestCase
 
         $this->assertSame($staff->getId(), $result['human_id']);
         $this->assertSame($staff->getId(), $result['requesting_id']);
+    }
+
+    public function testWithoutTheAgentsOptInNobodyIsRecognized(): void
+    {
+        $this->member('8095557107');
+        $this->agent->voice_config = [];
+        $this->agent->saveQuietly();
+
+        $result = $this->runTool('+18095557107', 'inbound');
+
+        $this->assertNull($result['human_id']);
+        $this->assertNull($result['requesting_id']);
     }
 
     public function testANumberNoUserHasIdentifiesNobody(): void

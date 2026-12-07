@@ -25,10 +25,11 @@ use Throwable;
  * tool arguments, and NeuronAI's Tool::execute() maps and dispatches them exactly as on the
  * in-process agent path.
  *
- * On an inbound call from a number that belongs to exactly one active user of the company, that
- * user is the person the tool acts for, as in chat (forConversationHuman / forRequestingUser):
- * "my expenses" are theirs, and admin-only tools check their role. Nobody is set on outbound calls,
- * so a customer called by the agent never acts as a company user.
+ * On an agent that recognizes staff by phone (an admin's opt-in: caller ID can be faked), an
+ * inbound call from a number that belongs to exactly one active user of the company acts for that
+ * user, as in chat (forConversationHuman / forRequestingUser): "my expenses" are theirs, and
+ * admin-only tools check their role. Nobody is set on outbound calls, so a customer called by the
+ * agent never acts as a company user.
  */
 class RunVoiceAgentToolAction
 {
@@ -77,7 +78,12 @@ class RunVoiceAgentToolAction
     private function identifyCaller(NeuronTool $handler): void
     {
         $company = $this->agent->company;
-        if ($company === null || $this->callDirection !== 'inbound' || $this->callerNumber === null) {
+        if (
+            $company === null
+            || ! $this->agent->recognizesStaffByPhone()
+            || $this->callDirection !== 'inbound'
+            || $this->callerNumber === null
+        ) {
             return;
         }
 

@@ -663,6 +663,16 @@ class Agent extends BaseModel
     }
 
     /**
+     * Whether an inbound caller from the phone on a staff member's profile is taken to be that staff
+     * member (their tools and permissions). Off unless an admin turns on
+     * `voice_config.recognize_staff_by_phone`: caller ID can be faked.
+     */
+    public function recognizesStaffByPhone(): bool
+    {
+        return ($this->voice_config['recognize_staff_by_phone'] ?? false) === true;
+    }
+
+    /**
      * Whether this agent is customer-facing — its handler implements ConversesWithCustomer.
      * The mirror of conversesWithUser: an external agent speaks to a prospect as a persona and
      * must stay prospect-isolated (no company-wide ledger recall on the customer surface).
