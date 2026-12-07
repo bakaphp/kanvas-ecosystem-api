@@ -113,7 +113,8 @@ class TableViewTest extends TestCase
         $this->assertFalse($this->listViews()[0]['can_edit']);
         $this->updateView($adminView['id'], ['name' => 'Renamed'])
             ->assertGraphQLErrorMessage('You are not allowed to edit this view.');
-        $this->deleteView($adminView['id'])->assertGraphQLErrorMessage('You are not allowed to delete this view.');
+        $this->deleteView($adminView['id'])
+            ->assertGraphQLErrorMessage('You are not allowed to delete this view.');
 
         $this->assertSame('Admin team view', TableView::find($adminView['id'])->name);
     }

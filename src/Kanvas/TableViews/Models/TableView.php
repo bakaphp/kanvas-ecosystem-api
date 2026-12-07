@@ -31,6 +31,7 @@ class TableView extends BaseModel
 
     public static function ofCompany(AppInterface $app, CompanyInterface $company): Builder
     {
+        // Ids, not models: given a Companies model, fromCompany() widens to every company under an app key.
         return self::query()
             ->fromApp($app->getId())
             ->fromCompany($company->getId())
