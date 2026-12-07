@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\RequestedCalls;
 
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 
 /**
  * The calls requested to a person, kept on them (`voice_call_requests`), newest first. It answers
  * "was this person already reached on request today" and lets the call's outcome find who asked.
+ * Every change rewrites the whole list, so writers go through `locked()`.
  */
 final class CallRequestLog
 {
@@ -19,12 +22,30 @@ final class CallRequestLog
     public const string PLACING = 'placing';
     public const string PLACED = 'placed';
 
+    private const int LOCK_SECONDS = 10;
+    private const int LOCK_WAIT_SECONDS = 5;
+
     /** Statuses that count toward the one-call-a-day limit: the call went out or reached someone. */
     private const array REACHED = [self::PLACING, self::PLACED, 'answered', 'voicemail'];
 
     public function __construct(
         private readonly People $people,
     ) {
+    }
+
+    /**
+     * Run `$callback` holding this person's lock, so a read and the write that follows it aren't
+     * interleaved with another writer (the call being placed, its status, its transcript).
+     *
+     * @template T
+     * @param callable(self): T $callback
+     * @return T
+     * @throws LockTimeoutException
+     */
+    public function locked(callable $callback): mixed
+    {
+        return Cache::lock("voice-call-requests:{$this->people->getId()}", self::LOCK_SECONDS)
+            ->block(self::LOCK_WAIT_SECONDS, fn (): mixed => $callback($this));
     }
 
     /**

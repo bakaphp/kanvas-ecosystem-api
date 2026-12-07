@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\RequestedCalls\Actions;
 
 use Baka\Support\Str;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Str as LaravelStr;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -91,11 +92,7 @@ class RequestCallAction
         $log = new CallRequestLog($people);
         $earlier = $log->reachedOn($today);
         if ($earlier !== null) {
-            return $this->refused(
-                'already_called_today',
-                "{$people->getDisplayName()} was already called on request today, at {$earlier['local_time']}. "
-                    . 'Calls that went unanswered can be tried again; this one can be tried tomorrow.'
-            );
+            return $this->alreadyCalled($people, $earlier);
         }
 
         $call = [
@@ -116,8 +113,7 @@ class RequestCallAction
         }
 
         $requestRef = 'call:' . LaravelStr::uuid()->toString();
-        // Written before dialing, so a status the runtime posts right away finds its request.
-        $log->add([
+        $entry = [
             'ref' => $requestRef,
             'date' => $today,
             'local_time' => $hours->now()->format('H:i'),
@@ -127,7 +123,25 @@ class RequestCallAction
             'reason' => $reason,
             'subject' => $subject?->reference(),
             'status' => CallRequestLog::PLACING,
-        ]);
+        ];
+
+        // Written before dialing, so a status the runtime posts right away finds its request. The
+        // daily check runs again under the lock: two confirmations at once place one call.
+        try {
+            $earlier = $log->locked(function (CallRequestLog $log) use ($today, $entry): ?array {
+                $earlier = $log->reachedOn($today);
+                if ($earlier === null) {
+                    $log->add($entry);
+                }
+
+                return $earlier;
+            });
+        } catch (LockTimeoutException) {
+            return $this->refused('busy', "Another call for {$people->getDisplayName()} is being placed right now; try again in a moment.");
+        }
+        if ($earlier !== null) {
+            return $this->alreadyCalled($people, $earlier);
+        }
 
         try {
             $placed = new PlaceOutboundVoiceCallAction(
@@ -137,13 +151,18 @@ class RequestCallAction
                 idempotencyKey: $requestRef,
             )->execute();
         } catch (ValidationException $e) {
-            $log->remove($requestRef);
+            $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log) => $log->remove($requestRef)));
 
             return $this->refused('runtime', 'The call could not be placed: ' . $e->getMessage());
         }
 
         // Only while still placing: a status that already ended it stays.
-        $log->update($requestRef, ['call_id' => $placed['call_id'] ?? null], onlyIfStatus: CallRequestLog::PLACING, status: CallRequestLog::PLACED);
+        $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log): bool => $log->update(
+            $requestRef,
+            ['call_id' => $placed['call_id'] ?? null],
+            onlyIfStatus: CallRequestLog::PLACING,
+            status: CallRequestLog::PLACED
+        )));
 
         return [
             'status' => 'placed',
@@ -152,6 +171,32 @@ class RequestCallAction
             'request_ref' => $requestRef,
             'message' => "{$agent->name} is calling {$people->getDisplayName()} now. The outcome is recorded on their contact.",
         ];
+    }
+
+    /**
+     * @param array<string, mixed> $earlier
+     * @return array<string, mixed>
+     */
+    private function alreadyCalled(People $people, array $earlier): array
+    {
+        return $this->refused(
+            'already_called_today',
+            "{$people->getDisplayName()} was already called on request today, at {$earlier['local_time']}. "
+                . 'Calls that went unanswered can be tried again; this one can be tried tomorrow.'
+        );
+    }
+
+    /**
+     * Bookkeeping once the runtime answered: the call is out (or refused) either way, so a busy lock
+     * is reported, never turned into an error the agent would read back.
+     */
+    private function afterDialing(callable $write): void
+    {
+        try {
+            $write();
+        } catch (LockTimeoutException $e) {
+            report($e);
+        }
     }
 
     /**
