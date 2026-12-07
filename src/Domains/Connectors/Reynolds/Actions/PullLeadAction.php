@@ -14,6 +14,7 @@ use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Reynolds\Exceptions\ReynoldsException;
 use Kanvas\Connectors\Reynolds\Services\SalespersonResolver;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadVehicleOfInterest;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People as PeopleModel;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
@@ -103,7 +104,9 @@ class PullLeadAction
         }
 
         if (! empty($entity->desiredVehicle)) {
-            $customFields[CustomFieldEnum::VEHICLE_OF_INTEREST->value] = $entity->desiredVehicle;
+            $customFields[CustomFieldEnum::VEHICLE_OF_INTEREST->value] = LeadVehicleOfInterest::fromCrm(
+                $entity->desiredVehicle
+            )->toCustomField();
         }
 
         if (! empty($entity->potentialTrade)) {
