@@ -7,6 +7,7 @@ namespace App\GraphQL\Approvals\Mutations;
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Approvals\Actions\DeleteApprovalPolicyAction;
 use Kanvas\Approvals\Actions\SaveApprovalPolicyAction;
+use Kanvas\Approvals\Actions\SetApprovalPolicyApproversAction;
 use Kanvas\Approvals\Enums\ApprovalNotifyModeEnum;
 use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
 use Kanvas\Approvals\Models\ApprovalPolicy;
@@ -50,6 +51,20 @@ class ApprovalPolicyMutation
                 ...$this->attributes($request['input']),
             ],
             $ctx->user,
+        )->execute();
+    }
+
+    public function setApprovers(mixed $rootValue, array $request): ApprovalPolicy
+    {
+        $ctx = $this->actingContext();
+
+        /** @var ApprovalPolicy $policy */
+        $policy = ApprovalPolicy::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
+
+        return new SetApprovalPolicyApproversAction(
+            policy: $policy,
+            usersIds: array_map('intval', $request['users_id']),
+            actor: $ctx->user,
         )->execute();
     }
 
