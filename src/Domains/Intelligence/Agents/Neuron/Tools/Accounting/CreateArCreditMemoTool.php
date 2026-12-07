@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesCustomerForTool;
 use Kanvas\Scribe\Approvals\Enums\OrganizationApproverCustomFieldEnum;
 use Kanvas\Scribe\ElectronicInvoicing\Services\EcfIssuanceService;
+use Kanvas\Scribe\FxRates\Services\FxRateService;
 use Kanvas\Scribe\Invoices\Actions\IssueCreditNoteAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceLine as InvoiceLineData;
@@ -241,7 +242,12 @@ class CreateArCreditMemoTool extends Tool
                     billable: $customer,
                     lines: new DataCollection(InvoiceLineData::class, $lineData),
                     currency: $currency,
-                    fx_rate_to_base: 1.0,
+                    fx_rate_to_base: new FxRateService()->rateToLedger(
+                        $app,
+                        $company,
+                        $currency,
+                        Carbon::today()
+                    ),
                     invoice_number: $reference,
                     notes: "Reference: {$reference}" . ($notes === null ? '' : "\n{$notes}"),
                 ),

@@ -26,29 +26,29 @@ class SyncCentralBankRatesTest extends ScribeTestCase
         config()->set('scribe.fx_rate_provider', AllRatesTodayCentralBankRateProvider::class);
     }
 
-    public function test_the_banco_central_buy_rate_is_stored_once_per_published_date(): void
+    public function test_the_banco_central_sell_rate_is_stored_once_per_published_date(): void
     {
-        $this->fakeLatest(['rate' => 60.4617, 'rate_type' => 'buy', 'rate_date' => self::RATE_DATE]);
+        $this->fakeLatest(['rate' => 60.7601, 'rate_type' => 'sell', 'rate_date' => self::RATE_DATE]);
 
         new SyncCentralBankRatesAction()->execute();
         new SyncCentralBankRatesAction()->execute();
 
         $rows = FxRate::query()->where('apps_id', 0)->where('base_currency', 'USD')->where('rate_date', self::RATE_DATE)->get();
         $this->assertCount(1, $rows, 'idempotent per published date');
-        $this->assertSame(60.4617, (float) $rows->first()->rate);
+        $this->assertSame(60.7601, (float) $rows->first()->rate);
         $this->assertSame('central_bank:bcrd', $rows->first()->source);
-        $this->assertSame('buy', $rows->first()->metadata['type']);
+        $this->assertSame('sell', $rows->first()->metadata['type']);
 
-        // The bank, the rate type and the local currency come from the Dominican regime, not the connector.
+        // The bank, the local currency and the rate type (sell by default) come from the regime, not the connector.
         Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/api/v1/central-bank/bcrd/latest')
-            && $request['type'] === 'buy'
+            && $request['type'] === 'sell'
             && $request['target'] === 'DOP'
             && $request->hasHeader('Authorization', 'Bearer art_live_test'));
     }
 
-    public function test_a_rate_that_is_not_the_buy_rate_is_not_stored(): void
+    public function test_a_rate_that_is_not_the_sell_rate_is_not_stored(): void
     {
-        $this->fakeLatest(['rate' => 60.7601, 'rate_type' => 'sell', 'rate_date' => self::RATE_DATE]);
+        $this->fakeLatest(['rate' => 60.4617, 'rate_type' => 'buy', 'rate_date' => self::RATE_DATE]);
 
         $this->assertSame([], new SyncCentralBankRatesAction()->execute());
         $this->assertFalse(FxRate::query()->where('apps_id', 0)->where('rate_date', self::RATE_DATE)->exists());

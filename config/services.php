@@ -76,7 +76,7 @@ return [
         'main_token_production' => env('ALANUBE_MAIN_TOKEN_PRODUCTION'),
     ],
 
-    // Official central-bank exchange rates (Banco Central RD buy rate), platform-wide.
+    // Official central-bank exchange rates (Banco Central RD sell rate), platform-wide.
     'microsoft' => [
         'client_id' => env('MICROSOFT_CLIENT_ID'),
         'client_secret' => env('MICROSOFT_CLIENT_SECRET'),
