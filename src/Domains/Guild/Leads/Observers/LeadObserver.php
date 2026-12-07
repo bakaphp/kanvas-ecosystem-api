@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Observers;
 
 use Baka\Support\Str;
+use Illuminate\Support\Carbon;
 use Kanvas\Event\Events\Actions\TransferUpcomingAppointmentsAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleByEmailAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Actions\Timeline\WriteLeadEventMessageAction;
+use Kanvas\Guild\Leads\Enums\LeadTimelineEventEnum;
 use Kanvas\Guild\Leads\Events\LeadCompanyUpdateEvent;
 use Kanvas\Guild\Leads\Events\LeadUpdateEvent;
 use Kanvas\Guild\Leads\Jobs\SummarizeLeadConversationJob;
@@ -162,6 +165,12 @@ class LeadObserver
             new CreatePeopleSocialChannelsAction($lead->people, $lead)->execute();
         }
 
+        $this->recordTimelineEvent($lead, LeadTimelineEventEnum::OPENED);
+
+        if ($lead->closed_at !== null) {
+            $this->recordTimelineEvent($lead, LeadTimelineEventEnum::CLOSED, $lead->closed_at);
+        }
+
         KnowledgeIndexRequested::dispatchIfEnabled($lead);
         //$lead->clearLightHouseCacheJob();
     }
@@ -173,6 +182,14 @@ class LeadObserver
         //Subscription::broadcast('leadUpdate', $lead, true);
         LeadUpdateEvent::dispatch($lead);
         LeadCompanyUpdateEvent::dispatch($lead);
+
+        if ($lead->wasChanged('closed_at')) {
+            $this->recordTimelineEvent(
+                $lead,
+                $lead->closed_at === null ? LeadTimelineEventEnum::REOPENED : LeadTimelineEventEnum::CLOSED,
+                $lead->closed_at ?? Carbon::now(),
+            );
+        }
 
         if ($lead->wasChanged('leads_status_id')) {
             SummarizeLeadConversationJob::dispatchIfEligible($lead);
@@ -200,6 +217,18 @@ class LeadObserver
             $this->moveAppointmentsToTheNewOwner($lead);
         }
         //$lead->clearLightHouseCacheJob();
+    }
+
+    /**
+     * Best effort, like the stage-change note: the lead is already saved, and the timeline is a view over it.
+     */
+    private function recordTimelineEvent(Lead $lead, LeadTimelineEventEnum $event, ?Carbon $at = null): void
+    {
+        try {
+            new WriteLeadEventMessageAction($lead, $event, $at)->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     private function moveAppointmentsToTheNewOwner(Lead $lead): void
