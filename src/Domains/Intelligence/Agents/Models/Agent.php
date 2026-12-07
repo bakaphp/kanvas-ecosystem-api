@@ -384,6 +384,15 @@ class Agent extends BaseModel
         return Str::trimToNull((string) ($this->{$channel->configColumn()}['phone_number'] ?? ''));
     }
 
+    /**
+     * Whether the company lets this voice agent place calls someone requested (request_call):
+     * the "Can place requested calls" switch on its voice settings.
+     */
+    public function placesRequestedCalls(): bool
+    {
+        return ($this->voice_config['requested_calls'] ?? false) === true;
+    }
+
     public function smsPhoneNumber(): ?string
     {
         return $this->phoneNumber(AgentPhoneChannelEnum::SMS);

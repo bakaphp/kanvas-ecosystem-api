@@ -1,0 +1,332 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Intelligence\Agents\Voice;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Kanvas\AccessControlList\Enums\RolesEnums;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Enums\StateEnums;
+use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
+use Kanvas\Guild\Customers\DataTransferObject\Address;
+use Kanvas\Guild\Customers\DataTransferObject\Contact;
+use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDto;
+use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\RequestCallTool;
+use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\RequestedCalls\Subjects\InvoiceCallSubject;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
+use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
+use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
+use Kanvas\Scribe\Invoices\Models\Invoice;
+use Kanvas\Users\Models\Users;
+use Silber\Bouncer\BouncerFacade as Bouncer;
+use Spatie\LaravelData\DataCollection;
+use Tests\TestCase;
+
+class RequestCallTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'crm', 'ecosystem', 'intelligence'];
+
+    private Apps $testApp;
+    private Companies $company;
+    private Agent $caller;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        config([
+            'kanvas.voice_runtime.url' => 'https://voice.test',
+            'kanvas.voice_runtime.api_token' => 'runtime-token',
+        ]);
+        Http::fake(['*/outbound' => Http::response(['call_id' => 'call_9', 'status' => 'queued'], 202)]);
+
+        $this->testApp = app(Apps::class);
+        $this->company = Companies::getById(auth()->user()->getCurrentCompany()->getId());
+        $this->caller = $this->callingAgent('Calling agent');
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, $this->caller->getId());
+        $this->company->del(ConfigurationEnum::VOICE_CALLING_HOURS->value);
+        $this->company->del('work_hours');
+
+        // A Tuesday at 10:00 in the company's timezone: inside the default calling hours.
+        $this->travelTo(Carbon::parse('2026-12-08 10:00', new CallingHours($this->company)->timezone()));
+    }
+
+    public function testThePreviewDialsNothing(): void
+    {
+        $maria = $this->person('María', '8095550101');
+
+        $result = $this->request($maria, confirmed: false);
+
+        $this->assertSame('preview', $result['status']);
+        $this->assertSame('+18095550101', $result['number']);
+        $this->assertSame($this->caller->getId(), $result['agent']['agent_id']);
+        $this->assertSame($maria->getId(), $result['person']['people_id']);
+        Http::assertNothingSent();
+    }
+
+    public function testAConfirmedCallGoesOutWithTheBriefAndIsNotedOnThePerson(): void
+    {
+        $maria = $this->person('María', '8095550102');
+
+        $result = $this->request($maria);
+
+        $this->assertSame('placed', $result['status']);
+        $this->assertSame('call_9', $result['call_id']);
+        Http::assertSent(function (Request $request) use ($maria, $result): bool {
+            $context = $request['run_spec']['context'];
+
+            return $request['to'] === '+18095550102'
+                && $request['run_spec']['agent_id'] === $this->caller->uuid
+                && $request['idempotency_key'] === "call:{$maria->getId()}:2026-12-08"
+                && $context['people_id'] === (string) $maria->getId()
+                && $context['request_ref'] === $result['request_ref']
+                && str_contains($context['call_brief'], 'follow up on her quote');
+        });
+
+        $entry = new CallRequestLog($maria->fresh())->entries()[0];
+        $this->assertSame($result['request_ref'], $entry['ref']);
+        $this->assertSame(auth()->user()->getId(), $entry['requested_by']);
+        $this->assertSame('placed', $entry['status']);
+    }
+
+    public function testAPersonIsCalledOnRequestOnceADay(): void
+    {
+        $maria = $this->person('María', '8095550103');
+        $this->request($maria);
+
+        $second = $this->request($maria);
+
+        $this->assertSame('refused', $second['status']);
+        $this->assertSame('already_called_today', $second['reason']);
+        Http::assertSentCount(1);
+    }
+
+    public function testDoNotContactIsNeverCalled(): void
+    {
+        $maria = $this->person('María', '8095550104');
+        $maria->set(ConsentConfigurationEnum::DO_NOT_CONTACT->value, true);
+
+        $result = $this->request($maria);
+
+        $this->assertSame('do_not_contact', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testNoCallsOutsideCallingHours(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-08 21:00', new CallingHours($this->company)->timezone()));
+
+        $result = $this->request($this->person('María', '8095550105'));
+
+        $this->assertSame('outside_hours', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testTheCompanysCallingHoursWin(): void
+    {
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_HOURS->value, ['days' => [1, 2, 3, 4, 5], 'opens' => '08:00', 'closes' => '22:00']);
+        $this->travelTo(Carbon::parse('2026-12-08 21:00', new CallingHours($this->company)->timezone()));
+
+        $result = $this->request($this->person('María', '8095550106'), confirmed: false);
+
+        $this->assertSame('preview', $result['status']);
+    }
+
+    public function testSomeoneWithoutPermissionCantAskForACall(): void
+    {
+        $member = $this->nonAdminMember();
+
+        $result = $this->request($this->person('María', '8095550107'), requester: $member);
+
+        $this->assertSame('not_allowed', $result['reason']);
+    }
+
+    public function testTheAbilityLetsANonAdminAskForACall(): void
+    {
+        $member = $this->nonAdminMember();
+        Bouncer::allow($member)->to(AgentAbilityEnum::REQUEST_VOICE_CALLS->value);
+
+        $result = $this->request($this->person('María', '8095550108'), requester: $member, confirmed: false);
+
+        $this->assertSame('preview', $result['status']);
+    }
+
+    public function testANamedAgentWinsOverTheDefault(): void
+    {
+        $other = $this->callingAgent('Other calling agent');
+
+        $result = $this->request($this->person('María', '8095550109'), agentId: $other->getId(), confirmed: false);
+
+        $this->assertSame($other->getId(), $result['agent']['agent_id']);
+    }
+
+    public function testAnAgentNotAllowedToPlaceRequestedCallsIsRefused(): void
+    {
+        $staffAssistant = Agent::factory()
+            ->withAppId($this->testApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create(['voice_config' => ['phone_number' => '+15312334855']]);
+
+        $result = $this->request($this->person('María', '8095550110'), agentId: $staffAssistant->getId());
+
+        $this->assertSame('agent_cannot_call', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testWithoutACallingAgentNothingIsSetUp(): void
+    {
+        $this->company->del(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value);
+
+        $result = $this->request($this->person('María', '8095550111'));
+
+        $this->assertSame('no_calling_agent', $result['reason']);
+    }
+
+    public function testThePersonMustBelongToTheCompany(): void
+    {
+        $result = new RequestCallAction(new CallRequest(
+            requester: auth()->user(),
+            app: $this->testApp,
+            company: $this->company,
+            reason: 'follow up',
+            peopleId: 999999999,
+        ))->execute();
+
+        $this->assertSame('not_found', $result['reason']);
+    }
+
+    public function testThePersonAskingMustBeKnownToTheTool(): void
+    {
+        $tool = new RequestCallTool();
+        $tool->withContext($this->testApp, $this->company, auth()->user());
+
+        $result = $tool('follow up', $this->person('María', '8095550112')->getId());
+
+        $this->assertSame('no_requester', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testTheToolPreviewsForTheIdentifiedPerson(): void
+    {
+        $tool = new RequestCallTool();
+        $tool->withContext($this->testApp, $this->company, auth()->user());
+        $tool->forConversationHuman(auth()->user());
+
+        $result = $tool('follow up', $this->person('María', '8095550113')->getId());
+
+        $this->assertSame('preview', $result['status']);
+    }
+
+    public function testAPaidInvoiceIsNotCalledAbout(): void
+    {
+        $subject = new InvoiceCallSubject($this->invoice(InvoiceDocumentStatusEnum::PAID, 0.0));
+
+        $this->assertStringContainsString('already paid', (string) $subject->refusal());
+    }
+
+    public function testAnOpenInvoiceGivesTheBriefItsFacts(): void
+    {
+        $subject = new InvoiceCallSubject($this->invoice(InvoiceDocumentStatusEnum::SENT, 1250.5));
+
+        $this->assertNull($subject->refusal());
+        $facts = $subject->facts();
+        $this->assertSame('INV-1042', $facts['invoice_number']);
+        $this->assertSame('1250.50', $facts['balance_due']);
+        $this->assertSame('2026-11-28', $facts['due_date']);
+        $this->assertSame('10', $facts['days_overdue']);
+        $this->assertSame(ConfigurationEnum::VOICE_COLLECTIONS_AGENT_ID, $subject->defaultAgentSetting());
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function request(
+        People $people,
+        bool $confirmed = true,
+        ?Users $requester = null,
+        ?int $agentId = null,
+    ): array {
+        return new RequestCallAction(new CallRequest(
+            requester: $requester ?? auth()->user(),
+            app: $this->testApp,
+            company: $this->company,
+            reason: 'follow up on her quote',
+            peopleId: $people->getId(),
+            agentId: $agentId,
+            confirmed: $confirmed,
+        ))->execute();
+    }
+
+    private function callingAgent(string $name): Agent
+    {
+        return Agent::factory()
+            ->withAppId($this->testApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create([
+                'name' => $name,
+                'is_active' => true,
+                'voice_config' => ['phone_number' => '+15312334854', 'requested_calls' => true, 'language' => 'en'],
+            ]);
+    }
+
+    private function person(string $name, string $phone): People
+    {
+        return new CreatePeopleAction(new PeopleDto(
+            app: $this->testApp,
+            branch: $this->company->defaultBranch,
+            user: auth()->user(),
+            firstname: $name,
+            contacts: Contact::collect([[
+                'value' => $phone,
+                'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
+                'weight' => 100,
+            ]], DataCollection::class),
+            address: Address::collect([], DataCollection::class),
+            lastname: '',
+            skipDuplicateContactCheck: true,
+        ))->execute();
+    }
+
+    private function nonAdminMember(): Users
+    {
+        $member = $this->createUser();
+        $this->company->associateUser($member, StateEnums::YES->getValue(), $this->company->defaultBranch);
+        $this->company->associateUserApp($member, $this->testApp, StateEnums::YES->getValue());
+        Bouncer::scope()->to(RolesEnums::getScope($this->testApp));
+        Bouncer::retract(RolesEnums::ADMIN->value)->from($member);
+        Bouncer::retract(RolesEnums::OWNER->value)->from($member);
+        Bouncer::refreshFor($member);
+
+        return $member;
+    }
+
+    private function invoice(InvoiceDocumentStatusEnum $status, float $balance): Invoice
+    {
+        $invoice = new Invoice();
+        $invoice->id = 1042;
+        $invoice->invoice_number = 'INV-1042';
+        $invoice->document_type = DocumentTypeEnum::INVOICE;
+        $invoice->document_status = $status;
+        $invoice->balance_due_native = $balance;
+        $invoice->currency = 'USD';
+        $invoice->due_date = Carbon::parse('2026-11-28');
+
+        return $invoice;
+    }
+}
