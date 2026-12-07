@@ -19,6 +19,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
@@ -29,6 +30,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Throwable;
 
 /**
@@ -88,6 +90,13 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         new AbsorbHarnessTickAction($session, $tick)->execute();
+        RunningTurnStatus::remember($session, $tick);
+
+        // After the tick, never before it: an unreachable machine returned above, so the extra SSH login
+        // this needs is to a machine that just answered.
+        if (DeliverSessionFilesAction::appliesTo($session)) {
+            new DeliverSessionFilesAction($session)->execute();
+        }
 
         if ($this->stopForSubstitutedModel($session, $tick)) {
             return;

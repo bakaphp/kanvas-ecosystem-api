@@ -10,7 +10,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionOutputFilesAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
@@ -22,6 +25,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\RelayHarnessEventsJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\AgentBrowserProfile;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Chat\RelayToAttendedJobAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -61,6 +65,36 @@ class AttendedBrowserJobTest extends TestCase
             ['POST', '/api/session/ses_job/prompt', ['text' => 'also add phone numbers', 'delivery' => 'steer']],
             $transport->requests[0]
         );
+    }
+
+    /**
+     * The agent reads a mid-turn message only when its step ends, so the person is told at once what it
+     * is on — from what the poller last saw, with no second read of the runtime in their request.
+     */
+    public function testAMessageMidTurnIsAnsweredWithWhatTheJobIsDoing(): void
+    {
+        [$agent, $conversation] = $this->agentInConversation();
+        $job = $this->attendedJob($agent, $conversation, HarnessStatusEnum::RUNNING);
+        $transport = $this->transport();
+        RunningTurnStatus::remember($job, new HarnessTick(
+            HarnessStatusEnum::RUNNING,
+            new HarnessUsage(),
+            activity: 'reading the results table',
+        ));
+
+        $reply = $this->say(
+            $agent,
+            $conversation,
+            'how is it going?',
+            $transport
+        );
+
+        $this->assertStringContainsString('Now: reading the results table', $reply);
+        $this->assertStringContainsString('Send `stop` to stop it now.', $reply);
+        $this->assertCount(1, $transport->requests);
+
+        RunningTurnStatus::remember($job, new HarnessTick(HarnessStatusEnum::IDLE, new HarnessUsage()));
+        $this->assertNull(RunningTurnStatus::recall($job));
     }
 
     /**
@@ -245,6 +279,85 @@ class AttendedBrowserJobTest extends TestCase
         $this->assertSame('ran', $child->refresh()->result['outcome'] ?? null);
     }
 
+    /**
+     * `.kanvas/send` lands files in `.kanvas/out`; the poller collects that folder and posts them into
+     * the conversation as they arrive, not only at the end.
+     */
+    public function testBrowserJobFilesReachTheChatAsTheyArrive(): void
+    {
+        [$agent, $conversation] = $this->agentInConversation();
+        $this->saveTheTurnThatStartedIt($agent, $conversation);
+        $plan = $this->makePlan([
+            'created_by_agent_id' => $agent->getId(),
+            'origin_session_id' => $conversation->getId(),
+        ], $agent);
+        $job = $this->attendedJob(
+            $agent,
+            $conversation,
+            HarnessStatusEnum::RUNNING,
+            ['plan_id' => $plan->getId(), 'users_id' => $this->user()->getId()]
+        );
+
+        $file = $this->storedFile('brokers.csv');
+
+        $delivered = new class ($job, [$file]) extends DeliverSessionFilesAction {
+            /** @param list<Filesystem> $files */
+            public function __construct(
+                private readonly AgentTaskSession $job,
+                private readonly array $files
+            ) {
+                parent::__construct($job);
+            }
+
+            protected function collector(): CollectSessionOutputFilesAction
+            {
+                $files = $this->files;
+
+                return new class ($this->job, $files) extends CollectSessionOutputFilesAction {
+                    /** @param list<Filesystem> $files */
+                    public function __construct(
+                        AgentTaskSession $session,
+                        private readonly array $files
+                    ) {
+                        parent::__construct($session);
+                    }
+
+                    public function execute(): array
+                    {
+                        return $this->files;
+                    }
+                };
+            }
+        };
+
+        $returned = $delivered->execute();
+
+        $this->assertSame([$file->getId()], array_map(static fn (Filesystem $f): int => $f->getId(), $returned));
+        $this->assertStringContainsString(
+            'brokers.csv — ' . $file->url,
+            implode("\n", $this->transcript($agent, $conversation))
+        );
+    }
+
+    /**
+     * A factory task run is a chat too, but it reports to the agent that handed it the task: its files
+     * stay for finalize instead of landing in the orchestrator's conversation.
+     */
+    public function testFilesAreDeliveredMidJobOnlyWhereAPersonIsWaiting(): void
+    {
+        [$agent, $conversation] = $this->agentInConversation();
+        [, , $taskRun] = $this->delegatedCodingJob(attributes: ['chat_session_id' => $conversation->getId()]);
+
+        $this->assertTrue(DeliverSessionFilesAction::appliesTo(
+            $this->attendedJob($agent, $conversation, HarnessStatusEnum::RUNNING)
+        ));
+        $this->assertTrue(DeliverSessionFilesAction::appliesTo(
+            $this->createTaskSession(attributes: ['chat_session_id' => $conversation->getId()])
+        ));
+        $this->assertFalse(DeliverSessionFilesAction::appliesTo($taskRun));
+        $this->assertFalse(DeliverSessionFilesAction::appliesTo($this->createTaskSession()));
+    }
+
     public function testAnAttendedJobIsPolledEveryTenSeconds(): void
     {
         [$agent, $conversation] = $this->agentInConversation();
@@ -404,5 +517,22 @@ class AttendedBrowserJobTest extends TestCase
     private function user(): Users
     {
         return static::$cachedUser;
+    }
+
+    private function storedFile(string $name): Filesystem
+    {
+        $file = new Filesystem();
+        $file->apps_id = app(Apps::class)->getId();
+        $file->companies_id = $this->user()->getCurrentCompany()->getId();
+        $file->users_id = $this->user()->getId();
+        $file->name = $name;
+        $file->path = 'files/out/' . uniqid() . '-' . $name;
+        $file->url = 'https://cdn.example.test/' . $file->path;
+        $file->file_type = pathinfo($name, PATHINFO_EXTENSION);
+        $file->size = '3';
+        $file->is_deleted = 0;
+        $file->saveOrFail();
+
+        return $file;
     }
 }

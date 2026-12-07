@@ -20,7 +20,6 @@ use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
 use Kanvas\Connectors\OpenCode\SshClient;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionOutputFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -198,13 +197,6 @@ class ProvisionCodingSessionAction
 
         $client->writeFile($workspace . '/opencode.json', $config);
 
-        if ($browser !== null) {
-            // The shell allow-list has no `mkdir`: without this the first file a job writes waits on a
-            // permission a person has to grant.
-            $output = $workspace . '/' . CollectSessionOutputFilesAction::OUTPUT_DIRECTORY;
-            $client->exec('mkdir -p ' . escapeshellarg($output), 30);
-        }
-
         $this->writeKanvasContext(
             client: $client,
             workspace: $workspace,
@@ -282,6 +274,13 @@ class ProvisionCodingSessionAction
 
         $client->exec('mkdir -p ' . escapeshellarg($workspace . '/.kanvas'), 30);
         $client->writeFile($workspace . '/.kanvas/agent.md', $builder->agentDocument());
+
+        if ($browser) {
+            // A browser job's way to hand files back; `.kanvas/send` creates `.kanvas/out/` on first use,
+            // so the shell allow-list needs no `mkdir` and nothing waits on a permission grant.
+            $client->writeFile($workspace . '/.kanvas/send', SessionContextBuilder::SEND_SCRIPT);
+            $client->exec('chmod 755 ' . escapeshellarg($workspace . '/.kanvas/send'), 30);
+        }
 
         $context = $builder->contextDocument();
 

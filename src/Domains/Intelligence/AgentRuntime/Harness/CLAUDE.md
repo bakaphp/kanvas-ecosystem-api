@@ -403,11 +403,21 @@ A browser job is **attended** (`attended_session_id`, the conversation it was st
 
 | | |
 |---|---|
-| the person's messages | `AgentChatKernel` → `RelayToAttendedJobAction` while the job is live (never for an unattended or private turn): `stop` cancels (`CancelHarnessSessionAction`), anything else goes through `RelayMessageToSessionAction`, the factory chat's relay too |
+| the person's messages | `AgentChatKernel` → `RelayToAttendedJobAction` while the job is live (never for an unattended or private turn): `stop` cancels (`CancelHarnessSessionAction`), anything else goes through `RelayMessageToSessionAction`, the factory chat's relay too. A mid-turn steer is answered at once with what the agent is on, how long since it last spoke, its last note and the stop word: the poller keeps that line on every tick (`RunningTurnStatus::remember()`), and the reply reads it back, never the runtime — a poll reads the whole conversation from its first message |
 | its notes and questions | narration and asks go to the conversation (`PostsSessionActivity`), the plan's origin bound from the attended session |
 | cadence | polled every 10 s (`PollHarnessSessionJob::intervalFor()`); the time limit still counts minutes |
 | live steps | `RelayHarnessEventsJob` on its own `coding-stream` queue follows `/api/event` over SSH in ~50 s windows and broadcasts `agent.chat.activity` (`HarnessEventTranslator`); transient, the poller stays the record |
-| the end | no handoff turn, `RAN` even with files (nothing to push), `out/*` attached (`CollectSessionOutputFilesAction`) |
+| files | the agent runs `.kanvas/send <file>` (written by the provisioner, `SessionContextBuilder::SEND_SCRIPT`), which only copies into `.kanvas/out/`. Every poll of a chat or attended job runs `DeliverSessionFilesAction`: the collector downloads that folder over SSH, posts "📎 Files" with each name and link in the text (a connector relays text only) and the files attached, and removes each stored file. `.kanvas/send` copies under a `.part` name and renames, so a poll never uploads a half-written file. A factory chat reads `.kanvas/out/` under `session_data_path` (its checkout) |
+| the end | no handoff turn, `RAN` even with files (nothing to push); finalize collects whatever is still in `.kanvas/out/` (`CollectSessionOutputFilesAction`) |
+
+**The collector never trusts the listing.** `find … -print0`, split on NUL, and keep only a direct
+child of the collector folder with an allowed extension. A unix filename cannot hold `/` but can hold
+a newline, so a newline-delimited listing reads one crafted name as two entries, and the second is a
+path the collector would download and, since it removes what it stores, delete. The size is checked again on
+the downloaded bytes. A credential is never a file to send and never goes in the answer. A job may hand
+one to a local command the task names (VinSolutions: a script on the Mac that stores the session as a bot
+user), and the agent reports only that command's output; with no such command it reports the capture
+and stops.
 
 ## The `coding` queue is not optional
 

@@ -10,6 +10,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\PermissionDecisionEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 
 /**
  * A person's message to a live session, delivered by what the session is doing: the answer to its
@@ -46,7 +47,7 @@ class RelayMessageToSessionAction
     {
         $this->harness()->steer($this->session, $this->text);
 
-        return 'Added to the current turn.';
+        return RunningTurnStatus::recall($this->session) ?? 'Added to the current turn.';
     }
 
     private function answerPermission(): string
