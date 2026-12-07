@@ -26,6 +26,23 @@ class LeadTimelineService
     }
 
     /**
+     * What the lead's own columns can date: it opened when it was created, and it is closed if it is
+     * closed now. A lead that was reopened has no record of when.
+     *
+     * @return list<array{0: LeadTimelineEventEnum, 1: Carbon|null}>
+     */
+    public function datedEventsOf(Lead $lead): array
+    {
+        $events = [[LeadTimelineEventEnum::OPENED, $lead->created_at]];
+
+        if ($lead->closed_at !== null) {
+            $events[] = [LeadTimelineEventEnum::CLOSED, $lead->closed_at];
+        }
+
+        return $events;
+    }
+
+    /**
      * The buyer and every co-buyer, once each.
      *
      * @return Collection<int, People>
@@ -33,7 +50,7 @@ class LeadTimelineService
     public function peopleOf(Lead $lead): Collection
     {
         return collect([$lead->people])
-            ->merge($lead->participants()->with('people')->get()->pluck('people'))
+            ->merge($lead->participants()->notDeleted()->with('people')->get()->pluck('people'))
             ->filter()
             ->unique(fn (People $people) => $people->getId())
             ->values();

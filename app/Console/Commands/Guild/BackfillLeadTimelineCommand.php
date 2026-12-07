@@ -6,18 +6,15 @@ namespace App\Console\Commands\Guild;
 
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
-use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Actions\Timeline\WriteLeadEventMessageAction;
-use Kanvas\Guild\Leads\Enums\LeadTimelineEventEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadTimelineService;
 
 /**
  * Writes the opened and closed events of leads that existed before the timeline was switched on for
  * their company, dated from the lead's own created_at and closed_at. Same slugs as the live hooks, so a
- * second run adds nothing. Companies that have not switched it on are skipped. A lead that was reopened
- * has no record of when, so only its current state is written.
+ * second run adds nothing. Companies that have not switched it on are skipped.
  */
 class BackfillLeadTimelineCommand extends Command
 {
@@ -30,6 +27,12 @@ class BackfillLeadTimelineCommand extends Command
                             {--dry-run : Count what would be written without writing}';
 
     protected $description = 'Write the lead opened / closed timeline events for leads that predate them';
+
+    /** @var array<string, int> */
+    private array $stats = [];
+
+    /** @var array<int, bool> */
+    private array $enabledByCompany = [];
 
     public function handle(): int
     {
@@ -44,66 +47,53 @@ class BackfillLeadTimelineCommand extends Command
         $this->overwriteAppService($app);
 
         $dryRun = (bool) $this->option('dry-run');
-        $timeline = new LeadTimelineService();
-        $stats = ['leads' => 0, 'written' => 0, 'already_there' => 0, 'skipped_company' => 0];
-        $enabledByCompany = [];
+        $this->stats = ['leads' => 0, 'written' => 0, 'already_there' => 0, 'skipped_company' => 0];
+        $this->enabledByCompany = [];
 
         Lead::query()
             ->fromApp($app)
             ->with('company')
             ->when(
                 $this->option('companies_id') !== null,
-                fn ($query) => $query->where('companies_id', (int) $this->option('companies_id'))
+                fn ($query) => $query->fromCompany((int) $this->option('companies_id'))
             )
             ->notDeleted()
             ->chunkById(
                 (int) $this->option('chunk'),
-                function ($leads) use ($dryRun, $timeline, &$stats, &$enabledByCompany): void {
-                    foreach ($leads as $lead) {
-                        $enabledByCompany[$lead->companies_id] ??= LeadTimelineService::isEnabledFor($lead);
-
-                        if (! $enabledByCompany[$lead->companies_id]) {
-                            $stats['skipped_company']++;
-
-                            continue;
-                        }
-
-                        $stats['leads']++;
-
-                        foreach ($this->datedEventsOf($lead) as [$event, $at]) {
-                            if ($timeline->find($lead, $timeline->slugFor($lead, $event, $at)) !== null) {
-                                $stats['already_there']++;
-
-                                continue;
-                            }
-
-                            if (! $dryRun) {
-                                new WriteLeadEventMessageAction($lead, $event, $at)->execute();
-                            }
-
-                            $stats['written']++;
-                        }
-                    }
-                }
+                fn ($leads) => $leads->each(fn (Lead $lead) => $this->backfill($lead, $dryRun))
             );
 
-        $this->table(array_keys($stats), [array_values($stats)]);
+        $this->table(array_keys($this->stats), [array_values($this->stats)]);
         $this->info($dryRun ? 'Dry run: nothing was written.' : 'Done.');
 
         return self::SUCCESS;
     }
 
-    /**
-     * @return list<array{0: LeadTimelineEventEnum, 1: Carbon}>
-     */
-    private function datedEventsOf(Lead $lead): array
+    private function backfill(Lead $lead, bool $dryRun): void
     {
-        $events = [[LeadTimelineEventEnum::OPENED, $lead->created_at]];
+        $this->enabledByCompany[$lead->companies_id] ??= LeadTimelineService::isEnabledFor($lead);
 
-        if ($lead->closed_at !== null) {
-            $events[] = [LeadTimelineEventEnum::CLOSED, $lead->closed_at];
+        if (! $this->enabledByCompany[$lead->companies_id]) {
+            $this->stats['skipped_company']++;
+
+            return;
         }
 
-        return $events;
+        $this->stats['leads']++;
+        $timeline = new LeadTimelineService();
+
+        foreach ($timeline->datedEventsOf($lead) as [$event, $at]) {
+            if ($timeline->find($lead, $timeline->slugFor($lead, $event, $at)) !== null) {
+                $this->stats['already_there']++;
+
+                continue;
+            }
+
+            if (! $dryRun) {
+                new WriteLeadEventMessageAction($lead, $event, $at)->execute();
+            }
+
+            $this->stats['written']++;
+        }
     }
 }

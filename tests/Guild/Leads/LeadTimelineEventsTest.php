@@ -24,8 +24,14 @@ use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
 use Kanvas\Social\Messages\Models\Message;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
+/**
+ * Serial: the flag is a setting of the company every paratest process shares, and Redis holds it
+ * outside any transaction, so while it is on every other process's leads would get events too.
+ */
+#[Group('serial')]
 final class LeadTimelineEventsTest extends TestCase
 {
     use DatabaseTransactions;
@@ -113,6 +119,25 @@ final class LeadTimelineEventsTest extends TestCase
         );
     }
 
+    public function testALeadCreatedAlreadyClosedGetsBothEventsDatedFromItsOwnColumns(): void
+    {
+        $this->enable();
+        $buyer = $this->person();
+        $lead = $this->lead($buyer, self::CLOSED_STATUS);
+
+        $events = $this->eventsOn($buyer)->keyBy(fn (Message $event) => $event->message['event']);
+
+        $this->assertEqualsCanonicalizing(['lead.opened', 'lead.closed'], $events->keys()->all());
+        $this->assertSame(
+            $lead->created_at->getTimestamp(),
+            $events['lead.opened']->created_at->getTimestamp()
+        );
+        $this->assertSame(
+            $lead->closed_at->getTimestamp(),
+            $events['lead.closed']->created_at->getTimestamp()
+        );
+    }
+
     public function testACoBuyerAddedToARunningLeadGetsItsExistingEventsWithoutNewMessages(): void
     {
         $this->enable();
@@ -157,7 +182,14 @@ final class LeadTimelineEventsTest extends TestCase
         $lead->leads_status_id = self::CLOSED_STATUS;
         $lead->saveOrFail();
 
-        Event::assertNotDispatched(ChannelMessageCreatedEvent::class);
+        // Closing a lead already broadcasts a message of its own, with the timeline off too.
+        Event::assertNotDispatched(
+            ChannelMessageCreatedEvent::class,
+            fn (ChannelMessageCreatedEvent $event): bool => str_starts_with(
+                (string) $event->broadcastWith()['slug'],
+                'lead-event-'
+            )
+        );
         $this->assertSame($lastBefore, $channel->fresh()->last_message_id);
     }
 
@@ -178,7 +210,8 @@ final class LeadTimelineEventsTest extends TestCase
             ['lead.opened', 'lead.closed'],
             $this->eventsOn($buyer)->map(fn (Message $event) => $event->message['event'])->all()
         );
-        $opened = $this->eventsOn($buyer)->firstWhere(fn (Message $event) => $event->message['event'] === 'lead.opened');
+        $opened = $this->eventsOn($buyer)
+            ->firstWhere(fn (Message $event) => $event->message['event'] === 'lead.opened');
         $this->assertSame($lead->created_at->getTimestamp(), $opened->created_at->getTimestamp());
     }
 

@@ -18,6 +18,7 @@ use Kanvas\Guild\Leads\Jobs\SummarizeLeadConversationJob;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
+use Kanvas\Guild\Leads\Services\LeadTimelineService;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Intelligence\FollowUp\Actions\WriteLeadStageChangeThreadMessageAction;
 use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
@@ -165,10 +166,8 @@ class LeadObserver
             new CreatePeopleSocialChannelsAction($lead->people, $lead)->execute();
         }
 
-        $this->recordTimelineEvent($lead, LeadTimelineEventEnum::OPENED);
-
-        if ($lead->closed_at !== null) {
-            $this->recordTimelineEvent($lead, LeadTimelineEventEnum::CLOSED, $lead->closed_at);
+        foreach (new LeadTimelineService()->datedEventsOf($lead) as [$event, $at]) {
+            $this->recordTimelineEvent($lead, $event, $at);
         }
 
         KnowledgeIndexRequested::dispatchIfEnabled($lead);
