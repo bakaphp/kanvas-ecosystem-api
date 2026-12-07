@@ -259,7 +259,7 @@ XML;
         $this->assertSame('vehicle_trade_id', CustomFieldEnum::TRADE_IN->value);
         $this->assertIsArray($tradeIn);
         $this->assertSame('1FTFW1E5XKFA00000', $tradeIn['vin']);
-        $this->assertSame('2019', $tradeIn['year']);
+        $this->assertSame(2019, $tradeIn['year']);
         $this->assertSame('Ford', $tradeIn['make']);
         $this->assertSame('F-150', $tradeIn['model']);
         $this->assertSame(45000, $tradeIn['mileage']);
