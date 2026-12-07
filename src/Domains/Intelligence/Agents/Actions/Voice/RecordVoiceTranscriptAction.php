@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RecordCallOutcomeAction;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -41,10 +42,11 @@ use function Sentry\captureException;
  * Runs after capture, so the caller usually has a person already. When they don't (capture failed
  * or never ran), one is created from the number, so the call is never lost; only a withheld number,
  * which names nobody, is skipped. When Kanvas placed the call for a named person (`$peopleId`), the
- * call goes on that person, see VoiceCallerLookupService::resolve(). The slug is the call's CallSid,
- * so a re-sent call saves nothing twice (and uploads no second file). A file the storage refuses is
- * reported and left out: the message still saves. No Message workflow fires: these are records of a
- * call that already happened, not messages to answer.
+ * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
+ * request (`$requestRef`) also tells them how it went. The slug is the call's CallSid, so a re-sent
+ * call saves nothing twice (and uploads no second file). A file the storage refuses is reported and
+ * left out: the message still saves. No Message workflow fires: these are records of a call that
+ * already happened, not messages to answer.
  * Best-effort: returns a structured result; never throws.
  */
 class RecordVoiceTranscriptAction
@@ -75,6 +77,7 @@ class RecordVoiceTranscriptAction
         private readonly array $keyQuestions = [],
         private readonly array $topics = [],
         private readonly ?int $peopleId = null,
+        private readonly ?string $requestRef = null,
     ) {
     }
 
@@ -155,6 +158,15 @@ class RecordVoiceTranscriptAction
                 $notes,
                 $turns
             );
+        }
+
+        // A call someone requested: they hear how it went (RecordCallOutcomeAction announces it once).
+        if ($this->requestRef !== null) {
+            // The runtime's summary header ends with the call's outcome: `[voice outbound <time> UTC, voicemail]`.
+            $outcome = $summary !== null && str_contains($summary, ', voicemail]')
+                ? RecordCallOutcomeAction::VOICEMAIL
+                : RecordCallOutcomeAction::ANSWERED;
+            new RecordCallOutcomeAction($people, $this->requestRef, $outcome, $summary)->execute();
         }
 
         return [

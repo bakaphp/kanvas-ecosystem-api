@@ -9,6 +9,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -21,14 +22,17 @@ use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
+use Kanvas\Intelligence\Agents\Actions\Voice\RecordVoiceTranscriptAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\RequestCallTool;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallStatusUrl;
 use Kanvas\Intelligence\Agents\RequestedCalls\Subjects\InvoiceCallSubject;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Notifications\RequestedCallOutcomeNotification;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
@@ -417,6 +421,92 @@ class RequestCallTest extends TestCase
         $this->assertSame('2026-11-28', $facts['due_date']);
         $this->assertSame('10', $facts['days_overdue']);
         $this->assertSame(ConfigurationEnum::VOICE_COLLECTIONS_AGENT_ID, $subject->defaultAgentSetting());
+    }
+
+    public function testThePlacedCallReportsItsStatusToASignedUrl(): void
+    {
+        $maria = $this->person('María', '8095550120');
+
+        $result = $this->request($maria);
+
+        Http::assertSent(fn (Request $request): bool => $request['callbacks']['status_url']
+            === CallStatusUrl::for($maria->getId(), $result['request_ref']));
+    }
+
+    public function testTheTranscriptTellsTheRequesterHowTheCallWent(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550121');
+        $placed = $this->request($maria);
+
+        $this->transcript($maria, $placed['request_ref'], '[voice outbound 2026-12-08 15:10 UTC, conversation] She will pay Friday.');
+
+        $entry = new CallRequestLog($maria->fresh())->find($placed['request_ref']);
+        $this->assertSame('answered', $entry['status']);
+        $this->assertStringContainsString('She will pay Friday.', $entry['summary']);
+        Notification::assertSentTo(
+            auth()->user(),
+            RequestedCallOutcomeNotification::class,
+            fn (RequestedCallOutcomeNotification $notification): bool => str_contains($notification->getData()['message'], 'She will pay Friday.')
+        );
+    }
+
+    public function testNoAnswerIsReportedFromTheCallStatus(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550122');
+        $placed = $this->request($maria);
+
+        $this->postJson(
+            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
+            ['call_id' => 'call_9', 'status' => 'failed', 'twilio_status' => 'no-answer']
+        )->assertNoContent();
+
+        $this->assertSame('no_answer', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testAVoicemailIsAnnouncedOnceThoughBothStatusAndTranscriptArrive(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550123');
+        $placed = $this->request($maria);
+
+        $this->postJson(
+            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
+            ['call_id' => 'call_9', 'status' => 'answered_machine', 'answered_by' => 'machine_end_beep']
+        )->assertNoContent();
+        $this->transcript($maria, $placed['request_ref'], '[voice outbound 2026-12-08 15:10 UTC, voicemail] Left a message.');
+
+        $entry = new CallRequestLog($maria->fresh())->find($placed['request_ref']);
+        $this->assertSame('voicemail', $entry['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testAForgedStatusUrlIsRefused(): void
+    {
+        $maria = $this->person('María', '8095550124');
+        $placed = $this->request($maria);
+        $url = CallStatusUrl::for($maria->getId(), $placed['request_ref']);
+
+        $this->postJson($url . 'x', ['status' => 'failed', 'twilio_status' => 'busy'])->assertForbidden();
+        $this->postJson(str_replace((string) $maria->getId(), '1', $url), ['status' => 'failed'])->assertForbidden();
+
+        $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+    }
+
+    private function transcript(People $people, string $requestRef, string $summary): void
+    {
+        new RecordVoiceTranscriptAction(
+            agent: $this->caller,
+            phone: '+1' . substr((string) $people->getAllPhones()->first()->value, -10),
+            callSid: 'CA' . uniqid(),
+            turns: [['role' => 'customer', 'text' => 'Hello?'], ['role' => 'agent', 'text' => 'Hi María.']],
+            direction: 'outbound',
+            summary: $summary,
+            peopleId: $people->getId(),
+            requestRef: $requestRef,
+        )->execute();
     }
 
     /**

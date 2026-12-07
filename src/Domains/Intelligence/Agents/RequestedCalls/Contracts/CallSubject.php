@@ -46,4 +46,9 @@ interface CallSubject
      * @return list<People>
      */
     public function people(): array;
+
+    /**
+     * Keep the call's outcome on the record (an invoice note), once per call.
+     */
+    public function recordOutcome(string $note): void;
 }

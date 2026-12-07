@@ -20,6 +20,24 @@ final class CallSubjects
     public const array TYPES = [InvoiceCallSubject::TYPE];
 
     /**
+     * The subject a stored request was about, or null when it had none or the record is gone.
+     *
+     * @param array<string, mixed>|null $reference `{type, id}` as CallSubject::reference() gave it
+     */
+    public static function fromReference(?array $reference, Apps $app, Companies $company): ?CallSubject
+    {
+        if (! isset($reference['type'], $reference['id'])) {
+            return null;
+        }
+
+        try {
+            return self::find((string) $reference['type'], (int) $reference['id'], $app, $company);
+        } catch (ValidationException) {
+            return null;
+        }
+    }
+
+    /**
      * @throws ValidationException for an unknown type or a record the company doesn't have
      */
     public static function find(

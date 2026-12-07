@@ -170,6 +170,8 @@ extend type Mutation @guardByAppKey {
         topics: [String!]
         "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
         people_id: ID
+        "The requested call this was (the call context's request_ref): whoever asked for it is told how it went."
+        request_ref: String
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@recordTranscript"

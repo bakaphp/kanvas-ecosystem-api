@@ -19,6 +19,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallStatusUrl;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
 use Silber\Bouncer\BouncerFacade as Bouncer;
@@ -169,6 +170,7 @@ class RequestCallAction
                 toNumber: $number,
                 context: ['people_id' => (string) $people->getId(), 'request_ref' => $requestRef],
                 idempotencyKey: $requestRef,
+                statusUrl: CallStatusUrl::for($people->getId(), $requestRef),
             )->execute();
         } catch (VoiceRuntimeUnreachableException) {
             // The runtime dials before it replies, so the call may be live: the entry stays (and
