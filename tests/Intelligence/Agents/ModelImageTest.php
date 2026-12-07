@@ -47,6 +47,18 @@ class ModelImageTest extends TestCase
         $this->assertSame('image/jpeg', FilesystemServices::detectMimeTypeFromBytes($image->bytes));
     }
 
+    /**
+     * ImageMagick's policy refuses a blob of 128 frames or more, and a screen recording saved as a GIF
+     * runs longer than that. The first frame is all the agent needs.
+     */
+    public function testALongAnimationIsSentAsItsFirstFrame(): void
+    {
+        $image = ModelImage::from($this->animatedGif(frames: 200), 'image/gif');
+
+        $this->assertNotNull($image);
+        $this->assertSame('image/jpeg', FilesystemServices::detectMimeTypeFromBytes($image->bytes));
+    }
+
     public function testBytesThatDoNotDecodeGiveNothing(): void
     {
         $this->assertNull(ModelImage::from("\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic", 'image/heic'));
@@ -74,6 +86,18 @@ class ModelImageTest extends TestCase
         } catch (ImagickException $e) {
             $this->markTestSkipped('This ImageMagick build decodes HEIC but cannot encode it: ' . $e->getMessage());
         }
+    }
+
+    /** Written by hand: ImageMagick cannot build a list this long under the same policy. */
+    private function animatedGif(int $frames): string
+    {
+        $frame = "\x21\xF9\x04\x00\x05\x00\x00\x00"
+            . "\x2C\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00";
+
+        return "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xFF\xFF\xFF"
+            . "\x21\xFF\x0BNETSCAPE2.0\x03\x01\x00\x00\x00"
+            . str_repeat($frame, $frames)
+            . "\x3B";
     }
 
     private function imageBlob(string $format): string
