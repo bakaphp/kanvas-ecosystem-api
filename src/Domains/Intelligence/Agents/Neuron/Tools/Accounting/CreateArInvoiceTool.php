@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Exceptions\ApprovalRequiredException;
@@ -409,15 +410,17 @@ class CreateArInvoiceTool extends Tool
     }
 
     /**
-     * An open invoice of the same amount for the same customer is the invoice; a second one is a duplicate. An
-     * approved draft whose action failed is still that invoice: the agent once rebuilt one and issued a second e-CF
-     * for the same work.
+     * A draft of the same amount for the same customer is the invoice, and so is one issued this month; a second
+     * one is a duplicate. An approved draft whose action failed is still that invoice: the agent once rebuilt one and
+     * issued a second e-CF for the same work. An unpaid invoice from an earlier month is not: a monthly fee bills the
+     * same amount every month.
      *
      * @param list<InvoiceLineData> $lineData
      */
     private function openInvoiceForTheSameAmount(Organization $customer, array $lineData, string $currency): ?Invoice
     {
         $total = $this->totalOf($lineData);
+        $today = Carbon::today();
 
         return Invoice::query()
             ->fromApp($this->app)
@@ -426,7 +429,21 @@ class CreateArInvoiceTool extends Tool
             ->where('customer_organization_id', $customer->getId())
             ->where('currency', $currency)
             ->where('document_type', DocumentTypeEnum::INVOICE->value)
-            ->whereIn('document_status', [InvoiceDocumentStatusEnum::DRAFT->value, InvoiceDocumentStatusEnum::ISSUED->value, InvoiceDocumentStatusEnum::SENT->value])
+            ->where(
+                fn (Builder $open): Builder => $open
+                    ->where('document_status', InvoiceDocumentStatusEnum::DRAFT->value)
+                    ->orWhere(
+                        fn (Builder $issued): Builder => $issued
+                            ->whereIn('document_status', [
+                                InvoiceDocumentStatusEnum::ISSUED->value,
+                                InvoiceDocumentStatusEnum::SENT->value,
+                            ])
+                            ->whereBetween('issued_date', [
+                                $today->copy()->startOfMonth()->toDateString(),
+                                $today->copy()->endOfMonth()->toDateString(),
+                            ])
+                    )
+            )
             ->whereBetween('total_native', [$total - 0.01, $total + 0.01])
             ->orderByDesc('id')
             ->first();
