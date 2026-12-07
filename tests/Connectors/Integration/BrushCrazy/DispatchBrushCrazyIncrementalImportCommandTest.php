@@ -22,6 +22,7 @@ use Kanvas\Workflow\Models\WorkflowAction;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\TestCase;
+use Throwable;
 
 /**
  * Serial: the cutover case writes an app setting, which lives in Redis and on `ecosystem` and is
@@ -130,6 +131,11 @@ final class DispatchBrushCrazyIncrementalImportCommandTest extends TestCase
 
         Exceptions::assertReported(
             fn (RuntimeException $e) => str_contains($e->getMessage(), 'failed for app ' . $this->kanvasApp->getId())
+                && str_contains($e->getMessage(), 'Import failed: ')
+                && ! str_contains($e->getMessage(), '#0 ')
+        );
+        Exceptions::assertReported(
+            fn (Throwable $e) => ! str_contains($e->getMessage(), 'failed for app ')
         );
     }
 
