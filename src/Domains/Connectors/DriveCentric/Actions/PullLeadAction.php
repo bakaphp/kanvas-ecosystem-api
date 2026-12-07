@@ -14,6 +14,7 @@ use Kanvas\Connectors\DriveCentric\Exceptions\DriveCentricException;
 use Kanvas\Connectors\DriveCentric\Services\LeadService;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadTradeIn;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadVehicleOfInterest;
 use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
 use Kanvas\Guild\Leads\Actions\SyncLeadByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadCandidate;
@@ -186,7 +187,10 @@ class PullLeadAction
                 $data['_vehicle_crm_id'] = $vehicleCrmId;
             }
 
-            $lead->set(CustomFieldEnums::VEHICLE_OF_INTEREST->value, $data);
+            $lead->set(
+                CustomFieldEnums::VEHICLE_OF_INTEREST->value,
+                LeadVehicleOfInterest::fromCrm($data)->toCustomField()
+            );
             new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::VEHICLE_OF_INTEREST)->execute();
         }
     }
