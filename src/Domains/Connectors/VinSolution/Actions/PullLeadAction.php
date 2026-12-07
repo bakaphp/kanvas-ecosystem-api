@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Kanvas\ActionEngine\Tasks\Models\TaskList;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadVehicleOfInterest;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as DataTransferObjectLead;
@@ -310,11 +311,9 @@ class PullLeadAction
                 $currentLead['LeadId']
             )->items);
 
-            if (
-                ! empty($vehicleOfInterest) &&
-                isset($vehicleOfInterest['year']) &&
-                $vehicleOfInterest['year'] > 0
-            ) {
+            $vehicle = LeadVehicleOfInterest::fromCrm(is_array($vehicleOfInterest) ? $vehicleOfInterest : []);
+
+            if (! $vehicle->isEmpty()) {
                 $inventoryType = strtolower($vehicleOfInterest['inventoryType'] ?? '');
                 $isUnknown = $inventoryType === 'unknown';
 
@@ -326,7 +325,10 @@ class PullLeadAction
                     }
                 }
 
-                $lead->set(CustomFieldEnum::VEHICLE_OF_INTEREST->value, $vehicleOfInterest);
+                $lead->set(
+                    CustomFieldEnum::VEHICLE_OF_INTEREST->value,
+                    LeadVehicleOfInterest::fromCrm($vehicleOfInterest)->toCustomField()
+                );
                 new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::VEHICLE_OF_INTEREST)->execute();
             }
 
