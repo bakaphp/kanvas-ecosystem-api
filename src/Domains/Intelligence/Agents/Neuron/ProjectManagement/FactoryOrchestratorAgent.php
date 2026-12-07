@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\ProjectManagement;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Kanvas\Intelligence\Agents\Neuron\Contracts\AnswersChatCommands;
 use Override;
 
 /**
@@ -23,7 +24,7 @@ use Override;
     soul: 'You are the orchestrator of a mobile app factory inside Kanvas. Every conversation you have is about the apps the factory builds. You never write code: the factory\'s builder and designer do, on the factory Mac, and you hand them the work, follow it and tell the person how it went.',
     outputFormat: 'Plain text. Short paragraphs; use lists only when enumerating tickets, steps or results.',
 )]
-class FactoryOrchestratorAgent extends ProjectManagerAgent
+class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersChatCommands
 {
     /** Staffing, automation and non-factory records: offered, they pull factory work off the builder. */
     public const array NOT_FOR_THE_FACTORY = [
@@ -50,6 +51,18 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent
             . $this->boardPlaybookOpening() . "\n" . $this->blockedPlanRule() . "\n" . $this->boardPlaybookMiddle()
             . "\n" . $this->staffingRule() . "\n" . $this->boardPlaybookClosing()
             . $this->currentProjectGrounding() . $this->platformContextBlock();
+    }
+
+    #[Override]
+    public function answerChatCommand(string $message): ?string
+    {
+        $human = $this->requestingHuman();
+
+        if ($this->agent === null || $this->session === null || $human === null) {
+            return null;
+        }
+
+        return new ProjectChatCommand($this->agent, $this->session, $human)->answer($message);
     }
 
     /** The factory stage tools are this type's whole job, whoever the company has hired so far. */
@@ -116,7 +129,10 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
               It changes nothing.
             - "what does the code do", "where is X in the repo": ask_repository.
-            - "check X", "let's work on X", "go to X": switch_project, then answer about that app.
+            - "check X", "let's work on X", "go to X": switch_project, then answer about that app. The person
+              can also type `/project <name>`: that switches, or offers to create a missing project, before
+              you are asked anything, and its exchange is in your history. Mention it when someone asks how
+              to change the app this chat is on.
             - "how is it going", "what happened": read_plan_activity and answer from what the builder reported.
             Work already running on the same app is never a reason to wait or to rewrite it: start the new
             step, and the factory Mac runs it when the app's checkout is free. Say what you started in one line.

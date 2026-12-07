@@ -361,6 +361,12 @@ Things that bite:
   a coding tool. `FactoryOrchestratorAgentTest` fails when its prompt or a kept tool's description names a
   dropped tool. A deployment moves its orchestrator by setting the agent's type after
   `kanvas:intelligence:sync-agent-types`.
+- **`/project <name>` in its chat switches the app the conversation is on, with no model call**
+  (`ProjectChatCommand`, through the kernel's `AnswersChatCommands` hook, which only a typed turn reaches). It
+  matches like `switch_project` (`ConversationProject::matching()`); a name nothing matches is offered as
+  "<Name> App" and created through `create_nervous_system_project` only when the next message is a yes, and any
+  other answer drops the offer. `/project` alone shows the current project and the list. The exchange is
+  logged to the transcript, so the model reads it next turn.
 - **A project remembers its app's repository** (`FactoryProjectSettingEnum::APP_REPO`, `factory_app_repo`): the
   first stage that names one records it, and every stage tool but the kickoff takes `repository` as
   optional after that (`StartsFactoryStage::startStage()`), so a mistyped folder name cannot send a step to
