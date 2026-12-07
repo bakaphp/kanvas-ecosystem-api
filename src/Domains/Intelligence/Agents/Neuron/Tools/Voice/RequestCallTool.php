@@ -95,7 +95,15 @@ class RequestCallTool extends Tool
             return $this->tenantContextMissingError('call request');
         }
 
-        if ($this->conversationHuman === null) {
+        // Email, scheduled and @mention turns hand over the agent's own user as the "human": nobody
+        // asked, so nothing is dialed, whatever that user's role.
+        $actingAgent = $this->contextAgent();
+        $requester = $this->conversationHuman;
+        if ($requester !== null && $actingAgent !== null && (int) $actingAgent->user_id === $requester->getId()) {
+            $requester = null;
+        }
+
+        if ($requester === null) {
             return [
                 'status' => 'refused',
                 'reason' => 'no_requester',
@@ -106,14 +114,19 @@ class RequestCallTool extends Tool
 
         try {
             $subject = $subject_type !== null && $subject_id !== null
-                ? CallSubjects::find($subject_type, $subject_id, $this->app, $this->company)
+                ? CallSubjects::find(
+                    $subject_type,
+                    $subject_id,
+                    $this->app,
+                    $this->company
+                )
                 : null;
         } catch (ValidationException $e) {
             return ['status' => 'refused', 'reason' => 'subject', 'message' => 'Nothing was dialed. ' . $e->getMessage()];
         }
 
         return new RequestCallAction(new CallRequest(
-            requester: $this->conversationHuman,
+            requester: $requester,
             app: $this->app,
             company: $this->company,
             reason: $reason,

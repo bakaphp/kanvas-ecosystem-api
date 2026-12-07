@@ -9,6 +9,7 @@ use Kanvas\Companies\Enums\ConfigurationEnum as CompaniesConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Throwable;
 
 /**
  * When a company's requested calls may be placed, in its timezone. In order: the company's
@@ -42,15 +43,19 @@ final class CallingHours
         $hours = $this->company->get(ConfigurationEnum::VOICE_CALLING_HOURS->value);
 
         if (! is_array($hours) && ! empty($this->company->get(CompaniesConfigurationEnum::WORKING_HOURS->value))) {
-            return $this->company->isWithinWorkingHours($now)
-                ? null
-                : "It's outside the company's business hours ({$this->timezone()}), so calls can't be placed now.";
+            try {
+                return $this->company->isWithinWorkingHours($now)
+                    ? null
+                    : "It's outside the company's business hours ({$this->timezone()}), so calls can't be placed now.";
+            } catch (Throwable) {
+                // Business hours that can't be read fall through to the default hours.
+            }
         }
 
         $hours = is_array($hours) ? [...self::DEFAULT_HOURS, ...$hours] : self::DEFAULT_HOURS;
         $days = array_map('intval', (array) $hours['days']);
-        $opens = (string) $hours['opens'];
-        $closes = (string) $hours['closes'];
+        $opens = self::normalize($hours['opens']) ?? self::DEFAULT_HOURS['opens'];
+        $closes = self::normalize($hours['closes']) ?? self::DEFAULT_HOURS['closes'];
         $time = $now->format('H:i');
 
         if (in_array($now->dayOfWeekIso, $days, true) && $time >= $opens && $time < $closes) {
@@ -59,6 +64,18 @@ final class CallingHours
 
         return "Calls can only be placed {$this->describeDays($days)} from {$opens} to {$closes} "
             . "({$this->timezone()}); it's {$now->format('l H:i')} there now.";
+    }
+
+    /**
+     * "9:00" and "09:00" alike as "09:00", so times compare as text; null for anything else.
+     */
+    private static function normalize(mixed $time): ?string
+    {
+        if (! is_string($time) || preg_match('/^([01]?\d|2[0-3]):([0-5]\d)$/', trim($time), $m) !== 1) {
+            return null;
+        }
+
+        return sprintf('%02d:%s', (int) $m[1], $m[2]);
     }
 
     /**

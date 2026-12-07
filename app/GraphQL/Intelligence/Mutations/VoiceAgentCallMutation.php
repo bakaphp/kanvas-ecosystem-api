@@ -45,9 +45,14 @@ class VoiceAgentCallMutation
     public function requestCall(mixed $root, array $args): array
     {
         $ctx = $this->actingContext();
-        $company = Companies::getById($ctx->company->getId());
+        $company = $ctx->company instanceof Companies ? $ctx->company : Companies::getById($ctx->company->getId());
         $subject = isset($args['subject_type'], $args['subject_id'])
-            ? CallSubjects::find((string) $args['subject_type'], (int) $args['subject_id'], $ctx->app, $company)
+            ? CallSubjects::find(
+                (string) $args['subject_type'],
+                (int) $args['subject_id'],
+                $ctx->app,
+                $company
+            )
             : null;
 
         return new RequestCallAction(new CallRequest(

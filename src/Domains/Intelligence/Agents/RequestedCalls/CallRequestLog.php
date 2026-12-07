@@ -9,11 +9,18 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum;
 
 /**
  * The calls requested to a person, kept on them (`voice_call_requests`), newest first. It answers
- * "was this person already called on request today" and lets the call's outcome find who asked.
+ * "was this person already reached on request today" and lets the call's outcome find who asked.
  */
 final class CallRequestLog
 {
     public const int MAX_ENTRIES = 20;
+
+    /** Written before dialing, so a status that arrives right away finds its request. */
+    public const string PLACING = 'placing';
+    public const string PLACED = 'placed';
+
+    /** Statuses that count toward the one-call-a-day limit: the call went out or reached someone. */
+    private const array REACHED = [self::PLACING, self::PLACED, 'answered', 'voicemail'];
 
     public function __construct(
         private readonly People $people,
@@ -31,14 +38,29 @@ final class CallRequestLog
     }
 
     /**
-     * The request placed on `$localDate` (Y-m-d, company time), if any.
+     * The request on `$localDate` (Y-m-d, company time) that is under way or reached the person, if
+     * any. Unanswered, busy and failed calls don't count: those can be tried again the same day.
      *
      * @return array<string, mixed>|null
      */
-    public function placedOn(string $localDate): ?array
+    public function reachedOn(string $localDate): ?array
     {
         foreach ($this->entries() as $entry) {
-            if (($entry['date'] ?? null) === $localDate) {
+            if (($entry['date'] ?? null) === $localDate && in_array($entry['status'] ?? null, self::REACHED, true)) {
+                return $entry;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function find(string $ref): ?array
+    {
+        foreach ($this->entries() as $entry) {
+            if (($entry['ref'] ?? null) === $ref) {
                 return $entry;
             }
         }
@@ -51,7 +73,54 @@ final class CallRequestLog
      */
     public function add(array $entry): void
     {
-        $entries = array_slice([$entry, ...$this->entries()], 0, self::MAX_ENTRIES);
-        $this->people->set(ConfigurationEnum::VOICE_CALL_REQUESTS->value, $entries);
+        $this->save([$entry, ...$this->entries()]);
+    }
+
+    /**
+     * Merge `$changes` into the request `$ref`, and set its status when given. With `$onlyIfStatus`
+     * nothing changes unless the request is in that status. False when nothing was changed.
+     *
+     * @param array<string, mixed> $changes
+     */
+    public function update(
+        string $ref,
+        array $changes,
+        ?string $onlyIfStatus = null,
+        ?string $status = null
+    ): bool {
+        $changed = false;
+        $entries = array_map(function (array $entry) use ($ref, $changes, $onlyIfStatus, $status, &$changed): array {
+            if (($entry['ref'] ?? null) !== $ref) {
+                return $entry;
+            }
+            if ($onlyIfStatus !== null && ($entry['status'] ?? null) !== $onlyIfStatus) {
+                return $entry;
+            }
+            $changed = true;
+
+            return $status === null ? [...$entry, ...$changes] : [...$entry, ...$changes, 'status' => $status];
+        }, $this->entries());
+
+        if ($changed) {
+            $this->save($entries);
+        }
+
+        return $changed;
+    }
+
+    public function remove(string $ref): void
+    {
+        $this->save(array_filter($this->entries(), fn (array $entry): bool => ($entry['ref'] ?? null) !== $ref));
+    }
+
+    /**
+     * @param array<int, array<string, mixed>> $entries
+     */
+    private function save(array $entries): void
+    {
+        $this->people->set(
+            ConfigurationEnum::VOICE_CALL_REQUESTS->value,
+            array_slice(array_values($entries), 0, self::MAX_ENTRIES)
+        );
     }
 }

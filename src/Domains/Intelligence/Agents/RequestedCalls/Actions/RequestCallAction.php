@@ -89,11 +89,12 @@ class RequestCallAction
 
         $today = $hours->now()->toDateString();
         $log = new CallRequestLog($people);
-        $earlier = $log->placedOn($today);
+        $earlier = $log->reachedOn($today);
         if ($earlier !== null) {
             return $this->refused(
                 'already_called_today',
-                "{$people->getDisplayName()} was already called on request today, at {$earlier['local_time']}. Try again tomorrow."
+                "{$people->getDisplayName()} was already called on request today, at {$earlier['local_time']}. "
+                    . 'Calls that went unanswered can be tried again; this one can be tried tomorrow.'
             );
         }
 
@@ -115,18 +116,7 @@ class RequestCallAction
         }
 
         $requestRef = 'call:' . LaravelStr::uuid()->toString();
-
-        try {
-            $placed = new PlaceOutboundVoiceCallAction(
-                agent: $agent,
-                toNumber: $number,
-                context: $this->callContext($people, $agent, $reason, $requestRef),
-                idempotencyKey: "call:{$people->getId()}:{$today}",
-            )->execute();
-        } catch (ValidationException $e) {
-            return $this->refused('runtime', 'The call could not be placed: ' . $e->getMessage());
-        }
-
+        // Written before dialing, so a status the runtime posts right away finds its request.
         $log->add([
             'ref' => $requestRef,
             'date' => $today,
@@ -136,9 +126,24 @@ class RequestCallAction
             'agent_id' => $agent->getId(),
             'reason' => $reason,
             'subject' => $subject?->reference(),
-            'call_id' => $placed['call_id'] ?? null,
-            'status' => 'placed',
+            'status' => CallRequestLog::PLACING,
         ]);
+
+        try {
+            $placed = new PlaceOutboundVoiceCallAction(
+                agent: $agent,
+                toNumber: $number,
+                context: $this->callContext($people, $agent, $reason, $requestRef),
+                idempotencyKey: $requestRef,
+            )->execute();
+        } catch (ValidationException $e) {
+            $log->remove($requestRef);
+
+            return $this->refused('runtime', 'The call could not be placed: ' . $e->getMessage());
+        }
+
+        // Only while still placing: a status that already ended it stays.
+        $log->update($requestRef, ['call_id' => $placed['call_id'] ?? null], onlyIfStatus: CallRequestLog::PLACING, status: CallRequestLog::PLACED);
 
         return [
             'status' => 'placed',
@@ -150,24 +155,29 @@ class RequestCallAction
     }
 
     /**
-     * An admin, or someone holding the ability, in the app's Bouncer scope. Bouncer caches
-     * abilities per process, so a refusal is checked once more after a refresh, the way admin
-     * tools do: a grant made seconds ago must work.
+     * A person (never the company's AI user) who is an admin or owner, or holds the ability, in the
+     * scope of the requester's app: on a voice call the process scope is the runtime key's app, which
+     * can be another one. Bouncer caches abilities per process, so a refusal is checked once more
+     * after a refresh, the way admin tools do: a grant made seconds ago must work.
      */
     private function requesterMayCall(): bool
     {
         $requester = $this->request->requester;
-        if ($requester->isAdmin()) {
-            return true;
+        $aiUserId = $this->request->company->get(ConfigurationEnum::AI_AGENT_USER_ID->value);
+        if ($aiUserId !== null && (int) $aiUserId === $requester->getId()) {
+            return false;
         }
 
-        Bouncer::scope()->to(RolesEnums::getScope($this->request->app));
-        if ($requester->can(AgentAbilityEnum::REQUEST_VOICE_CALLS->value)) {
-            return true;
-        }
-        Bouncer::refreshFor($requester);
+        return Bouncer::scope()->onceTo(RolesEnums::getScope($this->request->app), function () use ($requester): bool {
+            $allowed = fn (): bool => $requester->isAn(RolesEnums::ADMIN->value, RolesEnums::OWNER->value)
+                || $requester->can(AgentAbilityEnum::REQUEST_VOICE_CALLS->value);
+            if ($allowed()) {
+                return true;
+            }
+            Bouncer::refreshFor($requester);
 
-        return $requester->can(AgentAbilityEnum::REQUEST_VOICE_CALLS->value);
+            return $allowed();
+        });
     }
 
     /**

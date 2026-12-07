@@ -45,6 +45,7 @@ class RequestCallTest extends TestCase
     private Apps $testApp;
     private Companies $company;
     private Agent $caller;
+    private bool $runtimeRefuses = false;
 
     protected function setUp(): void
     {
@@ -54,7 +55,9 @@ class RequestCallTest extends TestCase
             'kanvas.voice_runtime.url' => 'https://voice.test',
             'kanvas.voice_runtime.api_token' => 'runtime-token',
         ]);
-        Http::fake(['*/outbound' => Http::response(['call_id' => 'call_9', 'status' => 'queued'], 202)]);
+        Http::fake(['*/outbound' => fn () => $this->runtimeRefuses
+            ? Http::response(['error' => 'unavailable'], 500)
+            : Http::response(['call_id' => 'call_9', 'status' => 'queued'], 202)]);
 
         $this->testApp = app(Apps::class);
         $this->company = Companies::getById(auth()->user()->getCurrentCompany()->getId());
@@ -62,6 +65,7 @@ class RequestCallTest extends TestCase
         $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, $this->caller->getId());
         $this->company->del(ConfigurationEnum::VOICE_CALLING_HOURS->value);
         $this->company->del('work_hours');
+        $this->company->del(ConfigurationEnum::AI_AGENT_USER_ID->value);
 
         // A Tuesday at 10:00 in the company's timezone: inside the default calling hours.
         $this->travelTo(Carbon::parse('2026-12-08 10:00', new CallingHours($this->company)->timezone()));
@@ -93,7 +97,7 @@ class RequestCallTest extends TestCase
 
             return $request['to'] === '+18095550102'
                 && $request['run_spec']['agent_id'] === $this->caller->uuid
-                && $request['idempotency_key'] === "call:{$maria->getId()}:2026-12-08"
+                && $request['idempotency_key'] === $result['request_ref']
                 && $context['people_id'] === (string) $maria->getId()
                 && $context['request_ref'] === $result['request_ref']
                 && str_contains($context['call_brief'], 'follow up on her quote');
@@ -115,6 +119,65 @@ class RequestCallTest extends TestCase
         $this->assertSame('refused', $second['status']);
         $this->assertSame('already_called_today', $second['reason']);
         Http::assertSentCount(1);
+    }
+
+    public function testAnUnansweredCallCanBeTriedAgainTheSameDay(): void
+    {
+        $maria = $this->person('María', '8095550114');
+        $first = $this->request($maria);
+        new CallRequestLog($maria)->update($first['request_ref'], [], status: 'no_answer');
+
+        $second = $this->request($maria);
+
+        $this->assertSame('placed', $second['status']);
+        Http::assertSentCount(2);
+    }
+
+    public function testACallTheRuntimeRefusedLeavesNoEntry(): void
+    {
+        $this->runtimeRefuses = true;
+        $maria = $this->person('María', '8095550115');
+
+        $result = $this->request($maria);
+
+        $this->assertSame('runtime', $result['reason']);
+        $this->assertSame([], new CallRequestLog($maria->fresh())->entries());
+    }
+
+    public function testTheCompanysAiUserCantAskForACall(): void
+    {
+        $this->company->set(ConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
+
+        try {
+            $result = $this->request($this->person('María', '8095550116'));
+        } finally {
+            // Company settings are cached past the test's transaction.
+            $this->company->del(ConfigurationEnum::AI_AGENT_USER_ID->value);
+        }
+
+        $this->assertSame('not_allowed', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testATurnRunByTheAgentItselfPlacesNothing(): void
+    {
+        $agent = $this->callingAgent('Email agent');
+        $agent->user_id = auth()->user()->getId();
+        $tool = new RequestCallTool();
+        $tool->withContext($this->testApp, $this->company, auth()->user(), $agent);
+        $tool->forConversationHuman(auth()->user());
+
+        $result = $tool('follow up', $this->person('María', '8095550117')->getId(), confirmed: true);
+
+        $this->assertSame('no_requester', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testCallingHoursWithoutALeadingZeroWork(): void
+    {
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_HOURS->value, ['days' => [2], 'opens' => '9:00', 'closes' => '18:00']);
+
+        $this->assertNull(new CallingHours($this->company)->refusal());
     }
 
     public function testDoNotContactIsNeverCalled(): void
