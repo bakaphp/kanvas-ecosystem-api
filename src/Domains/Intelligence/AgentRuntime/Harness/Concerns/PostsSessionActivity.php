@@ -36,6 +36,12 @@ trait PostsSessionActivity
         }
 
         $this->postToPlan($session, '🔧 ' . $text, 'coding_progress');
+
+        // The person watching an attended job follows it through these notes, the way the opencode
+        // console shows them: its own words, as they come.
+        if ($session->isAttended()) {
+            $this->postToChat($session, $text);
+        }
     }
 
     protected function postQuestion(AgentTaskSession $session, HarnessQuestion $question): void
@@ -79,7 +85,7 @@ trait PostsSessionActivity
     /** A task run is a chat nobody types into: an ask left there is never answered. */
     private function somebodyIsInTheChat(AgentTaskSession $session): bool
     {
-        return $session->isChat() && ! $session->isTaskRun();
+        return $session->isAttended() || ($session->isChat() && ! $session->isTaskRun());
     }
 
     /**
@@ -198,7 +204,7 @@ trait PostsSessionActivity
             return;
         }
 
-        $channelId = $session->chatSession?->channel_id;
+        $channelId = ($session->chatSession ?? $session->attendedSession)?->channel_id;
 
         if ($channelId === null) {
             return;

@@ -73,8 +73,8 @@ class CollectSessionScreenshotsAction
     {
         $stored = [];
 
-        foreach ($this->listScreenshots($client, $workspace) as $remote) {
-            $local = TempFile::path('png');
+        foreach ($this->listFiles($client, $workspace) as $remote) {
+            $local = TempFile::path(pathinfo($remote, PATHINFO_EXTENSION) ?: 'bin');
 
             // Per file: one upload that fails must not discard the ones already stored.
             try {
@@ -99,15 +99,48 @@ class CollectSessionScreenshotsAction
      *
      * @return list<string>
      */
-    private function listScreenshots(SshClient $client, string $workspace): array
+    private function listFiles(SshClient $client, string $workspace): array
     {
+        $names = implode(' -o ', array_map(
+            static fn (string $extension): string => "-name '*." . $extension . "'",
+            array_keys($this->mimeTypes())
+        ));
+
         $output = $client->exec(
-            'find ' . escapeshellarg($workspace . '/' . self::DIRECTORY) . " -maxdepth 1 -type f -name '*.png'"
-            . ' -size -' . (int) (self::MAX_BYTES / 1024 + 1) . 'k 2>/dev/null | sort | head -n ' . self::MAX_FILES,
+            'find ' . escapeshellarg($workspace . '/' . $this->directory())
+            . ' -maxdepth 1 -type f \\( ' . $names . ' \\)'
+            . ' -size -' . (int) ($this->maxBytes() / 1024 + 1) . 'k 2>/dev/null | sort | head -n ' . $this->maxFiles(),
             60
         );
 
         return array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $output) ?: [])));
+    }
+
+    /**
+     * The collector's spec, one method each so another kind of file (a browser job's `out/`) is a
+     * subclass, not a second copy of the transfer.
+     */
+    protected function directory(): string
+    {
+        return self::DIRECTORY;
+    }
+
+    /**
+     * @return array<string, string> extension => mime type
+     */
+    protected function mimeTypes(): array
+    {
+        return ['png' => 'image/png'];
+    }
+
+    protected function maxFiles(): int
+    {
+        return self::MAX_FILES;
+    }
+
+    protected function maxBytes(): int
+    {
+        return self::MAX_BYTES;
     }
 
     protected function openSshClient(): ?SshClient
@@ -123,7 +156,8 @@ class CollectSessionScreenshotsAction
             new UploadedFile(
                 path: $localPath,
                 originalName: $name,
-                mimeType: 'image/png',
+                mimeType: $this->mimeTypes()[strtolower(pathinfo($name, PATHINFO_EXTENSION))]
+                    ?? 'application/octet-stream',
                 test: true
             ),
             $user

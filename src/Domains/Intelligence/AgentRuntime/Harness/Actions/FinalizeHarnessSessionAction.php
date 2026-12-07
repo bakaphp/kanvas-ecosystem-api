@@ -13,6 +13,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingOutcomeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\VerifyHarnessDiffJob;
@@ -57,7 +58,9 @@ class FinalizeHarnessSessionAction
         $status = $this->resolveStatus();
         $resuming = $this->session->harnessStatus() === HarnessStatusEnum::VERIFYING_DIFF;
 
-        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming) {
+        // An attended job has no repository to leave notes about, and its answer is already in the
+        // conversation: asking for a handoff would only buy one more paid turn.
+        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended()) {
             $this->captureHandoff();
         }
 
@@ -168,7 +171,9 @@ class FinalizeHarnessSessionAction
      */
     private function completedOutcome(HarnessDiff $diff): CodingOutcome
     {
-        if ($diff->isEmpty() && ! $this->session->expectsChanges()) {
+        // A browser job's files are its result, not a change awaiting approval: it has no repository to
+        // push them to.
+        if (! $this->session->expectsChanges() && ($diff->isEmpty() || $this->session->isAttended())) {
             return CodingOutcome::ran($diff);
         }
 
@@ -283,10 +288,12 @@ class FinalizeHarnessSessionAction
             return;
         }
 
-        $title = $outcome->kind->headline();
+        $browserResult = $this->session->isAttended() && $outcome->kind === CodingOutcomeEnum::RAN;
+        $title = $browserResult ? '✅ Done' : $outcome->kind->headline();
 
-        $detail = match ($status) {
-            HarnessStatusEnum::COMPLETED => 'Changes: ' . $diff->summary()
+        $detail = match (true) {
+            $browserResult => 'Its answer is in its notes above; what it saved is attached.',
+            $status === HarnessStatusEnum::COMPLETED => 'Changes: ' . $diff->summary()
                 . ($diff->isEmpty() ? '' : "\n" . implode("\n", array_map(
                     static fn (string $path): string => '· ' . $path,
                     $diff->paths()
@@ -296,40 +303,49 @@ class FinalizeHarnessSessionAction
         };
 
         $screenshots = new CollectSessionScreenshotsAction($this->session)->execute();
-        $body = $title . "\n\n" . $detail . $this->screenshotLines($screenshots) . "\n\n" . $this->costLine();
+        $files = $this->session->isAttended()
+            ? new CollectSessionOutputFilesAction($this->session)->execute()
+            : [];
 
-        $this->attachScreenshots($this->announceCodingResult($plan, $title, $body), $screenshots);
+        $body = $title . "\n\n" . $detail
+            . $this->fileLines('Files', $files)
+            . $this->fileLines('Screenshots', $screenshots)
+            . "\n\n" . $this->costLine();
+
+        $message = $this->announceCodingResult($plan, $title, $body);
+        $this->attachFiles($message, $files, 'output');
+        $this->attachFiles($message, $screenshots, 'screenshot');
     }
 
     /**
-     * @param list<Filesystem> $screenshots
+     * @param list<Filesystem> $files
      */
-    private function screenshotLines(array $screenshots): string
+    private function fileLines(string $heading, array $files): string
     {
-        if ($screenshots === []) {
+        if ($files === []) {
             return '';
         }
 
-        return "\n\nScreenshots:\n" . implode("\n", array_map(
+        return "\n\n" . $heading . ":\n" . implode("\n", array_map(
             static fn (Filesystem $file): string => '· ' . $file->name . ' — ' . $file->url,
-            $screenshots
+            $files
         ));
     }
 
     /**
      * On the board message as real attachments, so the files show in the thread and not only as links.
      *
-     * @param list<Filesystem> $screenshots
+     * @param list<Filesystem> $files
      */
-    private function attachScreenshots(?Message $message, array $screenshots): void
+    private function attachFiles(?Message $message, array $files, string $fieldName): void
     {
         if ($message === null) {
             return;
         }
 
-        foreach ($screenshots as $file) {
+        foreach ($files as $file) {
             try {
-                $message->addFile($file, 'screenshot');
+                $message->addFile($file, $fieldName);
             } catch (Throwable $e) {
                 report($e);
             }

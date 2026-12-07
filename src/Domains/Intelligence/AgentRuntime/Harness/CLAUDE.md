@@ -381,6 +381,34 @@ Things that bite:
   minute and `ReportFactoryProblemsAction` posts crashes and lost devices/Metro; mid-turn it also steers
   the agent, between turns it does not (that would start a paid turn).
 
+## Browser jobs: a conversation talks to opencode
+
+An agent with `CODING_BROWSER_PROFILE` (`Support\AgentBrowserProfile`) has a browser: every session of
+it gets a Playwright MCP server in its `opencode.json` (`Connectors\OpenCode\DataTransferObject\AgentBrowser`),
+and the agent gets `run_browser_job` (`RequiresAgentBrowser`, dropped by `MergesRegisteredTools` for any
+other agent). The value is the Chrome profile directory on the agent's **host** machine (`Default`,
+`Profile 1`); a container machine gets nothing.
+
+- **Kanvas attaches, it never launches.** `playwright-mcp --extension` drives the Chrome a person keeps open
+  and logged in, through the Playwright Extension installed in that profile. Launching our own Chrome
+  cannot read the person's logins (Playwright starts it with `--use-mock-keychain`).
+- **`--user-data-dir` is required.** The launchd job's `HOME` is the agent's `.home`, and Playwright finds
+  Chrome's folder through `HOME`; without it every call is "Playwright Extension not found".
+- **The token is referenced, never copied**: `{file:<root>/.kanvas-browser/token}`, resolved by opencode
+  when it starts the server. A missing file resolves to empty and the extension asks for a click.
+- **The machine, once, by a person**: Chrome, `npm i -g @playwright/mcp` (binary `playwright-mcp`), the
+  profile logged in, the extension installed in it, its token in that file.
+
+A browser job is **attended** (`attended_session_id`, the conversation it was started from):
+
+| | |
+|---|---|
+| the person's messages | `AgentChatKernel` → `RelayToAttendedJobAction` while the job is live (never for an unattended or private turn): `stop` cancels (`CancelHarnessSessionAction`), anything else goes through `RelayMessageToSessionAction`, the factory chat's relay too |
+| its notes and questions | narration and asks go to the conversation (`PostsSessionActivity`), the plan's origin bound from the attended session |
+| cadence | polled every 10 s (`PollHarnessSessionJob::intervalFor()`); the time limit still counts minutes |
+| live steps | `RelayHarnessEventsJob` on its own `coding-stream` queue follows `/api/event` over SSH in ~50 s windows and broadcasts `agent.chat.activity` (`HarnessEventTranslator`); transient, the poller stays the record |
+| the end | no handoff turn, `RAN` even with files (nothing to push), `out/*` attached (`CollectSessionOutputFilesAction`) |
+
 ## The `coding` queue is not optional
 
 `LaunchTaskSessionJob`, `PollHarnessSessionJob` and `VerifyHarnessDiffJob` ride a queue of their own,
@@ -574,6 +602,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `CODING_ALLOW_TRUNK_PUSH` | no | Off by default. The only way a push reaches main/master/develop/... |
 | `CODING_GIT_AUTHOR_NAME` / `_EMAIL` | no | Commit author + committer; default `{agent name} <agent@kanvas.dev>`. Set when a deploy platform (Vercel) blocks commits from an email no team member owns: any email via the admin command `kanvas:coding:git-identity`, or the agent's `set_coding_commit_identity` tool, which can only pick the requesting human (`requestingHuman()`, never the agent's own user) or reset — it deliberately takes no email input. The host's `git config` is never consulted — the push passes `-c user.*` on every commit. |
 | `CODING_SYSTEM_PROMPT` | no | Appended to the agent document. |
+| `CODING_BROWSER_PROFILE` | no | Chrome profile directory on the agent's host machine. Set, its sessions get the Playwright MCP and it gets `run_browser_job`. See "Browser jobs". |
 | `CODING_CONTAINER_PORT` / `_PASSWORD` | never set by hand | Written by the provisioner. On a host machine the port is the launchd job's loopback port. |
 
 **Run-only jobs.** `agent_task_sessions.expects_changes` (default true) is set at dispatch — the PM

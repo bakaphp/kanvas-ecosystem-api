@@ -83,6 +83,11 @@ class DispatchHarnessTaskAction
          * screenshot — so an empty diff completes instead of failing and retrying.
          */
         private readonly bool $expectsChanges = true,
+        /**
+         * The job reports to `$session`, the conversation it was asked in, and hears it while live
+         * (`run_browser_job`). Off, it reports only through its plan, as coding jobs do.
+         */
+        private readonly bool $attended = false,
     ) {
     }
 
@@ -241,12 +246,14 @@ class DispatchHarnessTaskAction
         $session->repo_slug = $this->repoSlug();
         $session->status = HarnessStatusEnum::STARTING->value;
         $session->expects_changes = $this->expectsChanges;
+        $session->attended_session_id = $this->attended ? $this->session?->getId() : null;
         $resolver = new CodingModelResolver($app, $this->agent);
         $session->provider = $resolver->provider();
         $session->model = $resolver->model();
 
         if ($this->retryOf !== null) {
             $session->retry_of_session_id = $this->retryOf->getId();
+            $session->attended_session_id = $this->retryOf->attended_session_id;
             // The same model unless the tenant named a fallback: an empty run is more often the prompt
             // or the runtime than the model, and a second session already costs a full run.
             $session->model = $resolver->fallbackModel() ?? $this->retryOf->model ?? $session->model;
