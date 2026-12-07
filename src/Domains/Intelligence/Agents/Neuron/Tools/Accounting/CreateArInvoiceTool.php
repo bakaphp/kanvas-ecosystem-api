@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
+use Baka\Support\Money;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
@@ -31,6 +32,7 @@ use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\PaymentTerms\Models\PaymentTerm;
 use Kanvas\Scribe\Quotes\Enums\QuoteStatusEnum;
 use Kanvas\Scribe\Quotes\Models\Quote;
+use Kanvas\Scribe\Support\DocumentTotals;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -468,12 +470,11 @@ class CreateArInvoiceTool extends Tool
             'invoice_id' => $invoice->getId(),
             'invoice_status' => $invoice->document_status->value,
             'message' => sprintf(
-                '%s already has invoice %d for %s %s, %s Nothing was created: a second invoice for the same work bills '
+                '%s already has invoice %d for %s, %s Nothing was created: a second invoice for the same work bills '
                 . 'the customer twice. Work with that invoice.',
                 $customer,
                 $invoice->getId(),
-                number_format((float) $invoice->total_native, 2, '.', ''),
-                $invoice->currency,
+                Money::format((float) $invoice->total_native, $invoice->currency),
                 $state
             ),
         ];
@@ -484,10 +485,7 @@ class CreateArInvoiceTool extends Tool
      */
     private function totalOf(array $lineData): float
     {
-        return round(array_sum(array_map(
-            fn (InvoiceLineData $line): float => $line->quantity * $line->unit_price_native - $line->discount_amount_native + $line->tax_amount_native,
-            $lineData
-        )), 2);
+        return DocumentTotals::ofLines($lineData, 1.0)[0]['total'];
     }
 
     /**
