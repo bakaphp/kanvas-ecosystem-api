@@ -23,6 +23,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningStep;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -705,6 +706,57 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         );
     }
 
+    /** A native build is one ten-minute step: the chat was told "Not moving" while iOS compiled. */
+    public function testACommandStillRunningIsWorkNotStuck(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(
+            HarnessStatusEnum::RUNNING,
+            [
+                'endpoint' => 'http://127.0.0.1:4097',
+                'last_message_at' => now()->subMinutes(5)->getTimestampMs(),
+            ],
+            running: $this->tickRunning('shell', minutesAgo: 4, activity: 'running `.kanvas/device app --env prod`'),
+        );
+
+        $this->assertStringContainsString('Still working on it', $content);
+        $this->assertStringNotContainsString('Not moving', $content);
+        $this->assertStringContainsString(
+            'running `.kanvas/device app --env prod` for 4 min on "Audit the template"',
+            $content
+        );
+    }
+
+    public function testAnExecuteCallPastItsLimitIsStillCalledStuck(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(
+            HarnessStatusEnum::RUNNING,
+            [
+                'endpoint' => 'http://127.0.0.1:4097',
+                'last_message_at' => now()->subMinutes(5)->getTimestampMs(),
+            ],
+            running: $this->tickRunning(
+                RecoverSilentHarnessRunAction::EXECUTE_TOOL,
+                minutesAgo: RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES + 1,
+                activity: 'running code',
+            ),
+        );
+
+        $this->assertStringContainsString('Not moving right now', $content);
+    }
+
+    public function testTheRunningCommandIsForgottenOnceItReturns(): void
+    {
+        [$plan] = $this->plannedInAConversation();
+        [, $run] = $this->factoryStepWithItsRun($plan);
+        $runSession = $this->runSession($run, HarnessStatusEnum::RUNNING, ['endpoint' => 'http://127.0.0.1:4097']);
+
+        RunningStep::record($runSession, $this->tickRunning('shell', minutesAgo: 2, activity: 'running `yarn test`'));
+        $this->assertSame('running `yarn test`', RunningStep::of($runSession)?->activity);
+
+        RunningStep::record($runSession, new HarnessTick(HarnessStatusEnum::RUNNING, new HarnessUsage()));
+        $this->assertNull(RunningStep::of($runSession));
+    }
+
     public function testARunWhoseHungStepWasCutSaysSo(): void
     {
         $content = $this->stillWorkingUpdateWhileTheRunIs(
@@ -923,11 +975,16 @@ final class PlanReportsBackToTheConversationTest extends TestCase
     private function stillWorkingUpdateWhileTheRunIs(
         HarnessStatusEnum $status,
         array $runAttributes,
-        ?int $nudgedMinutesAgo = null
+        ?int $nudgedMinutesAgo = null,
+        ?HarnessTick $running = null
     ): string {
         [$plan, $pm, $session] = $this->plannedInAConversation();
         [, $run] = $this->factoryStepWithItsRun($plan);
         $runSession = $this->runSession($run, $status, $runAttributes);
+
+        if ($running !== null) {
+            RunningStep::record($runSession, $running);
+        }
 
         if ($nudgedMinutesAgo !== null) {
             $runSession->set(RecoverSilentHarnessRunAction::NUDGED_AT, now()->subMinutes($nudgedMinutesAgo)->getTimestampMs());
@@ -938,6 +995,17 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         new PostStillWorkingUpdateJob($session)->handle();
 
         return (string) $this->lastMessageOn($session->channel_id)?->message['content'];
+    }
+
+    private function tickRunning(string $tool, int $minutesAgo, string $activity): HarnessTick
+    {
+        return new HarnessTick(
+            status: HarnessStatusEnum::RUNNING,
+            usage: new HarnessUsage(),
+            activity: $activity,
+            runningTool: $tool,
+            runningToolSince: now()->subMinutes($minutesAgo)->getTimestamp(),
+        );
     }
 
     private function runningTask(Plan $plan, int $startedMinutesAgo): Task

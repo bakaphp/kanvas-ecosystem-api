@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningStep;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -135,6 +136,20 @@ class PostStillWorkingUpdateJob implements ShouldQueue
                 );
             }
 
+            $running = $runSession !== null ? RunningStep::of($runSession) : null;
+
+            if ($running !== null && ! $this->isHung($running)) {
+                return sprintf(
+                    '• %s: %s, %s for %d min%s%s',
+                    (string) $plan->title,
+                    $agent,
+                    $running->activity,
+                    $running->minutes(),
+                    $on,
+                    $soFar
+                );
+            }
+
             $quiet = $runSession?->minutesSinceLastMessage();
 
             if ($quiet !== null && $quiet >= intdiv(self::SILENT_SECONDS, 60)) {
@@ -164,6 +179,16 @@ class PostStillWorkingUpdateJob implements ShouldQueue
             : "⏳ Still working on it. I'll tell you here when it's done.";
 
         return $header . "\n" . $lines->implode("\n");
+    }
+
+    /**
+     * A command still running is work, however long since the last step: a native build is one step of ten
+     * minutes. Only an `execute` call past its limit is hung, and the silence guard cuts it.
+     */
+    private function isHung(RunningStep $running): bool
+    {
+        return $running->tool === RecoverSilentHarnessRunAction::EXECUTE_TOOL
+            && $running->minutes() >= RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES;
     }
 
     private function sessionOf(Task $run): ?AgentTaskSession

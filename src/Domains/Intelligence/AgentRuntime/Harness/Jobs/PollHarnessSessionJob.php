@@ -30,6 +30,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningStep;
 use Throwable;
 
 /**
@@ -86,6 +87,7 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         new AbsorbHarnessTickAction($session, $tick)->execute();
+        RunningStep::record($session, $tick);
 
         if ($this->stopForSubstitutedModel($session, $tick)) {
             return;
