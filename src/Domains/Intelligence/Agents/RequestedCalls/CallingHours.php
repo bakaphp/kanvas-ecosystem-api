@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\RequestedCalls;
 
+use Baka\Support\DateHelper;
 use Illuminate\Support\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompaniesConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
@@ -78,18 +79,15 @@ final class CallingHours
 
     /**
      * "9:00" and "09:00" alike as "09:00", so times compare as text, and "24:00" for the end of the
-     * day; null for anything else.
+     * day; null for anything that isn't a time.
      */
     private static function normalize(mixed $time): ?string
     {
-        if (is_string($time) && trim($time) === '24:00') {
-            return '24:00';
-        }
-        if (! is_string($time) || preg_match('/^([01]?\d|2[0-3]):([0-5]\d)$/', trim($time), $m) !== 1) {
+        if (! is_string($time)) {
             return null;
         }
 
-        return sprintf('%02d:%s', (int) $m[1], $m[2]);
+        return trim($time) === '24:00' ? '24:00' : DateHelper::normalizeTime(trim($time), 'H:i');
     }
 
     /**
