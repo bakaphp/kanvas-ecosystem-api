@@ -354,3 +354,16 @@ WHERE p.companies_id = :company_id AND p.apps_id = :app_id AND pc.contacts_types
 ```
 
 then `php artisan kanvas:sales-assist-sync-channels {app_id} {company_id} {agent_id}`.
+
+## A deal's outcome on the lead
+
+Two receivers take Zoho deal changes, and a tenant wires each one from its own Zoho workflow rule:
+
+| Receiver action | Writes | Fires when |
+|---|---|---|
+| `Zoho Deal Updates Lead Status` | the lead: status = deal `Stage`, `agent_notes`, `uw_notes` and description (appended, never replaced), `ZOHO_DEAL_AMOUNT`, `ZOHO_DEAL_CLOSING_DATE` | the rule's trigger fields change |
+| `Zoho Deal Webhook` | the Kanvas deal (`PullZohoDealAction`): mapped fields, `ZOHO_DEAL_RAW`, attachments | the rule's trigger fields change |
+
+A Kanvas deal is only as fresh as the last call to `Zoho Deal Webhook`, so read a deal's outcome (won,
+funded amount, closing date) from the lead. Add `Amount` and `Closing_Date` to the Zoho rule's trigger
+fields, or an amount entered after the stage moved never reaches Kanvas.

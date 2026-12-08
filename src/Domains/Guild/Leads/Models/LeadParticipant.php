@@ -6,9 +6,11 @@ namespace Kanvas\Guild\Leads\Models;
 
 use Baka\Traits\NoAppRelationshipTrait;
 use Baka\Traits\NoCompanyRelationshipTrait;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Models\PeopleRelationship;
+use Kanvas\Guild\Leads\Observers\LeadParticipantObserver;
 use Kanvas\Guild\Models\BaseModel;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 
@@ -19,6 +21,7 @@ use Kanvas\Workflow\Traits\CanUseWorkflow;
  * @property int $peoples_id
  * @property int $participants_types_id
  */
+#[ObservedBy([LeadParticipantObserver::class])]
 class LeadParticipant extends BaseModel
 {
     use NoAppRelationshipTrait;

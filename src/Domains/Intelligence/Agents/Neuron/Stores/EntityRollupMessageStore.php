@@ -66,6 +66,7 @@ class EntityRollupMessageStore extends KanvasMessageStore
         LeadMessageTypeEnum::INTERNAL->value,
         LeadMessageTypeEnum::CONVERSATION_SUMMARY->value,
         AgentMessageTypeEnum::AGENT_SUMMARY->value,
+        LeadMessageTypeEnum::LEAD_EVENT->value,
     ];
 
     public function __construct(

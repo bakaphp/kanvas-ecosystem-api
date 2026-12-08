@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\Intelligence;
 
+use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Organizations\Models\OrganizationPeople;
@@ -437,6 +438,25 @@ class QuoteAgentToolsTest extends ScribeTestCase
 
         $other = $invoice->__invoke(customer_name: 'Twice Billed Co', memo: 'Hosting', amount: 80.0);
         $this->assertTrue($other['created'], 'a different amount is other work');
+    }
+
+    public function test_create_ar_invoice_bills_the_same_amount_again_when_last_months_is_unpaid(): void
+    {
+        $this->seedTestOrganization('Monthly Fee Co');
+        $invoice = new CreateArInvoiceTool()->withContext($this->kanvasApp, $this->company, static::$cachedUser);
+        $october = $invoice->__invoke(customer_name: 'Monthly Fee Co', memo: 'Hosting October', amount: 300.0);
+        Invoice::query()->whereKey($october['invoice_id'])->update([
+            'document_status' => InvoiceDocumentStatusEnum::ISSUED->value,
+            'issued_date' => Carbon::today()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+        ]);
+
+        $november = $invoice->__invoke(customer_name: 'Monthly Fee Co', memo: 'Hosting November', amount: 300.0);
+
+        $this->assertTrue($november['created'], json_encode($november));
+        $this->assertNotSame($october['invoice_id'], $november['invoice_id']);
+
+        $again = $invoice->__invoke(customer_name: 'Monthly Fee Co', memo: 'Hosting November again', amount: 300.0);
+        $this->assertSame('duplicate_invoice', $again['reason'], 'this month is still billed once');
     }
 
     public function test_rejecting_a_quote_records_the_reason(): void

@@ -11,4 +11,5 @@ enum LeadMessageTypeEnum: string
     case INTERNAL = 'internal';
     case CONVERSATION_SUMMARY = 'summary';
     case AI_CONTROL = 'ai-control';
+    case LEAD_EVENT = 'lead-event';
 }
