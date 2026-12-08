@@ -402,6 +402,7 @@ input TransitionOrderStatusInput {
     order_id: ID!
     status_slug: String
     date: String
+    force_cancel: Boolean
 }
 
 input CreateOrderStatusInput {
