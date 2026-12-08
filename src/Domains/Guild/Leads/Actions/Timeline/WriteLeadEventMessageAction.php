@@ -32,13 +32,14 @@ final class WriteLeadEventMessageAction
 
     public function execute(): ?Message
     {
-        if (! LeadTimelineService::isEnabledFor($this->lead)) {
+        $timeline = new LeadTimelineService($this->lead);
+
+        if (! $timeline->isEnabled()) {
             return null;
         }
 
-        $timeline = new LeadTimelineService();
-        $slug = $timeline->slugFor($this->lead, $this->event, $this->at);
-        $message = $timeline->find($this->lead, $slug) ?? $this->create($slug);
+        $slug = $timeline->slugFor($this->event, $this->at);
+        $message = $timeline->find($slug) ?? $this->create($slug);
 
         if ($message === null) {
             return null;
@@ -46,7 +47,7 @@ final class WriteLeadEventMessageAction
 
         $channels = new PeopleChannelService();
 
-        foreach ($timeline->peopleOf($this->lead) as $people) {
+        foreach ($timeline->people() as $people) {
             $channels->placeOnPersonChannel($message, $people);
         }
 

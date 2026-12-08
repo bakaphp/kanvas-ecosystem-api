@@ -23,13 +23,15 @@ final class AttachLeadEventsToPersonAction
 
     public function execute(): void
     {
-        if (! LeadTimelineService::isEnabledFor($this->lead)) {
+        $timeline = new LeadTimelineService($this->lead);
+
+        if (! $timeline->isEnabled()) {
             return;
         }
 
         $channels = new PeopleChannelService();
 
-        foreach (new LeadTimelineService()->eventsOf($this->lead) as $message) {
+        foreach ($timeline->events() as $message) {
             $channels->placeOnPersonChannel($message, $this->people);
         }
     }

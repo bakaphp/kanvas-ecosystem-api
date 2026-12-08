@@ -166,7 +166,7 @@ class LeadObserver
             new CreatePeopleSocialChannelsAction($lead->people, $lead)->execute();
         }
 
-        foreach (new LeadTimelineService()->datedEventsOf($lead) as [$event, $at]) {
+        foreach (new LeadTimelineService($lead)->datedEvents() as [$event, $at]) {
             $this->recordTimelineEvent($lead, $event, $at);
         }
 
@@ -186,7 +186,7 @@ class LeadObserver
             $this->recordTimelineEvent(
                 $lead,
                 $lead->closed_at === null ? LeadTimelineEventEnum::REOPENED : LeadTimelineEventEnum::CLOSED,
-                $lead->closed_at ?? Carbon::now(),
+                $lead->closed_at,
             );
         }
 
@@ -221,7 +221,7 @@ class LeadObserver
     /**
      * Best effort, like the stage-change note: the lead is already saved, and the timeline is a view over it.
      */
-    private function recordTimelineEvent(Lead $lead, LeadTimelineEventEnum $event, ?Carbon $at = null): void
+    private function recordTimelineEvent(Lead $lead, LeadTimelineEventEnum $event, ?Carbon $at): void
     {
         try {
             new WriteLeadEventMessageAction($lead, $event, $at)->execute();

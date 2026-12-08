@@ -71,7 +71,8 @@ class BackfillLeadTimelineCommand extends Command
 
     private function backfill(Lead $lead, bool $dryRun): void
     {
-        $this->enabledByCompany[$lead->companies_id] ??= LeadTimelineService::isEnabledFor($lead);
+        $timeline = new LeadTimelineService($lead);
+        $this->enabledByCompany[$lead->companies_id] ??= $timeline->isEnabled();
 
         if (! $this->enabledByCompany[$lead->companies_id]) {
             $this->stats['skipped_company']++;
@@ -80,10 +81,9 @@ class BackfillLeadTimelineCommand extends Command
         }
 
         $this->stats['leads']++;
-        $timeline = new LeadTimelineService();
 
-        foreach ($timeline->datedEventsOf($lead) as [$event, $at]) {
-            if ($timeline->find($lead, $timeline->slugFor($lead, $event, $at)) !== null) {
+        foreach ($timeline->datedEvents() as [$event, $at]) {
+            if ($timeline->find($timeline->slugFor($event, $at)) !== null) {
                 $this->stats['already_there']++;
 
                 continue;

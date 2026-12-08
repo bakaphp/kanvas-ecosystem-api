@@ -21,23 +21,29 @@ use Kanvas\Social\Messages\Models\Message;
  */
 class LeadTimelineService
 {
-    public static function isEnabledFor(Lead $lead): bool
+    public function __construct(
+        private readonly Lead $lead,
+    ) {
+    }
+
+    public function isEnabled(): bool
     {
-        return (bool) $lead->company->get(ConfigurationEnum::LEAD_TIMELINE_EVENTS_ENABLED->value, false);
+        return (bool) $this->lead->company->get(ConfigurationEnum::LEAD_TIMELINE_EVENTS_ENABLED->value, false);
     }
 
     /**
-     * What the lead's own columns can date: it opened when it was created, and it is closed if it is
-     * closed now. A lead that was reopened has no record of when.
+     * What the lead's own columns can date: it opened when it was created, and it closed at its
+     * closed_at. A reopening is not stored anywhere, and neither is the closing of a lead closed
+     * before closed_at existed (TracksClosedAt), so neither can be written after the fact.
      *
      * @return list<array{0: LeadTimelineEventEnum, 1: Carbon|null}>
      */
-    public function datedEventsOf(Lead $lead): array
+    public function datedEvents(): array
     {
-        $events = [[LeadTimelineEventEnum::OPENED, $lead->created_at]];
+        $events = [[LeadTimelineEventEnum::OPENED, $this->lead->created_at]];
 
-        if ($lead->closed_at !== null) {
-            $events[] = [LeadTimelineEventEnum::CLOSED, $lead->closed_at];
+        if ($this->lead->closed_at !== null) {
+            $events[] = [LeadTimelineEventEnum::CLOSED, $this->lead->closed_at];
         }
 
         return $events;
@@ -48,10 +54,10 @@ class LeadTimelineService
      *
      * @return Collection<int, People>
      */
-    public function peopleOf(Lead $lead): Collection
+    public function people(): Collection
     {
-        return collect([$lead->people])
-            ->merge($lead->participants()->notDeleted()->with('people')->get()->pluck('people'))
+        return collect([$this->lead->people])
+            ->merge($this->lead->participants()->notDeleted()->with('people')->get()->pluck('people'))
             ->filter()
             ->unique(fn (People $people) => $people->getId())
             ->values();
@@ -60,36 +66,36 @@ class LeadTimelineService
     /**
      * @return Collection<int, Message>
      */
-    public function eventsOf(Lead $lead): Collection
+    public function events(): Collection
     {
         return Message::query()
-            ->fromApp($lead->app)
-            ->where('slug', 'like', $this->slugPrefix($lead) . '%')
+            ->fromApp($this->lead->app)
+            ->where('slug', 'like', $this->slugPrefix() . '%')
             ->get();
     }
 
     /**
      * Opening happens once per lead; closing and reopening can repeat, so they carry the moment they happened.
      */
-    public function slugFor(Lead $lead, LeadTimelineEventEnum $event, ?Carbon $at = null): string
+    public function slugFor(LeadTimelineEventEnum $event, ?Carbon $at = null): string
     {
         $moment = $event === LeadTimelineEventEnum::OPENED
             ? ''
             : '-' . ($at ?? Carbon::now())->getTimestamp();
 
-        return $this->slugPrefix($lead) . Str::after($event->value, '.') . $moment;
+        return $this->slugPrefix() . Str::after($event->value, '.') . $moment;
     }
 
-    public function find(Lead $lead, string $slug): ?Message
+    public function find(string $slug): ?Message
     {
         return Message::query()
-            ->fromApp($lead->app)
+            ->fromApp($this->lead->app)
             ->where('slug', $slug)
             ->first();
     }
 
-    private function slugPrefix(Lead $lead): string
+    private function slugPrefix(): string
     {
-        return LeadMessageTypeEnum::LEAD_EVENT->value . '-' . $lead->getId() . '-';
+        return LeadMessageTypeEnum::LEAD_EVENT->value . '-' . $this->lead->getId() . '-';
     }
 }

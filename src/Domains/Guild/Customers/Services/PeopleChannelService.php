@@ -68,8 +68,7 @@ class PeopleChannelService
             $message,
             $people,
             $message->app,
-            $message->company,
-            null
+            $message->company
         );
     }
 
@@ -78,7 +77,7 @@ class PeopleChannelService
         People $people,
         Apps $app,
         Companies $company,
-        ?Users $user,
+        ?Users $user = null,
     ): void {
         $channel = $this->findOrCreateForPeople($people, $app, $company, $user);
         $owner = $this->resolveOwnerUser($people, $company, $user);

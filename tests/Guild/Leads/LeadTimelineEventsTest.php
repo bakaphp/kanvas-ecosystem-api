@@ -158,6 +158,22 @@ final class LeadTimelineEventsTest extends TestCase
         $this->assertSame($before, $this->eventMessageCount($lead));
     }
 
+    public function testACoBuyerAddedTheWayACrmPullAddsThemGetsTheExistingEventsToo(): void
+    {
+        $this->enable();
+        $buyer = $this->person();
+        $lead = $this->lead($buyer);
+
+        $pulled = $this->person();
+        $lead->addCoBuyerParticipant($pulled);
+
+        $this->assertSame(
+            $this->eventsOn($buyer)->pluck('id')->all(),
+            $this->eventsOn($pulled)->pluck('id')->all()
+        );
+        $this->assertCount(1, $this->eventsOn($pulled));
+    }
+
     public function testWritingTheSameEventTwiceDoesNotDuplicateIt(): void
     {
         $this->enable();
