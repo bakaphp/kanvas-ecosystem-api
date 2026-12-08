@@ -267,13 +267,9 @@ class UsersRepository
      */
     public static function getActiveCompanyAppUsersByRole(CompanyInterface $company, AppInterface $app, string $roleName): Builder
     {
-        return self::getCompanyAppUserByRole($company, $app, $roleName)
-            ->where('users_associated_apps.is_deleted', 0)
-            ->where('users_associated_apps.is_active', 1)
-            ->where(
-                fn (Builder $query) => $query->whereNull('users_associated_apps.banned')
-                    ->orWhere('users_associated_apps.banned', 0)
-            )
+        $members = self::getCompanyAppUserByRole($company, $app, $roleName);
+
+        return self::activeMembership($members, 'users_associated_apps')
             ->notDeleted()
             ->whereNotNull('users.email')
             ->where('users.email', '!=', '');
@@ -283,18 +279,19 @@ class UsersRepository
      * Active members of the company in the app whose phone or cell phone is one of `$phoneDigits`,
      * compared on digits only (pass Str::phoneSearchTerms()). Several people can share a number,
      * so callers decide what a second match means. Membership is read first and on its own:
-     * users_associated_apps lives on another connection than users, so they can't be joined.
+     * users_associated_apps is on the ecosystem connection and users on the default one, which are
+     * separate databases where they aren't the same server (tests among them), so no join.
      *
      * @param list<string> $phoneDigits
      */
-    public static function getActiveCompanyAppUsersByPhone(CompanyInterface $company, AppInterface $app, array $phoneDigits): Builder
-    {
-        $memberIds = UsersAssociatedApps::query()
+    public static function getActiveCompanyAppUsersByPhone(
+        CompanyInterface $company,
+        AppInterface $app,
+        array $phoneDigits
+    ): Builder {
+        $memberIds = self::activeMembership(UsersAssociatedApps::query(), 'users_associated_apps')
             ->where('apps_id', $app->getId())
             ->where('companies_id', $company->getId())
-            ->where('is_deleted', 0)
-            ->where('is_active', 1)
-            ->where(fn (Builder $query) => $query->whereNull('banned')->orWhere('banned', 0))
             ->pluck('users_id')
             ->all();
 
@@ -307,6 +304,19 @@ class UsersRepository
                 }
             })
             ->notDeleted();
+    }
+
+    /**
+     * Membership rows (on `$table`) that still count: not removed, active, not banned.
+     */
+    private static function activeMembership(Builder $query, string $table): Builder
+    {
+        return $query->where("{$table}.is_deleted", 0)
+            ->where("{$table}.is_active", 1)
+            ->where(
+                fn (Builder $query) => $query->whereNull("{$table}.banned")
+                    ->orWhere("{$table}.banned", 0)
+            );
     }
 
     /**

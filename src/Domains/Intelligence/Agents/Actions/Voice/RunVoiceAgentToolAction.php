@@ -28,8 +28,8 @@ use Throwable;
  * On an agent that recognizes staff by phone (an admin's opt-in: caller ID can be faked), an
  * inbound call from a number that belongs to exactly one active user of the company acts for that
  * user, as in chat (forConversationHuman / forRequestingUser): "my expenses" are theirs, and
- * admin-only tools check their role. Nobody is set on outbound calls, so a customer called by the
- * agent never acts as a company user.
+ * admin tools that check the requesting user check their role. Nobody is set on outbound calls, so
+ * a customer called by the agent never acts as a company user.
  */
 class RunVoiceAgentToolAction
 {

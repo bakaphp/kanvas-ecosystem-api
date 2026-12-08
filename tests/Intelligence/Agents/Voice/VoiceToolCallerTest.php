@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Voice;
 
+use App\GraphQL\Intelligence\Mutations\AgentManagementMutation;
+use App\GraphQL\Intelligence\Mutations\VoiceAgentToolMutation;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\StateEnums;
@@ -20,6 +23,7 @@ use Kanvas\NervousSystem\Capability\DataTransferObject\Tool as ToolData;
 use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\Tool as NeuronTool;
+use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
 
 class VoiceToolCallerTest extends TestCase
@@ -87,6 +91,45 @@ class VoiceToolCallerTest extends TestCase
         $this->assertNull($result['requesting_id']);
     }
 
+    public function testTheRuntimesCallInfoReachesTheTool(): void
+    {
+        $staff = $this->member('8095557108');
+
+        $result = new VoiceAgentToolMutation()->run(null, [
+            'agent_uuid' => $this->agent->uuid,
+            'tool_name' => 'who_is_calling',
+            'caller_number' => '+18095557108',
+            'call_direction' => 'inbound',
+        ]);
+
+        $this->assertSame($staff->getId(), $result['human_id']);
+    }
+
+    public function testOnlyAnAdminTurnsOnRecognizingStaffByPhone(): void
+    {
+        $this->agent->voice_config = [];
+        $this->agent->saveQuietly();
+        $member = $this->member('8095557109');
+        $member->set(Companies::cacheKey(), $this->company->getId());
+        Bouncer::scope()->to(RolesEnums::getScope($this->testApp));
+        Bouncer::retract(RolesEnums::ADMIN->value)->from($member);
+        Bouncer::retract(RolesEnums::OWNER->value)->from($member);
+        Bouncer::refreshFor($member);
+        $this->actingAs($member);
+
+        $updated = $this->saveVoiceConfig(['recognize_staff_by_phone' => true, 'language' => 'es']);
+
+        $this->assertArrayNotHasKey('recognize_staff_by_phone', $updated->voice_config);
+        $this->assertSame('es', $updated->voice_config['language']);
+    }
+
+    public function testAnAdminTurnsOnRecognizingStaffByPhone(): void
+    {
+        $updated = $this->saveVoiceConfig(['recognize_staff_by_phone' => true]);
+
+        $this->assertTrue($updated->recognizesStaffByPhone());
+    }
+
     public function testANumberNoUserHasIdentifiesNobody(): void
     {
         $result = $this->runTool('+18095557102', 'inbound');
@@ -146,6 +189,24 @@ class VoiceToolCallerTest extends TestCase
             callerNumber: $callerNumber,
             callDirection: $direction,
         )->execute();
+    }
+
+    /**
+     * @param array<string, mixed> $voiceConfig
+     */
+    private function saveVoiceConfig(array $voiceConfig): Agent
+    {
+        return new AgentManagementMutation()->update(null, [
+            'id' => $this->agent->getId(),
+            'input' => [
+                'agent_type_id' => $this->agent->agent_type_id,
+                'name' => $this->agent->name,
+                'is_active' => true,
+                'role' => [],
+                'config' => [],
+                'voice_config' => $voiceConfig,
+            ],
+        ]);
     }
 
     private function member(string $phone): Users

@@ -663,6 +663,12 @@ class Agent extends BaseModel
     }
 
     /**
+     * voice_config switches that widen what a caller can do. Only an admin sets or clears them; the
+     * agent mutations keep the stored value for anyone else.
+     */
+    public const array ADMIN_ONLY_VOICE_FLAGS = ['recognize_staff_by_phone'];
+
+    /**
      * Whether an inbound caller from the phone on a staff member's profile is taken to be that staff
      * member (their tools and permissions). Off unless an admin turns on
      * `voice_config.recognize_staff_by_phone`: caller ID can be faked.
