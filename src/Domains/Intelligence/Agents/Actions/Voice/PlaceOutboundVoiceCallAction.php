@@ -59,7 +59,8 @@ class PlaceOutboundVoiceCallAction
 
         if (! VoiceRuntimeConfig::isConfigured()) {
             throw new ValidationException(
-                'The voice runtime is not configured. Set VOICE_RUNTIME_URL and VOICE_RUNTIME_API_TOKEN in the environment.'
+                'The voice runtime is not configured. '
+                    . 'Set VOICE_RUNTIME_URL and VOICE_RUNTIME_API_TOKEN in the environment.'
             );
         }
 
