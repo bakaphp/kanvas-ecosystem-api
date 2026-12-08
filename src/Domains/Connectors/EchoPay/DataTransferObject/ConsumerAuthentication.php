@@ -34,6 +34,9 @@ class ConsumerAuthentication extends Data
         public readonly ?string $pareq,
         public readonly ?string $veresEnrolled,
         public readonly ?string $acsOperatorID,
+        public readonly ?string $directoryServerErrorCode = null,
+        public readonly ?string $directoryServerErrorDescription = null,
+        public readonly ?string $transStatusReason = null,
     ) {
     }
 
