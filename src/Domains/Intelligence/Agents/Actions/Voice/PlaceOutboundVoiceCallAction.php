@@ -21,7 +21,6 @@ use function Sentry\captureException;
  *
  * `$context` fills the agent's `{{placeholders}}` and reaches the bot as the call context
  * (`people_id`, `call_brief`, ...). `$idempotencyKey` makes the runtime refuse a repeat (409).
- * `$statusUrl` gets the runtime's call status posts.
  *
  * The runtime endpoint and bearer token come from the environment (VoiceRuntimeConfig).
  */
@@ -35,7 +34,6 @@ class PlaceOutboundVoiceCallAction
         private readonly string $toNumber,
         private readonly array $context = [],
         private readonly ?string $idempotencyKey = null,
-        private readonly ?string $statusUrl = null,
     ) {
     }
 
@@ -101,9 +99,6 @@ class PlaceOutboundVoiceCallAction
         ];
         if ($this->idempotencyKey !== null) {
             $payload['idempotency_key'] = $this->idempotencyKey;
-        }
-        if ($this->statusUrl !== null) {
-            $payload['callbacks'] = ['status_url' => $this->statusUrl];
         }
 
         return $payload;

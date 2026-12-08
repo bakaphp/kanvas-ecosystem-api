@@ -39,16 +39,15 @@ class PlaceOutboundVoiceCallTest extends TestCase
             ->create(['voice_config' => ['phone_number' => '+15312334854']]);
     }
 
-    public function testItSendsTheContextKeyAndStatusUrl(): void
+    public function testItSendsTheContextAndKey(): void
     {
         Http::fake(['*/outbound' => Http::response(['call_id' => 'call_1', 'status' => 'queued'], 202)]);
 
         $call = new PlaceOutboundVoiceCallAction(
-            $this->agent,
-            '+18095550100',
-            ['people_id' => '42', 'call_brief' => 'Follow up on the quote.'],
-            'call:42:2026-12-07',
-            'https://kanvas.test/voice/calls/status/abc',
+            agent: $this->agent,
+            toNumber: '+18095550100',
+            context: ['people_id' => '42', 'call_brief' => 'Follow up on the quote.'],
+            idempotencyKey: 'call:42:2026-12-07',
         )->execute();
 
         $this->assertSame('call_1', $call['call_id']);
@@ -62,7 +61,7 @@ class PlaceOutboundVoiceCallTest extends TestCase
                     'context' => ['people_id' => '42', 'call_brief' => 'Follow up on the quote.'],
                 ]
                 && $request['idempotency_key'] === 'call:42:2026-12-07'
-                && $request['callbacks'] === ['status_url' => 'https://kanvas.test/voice/calls/status/abc'];
+                && ! isset($request['callbacks']);
         });
     }
 
