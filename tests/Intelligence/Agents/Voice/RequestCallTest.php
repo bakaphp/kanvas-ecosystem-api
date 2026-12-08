@@ -439,7 +439,11 @@ class RequestCallTest extends TestCase
         $maria = $this->person('María', '8095550121');
         $placed = $this->request($maria);
 
-        $this->transcript($maria, $placed['request_ref'], '[voice outbound 2026-12-08 15:10 UTC, conversation] She will pay Friday.');
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: '[voice outbound 2026-12-08 15:10 UTC, conversation] She will pay Friday.',
+        );
 
         $entry = new CallRequestLog($maria->fresh())->find($placed['request_ref']);
         $this->assertSame('answered', $entry['status']);
@@ -447,7 +451,10 @@ class RequestCallTest extends TestCase
         Notification::assertSentTo(
             auth()->user(),
             RequestedCallOutcomeNotification::class,
-            fn (RequestedCallOutcomeNotification $notification): bool => str_contains($notification->getData()['message'], 'She will pay Friday.')
+            fn (RequestedCallOutcomeNotification $notification): bool => str_contains(
+                $notification->getData()['message'],
+                'She will pay Friday.'
+            )
         );
     }
 
@@ -476,11 +483,72 @@ class RequestCallTest extends TestCase
             CallStatusUrl::for($maria->getId(), $placed['request_ref']),
             ['call_id' => 'call_9', 'status' => 'answered_machine', 'answered_by' => 'machine_end_beep']
         )->assertNoContent();
-        $this->transcript($maria, $placed['request_ref'], '[voice outbound 2026-12-08 15:10 UTC, voicemail] Left a message.');
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: '[voice outbound 2026-12-08 15:10 UTC, voicemail] Left a message.',
+        );
 
         $entry = new CallRequestLog($maria->fresh())->find($placed['request_ref']);
         $this->assertSame('voicemail', $entry['status']);
         Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testAMachineGuessDoesntHideAConversation(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550132');
+        $placed = $this->request($maria);
+
+        $this->postJson(
+            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
+            ['call_id' => 'call_9', 'status' => 'answered_machine', 'answered_by' => 'machine_start']
+        )->assertNoContent();
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: '[voice outbound 2026-12-08 15:10 UTC, conversation] She will pay Friday.',
+        );
+
+        $this->assertSame('answered', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertSentTo(
+            auth()->user(),
+            RequestedCallOutcomeNotification::class,
+            fn (RequestedCallOutcomeNotification $notification): bool => str_contains(
+                $notification->getData()['message'],
+                'She will pay Friday.'
+            )
+        );
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testALaterReportNeverChangesHowTheCallEnded(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550133');
+        $placed = $this->request($maria);
+        $this->transcript($maria, $placed['request_ref'], 'She will pay Friday.');
+
+        $this->postJson(
+            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
+            ['status' => 'failed', 'twilio_status' => 'busy']
+        )->assertNoContent();
+
+        $this->assertSame('answered', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testSomeoneWhoLeftTheCompanyIsNotTold(): void
+    {
+        Notification::fake();
+        $member = $this->memberWhoMayRequestCalls();
+        $maria = $this->person('María', '8095550134');
+        $placed = $this->request($maria, requester: $member);
+        $member->softDelete();
+
+        $this->transcript($maria, $placed['request_ref'], 'She will pay Friday.');
+
+        Notification::assertNothingSent();
     }
 
     public function testAForgedStatusUrlIsRefused(): void
@@ -490,7 +558,14 @@ class RequestCallTest extends TestCase
         $url = CallStatusUrl::for($maria->getId(), $placed['request_ref']);
 
         $this->postJson($url . 'x', ['status' => 'failed', 'twilio_status' => 'busy'])->assertForbidden();
-        $this->postJson(str_replace((string) $maria->getId(), '1', $url), ['status' => 'failed'])->assertForbidden();
+        // Another person's id with Maria's signature: the person is part of what is signed.
+        $signature = substr($url, strrpos($url, '/') + 1);
+        $otherPerson = route(CallStatusUrl::ROUTE, [
+            'people' => $maria->getId() + 1,
+            'ref' => $placed['request_ref'],
+            'signature' => $signature,
+        ]);
+        $this->postJson($otherPerson, ['status' => 'failed'])->assertForbidden();
 
         $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
     }
@@ -499,11 +574,25 @@ class RequestCallTest extends TestCase
     {
         Notification::fake();
         $maria = $this->person('María', '8095550125');
-        new CallRequestLog($maria)->add(['ref' => 'call:early', 'date' => '2026-12-08', 'requested_by' => auth()->user()->getId(), 'status' => CallRequestLog::PLACING]);
+        new CallRequestLog($maria)->add([
+            'ref' => 'call:early',
+            'date' => '2026-12-08',
+            'at' => now('UTC')->toIso8601String(),
+            'requested_by' => auth()->user()->getId(),
+            'status' => CallRequestLog::PLACING,
+        ]);
 
-        $this->postJson(CallStatusUrl::for($maria->getId(), 'call:early'), ['status' => 'failed', 'twilio_status' => 'busy'])->assertNoContent();
+        $this->postJson(
+            CallStatusUrl::for($maria->getId(), 'call:early'),
+            ['status' => 'failed', 'twilio_status' => 'busy']
+        )->assertNoContent();
         // What RequestCallAction does once the runtime answers: only while still placing.
-        $moved = new CallRequestLog($maria->fresh())->update('call:early', ['call_id' => 'call_9'], onlyIfStatus: CallRequestLog::PLACING, status: CallRequestLog::PLACED);
+        $moved = new CallRequestLog($maria->fresh())->update(
+            'call:early',
+            ['call_id' => 'call_9'],
+            onlyIfStatus: CallRequestLog::PLACING,
+            status: CallRequestLog::PLACED
+        );
 
         $this->assertFalse($moved);
         $this->assertSame('busy', new CallRequestLog($maria->fresh())->find('call:early')['status']);
@@ -516,7 +605,12 @@ class RequestCallTest extends TestCase
         $maria = $this->person('María', '8095550126');
         $placed = $this->request($maria);
 
-        $this->transcript($maria, $placed['request_ref'], 'Left a short message.', outcome: 'voicemail');
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: 'Left a short message.',
+            outcome: 'voicemail',
+        );
 
         $this->assertSame('voicemail', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
     }

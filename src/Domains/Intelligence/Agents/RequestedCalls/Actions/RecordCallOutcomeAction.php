@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\RequestedCalls\Actions;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallSubjects;
 use Kanvas\Intelligence\Notifications\RequestedCallOutcomeNotification;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 use Throwable;
 
 /**
@@ -45,13 +47,21 @@ class RecordCallOutcomeAction
         try {
             // Read and written under the person's lock: a status and a transcript arriving together
             // must not both see the call as still under way.
+            // Only the first end sets the outcome: a later report adds its summary, never a new status.
             $request = new CallRequestLog($this->people)->locked(function (CallRequestLog $log): ?array {
                 $request = $log->find($this->requestRef);
-                if ($request !== null) {
-                    $log->update($this->requestRef, array_filter([
-                        'summary' => $this->summary,
-                        'ended_at' => now('UTC')->toIso8601String(),
-                    ], fn (?string $value): bool => $value !== null), status: $this->outcome);
+                if ($request === null) {
+                    return null;
+                }
+
+                if (self::isUnderWay($request)) {
+                    $changes = ['ended_at' => now('UTC')->toIso8601String()];
+                    if ($this->summary !== null) {
+                        $changes['summary'] = $this->summary;
+                    }
+                    $log->update($this->requestRef, $changes, status: $this->outcome);
+                } elseif ($this->summary !== null) {
+                    $log->update($this->requestRef, ['summary' => $this->summary]);
                 }
 
                 return $request;
@@ -66,12 +76,21 @@ class RecordCallOutcomeAction
             return false;
         }
 
-        // Still under way (placing, or placed) means this is the first end: announce it once.
-        if (in_array($request['status'] ?? null, [CallRequestLog::PLACING, CallRequestLog::PLACED], true)) {
+        if (self::isUnderWay($request)) {
             $this->announce($request);
         }
 
         return true;
+    }
+
+    /**
+     * Still under way (placing, placed, unconfirmed): this report is the call's first end.
+     *
+     * @param array<string, mixed> $request
+     */
+    private static function isUnderWay(array $request): bool
+    {
+        return in_array($request['status'] ?? null, CallRequestLog::UNDER_WAY, true);
     }
 
     /**
@@ -92,8 +111,15 @@ class RecordCallOutcomeAction
             report($e);
         }
 
-        $requester = Users::find((int) ($request['requested_by'] ?? 0));
+        // Someone who has since been removed from the company doesn't hear about its calls.
+        $requester = Users::query()->whereKey((int) ($request['requested_by'] ?? 0))->notDeleted()->first();
         if ($requester === null) {
+            return;
+        }
+
+        try {
+            UsersRepository::belongsToCompany($requester, $this->people->company);
+        } catch (ModelNotFoundException) {
             return;
         }
 
