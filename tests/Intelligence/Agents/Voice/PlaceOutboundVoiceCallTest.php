@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Voice;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Actions\Voice\PlaceOutboundVoiceCallAction;
+use Kanvas\Intelligence\Agents\Exceptions\VoiceRuntimeUnreachableException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Tests\TestCase;
 
@@ -89,6 +91,15 @@ class PlaceOutboundVoiceCallTest extends TestCase
         }
 
         Http::assertNothingSent();
+    }
+
+    public function testARuntimeThatDoesntAnswerIsToldApartFromARefusal(): void
+    {
+        Http::fake(fn () => throw new ConnectionException('timed out'));
+
+        $this->expectException(VoiceRuntimeUnreachableException::class);
+
+        new PlaceOutboundVoiceCallAction($this->agent, '+18095550100')->execute();
     }
 
     public function testARepeatRefusedByTheRuntimeSaysWhy(): void

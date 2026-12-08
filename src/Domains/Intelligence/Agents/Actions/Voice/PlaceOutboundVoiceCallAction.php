@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Actions\Voice;
 
 use Illuminate\Support\Facades\Http;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Exceptions\VoiceRuntimeUnreachableException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\VoiceRuntimeConfig;
 use Throwable;
@@ -71,7 +72,7 @@ class PlaceOutboundVoiceCallAction
             // Network / DNS / timeout reaching the runtime — track it, surface calm copy.
             captureException($e);
 
-            throw new ValidationException('Could not reach the voice runtime: ' . $e->getMessage());
+            throw new VoiceRuntimeUnreachableException('Could not reach the voice runtime: ' . $e->getMessage());
         }
 
         if ($response->failed()) {
