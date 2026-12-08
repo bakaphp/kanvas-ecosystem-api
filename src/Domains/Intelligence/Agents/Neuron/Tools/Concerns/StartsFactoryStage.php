@@ -40,7 +40,7 @@ trait StartsFactoryStage
         int $projectId,
         ?string $repository,
         Closure $build,
-        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
+        FactoryEnvironmentEnum $environment
     ): array {
         $project = $this->resolveProjectOrError($projectId);
 
@@ -108,39 +108,90 @@ trait StartsFactoryStage
     }
 
     /**
-     * Which Kanvas the app talks to on the Mac. With no `$default` the person has to have said it: a model
-     * left to pick would run a person's request against the wrong backend without anyone noticing.
+     * Which Kanvas the app talks to on the Mac: the dev or prod the person last named in this chat, until
+     * they name another. Nobody named one, and the person is asked. A model left to pick ran a production
+     * conversation's fix on dev.
      *
      * @return FactoryEnvironmentEnum|array<string, mixed>
      */
-    protected function environmentOrError(
-        ?string $asked,
-        ?FactoryEnvironmentEnum $default = null
-    ): FactoryEnvironmentEnum|array {
-        if ($default !== null && Str::trimToNull($asked) === null) {
-            return $default;
+    protected function environmentOrError(?string $asked): FactoryEnvironmentEnum|array
+    {
+        $named = $this->environmentThePersonNamed();
+
+        if (Str::trimToNull($asked) === null) {
+            return $named ?? $this->askWhichEnvironment();
         }
 
         $environment = FactoryEnvironmentEnum::fromAsked($asked);
 
         if ($environment === null) {
-            return $this->invalidArgs(
-                'Which Kanvas should the app run against: dev or prod? Only the person decides; local only when '
-                . 'they say local.',
-                guidance: 'Nothing was started. Ask the person "dev or prod?" in one line, then call it again with '
-                    . 'environment.'
-            );
+            return $this->askWhichEnvironment();
         }
 
-        if ($environment === FactoryEnvironmentEnum::LOCAL && ! $this->personSaidLocal()) {
-            return $this->invalidArgs(
+        if ($environment === FactoryEnvironmentEnum::LOCAL) {
+            return $this->personSaidLocal() ? $environment : $this->invalidArgs(
                 'Local Kanvas runs only when the person says "local" themselves, and they have not.',
                 guidance: 'Nothing was started. Use dev or prod; if you do not know which, ask the person "dev or '
                     . 'prod?" in one line.'
             );
         }
 
-        return $environment;
+        // No chat to read (a wake with no conversation): the argument is all there is.
+        if ($this->session === null || $environment === $named) {
+            return $environment;
+        }
+
+        if ($named === null) {
+            return $this->askWhichEnvironment();
+        }
+
+        return $this->invalidArgs(
+            'The person last said ' . $named->value . ' in this chat, so the app runs on ' . $named->value
+            . ' until they name another.',
+            guidance: 'Nothing was started. Call it again with environment ' . $named->value . '. If you think they '
+                . 'want ' . $environment->value . ' now, ask them "' . $named->value . ' or ' . $environment->value
+                . '?" in one line.'
+        );
+    }
+
+    /** @return array<string, mixed> */
+    private function askWhichEnvironment(): array
+    {
+        return $this->invalidArgs(
+            'Which Kanvas should the app run against: dev or prod? The person has not said in this chat, and only '
+            . 'they decide; local only when they say local.',
+            guidance: 'Nothing was started. Ask the person "dev or prod?" in one line, then call it again with '
+                . 'environment.'
+        );
+    }
+
+    /**
+     * Read off what the person typed, newest first, through the whole chat: a conversation about production
+     * stays on production however long ago it was said.
+     */
+    private function environmentThePersonNamed(): ?FactoryEnvironmentEnum
+    {
+        if ($this->session === null) {
+            return null;
+        }
+
+        $typed = AgentConversationMessage::query()
+            ->whereIn('conversation_id', AgentConversation::query()->ofSession($this->session)->select('id'))
+            ->where('role', MessageRole::USER->value)
+            ->whereNull('kind')
+            ->latest('created_at')
+            ->select('content')
+            ->cursor();
+
+        foreach ($typed as $message) {
+            $environment = FactoryEnvironmentEnum::lastDevOrProdIn((string) $message->content);
+
+            if ($environment !== null) {
+                return $environment;
+            }
+        }
+
+        return null;
     }
 
     /**

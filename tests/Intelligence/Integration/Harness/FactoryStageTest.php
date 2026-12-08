@@ -138,6 +138,7 @@ final class FactoryStageTest extends TestCase
             ticket_number: 2,
             short_name: 'Home',
             ticket: 'As a user I see my items.',
+            environment: 'dev',
         );
         [$design, $ship] = $this->stepsOf((int) $ticket['plan_id']);
         $section = 'the section `## Ticket 2:` in `specs/design/README.md`';
@@ -157,6 +158,7 @@ final class FactoryStageTest extends TestCase
             short_name: 'Records service',
             ticket: 'A service.',
             has_screens: false,
+            environment: 'dev',
         );
         [$onlyStep] = $this->stepsOf((int) $logicOnly['plan_id']);
         $this->assertStringNotContainsString('specs/design/README.md', (string) $onlyStep->description);
@@ -249,6 +251,7 @@ final class FactoryStageTest extends TestCase
             ticket_number: 3,
             short_name: 'Record list screen',
             ticket: "As a user I see my items.\nQuery: Repository: kanvas-ecosystem-api serves `files`.",
+            environment: 'dev',
         );
 
         [$design, $ship] = $this->stepsOf((int) $result['plan_id']);
@@ -293,6 +296,7 @@ final class FactoryStageTest extends TestCase
             short_name: 'Record list',
             ticket: 'As a user I see my records.',
             has_screens: false,
+            environment: 'dev',
         );
         [$ship] = $this->stepsOf((int) $result['plan_id']);
 
@@ -317,6 +321,7 @@ final class FactoryStageTest extends TestCase
             ticket_number: 3,
             short_name: 'login screen',
             ticket: 'As a user I keep questions.',
+            environment: 'dev',
         );
         $again = $this->ticket()(
             project_id: $project->getId(),
@@ -324,6 +329,7 @@ final class FactoryStageTest extends TestCase
             ticket_number: 3,
             short_name: 'login-screen',
             ticket: 'As a user I keep questions.',
+            environment: 'dev',
         );
         $other = $this->ticket()(
             project_id: $project->getId(),
@@ -331,6 +337,7 @@ final class FactoryStageTest extends TestCase
             ticket_number: 4,
             short_name: 'login-screen',
             ticket: 'Another ticket.',
+            environment: 'dev',
         );
 
         $this->assertTrue($again['reused']);
@@ -350,6 +357,7 @@ final class FactoryStageTest extends TestCase
             short_name: 'Record list',
             ticket: 'As a user I see my records.',
             has_screens: false,
+            environment: 'dev',
         );
         [$ship] = $this->stepsOf((int) $ticket['plan_id']);
         new UpdateTaskStatusAction($ship, TaskStatusEnum::BLOCKED, blockedReason: 'waiting on backend')->execute();
@@ -361,7 +369,11 @@ final class FactoryStageTest extends TestCase
             $this->orchestrator,
         );
 
-        $refused = $release(project_id: $project->getId(), repository: 'example-app');
+        $refused = $release(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            environment: 'dev',
+        );
 
         $this->assertFalse($refused['success']);
         $this->assertStringContainsString('#' . $ship->getId(), json_encode($refused));
@@ -369,7 +381,11 @@ final class FactoryStageTest extends TestCase
 
         new UpdateTaskStatusAction($ship->refresh(), TaskStatusEnum::DONE)->execute();
 
-        $this->assertTrue($release(project_id: $project->getId(), repository: 'example-app')['success']);
+        $this->assertTrue($release(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            environment: 'dev',
+        )['success']);
     }
 
     /** The stage's one pull request, from the integration branch itself, after the unified app was tested. */
@@ -385,10 +401,22 @@ final class FactoryStageTest extends TestCase
             $this->orchestrator,
         );
 
-        $result = $release(project_id: $project->getId(), repository: 'example-app');
-        $again = $release(project_id: $project->getId(), repository: 'example-app');
+        $result = $release(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            environment: 'dev',
+        );
+        $again = $release(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            environment: 'dev',
+        );
         Carbon::setTestNow(now()->addDay());
-        $nextDay = $release(project_id: $project->getId(), repository: 'example-app');
+        $nextDay = $release(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            environment: 'dev',
+        );
         Carbon::setTestNow();
 
         // A release sent back and started again on another day is the same release, not a second one.
@@ -610,6 +638,7 @@ final class FactoryStageTest extends TestCase
             short_name: 'domain contracts',
             ticket: 'Define the typed interfaces for the app\'s items.',
             has_screens: false,
+            environment: 'dev',
         );
 
         $steps = $this->stepsOf((int) $result['plan_id']);
@@ -731,6 +760,7 @@ final class FactoryStageTest extends TestCase
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357 to read documents instead of 18365.',
+            environment: 'dev',
         );
 
         $steps = $this->stepsOf((int) $result['plan_id']);
@@ -748,7 +778,8 @@ final class FactoryStageTest extends TestCase
         $this->assertTrue(FactoryStage::isFix((string) Plan::find($result['plan_id'])?->title));
     }
 
-    public function testTheSameFixAgainReturnsTheOneOnTheBoard(): void
+    /** A person asking three times for one rename left three fixes on the board, two of them blocked. */
+    public function testAFixAskedAgainIsListedInsteadOfOpenedTwice(): void
     {
         Queue::fake();
         [$project] = $this->factoryProject();
@@ -756,18 +787,154 @@ final class FactoryStageTest extends TestCase
         $first = $this->fix()(
             project_id: $project->getId(),
             repository: 'example-app',
-            short_name: 'Reader agent id',
-            request: 'Use agent 1357.',
+            short_name: 'App display name',
+            request: 'Change the name to Carefolio.',
+            environment: 'dev',
         );
         $again = $this->fix()(
             project_id: $project->getId(),
-            repository: 'example-app',
-            short_name: 'Reader agent id',
-            request: 'Use agent 1357, please.',
+            short_name: 'Complete Carefolio rename',
+            request: 'Change the name to something more appealing.',
+            environment: 'dev',
         );
 
-        $this->assertSame($first['plan_id'], $again['plan_id']);
-        $this->assertTrue($again['reused']);
+        $this->assertSame('noop', $again['outcome']);
+        $this->assertSame([$first['plan_id']], array_column($again['open_fixes'], 'plan_id'));
+        $this->assertStringContainsString('continues_plan_id', (string) $again['note']);
+        $this->assertSame(1, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testAFixAskedAgainWhileItRunsIsLeftAlone(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $first = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'App display name',
+            request: 'Change the name to Carefolio.',
+            environment: 'dev',
+        );
+        [$step] = $this->stepsOf((int) $first['plan_id']);
+        $before = $step->description;
+
+        $continued = $this->fix()(
+            project_id: $project->getId(),
+            short_name: 'App display name',
+            request: 'Change the name, again.',
+            environment: 'dev',
+            continues_plan_id: (int) $first['plan_id'],
+        );
+
+        $this->assertSame('noop', $continued['outcome']);
+        $this->assertStringContainsString('already being worked on', (string) $continued['note']);
+        $this->assertSame($before, $step->refresh()->description);
+        $this->assertSame(1, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testABlockedFixAskedAgainGoesBackToTheBuilderOnTheEnvironmentNamedNow(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $first = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'App display name',
+            request: 'Change the name to Carefolio.',
+            environment: 'dev',
+        );
+        [$step] = $this->stepsOf((int) $first['plan_id']);
+        new UpdateTaskStatusAction(
+            task: $step,
+            newStatus: TaskStatusEnum::BLOCKED,
+            blockedReason: 'The run stopped before it finished.',
+        )->execute();
+
+        $continued = $this->fix()(
+            project_id: $project->getId(),
+            short_name: 'Carefolio rename prod retry',
+            request: 'Change the name, and check it on production.',
+            environment: 'prod',
+            continues_plan_id: (int) $first['plan_id'],
+        );
+        $text = $step->refresh()->fullText();
+
+        $this->assertTrue($continued['success']);
+        $this->assertTrue($continued['sent_back']);
+        $this->assertSame(TaskStatusEnum::PENDING->value, $step->status);
+        $this->assertStringContainsString(
+            "The person asked again, in their words:\nChange the name, and check it",
+            $text
+        );
+        $this->assertStringContainsString("\nEnvironment: prod", $text);
+        $this->assertStringNotContainsString("\nEnvironment: dev", $text);
+        $this->assertSame('fix/app-display-name', TaskDirectives::branch($text));
+        $this->assertSame(1, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testADifferentChangeOpensItsOwnFix(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'App display name',
+            request: 'Change the name to Carefolio.',
+            environment: 'dev',
+        );
+
+        $other = $this->fix()(
+            project_id: $project->getId(),
+            short_name: 'Upload limit',
+            request: 'Allow 20 MB uploads.',
+            environment: 'dev',
+            new_change: true,
+        );
+
+        $this->assertTrue($other['success']);
+        $this->assertFalse($other['reused']);
+        $this->assertSame(2, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    /** Gemini fills a left-out integer with 0; read as a plan id, Kaneda repeated the call ten times. */
+    public function testAZeroPlanIdIsNoPlanAndANewChangeStarts(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Add EAS project id',
+            request: 'Add the EAS project id 31574430-c176-4509-8f67-24ab8923872e.',
+            environment: 'prod',
+            continues_plan_id: 0,
+            new_change: true,
+        );
+
+        $this->assertTrue($result['success']);
+        $this->assertFalse($result['reused']);
+        $this->assertSame(1, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testContinuingAPlanThatIsNotAnOpenFixStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'App display name',
+            request: 'Change the name.',
+            environment: 'dev',
+            continues_plan_id: 999999999,
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('is not an open fix of this app', (string) $result['error']);
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
     }
 
     /** A fix is not a ticket of the plan, so finishing it must not move the orchestrator on to the next one. */
@@ -780,6 +947,7 @@ final class FactoryStageTest extends TestCase
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
+            environment: 'dev',
         );
         [$step] = $this->stepsOf((int) $result['plan_id']);
 
@@ -805,7 +973,12 @@ final class FactoryStageTest extends TestCase
             request: 'Run the app',
             environment: 'dev',
         );
-        $later = $this->fix()(project_id: $project->getId(), short_name: 'Reader agent id', request: 'Use agent 1357.');
+        $later = $this->fix()(
+            project_id: $project->getId(),
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357.',
+            environment: 'dev',
+        );
         $elsewhere = $this->task()(
             project_id: $project->getId(),
             repository: 'other-app',
@@ -842,8 +1015,8 @@ final class FactoryStageTest extends TestCase
         $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
     }
 
-    /** Stages QA the app on dev unless the person named another, and through the device script, never yarn. */
-    public function testAStageTestsOnDevUnlessThePersonNamedAnother(): void
+    /** A stage QAs the app on the environment it was given, through the device script, never yarn. */
+    public function testAStageTestsOnItsEnvironmentThroughTheDeviceScript(): void
     {
         Queue::fake();
         [$project] = $this->factoryProject();
@@ -853,12 +1026,14 @@ final class FactoryStageTest extends TestCase
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
+            environment: 'dev',
         );
         $onLocal = $this->fix($this->chatWhereThePersonSaid('Allow 20 MB uploads and test it on localhost'))(
             project_id: $project->getId(),
             short_name: 'Upload limit',
             request: 'Allow 20 MB uploads.',
             environment: 'localhost',
+            new_change: true,
         );
 
         $devText = $this->stepsOf((int) $onDev['plan_id'])[0]->fullText();
@@ -868,6 +1043,75 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString("\nEnvironment: local\n", $localText);
         $this->assertStringContainsString('`.kanvas/device app` and the environment on this task', $devText);
         $this->assertStringContainsString('never `yarn ios`', $devText);
+    }
+
+    /** A conversation about production stays on production: the run uses it with no argument, never dev. */
+    public function testAStageRunsOnTheEnvironmentThePersonLastNamedInTheChat(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $chat = $this->chatWhereThePersonSaid(
+            'Run the app on both platforms pointing to the production environment',
+            'Now change the name to something more appealing',
+            'You are running it on local again',
+        );
+
+        $leftOut = $this->fix($chat)(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'App name',
+            request: 'Change the name.',
+        );
+        $modelPickedDev = $this->fix($chat)(
+            project_id: $project->getId(),
+            short_name: 'App name',
+            request: 'Change the name.',
+            environment: 'dev',
+        );
+
+        $this->assertTrue($leftOut['success']);
+        $this->assertSame('prod', $leftOut['environment']);
+        $this->assertStringContainsString(
+            "\nEnvironment: prod",
+            $this->stepsOf((int) $leftOut['plan_id'])[0]->fullText()
+        );
+        $this->assertFalse($modelPickedDev['success']);
+        $this->assertStringContainsString('last said prod', (string) $modelPickedDev['error']);
+        $this->assertSame(1, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    /** The person's newest word wins, and a file name or a chat that never named one decides nothing. */
+    public function testTheNewestEnvironmentThePersonNamedWinsAndNoneMeansAsk(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $backOnDev = $this->chatWhereThePersonSaid('Test it on production', 'Ok, this time use dev');
+        $neverNamed = $this->chatWhereThePersonSaid('Change the name', 'The .env.prod file is fine');
+
+        $onDev = $this->fix($backOnDev)(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'App name',
+            request: 'Change the name.',
+        );
+        $asked = $this->fix($neverNamed)(
+            project_id: $project->getId(),
+            short_name: 'App name',
+            request: 'Change the name.',
+        );
+        $guessed = $this->ticket($neverNamed)(
+            project_id: $project->getId(),
+            ticket_number: 1,
+            short_name: 'Home',
+            ticket: 'As a user I see my items.',
+            environment: 'prod',
+        );
+
+        $this->assertSame('dev', $onDev['environment']);
+        foreach ([$asked, $guessed] as $result) {
+            $this->assertFalse($result['success']);
+            $this->assertStringContainsString('dev or prod?', (string) $result['note']);
+        }
     }
 
     /**
@@ -985,7 +1229,12 @@ final class FactoryStageTest extends TestCase
         Queue::fake();
         [$project] = $this->factoryProject();
 
-        $result = $this->fix()(project_id: $project->getId(), short_name: 'Reader agent id', request: 'Use agent 1357.');
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            short_name: 'Reader agent id',
+            request: 'Use agent 1357.',
+            environment: 'dev',
+        );
 
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('pass repository', (string) ($result['error'] ?? ''));
@@ -1002,6 +1251,7 @@ final class FactoryStageTest extends TestCase
             repository: 'example-app',
             short_name: '!!!',
             request: 'Use agent 1357.',
+            environment: 'dev',
         );
 
         $this->assertFalse($result['success']);
@@ -1194,7 +1444,7 @@ final class FactoryStageTest extends TestCase
     }
 
     /** The orchestrator's chat, with the person's typed message already in its transcript as a turn opens. */
-    private function chatWhereThePersonSaid(string $words): Session
+    private function chatWhereThePersonSaid(string ...$words): Session
     {
         $user = static::$cachedUser;
         $session = Session::create([
@@ -1219,20 +1469,24 @@ final class FactoryStageTest extends TestCase
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-        DB::connection('intelligence')->table('agent_conversation_messages')->insert([
-            'id' => (string) Str::uuid7(),
-            'conversation_id' => $conversationId,
-            'user_id' => $user->getId(),
-            'agent' => ProjectManagerAgent::class,
-            'role' => 'user',
-            'content' => $words,
-            'attachments' => '[]',
-            'usage' => '[]',
-            'meta' => '[]',
-            'status' => 'completed',
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        foreach (array_values($words) as $i => $said) {
+            $at = now()->subMinutes(count($words) - $i);
+
+            DB::connection('intelligence')->table('agent_conversation_messages')->insert([
+                'id' => (string) Str::uuid7(),
+                'conversation_id' => $conversationId,
+                'user_id' => $user->getId(),
+                'agent' => ProjectManagerAgent::class,
+                'role' => 'user',
+                'content' => $said,
+                'attachments' => '[]',
+                'usage' => '[]',
+                'meta' => '[]',
+                'status' => 'completed',
+                'created_at' => $at,
+                'updated_at' => $at,
+            ]);
+        }
 
         return $session;
     }
@@ -1245,11 +1499,11 @@ final class FactoryStageTest extends TestCase
         return $handler->instructions();
     }
 
-    private function ticket(): StartFactoryTicketTool
+    private function ticket(?Session $chat = null): StartFactoryTicketTool
     {
         $user = static::$cachedUser;
 
-        return new StartFactoryTicketTool()->withContext(
+        return new StartFactoryTicketTool($chat)->withContext(
             app(Apps::class),
             $user->getCurrentCompany(),
             $user,

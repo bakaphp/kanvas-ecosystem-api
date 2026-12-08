@@ -60,8 +60,7 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'environment',
                 type: PropertyType::STRING,
-                description: 'The Kanvas its QA runs the app against: dev unless the person named prod, or local '
-                    . 'when they said local. Leave it out for dev.',
+                description: FactoryEnvironmentEnum::TOOL_ARGUMENT,
                 required: false,
             ),
             new ToolProperty(
@@ -113,7 +112,7 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
         ?string $environment = null,
         ?string $repository = null
     ): array {
-        $environment = $this->environmentOrError($environment, FactoryEnvironmentEnum::DEV);
+        $environment = $this->environmentOrError($environment);
 
         if (is_array($environment)) {
             return $environment;

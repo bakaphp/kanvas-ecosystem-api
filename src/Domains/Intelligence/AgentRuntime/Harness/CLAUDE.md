@@ -377,6 +377,13 @@ Things that bite:
   The PM's instructions carry the rule only where the company has a factory
   (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
   `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
+- **The same ask is never a second fix.** While an app has fixes open, `start_factory_fix` opens nothing
+  and lists them; the orchestrator then passes `continues_plan_id` (the same change asked again, in any
+  words) or `new_change: true` (a different one). Continuing leaves a fix at work alone and sends a blocked
+  one back to the builder on its own plan and branch, the person's new words added and its environment
+  line set to the one named now (`ContinueFactoryFixAction`). Matching by title alone failed: the model
+  names each attempt differently, and a blocked fix only ever came back as "already on the board", so it
+  opened another one to get the work done; one rename left three fixes, two blocked for good.
 - **The factory's orchestrator is its own agent type** (`FactoryOrchestratorAgent`, "Factory Orchestrator", a
   `ProjectManagerAgent` subclass). Every conversation is about the factory, each project is one app, and its
   own stored manual (role `background` + `steps`) is in its prompt, which a plain PM leaves out. It keeps the
@@ -393,8 +400,11 @@ Things that bite:
   other answer drops the offer. `/project` alone shows the current project and the list. The exchange is
   logged to the transcript, so the model reads it next turn.
 - **Every factory task names the Kanvas the app runs against** (`FactoryEnvironmentEnum`, an `Environment:`
-  line): `start_factory_task` refuses without one, so the orchestrator asks the person "dev or prod?" and
-  never picks; tickets, fixes and the release default to dev; the kickoff is dev. **Local is never the
+  line), and it is the person's, never the model's: every stage tool runs on the dev or prod the person
+  last named anywhere in that chat (`StartsFactoryStage::environmentThePersonNamed()`, their typed messages
+  newest first), refuses an argument that disagrees with it, and with nothing named refuses so the
+  orchestrator asks "dev or prod?". There is no dev default: one ran a fix of a conversation about
+  production on dev. A chat-less call (a wake) trusts the argument; the kickoff is dev. **Local is never the
   model's choice**: every stage tool refuses `local` unless one of the person's last three typed messages in
   that chat says "local" or "localhost" (`StartsFactoryStage::personSaidLocal()`, read off the transcript
   through `AgentConversation::ofSession()`, never off the tool's arguments; `.env.local` does not count),

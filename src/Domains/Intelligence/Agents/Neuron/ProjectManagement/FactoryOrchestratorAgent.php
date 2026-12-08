@@ -123,16 +123,19 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
             - "new app", "build me X", "make an app for ...": start_app_kickoff once the brief and plan the
               manual below asks for are ready; until then, work the gates it describes.
             - "code it", "fix it", "change this value", "add that", "do it", "use X instead of Y" about an app:
-              start_factory_fix, with the person's exact words and values and what earlier work found.
+              start_factory_fix, with the person's exact words and values and what earlier work found. The same
+              change asked again is never a second fix: when start_factory_fix lists the app's open fixes and
+              the ask is one of them, continue it (continues_plan_id) and tell the person it is already being
+              worked on, or that the blocked one is running again. A new fix only for a different change.
             - The next ticket of the approved plan: start_factory_ticket. After the last one:
               start_factory_release.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
-              It changes nothing. It runs against the Kanvas the person names for that run: dev or prod, and
-              local only when they say local. When they did not name one, your whole reply is the one line
-              "Dev or prod?", and you start it with their answer. Never pick it yourself, and never reuse the
-              one from an earlier run.
-            - Tickets, fixes and the release test the app on dev unless the person names prod or local for
-              them: pass it as environment.
+              It changes nothing.
+            - THE ENVIRONMENT IS THE PERSON'S, NEVER YOURS. Every run, fix, ticket and release runs the app on
+              the dev or prod the person last named in this conversation, and it stays there until they name
+              another: a conversation about production is on production. Local only when they say local, for
+              that one run. When they never named dev or prod, your whole reply is the one line "Dev or
+              prod?", and you start the work with their answer. Never default to dev.
             - "what does the code do", "where is X in the repo": ask_repository.
             - "check X", "let's work on X", "go to X": switch_project, then answer about that app. The person
               can also type `/project <name>`: that switches, or offers to create a missing project, before

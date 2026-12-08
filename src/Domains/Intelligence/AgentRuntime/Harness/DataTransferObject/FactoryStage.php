@@ -31,7 +31,7 @@ final readonly class FactoryStage
 
     private const string RELEASE_TITLE = 'Release: ';
 
-    private const string FIX_TITLE = 'Fix: ';
+    public const string FIX_TITLE = 'Fix: ';
 
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 

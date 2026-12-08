@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -34,11 +35,11 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
         . 'outside the plan\'s tickets: run the app on iOS and Android, show or check a screen, take screenshots, '
         . 'look at an error on a device. This is how you run an app: never answer that no tool can run it. It starts '
         . 'from the app\'s newest work, changes no code and lands nothing; its reply (with screenshots) is the '
-        . 'answer, and you are woken with it. It runs against the Kanvas the person names: dev or prod, or local '
-        . 'only when they say local. When they have not named one for this run, ask "dev or prod?" in one line and '
-        . 'start it with their answer; otherwise start it right away, and tell the person in one line that it is '
-        . 'starting and on which. Changing code is start_factory_fix, or start_factory_ticket for a ticket of the '
-        . 'plan, never this. "Launch" '
+        . 'answer, and you are woken with it. It runs against the dev or prod the person last named in this chat, '
+        . 'until they name another, or local only when they say local. When they never named one, ask "dev or '
+        . 'prod?" in one line and start it with their answer; otherwise start it right away, and tell the person '
+        . 'in one line that it is starting and on which. Changing code is start_factory_fix, or '
+        . 'start_factory_ticket for a ticket of the plan, never this. "Launch" '
         . 'can also mean publishing to the stores, which is the person\'s release; when it is not clear, ask in one '
         . 'line.';
 
@@ -78,9 +79,8 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'environment',
                 type: PropertyType::STRING,
-                description: 'The Kanvas the app runs against, as the person said it for this run: dev or prod, or '
-                    . 'local only when they said local. Never chosen by you.',
-                required: true,
+                description: FactoryEnvironmentEnum::TOOL_ARGUMENT,
+                required: false,
             ),
             new ToolProperty(
                 name: 'branch',

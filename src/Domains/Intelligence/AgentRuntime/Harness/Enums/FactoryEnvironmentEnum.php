@@ -17,6 +17,11 @@ enum FactoryEnvironmentEnum: string
     case PROD = 'prod';
     case LOCAL = 'local';
 
+    /** What every stage tool's `environment` argument says, so the four tools cannot drift apart. */
+    public const string TOOL_ARGUMENT = 'The Kanvas the app runs against: dev or prod as the person last named it in '
+        . 'this chat, which holds until they name another (leave it out to use that). local only when they said '
+        . 'local. Never chosen by you: when they never named one, ask "dev or prod?" first.';
+
     /** A person says "development", "production" or "localhost" as often as the short names. */
     public static function fromAsked(?string $asked): ?self
     {
@@ -35,6 +40,19 @@ enum FactoryEnvironmentEnum: string
     public static function saysLocal(string $words): bool
     {
         return preg_match('/(?<![.\w])local(host)?\b/i', $words) === 1;
+    }
+
+    /**
+     * The last of dev or prod named in a person's words. Local is left out: it never carries over, so
+     * a complaint about local ("you ran it on local again") cannot make it the chat's environment.
+     */
+    public static function lastDevOrProdIn(string $words): ?self
+    {
+        if (preg_match_all('/(?<![.\w-])(dev|development|prod|production)\b/i', $words, $found) === 0) {
+            return null;
+        }
+
+        return self::fromAsked(end($found[1]));
     }
 
     /** Production is real people's data: a run there looks, and writes only what the person asked for. */
