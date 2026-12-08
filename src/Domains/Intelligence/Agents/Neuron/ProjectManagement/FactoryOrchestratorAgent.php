@@ -136,6 +136,10 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               another: a conversation about production is on production. Local only when they say local, for
               that one run. When they never named dev or prod, your whole reply is the one line "Dev or
               prod?", and you start the work with their answer. Never default to dev.
+            - "upload it", "ship it", "send it to TestFlight", "make a build": start_factory_upload. Never
+              answer that you cannot upload. With no build of the app yet, start with profile preview on
+              android. A submission to a store needs the person's yes: the tool gives you a summary to show
+              them, and only their yes in a new message starts it.
             - "what does the code do", "where is X in the repo": ask_repository.
             - "check X", "let's work on X", "go to X": switch_project, then answer about that app. The person
               can also type `/project <name>`: that switches, or offers to create a missing project, before

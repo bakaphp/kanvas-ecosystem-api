@@ -30,6 +30,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryUploadTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -961,6 +962,79 @@ final class FactoryStageTest extends TestCase
         );
     }
 
+    public function testAnUploadIsOneBuilderStepThroughTheShipHelper(): void
+    {
+        Queue::fake();
+        [$project, $builder] = $this->factoryProject();
+
+        $result = $this->upload()(
+            project_id: $project->getId(),
+            profile: 'preview',
+            platform: 'android',
+            repository: 'example-app',
+        );
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        $text = $steps[0]->fullText();
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(1, $steps);
+        $this->assertTrue($steps[0]->agent?->is($builder));
+        $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($text));
+        $this->assertStringContainsString('`.kanvas/ship status`', $text);
+        $this->assertStringContainsString('`.kanvas/ship build preview --platform android`', $text);
+        $this->assertStringContainsString('never `eas` itself', $text);
+        $this->assertStringContainsString('Change no code', $text);
+        $this->assertStringNotContainsString('--submit', $text);
+    }
+
+    /** A submission reaches Apple or Google and cannot be taken back: only a yes in a later message starts it. */
+    public function testASubmissionStartsOnlyOnThePersonsYesInANewMessage(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $ask = fn (string $turn, ?string $token = null): array => $this->upload()->withTurn('thread-1', $turn)(
+            project_id: $project->getId(),
+            profile: 'production',
+            platform: 'ios',
+            submit: true,
+            confirmation_token: $token,
+            repository: 'example-app',
+        );
+
+        $preview = $ask('turn-1');
+        $sameTurn = $ask('turn-1', (string) $preview['confirmation_token']);
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+
+        $preview = $ask('turn-1');
+        $confirmed = $ask('turn-2', (string) $preview['confirmation_token']);
+
+        $this->assertSame('confirmation_required', $preview['status']);
+        $this->assertStringContainsString('submit it to TestFlight', (string) $preview['summary']);
+        $this->assertFalse($sameTurn['success']);
+        $this->assertTrue($confirmed['success']);
+        $this->assertStringContainsString(
+            '`.kanvas/ship build production --platform ios --submit`',
+            $this->stepsOf((int) $confirmed['plan_id'])[0]->fullText()
+        );
+    }
+
+    public function testAnUploadForAnUnknownPlatformStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->upload()(
+            project_id: $project->getId(),
+            profile: 'preview',
+            platform: 'windows',
+            repository: 'example-app',
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('android, ios or all', (string) $result['error']);
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
     /** The model typing the folder name on every call is where a wrong checkout comes from. */
     public function testTheFirstStageTeachesTheProjectItsRepositoryAndLaterOnesNeedNone(): void
     {
@@ -1375,6 +1449,18 @@ final class FactoryStageTest extends TestCase
         $user = static::$cachedUser;
 
         return new StartFactoryTaskTool($chat)->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        );
+    }
+
+    private function upload(): StartFactoryUploadTool
+    {
+        $user = static::$cachedUser;
+
+        return new StartFactoryUploadTool()->withContext(
             app(Apps::class),
             $user->getCurrentCompany(),
             $user,

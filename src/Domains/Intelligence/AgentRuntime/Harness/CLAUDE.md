@@ -384,6 +384,15 @@ Things that bite:
   line set to the one named now (`ContinueFactoryFixAction`). Matching by title alone failed: the model
   names each attempt differently, and a blocked fix only ever came back as "already on the board", so it
   opened another one to get the work done; one rename left three fixes, two blocked for good.
+- **"Upload it" is a builder step too** (`start_factory_upload`, `FactoryStage::upload()`). It builds what
+  `factory/integration` holds on EAS with one of the app's `eas.json` profiles and changes no code. Every
+  EAS command goes through the factory's `.kanvas/ship` (opencode-factory `scripts/ship.sh`): `status`
+  says what an upload still lacks, `build` starts it non-interactively and hands the iOS build the App
+  Store Connect key the app's own `eas.json` names, `wait` polls for up to 9 minutes. The agent never
+  runs `eas` or sees a credential. A build starts right away; `submit` reaches Apple or Google and cannot
+  be undone, so it runs only on the person's yes in a later message (`RequiresTurnConfirmation`).
+  Per app, a person still creates the store entries (App Store Connect, Play Console); EAS holds each
+  app's signing credentials, so several Apple teams work through one Expo login.
 - **The factory's orchestrator is its own agent type** (`FactoryOrchestratorAgent`, "Factory Orchestrator", a
   `ProjectManagerAgent` subclass). Every conversation is about the factory, each project is one app, and its
   own stored manual (role `background` + `steps`) is in its prompt, which a plain PM leaves out. It keeps the

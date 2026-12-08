@@ -37,6 +37,12 @@ final readonly class FactoryStage
 
     private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
 
+    private const string UPLOAD_TITLE = 'Upload: ';
+
+    private const string INTEGRATION_UP_TO_DATE = 'The checkout is on `' . self::INTEGRATION_BRANCH . '`, which holds '
+        . 'what was built and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
+        . '` exists, `git merge --ff-only origin/' . self::INTEGRATION_BRANCH . '`. Never push.';
+
     /** Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person. */
     private const string ARGENT_LOGIN = 'signed in through Argent with the test login it holds as secrets '
         . '(`{{secret:KANVAS_TEST_EMAIL}}` and `{{secret:KANVAS_TEST_PASSWORD}}`, never printed or committed)';
@@ -479,9 +485,7 @@ final readonly class FactoryStage
             '',
             'Steps:',
             '1. ' . match (true) {
-                $branch === null => 'The checkout is on `' . self::INTEGRATION_BRANCH . '`, which holds what was built '
-                    . 'and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
-                    . '` exists, `git merge --ff-only origin/' . self::INTEGRATION_BRANCH . '`. Never push.',
+                $branch === null => self::INTEGRATION_UP_TO_DATE,
                 $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and `git switch --detach '
                     . 'origin/' . $branch . '`. When you are done, `git switch ' . self::INTEGRATION_BRANCH . '` so the '
                     . 'checkout is back where the app\'s work is. Never push.',
@@ -505,6 +509,65 @@ final readonly class FactoryStage
             'Factory task (' . $repository . '): ' . $summary,
             'A one-off job on ' . $repository . ' on the factory machine. It changes nothing; its reply is the answer.',
             [new FactoryStep('On the factory Mac: ' . $summary, $text, self::builder($project))],
+        );
+    }
+
+    /**
+     * The app built in Expo's cloud from what `factory/integration` holds, and with `$submit` sent on to the
+     * stores. It changes no code: whatever stops it (a project setting, a credential) comes back as BLOCKED for
+     * a fix or a person. Everything goes through the factory's `.kanvas/ship`, which keeps the credentials out
+     * of the agent's hands and never waits on a prompt.
+     */
+    public static function upload(
+        Project $project,
+        string $repository,
+        string $profile,
+        string $platform,
+        bool $submit
+    ): self {
+        $repository = self::folder($repository);
+        $profile = strtolower((string) Str::trimToNull($profile));
+        $platform = strtolower((string) Str::trimToNull($platform));
+
+        if (preg_match('/^[a-z0-9][a-z0-9_-]{0,49}$/', $profile) !== 1) {
+            throw new ValidationException(
+                'The build profile must be one of the app\'s eas.json build profiles, e.g. preview.'
+            );
+        }
+
+        if (! in_array($platform, ['android', 'ios', 'all'], true)) {
+            throw new ValidationException('The platform must be android, ios or all.');
+        }
+
+        $command = '`.kanvas/ship build ' . $profile . ' --platform ' . $platform . ($submit ? ' --submit' : '') . '`';
+        $what = $profile . ' ' . $platform . ($submit ? ' to the store' : '');
+
+        $text = implode("\n", [
+            'Repo: ' . $repository,
+            self::ON_INTEGRATION,
+            '',
+            'Upload the app: an EAS ' . $profile . ' build for ' . $platform . ($submit
+                ? ', submitted to the store when it finishes.'
+                : ', not submitted anywhere.'),
+            '',
+            'Steps:',
+            '1. ' . self::INTEGRATION_UP_TO_DATE,
+            '2. Run `.kanvas/ship status`. If it says NOT ready, stop: change no code and reply BLOCKED with its '
+                . 'lines. A setting in the app (its slug, eas.json, an uncommitted change) is a fix for the '
+                . 'orchestrator to start; a credential or a store account is the person\'s.',
+            '3. Run ' . $command . '. Run every EAS command through `.kanvas/ship`, never `eas` itself, and never '
+                . 'print, copy or commit a credential. Change no code, commit nothing, push nothing.',
+            '4. Wait for each build it started with `.kanvas/ship wait <build-id>`; each call waits up to 9 minutes, '
+                . 'so run it again until the build is finished, errored or canceled.',
+            '5. Reply with each build\'s link and how it ended' . ($submit ? ', and that it was sent to the store' : '')
+                . '. A build that errored is BLOCKED: give EAS\'s error word for word.',
+        ]);
+
+        return new self(
+            $project,
+            self::UPLOAD_TITLE . $what . ' (' . $repository . ')',
+            'An EAS ' . $what . ' build of `' . self::INTEGRATION_BRANCH . '`, through the factory\'s `.kanvas/ship`.',
+            [new FactoryStep(self::UPLOAD_TITLE . $what, $text, self::builder($project))],
         );
     }
 

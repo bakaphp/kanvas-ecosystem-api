@@ -40,7 +40,7 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
         . 'prod?" in one line and start it with their answer; otherwise start it right away, and tell the person '
         . 'in one line that it is starting and on which. Changing code is start_factory_fix, or '
         . 'start_factory_ticket for a ticket of the plan, never this. "Launch" '
-        . 'can also mean publishing to the stores, which is the person\'s release; when it is not clear, ask in one '
+        . 'can also mean publishing to the stores, which is start_factory_upload; when it is not clear, ask in one '
         . 'line.';
 
     public function __construct(
