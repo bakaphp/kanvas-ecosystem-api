@@ -20,6 +20,7 @@ class TransitionOrderStateAction
         protected Order $order,
         protected Users $user,
         protected ?OrderStatus $newOrderStatus = null,
+        protected bool $forceCancel = false,
     ) {
     }
 
@@ -43,7 +44,11 @@ class TransitionOrderStateAction
             ->where('to_status_id', $this->newOrderStatus->id)
             ->first();
 
-        if (! $orderStatusTransitions) {
+        $forcible = $this->forceCancel
+            && $this->newOrderStatus->slug === CancelOrderAction::CANCELLED_STATUS_SLUG
+            && $this->newOrderStatus->id !== $currentOrderStatus->id;
+
+        if (! $orderStatusTransitions && ! $forcible) {
             if ($processQuietly) {
                 return [
                     'status' => 'error',
@@ -70,11 +75,10 @@ class TransitionOrderStateAction
             $transitioned = false;
 
             DB::connection('commerce')->transaction(function () use ($orderStatusTransitions, $currentOrderStatus, $customDate, &$transitioned) {
-                // Lock the order row to prevent concurrent transitions
                 $locked = Order::lockForUpdate()->find($this->order->id);
 
                 if ($locked->order_status_id !== $currentOrderStatus->id) {
-                    return; // another process already transitioned, skip
+                    return;
                 }
 
                 $transitioned = true;
@@ -108,11 +112,12 @@ class TransitionOrderStateAction
                 OrderTransitionHistory::create([
                     'apps_id' => $this->order->apps_id,
                     'companies_id' => $this->order->companies_id,
-                    'transition_id' => $orderStatusTransitions->id,
+                    'transition_id' => $orderStatusTransitions?->id,
                     'order_id' => $this->order->id,
                     'from_status_id' => $currentOrderStatus->id,
                     'to_status_id' => $this->newOrderStatus->id,
-                    'description' => 'Order status changed from ' . $currentOrderStatus->slug . ' to ' . $this->newOrderStatus->slug,
+                    'description' => 'Order status ' . ($orderStatusTransitions ? 'changed' : 'forced')
+                        . " from {$currentOrderStatus->slug} to {$this->newOrderStatus->slug}",
                     'metadata' => is_array($this->order->metadata) ? json_encode($this->order->metadata) : $this->order->metadata,
                     'is_current' => true,
                     'changed_at' => $closedAt,

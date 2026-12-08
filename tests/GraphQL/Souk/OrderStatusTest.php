@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Souk;
 
+use Illuminate\Testing\TestResponse;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderStatus;
 use Kanvas\Souk\Orders\Models\OrderStatusTransitions;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
 use Kanvas\Souk\Orders\Models\OrderTypes;
+use Silber\Bouncer\BouncerFacade as Bouncer;
 
 class OrderStatusTest extends OrderBase
 {
@@ -246,6 +250,45 @@ class OrderStatusTest extends OrderBase
         $this->assertEquals($goodUpdate->json('data.transitionOrderStatus.message'), 'Order status transitioned successfully');
         $this->assertNotNull($orderTransitionHistory);
         $this->assertEquals(trim($order->currency), 'DOP');
+    }
+
+    public function testAdminCanForceACancellationFromAnyStatus(): void
+    {
+        $order = $this->draftOrder();
+
+        $this->transition($order->id, 'paid', forceCancel: true)
+            ->assertGraphQLErrorMessage('The status Paid is not a valid transition from Draft');
+
+        $response = $this->transition($order->id, 'cancelled', forceCancel: true);
+
+        $this->assertSame(
+            'Order status transitioned successfully',
+            $response->json('data.transitionOrderStatus.message')
+        );
+        $history = OrderTransitionHistory::where('order_id', $order->id)->where('is_current', true)->firstOrFail();
+        $this->assertNull($history->transition_id);
+        $this->assertSame('Order status forced from draft to cancelled', $history->description);
+        $this->assertSame('cancelled', $order->fresh()->orderStatus->slug);
+
+        $this->transition($order->id, 'cancelled', forceCancel: true)
+            ->assertGraphQLErrorMessage('The status Cancelled is not a valid transition from Cancelled');
+    }
+
+    public function testNonAdminCannotForceACancellation(): void
+    {
+        $order = $this->draftOrder();
+        $user = $this->createUser();
+        Bouncer::scope()->onceTo(RolesEnums::getScope($this->apps), function () use ($user): void {
+            Bouncer::retract(RolesEnums::ADMIN->value)->from($user);
+            Bouncer::retract(RolesEnums::OWNER->value)->from($user);
+        });
+        Bouncer::refreshFor($user);
+        $this->assertFalse($user->isAdmin());
+        $this->actingAs($user);
+
+        $this->transition($order->id, 'cancelled', forceCancel: true)
+            ->assertGraphQLErrorMessage('Only admins can force an order cancellation.');
+        $this->assertSame('draft', $order->fresh()->orderStatus->slug);
     }
 
     public function testOrderStatusTransitionWithCustomDate(): void
@@ -567,5 +610,59 @@ class OrderStatusTest extends OrderBase
                 'the closing instant must match the new row so the intervals stay contiguous'
             );
         }
+    }
+
+    private function draftOrder(): Order
+    {
+        $product = $this->createProduct(attributes: [
+            ['name' => 'slots', 'value' => 100],
+        ])->json()['data']['createProduct'];
+
+        $variant = $this->createVariant(
+            productId: $product['id'],
+            warehouseData: ['id' => $this->warehouseResponse['id']],
+            attributes: [
+                ['name' => 'timezone', 'value' => 'America/New_York'],
+            ]
+        )->json()['data']['createVariant'];
+
+        $this->addVariantToChannel(
+            variantId: $variant['id'],
+            channelId: $this->channelResponse['id'],
+            warehouseData: ['id' => $this->warehouseResponse['id']]
+        );
+
+        $this->addVariantToWarehouse(
+            variantId: $variant['id'],
+            warehouseId: $this->warehouseResponse['id'],
+            amount: 100
+        );
+
+        return $this->createOrderFromCart(
+            variantId: $variant['id'],
+            quantity: 1,
+            metadata: ['data' => []],
+            orderType: $this->orderTypeName
+        );
+    }
+
+    private function transition(int|string $orderId, string $statusSlug, bool $forceCancel = false): TestResponse
+    {
+        return $this->graphQL('
+            mutation transitionOrderStatus($input: TransitionOrderStatusInput!) {
+                transitionOrderStatus(input: $input) {
+                    message
+                }
+            }
+        ', [
+            'input' => [
+                'order_id' => $orderId,
+                'status_slug' => $statusSlug,
+                'force_cancel' => $forceCancel,
+            ],
+        ], [], [
+            'X-Kanvas-Location' => $this->company->branch->uuid,
+            'X-Kanvas-App' => $this->apps->key,
+        ]);
     }
 }
