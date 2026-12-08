@@ -140,11 +140,11 @@ class PostStillWorkingUpdateJob implements ShouldQueue
 
             if ($running !== null && ! $this->isHung($running)) {
                 return sprintf(
-                    '• %s: %s, %s for %d min%s%s',
+                    '• %s: %s, %s %s%s%s',
                     (string) $plan->title,
                     $agent,
                     $running->activity,
-                    $running->minutes(),
+                    $running->minutes() > 0 ? 'for ' . $running->minutes() . ' min' : 'just started',
                     $on,
                     $soFar
                 );

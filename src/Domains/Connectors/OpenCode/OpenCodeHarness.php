@@ -586,9 +586,25 @@ class OpenCodeHarness implements CodingHarness
     /**
      * @param list<array<string, mixed>> $assistant
      */
+    /**
+     * The newest moment the agent did something: a message, or a step it started inside one. One message
+     * can hold twenty tool calls over several minutes, and read by the message alone a run busy on a device
+     * was reported as silent and cut. A step's start, never its end: the next message is created after the
+     * last step of this one started, so `narrationSince()` never mistakes it for one already told.
+     */
     private function newestMessageAt(array $assistant): ?int
     {
         $times = self::createdTimes($assistant);
+
+        foreach ($assistant as $message) {
+            foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $part) {
+                $started = is_array($part) ? ($part['time']['ran'] ?? $part['time']['created'] ?? null) : null;
+
+                if (is_numeric($started) && (int) $started > 0) {
+                    $times[] = (int) $started;
+                }
+            }
+        }
 
         return $times === [] ? null : max($times);
     }

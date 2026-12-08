@@ -406,6 +406,26 @@ class OpenCodeHarnessTest extends TestCase
         $this->assertNull($done->runningTool, 'a finished call is not the one running');
     }
 
+    /** Run 9804 made twenty steps inside one message over four minutes and was reported silent, then cut. */
+    public function testAStepStartedInsideAMessageCountsAsActivity(): void
+    {
+        $step = fn (int $at): array => [
+            'type' => 'tool',
+            'name' => 'execute',
+            'state' => ['status' => 'completed', 'input' => ['code' => 'return 1;']],
+            'time' => ['created' => $at, 'ran' => $at + 5, 'end' => $at + 9_000],
+        ];
+
+        $tick = $this->harness([
+            'message' => $this->page([[
+                ...$this->assistantMessage(createdAt: 1_000, text: ''),
+                'content' => [$step(2_000), $step(240_000)],
+            ]], idle: null),
+        ])->poll($this->taskSession());
+
+        $this->assertSame(240_005, $tick->lastMessageAt, 'the newest step start, never its end');
+    }
+
     public function testTurnReplyIsTheCurrentTurnsLastTextAndNullWhenItSaidNothing(): void
     {
         $session = $this->taskSession();

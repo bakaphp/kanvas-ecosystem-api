@@ -726,6 +726,22 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         );
     }
 
+    /** A command the agent ran again starts its clock over: "for 0 min" read like a stall. */
+    public function testACommandStartedThisMinuteSaysJustStarted(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(
+            HarnessStatusEnum::RUNNING,
+            [
+                'endpoint' => 'http://127.0.0.1:4097',
+                'last_message_at' => now()->subMinutes(5)->getTimestampMs(),
+            ],
+            running: $this->tickRunning('shell', minutesAgo: 0, activity: 'running `.kanvas/device app --env prod`'),
+        );
+
+        $this->assertStringContainsString('running `.kanvas/device app --env prod` just started', $content);
+        $this->assertStringNotContainsString('for 0 min', $content);
+    }
+
     public function testAnExecuteCallPastItsLimitIsStillCalledStuck(): void
     {
         $content = $this->stillWorkingUpdateWhileTheRunIs(
