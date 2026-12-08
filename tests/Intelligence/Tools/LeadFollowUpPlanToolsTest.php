@@ -70,6 +70,29 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->assertNotNull($this->ledger($lead, 'lead.follow_up.plan.set'));
     }
 
+    public function testTheOwnerSchedulesOneTextForLaterWithoutBeingAnAdmin(): void
+    {
+        $owner = Users::factory()->create();
+        $lead = $this->seedLead($owner);
+        $noonInTwoDays = Carbon::now('UTC')->addDays(2)->setTime(12, 0);
+
+        $result = $this->setTool($owner)->__invoke(
+            lead_id: $lead->getId(),
+            channel: 'sms',
+            message: self::BODY,
+            max_attempts: 1,
+            start_at: $noonInTwoDays->format('Y-m-d H:i'),
+        );
+
+        $this->assertSame('ok', $result['outcome'], json_encode($result));
+        $this->assertSame(1, $result['max_attempts']);
+        $this->assertSame($noonInTwoDays->format('Y-m-d H:i'), $result['start_at_local']);
+
+        $plan = $lead->refresh()->getFollowUpPlan();
+        $this->assertSame(1, $plan->maxAttempts);
+        $this->assertTrue($plan->startAt->isFuture());
+    }
+
     public function testSomeoneElseWithoutAdminIsRefused(): void
     {
         $lead = $this->seedLead();
@@ -281,11 +304,11 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         return $this->user()->getCurrentCompany();
     }
 
-    private function seedLead(): Lead
+    private function seedLead(?Users $owner = null): Lead
     {
         return Lead::factory()
             ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
-            ->create(['leads_owner_id' => $this->user()->getId()]);
+            ->create(['leads_owner_id' => ($owner ?? $this->user())->getId()]);
     }
 
     private function seedFollowUpAgent(): Agent
