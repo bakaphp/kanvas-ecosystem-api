@@ -6,11 +6,13 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Voice;
 
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallSubjects;
+use Kanvas\Intelligence\Services\KanvasConversationStore;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -18,21 +20,24 @@ use Override;
 
 /**
  * Have a voice agent phone a person because the person talking to this agent asked (RequestCallAction).
- * Only for an identified person: on a call that is a staff member calling in from the phone on their
- * profile, in chat the signed-in user. A turn run by the agent itself places nothing.
+ * Only for an identified person who is in the conversation: on a call a staff member calling in
+ * from the phone on their profile (agents that recognize staff by phone), in chat the signed-in
+ * user. Turns nobody is present for (scheduled wakes, plan workers, inbound email) and turns acted
+ * by the agent itself place nothing.
  */
 #[AgentTool(name: 'Request Call', category: 'voice')]
-class RequestCallTool extends Tool
+class RequestCallTool extends Tool implements RequiresPersonPresent
 {
     use HasConversationHuman;
     use HasKanvasContext;
 
     protected string $name = 'request_call';
 
-    protected ?string $description = 'Has a voice agent phone a contact for the person you are talking to, for any reason '
-        . '("call María back about her quote", "call Acme about invoice 1042"). Find the contact first and pass '
-        . 'its people_id. The first call never dials: it returns who would be called, from which number, by '
-        . 'which agent, or why not. Read that back, and only after a clear yes call again with confirmed: true.';
+    protected ?string $description = 'Has a voice agent phone a contact for the person you are talking to, '
+        . 'for any reason ("call María back about her quote", "call Acme about invoice 1042"). Find the '
+        . 'contact first and pass its people_id. The first call never dials: it returns who would be called, '
+        . 'from which number, by which agent, or why not. Read that back, and only after a clear yes call '
+        . 'again with confirmed: true.';
 
     /**
      * @return array<int, ToolProperty>
@@ -50,13 +55,15 @@ class RequestCallTool extends Tool
             new ToolProperty(
                 name: 'people_id',
                 type: PropertyType::INTEGER,
-                description: 'The contact to call. Optional only for a call about a record (subject): then its contacts are offered.',
+                description: 'The contact to call. Optional only for a call about a record (subject): '
+                    . 'then its contacts are offered.',
                 required: false,
             ),
             new ToolProperty(
                 name: 'agent_id',
                 type: PropertyType::INTEGER,
-                description: 'The voice agent that should call, when the person names one. Leave it out to use the usual one.',
+                description: 'The voice agent that should call, when the person names one. '
+                    . 'Leave it out to use the usual one.',
                 required: false,
             ),
             new ToolProperty(
@@ -99,7 +106,10 @@ class RequestCallTool extends Tool
         // asked, so nothing is dialed, whatever that user's role.
         $actingAgent = $this->contextAgent();
         $requester = $this->conversationHuman;
-        if ($requester !== null && $actingAgent !== null && (int) $actingAgent->user_id === $requester->getId()) {
+        $actedByTheAgent = $requester !== null
+            && $actingAgent !== null
+            && KanvasConversationStore::actsAsAi($requester, $actingAgent);
+        if ($actedByTheAgent) {
             $requester = null;
         }
 
@@ -122,7 +132,11 @@ class RequestCallTool extends Tool
                 )
                 : null;
         } catch (ValidationException $e) {
-            return ['status' => 'refused', 'reason' => 'subject', 'message' => 'Nothing was dialed. ' . $e->getMessage()];
+            return [
+                'status' => 'refused',
+                'reason' => 'subject',
+                'message' => 'Nothing was dialed. ' . $e->getMessage(),
+            ];
         }
 
         return new RequestCallAction(new CallRequest(

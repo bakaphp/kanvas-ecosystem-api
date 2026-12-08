@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Voice;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -28,12 +29,15 @@ use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\RequestedCalls\Subjects\InvoiceCallSubject;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
+use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
+use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
 use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Users\Models\Users;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Spatie\LaravelData\DataCollection;
+use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
 use Tests\TestCase;
 
 class RequestCallTest extends TestCase
@@ -45,7 +49,7 @@ class RequestCallTest extends TestCase
     private Apps $testApp;
     private Companies $company;
     private Agent $caller;
-    private bool $runtimeRefuses = false;
+    private string $runtime = 'answers';
 
     protected function setUp(): void
     {
@@ -55,9 +59,11 @@ class RequestCallTest extends TestCase
             'kanvas.voice_runtime.url' => 'https://voice.test',
             'kanvas.voice_runtime.api_token' => 'runtime-token',
         ]);
-        Http::fake(['*/outbound' => fn () => $this->runtimeRefuses
-            ? Http::response(['error' => 'unavailable'], 500)
-            : Http::response(['call_id' => 'call_9', 'status' => 'queued'], 202)]);
+        Http::fake(['*/outbound' => fn () => match ($this->runtime) {
+            'refuses' => Http::response(['error' => 'unavailable'], 500),
+            'silent' => throw new ConnectionException('timed out'),
+            default => Http::response(['call_id' => 'call_9', 'status' => 'queued'], 202),
+        }]);
 
         $this->testApp = app(Apps::class);
         $this->company = Companies::getById(auth()->user()->getCurrentCompany()->getId());
@@ -135,13 +141,85 @@ class RequestCallTest extends TestCase
 
     public function testACallTheRuntimeRefusedLeavesNoEntry(): void
     {
-        $this->runtimeRefuses = true;
+        $this->runtime = 'refuses';
         $maria = $this->person('María', '8095550115');
 
         $result = $this->request($maria);
 
         $this->assertSame('runtime', $result['reason']);
         $this->assertSame([], new CallRequestLog($maria->fresh())->entries());
+    }
+
+    public function testARuntimeThatDoesntAnswerKeepsTheRequest(): void
+    {
+        $this->runtime = 'silent';
+        $maria = $this->person('María', '8095550128');
+
+        $result = $this->request($maria);
+        $again = $this->request($maria);
+
+        $this->assertSame('unconfirmed', $result['status']);
+        $entry = new CallRequestLog($maria->fresh())->find($result['request_ref']);
+        $this->assertSame(CallRequestLog::UNCONFIRMED, $entry['status']);
+        $this->assertSame('already_called_today', $again['reason']);
+    }
+
+    public function testARequestThatDiedWhilePlacingDoesntBlockTheDay(): void
+    {
+        $maria = $this->person('María', '8095550129');
+        new CallRequestLog($maria)->add([
+            'ref' => 'call:stuck',
+            'date' => '2026-12-08',
+            'at' => now('UTC')->subMinutes(30)->toIso8601String(),
+            'status' => CallRequestLog::PLACING,
+        ]);
+
+        $this->assertSame('placed', $this->request($maria)['status']);
+    }
+
+    public function testAnUnattendedTurnCantRequestACall(): void
+    {
+        $member = $this->memberWhoMayRequestCalls();
+        $chat = $this->chatAgentFor($member);
+        $chat->setUnattendedTurn(true);
+
+        $maria = $this->person('María', '8095550130');
+
+        $result = $chat->requestCallTool()('follow up', $maria->getId(), confirmed: true);
+
+        $this->assertSame('no_requester', $result['reason']);
+        Http::assertNothingSent();
+    }
+
+    public function testAnAttendedTurnRequestsForThePersonAtTheKeyboard(): void
+    {
+        $chat = $this->chatAgentFor($this->memberWhoMayRequestCalls());
+        $maria = $this->person('María', '8095550131');
+
+        $result = $chat->requestCallTool()('follow up', $maria->getId());
+
+        $this->assertSame('preview', $result['status']);
+    }
+
+    public function testAPlanWorkerNeverGetsRequestCall(): void
+    {
+        $this->assertFalse(WorkerToolPolicy::permits('request_call'));
+    }
+
+    public function testCallingHoursCanRunPastMidnight(): void
+    {
+        $this->company->set(
+            ConfigurationEnum::VOICE_CALLING_HOURS->value,
+            ['days' => [2], 'opens' => '20:00', 'closes' => '02:00']
+        );
+        $timezone = new CallingHours($this->company)->timezone();
+
+        $this->travelTo(Carbon::parse('2026-12-08 23:00', $timezone));
+        $this->assertNull(new CallingHours($this->company)->refusal());
+        $this->travelTo(Carbon::parse('2026-12-09 01:00', $timezone));
+        $this->assertNull(new CallingHours($this->company)->refusal());
+        $this->travelTo(Carbon::parse('2026-12-09 03:00', $timezone));
+        $this->assertNotNull(new CallingHours($this->company)->refusal());
     }
 
     public function testTheCompanysAiUserCantAskForACall(): void
@@ -175,7 +253,10 @@ class RequestCallTest extends TestCase
 
     public function testCallingHoursWithoutALeadingZeroWork(): void
     {
-        $this->company->set(ConfigurationEnum::VOICE_CALLING_HOURS->value, ['days' => [2], 'opens' => '9:00', 'closes' => '18:00']);
+        $this->company->set(
+            ConfigurationEnum::VOICE_CALLING_HOURS->value,
+            ['days' => [2], 'opens' => '9:00', 'closes' => '18:00']
+        );
 
         $this->assertNull(new CallingHours($this->company)->refusal());
     }
@@ -203,7 +284,10 @@ class RequestCallTest extends TestCase
 
     public function testTheCompanysCallingHoursWin(): void
     {
-        $this->company->set(ConfigurationEnum::VOICE_CALLING_HOURS->value, ['days' => [1, 2, 3, 4, 5], 'opens' => '08:00', 'closes' => '22:00']);
+        $this->company->set(
+            ConfigurationEnum::VOICE_CALLING_HOURS->value,
+            ['days' => [1, 2, 3, 4, 5], 'opens' => '08:00', 'closes' => '22:00']
+        );
         $this->travelTo(Carbon::parse('2026-12-08 21:00', new CallingHours($this->company)->timezone()));
 
         $result = $this->request($this->person('María', '8095550106'), confirmed: false);
@@ -310,7 +394,7 @@ class RequestCallTest extends TestCase
         $this->assertNull($subject->refusal());
         $facts = $subject->facts();
         $this->assertSame('INV-1042', $facts['invoice_number']);
-        $this->assertSame('1250.50', $facts['balance_due']);
+        $this->assertSame('USD 1,250.50', $facts['balance_due']);
         $this->assertSame('2026-11-28', $facts['due_date']);
         $this->assertSame('10', $facts['days_overdue']);
         $this->assertSame(ConfigurationEnum::VOICE_COLLECTIONS_AGENT_ID, $subject->defaultAgentSetting());
@@ -366,6 +450,22 @@ class RequestCallTest extends TestCase
         ))->execute();
     }
 
+    private function memberWhoMayRequestCalls(): Users
+    {
+        $member = $this->nonAdminMember();
+        Bouncer::allow($member)->to(AgentAbilityEnum::REQUEST_VOICE_CALLS->value);
+
+        return $member;
+    }
+
+    private function chatAgentFor(Users $member): RequestCallChatStub
+    {
+        $chat = new RequestCallChatStub();
+        $chat->setConfiguration(agent: $this->callingAgent('Chat agent'), user: $member);
+
+        return $chat;
+    }
+
     private function nonAdminMember(): Users
     {
         $member = $this->createUser();
@@ -391,5 +491,18 @@ class RequestCallTest extends TestCase
         $invoice->due_date = Carbon::parse('2026-11-28');
 
         return $invoice;
+    }
+}
+
+/**
+ * A chat agent whose only tool is request_call, handed over by the same merge real agents use.
+ */
+final class RequestCallChatStub extends CapturingSystemUserAgentStub
+{
+    public function requestCallTool(): RequestCallTool
+    {
+        $tools = $this->mergeRegisteredTools([new RequestCallTool()], null, CapabilityFrameworkEnum::NEURON);
+
+        return $tools[0];
     }
 }

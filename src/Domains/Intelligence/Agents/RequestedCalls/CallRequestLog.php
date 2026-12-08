@@ -21,12 +21,19 @@ final class CallRequestLog
     /** Written before dialing, so a status that arrives right away finds its request. */
     public const string PLACING = 'placing';
     public const string PLACED = 'placed';
+    /** The runtime didn't answer: the call may be live. */
+    public const string UNCONFIRMED = 'unconfirmed';
+    /** Under way: the call's first end is still to come. */
+    public const array UNDER_WAY = [self::PLACING, self::PLACED, self::UNCONFIRMED];
 
     private const int LOCK_SECONDS = 10;
     private const int LOCK_WAIT_SECONDS = 5;
 
-    /** Statuses that count toward the one-call-a-day limit: the call went out or reached someone. */
-    private const array REACHED = [self::PLACING, self::PLACED, 'answered', 'voicemail'];
+    /** Statuses that count toward the one-call-a-day limit: the call may have gone out or reached someone. */
+    private const array REACHED = [...self::UNDER_WAY, 'answered', 'voicemail'];
+
+    /** A `placing` entry older than this was left by a request that died before dialing finished. */
+    private const int PLACING_EXPIRES_MINUTES = 5;
 
     public function __construct(
         private readonly People $people,
@@ -67,12 +74,28 @@ final class CallRequestLog
     public function reachedOn(string $localDate): ?array
     {
         foreach ($this->entries() as $entry) {
-            if (($entry['date'] ?? null) === $localDate && in_array($entry['status'] ?? null, self::REACHED, true)) {
-                return $entry;
+            $status = $entry['status'] ?? null;
+            if (($entry['date'] ?? null) !== $localDate || ! in_array($status, self::REACHED, true)) {
+                continue;
             }
+            if ($status === self::PLACING && self::isStale($entry)) {
+                continue;
+            }
+
+            return $entry;
         }
 
         return null;
+    }
+
+    /**
+     * @param array<string, mixed> $entry
+     */
+    private static function isStale(array $entry): bool
+    {
+        $at = is_string($entry['at'] ?? null) ? strtotime($entry['at']) : false;
+
+        return $at === false || $at < now()->subMinutes(self::PLACING_EXPIRES_MINUTES)->getTimestamp();
     }
 
     /**

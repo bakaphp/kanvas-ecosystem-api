@@ -42,11 +42,13 @@ final class CallingHours
         $now = $this->now();
         $hours = $this->company->get(ConfigurationEnum::VOICE_CALLING_HOURS->value);
 
-        if (! is_array($hours) && ! empty($this->company->get(CompaniesConfigurationEnum::WORKING_HOURS->value))) {
+        $businessHours = $this->company->get(CompaniesConfigurationEnum::WORKING_HOURS->value);
+        if (! is_array($hours) && ! empty($businessHours)) {
             try {
                 return $this->company->isWithinWorkingHours($now)
                     ? null
-                    : "It's outside the company's business hours ({$this->timezone()}), so calls can't be placed now.";
+                    : "It's outside the company's business hours ({$this->timezone()}), "
+                        . "so calls can't be placed now.";
             } catch (Throwable) {
                 // Business hours that can't be read fall through to the default hours.
             }
@@ -58,7 +60,15 @@ final class CallingHours
         $closes = self::normalize($hours['closes']) ?? self::DEFAULT_HOURS['closes'];
         $time = $now->format('H:i');
 
-        if (in_array($now->dayOfWeekIso, $days, true) && $time >= $opens && $time < $closes) {
+        if ($opens < $closes) {
+            $open = in_array($now->dayOfWeekIso, $days, true) && $time >= $opens && $time < $closes;
+        } else {
+            // Past midnight (22:00 to 02:00): the evening of a calling day, or the small hours after one.
+            $yesterday = $now->copy()->subDay()->dayOfWeekIso;
+            $open = (in_array($now->dayOfWeekIso, $days, true) && $time >= $opens)
+                || (in_array($yesterday, $days, true) && $time < $closes);
+        }
+        if ($open) {
             return null;
         }
 
@@ -67,10 +77,14 @@ final class CallingHours
     }
 
     /**
-     * "9:00" and "09:00" alike as "09:00", so times compare as text; null for anything else.
+     * "9:00" and "09:00" alike as "09:00", so times compare as text, and "24:00" for the end of the
+     * day; null for anything else.
      */
     private static function normalize(mixed $time): ?string
     {
+        if (is_string($time) && trim($time) === '24:00') {
+            return '24:00';
+        }
         if (! is_string($time) || preg_match('/^([01]?\d|2[0-3]):([0-5]\d)$/', trim($time), $m) !== 1) {
             return null;
         }

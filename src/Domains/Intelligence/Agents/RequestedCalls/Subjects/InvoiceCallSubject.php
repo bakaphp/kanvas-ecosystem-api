@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\RequestedCalls\Subjects;
 
+use Baka\Support\Money;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\RequestedCalls\Contracts\CallSubject;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -43,10 +44,11 @@ final class InvoiceCallSubject implements CallSubject
         if ($this->invoice->isPaid()) {
             return "Invoice {$number} is already paid.";
         }
-        if (! in_array($this->invoice->document_status, [InvoiceDocumentStatusEnum::ISSUED, InvoiceDocumentStatusEnum::SENT], true)) {
+        $collectable = [InvoiceDocumentStatusEnum::ISSUED, InvoiceDocumentStatusEnum::SENT];
+        if (! in_array($this->invoice->document_status, $collectable, true)) {
             return "Invoice {$number} hasn't been issued to the customer, so it can't be collected yet.";
         }
-        if ((float) $this->invoice->balance_due_native <= 0) {
+        if (! Money::of($this->invoice->balance_due_native)->isPositive()) {
             return "Invoice {$number} has no balance due.";
         }
 
@@ -57,12 +59,14 @@ final class InvoiceCallSubject implements CallSubject
     public function facts(): array
     {
         $dueDate = $this->invoice->due_date;
+        $currency = $this->invoice->getPayableCurrency();
         $daysOverdue = $dueDate !== null && $dueDate->isPast() ? (int) $dueDate->diffInDays(now()) : 0;
 
         return array_filter([
             'invoice_number' => (string) $this->invoice->invoice_number,
-            'balance_due' => number_format((float) $this->invoice->balance_due_native, 2, '.', ''),
-            'currency' => $this->invoice->getPayableCurrency(),
+            // As it is said: "USD 1,250.50", at the currency's own decimals.
+            'balance_due' => Money::format($this->invoice->balance_due_native, $currency),
+            'currency' => $currency,
             'due_date' => $dueDate?->toDateString() ?? '',
             'days_overdue' => (string) $daysOverdue,
         ], fn (string $value): bool => $value !== '');

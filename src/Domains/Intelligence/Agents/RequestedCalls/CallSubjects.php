@@ -22,11 +22,17 @@ final class CallSubjects
     /**
      * @throws ValidationException for an unknown type or a record the company doesn't have
      */
-    public static function find(string $type, int $id, Apps $app, Companies $company): CallSubject
-    {
+    public static function find(
+        string $type,
+        int $id,
+        Apps $app,
+        Companies $company
+    ): CallSubject {
         try {
             return match ($type) {
-                InvoiceCallSubject::TYPE => new InvoiceCallSubject(Invoice::getByIdFromCompanyApp($id, $company, $app)),
+                InvoiceCallSubject::TYPE => new InvoiceCallSubject(
+                    Invoice::getByIdFromCompanyApp($id, $company, $app)
+                ),
                 default => throw new ValidationException(
                     "Calls can't be about a '{$type}'. Known subjects: " . implode(', ', self::TYPES) . '.'
                 ),

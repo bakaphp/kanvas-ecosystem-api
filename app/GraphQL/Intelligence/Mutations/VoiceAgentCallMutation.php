@@ -38,7 +38,14 @@ class VoiceAgentCallMutation
      * The signed-in user asks for a call, with the same checks as the agents' request_call tool:
      * without `confirmed` it only previews.
      *
-     * @param array{people_id?: int|string|null, reason: string, agent_id?: int|string|null, subject_type?: ?string, subject_id?: int|string|null, confirmed?: ?bool} $args
+     * @param array{
+     *     people_id?: int|string|null,
+     *     reason: string,
+     *     agent_id?: int|string|null,
+     *     subject_type?: ?string,
+     *     subject_id?: int|string|null,
+     *     confirmed?: ?bool
+     * } $args
      *
      * @return array<string, mixed>
      */

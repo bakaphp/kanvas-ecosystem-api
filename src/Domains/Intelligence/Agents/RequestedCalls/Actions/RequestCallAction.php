@@ -14,6 +14,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Kanvas\Intelligence\Agents\Actions\Voice\PlaceOutboundVoiceCallAction;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
+use Kanvas\Intelligence\Agents\Exceptions\VoiceRuntimeUnreachableException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
@@ -32,7 +33,8 @@ use Silber\Bouncer\BouncerFacade as Bouncer;
  * the calling agent, with its tools, as any customer would: the requester's permissions never come
  * along (no human is set on outbound calls).
  *
- * Results are arrays the agent can read back: `status` is refused, choose_person, preview or placed.
+ * Results are arrays the agent can read back: `status` is refused, choose_person, preview, placed,
+ * or unconfirmed (the runtime didn't answer, so the call may be live).
  */
 class RequestCallAction
 {
@@ -71,10 +73,16 @@ class RequestCallAction
 
         $number = $this->callableNumber($people);
         if ($number === null) {
-            return $this->refused('no_number', "{$people->getDisplayName()} has no phone number that can be called.");
+            return $this->refused(
+                'no_number',
+                "{$people->getDisplayName()} has no phone number that can be called."
+            );
         }
         if (ConsentGuard::isPersonDoNotContact($people)) {
-            return $this->refused('do_not_contact', "{$people->getDisplayName()} asked not to be contacted, so they can't be called.");
+            return $this->refused(
+                'do_not_contact',
+                "{$people->getDisplayName()} asked not to be contacted, so they can't be called."
+            );
         }
 
         $agent = $this->callingAgent();
@@ -107,8 +115,8 @@ class RequestCallAction
             return [
                 'status' => 'preview',
                 ...$call,
-                'message' => "Nothing has been dialed. Read this back and ask whether to call {$people->getDisplayName()} now; "
-                    . 'call again with confirmed: true only after they say yes.',
+                'message' => 'Nothing has been dialed. Read this back and ask whether to call '
+                    . "{$people->getDisplayName()} now; call again with confirmed: true only after they say yes.",
             ];
         }
 
@@ -137,7 +145,10 @@ class RequestCallAction
                 return $earlier;
             });
         } catch (LockTimeoutException) {
-            return $this->refused('busy', "Another call for {$people->getDisplayName()} is being placed right now; try again in a moment.");
+            return $this->refused(
+                'busy',
+                "Another call for {$people->getDisplayName()} is being placed right now; try again in a moment."
+            );
         }
         if ($earlier !== null) {
             return $this->alreadyCalled($people, $earlier);
@@ -147,9 +158,31 @@ class RequestCallAction
             $placed = new PlaceOutboundVoiceCallAction(
                 agent: $agent,
                 toNumber: $number,
-                context: $this->callContext($people, $agent, $reason, $requestRef),
+                context: $this->callContext(
+                    people: $people,
+                    agent: $agent,
+                    reason: $reason,
+                    requestRef: $requestRef,
+                ),
                 idempotencyKey: $requestRef,
             )->execute();
+        } catch (VoiceRuntimeUnreachableException) {
+            // The runtime dials before it replies, so the call may be live: the entry stays (and
+            // counts for today), and its status or transcript can still land on it.
+            $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log): bool => $log->update(
+                $requestRef,
+                [],
+                onlyIfStatus: CallRequestLog::PLACING,
+                status: CallRequestLog::UNCONFIRMED
+            )));
+
+            return [
+                'status' => 'unconfirmed',
+                ...$call,
+                'request_ref' => $requestRef,
+                'message' => "The phone system didn't confirm the call, so {$people->getDisplayName()} may be "
+                    . "getting it now. Don't ask for another call today; the outcome is noted if it went out.",
+            ];
         } catch (ValidationException $e) {
             $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log) => $log->remove($requestRef)));
 
@@ -169,7 +202,8 @@ class RequestCallAction
             ...$call,
             'call_id' => $placed['call_id'] ?? null,
             'request_ref' => $requestRef,
-            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. The outcome is recorded on their contact.",
+            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. "
+                . 'The outcome is recorded on their contact.',
         ];
     }
 
@@ -200,10 +234,11 @@ class RequestCallAction
     }
 
     /**
-     * A person (never the company's AI user) who is an admin or owner, or holds the ability, in the
-     * scope of the requester's app: on a voice call the process scope is the runtime key's app, which
-     * can be another one. Bouncer caches abilities per process, so a refusal is checked once more
-     * after a refresh, the way admin tools do: a grant made seconds ago must work.
+     * A person (never the company's AI user) who owns the app, or is an admin or owner or holds the
+     * ability in the scope of the requester's app (Users::isAdmin() plus the ability, read in that
+     * app: on a voice call the process scope is the runtime key's app, which can be another one).
+     * Bouncer caches abilities per process, so a refusal is checked once more after a refresh, the
+     * way admin tools do: a grant made seconds ago must work.
      */
     private function requesterMayCall(): bool
     {
@@ -212,8 +247,13 @@ class RequestCallAction
         if ($aiUserId !== null && (int) $aiUserId === $requester->getId()) {
             return false;
         }
+        if ($requester->isOwnerOf($this->request->app)) {
+            return true;
+        }
 
-        return Bouncer::scope()->onceTo(RolesEnums::getScope($this->request->app), function () use ($requester): bool {
+        $scope = RolesEnums::getScope($this->request->app);
+
+        return Bouncer::scope()->onceTo($scope, function () use ($requester): bool {
             $allowed = fn (): bool => $requester->isAn(RolesEnums::ADMIN->value, RolesEnums::OWNER->value)
                 || $requester->can(AgentAbilityEnum::REQUEST_VOICE_CALLS->value);
             if ($allowed()) {
@@ -232,9 +272,16 @@ class RequestCallAction
     {
         if ($this->request->peopleId !== null) {
             try {
-                return People::getByIdFromCompanyApp($this->request->peopleId, $this->request->company, $this->request->app);
+                return People::getByIdFromCompanyApp(
+                    $this->request->peopleId,
+                    $this->request->company,
+                    $this->request->app
+                );
             } catch (ModelNotFoundException) {
-                return $this->refused('not_found', "There is no contact {$this->request->peopleId} in this company.");
+                return $this->refused(
+                    'not_found',
+                    "There is no contact {$this->request->peopleId} in this company."
+                );
             }
         }
 
@@ -246,10 +293,14 @@ class RequestCallAction
             return [
                 'status' => 'choose_person',
                 'people' => array_map(
-                    fn (People $people): array => ['people_id' => $people->getId(), 'name' => $people->getDisplayName()],
+                    fn (People $people): array => [
+                        'people_id' => $people->getId(),
+                        'name' => $people->getDisplayName(),
+                    ],
                     $candidates
                 ),
-                'message' => 'Nothing has been dialed. Several contacts can be called about this; ask which one and pass its people_id.',
+                'message' => 'Nothing has been dialed. Several contacts can be called about this; '
+                    . 'ask which one and pass its people_id.',
             ];
         }
 
@@ -299,7 +350,10 @@ class RequestCallAction
         }
 
         $number = (string) $agent->phoneNumber(AgentPhoneChannelEnum::VOICE);
-        if (! $agent->is_active || ! PlaceOutboundVoiceCallAction::isE164($number) || ! $agent->placesRequestedCalls()) {
+        $canCall = $agent->is_active
+            && PlaceOutboundVoiceCallAction::isE164($number)
+            && $agent->placesRequestedCalls();
+        if (! $canCall) {
             return $this->refused(
                 'agent_cannot_call',
                 "{$agent->name} can't place requested calls: it needs to be active, have a voice number, "
@@ -324,8 +378,12 @@ class RequestCallAction
      *
      * @return array<string, string>
      */
-    private function callContext(People $people, Agent $agent, string $reason, string $requestRef): array
-    {
+    private function callContext(
+        People $people,
+        Agent $agent,
+        string $reason,
+        string $requestRef
+    ): array {
         $facts = $this->request->subject?->facts() ?? [];
 
         return [
@@ -335,7 +393,12 @@ class RequestCallAction
             'call_reason' => $reason,
             'requested_by' => $this->request->requester->fullName(),
             'request_ref' => $requestRef,
-            'call_brief' => $this->brief($agent, $people, $reason, $facts),
+            'call_brief' => $this->brief(
+                agent: $agent,
+                people: $people,
+                reason: $reason,
+                facts: $facts,
+            ),
         ];
     }
 
@@ -345,8 +408,12 @@ class RequestCallAction
      *
      * @param array<string, string> $facts
      */
-    private function brief(Agent $agent, People $people, string $reason, array $facts): string
-    {
+    private function brief(
+        Agent $agent,
+        People $people,
+        string $reason,
+        array $facts
+    ): string {
         $spanish = str_starts_with(strtolower((string) ($agent->voice_config['language'] ?? 'en')), 'es');
         $company = $this->request->company->name;
         $requester = $this->request->requester->fullName();
@@ -356,9 +423,10 @@ class RequestCallAction
             $facts
         ));
 
+        $name = $people->getDisplayName();
         $brief = $spanish
-            ? "Llamas a {$people->getDisplayName()} de parte de {$requester}, de {$company}. Motivo: {$reason}."
-            : "You are calling {$people->getDisplayName()} on behalf of {$requester} at {$company}. Reason: {$reason}.";
+            ? "Llamas a {$name} de parte de {$requester}, de {$company}. Motivo: {$reason}."
+            : "You are calling {$name} on behalf of {$requester} at {$company}. Reason: {$reason}.";
         if ($factLines !== '') {
             $brief .= ($spanish ? ' Datos: ' : ' Facts: ') . $factLines . '.';
         }
