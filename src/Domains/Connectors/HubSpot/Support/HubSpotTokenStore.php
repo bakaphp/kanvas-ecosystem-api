@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\HubSpot\Support;
 
+use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Connectors\HubSpot\Actions\UpdateHubSpotConnectionAction;
@@ -27,6 +28,7 @@ final class HubSpotTokenStore
 
     public function __construct(
         private readonly CompanyInterface $company,
+        private readonly AppInterface $app,
     ) {
     }
 
@@ -74,7 +76,7 @@ final class HubSpotTokenStore
         }
 
         try {
-            $tokens = HubSpotOAuth::refresh($refreshToken);
+            $tokens = new HubSpotOAuth($this->app)->refresh($refreshToken);
         } catch (HubSpotConnectionLostException $e) {
             $this->markConnectionLost();
 

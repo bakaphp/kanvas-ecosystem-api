@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\HubSpot\Enums;
 
 use Kanvas\Companies\Models\Companies;
+use LogicException;
 
 /**
  * Company settings a connection keeps. Tokens are stored encrypted.
@@ -32,6 +33,15 @@ enum ConfigurationEnum: string
     case OAUTH_RETURN_URL = 'hubspot_oauth_return_url';
 
     /**
+     * App settings for an app with its own HubSpot app; unset, the server's `services.hubspot` is used
+     * (HubSpotCredentials).
+     */
+    case APP_ID = 'hubspot_app_id';
+    case CLIENT_ID = 'hubspot_client_id';
+    case CLIENT_SECRET = 'hubspot_client_secret';
+    case APP_SCOPES = 'hubspot_app_scopes';
+
+    /**
      * Everything a connection writes on the company, which a disconnect removes.
      *
      * @return list<string>
@@ -46,6 +56,20 @@ enum ConfigurationEnum: string
             self::OWNERS->value,
             self::STATUS_MAP->value,
         ];
+    }
+
+    /**
+     * The key under the server's `services.hubspot` an app setting falls back to.
+     */
+    public function serverKey(): string
+    {
+        return match ($this) {
+            self::APP_ID => 'app_id',
+            self::CLIENT_ID => 'client_id',
+            self::CLIENT_SECRET => 'client_secret',
+            self::APP_SCOPES => 'scopes',
+            default => throw new LogicException($this->value . ' has no server default.'),
+        };
     }
 
     /**

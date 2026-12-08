@@ -19,6 +19,7 @@ use Kanvas\Connectors\HubSpot\Importers\HubSpotContactsImporter;
 use Kanvas\Connectors\HubSpot\Importers\HubSpotDealsImporter;
 use Kanvas\Connectors\HubSpot\OAuth\HubSpotOAuthProvider;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnections;
+use Kanvas\Connectors\HubSpot\Support\HubSpotCredentials;
 use Kanvas\Connectors\HubSpot\Support\HubSpotOAuth;
 use Kanvas\Connectors\HubSpot\Support\HubSpotTokenStore;
 use Kanvas\Connectors\Internal\Actions\EnsureOAuthReceiverAction;
@@ -60,7 +61,7 @@ class HubSpotHandler extends BaseIntegration
             throw new ValidationException('A user is required to connect HubSpot.');
         }
 
-        HubSpotOAuth::assertConfigured();
+        new HubSpotCredentials($this->app)->assertConfigured();
 
         $this->receiver = new EnsureOAuthReceiverAction(
             app: $this->app,
@@ -107,7 +108,7 @@ class HubSpotHandler extends BaseIntegration
     #[Override]
     public function removing(IntegrationsCompany $integrationCompany): void
     {
-        $store = new HubSpotTokenStore($this->company);
+        $store = new HubSpotTokenStore($this->company, $this->app);
 
         if ($store->hasConnection()) {
             try {

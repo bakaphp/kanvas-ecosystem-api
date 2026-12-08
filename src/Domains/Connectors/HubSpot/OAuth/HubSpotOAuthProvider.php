@@ -29,7 +29,7 @@ class HubSpotOAuthProvider implements OAuthProviderInterface
         Request $request,
         string $nonce
     ): string {
-        return HubSpotOAuth::authorizationUrl($nonce);
+        return new HubSpotOAuth($app)->authorizationUrl($nonce);
     }
 
     /**
@@ -53,7 +53,7 @@ class HubSpotOAuthProvider implements OAuthProviderInterface
         $integrationCompany = HubSpotConnections::forCompany($app, $receiver->company)
             ?? throw new ValidationException('HubSpot is not set up for this company. Connect it from the integrations page.');
 
-        $tokens = HubSpotOAuth::exchangeCode($code);
+        $tokens = new HubSpotOAuth($app)->exchangeCode($code);
 
         if ($tokens->hubId === null) {
             throw new ValidationException('HubSpot did not say which account was connected.');
@@ -63,7 +63,7 @@ class HubSpotOAuthProvider implements OAuthProviderInterface
             throw new ValidationException('This HubSpot account is already connected to another Kanvas company. Disconnect it there first.');
         }
 
-        new HubSpotTokenStore($receiver->company)->store($tokens);
+        new HubSpotTokenStore($receiver->company, $app)->store($tokens);
 
         new UpdateHubSpotConnectionAction(
             $integrationCompany,
