@@ -167,6 +167,8 @@ class ChangeTaskEngagementItemStatusAction
     {
         $companyAction = $this->taskListItem->companyAction;
 
+        // Exclusion list: every other action (get-deposit included) gets the fallback. These have several
+        // items under one action (per document / per buyer), so the latest engagement could be another item's.
         if (in_array($companyAction->action?->slug, self::PER_ITEM_VERBS, true)) {
             return null;
         }
