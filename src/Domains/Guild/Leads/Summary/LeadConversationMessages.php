@@ -24,6 +24,7 @@ final class LeadConversationMessages
     private const array NOT_CONVERSATION_VERBS = [
         LeadMessageTypeEnum::CONVERSATION_SUMMARY->value,
         AgentMessageTypeEnum::AGENT_SUMMARY->value,
+        LeadMessageTypeEnum::LEAD_EVENT->value,
     ];
 
     /** KanvasTokenCounter's ratio, so a chunk budget and the history budget mean the same thing. */
