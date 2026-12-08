@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\HubSpot\Support;
 
-use Baka\Support\Str;
 use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 
 /**
@@ -22,9 +21,10 @@ final class HubSpotEvents
 
     /**
      * @param list<array<string, mixed>> $events
+     * @param string|null $appId the HubSpot app the account connected through, to drop our own writes
      * @return list<array{type: ObjectTypeEnum, id: string, events: list<array<string, mixed>>}>
      */
-    public static function byObject(array $events): array
+    public static function byObject(array $events, ?string $appId): array
     {
         $objects = [];
 
@@ -32,7 +32,7 @@ final class HubSpotEvents
             $type = ObjectTypeEnum::fromEvent($event);
             $id = (string) ($event['primaryObjectId'] ?? $event['objectId'] ?? '');
 
-            if ($type === null || $id === '' || self::isOwnWrite($event)) {
+            if ($type === null || $id === '' || self::isOwnWrite($event, $appId)) {
                 continue;
             }
 
@@ -100,10 +100,8 @@ final class HubSpotEvents
      *
      * @param array<string, mixed> $event
      */
-    private static function isOwnWrite(array $event): bool
+    private static function isOwnWrite(array $event, ?string $appId): bool
     {
-        $appId = Str::trimToNull((string) config('services.hubspot.app_id'));
-
         if ($appId === null || in_array(self::kind($event), self::LIFECYCLE, true)) {
             return false;
         }

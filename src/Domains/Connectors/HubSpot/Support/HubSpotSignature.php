@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\HubSpot\Support;
 
-use Baka\Support\Str;
 use Illuminate\Http\Request;
 
 /**
- * HubSpot's v3 request signature: base64(HMAC-SHA256(client secret, METHOD + URI + body + timestamp)).
- * Kanvas's own app secret signs every customer's events, since they all come from one app.
+ * HubSpot's v3 request signature: base64(HMAC-SHA256(client secret, METHOD + URI + body + timestamp)),
+ * signed with the secret of the HubSpot app the account connected through (HubSpotCredentials).
  */
 final class HubSpotSignature
 {
@@ -36,7 +35,7 @@ final class HubSpotSignature
         '%3B' => ';',
     ];
 
-    public static function fromRequest(Request $request): bool
+    public static function fromRequest(Request $request, ?string $secret): bool
     {
         return self::isValid(
             method: $request->method(),
@@ -44,7 +43,7 @@ final class HubSpotSignature
             body: $request->getContent(),
             timestamp: (string) $request->headers->get('X-HubSpot-Request-Timestamp', ''),
             signature: (string) $request->headers->get('X-HubSpot-Signature-v3', ''),
-            secret: (string) Str::trimToNull((string) config('services.hubspot.client_secret')),
+            secret: (string) $secret,
         );
     }
 

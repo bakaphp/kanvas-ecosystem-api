@@ -76,7 +76,17 @@ trait ConnectsHubSpot
             $this->company->del($key);
         }
 
-        $this->kanvasApp->del(ConfigurationEnum::OAUTH_RETURN_URL->value);
+        $appKeys = [
+            ConfigurationEnum::OAUTH_RETURN_URL,
+            ConfigurationEnum::APP_ID,
+            ConfigurationEnum::CLIENT_ID,
+            ConfigurationEnum::CLIENT_SECRET,
+            ConfigurationEnum::APP_SCOPES,
+        ];
+
+        foreach ($appKeys as $key) {
+            $this->kanvasApp->del($key->value);
+        }
     }
 
     /**
@@ -167,7 +177,7 @@ trait ConnectsHubSpot
 
     protected function tokens(): HubSpotTokenStore
     {
-        return new HubSpotTokenStore($this->company);
+        return new HubSpotTokenStore($this->company, $this->kanvasApp);
     }
 
     protected function receiverOf(array $saved): ReceiverWebhook

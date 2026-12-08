@@ -10,6 +10,14 @@ required for the sync.
 Kanvas owns one HubSpot OAuth app (`services.hubspot`: `HUBSPOT_APP_ID`, `HUBSPOT_CLIENT_ID`,
 `HUBSPOT_CLIENT_SECRET`). A customer clicks Connect and approves; everything else is automatic.
 
+- **An app can bring its own HubSpot app.** The app settings `hubspot_client_id`,
+  `hubspot_client_secret`, `hubspot_app_scopes` and `hubspot_app_id` win over the server's `.env`, key by
+  key (`HubSpotCredentials`). A token is refreshed with the app that issued it, so the client and the
+  token store both carry the Kanvas app.
+- **Events are checked per account.** The receiver routes an account's events only when the request
+  verifies with the secret of the HubSpot app that account's Kanvas app uses; the shared secret alone
+  only earns an unknown account its 200.
+
 - **Scopes:** `HUBSPOT_SCOPES` must equal the scopes the app declares. HubSpot refuses a consent that
   asks for fewer, and the error only shows on HubSpot's screen.
 - **Redirect URI:** the shared `{api}/v1/oauth/callback` (`ReceiverWebhook::sharedOAuthCallbackUrl()`),

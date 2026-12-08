@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\HubSpot\Support;
 
+use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\HubSpot\DataTransferObject\HubSpotTokens;
@@ -12,9 +13,10 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 
 /**
- * HubSpot's OAuth endpoints, with Kanvas's own app credentials (`services.hubspot`).
+ * HubSpot's OAuth endpoints, with the credentials of the HubSpot app the Kanvas app connects through
+ * (HubSpotCredentials). A token is refreshed with the app that issued it.
  */
-final class HubSpotOAuth
+final readonly class HubSpotOAuth
 {
     public const string API_URL = 'https://api.hubapi.com';
 
@@ -26,30 +28,31 @@ final class HubSpotOAuth
 
     private const int TIMEOUT_SECONDS = 20;
 
-    public static function assertConfigured(): void
+    private HubSpotCredentials $credentials;
+
+    public function __construct(AppInterface $app)
     {
-        self::credential('client_id');
-        self::credential('client_secret');
+        $this->credentials = new HubSpotCredentials($app);
     }
 
-    public static function authorizationUrl(string $state): string
+    public function authorizationUrl(string $state): string
     {
         return self::AUTHORIZE_URL . '?' . http_build_query([
-            'client_id' => self::credential('client_id'),
-            'scope' => self::credential('scopes'),
+            'client_id' => $this->credentials->clientId(),
+            'scope' => $this->credentials->scopes(),
             'redirect_uri' => self::redirectUri(),
             'state' => $state,
         ]);
     }
 
-    public static function exchangeCode(string $code): HubSpotTokens
+    public function exchangeCode(string $code): HubSpotTokens
     {
         $response = Http::asForm()
             ->timeout(self::TIMEOUT_SECONDS)
             ->post(self::API_URL . self::TOKEN_PATH, [
                 'grant_type' => 'authorization_code',
-                'client_id' => self::credential('client_id'),
-                'client_secret' => self::credential('client_secret'),
+                'client_id' => $this->credentials->clientId(),
+                'client_secret' => $this->credentials->clientSecret(),
                 'redirect_uri' => self::redirectUri(),
                 'code' => $code,
             ]);
@@ -64,14 +67,14 @@ final class HubSpotOAuth
     /**
      * @throws HubSpotConnectionLostException when HubSpot no longer honours the refresh token
      */
-    public static function refresh(string $refreshToken): HubSpotTokens
+    public function refresh(string $refreshToken): HubSpotTokens
     {
         $response = Http::asForm()
             ->timeout(self::TIMEOUT_SECONDS)
             ->post(self::API_URL . self::TOKEN_PATH, [
                 'grant_type' => 'refresh_token',
-                'client_id' => self::credential('client_id'),
-                'client_secret' => self::credential('client_secret'),
+                'client_id' => $this->credentials->clientId(),
+                'client_secret' => $this->credentials->clientSecret(),
                 'refresh_token' => $refreshToken,
             ]);
 
@@ -102,12 +105,6 @@ final class HubSpotOAuth
     {
         return Str::trimToNull((string) config('services.hubspot.redirect_uri'))
             ?? ReceiverWebhook::sharedOAuthCallbackUrl();
-    }
-
-    private static function credential(string $key): string
-    {
-        return Str::trimToNull((string) config('services.hubspot.' . $key))
-            ?? throw new ValidationException('HubSpot is not configured on this server: services.hubspot.' . $key . ' is missing.');
     }
 
     private static function reason(mixed $body): string

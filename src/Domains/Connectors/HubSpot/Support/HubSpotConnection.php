@@ -31,7 +31,7 @@ final readonly class HubSpotConnection
 
         return new self(
             integrationCompany: $integrationCompany,
-            app: Apps::getById((int) $integrationCompany->apps_id),
+            app: $client->app,
             company: $company,
             client: $client,
             user: $integrationCompany->getOAuthReceiver()?->user ?? $company->user,
