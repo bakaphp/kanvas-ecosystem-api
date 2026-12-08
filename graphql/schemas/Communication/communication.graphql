@@ -8,6 +8,8 @@ type CommunicationConnection {
     setup_status: String!
     health: String!
     enabled: Boolean!
+    "The channels the company's new sends go out on through this connection."
+    default_for: [String!]!
     last_error: String
     last_probed_at: DateTime
 }
@@ -69,4 +71,7 @@ extend type Mutation @guardByAdmin {
     "The connection's On/Off. Off cancels what is queued on it; On never releases work queued before the Off."
     communicationConnectionEnabled(id: ID!, enabled: Boolean!): CommunicationConnection!
         @field(resolver: "App\\GraphQL\\Communication\\Mutations\\CommunicationMutation@connectionEnabled")
+    "New sends on every channel the connection carries go through it (e.g. SMS from Twilio to Telnyx). Replies stay on their conversation's connection."
+    communicationConnectionDefault(id: ID!): CommunicationConnection!
+        @field(resolver: "App\\GraphQL\\Communication\\Mutations\\CommunicationMutation@connectionDefault")
 }

@@ -42,6 +42,17 @@ class IntegrationsCompany extends BaseModel
      */
     public const string OAUTH_RECEIVER = 'oauth_receiver_uuid';
 
+    /**
+     * Config key for how far a connection that completes in steps has got (HubSpot's consent and setup).
+     */
+    public const string SYNC_STATE = 'sync_state';
+
+    /**
+     * Config key for what a connected integration can't sync and the customer has to decide on
+     * (HubSpot: a pipeline the account refused), as sentences to show beside the state.
+     */
+    public const string SYNC_ISSUES = 'sync_issues';
+
     protected $table = 'integration_companies';
 
     protected $fillable = [
@@ -107,6 +118,23 @@ class IntegrationsCompany extends BaseModel
     public function getOAuthUrl(): ?string
     {
         return $this->getOAuthReceiver()?->getOAuthUrl();
+    }
+
+    public function getSyncState(): ?string
+    {
+        $state = $this->config[self::SYNC_STATE] ?? null;
+
+        return is_string($state) ? $state : null;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getSyncIssues(): array
+    {
+        $issues = $this->config[self::SYNC_ISSUES] ?? [];
+
+        return is_array($issues) ? array_values(array_filter($issues, 'is_string')) : [];
     }
 
     public function setStatus(Status $status): void

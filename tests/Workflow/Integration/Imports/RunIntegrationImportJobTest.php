@@ -273,6 +273,98 @@ final class RunIntegrationImportJobTest extends TestCase
         $this->assertSame($run->apps_id, app(Apps::class)->getId());
     }
 
+    public function testACancelledRunImportsNothing(): void
+    {
+        FakeImportRegistry::$items = [1, 2];
+        $run = $this->makeRun('chunky');
+        $run->cancel();
+
+        $this->job($run)->handle();
+
+        $this->assertSame(IntegrationImportStatusEnum::CANCELLED, $run->fresh()->status);
+        $this->assertSame([], FakeImportRegistry::$imported);
+        Queue::assertNotPushed(RunIntegrationImportJob::class);
+    }
+
+    public function testACancelBetweenChunksStopsTheNextOneAndDropsItsItems(): void
+    {
+        FakeImportRegistry::$items = range(1, 250);
+        $run = $this->makeRun('chunky');
+        $key = 'integration-import-items:' . $run->getId() . ':';
+        $this->job($run)->handle();
+        $run->fresh()->cancel();
+
+        $this->job($run->fresh(), 100)->handle();
+
+        $run = $run->fresh();
+        $this->assertSame(IntegrationImportStatusEnum::CANCELLED, $run->status);
+        $this->assertSame(100, $run->processed);
+        $this->assertCount(100, FakeImportRegistry::$imported);
+        $this->assertFalse(Cache::has($key . '1'));
+        $this->assertFalse(Cache::has($key . '2'));
+        Queue::assertPushed(RunIntegrationImportJob::class, 1);
+    }
+
+    public function testACancelWhileListingImportsAndCachesNothing(): void
+    {
+        FakeImportRegistry::$items = range(1, 120);
+        $run = $this->makeRun('chunky');
+        FakeImportRegistry::$onList = fn () => $run->fresh()->cancel();
+
+        $this->job($run)->handle();
+
+        $run = $run->fresh();
+        $this->assertSame(IntegrationImportStatusEnum::CANCELLED, $run->status);
+        $this->assertNull($run->total);
+        $this->assertSame([], FakeImportRegistry::$imported);
+        $this->assertFalse(Cache::has('integration-import-items:' . $run->getId() . ':1'));
+        Queue::assertNotPushed(RunIntegrationImportJob::class);
+    }
+
+    public function testACancelDuringTheLastChunkKeepsItsCountsAndStartsNoFollowUp(): void
+    {
+        FakeImportRegistry::$items = [1, 2];
+        FakeImportRegistry::$completed = ['x' => 1];
+        $run = $this->makeRun('chunky');
+        FakeImportRegistry::$onImport = function (int $item) use ($run): void {
+            if ($item === 1) {
+                $run->fresh()->cancel();
+            }
+        };
+
+        $this->job($run)->handle();
+
+        $run = $run->fresh();
+        $this->assertSame(IntegrationImportStatusEnum::CANCELLED, $run->status);
+        $this->assertSame(2, $run->created);
+        $this->assertNull($run->summary);
+        $this->assertNull(FakeImportRegistry::$statusAtCompletion);
+    }
+
+    public function testASingleRunCancelledWhileRunningStaysCancelled(): void
+    {
+        $run = $this->makeRun('whole');
+        FakeImportRegistry::$onRun = fn () => $run->fresh()->cancel();
+
+        $this->job($run, 0, FakeSingleRunImporter::class)->handle();
+
+        $run = $run->fresh();
+        $this->assertSame(IntegrationImportStatusEnum::CANCELLED, $run->status);
+        $this->assertNull($run->summary);
+    }
+
+    public function testFailedLeavesACancelledRunCancelled(): void
+    {
+        $run = $this->makeRun('chunky');
+        $run->cancel();
+
+        $this->job($run)->failed(new RuntimeException('worker died'));
+
+        $run = $run->fresh();
+        $this->assertSame(IntegrationImportStatusEnum::CANCELLED, $run->status);
+        $this->assertNull($run->error);
+    }
+
     private function makeRun(string $entity): IntegrationImport
     {
         return IntegrationImport::create([
@@ -288,8 +380,11 @@ final class RunIntegrationImportJobTest extends TestCase
         ]);
     }
 
-    private function job(IntegrationImport $run, int $offset = 0, string $importer = FakeChunkedImporter::class): RunIntegrationImportJob
-    {
+    private function job(
+        IntegrationImport $run,
+        int $offset = 0,
+        string $importer = FakeChunkedImporter::class
+    ): RunIntegrationImportJob {
         $user = Users::getById(auth()->id());
         $row = $this->row;
 

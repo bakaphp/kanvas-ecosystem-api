@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\BillingSchedules\DataTransferObject;
 
+use Baka\Contracts\AppInterface;
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\BillingSchedules\Models\BillingScheduleLine as BillingScheduleLineModel;
+use Kanvas\Scribe\Items\Models\Item;
 use Spatie\LaravelData\Data;
 
 /**
@@ -100,6 +103,21 @@ class BillingScheduleLine extends Data
         $parsed = [];
         foreach (array_values($lines) as $index => $line) {
             $parsed[] = $line instanceof self ? $line : self::fromInput($line, $index + 1);
+        }
+
+        return $parsed;
+    }
+
+    /**
+     * @param array<array-key, mixed> $lines
+     *
+     * @return list<self>
+     */
+    public static function forTenant(array $lines, AppInterface $app, CompanyInterface $company): array
+    {
+        $parsed = self::listFromInput($lines);
+        foreach (array_unique(array_filter(array_column($parsed, 'item_id'))) as $itemId) {
+            Item::getByIdFromCompanyApp($itemId, $company, $app);
         }
 
         return $parsed;

@@ -15,6 +15,7 @@ use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
+use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplyCutOffException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentTurnCancelledException;
 use Kanvas\Intelligence\Agents\Exceptions\ProviderContentBlockedException;
@@ -698,6 +699,16 @@ class RunNeuronChatAction
                 . "An admin needs to check the agent's model and the AI provider account.";
         }
 
+        // Named, because the caller is often another agent or an app, and "a hiccup" sends it looking
+        // everywhere but the agent's own model setup.
+        $unavailable = $this->causeOf($e, AgentModelUnavailableException::class);
+
+        if ($unavailable !== null) {
+            return 'I cannot answer right now: this agent has no AI model it can use. That is a setup problem, '
+                . 'not something in your message, so asking again will not help. An admin needs to fix it: '
+                . $unavailable->getMessage();
+        }
+
         return 'I ran into a hiccup processing that. Could you try rephrasing, '
             . 'or let me know if you want me to hand off to a human?';
     }
@@ -731,24 +742,34 @@ class RunNeuronChatAction
      */
     private function isProviderSetupProblem(Throwable $e): bool
     {
-        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if ($current instanceof BedrockRuntimeException) {
-                return in_array($current->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
-            }
-        }
+        $bedrock = $this->causeOf($e, BedrockRuntimeException::class);
 
-        return false;
+        return $bedrock !== null && in_array($bedrock->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
     }
 
     private function isDuplicateEntryError(Throwable $e): bool
     {
+        return $this->causeOf($e, UniqueConstraintViolationException::class) !== null;
+    }
+
+    /**
+     * The first exception of that class in the chain, the outermost first.
+     *
+     * @template T of Throwable
+     *
+     * @param class-string<T> $class
+     *
+     * @return T|null
+     */
+    private function causeOf(Throwable $e, string $class): ?Throwable
+    {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
-            if ($current instanceof UniqueConstraintViolationException) {
-                return true;
+            if ($current instanceof $class) {
+                return $current;
             }
         }
 
-        return false;
+        return null;
     }
 
     private function backfillChannelMessagesToLead(): void

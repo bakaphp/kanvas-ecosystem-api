@@ -67,9 +67,10 @@ class PlanObserver
         }
 
         // Handed off by its creator (the company's Operations board, or a plan another agent put on
-        // this project): nobody on that board is a person watching it, so the asker is told directly,
-        // and the alert is coordinated with the creator's own answer through a block cycle.
-        if ($plan->wasHandedOffByItsCreator()) {
+        // this project), or asked for in a conversation: the asker is not watching the board, so they
+        // are told directly, whatever the block needs, and the alert is coordinated with the creator's
+        // own answer through a block cycle.
+        if ($plan->wasHandedOffByItsCreator() || $plan->isAwaitedInAConversation()) {
             $cycle = new BlockOutcomeDeliveryService($plan)->startCycle();
             NotifyPlanOwnerOfBlockedPlanJob::dispatch($plan, $cycle)->delay(now()->addSeconds(45));
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Contracts;
 
 use Kanvas\Connectors\Facebook\OAuth\FacebookOAuthProvider;
+use Kanvas\Connectors\HubSpot\OAuth\HubSpotOAuthProvider;
 use Kanvas\Connectors\Mcp\OAuth\McpOAuthProvider;
 use Kanvas\Connectors\Microsoft\OAuth\MicrosoftOAuthProvider;
 use Kanvas\Connectors\Shopify\OAuth\ShopifyOAuthProvider;
@@ -24,6 +25,7 @@ class OAuthProviderFactory
             'facebook' => new FacebookOAuthProvider(),
             'microsoft' => new MicrosoftOAuthProvider(),
             'mcp' => new McpOAuthProvider(),
+            HubSpotOAuthProvider::PROVIDER => new HubSpotOAuthProvider(),
             default => throw new ValidationException("Unsupported OAuth provider: {$provider}"),
         };
     }

@@ -24,7 +24,7 @@ class VoiceAgentCallerMutation
     use KanvasJobsTrait;
 
     /**
-     * @param array{agent_uuid: string, phone: string, name?: string|null, interest?: string|null, interested?: bool|null, direction?: string|null, summary?: string|null, wants_appointment?: bool|null, appointment_preference?: string|null} $args
+     * @param array{agent_uuid: string, phone: string, name?: string|null, interest?: string|null, interested?: bool|null, direction?: string|null, summary?: string|null, wants_appointment?: bool|null, appointment_preference?: string|null, people_id?: string|null} $args
      *
      * @return array<string, mixed>
      */
@@ -45,11 +45,12 @@ class VoiceAgentCallerMutation
             summary: $args['summary'] ?? null,
             wantsAppointment: (bool) ($args['wants_appointment'] ?? false),
             appointmentPreference: $args['appointment_preference'] ?? null,
+            peopleId: self::peopleId($args),
         )->execute();
     }
 
     /**
-     * @param array{agent_uuid: string, phone: string, call_sid: string, direction?: string|null, turns: list<array{role: string, text: string}>, summary?: string|null, action_items?: list<string>|null, key_questions?: list<string>|null, topics?: list<string>|null} $args
+     * @param array{agent_uuid: string, phone: string, call_sid: string, direction?: string|null, turns: list<array{role: string, text: string}>, summary?: string|null, action_items?: list<string>|null, key_questions?: list<string>|null, topics?: list<string>|null, people_id?: string|null} $args
      *
      * @return array<string, mixed>
      */
@@ -77,6 +78,18 @@ class VoiceAgentCallerMutation
             actionItems: $args['action_items'] ?? [],
             keyQuestions: $args['key_questions'] ?? [],
             topics: $args['topics'] ?? [],
+            peopleId: self::peopleId($args),
         )->execute();
+    }
+
+    /**
+     * The optional `people_id` (a GraphQL ID, so a string): null when absent; anything that isn't a
+     * positive id becomes 0, which the lookup ignores.
+     *
+     * @param array<string, mixed> $args
+     */
+    public static function peopleId(array $args): ?int
+    {
+        return isset($args['people_id']) ? (int) $args['people_id'] : null;
     }
 }

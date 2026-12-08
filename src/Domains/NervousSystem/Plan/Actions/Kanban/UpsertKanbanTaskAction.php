@@ -61,6 +61,7 @@ final class UpsertKanbanTaskAction
                     $mapped,
                     result: $this->buildResult(),
                     fromSync: true,
+                    worker: $this->agent,
                 )->execute();
             }
         }

@@ -19,6 +19,9 @@ final class AgentChatBroadcastChannel
 
     public const string CANCELLED_EVENT = 'agent.chat.cancelled';
 
+    /** A step of a job running for the conversation, as it happens (`AgentChatActivityEvent`). */
+    public const string ACTIVITY_EVENT = 'agent.chat.activity';
+
     /**
      * A session id can be an email-derived channel slug, so it carries characters Pusher rejects.
      * Sanitizing here rather than at the broadcast keeps publisher and subscriber in sync — the

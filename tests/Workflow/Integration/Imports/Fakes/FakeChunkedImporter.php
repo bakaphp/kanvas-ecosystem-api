@@ -29,6 +29,10 @@ final class FakeChunkedImporter extends ChunkedImporter
 
     public function list(array $options): array
     {
+        if (FakeImportRegistry::$onList !== null) {
+            (FakeImportRegistry::$onList)();
+        }
+
         return FakeImportRegistry::$items;
     }
 
@@ -39,6 +43,10 @@ final class FakeChunkedImporter extends ChunkedImporter
         }
 
         FakeImportRegistry::$imported[] = $item;
+
+        if (FakeImportRegistry::$onImport !== null) {
+            (FakeImportRegistry::$onImport)($item);
+        }
 
         return ImportOutcomeEnum::CREATED;
     }

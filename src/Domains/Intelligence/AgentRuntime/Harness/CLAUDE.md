@@ -69,6 +69,14 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there
   would override all three rules.
+- **A hung step is caught by the agent's silence, not the heartbeat.** The heartbeat is Kanvas polling,
+  so it stays fresh while a step never returns (a wait inside `execute`, which has no timer, or a device
+  call that hangs). `RecoverSilentHarnessRunAction`, on every RUNNING tick: no new message from the agent
+  for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (15) cuts the step and tells the agent why, with
+  `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. Silent
+  that long again after being told (`silence_nudged_at` on the run), a task run fails and its task's
+  owner retries; a chat only has its turn stopped. Fifteen is above `.kanvas/device`'s ten-minute call
+  timeout, so a long build is never cut.
 - **Hitting a limit is a question when the tenant has a `coding_extension` policy.**
   `RequestSessionExtensionAction` parks the session as `awaiting_extension` *before* interrupting
   opencode, opens the approval with a post-mortem (`SessionPostMortemService`: stuck-vs-busy, files,
@@ -247,12 +255,21 @@ Things that bite:
   retries once. `WatchCodingChatJob` does the same within a minute when `health` reports `server: false`.
   Everything on the device side (emulator, adb, Metro, builds) the agent repairs itself with the factory's
   `.kanvas/device`; its chat rules tell it to, and to only report what it fixed.
-- **A task run never touches the shared checkout.** `open --worktree <branch>` gives it its own worktree
-  on `<agent name>/task-<task id>-<slug>` (e.g. `akira/task-42-login-screen`), cut from the app's base branch (`develop`, else `main`), with
-  `node_modules` linked from the checkout; `release` commits anything left uncommitted on that branch
-  before removing the folder. Task runs still take turns per Mac (`CODING_CHAT_MAX_TASK_RUNS`, default 1,
-  first come first served) because the simulator, emulator and Metro's port are machine-wide; a run
-  whose turn has not come waits in `waiting_for_factory` and re-checks every minute — never a failure.
+- **A task run works like a person at the Mac: in the app's one checkout, on its ticket's branch.**
+  `open --task --branch <b>` takes the same `locks/<App>` a chat takes and switches the real checkout
+  (`~/Documents/Projects/<App>`, the one on the Mac's screen) to the ticket's branch, creating it from the
+  repository's base when it exists nowhere yet. The branch is the ticket's `Branch:` line, else
+  `<agent name>/task-<ticket id>-<slug>` (`AgentTaskSession::taskRunBranch()`); a run with no ticket goes
+  to `TASK_BRANCH` in the repository's factory `settings.env` (default `factory/integration`), or a new
+  branch per run on a `FRESH_FROM_BASE` repository (kanvas-ecosystem-api). Never a worktree: a person
+  watching the Mac must see, in the one folder on screen, which ticket's branch the agents are on. Work
+  someone left uncommitted is stashed under a name that says why, at open and at a task run's release,
+  never carried onto the next ticket's branch. A checkout someone holds is waited for (`waiting_for_factory`,
+  the holder named to the orchestrator), and a finished run still holding it is released first.
+  `--worktree <branch>` from older Kanvas releases is read as `--task --branch <branch>`. Task runs take
+  turns per Mac (`CODING_CHAT_MAX_TASK_RUNS`, default 1, first come first served) because the
+  simulator, emulator and Metro's port are machine-wide; a run whose turn has not come waits in
+  `waiting_for_factory` and re-checks every minute — never a failure.
 - **A task says where it works with a `Repo: <folder>` line** (`CodingChatCheckouts::forTask()`). The line
   wins over any other checkout the text names, is looked up past the five-minute list cache, and a
   declared folder the Mac does not have blocks the task instead of falling back to
@@ -261,7 +278,7 @@ Things that bite:
   (the one checkout the text names, else the default).
 - **A ticket's tasks share one branch with a `Branch: <name>` line** (`TaskDirectives::branch()`, read
   only at the start of a line, never `main`/`master`/`develop`/`development`/`trunk`). Design, logic and
-  ship run one after the other on it, each in a fresh worktree of that branch, so each builds on the
+  ship run one after the other on `ticket/<n>-<slug>` in the app's checkout, so each builds on the
   commits before it. **Order is the plan's `sequence`, enforced, not trusted to the orchestrator**: a
   factory task assigned while an earlier top-level task of its plan is not done waits
   (`Task::waitsOnEarlierTasks()`, ledger `plan.task.queued`), and the worker that finishes a task DONE
@@ -277,15 +294,24 @@ Things that bite:
   (`AskRepositoryTool`, on every internal agent of a company that has a factory agent, never on a
   factory agent itself) puts the question to a factory agent as a read-only sub-task with a `Repo:` line,
   and the asker's task waits and resumes with the answer through the ordinary child-outcome path. The
-  reader is the factory agent whose default checkout it is, else the first (`factoryAgentFor()`). And a
-  task that declares a `Repo:` cannot be assigned to an agent that would work it in Kanvas, task or plan
+  asker takes the task if nobody holds it, and on a plan with no agent of its own (a PM's board work)
+  the answer wakes the holder on its project (`WakeAgentForProjectJob::REASON_CHILD_OUTCOME`), which
+  also answers in the conversation the plan was asked in. The reader is the factory agent whose
+  default checkout it is, else the first (`factoryAgentFor()`). And a task that declares a `Repo:` cannot
+  be assigned to an agent that would work it in Kanvas, task or plan
   (`CodingChatSettingEnum::repositoryRefusal()`): the refusal names the factory agents to give it to.
+- **A task in progress or waiting always has an agent.** `UpdateTaskStatusAction` gives it the acting
+  agent (`worker:`), else the plan's agent, and refuses the move with neither: a task nobody holds is
+  reached by no wake, answer or nudge. The heartbeat counts one that slipped through as stuck, never as
+  work in flight (`Task::scopeHeldByNobody()`), so it cannot hide the idle pending tasks behind it.
 - **Factory stages are written in code, not by the orchestrator.** `start_app_kickoff` and
   `start_factory_ticket` (PM tools, offered only where the company has factory agents) build a
   `FactoryStage` and `StartFactoryStageAction` puts it on the board: the plan, its ordered tasks with
-  their `Repo:` / `Branch:` lines and steps, each handed to its agent. Who builds and who designs is per
-  project (`FactoryProjectSettingEnum`: `factory_builder_agent_id`, `factory_designer_agent_id`,
-  `factory_template_repo`). The ticket text also carries the post-change QA (both platforms, the app's
+  their `Repo:` / `Branch:` lines and steps, each handed to its agent. Who builds and who designs
+  (`FactoryProjectSettingEnum`: `factory_builder_agent_id`, `factory_designer_agent_id`,
+  `factory_template_repo`) is a company setting, because every app gets a project of its own that the
+  orchestrator creates; a project's own value overrides it, and 0 there means "none on this project".
+  The ticket text also carries the post-change QA (both platforms, the app's
   runbook, BLOCKED rather than untested) and the Kanvas-first data rule. Starting a stage that is open
   returns it. A kickoff given `brief_url` and `plan_url` (the approved brief's and technical plan's file
   URLs) adds a third step for the designer: brand and theme from the brief, and an HTML mockup, rendered
@@ -297,6 +323,22 @@ Things that bite:
   the design nor the build. The person's own `design_files` win over the designer's choices. Without both
   URLs the kickoff keeps its two steps and the app keeps the template's look. A model left to type those lines leaves them out, and a task without `Repo:` runs in the
   default checkout.
+- **A one-off job on an app is a builder step too** (`start_factory_task`, `FactoryStage::task()`): run the
+  app, show a screen, take screenshots, look at a device error. Nothing in Kanvas reaches the Mac any other
+  way, so without it the orchestrator answered "no tool can run the app". It runs on `factory/integration`,
+  the app's newest work (fast-forwards it, never pushes), changes and lands nothing, and its reply is the
+  answer; a named branch gets its own `Branch:` line, and a base branch (`develop`) is only looked at
+  detached, then the checkout goes back to `factory/integration`.
+- **"Code it" is a builder step, never a coding tool** (`start_factory_fix`, `FactoryStage::fix()`). A change
+  no ticket of the plan covers (a bug, a value, a small addition asked in chat) goes to the builder on
+  `fix/<slug>` in the app's checkout, with the ticket's QA and Kanvas-data rules, and lands on
+  `factory/integration` like a ticket; its landing wake says it starts no ticket (`FactoryStage::isFix()`).
+  The PM's instructions carry the rule only where the company has a factory
+  (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
+  `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
+- **A PM conversation works on one project at a time** (`ConversationProject`, a custom field on the
+  session). "Check X" calls `switch_project`, and opening a project from the chat switches to it, so every
+  later turn grounds on that project's board instead of "you manage several projects, ask which one".
 - **No stage waits on a person to merge.** A kickoff or ticket merges `factory/integration`
   (`FactoryStage::INTEGRATION_BRANCH`) into its branch first and lands with a fast-forward
   `git push origin HEAD:factory/integration`, never a pull request; the orchestrator starts the next
@@ -304,12 +346,20 @@ Things that bite:
   checks no ticket's work was lost in the unifying, tests the whole app on both platforms, adds the dated
   changelog and opens the one pull request from it into `develop` that a person reviews. A backend gap
   (API not deployed, a message type to create) lands the ticket with a "Waiting on backend" list instead
-  of BLOCKED, and the release pull request gathers them. The branching lives in the task text, not in
-  `serve.sh`, so the Mac needs no change for it.
+  of BLOCKED, and the release pull request gathers them. A one-off `start_factory_task` runs on the
+  same branch; asked for `develop`, it detaches to `origin/develop` and switches back when done.
 - **Mixed plans: a Kanvas step waits for the factory step ahead of it** (`Task::waitsOnEarlierFactoryWork()`),
   and the factory worker that finishes starts it. A reopened task on a factory-owned plan, or one that runs
   on the Mac, is woken as a task; its blocked plan unblocks itself (`Plan::resumeIfNothingBlocks()`), only
   for factory work. Plans with no factory work behave as before.
+- **The orchestrator hears every step of a task it handed over, not only the end.** With the app's
+  `agent_task_progress_updates_enabled`, `ReportTaskProgressJob` posts a line, as the orchestrator, in the
+  conversation the plan was asked in: started (`RunTaskWorkerJob`, any worker), running on the Mac,
+  waiting for the Mac with the run that holds it, and could not start (`LaunchCodingChatJob`, every
+  failure path). A run is said through the task it works, never its own plan; a sub-task counts when
+  another agent works it (an `ask_repository` question), not when it is a step of the parent holder's own work. It is a line, not a wake:
+  the orchestrator reads it from its transcript on its next turn, and the blocked-task wake still decides
+  what happens on a failure. Each kind is said once per run; waiting repeats every 15 minutes.
 - **A plan a factory agent owns never wakes that agent's chat.** A plan wake (task done, comment) would
   otherwise be typed into its opencode session as a request; `WakeAgentForPlanJob` forwards the fact to
   the agent that created the plan instead (`REASON_PLAN_OUTCOME`).
@@ -319,7 +369,7 @@ Things that bite:
   `.kanvas/new-app create <Name>` (`scripts/new-app.sh`: private repository, clone with the template as
   `upstream`, `main` + `develop`, dependencies); the next task names the new folder and sets the identity
   with `.kanvas/new-app identity`. Env keys, `eas init` and store accounts stay a person's.
-- **One lock per checkout, on the Mac — for chats.** `open` takes `locks/<App>`; every environment pointing at the
+- **One lock per checkout, on the Mac — chats and task runs alike.** `open` takes `locks/<App>`; every environment pointing at the
   same Mac shares it, so a local test chat holds a checkout production then cannot open ("in use"). A
   refusal carries the lock's `holder` (`CheckoutInUseException`); `CheckoutHolderNotice` turns it into
   words, describing only a holder in the same app and company, and links the person's own conversation;
@@ -330,6 +380,44 @@ Things that bite:
 - **The factory is watched while a chat is open.** `WatchCodingChatJob` polls `serve.sh health` every
   minute and `ReportFactoryProblemsAction` posts crashes and lost devices/Metro; mid-turn it also steers
   the agent, between turns it does not (that would start a paid turn).
+
+## Browser jobs: a conversation talks to opencode
+
+An agent with `CODING_BROWSER_PROFILE` (`Support\AgentBrowserProfile`) has a browser: every session of
+it gets a Playwright MCP server in its `opencode.json` (`Connectors\OpenCode\DataTransferObject\AgentBrowser`),
+and the agent gets `run_browser_job` (`RequiresAgentBrowser`, dropped by `MergesRegisteredTools` for any
+other agent). The value is the Chrome profile directory on the agent's **host** machine (`Default`,
+`Profile 1`); a container machine gets nothing.
+
+- **Kanvas attaches, it never launches.** `playwright-mcp --extension` drives the Chrome a person keeps open
+  and logged in, through the Playwright Extension installed in that profile. Launching our own Chrome
+  cannot read the person's logins (Playwright starts it with `--use-mock-keychain`).
+- **`--user-data-dir` is required.** The launchd job's `HOME` is the agent's `.home`, and Playwright finds
+  Chrome's folder through `HOME`; without it every call is "Playwright Extension not found".
+- **The token is referenced, never copied**: `{file:<root>/.kanvas-browser/token}`, resolved by opencode
+  when it starts the server. A missing file resolves to empty and the extension asks for a click.
+- **The machine, once, by a person**: Chrome, `npm i -g @playwright/mcp` (binary `playwright-mcp`), the
+  profile logged in, the extension installed in it, its token in that file.
+
+A browser job is **attended** (`attended_session_id`, the conversation it was started from):
+
+| | |
+|---|---|
+| the person's messages | `AgentChatKernel` → `RelayToAttendedJobAction` while the job is live (never for an unattended or private turn): `stop` cancels (`CancelHarnessSessionAction`), anything else goes through `RelayMessageToSessionAction`, the factory chat's relay too. A mid-turn steer is answered at once with what the agent is on, how long since it last spoke, its last note and the stop word: the poller keeps that line on every tick (`RunningTurnStatus::remember()`), and the reply reads it back, never the runtime — a poll reads the whole conversation from its first message |
+| its notes and questions | narration and asks go to the conversation (`PostsSessionActivity`), the plan's origin bound from the attended session |
+| cadence | polled every 10 s (`PollHarnessSessionJob::intervalFor()`); the time limit still counts minutes |
+| live steps | `RelayHarnessEventsJob` on its own `coding-stream` queue follows `/api/event` over SSH in ~50 s windows and broadcasts `agent.chat.activity` (`HarnessEventTranslator`); transient, the poller stays the record |
+| files | the agent runs `.kanvas/send <file>` (written by the provisioner, `SessionContextBuilder::SEND_SCRIPT`), which only copies into `.kanvas/out/`. Every poll of a chat or attended job runs `DeliverSessionFilesAction`: the collector downloads that folder over SSH, posts "📎 Files" with each name and link in the text (a connector relays text only) and the files attached, and removes each stored file. `.kanvas/send` copies under a `.part` name and renames, so a poll never uploads a half-written file. A factory chat reads `.kanvas/out/` under `session_data_path` (its checkout) |
+| the end | no handoff turn, `RAN` even with files (nothing to push); finalize collects whatever is still in `.kanvas/out/` (`CollectSessionOutputFilesAction`) |
+
+**The collector never trusts the listing.** `find … -print0`, split on NUL, and keep only a direct
+child of the collector folder with an allowed extension. A unix filename cannot hold `/` but can hold
+a newline, so a newline-delimited listing reads one crafted name as two entries, and the second is a
+path the collector would download and, since it removes what it stores, delete. The size is checked again on
+the downloaded bytes. A credential is never a file to send and never goes in the answer. A job may hand
+one to a local command the task names (VinSolutions: a script on the Mac that stores the session as a bot
+user), and the agent reports only that command's output; with no such command it reports the capture
+and stops.
 
 ## The `coding` queue is not optional
 
@@ -524,6 +612,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `CODING_ALLOW_TRUNK_PUSH` | no | Off by default. The only way a push reaches main/master/develop/... |
 | `CODING_GIT_AUTHOR_NAME` / `_EMAIL` | no | Commit author + committer; default `{agent name} <agent@kanvas.dev>`. Set when a deploy platform (Vercel) blocks commits from an email no team member owns: any email via the admin command `kanvas:coding:git-identity`, or the agent's `set_coding_commit_identity` tool, which can only pick the requesting human (`requestingHuman()`, never the agent's own user) or reset — it deliberately takes no email input. The host's `git config` is never consulted — the push passes `-c user.*` on every commit. |
 | `CODING_SYSTEM_PROMPT` | no | Appended to the agent document. |
+| `CODING_BROWSER_PROFILE` | no | Chrome profile directory on the agent's host machine. Set, its sessions get the Playwright MCP and it gets `run_browser_job`. See "Browser jobs". |
 | `CODING_CONTAINER_PORT` / `_PASSWORD` | never set by hand | Written by the provisioner. On a host machine the port is the launchd job's loopback port. |
 
 **Run-only jobs.** `agent_task_sessions.expects_changes` (default true) is set at dispatch — the PM

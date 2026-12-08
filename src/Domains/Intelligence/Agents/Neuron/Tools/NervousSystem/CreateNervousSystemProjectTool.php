@@ -7,12 +7,14 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
 use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Enums\ProjectMemberRoleEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectStatusEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
+use Kanvas\NervousSystem\Project\Support\ConversationProject;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -50,6 +52,7 @@ class CreateNervousSystemProjectTool extends Tool
 
     public function __construct(
         private readonly ?Agent $callingAgent = null,
+        private readonly ?Session $session = null,
     ) {
     }
 
@@ -139,6 +142,8 @@ class CreateNervousSystemProjectTool extends Tool
 
         $existing = $this->openProjectWithTitle($title);
         if ($existing !== null) {
+            $this->focusConversationOn($existing, $pmAgent);
+
             return [
                 'project_id' => $existing->getId(),
                 'title' => $existing->title,
@@ -189,6 +194,7 @@ class CreateNervousSystemProjectTool extends Tool
         }
 
         $this->seedRoster($project, $pmAgent);
+        $this->focusConversationOn($project, $pmAgent);
 
         return [
             'project_id' => $project->getId(),
@@ -203,6 +209,17 @@ class CreateNervousSystemProjectTool extends Tool
                     . 'update_nervous_system_project, and do not invent work until then.'
                 : 'Created. Break the objective into plans with create_nervous_system_plan and assign them.',
         ];
+    }
+
+    /**
+     * A PM opens a project to work on it, so the conversation it was opened from works on it from then on.
+     * A project opened for another PM is that PM's, not this conversation's.
+     */
+    private function focusConversationOn(Project $project, Agent $pmAgent): void
+    {
+        if ($this->session !== null && $this->callingAgent?->is($pmAgent) === true) {
+            ConversationProject::focus($this->session, $project);
+        }
     }
 
     private function resolvePmAgent(?int $agentId): ?Agent

@@ -201,6 +201,16 @@ class Project extends BaseModel implements HandlesAgentMention
         return $query->where('metadata->' . self::OPERATIONS_MARKER, true);
     }
 
+    /** The live projects a PM runs, in its own tenant. */
+    public function scopeManagedBy(Builder $query, Agent $pm): Builder
+    {
+        return $query
+            ->fromApp($pm->apps_id)
+            ->fromCompany($pm->companies_id)
+            ->where('agent_id', $pm->getId())
+            ->notDeleted();
+    }
+
     public function workspace(): BelongsTo
     {
         return $this->belongsTo(Workspace::class, 'workspace_id', 'id');

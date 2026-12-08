@@ -11,6 +11,7 @@ use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Actions\BuildEventDataAction;
 use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Actions\CreateEventAction;
@@ -30,6 +31,8 @@ use Kanvas\Event\Passes\Services\InviteCodeGate;
 use Kanvas\Event\Passes\Services\PassAttemptLimiter;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Regions\Services\RegionResolutionService;
+use Kanvas\Souk\Services\B2BConfigurationService;
 use Kanvas\Users\Models\Users;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
@@ -174,6 +177,14 @@ class TimeSlotBookingMutation
         }
 
         $createEventAction = new CreateEventAction($eventDto, $metadata);
+
+        if ($claimInvite !== null || $walkIn !== null) {
+            $orderCompany = B2BConfigurationService::getConfiguredB2BCompany($app, LocationContext::shoppingCompany($user));
+            $createEventAction->placingOrderIn(
+                $orderCompany,
+                new RegionResolutionService($app)->forCurrentRequestOrFail($orderCompany)
+            );
+        }
 
         if ($claimInvite !== null) {
             $createEventAction->claimingBookingWith($claimInvite);

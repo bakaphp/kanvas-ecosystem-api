@@ -295,7 +295,7 @@ class CompanyManagementMutation
     public function updateCompanyAddress(mixed $rootValue, array $request): CompaniesAddress
     {
         $company = Companies::getById($request['id']);
-        $address = CompaniesAddress::getById($request['address_id']);
+        $address = $company->addresses()->where('id', $request['address_id'])->notDeleted()->firstOrFail();
         $addressInput = $request['input'];
 
         CompaniesRepository::userAssociatedToCompany(
@@ -337,7 +337,7 @@ class CompanyManagementMutation
             auth()->user()
         );
 
-        $address = CompaniesAddress::getById($request['address_id']);
+        $address = $company->addresses()->where('id', $request['address_id'])->notDeleted()->firstOrFail();
         $address->delete();
 
         return true;

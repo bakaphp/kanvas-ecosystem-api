@@ -139,7 +139,11 @@ class ProjectHeartbeatService
 
         $stalledTaskIds = Task::query()
             ->whereIn('plan_id', $planIds)
-            ->stalled(self::STALL_MINUTES)
+            ->where(
+                fn (Builder $stuck): Builder => $stuck
+                    ->stalled(self::STALL_MINUTES)
+                    ->orWhere(fn (Builder $orphan): Builder => $orphan->heldByNobody())
+            )
             ->orderBy('id')
             ->pluck('id')
             ->all();
@@ -164,16 +168,25 @@ class ProjectHeartbeatService
      */
     private function pendingTaskIdsWithNothingInFlight(array $planIds): array
     {
-        $active = Task::query()
+        // Only work someone holds is in flight: an in-progress task with no agent is stuck itself, and
+        // counting it would hide every idle pending task behind it.
+        $inFlight = Task::query()
             ->whereIn('plan_id', $planIds)
+            ->where('status', TaskStatusEnum::IN_PROGRESS->value)
             ->notDeleted()
-            ->whereIn('status', [TaskStatusEnum::PENDING->value, TaskStatusEnum::IN_PROGRESS->value])
-            ->orderBy('id')
-            ->get(['id', 'status']);
+            ->whereNotIn('id', Task::query()->whereIn('plan_id', $planIds)->heldByNobody()->select('id'))
+            ->exists();
 
-        if ($active->contains('status', TaskStatusEnum::IN_PROGRESS->value)) {
+        if ($inFlight) {
             return [];
         }
+
+        $pending = Task::query()
+            ->whereIn('plan_id', $planIds)
+            ->notDeleted()
+            ->where('status', TaskStatusEnum::PENDING->value)
+            ->orderBy('id')
+            ->pluck('id');
 
         // A waiting task is idle only once its wake is overdue: before that it is waiting as planned,
         // and nudging the PM about it would be the "still waiting" turn the wait exists to avoid.
@@ -183,7 +196,12 @@ class ProjectHeartbeatService
             ->orderBy('id')
             ->pluck('id');
 
-        return $active->pluck('id')->merge($overdue)->map(fn (mixed $id): int => (int) $id)->unique()->sort()->values()->all();
+        return $pending->merge($overdue)
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
     }
 
     /**

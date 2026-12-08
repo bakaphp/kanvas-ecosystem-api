@@ -142,9 +142,35 @@ class ProjectHeartbeatTest extends TestCase
         $task = $plan->tasks()->firstOrFail();
         $task->status = TaskStatusEnum::IN_PROGRESS->value;
         $task->started_at = now();
+        $task->agent_id = $project->agent_id;
         $task->saveQuietly();
 
         $this->assertFalse(new ProjectHeartbeatService()->needsAttention($project));
+    }
+
+    public function testATaskInProgressWithNoAgentIsStuckAndHidesNothing(): void
+    {
+        [$app, $company, $user] = $this->context();
+        $project = $this->makeProject($app, $company, $user);
+        $plan = $this->planWithPendingTask(
+            $project,
+            $app,
+            $company,
+            $user,
+        );
+
+        /** @var Task $orphan */
+        $orphan = $plan->tasks()->firstOrFail();
+        $orphan->status = TaskStatusEnum::IN_PROGRESS->value;
+        $orphan->started_at = now();
+        $orphan->saveQuietly();
+
+        $service = new ProjectHeartbeatService();
+        $this->assertTrue($service->needsAttention($project));
+
+        $orphan->agent_id = $project->agent_id;
+        $orphan->saveQuietly();
+        $this->assertFalse($service->needsAttention($project));
     }
 
     public function testCommandWakesDueProjectWithWaitingWork(): void
@@ -326,6 +352,7 @@ class ProjectHeartbeatTest extends TestCase
         $task = $plan->tasks()->firstOrFail();
         $task->status = TaskStatusEnum::IN_PROGRESS->value;
         $task->started_at = now();
+        $task->agent_id = $project->agent_id;
         $task->saveQuietly();
 
         $this->assertFalse($service->tick($project));
@@ -414,6 +441,7 @@ class ProjectHeartbeatTest extends TestCase
         $task = $plan->tasks()->firstOrFail();
         $task->status = TaskStatusEnum::WAITING->value;
         $task->wake_at = now()->addDay();
+        $task->agent_id = $project->agent_id;
         $task->saveQuietly();
 
         $this->assertFalse(new ProjectHeartbeatService()->needsAttention($project));

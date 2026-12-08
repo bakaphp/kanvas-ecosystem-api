@@ -7,6 +7,7 @@ namespace Baka\Contracts;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Regions\Models\Regions as KanvasRegions;
+use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Integrations\Imports\DataTransferObject\Importable;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Models\Integrations;
@@ -32,6 +33,15 @@ abstract class BaseIntegration
      * test the integration connection
      */
     abstract public function setup(): bool;
+
+    /**
+     * The row's status when setup() succeeds. A connection that completes later, after a consent
+     * screen, holds the row back so its default rules, imports and onboarding step wait for it.
+     */
+    public function statusAfterSetup(): StatusEnum
+    {
+        return StatusEnum::ACTIVE;
+    }
 
     /**
      * What stays on the integration_companies row after setup(): the accounts the tenant selected

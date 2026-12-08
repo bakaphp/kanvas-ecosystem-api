@@ -36,6 +36,7 @@ class BuildVoiceAgentLeadContextAction
     public function __construct(
         private readonly Agent $agent,
         private readonly string $phone,
+        private readonly ?int $peopleId = null,
     ) {
     }
 
@@ -72,7 +73,12 @@ class BuildVoiceAgentLeadContextAction
     {
         $company = $this->agent->company;
         $person = $company !== null
-            ? VoiceCallerLookupService::find($this->agent->app, $company, $this->phone)
+            ? VoiceCallerLookupService::resolve(
+                $this->agent->app,
+                $company,
+                $this->phone,
+                $this->peopleId
+            )
             : null;
         if ($person === null) {
             return [null, null];
@@ -120,7 +126,8 @@ class BuildVoiceAgentLeadContextAction
     }
 
     /**
-     * A known contact with no lead yet — recognized, but not (yet) a lead.
+     * A known contact with no lead: a returning caller, or a customer we call about something
+     * else (an invoice, an order). Worded without leads, which mean nothing to the agent here.
      *
      * @return array<string, mixed>
      */
@@ -130,8 +137,8 @@ class BuildVoiceAgentLeadContextAction
         $history = $this->historyText(new ContactHistoryService()->forPeople($person));
         $messages = $this->recentMessages($person);
         $summary = $name !== null
-            ? "We already know this contact: {$name}. There's no open lead yet; they've reached out before."
-            : "This number has reached out before, but we don't have their name yet.";
+            ? "We already know this contact: {$name}."
+            : 'We have this number on file, but not their name yet.';
 
         return [
             'lead_id' => null,

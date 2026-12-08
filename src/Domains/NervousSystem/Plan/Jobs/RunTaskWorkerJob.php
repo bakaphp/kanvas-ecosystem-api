@@ -25,6 +25,7 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -95,10 +96,25 @@ class RunTaskWorkerJob implements ShouldQueue
 
         $this->markInProgress();
 
+        $inTheFactory = CodingChatSettingEnum::runsTaskInFactory($agent, $this->task->fullText());
+
+        if ($this->resumeFact === null) {
+            ReportTaskProgressJob::tell(
+                $this->task,
+                TaskProgressEnum::STARTED,
+                sprintf(
+                    '%s started "%s"%s.',
+                    $agent->name,
+                    (string) $this->task->title,
+                    $inTheFactory ? ' on the factory Mac' : '',
+                ),
+            );
+        }
+
         $startedAt = microtime(true);
 
         try {
-            $response = CodingChatSettingEnum::runsTaskInFactory($agent, $this->task->fullText())
+            $response = $inTheFactory
                 ? $this->workInTheFactory($agent, $owner)
                 : WorkerToolPolicy::within(fn (): string => new AgentChatKernel(
                     agent: $agent,
@@ -111,6 +127,18 @@ class RunTaskWorkerJob implements ShouldQueue
                 )->execute());
         } catch (Throwable $e) {
             $this->markBlocked($e->getMessage());
+
+            if ($inTheFactory && $this->resumeFact === null) {
+                ReportTaskProgressJob::tell(
+                    $this->task,
+                    TaskProgressEnum::LAUNCH_FAILED,
+                    sprintf(
+                        '"%s" could not start on the factory Mac: %s',
+                        (string) $this->task->title,
+                        $e->getMessage(),
+                    ),
+                );
+            }
 
             $this->task->emitLedgerEvent(
                 eventType: 'plan.task.worker_failed',
