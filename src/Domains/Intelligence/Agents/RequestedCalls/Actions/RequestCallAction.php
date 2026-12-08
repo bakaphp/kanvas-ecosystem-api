@@ -314,7 +314,7 @@ class RequestCallAction
     {
         foreach ($people->getAllPhones() as $contact) {
             $number = Str::toE164((string) $contact->value);
-            if (PlaceOutboundVoiceCallAction::isE164($number)) {
+            if (Str::isE164($number)) {
                 return $number;
             }
         }
@@ -351,7 +351,7 @@ class RequestCallAction
 
         $number = (string) $agent->phoneNumber(AgentPhoneChannelEnum::VOICE);
         $canCall = $agent->is_active
-            && PlaceOutboundVoiceCallAction::isE164($number)
+            && Str::isE164($number)
             && $agent->placesRequestedCalls();
         if (! $canCall) {
             return $this->refused(
