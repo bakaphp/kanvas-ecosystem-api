@@ -18,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -290,7 +291,7 @@ class RunTaskWorkerJob implements ShouldQueue
                     agent: $agent,
                     chat: $this->workerSession(),
                     repo: $repo,
-                    instruction: $this->factoryBrief(),
+                    instruction: $this->factoryBrief($agent),
                     requestedBy: $owner,
                     parentTask: $this->task,
                 )->execute();
@@ -321,9 +322,9 @@ class RunTaskWorkerJob implements ShouldQueue
 
     /**
      * The brief for a coding agent that has none of the board tools `brief()` talks about, and nobody
-     * to ask: everything it needs to finish or to say clearly that it could not.
+     * to ask but its teammates on the app: everything it needs to finish or to say clearly that it could not.
      */
-    private function factoryBrief(): string
+    private function factoryBrief(Agent $agent): string
     {
         $plan = $this->task->plan;
 
@@ -333,6 +334,7 @@ class RunTaskWorkerJob implements ShouldQueue
             'You are working ONE task of the plan "' . $plan->title . '", handed to you by '
             . ($plan->agent?->name ?? 'the team') . '. You are working unattended: nobody will answer a '
             . 'question, so do not ask one. The task\'s instructions count as the person\'s request.',
+            $plan->project !== null ? FactoryColleagues::howToAsk($plan->project, $agent) : null,
             'Task: ' . $this->task->title,
             Str::trimToNull((string) $this->task->description) !== null ? 'Detail: ' . $this->task->description : null,
             // Every factory task, whoever wrote it: the repository's own rules decide how a change is made and

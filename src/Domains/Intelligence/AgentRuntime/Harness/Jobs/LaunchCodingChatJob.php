@@ -303,7 +303,7 @@ class LaunchCodingChatJob implements ShouldQueue
      */
     private function agentFolderFor(AgentTaskSession $session, Agent $agent): ?string
     {
-        $project = $session->task?->parent?->plan?->project ?? $session->task?->plan?->project;
+        $project = $session->project();
         $builder = $project !== null ? FactoryProjectSettingEnum::builderFor($project) : null;
 
         if (! $session->isTaskRun() || $builder === null || $builder->getId() === $agent->getId()) {

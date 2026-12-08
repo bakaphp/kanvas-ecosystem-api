@@ -59,6 +59,12 @@ class HarnessTick extends Data
         return $this->narration !== [];
     }
 
+    /** The turn ended because Kanvas cut it short: a limit, a cancel, a pause. */
+    public function wasInterrupted(): bool
+    {
+        return str_contains((string) $this->error, '"interrupted"');
+    }
+
     /**
      * @param list<string> $expected
      */

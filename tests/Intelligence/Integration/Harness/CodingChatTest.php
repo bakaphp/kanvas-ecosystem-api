@@ -15,6 +15,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Services\FactoryServeClient;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatMessageAction;
@@ -22,6 +23,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressActio
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ReportFactoryProblemsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryHealth;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
@@ -32,6 +34,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CheckoutInUseException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\RuntimeNotListeningException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\AskFactoryColleagueJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\DeliverMentionToFactoryRunJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\LaunchCodingChatJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
@@ -41,6 +44,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskRunBoard;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
@@ -911,6 +915,137 @@ class CodingChatTest extends TestCase
 
         $this->assertStringContainsString("'--copy' 'tailor'", $factory->commands[0]);
         $this->assertStringNotContainsString('--copy', $factory->commands[1]);
+    }
+
+    public function testAFactoryRunIsToldWhichTeammatesItMayAsk(): void
+    {
+        Queue::fake();
+
+        $this->teammatesAtWork();
+
+        Queue::assertPushed(
+            LaunchCodingChatJob::class,
+            fn (LaunchCodingChatJob $job): bool => str_contains($job->instruction, '@Tailor (designs this app)')
+        );
+    }
+
+    /** "@Tailor …" is for the teammate; a question addressed to nobody is still the person's. */
+    public function testAQuestionForATeammateGoesToTheTeammate(): void
+    {
+        Queue::fake();
+        [$asking] = $this->teammatesAtWork();
+
+        $questions = ['frm_1' => '@Tailor which blue is the primary button?', 'frm_2' => 'Which blue is it?'];
+
+        foreach ($questions as $id => $title) {
+            new AbsorbHarnessTickAction($asking, new HarnessTick(
+                status: HarnessStatusEnum::AWAITING_ANSWER,
+                usage: new HarnessUsage(),
+                questions: [new HarnessQuestion(id: $id, title: $title, fields: ['Answer'])],
+            ))->execute();
+        }
+
+        Queue::assertPushed(AskFactoryColleagueJob::class, 1);
+        Queue::assertPushed(
+            AskFactoryColleagueJob::class,
+            fn (AskFactoryColleagueJob $job): bool => $job->colleague->name === 'Tailor' && $job->questionId === 'frm_1'
+        );
+    }
+
+    /** Tailor pauses ticket #2, answers Akira from its own session, and goes back to ticket #2. */
+    public function testABusyTeammatePausesAnswersAndGoesBackToItsTask(): void
+    {
+        Queue::fake();
+        [$asking, $working] = $this->teammatesAtWork();
+        $onTheMac = $this->transport();
+
+        new AskFactoryColleagueJob(
+            asker: $asking,
+            colleague: $working->agent,
+            questionId: 'frm_1',
+            question: '@Tailor which blue is the primary button?',
+            transport: $onTheMac,
+        )->handle();
+
+        $paths = array_column($onTheMac->requests, 1);
+        $this->assertContains('/api/session/ses_run/interrupt', $paths, 'its own turn is paused');
+        $asked = $this->requestTo($onTheMac, '/api/session/ses_run/prompt');
+        $this->assertStringContainsString('which blue is the primary button', (string) ($asked[2]['text'] ?? ''));
+        $this->assertStringContainsString('change nothing in that folder', (string) ($asked[2]['text'] ?? ''));
+        $this->assertSame(1, (int) $working->refresh()->turn_offset, 'the cut turn is not read as the run failing');
+        $this->assertSame($asking->getId(), FactoryColleagues::pendingOn($working)['asker'] ?? null);
+
+        $answering = $this->transport(['form' => ['data' => [['id' => 'frm_1', 'fields' => [['key' => 'answer']]]]]]);
+        $this->finishTurn(
+            run: $working,
+            status: HarnessStatusEnum::IDLE,
+            reply: "Use #0055FF, the brand blue.\n" . AgentTaskSession::RUN_FINISHED_MARKER,
+            closedTurns: 2,
+            transport: $answering,
+            attempt: 9,
+        );
+
+        $replied = $this->requestTo($answering, '/api/session/ses_akira/form/frm_1/reply');
+        $this->assertSame('Tailor: Use #0055FF, the brand blue.', $replied[2]['answer']['answer'] ?? null);
+        $resumed = $this->requestTo($answering, '/api/session/ses_run/prompt');
+        $this->assertStringContainsString('carry on with your own task', (string) ($resumed[2]['text'] ?? ''));
+        $working->refresh();
+        $this->assertSame(HarnessStatusEnum::RUNNING->value, $working->status, 'answering did not finish its own task');
+        $this->assertSame(2, (int) $working->turn_offset);
+        $this->assertNull(FactoryColleagues::pendingOn($working));
+        $this->assertSame(2, FactoryColleagues::turnsSpent($working));
+        Queue::assertPushed(
+            PollHarnessSessionJob::class,
+            fn (PollHarnessSessionJob $job): bool => $job->sessionId === $working->getId() && $job->attempt === 9
+        );
+    }
+
+    public function testTurnsSpentAnsweringATeammateDoNotCountAgainstTheRun(): void
+    {
+        Queue::fake();
+        [, $working] = $this->teammatesAtWork();
+        $working->set(FactoryColleagues::TURNS_SPENT, 2);
+
+        $this->finishTurn(
+            run: $working,
+            status: HarnessStatusEnum::IDLE,
+            reply: 'Next I will export the icons.',
+            closedTurns: DeliverCodingChatTurnAction::MAX_TASK_RUN_TURNS,
+            transport: $this->transport(),
+        );
+
+        $this->assertSame(
+            HarnessStatusEnum::RUNNING->value,
+            $working->refresh()->status,
+            'told to carry on, not failed'
+        );
+    }
+
+    public function testATeammateWithNothingRunningLeavesTheQuestionToThePerson(): void
+    {
+        Queue::fake();
+        [$asking, $working] = $this->teammatesAtWork();
+        $working->forceFill(['status' => HarnessStatusEnum::COMPLETED->value])->saveOrFail();
+        $onTheMac = $this->transport();
+
+        new AskFactoryColleagueJob(
+            asker: $asking,
+            colleague: $working->agent,
+            questionId: 'frm_1',
+            question: '@Tailor which blue is the primary button?',
+            transport: $onTheMac,
+        )->handle();
+
+        $this->assertSame([], $onTheMac->requests);
+        $this->assertTrue(
+            Message::query()->latest('id')->take(10)->get()->contains(
+                fn (Message $message): bool => str_contains(
+                    (string) $message->contentText(),
+                    'Tailor has nothing running on the factory Mac'
+                )
+            ),
+            'the question reaches the person instead'
+        );
     }
 
     #[Group('serial')]
@@ -2413,6 +2548,46 @@ class CodingChatTest extends TestCase
             status: HarnessStatusEnum::FAILED,
             userId: $userId,
         );
+    }
+
+    /**
+     * Akira builds an app and Tailor designs it, each with a run going: Akira's is waiting on a question.
+     *
+     * @return array{0: AgentTaskSession, 1: AgentTaskSession}
+     */
+    private function teammatesAtWork(): array
+    {
+        $builder = $this->factoryAgent();
+        $builder->name = 'Akira';
+        $builder->saveOrFail();
+        $designer = $this->factoryAgent();
+        $designer->name = 'Tailor';
+        $designer->saveOrFail();
+        $build = $this->factoryTask($builder, 'Build the settings screen', inProject: true);
+        $design = $this->factoryTask($designer, 'Design the profile screen', inProject: true);
+
+        foreach ([$build, $design] as $task) {
+            $task->plan->project->set(FactoryProjectSettingEnum::BUILDER_AGENT->value, $builder->getId());
+            $task->plan->project->set(FactoryProjectSettingEnum::DESIGNER_AGENT->value, $designer->getId());
+        }
+
+        $asking = $this->startFactoryRun($build);
+        $asking->forceFill([
+            'status' => HarnessStatusEnum::AWAITING_ANSWER->value,
+            'external_session_id' => 'ses_akira',
+            'session_data_path' => '/Users/factory/Documents/Projects/Quorum-app',
+            'branch' => 'ticket/1-settings',
+        ])->saveOrFail();
+
+        return [$asking, $this->startFactoryRun($design)];
+    }
+
+    /**
+     * @return array{0: string, 1: string, 2: array<string, mixed>|null}|null
+     */
+    private function requestTo(HarnessTransport $transport, string $path): ?array
+    {
+        return collect($transport->requests)->first(fn (array $request): bool => $request[1] === $path);
     }
 
     private function startFactoryRun(Task $task): AgentTaskSession

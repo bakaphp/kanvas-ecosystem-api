@@ -299,6 +299,15 @@ Things that bite:
   copy idle for 7 days with nothing of its own (no change, commit or stash the app's folder lacks) is pruned
   at each release. Chats stay in the app's folder. Two agents still share one simulator, emulator and Metro:
   `.kanvas/device` refuses to take Metro from a folder whose run is live and tells the agent to come back.
+- **A task run may ask a teammate on its app; everything else it asks is the person's.** The brief names the
+  project's builder and designer (`FactoryColleagues::howToAsk()`), and a question that starts `@Name`
+  (single field) goes to that agent (`AskFactoryColleagueJob`), not the chat. The teammate's own run is
+  paused (interrupt, with `turn_offset` moved past the cut first, as the silence nudge does), answers in the
+  same session (it may read the asker's folder, never change it), and `DeliverColleagueAnswerAction` puts that
+  reply into the asker's form and tells the teammate to carry on. The ask in flight is the `colleague_question`
+  custom field on the answering run; turns spent answering (`colleague_turns`) are off its own
+  `MAX_TASK_RUN_TURNS`. A teammate with no run going, or waiting on an answer itself, leaves the question to
+  the person; one already answering someone else is asked again each minute, up to 15 times.
 - **A task says where it works with a `Repo: <folder>` line** (`CodingChatCheckouts::forTask()`). The line
   wins over any other checkout the text names, is looked up past the five-minute list cache, and a
   declared folder the Mac does not have blocks the task instead of falling back to

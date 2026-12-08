@@ -21,6 +21,7 @@ use Kanvas\Intelligence\Models\BaseModel;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Project\Models\Project;
 use Override;
 
 /**
@@ -152,6 +153,12 @@ class AgentTaskSession extends BaseModel
     public function queuePriority(): int
     {
         return (int) ($this->task?->parent?->plan?->priority ?? $this->task?->plan?->priority ?? 0);
+    }
+
+    /** The app's project: a task run's step is on the project's plan, its own run plan is not. */
+    public function project(): ?Project
+    {
+        return $this->task?->parent?->plan?->project ?? $this->task?->plan?->project;
     }
 
     /** Whether this run goes before `$other` in their agent's queue: higher priority, then the older run. */

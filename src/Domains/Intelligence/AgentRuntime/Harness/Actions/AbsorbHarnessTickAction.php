@@ -6,9 +6,12 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\AskFactoryColleagueJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
 
 /**
  * Writes one tick onto the session and says anything new out loud.
@@ -67,7 +70,7 @@ class AbsorbHarnessTickAction
 
         foreach ($this->tick->questions as $question) {
             if ($this->firstTimeAsked($question->id)) {
-                $this->postQuestion($this->session, $question);
+                $this->askTeammateOrPerson($question);
             }
         }
 
@@ -76,6 +79,25 @@ class AbsorbHarnessTickAction
                 $this->postPermissionRequest($this->session, $permission);
             }
         }
+    }
+
+    private function askTeammateOrPerson(HarnessQuestion $question): void
+    {
+        $colleague = FactoryColleagues::addressedIn($this->session, $question);
+
+        if ($colleague === null) {
+            $this->postQuestion($this->session, $question);
+
+            return;
+        }
+
+        AskFactoryColleagueJob::dispatch(
+            $this->session,
+            $colleague,
+            $question->id,
+            $question->title,
+            $question->fields,
+        );
     }
 
     private function firstTimeAsked(string $askId): bool
