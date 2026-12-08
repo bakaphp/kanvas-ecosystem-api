@@ -31,7 +31,12 @@ final class CallSubjects
         }
 
         try {
-            return self::find((string) $reference['type'], (int) $reference['id'], $app, $company);
+            return self::find(
+                (string) $reference['type'],
+                (int) $reference['id'],
+                $app,
+                $company
+            );
         } catch (ValidationException) {
             return null;
         }
