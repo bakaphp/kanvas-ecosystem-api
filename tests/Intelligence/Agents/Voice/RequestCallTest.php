@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Voice;
 
+use App\GraphQL\Intelligence\Mutations\RequestedCallStatusMutation;
+use App\GraphQL\Intelligence\Queries\Agent\VoiceAgentTwilioQuery;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
@@ -29,7 +31,6 @@ use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
-use Kanvas\Intelligence\Agents\RequestedCalls\CallStatusUrl;
 use Kanvas\Intelligence\Agents\RequestedCalls\Subjects\InvoiceCallSubject;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Notifications\RequestedCallOutcomeNotification;
@@ -40,6 +41,7 @@ use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Users\Models\Users;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Spatie\LaravelData\DataCollection;
 use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
@@ -423,14 +425,16 @@ class RequestCallTest extends TestCase
         $this->assertSame(ConfigurationEnum::VOICE_COLLECTIONS_AGENT_ID, $subject->defaultAgentSetting());
     }
 
-    public function testThePlacedCallReportsItsStatusToASignedUrl(): void
+    public function testThePlacedCallCarriesWhatItsStatusReportNeeds(): void
     {
         $maria = $this->person('María', '8095550120');
 
         $result = $this->request($maria);
 
-        Http::assertSent(fn (Request $request): bool => $request['callbacks']['status_url']
-            === CallStatusUrl::for($maria->getId(), $result['request_ref']));
+        Http::assertSent(fn (Request $request): bool => $request['run_spec']['context']['people_id']
+            === (string) $maria->getId()
+            && $request['run_spec']['context']['request_ref'] === $result['request_ref']
+            && ! isset($request['callbacks']));
     }
 
     public function testTheTranscriptTellsTheRequesterHowTheCallWent(): void
@@ -464,10 +468,7 @@ class RequestCallTest extends TestCase
         $maria = $this->person('María', '8095550122');
         $placed = $this->request($maria);
 
-        $this->postJson(
-            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
-            ['call_id' => 'call_9', 'status' => 'failed', 'twilio_status' => 'no-answer']
-        )->assertNoContent();
+        $this->assertSame('recorded', $this->reportStatus($maria, $placed['request_ref'], 'failed', 'no-answer'));
 
         $this->assertSame('no_answer', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
         Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
@@ -479,10 +480,7 @@ class RequestCallTest extends TestCase
         $maria = $this->person('María', '8095550123');
         $placed = $this->request($maria);
 
-        $this->postJson(
-            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
-            ['call_id' => 'call_9', 'status' => 'answered_machine', 'answered_by' => 'machine_end_beep']
-        )->assertNoContent();
+        $this->assertSame('ignored', $this->reportStatus($maria, $placed['request_ref'], 'answered_machine'));
         $this->transcript(
             people: $maria,
             requestRef: $placed['request_ref'],
@@ -500,10 +498,7 @@ class RequestCallTest extends TestCase
         $maria = $this->person('María', '8095550132');
         $placed = $this->request($maria);
 
-        $this->postJson(
-            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
-            ['call_id' => 'call_9', 'status' => 'answered_machine', 'answered_by' => 'machine_start']
-        )->assertNoContent();
+        $this->assertSame('ignored', $this->reportStatus($maria, $placed['request_ref'], 'answered_machine'));
         $this->transcript(
             people: $maria,
             requestRef: $placed['request_ref'],
@@ -529,10 +524,7 @@ class RequestCallTest extends TestCase
         $placed = $this->request($maria);
         $this->transcript($maria, $placed['request_ref'], 'She will pay Friday.');
 
-        $this->postJson(
-            CallStatusUrl::for($maria->getId(), $placed['request_ref']),
-            ['status' => 'failed', 'twilio_status' => 'busy']
-        )->assertNoContent();
+        $this->reportStatus($maria, $placed['request_ref'], 'failed', 'busy');
 
         $this->assertSame('answered', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
         Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
@@ -551,23 +543,31 @@ class RequestCallTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function testAForgedStatusUrlIsRefused(): void
+    public function testOnlyTheRuntimeMayReportAStatus(): void
     {
         $maria = $this->person('María', '8095550124');
         $placed = $this->request($maria);
-        $url = CallStatusUrl::for($maria->getId(), $placed['request_ref']);
 
-        $this->postJson($url . 'x', ['status' => 'failed', 'twilio_status' => 'busy'])->assertForbidden();
-        // Another person's id with Maria's signature: the person is part of what is signed.
-        $signature = substr($url, strrpos($url, '/') + 1);
-        $otherPerson = route(CallStatusUrl::ROUTE, [
-            'people' => $maria->getId() + 1,
-            'ref' => $placed['request_ref'],
-            'signature' => $signature,
-        ]);
-        $this->postJson($otherPerson, ['status' => 'failed'])->assertForbidden();
+        try {
+            $this->reportStatus($maria, $placed['request_ref'], 'failed', 'busy', token: 'wrong');
+            $this->fail('A status without the runtime token was taken.');
+        } catch (AuthorizationException) {
+        }
 
         $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+    }
+
+    public function testAStatusOnlyEndsTheRequestOfThePersonItNames(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550128');
+        $placed = $this->request($maria);
+        $ana = $this->person('Ana', '8095550129');
+
+        $this->assertSame('not_found', $this->reportStatus($ana, $placed['request_ref'], 'failed', 'busy'));
+
+        $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertNothingSent();
     }
 
     public function testAStatusThatArrivesWhileTheCallIsBeingPlacedIsKept(): void
@@ -582,10 +582,7 @@ class RequestCallTest extends TestCase
             'status' => CallRequestLog::PLACING,
         ]);
 
-        $this->postJson(
-            CallStatusUrl::for($maria->getId(), 'call:early'),
-            ['status' => 'failed', 'twilio_status' => 'busy']
-        )->assertNoContent();
+        $this->assertSame('recorded', $this->reportStatus($maria, 'call:early', 'failed', 'busy'));
         // What RequestCallAction does once the runtime answers: only while still placing.
         $moved = new CallRequestLog($maria->fresh())->update(
             'call:early',
@@ -620,12 +617,32 @@ class RequestCallTest extends TestCase
         Notification::fake();
         $maria = $this->person('María', '8095550127');
         $placed = $this->request($maria);
-        $url = CallStatusUrl::for($maria->getId(), $placed['request_ref']);
         $maria->softDelete();
 
-        $this->postJson($url, ['status' => 'failed', 'twilio_status' => 'no-answer'])->assertNoContent();
+        $this->assertSame('not_found', $this->reportStatus($maria, $placed['request_ref'], 'failed', 'no-answer'));
 
         Notification::assertNothingSent();
+    }
+
+    /**
+     * What the runtime sends for the call's status (`recordRequestedCallStatus`).
+     */
+    private function reportStatus(
+        People $people,
+        string $requestRef,
+        string $status,
+        ?string $twilioStatus = null,
+        string $token = 'runtime-token'
+    ): string {
+        request()->headers->set(VoiceAgentTwilioQuery::TOKEN_HEADER, $token);
+
+        return new RequestedCallStatusMutation()->record(null, [
+            'agent_uuid' => $this->caller->uuid,
+            'people_id' => (string) $people->getId(),
+            'request_ref' => $requestRef,
+            'status' => $status,
+            'twilio_status' => $twilioStatus,
+        ])['status'];
     }
 
     private function transcript(
