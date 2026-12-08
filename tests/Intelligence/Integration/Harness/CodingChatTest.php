@@ -54,6 +54,7 @@ use Kanvas\Intelligence\Agents\Jobs\RespondToMentionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AskRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AssignNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AssignNervousSystemTaskTool;
@@ -998,6 +999,36 @@ class CodingChatTest extends TestCase
             PollHarnessSessionJob::class,
             fn (PollHarnessSessionJob $job): bool => $job->sessionId === $working->getId() && $job->attempt === 9
         );
+    }
+
+    /** "Did you implement it?" is answered from the files on the Mac, not from a board that only says "running". */
+    public function testCheckingARunningFactoryRunSaysWhatItHasChangedSoFar(): void
+    {
+        Queue::fake();
+        $task = $this->factoryTask($this->factoryAgent(), 'Fix the extraction contract');
+        $run = $this->startFactoryRun($task);
+        $run->forceFill(['session_data_path' => '/Users/factory/Documents/Projects/Quorum-app'])->saveOrFail();
+        $onTheMac = $this->transport(['diff' => ['data' => [
+            ['file' => 'src/core/services/extraction-service.ts', 'additions' => 120, 'deletions' => 4],
+            ['file' => 'src/utils/validate-extraction.ts', 'additions' => 290, 'deletions' => 30],
+        ]]]);
+
+        $checked = json_encode(new CheckHarnessCodingJobTool($this->makeAgent(), $onTheMac)($run->task_id));
+
+        $this->assertStringContainsString('2 file(s), +410\/-34', (string) $checked);
+        $this->assertStringContainsString('src\/utils\/validate-extraction.ts (+290\/-30)', (string) $checked);
+    }
+
+    /** The real connection, to a run whose Mac does not answer: it says so instead of failing the check. */
+    public function testAChangeListTheMacCannotGiveIsSaidPlainly(): void
+    {
+        Queue::fake();
+        $run = $this->startFactoryRun($this->factoryTask($this->factoryAgent(), 'Fix the extraction contract'));
+        $run->forceFill(['endpoint' => 'http://127.0.0.1:1', 'session_data_path' => '/tmp/nowhere'])->saveOrFail();
+
+        $checked = json_encode(new CheckHarnessCodingJobTool($this->makeAgent())($run->task_id));
+
+        $this->assertStringContainsString('Could not read the changes from the machine', (string) $checked);
     }
 
     public function testTurnsSpentAnsweringATeammateDoNotCountAgainstTheRun(): void

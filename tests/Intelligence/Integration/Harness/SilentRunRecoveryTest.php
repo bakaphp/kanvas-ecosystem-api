@@ -54,6 +54,47 @@ class SilentRunRecoveryTest extends TestCase
         $this->assertGreaterThan(0, (int) $session->get(RecoverSilentHarnessRunAction::NUDGED_AT));
     }
 
+    /** A device call returns in seconds; one running for minutes is a wait that can never resolve. */
+    public function testAnExecuteCallRunningPastThreeMinutesIsCutBeforeTheSilenceLimit(): void
+    {
+        $session = $this->runSilentFor(RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES + 1);
+        $transport = $this->transport();
+
+        $verdict = $this->recover(
+            $session,
+            $transport,
+            closedTurns: 1,
+            running: [
+                RecoverSilentHarnessRunAction::EXECUTE_TOOL,
+                RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES + 1,
+            ],
+        );
+
+        $this->assertNull($verdict);
+        $this->assertSame('/api/session/ses_hung/interrupt', $transport->requests[0][1] ?? null);
+        $told = (string) ($transport->requests[1][2]['text'] ?? '');
+        $this->assertStringContainsString('`execute` call ran for 4 minutes', $told);
+        $this->assertStringContainsString('sleep N', $told);
+        $this->assertSame(2, (int) $session->refresh()->turn_offset, 'the cut turn is skipped');
+    }
+
+    /** A build in the shell can take minutes; only `execute` cannot wait. */
+    public function testAShortExecuteOrALongShellCommandIsLeftAlone(): void
+    {
+        $runs = [
+            [RecoverSilentHarnessRunAction::EXECUTE_TOOL, RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES - 1],
+            ['bash', SessionPostMortemService::WEDGED_AFTER_MINUTES - 1],
+        ];
+
+        foreach ($runs as $running) {
+            $session = $this->runSilentFor($running[1]);
+            $transport = $this->transport();
+
+            $this->assertNull($this->recover($session, $transport, running: $running));
+            $this->assertSame([], $transport->requests, $running[0] . ' is left to run');
+        }
+    }
+
     public function testARunThatIsStillTalkingIsLeftAlone(): void
     {
         $session = $this->runSilentFor(SessionPostMortemService::WEDGED_AFTER_MINUTES - 1);
@@ -117,11 +158,24 @@ class SilentRunRecoveryTest extends TestCase
         ]);
     }
 
-    private function recover(AgentTaskSession $session, HarnessTransport $transport, int $closedTurns = 0): ?string
-    {
+    /**
+     * @param array{0: string, 1: int}|null $running the tool call still running, and for how many minutes
+     */
+    private function recover(
+        AgentTaskSession $session,
+        HarnessTransport $transport,
+        int $closedTurns = 0,
+        ?array $running = null
+    ): ?string {
         return new RecoverSilentHarnessRunAction(
             $session,
-            new HarnessTick(status: HarnessStatusEnum::RUNNING, usage: new HarnessUsage(), closedTurns: $closedTurns),
+            new HarnessTick(
+                status: HarnessStatusEnum::RUNNING,
+                usage: new HarnessUsage(),
+                closedTurns: $closedTurns,
+                runningTool: $running[0] ?? null,
+                runningToolSince: $running !== null ? Carbon::now()->subMinutes($running[1])->getTimestamp() : null,
+            ),
             new OpenCodeHarness(new Client($transport)),
         )->execute();
     }

@@ -94,6 +94,7 @@ class OpenCodeHarness implements CodingHarness
         $currentTurn = $this->currentTurn($assistant, $idle, $turnOffset);
         $settledIdle = $this->settledIdle($page['messages'], $currentTurnIdle);
         $error = $this->lastError($settledIdle, $currentTurn);
+        $running = $this->runningToolCall($currentTurn);
 
         return new HarnessTick(
             status: $this->resolveStatus(
@@ -116,7 +117,41 @@ class OpenCodeHarness implements CodingHarness
             turnReply: $this->lastSaid($currentTurn),
             activity: $this->latestStep($currentTurn, $this->directory($session)),
             turnStartedAt: $this->turnStartedAt($currentTurn),
+            runningTool: $running['name'] ?? null,
+            runningToolSince: $running['since'] ?? null,
         );
+    }
+
+    /**
+     * The current turn's tool call still running, and since when: `time.ran` is when it started, in ms.
+     *
+     * @param list<array<string, mixed>> $currentTurn
+     *
+     * @return array{name: string, since: int}|null
+     */
+    private function runningToolCall(array $currentTurn): ?array
+    {
+        foreach (array_reverse($currentTurn) as $message) {
+            $content = is_array($message['content'] ?? null) ? $message['content'] : [];
+
+            foreach (array_reverse($content) as $part) {
+                $isRunningTool = is_array($part)
+                    && ($part['type'] ?? '') === 'tool'
+                    && ($part['state']['status'] ?? '') === 'running';
+
+                if (! $isRunningTool) {
+                    continue;
+                }
+
+                $startedMs = $part['time']['ran'] ?? $part['time']['created'] ?? null;
+
+                return is_string($part['name'] ?? null) && is_numeric($startedMs)
+                    ? ['name' => $part['name'], 'since' => intdiv((int) $startedMs, 1000)]
+                    : null;
+            }
+        }
+
+        return null;
     }
 
     /**

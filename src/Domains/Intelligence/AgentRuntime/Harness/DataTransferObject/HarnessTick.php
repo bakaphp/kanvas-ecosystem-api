@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
+use Illuminate\Support\Carbon;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Spatie\LaravelData\Data;
 
@@ -35,6 +36,9 @@ class HarnessTick extends Data
      *                                                         only — what a coding chat posts back. Null
      *                                                         when the turn said nothing, rather than
      *                                                         repeating the previous turn's answer
+     * @param string|null                      $runningTool    the tool call still running in the current
+     *                                                         turn, by its tool's name
+     * @param int|null                         $runningToolSince unix seconds that call started running
      */
     public function __construct(
         public readonly HarnessStatusEnum $status,
@@ -51,12 +55,24 @@ class HarnessTick extends Data
         public readonly ?string $turnReply = null,
         public readonly ?string $activity = null,
         public readonly ?int $turnStartedAt = null,
+        public readonly ?string $runningTool = null,
+        public readonly ?int $runningToolSince = null,
     ) {
     }
 
     public function hasNarration(): bool
     {
         return $this->narration !== [];
+    }
+
+    /** How long `$tool` has been running as the current step, or null when it is not the running one. */
+    public function minutesRunning(string $tool): ?int
+    {
+        if ($this->runningTool !== $tool || $this->runningToolSince === null) {
+            return null;
+        }
+
+        return intdiv(max(0, Carbon::now()->getTimestamp() - $this->runningToolSince), 60);
     }
 
     /** The turn ended because Kanvas cut it short: a limit, a cancel, a pause. */

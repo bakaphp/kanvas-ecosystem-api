@@ -75,7 +75,10 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (12) cuts the step and tells the agent why, with
   `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. No answer
   within `ANSWER_AFTER_NUDGE_MINUTES` (5) of being told (`silence_nudged_at` on the run), a task run fails
-  and its task's owner retries; a chat only has its turn stopped. Twelve is just above `.kanvas/device`'s
+  and its task's owner retries; a chat only has its turn stopped. An `execute` call still running after
+  `HUNG_EXECUTE_MINUTES` (3) is cut the same way without waiting for the twelve (`HarnessTick::runningTool`,
+  from the tool part's `time.ran`): a device call returns in seconds, and agents write
+  `await new Promise(() => {})` there despite their rules. Shell commands are never cut early. Twelve is just above `.kanvas/device`'s
   ten-minute call timeout, so a long build is never cut, and no higher: a dead run is reported in about 17
   minutes. The chat hears it sooner: `PostStillWorkingUpdateJob` reads the run's own last step, never the
   task row, and from three quiet minutes says the run is not moving and what the guard did or will do

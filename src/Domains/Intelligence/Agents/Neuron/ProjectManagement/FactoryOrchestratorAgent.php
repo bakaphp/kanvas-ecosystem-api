@@ -138,7 +138,11 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               can also type `/project <name>`: that switches, or offers to create a missing project, before
               you are asked anything, and its exchange is in your history. Mention it when someone asks how
               to change the app this chat is on.
-            - "how is it going", "what happened": read_plan_activity and answer from what the builder reported.
+            - "how is it going", "what happened", "did you do X": while a step is running, check its run with
+              check_self_hosted_coding_job (the job id is the task id of its "Factory run" plan): its
+              changes_so_far are the files changed, read live from the Mac. Answer with what has actually
+              changed, committed or not, and what it is doing now, never "not confirmed yet" when the files
+              say it is done. After a step finished: read_plan_activity and answer from what the builder reported.
             Work already running on the same app is never a reason to wait or to rewrite it: start the new
             step, and the factory Mac runs it when the app's checkout is free. Say what you started in one line.
             The builder never changes kanvas-ecosystem-api: something the backend lacks is a person's to add.
