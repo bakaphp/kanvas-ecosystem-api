@@ -242,7 +242,12 @@ class RequestCallTest extends TestCase
         $agent = $this->callingAgent('Email agent');
         $agent->user_id = auth()->user()->getId();
         $tool = new RequestCallTool();
-        $tool->withContext($this->testApp, $this->company, auth()->user(), $agent);
+        $tool->withContext(
+            app: $this->testApp,
+            company: $this->company,
+            user: auth()->user(),
+            agent: $agent,
+        );
         $tool->forConversationHuman(auth()->user());
 
         $result = $tool('follow up', $this->person('María', '8095550117')->getId(), confirmed: true);
@@ -501,7 +506,11 @@ final class RequestCallChatStub extends CapturingSystemUserAgentStub
 {
     public function requestCallTool(): RequestCallTool
     {
-        $tools = $this->mergeRegisteredTools([new RequestCallTool()], null, CapabilityFrameworkEnum::NEURON);
+        $tools = $this->mergeRegisteredTools(
+            [new RequestCallTool()],
+            agent: null,
+            framework: CapabilityFrameworkEnum::NEURON,
+        );
 
         return $tools[0];
     }
