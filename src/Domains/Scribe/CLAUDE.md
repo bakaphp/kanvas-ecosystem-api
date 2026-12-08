@@ -223,11 +223,11 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   `rejectScribePurchaseOrder`, `sendScribePurchaseOrder` and `generateScribePurchaseOrderPdf`. Receiving:
   `ReceivePurchaseOrderAction` records what arrived per order line on a `GR-` receipt (its own `goods_receipt`
   sequence), keeps each line's received and open quantities, and moves a sent order to partially received and then
-  received; more than the open quantity is refused, within the company setting
-  `scribe-po-over-receipt-tolerance-percent` when it has one. `PurchaseOrderMatchService` is the three-way match of a
+  received; more than the open quantity is refused, within the company's
+  over-receipt tolerance. `PurchaseOrderMatchService` is the three-way match of a
   vendor bill with the order and what was received: same vendor and currency, every bill line on the order (paired by
   SKU, else description), none billing more than was received, and unit prices within
-  `scribe-po-price-tolerance-percent`. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
+  the company's price tolerance. Both tolerances live on the company's purchase order policy (`PurchaseOrderPolicy`, setting `scribe_purchase_order_policy`, 0 = none; a company that never set the policy falls back to the old `scribe-po-over-receipt-tolerance-percent` / `scribe-po-price-tolerance-percent` settings), read with `PurchaseOrderPolicy::forCompany()` and changed by `configureScribePurchaseOrderPolicy` (admin only; a field left out keeps its value); `scribePurchaseOrderPolicy` reads it. New purchasing rules join this policy section by section. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
   (`bills.purchase_order_id`) only on a clean match, and a bill created or edited with `purchase_order_id` keeps the link only while it still matches (`KeepsPurchaseOrderLinkMatched`: a link that does not match is dropped with a staff note, an ERP-mirrored order keeps its link). One product on several order lines is matched as one quantity, grouped by the order line's own SKU (else description) so a bill naming it both ways draws on the same receipts, and units are billed at a price only as far as units arrived at that price, each received unit counted once even when the price tolerance lets two billed prices agree with it (billed units are placed cheapest first on the cheapest receipts their price agrees with). Quantities and prices are compared as exact decimals (`Baka\Support\Money::of()`), never as floats with an epsilon. What the other bills linked to the order already bill counts against what was received, so
   the same goods are not billed twice. Receiving and linking run under the order's row lock. The AP agent holds
   `receive_purchase_order` only while a person is asking: a receipt is what a bill is matched against, so a vendor's

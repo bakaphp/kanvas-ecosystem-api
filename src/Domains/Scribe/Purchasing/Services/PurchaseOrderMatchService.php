@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Kanvas\Scribe\Bills\Enums\BillDocumentStatusEnum;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderMatch;
-use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderConfigurationEnum;
+use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderPolicy;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrderLine;
 
@@ -29,11 +29,9 @@ class PurchaseOrderMatchService
 
     public function match(PurchaseOrder $order, Bill $bill): PurchaseOrderMatch
     {
-        $company = $order->company;
-        $quantityTolerance = (float) $company->get(
-            PurchaseOrderConfigurationEnum::OVER_RECEIPT_TOLERANCE_PERCENT->value
-        );
-        $priceTolerance = (float) $company->get(PurchaseOrderConfigurationEnum::PRICE_TOLERANCE_PERCENT->value);
+        $policy = PurchaseOrderPolicy::forCompany($order->company);
+        $quantityTolerance = $policy->overReceiptTolerancePercent;
+        $priceTolerance = $policy->priceTolerancePercent;
         $orderLines = $order->lines()->orderBy('line_number')->get();
         $billedBefore = $this->billedOnOtherBills($order, $bill, $orderLines);
         $found = [];
