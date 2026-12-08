@@ -164,6 +164,15 @@ class Str extends IlluminateStr
     }
 
     /**
+     * Whether `$phone` is already strict E.164: a '+', a non-zero country code, 7 to 15 digits in all.
+     * toE164() formats; this checks, for a number a carrier will be asked to dial as is.
+     */
+    public static function isE164(?string $phone): bool
+    {
+        return preg_match('/^\+[1-9]\d{6,14}$/', (string) $phone) === 1;
+    }
+
+    /**
      * A value used literally inside a SQL LIKE pattern: its own `%` and `_` would otherwise match as
      * wildcards, so "my_app" also finds "my-app".
      */

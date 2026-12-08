@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Actions\Voice;
 
+use Baka\Support\Str;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Exceptions\VoiceRuntimeUnreachableException;
@@ -26,9 +27,6 @@ use function Sentry\captureException;
  */
 class PlaceOutboundVoiceCallAction
 {
-    // E.164: leading +, first digit 1-9, up to 15 digits total.
-    private const string E164 = '/^\+[1-9]\d{6,14}$/';
-
     /**
      * @param array<string, mixed> $context
      */
@@ -41,17 +39,12 @@ class PlaceOutboundVoiceCallAction
     ) {
     }
 
-    public static function isE164(string $number): bool
-    {
-        return preg_match(self::E164, $number) === 1;
-    }
-
     /**
      * @return array<string, mixed> the runtime's call record (call_id, twilio_sid, status, to, tenant_id)
      */
     public function execute(): array
     {
-        if (! self::isE164($this->toNumber)) {
+        if (! Str::isE164($this->toNumber)) {
             throw new ValidationException(
                 "The number to call must be in E.164 format, e.g. +15551234567 (got '{$this->toNumber}')."
             );
