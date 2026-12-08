@@ -25,6 +25,7 @@ use Kanvas\Souk\Payments\Contracts\ThreeDSProcessorInterface;
 use Kanvas\Souk\Payments\Contracts\TokenizationProcessorInterface;
 use Kanvas\Souk\Payments\DataTransferObject\AuthorizeResult;
 use Kanvas\Souk\Payments\DataTransferObject\CaptureResult;
+use Kanvas\Souk\Payments\DataTransferObject\PaymentFailure;
 use Kanvas\Souk\Payments\DataTransferObject\RefundResult;
 use Kanvas\Souk\Payments\DataTransferObject\ThreeDSResult;
 use Kanvas\Souk\Payments\DataTransferObject\TokenizeResult;
@@ -184,7 +185,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
                 'request' => $this->sanitizeRequest($request->toArray()),
-            ]);
+            ], failure: $e->toPaymentFailure());
 
             return new AuthorizeResult(
                 success: false,
@@ -249,7 +250,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
                 'request' => $request->toArray(),
-            ]);
+            ], failure: $e->toPaymentFailure());
 
             return new CaptureResult(
                 success: false,
@@ -376,7 +377,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
                 'request' => $request->toArray(),
-            ], actor: $refund->user);
+            ], actor: $refund->user, failure: $e->toPaymentFailure());
 
             return new RefundResult(
                 success: false,
@@ -470,7 +471,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
                 'request' => $request->toArray(),
-            ]);
+            ], failure: $e->toPaymentFailure());
 
             return new VoidResult(
                 success: false,
@@ -540,7 +541,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
             $payment->addLog('verify_payment_failed', [
                 'error' => $e->getMessage(),
                 'error_body' => $e->getErrorBody(),
-            ]);
+            ], failure: $e->toPaymentFailure());
 
             return new VerifyResult(
                 success: false,
@@ -666,7 +667,11 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'iso_code' => $response->isoCode,
                 'response_message' => $response->responseMessage,
                 'response_time_ms' => $responseTimeMs,
-            ]);
+            ], failure: new PaymentFailure(
+                code: 'UNRECOGNIZED_3DS_RESPONSE',
+                message: $response->responseMessage,
+                processorResponseCode: $response->isoCode
+            ));
 
             return new ThreeDSResult(
                 success: false,
@@ -685,7 +690,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'error_body' => $e->getErrorBody(),
                 'response_time_ms' => $responseTimeMs,
                 'request' => $this->sanitizeRequest($request->toArray()),
-            ]);
+            ], failure: $e->toPaymentFailure());
 
             return new ThreeDSResult(
                 success: false,
@@ -876,7 +881,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 'error' => $e->getMessage(),
                 'error_body' => $e->getErrorBody(),
                 'request' => $requestData,
-            ]);
+            ], failure: $e->toPaymentFailure());
 
             return new ThreeDSResult(
                 success: false,

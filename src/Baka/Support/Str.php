@@ -237,6 +237,11 @@ class Str extends IlluminateStr
         return self::trimToNull(is_string($value) ? $value : null);
     }
 
+    public static function trimmedScalarOrNull(mixed $value): ?string
+    {
+        return self::trimToNull(is_scalar($value) ? (string) $value : null);
+    }
+
     /**
      * Splits a comma-separated value into trimmed parts, dropping blanks — `"a, ,b"` → `['a', 'b']`.
      * The shape agent tools take for lists, since a tool schema can't safely declare an array of
