@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Engagements\Models\Engagement;
+use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\ActionEngine\Tasks\Enums\TaskStatusEnum;
 use Kanvas\ActionEngine\Tasks\Models\TaskEngagementItem;
@@ -48,6 +49,12 @@ class ChangeTaskEngagementItemStatusAction
 {
     use ExtractsSubmittedDocumentTypes;
     use IdentifiesCoBuyerTaskItems;
+
+    protected const PER_ITEM_VERBS = [
+        ActionEnum::GET_DOCS->value,
+        ActionEnum::ESIGN_DOCS->value,
+        ...self::COBUYER_AWARE_VERBS,
+    ];
 
     public function __construct(
         protected TaskListItem $taskListItem,
@@ -108,18 +115,25 @@ class ChangeTaskEngagementItemStatusAction
 
     protected function updateTaskEngagementItemStatus(TaskEngagementItem $taskEngagementItem): void
     {
-        // Handle engagement associations based on status
-        if ($this->status === TaskStatusEnum::IN_PROGRESS->value && $this->message) {
-            $engagement = $this->getEngagementFromMessage(ActionStatusEnum::SENT->value);
-            if ($engagement && empty($taskEngagementItem->engagement_start_id)) {
-                $taskEngagementItem->engagement_start_id = $engagement->getId();
+        $inProgress = $this->status === TaskStatusEnum::IN_PROGRESS->value;
+        $completed = $this->status === TaskStatusEnum::COMPLETED->value;
+
+        if (($inProgress || $completed) && empty($taskEngagementItem->engagement_start_id)) {
+            // A completion's message is the submitted one, so there the start can only come from the lead.
+            $start = $inProgress ? $this->getEngagementFromMessage() : null;
+            $start ??= $this->findLeadEngagement(ActionStatusEnum::SENT, ActionStatusEnum::ORDER_ASC);
+
+            if ($start) {
+                $taskEngagementItem->engagement_start_id = $start->getId();
             }
         }
 
-        if ($this->status === TaskStatusEnum::COMPLETED->value && $this->message) {
-            $engagement = $this->getEngagementFromMessage(ActionStatusEnum::SUBMITTED->value);
-            if ($engagement && empty($taskEngagementItem->engagement_end_id)) {
-                $taskEngagementItem->engagement_end_id = $engagement->getId();
+        if ($completed && empty($taskEngagementItem->engagement_end_id)) {
+            $end = $this->getEngagementFromMessage()
+                ?? $this->findLeadEngagement(ActionStatusEnum::SUBMITTED, ActionStatusEnum::ORDER_DESC);
+
+            if ($end) {
+                $taskEngagementItem->engagement_end_id = $end->getId();
             }
         }
 
@@ -132,7 +146,7 @@ class ChangeTaskEngagementItemStatusAction
         $taskEngagementItem->saveOrFail();
     }
 
-    protected function getEngagementFromMessage(string $status): ?Engagement
+    protected function getEngagementFromMessage(): ?Engagement
     {
         if (! $this->message) {
             return null;
@@ -142,6 +156,27 @@ class ChangeTaskEngagementItemStatusAction
             ->fromCompany($this->company)
             ->where('message_id', $this->message->getId())
             ->first();
+    }
+
+    /**
+     * A completion with no message (marked by hand, a missing checklist rule, a Stripe deposit) still
+     * belongs to the lead's engagement for this item's action. Skipped where one action has an item per
+     * document or per buyer: the lead's latest engagement can't say which item it finished.
+     */
+    protected function findLeadEngagement(ActionStatusEnum $stage, ActionStatusEnum $order): ?Engagement
+    {
+        $companyAction = $this->taskListItem->companyAction;
+
+        if (in_array($companyAction->action?->slug, self::PER_ITEM_VERBS, true)) {
+            return null;
+        }
+
+        return EngagementRepository::findLeadEngagementForCompanyAction(
+            $this->lead,
+            $companyAction,
+            $stage->value,
+            $order->value
+        );
     }
 
     protected function handleRelatedTasks(TaskEngagementItem $taskEngagementItem): void
@@ -187,7 +222,7 @@ class ChangeTaskEngagementItemStatusAction
         TaskListItem::findOrFail($taskItemId);
 
         $engagement = $this->message
-            ? $this->getEngagementFromMessage(ActionStatusEnum::SUBMITTED->value)
+            ? $this->getEngagementFromMessage()
             : null;
 
         $existingTaskEngagementItem = TaskEngagementItem::firstOrCreate(
