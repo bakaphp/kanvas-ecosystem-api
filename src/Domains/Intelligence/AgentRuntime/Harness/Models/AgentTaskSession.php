@@ -148,6 +148,20 @@ class AgentTaskSession extends BaseModel
         return $this->isChat() && $this->task?->parent_task_id !== null;
     }
 
+    /** A task run's place in its agent's queue: the priority of the plan whose step it works, higher first. */
+    public function queuePriority(): int
+    {
+        return (int) ($this->task?->parent?->plan?->priority ?? $this->task?->plan?->priority ?? 0);
+    }
+
+    /** Whether this run goes before `$other` in their agent's queue: higher priority, then the older run. */
+    public function goesBefore(self $other): bool
+    {
+        return $this->queuePriority() !== $other->queuePriority()
+            ? $this->queuePriority() > $other->queuePriority()
+            : $this->getId() < $other->getId();
+    }
+
     /**
      * The branch the task names, when its ticket's tasks share one (design, then logic). Otherwise one
      * branch per task, under the agent that works it and named for the task, so a person can tell from

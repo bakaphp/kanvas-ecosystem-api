@@ -25,6 +25,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryHealth;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CheckoutInUseException;
@@ -41,6 +42,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskRunBoard;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunCodingChatAction;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
@@ -57,6 +59,7 @@ use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
@@ -821,6 +824,93 @@ class CodingChatTest extends TestCase
             LaunchCodingChatJob::class,
             fn (LaunchCodingChatJob $job): bool => $job->sessionId === $waiting->getId() && $job->delay !== null
         );
+    }
+
+    /** The Mac is shared, not the agent: another agent's run starts while the builder's is going. */
+    public function testAnotherAgentsRunDoesNotWaitForTheRunOnTheMac(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $this->startFactoryRun($this->factoryTask($builder, 'Build the login screen'));
+        $designer = $this->factoryAgent();
+        $sameMac = (int) $builder->get(AgentCustomFieldEnum::MACHINE_ID->value);
+        $designer->set(AgentCustomFieldEnum::MACHINE_ID->value, $sameMac);
+        $design = $this->factoryTask($designer, 'Design the settings screen');
+        new RunTaskWorkerJob($design)->handle();
+        $run = $this->factoryRunOf($design);
+
+        new LaunchCodingChatJob(app(Apps::class), $run->getId(), 'the brief')->handle();
+
+        $this->assertNotSame(LaunchStageEnum::WAITING_FOR_FACTORY, $run->refresh()->launchStage());
+    }
+
+    public function testAnAgentsNextRunIsTheHighestPriorityThenTheOldest(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $older = $this->factoryTask($builder, 'Build the login screen');
+        $urgent = $this->factoryTask($builder, 'Fix the crash on launch');
+        $urgent->plan->priority = 5;
+        $urgent->plan->saveOrFail();
+        new RunTaskWorkerJob($older)->handle();
+        new RunTaskWorkerJob($urgent)->handle();
+        $olderRun = $this->factoryRunOf($older);
+        $urgentRun = $this->factoryRunOf($urgent);
+
+        new LaunchCodingChatJob(app(Apps::class), $olderRun->getId(), 'the brief')->handle();
+        new LaunchCodingChatJob(app(Apps::class), $urgentRun->getId(), 'the brief')->handle();
+
+        $this->assertSame(
+            LaunchStageEnum::WAITING_FOR_FACTORY,
+            $olderRun->refresh()->launchStage(),
+            'the urgent one goes first'
+        );
+        $this->assertNotSame(LaunchStageEnum::WAITING_FOR_FACTORY, $urgentRun->refresh()->launchStage());
+    }
+
+    /** Queued work is still active underneath; only its card waits in the to-do column until the run starts. */
+    public function testAQueuedRunSitsInToDoUntilItStarts(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $this->startFactoryRun($this->factoryTask($builder, 'Build the login screen', inProject: true));
+        $second = $this->factoryTask($builder, 'Build the settings screen', inProject: true);
+        new RunTaskWorkerJob($second)->handle();
+        $waiting = $this->factoryRunOf($second);
+
+        new LaunchCodingChatJob(app(Apps::class), $waiting->getId(), 'the brief')->handle();
+
+        $plan = $second->plan->refresh();
+        $this->assertSame('todo', $plan->board_column_key);
+        $this->assertSame(PlanStatusEnum::ACTIVE->value, $plan->status, 'the PM still reads it as active');
+
+        TaskRunBoard::started($waiting->refresh());
+
+        $this->assertSame('in_progress', $plan->refresh()->board_column_key);
+    }
+
+    /** The app's own folder is its builder's; another coding agent on the same app works in a folder of its own. */
+    public function testAnAgentBesideTheBuilderOpensAFolderOfItsOwn(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $designer = $this->factoryAgent();
+        $designer->name = 'Tailor';
+        $designer->saveOrFail();
+        $design = $this->factoryTask($designer, 'Design the settings screen', inProject: true);
+        $build = $this->factoryTask($builder, 'Build the settings screen', inProject: true);
+        foreach ([$design, $build] as $task) {
+            $task->plan->project->set(FactoryProjectSettingEnum::BUILDER_AGENT->value, $builder->getId());
+            new RunTaskWorkerJob($task)->handle();
+        }
+        $factory = $this->factory('{"error":"stopped here by the test"}');
+        $this->app->bind(FactoryServeClient::class, static fn (): FactoryServeClient => $factory);
+
+        new LaunchCodingChatJob(app(Apps::class), $this->factoryRunOf($design)->getId(), 'the brief')->handle();
+        new LaunchCodingChatJob(app(Apps::class), $this->factoryRunOf($build)->getId(), 'the brief')->handle();
+
+        $this->assertStringContainsString("'--copy' 'tailor'", $factory->commands[0]);
+        $this->assertStringNotContainsString('--copy', $factory->commands[1]);
     }
 
     #[Group('serial')]

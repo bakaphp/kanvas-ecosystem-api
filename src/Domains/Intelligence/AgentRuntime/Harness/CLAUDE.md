@@ -285,10 +285,20 @@ Things that bite:
   someone left uncommitted is stashed under a name that says why, at open and at a task run's release,
   never carried onto the next ticket's branch. A checkout someone holds is waited for (`waiting_for_factory`,
   the holder named to the orchestrator), and a finished run still holding it is released first.
-  `--worktree <branch>` from older Kanvas releases is read as `--task --branch <branch>`. Task runs take
-  turns per Mac (`CODING_CHAT_MAX_TASK_RUNS`, default 1, first come first served) because the
-  simulator, emulator and Metro's port are machine-wide; a run whose turn has not come waits in
-  `waiting_for_factory` and re-checks every minute — never a failure.
+  `--worktree <branch>` from older Kanvas releases is read as `--task --branch <branch>`.
+- **An agent works one task run at a time; different agents work side by side.** A run waits only for its
+  own agent's other runs (`CODING_CHAT_MAX_TASK_RUNS`, default 1, per agent), in the order of its step's plan
+  `priority`, higher first, then the oldest (`AgentTaskSession::goesBefore()`); it waits in
+  `waiting_for_factory`, re-checking every minute, never a failure. While it waits its plans' cards sit in the
+  board's to-do column (`TaskRunBoard`, through `board_column_key`: the plans stay `active`, so the PM, the
+  pollers and the still-working update are unchanged) and move to in-progress when it starts.
+  **Each coding agent has its own folder for an app, except the builder:** the app's own folder
+  (`~/Documents/Projects/<App>`) is the project's builder's, the one on screen; any other coding agent on a
+  task opens `<App>@<agent-slug>` beside it (`open --copy`, an APFS clone made in seconds that costs disk only
+  for what it changes). The factory locks per folder, `release` finds a run's folder by its lock owner, and a
+  copy idle for 7 days with nothing of its own (no change, commit or stash the app's folder lacks) is pruned
+  at each release. Chats stay in the app's folder. Two agents still share one simulator, emulator and Metro:
+  `.kanvas/device` refuses to take Metro from a folder whose run is live and tells the agent to come back.
 - **A task says where it works with a `Repo: <folder>` line** (`CodingChatCheckouts::forTask()`). The line
   wins over any other checkout the text names, is looked up past the five-minute list cache, and a
   declared folder the Mac does not have blocks the task instead of falling back to

@@ -49,7 +49,8 @@ class FactoryServeClient implements CodingFactory
         ?string $name = null,
         ?string $persona = null,
         bool $taskRun = false,
-        ?string $branch = null
+        ?string $branch = null,
+        ?string $agentFolder = null
     ): array {
         $args = ['open', $repo, $owner];
 
@@ -58,6 +59,10 @@ class FactoryServeClient implements CodingFactory
 
             if ($branch !== null) {
                 array_push($args, '--branch', $branch);
+            }
+
+            if ($agentFolder !== null) {
+                array_push($args, '--copy', $agentFolder);
             }
         }
 

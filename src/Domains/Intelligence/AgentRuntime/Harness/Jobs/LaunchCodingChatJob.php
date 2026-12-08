@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Jobs;
 
+use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -18,6 +19,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatMessageAction
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RestartFactoryServerAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPrompt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\CheckoutInUseException;
@@ -26,6 +28,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskRunBoard;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
@@ -94,6 +97,7 @@ class LaunchCodingChatJob implements ShouldQueue
                 persona: CodingChatSettingEnum::personaFor($agent),
                 taskRun: $session->isTaskRun(),
                 branch: $session->taskRunBranch(),
+                agentFolder: $this->agentFolderFor($session, $agent),
             );
 
             // `open` runs the baseline, for minutes. A chat ended or switched meanwhile was closed under
@@ -186,6 +190,10 @@ class LaunchCodingChatJob implements ShouldQueue
         $session->markLaunchStage(null);
         PollHarnessSessionJob::dispatch($this->app, $session->getId());
 
+        if ($session->isTaskRun()) {
+            TaskRunBoard::started($session);
+        }
+
         $this->tellTheOrchestrator(
             $session,
             TaskProgressEnum::LAUNCHED,
@@ -244,25 +252,27 @@ class LaunchCodingChatJob implements ShouldQueue
     }
 
     /**
-     * Workflow task runs take turns on the Mac, first come first served: an app has one checkout, and the
-     * simulator, the emulator and Metro's port are one per machine. A run whose turn has not come
-     * stays queued and asks again in a minute — waiting is never a failure, so the task never blocks for it.
+     * An agent works its task runs one at a time, like a person: the next waits its turn, by the priority of
+     * the plan it works for, then the oldest. Different agents run side by side, each in a folder of its own,
+     * and take turns on the Mac's devices through the factory. A run whose turn has not come stays queued, its
+     * card in the board's to-do column, and asks again in a minute — waiting is never a failure.
      */
     private function waitsForItsTurn(AgentTaskSession $session, Agent $agent): bool
     {
         $others = AgentTaskSession::query()
             ->where('agent_machine_id', $session->agent_machine_id)
+            ->where('agent_id', $session->agent_id)
             ->where('id', '!=', $session->getId())
             ->whereNotNull('chat_session_id')
             ->notDeleted()
             ->live()
-            ->with('task')
+            ->with('task.parent.plan', 'task.plan')
             ->get()
             ->filter(static fn (AgentTaskSession $other): bool => $other->isTaskRun());
 
         $running = $others->filter(static fn (AgentTaskSession $other): bool => $other->isProvisioned());
         $aheadInLine = $others->contains(
-            static fn (AgentTaskSession $other): bool => ! $other->isProvisioned() && $other->getId() < $session->getId()
+            static fn (AgentTaskSession $other): bool => ! $other->isProvisioned() && $other->goesBefore($session)
         );
 
         if ($running->count() < CodingChatSettingEnum::maxTaskRunsFor($agent) && ! $aheadInLine) {
@@ -273,6 +283,7 @@ class LaunchCodingChatJob implements ShouldQueue
             return false;
         }
 
+        TaskRunBoard::queued($session);
         $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
         $this->tellTheOrchestrator(
             $session,
@@ -283,6 +294,23 @@ class LaunchCodingChatJob implements ShouldQueue
             ->delay(Carbon::now()->addSeconds(self::TURN_CHECK_SECONDS));
 
         return true;
+    }
+
+    /**
+     * The app's own folder is its builder's, the one a person at the Mac watches; any other coding agent
+     * working a task on the app gets a folder of its own beside it, so the two can work at once. A chat
+     * stays in the app's folder.
+     */
+    private function agentFolderFor(AgentTaskSession $session, Agent $agent): ?string
+    {
+        $project = $session->task?->parent?->plan?->project ?? $session->task?->plan?->project;
+        $builder = $project !== null ? FactoryProjectSettingEnum::builderFor($project) : null;
+
+        if (! $session->isTaskRun() || $builder === null || $builder->getId() === $agent->getId()) {
+            return null;
+        }
+
+        return Str::slug($agent->name) ?: 'agent-' . $agent->getId();
     }
 
     /**
@@ -336,6 +364,7 @@ class LaunchCodingChatJob implements ShouldQueue
             return;
         }
 
+        TaskRunBoard::queued($session);
         $session->markLaunchStage(LaunchStageEnum::WAITING_FOR_FACTORY);
         $holderNotice = new CheckoutHolderNotice($session, $e->holder)->message();
         $this->tellTheOrchestrator(
