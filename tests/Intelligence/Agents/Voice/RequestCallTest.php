@@ -20,6 +20,7 @@ use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDto;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\RequestCallTool;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
@@ -98,21 +99,34 @@ class RequestCallTest extends TestCase
 
         $this->assertSame('placed', $result['status']);
         $this->assertSame('call_9', $result['call_id']);
-        Http::assertSent(function (Request $request) use ($maria, $result): bool {
-            $context = $request['run_spec']['context'];
-
-            return $request['to'] === '+18095550102'
-                && $request['run_spec']['agent_id'] === $this->caller->uuid
-                && $request['idempotency_key'] === $result['request_ref']
-                && $context['people_id'] === (string) $maria->getId()
-                && $context['request_ref'] === $result['request_ref']
-                && str_contains($context['call_brief'], 'follow up on her quote');
-        });
+        // Only the ids ride along: the runtime passes the context as one Twilio stream parameter.
+        Http::assertSent(fn (Request $request): bool => $request['to'] === '+18095550102'
+            && $request['run_spec']['agent_id'] === $this->caller->uuid
+            && $request['idempotency_key'] === $result['request_ref']
+            && $request['run_spec']['context'] === [
+                'people_id' => (string) $maria->getId(),
+                'request_ref' => $result['request_ref'],
+            ]);
 
         $entry = new CallRequestLog($maria->fresh())->entries()[0];
         $this->assertSame($result['request_ref'], $entry['ref']);
         $this->assertSame(auth()->user()->getId(), $entry['requested_by']);
         $this->assertSame('placed', $entry['status']);
+        $this->assertStringContainsString('follow up on her quote', $entry['call_brief']);
+    }
+
+    public function testTheCallingAgentGetsTheBriefWhenTheCallConnects(): void
+    {
+        $maria = $this->person('María', '8095550135');
+        $placed = $this->request($maria);
+
+        $context = $this->leadContext($this->caller, $maria, $placed['request_ref']);
+        $otherAgent = $this->leadContext($this->callingAgent('Other agent'), $maria, $placed['request_ref']);
+
+        $this->assertStringContainsString('follow up on her quote', $context['call_brief']);
+        $this->assertSame('follow up on her quote', $context['call_context']['call_reason']);
+        $this->assertSame($maria->getDisplayName(), $context['call_context']['customer_name']);
+        $this->assertArrayNotHasKey('call_brief', $otherAgent);
     }
 
     public function testAPersonIsCalledOnRequestOnceADay(): void
@@ -403,6 +417,24 @@ class RequestCallTest extends TestCase
         $this->assertSame('2026-11-28', $facts['due_date']);
         $this->assertSame('10', $facts['days_overdue']);
         $this->assertSame(ConfigurationEnum::VOICE_COLLECTIONS_AGENT_ID, $subject->defaultAgentSetting());
+    }
+
+    /**
+     * What the runtime reads when the call connects (`voiceAgentLeadContext`).
+     *
+     * @return array<string, mixed>
+     */
+    private function leadContext(
+        Agent $agent,
+        People $people,
+        string $requestRef
+    ): array {
+        return new BuildVoiceAgentLeadContextAction(
+            agent: $agent,
+            phone: '+1' . substr((string) $people->getAllPhones()->first()->value, -10),
+            peopleId: $people->getId(),
+            requestRef: $requestRef,
+        )->execute() ?? [];
     }
 
     /**

@@ -87,6 +87,10 @@ type VoiceAgentLeadContext {
     is_returning: Boolean
     "Short natural-language block (who + recent history) for the LLM."
     summary: String
+    "A requested call's brief (request_ref): who asked, why, and the facts, in the calling agent's language."
+    call_brief: String
+    "A requested call's placeholder values (customer_name, call_reason, requested_by, the subject's facts)."
+    call_context: Mixed
 }
 
 extend type Query @guardByAppKey {
@@ -110,6 +114,8 @@ extend type Query @guardByAppKey {
         phone: String!
         "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
         people_id: ID
+        "The requested call being placed (its context's request_ref): adds its call_brief and call_context."
+        request_ref: String
     ): VoiceAgentLeadContext
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentLeadContextQuery"

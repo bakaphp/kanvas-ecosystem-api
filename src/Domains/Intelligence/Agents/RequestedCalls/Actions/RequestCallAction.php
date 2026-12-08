@@ -131,6 +131,15 @@ class RequestCallAction
             'reason' => $reason,
             'subject' => $subject?->reference(),
             'status' => CallRequestLog::PLACING,
+            // Read back by voiceAgentLeadContext when the call connects: the runtime hands the bot
+            // its context as one Twilio stream parameter, capped at 500 characters.
+            'call_brief' => $this->brief(
+                agent: $agent,
+                people: $people,
+                reason: $reason,
+                facts: $call['facts'],
+            ),
+            'call_context' => $this->callContext($people, $reason),
         ];
 
         // Written before dialing, so a status the runtime posts right away finds its request. The
@@ -158,12 +167,7 @@ class RequestCallAction
             $placed = new PlaceOutboundVoiceCallAction(
                 agent: $agent,
                 toNumber: $number,
-                context: $this->callContext(
-                    people: $people,
-                    agent: $agent,
-                    reason: $reason,
-                    requestRef: $requestRef,
-                ),
+                context: ['people_id' => (string) $people->getId(), 'request_ref' => $requestRef],
                 idempotencyKey: $requestRef,
             )->execute();
         } catch (VoiceRuntimeUnreachableException) {
@@ -372,33 +376,18 @@ class RequestCallAction
     }
 
     /**
-     * What the calling agent knows when the person picks up: a brief in its own language, the
-     * subject's facts as placeholders, and the ids that file the call on this person and lead the
-     * outcome back to the request.
+     * The values the calling agent's `{{placeholders}}` fill from: the subject's facts, who is
+     * called, why and for whom.
      *
      * @return array<string, string>
      */
-    private function callContext(
-        People $people,
-        Agent $agent,
-        string $reason,
-        string $requestRef
-    ): array {
-        $facts = $this->request->subject?->facts() ?? [];
-
+    private function callContext(People $people, string $reason): array
+    {
         return [
-            ...$facts,
-            'people_id' => (string) $people->getId(),
+            ...$this->request->subject?->facts() ?? [],
             'customer_name' => $people->getDisplayName(),
             'call_reason' => $reason,
             'requested_by' => $this->request->requester->fullName(),
-            'request_ref' => $requestRef,
-            'call_brief' => $this->brief(
-                agent: $agent,
-                people: $people,
-                reason: $reason,
-                facts: $facts,
-            ),
         ];
     }
 
