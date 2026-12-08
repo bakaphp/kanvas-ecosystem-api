@@ -4,23 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Notifications;
 
-use Kanvas\Guild\Models\BaseModel;
-use Kanvas\Notifications\Notification;
-use Kanvas\Templates\Enums\EmailTemplateEnum;
-
 /**
  * "The call you asked for is done": how a requested call ended, sent to whoever asked for it, on the
- * person who was called. In-app + push only, like the receptionist's messages.
+ * person who was called. Delivered like the receptionist's messages (in-app and push); its own type
+ * so it can be told apart and switched off on its own.
  */
-class RequestedCallOutcomeNotification extends Notification
+class RequestedCallOutcomeNotification extends ReceptionistMessageNotification
 {
-    public function __construct(
-        BaseModel $entity,
-        array $data,
-    ) {
-        parent::__construct($entity, $data);
-        $this->setType(EmailTemplateEnum::BLANK->value);
-        $this->setData($data);
-        $this->channels = ['push', 'database'];
-    }
 }
