@@ -28,8 +28,11 @@ class UsersRepository
      * findUsersByIds
      * @psalm-suppress MixedReturnStatement
      */
-    public static function findUsersByArray(array $users, AppInterface $app, ?CompanyInterface $company = null): Collection
-    {
+    public static function findUsersByArray(
+        array $users,
+        AppInterface $app,
+        ?CompanyInterface $company = null
+    ): Collection {
         return Users::select('users.*')
             ->join('users_associated_apps', 'users_associated_apps.users_id', 'users.id')
             ->where('users_associated_apps.apps_id', $app->id)
@@ -136,8 +139,10 @@ class UsersRepository
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException
      */
-    public static function belongsToCompany(Users|UserInterface $user, CompanyInterface $company): UsersAssociatedCompanies
-    {
+    public static function belongsToCompany(
+        Users|UserInterface $user,
+        CompanyInterface $company
+    ): UsersAssociatedCompanies {
         if ($user->isAppOwner()) {
             return new UsersAssociatedCompanies();
         }
@@ -159,8 +164,11 @@ class UsersRepository
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException
      */
-    public static function belongsToCompanyBranch(Users|UserInterface $user, CompanyInterface $company, CompaniesBranches $branch): UsersAssociatedCompanies
-    {
+    public static function belongsToCompanyBranch(
+        Users|UserInterface $user,
+        CompanyInterface $company,
+        CompaniesBranches $branch
+    ): UsersAssociatedCompanies {
         if ($user->isAppOwner()) {
             return new UsersAssociatedCompanies();
         }
@@ -183,8 +191,11 @@ class UsersRepository
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException
      */
-    public static function belongsToThisApp(Users|UserInterface $user, Apps $app, ?CompanyInterface $company = null): UsersAssociatedApps
-    {
+    public static function belongsToThisApp(
+        Users|UserInterface $user,
+        Apps $app,
+        ?CompanyInterface $company = null
+    ): UsersAssociatedApps {
         try {
             $query = UsersAssociatedApps::where('users_id', $user->getKey())
                 ->where('apps_id', $app->getKey())
@@ -240,8 +251,11 @@ class UsersRepository
             ->where('assigned_roles.role_id', $role->id);
     }
 
-    public static function getCompanyAppUserByRole(CompanyInterface $company, AppInterface $app, string $roleName): Builder
-    {
+    public static function getCompanyAppUserByRole(
+        CompanyInterface $company,
+        AppInterface $app,
+        string $roleName
+    ): Builder {
         $roleScope = RolesEnums::getScope($app);
         $role = RolesRepository::getByNameFromCompany(
             name: $roleName,
@@ -265,8 +279,11 @@ class UsersRepository
      *
      * @throws ModelNotFoundException when the role was never created for the app
      */
-    public static function getActiveCompanyAppUsersByRole(CompanyInterface $company, AppInterface $app, string $roleName): Builder
-    {
+    public static function getActiveCompanyAppUsersByRole(
+        CompanyInterface $company,
+        AppInterface $app,
+        string $roleName
+    ): Builder {
         $members = self::getCompanyAppUserByRole($company, $app, $roleName);
 
         return self::activeMembership($members, 'users_associated_apps')

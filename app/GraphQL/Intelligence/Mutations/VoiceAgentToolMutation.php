@@ -20,7 +20,13 @@ class VoiceAgentToolMutation
     use KanvasJobsTrait;
 
     /**
-     * @param array{agent_uuid: string, tool_name: string, arguments?: mixed, caller_number?: ?string, call_direction?: ?string} $args
+     * @param array{
+     *     agent_uuid: string,
+     *     tool_name: string,
+     *     arguments?: mixed,
+     *     caller_number?: ?string,
+     *     call_direction?: ?string
+     * } $args
      */
     public function run(mixed $root, array $args): mixed
     {
