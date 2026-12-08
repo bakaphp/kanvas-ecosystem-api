@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\EchoPay\Services;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Exception;
 use Illuminate\Support\Arr;
@@ -338,6 +339,7 @@ class EchoPayService implements TokenizationProcessorInterface
                 'pareq' => $response['data']['consumerAuthenticationInformation']['pareq'] ?? '',
                 'veresEnrolled' => $response['data']['consumerAuthenticationInformation']['veresEnrolled'] ?? '',
                 'acsOperatorID' => $response['data']['consumerAuthenticationInformation']['acsOperatorID'] ?? '',
+                ...$this->threeDsDiagnostics($response['data']['consumerAuthenticationInformation']),
             ]),
             'errorInformation' => isset($response['data']['errorInformation']) ? [
                 'reason' => $response['data']['errorInformation']['reason'] ?? null,
@@ -419,6 +421,7 @@ class EchoPayService implements TokenizationProcessorInterface
                 'pareq' => $consumerInformation['pareq'] ?? '',
                 'veresEnrolled' => $consumerInformation['veresEnrolled'] ?? '',
                 'acsOperatorID' => $consumerInformation['acsOperatorID'] ?? '',
+                ...$this->threeDsDiagnostics($consumerInformation),
             ]),
             'errorInformation' => isset($response['data']['errorInformation']) ? [
                 'reason' => $response['data']['errorInformation']['reason'] ?? null,
@@ -576,6 +579,25 @@ class EchoPayService implements TokenizationProcessorInterface
         $response = $this->client->post(ConfigurationEnum::REVERSAL_PAYMENT_PATH->value, $formData);
 
         return $response['data'];
+    }
+
+    private function threeDsDiagnostics(mixed $consumerInformation): array
+    {
+        if (! is_array($consumerInformation)) {
+            return [];
+        }
+
+        return [
+            'directoryServerErrorCode' => Str::trimmedScalarOrNull(
+                $consumerInformation['directoryServerErrorCode'] ?? null
+            ),
+            'directoryServerErrorDescription' => Str::trimmedScalarOrNull(
+                $consumerInformation['directoryServerErrorDescription'] ?? null
+            ),
+            'transStatusReason' => Str::trimmedScalarOrNull(
+                $consumerInformation['transStatusReason'] ?? $consumerInformation['signedParesStatusReason'] ?? null
+            ),
+        ];
     }
 
     private function requireResponseFields(array $response, string $operation, array $fields): void
