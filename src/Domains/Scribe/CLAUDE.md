@@ -424,10 +424,16 @@ interchangeable: which one a document is sent to decides what it becomes.
 | Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
 | Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
 
-The document is read by one model call on the app's provider, then on the app's fallback
-(`GeminiPdfClassifierService`, `KanvasLlm::providers()`), with 180 seconds to answer: a long PO comes back whole
-in that call. Nothing retries by itself; sending the document again reads it again, because a `failed` row is
-never a duplicate.
+The document is read by one model call on the document reader, then on the app's fallback
+(`GeminiPdfClassifierService`, `AgentProviderService::documentReadLlm()`, `KanvasLlm::providers()`), with 180
+seconds to answer. The bank statement reader uses the same one. The reader is Claude Sonnet on Bedrock whatever
+the app runs on, because the cheaper models stop early on a long list with no error and nothing flags it: on a
+126-line PO Haiku returned 12 lines on dev and then 0, Gemini 3.8 Flash 17 and 29, Nova 2 Lite 124;
+Sonnet read all 126 on three runs, then every code and quantity of three more layouts (35, 80 and 163 lines).
+The app setting `kanvas-intelligence-document-read-provider` names another provider (`gemini`, `bedrock`) or
+`default` for the app's own, and `kanvas-intelligence-document-read-model` the model on it. With the setting
+unset and no Bedrock key (the app's or the platform's), the app's own provider reads.
+Nothing retries by itself; sending the document again reads it again, because a `failed` row is never a duplicate.
 
 That call is a `StructuredRead` (`Intelligence/Agents/Support`): it always names an output limit and refuses an
 answer cut off at it. Without a limit Bedrock stops Claude at 4,096 tokens and returns only the fields that were

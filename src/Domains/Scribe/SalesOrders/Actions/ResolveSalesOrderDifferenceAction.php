@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesOrders\Actions;
 
+use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 
@@ -16,18 +17,20 @@ class ResolveSalesOrderDifferenceAction
     public function __construct(
         protected readonly SalesOrder $order,
         protected readonly string $key,
-        protected readonly string $resolution,
+        protected readonly ?string $resolution,
         protected readonly DifferenceSourceEnum $source = DifferenceSourceEnum::REVIEW,
+        protected readonly ?DifferencePriceEnum $price = null,
     ) {
     }
 
     public function execute(): SalesOrder
     {
         return new ResolveSalesOrderDifferencesAction(
-            $this->order,
-            [$this->key],
-            $this->resolution,
-            $this->source,
+            order: $this->order,
+            keys: [$this->key],
+            resolution: $this->resolution,
+            source: $this->source,
+            price: $this->price,
         )->execute();
     }
 }
