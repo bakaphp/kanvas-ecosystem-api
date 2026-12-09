@@ -123,9 +123,13 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   sequence (7 digits by default) and freezes the invoices the payment covered; asking again for the same payment
   returns the same receipt. Only a `cleared` inbound payment applied to invoices gets one. The one-page Spanish
   PDF is the `scribe-payment-receipt` Twig row (packaged fallback `resources/views/pdf/scribe-payment-receipt.twig`),
-  labelled `RD$` / `US$` by currency. Per company: the name under "Recibido por" is the setting
-  `payment-receipt-received-by`; the signature and seal are company files named `payment_receipt_signature` and
-  `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
+  labelled `RD$` / `US$` by currency, and the amount in words names it (`pesos` / `dólares`). The breakdown starts
+  with the receiving bank (`receiving_bank`, required: the input, else the payment's bank account institution,
+  else the issue is refused so the agent asks; BHD is the usual one), then the form of payment, then the number
+  labelled by form (`Número de referencia` for a transfer or card, `Cheque No.` for a cheque, none for cash).
+  Per company: the name under "Recibido por" is the setting `payment-receipt-received-by`, overridden per receipt
+  by `received_by` (the agent asks who is receiving); the signature and seal are company files named
+  `payment_receipt_signature` and `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
   left out stays, an empty name clears it) and `scribePaymentReceiptSettings` reads them. The AR agent's `generate_payment_receipt` issues it right after
   `apply_ar_payment`; a person issues it with `issueScribePaymentReceipt(payment_id)`. Both go through
   `CreatePaymentReceiptAction` + `PaymentReceiptPdfService::existingOrGenerate()`, so a second ask returns the same

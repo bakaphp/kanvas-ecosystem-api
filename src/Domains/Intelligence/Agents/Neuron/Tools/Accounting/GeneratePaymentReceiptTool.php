@@ -33,7 +33,9 @@ class GeneratePaymentReceiptTool extends Tool
     protected ?string $description = 'Issues the payment receipt for a customer payment that is confirmed and applied to '
         . 'invoices, and returns it as a PDF. One receipt covers every invoice the payment paid; asking again for the '
         . 'same payment returns the same receipt. Call it right after apply_ar_payment, with the payment_id it returned. '
-        . 'It refuses a payment that is not confirmed.';
+        . 'Before calling it, ask the person which bank received the money (BHD is the usual one) and who is '
+        . 'receiving it, and for a transfer or cheque the bank\'s reference or the cheque number. It refuses a '
+        . 'payment that is not confirmed, and a receipt with no receiving bank.';
 
     /**
      * @return array<int, ToolProperty>
@@ -49,6 +51,20 @@ class GeneratePaymentReceiptTool extends Tool
                 required: true,
             ),
             new ToolProperty(
+                name: 'receiving_bank',
+                type: PropertyType::STRING,
+                description: 'The bank the money went into, as the person told you (BHD is the usual one). Ask for '
+                    . 'it; never assume it.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'received_by',
+                type: PropertyType::STRING,
+                description: 'Who receives the money, printed under Recibido por. Ask the person; leave it out only '
+                    . 'to use the company\'s configured name.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'payer_bank',
                 type: PropertyType::STRING,
                 description: 'The customer\'s bank, only when the payment or remittance names it.',
@@ -57,7 +73,8 @@ class GeneratePaymentReceiptTool extends Tool
             new ToolProperty(
                 name: 'instrument_number',
                 type: PropertyType::STRING,
-                description: 'The cheque or transfer number, only when the payment or remittance names it.',
+                description: 'The bank\'s transfer reference or the cheque number, as the payment or the person '
+                    . 'gives it.',
                 required: false,
             ),
             new ToolProperty(
@@ -74,6 +91,8 @@ class GeneratePaymentReceiptTool extends Tool
      */
     public function __invoke(
         int $payment_id,
+        ?string $receiving_bank = null,
+        ?string $received_by = null,
         ?string $payer_bank = null,
         ?string $instrument_number = null,
         ?string $instrument_date = null,
@@ -112,9 +131,11 @@ class GeneratePaymentReceiptTool extends Tool
                     company: $this->company,
                     user: $user,
                     payment: $payment,
+                    receivingBank: $receiving_bank,
                     payerBank: $payer_bank,
                     instrumentNumber: $instrument_number,
                     instrumentDate: $instrumentDate,
+                    receivedBy: $received_by,
                 )
             )->execute();
 
