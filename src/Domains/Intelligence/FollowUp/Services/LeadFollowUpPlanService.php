@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\FollowUp\Services;
 
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 
 final class LeadFollowUpPlanService
 {
@@ -40,6 +41,9 @@ final class LeadFollowUpPlanService
             'paused_reason' => $active !== null ? $this->pausedReason($lead) : null,
             'done_at' => $plan->doneAt?->toIso8601String(),
             'done_reason' => $plan->doneReason,
+            'awaits_stage_follow_up_approval' => $active === null
+                && $plan->doneReason === ManualFollowUpPlan::REASON_EXHAUSTED
+                && $this->eligibility->aiFollowUpDisabled($lead),
             'set_at' => $plan->setAt->toIso8601String(),
             'set_by_users_id' => $plan->setByUsersId,
         ];

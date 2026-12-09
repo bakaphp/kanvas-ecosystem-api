@@ -58,7 +58,8 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         . 'Never schedule those as tasks for yourself. It is also how to send ONE message to a lead later ("text her '
         . 'at noon", "email him tomorrow at 9"): max_attempts=1 with start_at; it goes out on the first hourly pass at or after start_at. '
         . 'Any lead owner can use it, no administrator needed. It replaces the stage\'s automatic follow-up for '
-        . 'that lead while it runs, then the stage follow-up resumes. If the result says the lead\'s follow-up is switched off, tell the person and '
+        . 'that lead while it runs. Once it has sent all its messages, follow-up is switched off for the lead and the person '
+        . 'is asked whether the regular follow-up should continue. If the result says the lead\'s follow-up is switched off, tell the person and '
         . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.';
 
     /**

@@ -244,6 +244,13 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   `exhausted` (the last attempt ends it on the spot and notifies the person who set it,
   `LeadFollowUpPlanEndedNotification`), `cancelled`, `replaced` (a new plan on the same lead),
   `handed_off`.
+- **A plan that sent all its messages asks before the stage follow-up takes over.** On `exhausted`,
+  `EndLeadFollowUpPlanAction` switches the lead's follow-up off (`FOLLOW_UP_OFF` through
+  `ApplyAiModeAction`, the same switch as the lead view) and the notification asks the person who set
+  the plan whether the regular follow-up should continue. Switching it back on is the approval: the
+  toggle, or `set_lead_follow_up_enabled`, which `get_lead_follow_up_plan` points the agent to while
+  `awaits_stage_follow_up_approval` is true (last plan exhausted and follow-up still off). No answer
+  means no follow-up. The other endings leave the toggle alone and the stage follow-up applies again.
 - **The pipeline keeps walking while a plan runs.** The plan flags `started_stage_id` and keeps
   `stage_clock_at`, when the lead's current stage started waiting (the stage's `stage_entered_at` when
   the plan was set, then every stage change, written by `LeadObserver`). After each plan touch,

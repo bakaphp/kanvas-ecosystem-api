@@ -64,6 +64,7 @@ class GetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         }
 
         $guidance = match (true) {
+            $status['awaits_stage_follow_up_approval'] => sprintf('The plan sent its %d messages and ended, and follow-up is off for this lead since then. Ask the person whether the regular follow-up should continue; if they agree, call set_lead_follow_up_enabled with enabled=true.', $status['attempts_sent']),
             ! $status['is_active'] => sprintf('The last plan ended (%s) after %d of %d messages.', $status['done_reason'], $status['attempts_sent'], $status['max_attempts']),
             $status['paused_reason'] !== null => sprintf('The plan is paused (%s): %d of %d sent. It resumes when that is switched back on.', $status['paused_reason'], $status['attempts_sent'], $status['max_attempts']),
             default => sprintf('The plan is running: %d of %d sent, next one due %s.', $status['attempts_sent'], $status['max_attempts'], $status['next_due_at']),

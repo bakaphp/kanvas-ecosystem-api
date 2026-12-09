@@ -32,8 +32,11 @@ use Kanvas\Intelligence\FollowUp\Enums\FollowUpOutcomeKindEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpTypeEnum;
 use Kanvas\Intelligence\FollowUp\Notifications\LeadFollowUpPlanEndedNotification;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
 use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -129,6 +132,28 @@ class FollowUpLeadPlanActionTest extends TestCase
         $this->assertSame(0, $lead->getFollowUpStateCount(), 'The stage config starts from zero again.');
         $this->assertSame('exhausted', $this->ledger($lead, 'lead.follow_up.plan.ended')->payload['reason']);
         Notification::assertSentTo($this->user, LeadFollowUpPlanEndedNotification::class);
+
+        $eligibility = new LeadFollowUpEligibilityService();
+        $this->assertTrue($eligibility->aiFollowUpDisabled($lead), 'The stage follow-up waits for the person to switch it back on.');
+        $this->assertTrue(new LeadFollowUpPlanService()->status($lead)['awaits_stage_follow_up_approval']);
+
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
+        $lead->refresh();
+        $this->assertFalse($eligibility->aiFollowUpDisabled($lead));
+        $this->assertFalse(new LeadFollowUpPlanService()->status($lead)['awaits_stage_follow_up_approval']);
+    }
+
+    public function testACancelledPlanHandsBackToTheStageFollowUpWithoutAsking(): void
+    {
+        $lead = $this->seedLead(stageConfig: null);
+        $this->setPlan($lead);
+
+        new EndLeadFollowUpPlanAction($lead, ManualFollowUpPlan::REASON_CANCELLED)->execute();
+
+        $lead->refresh();
+        $this->assertFalse(new LeadFollowUpEligibilityService()->aiFollowUpDisabled($lead));
+        $this->assertFalse(new LeadFollowUpPlanService()->status($lead)['awaits_stage_follow_up_approval']);
+        $this->assertFalse($this->ledger($lead, 'lead.follow_up.plan.ended')->payload['awaits_stage_follow_up_approval']);
     }
 
     public function testAReplyAfterThePlanWasSetEndsItAtTheGate(): void
