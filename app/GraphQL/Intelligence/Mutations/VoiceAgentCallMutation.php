@@ -68,7 +68,8 @@ class VoiceAgentCallMutation
             company: $company,
             reason: (string) $args['reason'],
             peopleId: isset($args['people_id']) ? (int) $args['people_id'] : null,
-            agentId: isset($args['agent_id']) ? (int) $args['agent_id'] : null,
+            // An id or a uuid: the admin addresses agents by uuid, and (int) of one is its leading digits.
+            agentId: isset($args['agent_id']) ? (string) $args['agent_id'] : null,
             subject: $subject,
             confirmed: ($args['confirmed'] ?? false) === true,
         ))->execute();

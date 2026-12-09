@@ -84,6 +84,14 @@ class RequestCallTest extends TestCase
         $this->travelTo(Carbon::parse('2026-12-08 10:00', new CallingHours($this->company)->timezone()));
     }
 
+    protected function tearDown(): void
+    {
+        // Company settings are cached past the test's transaction: don't leave an odd agent setting behind.
+        $this->company->del(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value);
+
+        parent::tearDown();
+    }
+
     public function testThePreviewDialsNothing(): void
     {
         $maria = $this->person('María', '8095550101');
@@ -346,6 +354,62 @@ class RequestCallTest extends TestCase
         $result = $this->request($this->person('María', '8095550109'), agentId: $other->getId(), confirmed: false);
 
         $this->assertSame($other->getId(), $result['agent']['agent_id']);
+    }
+
+    public function testTheRequestMayNameTheAgentByUuid(): void
+    {
+        $other = $this->callingAgent('Other calling agent');
+
+        $result = $this->request($this->person('María', '8095550140'), agentId: $other->uuid, confirmed: false);
+
+        $this->assertSame($other->getId(), $result['agent']['agent_id']);
+    }
+
+    public function testTheCallingAgentSettingMayHoldTheAgentsUuid(): void
+    {
+        $other = $this->callingAgent('Uuid calling agent');
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, $other->uuid);
+
+        $result = $this->request($this->person('María', '8095550141'), confirmed: false);
+
+        $this->assertSame('preview', $result['status']);
+        $this->assertSame($other->getId(), $result['agent']['agent_id']);
+    }
+
+    public function testTheCallingAgentSettingMayStillHoldTheAgentsId(): void
+    {
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, (string) $this->caller->getId());
+
+        $result = $this->request($this->person('María', '8095550142'), confirmed: false);
+
+        $this->assertSame($this->caller->getId(), $result['agent']['agent_id']);
+    }
+
+    public function testACallingAgentSettingThatIsNeitherIdNorUuidIsRefused(): void
+    {
+        // (int) of this is 1: it must never be read as agent 1.
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, '1a209eb-not-an-agent');
+
+        $result = $this->request($this->person('María', '8095550143'));
+
+        $this->assertSame('refused', $result['status']);
+        $this->assertSame('invalid_calling_agent_setting', $result['reason']);
+        $this->assertStringContainsString(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, $result['message']);
+        Http::assertNothingSent();
+    }
+
+    public function testACallingAgentSettingNamingAnotherCompanysAgentIsRefused(): void
+    {
+        $elsewhere = Agent::factory()
+            ->withAppId($this->testApp->getId())
+            ->withCompanyId($this->company->getId() + 100000)
+            ->create(['is_active' => true]);
+        $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, $elsewhere->uuid);
+
+        $result = $this->request($this->person('María', '8095550144'));
+
+        $this->assertSame('agent_not_found', $result['reason']);
+        Http::assertNothingSent();
     }
 
     public function testAnAgentNotAllowedToPlaceRequestedCallsIsRefused(): void
@@ -689,7 +753,7 @@ class RequestCallTest extends TestCase
         People $people,
         bool $confirmed = true,
         ?Users $requester = null,
-        ?int $agentId = null,
+        int|string|null $agentId = null,
     ): array {
         return new RequestCallAction(new CallRequest(
             requester: $requester ?? auth()->user(),
