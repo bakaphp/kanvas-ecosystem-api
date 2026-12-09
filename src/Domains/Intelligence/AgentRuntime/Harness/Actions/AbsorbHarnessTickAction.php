@@ -12,6 +12,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\AskFactoryColleagueJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryRunProgress;
 
 /**
  * Writes one tick onto the session and says anything new out loud.
@@ -50,6 +51,10 @@ class AbsorbHarnessTickAction
 
         $this->session->touchHeartbeat();
         $this->session->saveOrFail();
+
+        if ($this->session->isTaskRun()) {
+            FactoryRunProgress::record($this->session, $this->tick->activity);
+        }
 
         if ($this->announce) {
             $this->say();
