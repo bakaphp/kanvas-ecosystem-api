@@ -36,6 +36,11 @@ class PaymentFailureReportTool extends Tool
         . 'share_of_failures (who is to blame) and share_of_attempts (weight in the whole operation); '
         . 'share_of_lost_customers and share_of_customers_tried do the same for real losses, with amount_lost in '
         . 'the order currency. Customer vs bank is an estimate from the decline reason: say so when presenting it. '
+        . 'incidents lists the days the gateway, a platform error or unconfirmed calls failed at least '
+        . 'incident_min_failures times (an outage), with the first and last failure time; always present them as a '
+        . 'separate finding before the table, never folded into the totals, and give excluding_incidents as the '
+        . 'failure rate of a normal day. Unclassified means the cause was not recorded: never guess it (no '
+        . '"abandonment" or "friction" unless a reason says so). '
         . 'Use for "why are payments failing", "what share of the rejections is the bank, the gateway or us", "how '
         . 'many customers did we really lose", "how much money did failed payments cost".';
 
@@ -74,6 +79,12 @@ class PaymentFailureReportTool extends Tool
                 required: false,
             ),
             new ToolProperty(
+                name: 'incident_min_failures',
+                type: PropertyType::INTEGER,
+                description: 'Failures of one gateway or platform cause in a single day that make that day an incident. Defaults to 5.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'timezone',
                 type: PropertyType::STRING,
                 description: 'IANA timezone the days are cut in, e.g. "America/Santo_Domingo". Defaults to UTC.',
@@ -88,6 +99,7 @@ class PaymentFailureReportTool extends Tool
         ?string $until = null,
         ?int $recovery_hours = null,
         ?string $processor = null,
+        ?int $incident_min_failures = null,
         ?string $timezone = null,
     ): array {
         $orderTypeName = Str::trimToNull($order_type);
@@ -115,6 +127,8 @@ class PaymentFailureReportTool extends Tool
                 processor: $processor !== null ? strtolower($processor) : null,
             ),
             recoveryHours: max(1, $recovery_hours ?? 24),
+            timezone: $zone,
+            incidentMinFailures: max(1, $incident_min_failures ?? 5),
         )->execute();
     }
 

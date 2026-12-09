@@ -35,7 +35,7 @@ final class ClassifyPaymentFailuresCommandTest extends TestCase
     {
         $payment = $this->createPayment();
         $log = $this->unclassifiedLog($payment, '3ds_authorize_declined', 'PROCESSOR_DECLINED', '51');
-        $other = $this->unclassifiedLog($payment, 'payment_initiated', null, null);
+        $other = $this->unclassifiedLog($payment, 'payment_initiated');
         $updatedAt = $log->fresh()->updated_at;
 
         $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
@@ -141,11 +141,136 @@ final class ClassifyPaymentFailuresCommandTest extends TestCase
         $this->assertSame(PaymentFailureReasonEnum::INSUFFICIENT_FUNDS->value, $log->fresh()->failure_reason);
     }
 
+    public function testAnOldLogWithoutThreeDsDetailReadsItFromThePaymentEnrollment(): void
+    {
+        $payment = $this->createPayment();
+        $payment->forceFill([
+            'metadata' => [
+                'data' => [],
+                'enrollment_data' => [
+                    'status' => 'AUTHENTICATION_SUCCESSFUL',
+                    'consumerAuthenticationInformation' => ['veresEnrolled' => 'U', 'eci' => null],
+                ],
+            ],
+        ])->saveQuietly();
+        $log = $this->unclassifiedLog(
+            $payment,
+            'payment_authentication_failed',
+            'CONSUMER_AUTHENTICATION_FAILED',
+            null,
+            ['enrollment_status' => 'AUTHENTICATION_SUCCESSFUL']
+        );
+        $log->forceFill([
+            'failure_source' => PaymentFailureSourceEnum::PLATFORM->value,
+            'failure_reason' => PaymentFailureReasonEnum::ECI_NOT_ACCEPTED->value,
+        ])->saveQuietly();
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+        $this->assertSame(PaymentFailureReasonEnum::ECI_NOT_ACCEPTED->value, $log->fresh()->failure_reason);
+
+        $this->artisan('kanvas-souk:classify-payment-failures', ['--reclassify-all' => true])->assertSuccessful();
+
+        $log = $log->fresh();
+        $this->assertSame(PaymentFailureSourceEnum::CARD_NETWORK->value, $log->failure_source);
+        $this->assertSame(PaymentFailureReasonEnum::DIRECTORY_UNAVAILABLE->value, $log->failure_reason);
+    }
+
+    public function testThePaymentEnrollmentNeverShadowsARiskDecisionLog(): void
+    {
+        $payment = $this->createPayment();
+        $payment->forceFill([
+            'metadata' => [
+                'data' => [],
+                'enrollment_data' => ['status' => 'PENDING_AUTHENTICATION'],
+            ],
+        ])->saveQuietly();
+        $log = $this->unclassifiedLog(
+            $payment,
+            '3ds_authorize_declined',
+            'UNLISTED_REASON',
+            null,
+            ['status' => 'AUTHORIZED_RISK_DECLINED']
+        );
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+
+        $this->assertSame(PaymentFailureReasonEnum::HELD_FOR_REVIEW->value, $log->fresh()->failure_reason);
+    }
+
+    public function testRecoversTheLogOfASetupFailureThatOnlyLeftTheErrorOnThePayment(): void
+    {
+        $payment = $this->setupFailure('Internal server error');
+        $this->unclassifiedLog($payment, 'payment_initiated');
+
+        $this->artisan('kanvas-souk:classify-payment-failures', ['--dry-run' => true])->assertSuccessful();
+        $this->assertNull($this->recoveredLog($payment));
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+
+        $log = $this->recoveredLog($payment);
+        $this->assertSame('Internal server error', $log->error_message);
+        $this->assertSame(PaymentFailureSourceEnum::GATEWAY->value, $log->failure_source);
+        $this->assertSame(PaymentFailureReasonEnum::GATEWAY_ERROR->value, $log->failure_reason);
+        $this->assertSame('setup', $log->failure_step);
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+        $this->assertSame(
+            1,
+            PaymentLogs::where('payments_id', $payment->id)->where('event_type', 'payment_error')->count()
+        );
+    }
+
+    public function testLeavesASetupFailureAloneWhenThePaymentAlreadyHasAFailureLog(): void
+    {
+        $payment = $this->setupFailure('Internal server error');
+        $this->unclassifiedLog($payment, 'payment_initiated');
+        $this->unclassifiedLog(
+            $payment,
+            '3ds_authorize_declined',
+            'PROCESSOR_DECLINED',
+            '51'
+        );
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+
+        $this->assertNull($this->recoveredLog($payment));
+    }
+
+    public function testLeavesAFailedPaymentWithoutAStoredErrorAlone(): void
+    {
+        $payment = $this->createPayment();
+        $this->unclassifiedLog($payment, 'payment_initiated');
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+
+        $this->assertNull($this->recoveredLog($payment));
+    }
+
+    private function setupFailure(string $message): Payments
+    {
+        $payment = $this->createPayment();
+        $payment->forceFill([
+            'metadata' => [
+                'data' => [],
+                'echopay_error' => ['message' => $message],
+                'echopay_error_message' => $message,
+                'echopay_error_timestamp' => '2026-11-24T01:40:55+00:00',
+            ],
+        ])->saveQuietly();
+
+        return $payment;
+    }
+
+    private function recoveredLog(Payments $payment): ?PaymentLogs
+    {
+        return PaymentLogs::where('payments_id', $payment->id)->where('event_type', 'payment_error')->first();
+    }
+
     private function unclassifiedLog(
         Payments $payment,
         string $event,
-        ?string $code,
-        ?string $iso,
+        ?string $code = null,
+        ?string $iso = null,
         array $metadata = []
     ): PaymentLogs {
         return PaymentLogs::create([
