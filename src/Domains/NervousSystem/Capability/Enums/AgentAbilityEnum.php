@@ -18,4 +18,6 @@ enum AgentAbilityEnum: string
 {
     case HIRE_AGENT = 'agent-hire';
     case MANAGE_COMPANY_WORKFLOWS = 'agent-manage-company-workflows';
+    // Have a voice agent phone a person (request_call, requestVoiceCall). Admins can without it.
+    case REQUEST_VOICE_CALLS = 'agent-request-voice-calls';
 }

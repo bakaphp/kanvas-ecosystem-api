@@ -1,0 +1,435 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Intelligence\Agents\RequestedCalls\Actions;
+
+use Baka\Support\Str;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Str as LaravelStr;
+use Kanvas\AccessControlList\Enums\RolesEnums;
+use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ConsentGuard;
+use Kanvas\Intelligence\Agents\Actions\Voice\PlaceOutboundVoiceCallAction;
+use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
+use Kanvas\Intelligence\Agents\Exceptions\VoiceRuntimeUnreachableException;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
+use Silber\Bouncer\BouncerFacade as Bouncer;
+
+/**
+ * Have a voice agent phone a person because someone asked: the `request_call` tool and the admin's
+ * `requestVoiceCall` both end here, so both run every check in code, never in a prompt.
+ *
+ * Without `confirmed` nothing is dialed: the result says who would be called, from which number, by
+ * which agent and why, or why not. With it, the call goes to the runtime with a brief for the
+ * calling agent and the person's id, and is noted on the person. The person who answers talks to
+ * the calling agent, with its tools, as any customer would: the requester's permissions never come
+ * along (no human is set on outbound calls).
+ *
+ * Results are arrays the agent can read back: `status` is refused, choose_person, preview, placed,
+ * or unconfirmed (the runtime didn't answer, so the call may be live).
+ */
+class RequestCallAction
+{
+    public function __construct(
+        private readonly CallRequest $request,
+    ) {
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function execute(): array
+    {
+        if (! $this->requesterMayCall()) {
+            return $this->refused(
+                'not_allowed',
+                'Only a company administrator, or someone given permission to request calls, can ask for a call.'
+            );
+        }
+
+        $reason = trim($this->request->reason);
+        if ($reason === '') {
+            return $this->refused('no_reason', 'Say why the person should be called.');
+        }
+
+        $subject = $this->request->subject;
+        $subjectRefusal = $subject?->refusal();
+        if ($subjectRefusal !== null) {
+            return $this->refused('subject', $subjectRefusal);
+        }
+
+        $people = $this->person();
+        if (is_array($people)) {
+            return $people;
+        }
+
+        $number = $this->callableNumber($people);
+        if ($number === null) {
+            return $this->refused(
+                'no_number',
+                "{$people->getDisplayName()} has no phone number that can be called."
+            );
+        }
+        if (ConsentGuard::isPersonDoNotContact($people)) {
+            return $this->refused(
+                'do_not_contact',
+                "{$people->getDisplayName()} asked not to be contacted, so they can't be called."
+            );
+        }
+
+        $agent = $this->callingAgent();
+        if (is_array($agent)) {
+            return $agent;
+        }
+
+        $hours = new CallingHours($this->request->company);
+        $hoursRefusal = $hours->refusal();
+        if ($hoursRefusal !== null) {
+            return $this->refused('outside_hours', $hoursRefusal);
+        }
+
+        $today = $hours->now()->toDateString();
+        $log = new CallRequestLog($people);
+        $earlier = $log->reachedOn($today);
+        if ($earlier !== null) {
+            return $this->alreadyCalled($people, $earlier);
+        }
+
+        $call = [
+            'person' => ['people_id' => $people->getId(), 'name' => $people->getDisplayName()],
+            'number' => $number,
+            'agent' => ['agent_id' => $agent->getId(), 'name' => $agent->name],
+            'reason' => $reason,
+            'facts' => $subject?->facts() ?? [],
+        ];
+
+        if (! $this->request->confirmed) {
+            return [
+                'status' => 'preview',
+                ...$call,
+                'message' => 'Nothing has been dialed. Read this back and ask whether to call '
+                    . "{$people->getDisplayName()} now; call again with confirmed: true only after they say yes.",
+            ];
+        }
+
+        $requestRef = 'call:' . LaravelStr::uuid()->toString();
+        $entry = [
+            'ref' => $requestRef,
+            'date' => $today,
+            'local_time' => $hours->now()->format('H:i'),
+            'at' => now('UTC')->toIso8601String(),
+            'requested_by' => $this->request->requester->getId(),
+            'agent_id' => $agent->getId(),
+            'reason' => $reason,
+            'subject' => $subject?->reference(),
+            'status' => CallRequestLog::PLACING,
+            // Read back by voiceAgentLeadContext when the call connects: the runtime hands the bot
+            // its context as one Twilio stream parameter, capped at 500 characters.
+            'call_brief' => $this->brief(
+                agent: $agent,
+                people: $people,
+                reason: $reason,
+                facts: $call['facts'],
+            ),
+            'call_context' => $this->callContext($people, $reason),
+        ];
+
+        // Written before dialing, so a status the runtime posts right away finds its request. The
+        // daily check runs again under the lock: two confirmations at once place one call.
+        try {
+            $earlier = $log->locked(function (CallRequestLog $log) use ($today, $entry): ?array {
+                $earlier = $log->reachedOn($today);
+                if ($earlier === null) {
+                    $log->add($entry);
+                }
+
+                return $earlier;
+            });
+        } catch (LockTimeoutException) {
+            return $this->refused(
+                'busy',
+                "Another call for {$people->getDisplayName()} is being placed right now; try again in a moment."
+            );
+        }
+        if ($earlier !== null) {
+            return $this->alreadyCalled($people, $earlier);
+        }
+
+        try {
+            $placed = new PlaceOutboundVoiceCallAction(
+                agent: $agent,
+                toNumber: $number,
+                context: ['people_id' => (string) $people->getId(), 'request_ref' => $requestRef],
+                idempotencyKey: $requestRef,
+            )->execute();
+        } catch (VoiceRuntimeUnreachableException) {
+            // The runtime dials before it replies, so the call may be live: the entry stays (and
+            // counts for today), and its status or transcript can still land on it.
+            $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log): bool => $log->update(
+                $requestRef,
+                [],
+                onlyIfStatus: CallRequestLog::PLACING,
+                status: CallRequestLog::UNCONFIRMED
+            )));
+
+            return [
+                'status' => 'unconfirmed',
+                ...$call,
+                'request_ref' => $requestRef,
+                'message' => "The phone system didn't confirm the call, so {$people->getDisplayName()} may be "
+                    . "getting it now. Don't ask for another call today; the outcome is noted if it went out.",
+            ];
+        } catch (ValidationException $e) {
+            $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log) => $log->remove($requestRef)));
+
+            return $this->refused('runtime', 'The call could not be placed: ' . $e->getMessage());
+        }
+
+        // Only while still placing: a status that already ended it stays.
+        $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log): bool => $log->update(
+            $requestRef,
+            ['call_id' => $placed['call_id'] ?? null],
+            onlyIfStatus: CallRequestLog::PLACING,
+            status: CallRequestLog::PLACED
+        )));
+
+        return [
+            'status' => 'placed',
+            ...$call,
+            'call_id' => $placed['call_id'] ?? null,
+            'request_ref' => $requestRef,
+            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. "
+                . 'The outcome is recorded on their contact.',
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $earlier
+     * @return array<string, mixed>
+     */
+    private function alreadyCalled(People $people, array $earlier): array
+    {
+        return $this->refused(
+            'already_called_today',
+            "{$people->getDisplayName()} was already called on request today, at {$earlier['local_time']}. "
+                . 'Calls that went unanswered can be tried again; this one can be tried tomorrow.'
+        );
+    }
+
+    /**
+     * Bookkeeping once the runtime answered: the call is out (or refused) either way, so a busy lock
+     * is reported, never turned into an error the agent would read back.
+     */
+    private function afterDialing(callable $write): void
+    {
+        try {
+            $write();
+        } catch (LockTimeoutException $e) {
+            report($e);
+        }
+    }
+
+    /**
+     * A person (never the company's AI user) who owns the app, or is an admin or owner or holds the
+     * ability in the scope of the requester's app (Users::isAdmin() plus the ability, read in that
+     * app: on a voice call the process scope is the runtime key's app, which can be another one).
+     * Bouncer caches abilities per process, so a refusal is checked once more after a refresh, the
+     * way admin tools do: a grant made seconds ago must work.
+     */
+    private function requesterMayCall(): bool
+    {
+        $requester = $this->request->requester;
+        $aiUserId = $this->request->company->get(ConfigurationEnum::AI_AGENT_USER_ID->value);
+        if ($aiUserId !== null && (int) $aiUserId === $requester->getId()) {
+            return false;
+        }
+        if ($requester->isOwnerOf($this->request->app)) {
+            return true;
+        }
+
+        $scope = RolesEnums::getScope($this->request->app);
+
+        return Bouncer::scope()->onceTo($scope, function () use ($requester): bool {
+            $allowed = fn (): bool => $requester->isAn(RolesEnums::ADMIN->value, RolesEnums::OWNER->value)
+                || $requester->can(AgentAbilityEnum::REQUEST_VOICE_CALLS->value);
+            if ($allowed()) {
+                return true;
+            }
+            Bouncer::refreshFor($requester);
+
+            return $allowed();
+        });
+    }
+
+    /**
+     * @return People|array<string, mixed> the person to call, or the result to return
+     */
+    private function person(): People|array
+    {
+        if ($this->request->peopleId !== null) {
+            try {
+                return People::getByIdFromCompanyApp(
+                    $this->request->peopleId,
+                    $this->request->company,
+                    $this->request->app
+                );
+            } catch (ModelNotFoundException) {
+                return $this->refused(
+                    'not_found',
+                    "There is no contact {$this->request->peopleId} in this company."
+                );
+            }
+        }
+
+        $candidates = $this->request->subject?->people() ?? [];
+        if ($candidates === []) {
+            return $this->refused('no_person', 'Say who to call: find the contact first and pass its people_id.');
+        }
+        if (count($candidates) > 1) {
+            return [
+                'status' => 'choose_person',
+                'people' => array_map(
+                    fn (People $people): array => [
+                        'people_id' => $people->getId(),
+                        'name' => $people->getDisplayName(),
+                    ],
+                    $candidates
+                ),
+                'message' => 'Nothing has been dialed. Several contacts can be called about this; '
+                    . 'ask which one and pass its people_id.',
+            ];
+        }
+
+        return $candidates[0];
+    }
+
+    /**
+     * The person's first cell phone or phone that makes a valid E.164 number.
+     */
+    private function callableNumber(People $people): ?string
+    {
+        foreach ($people->getAllPhones() as $contact) {
+            $number = Str::toE164((string) $contact->value);
+            if (Str::isE164($number)) {
+                return $number;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The agent named in the request, else the subject's usual agent, else the company's default
+     * calling agent. Never the agent that took the request: its tools are for staff, and the person
+     * called gets the calling agent's tools.
+     *
+     * @return Agent|array<string, mixed> the calling agent, or the result to return
+     */
+    private function callingAgent(): Agent|array
+    {
+        $company = $this->request->company;
+        $agentId = $this->request->agentId
+            ?? $this->settingAgentId($this->request->subject?->defaultAgentSetting())
+            ?? $this->settingAgentId(ConfigurationEnum::VOICE_CALLING_AGENT_ID);
+
+        if ($agentId === null) {
+            return $this->refused(
+                'no_calling_agent',
+                'Requested calls are not set up for this company: pick a default calling agent in the company settings.'
+            );
+        }
+
+        try {
+            $agent = Agent::getByIdFromCompanyApp($agentId, $company, $this->request->app);
+        } catch (ModelNotFoundException) {
+            return $this->refused('agent_not_found', "There is no agent {$agentId} in this company.");
+        }
+
+        $number = (string) $agent->phoneNumber(AgentPhoneChannelEnum::VOICE);
+        $canCall = $agent->is_active
+            && Str::isE164($number)
+            && $agent->placesRequestedCalls();
+        if (! $canCall) {
+            return $this->refused(
+                'agent_cannot_call',
+                "{$agent->name} can't place requested calls: it needs to be active, have a voice number, "
+                    . 'and be allowed to place requested calls on its voice settings.'
+            );
+        }
+
+        return $agent;
+    }
+
+    private function settingAgentId(?ConfigurationEnum $setting): ?int
+    {
+        $id = $setting !== null ? (int) $this->request->company->get($setting->value) : 0;
+
+        return $id > 0 ? $id : null;
+    }
+
+    /**
+     * The values the calling agent's `{{placeholders}}` fill from: the subject's facts, who is
+     * called, why and for whom.
+     *
+     * @return array<string, string>
+     */
+    private function callContext(People $people, string $reason): array
+    {
+        return [
+            ...$this->request->subject?->facts() ?? [],
+            'customer_name' => $people->getDisplayName(),
+            'call_reason' => $reason,
+            'requested_by' => $this->request->requester->fullName(),
+        ];
+    }
+
+    /**
+     * The goal and the facts, nothing more: an offer the agent has no tool for would be a promise
+     * it can't keep.
+     *
+     * @param array<string, string> $facts
+     */
+    private function brief(
+        Agent $agent,
+        People $people,
+        string $reason,
+        array $facts
+    ): string {
+        $spanish = str_starts_with(strtolower((string) ($agent->voice_config['language'] ?? 'en')), 'es');
+        $company = $this->request->company->name;
+        $requester = $this->request->requester->fullName();
+        $factLines = implode('; ', array_map(
+            fn (string $key, string $value): string => str_replace('_', ' ', $key) . ": {$value}",
+            array_keys($facts),
+            $facts
+        ));
+
+        $name = $people->getDisplayName();
+        $brief = $spanish
+            ? "Llamas a {$name} de parte de {$requester}, de {$company}. Motivo: {$reason}."
+            : "You are calling {$name} on behalf of {$requester} at {$company}. Reason: {$reason}.";
+        if ($factLines !== '') {
+            $brief .= ($spanish ? ' Datos: ' : ' Facts: ') . $factLines . '.';
+        }
+
+        return $brief . ($spanish
+            ? ' No ofrezcas nada que no puedas hacer con tus herramientas.'
+            : ' Do not offer anything you have no tool to do.');
+    }
+
+    /**
+     * @return array{status: string, reason: string, message: string}
+     */
+    private function refused(string $reason, string $message): array
+    {
+        return ['status' => 'refused', 'reason' => $reason, 'message' => "Nothing was dialed. {$message}"];
+    }
+}

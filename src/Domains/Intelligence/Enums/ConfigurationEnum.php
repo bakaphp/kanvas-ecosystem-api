@@ -65,6 +65,14 @@ enum ConfigurationEnum: string
     // apps (voiceAgentSpec by uuid, ignoring apps_id). Enable ONLY on the
     // trusted voice-runtime app; every other app-key stays app-scoped.
     case VOICE_RUNTIME_CROSS_APP = 'kanvas-intelligence-voice-runtime-cross-app';
+    // Requested calls (request_call): the company's default calling agent and its collections agent
+    // (agent ids), and the hours calls may be placed ({"days": [1..7], "opens": "09:00", "closes": "19:00"},
+    // ISO weekdays, company timezone).
+    case VOICE_CALLING_AGENT_ID = 'voice-calling-agent-id';
+    case VOICE_COLLECTIONS_AGENT_ID = 'voice-collections-agent-id';
+    case VOICE_CALLING_HOURS = 'voice-calling-hours';
+    // On a person: the calls requested to them, newest first.
+    case VOICE_CALL_REQUESTS = 'voice_call_requests';
     // App setting: the follow-up v2 engine runs for this app's companies.
     case USE_LEAD_FOLLOW_UP_V2 = 'use_lead_follow_up_v2';
     case LEAD_FOLLOW_UP_DISABLED = 'lead_follow_up_disabled';
