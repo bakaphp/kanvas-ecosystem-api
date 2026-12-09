@@ -43,9 +43,19 @@ final readonly class FactoryStage
         . 'what was built and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
         . '` exists, `git merge --ff-only origin/' . self::INTEGRATION_BRANCH . '`. Never push.';
 
-    /** Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person. */
-    private const string ARGENT_LOGIN = 'signed in through Argent with the test login it holds as secrets '
-        . '(`{{secret:KANVAS_TEST_EMAIL}}` and `{{secret:KANVAS_TEST_PASSWORD}}`, never printed or committed)';
+    /**
+     * Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person.
+     * Keyed by the task's `Environment:` line, not by the stage that wrote it: a fix sent again on another
+     * environment rewrites only that line. One pair for every environment typed the dev account into prod
+     * until the retries locked it.
+     */
+    private const string ARGENT_LOGIN = 'signed in through Argent with the test login of this task\'s environment, '
+        . 'held as secrets and never printed or committed: on `Environment: prod` `{{secret:KANVAS_PROD_TEST_EMAIL}}` '
+        . 'and `{{secret:KANVAS_PROD_TEST_PASSWORD}}`, on `Environment: local` '
+        . '`{{secret:KANVAS_LOCAL_TEST_EMAIL}}` and `{{secret:KANVAS_LOCAL_TEST_PASSWORD}}`, otherwise `{{secret:KANVAS_TEST_EMAIL}}` and '
+        . '`{{secret:KANVAS_TEST_PASSWORD}}`; never another environment\'s login. When that pair is not set, or the '
+        . 'login is rejected once, stop signing in and reply BLOCKED naming the two keys and the app\'s '
+        . '`.argent/secrets.env` they go in: a wrong password tried again locks the account';
 
     /**
      * The app's own `CLAUDE.md` makes this mandatory after every change, but a builder follows the specs

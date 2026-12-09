@@ -81,7 +81,8 @@ final class FactoryOrchestratorAgentTest extends TestCase
         $instructions = $this->instructionsOf(new FactoryOrchestratorAgent(), $this->factoryOrchestrator());
 
         $this->assertStringContainsString('A PASSWORD OR KEY TYPED HERE IS NEVER USED', $instructions);
-        $this->assertStringContainsString('.argent/secrets.env', $instructions);
+        $this->assertStringContainsString("app's `.argent/secrets.env`", $instructions);
+        $this->assertStringContainsString('KANVAS_PROD_TEST_PASSWORD', $instructions);
     }
 
     /** Tools for system agents only are given by the agent's type, so the type names this handler. */

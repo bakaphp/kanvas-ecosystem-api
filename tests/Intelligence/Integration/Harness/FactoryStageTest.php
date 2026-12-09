@@ -748,6 +748,10 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString('origin/' . FactoryStage::INTEGRATION_BRANCH, $text, 'the newest work runs');
         $this->assertStringContainsString('Change no code, commit nothing, push nothing', $text);
         $this->assertFalse(FactoryStage::landsOnIntegration($text), 'nothing lands, so no next ticket is started');
+        // One login for every environment typed the dev account into prod until the retries locked it.
+        $this->assertStringContainsString('`Environment: prod` `{{secret:KANVAS_PROD_TEST_EMAIL}}`', $text);
+        $this->assertStringContainsString('never another environment\'s login', $text);
+        $this->assertStringContainsString('rejected once, stop signing in and reply BLOCKED', $text);
     }
 
     /** "Code it" about something no ticket covers: the builder changes it on its own branch and lands it. */
