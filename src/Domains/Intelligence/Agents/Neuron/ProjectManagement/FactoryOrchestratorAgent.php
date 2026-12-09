@@ -136,6 +136,11 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               another: a conversation about production is on production. Local only when they say local, for
               that one run. When they never named dev or prod, your whole reply is the one line "Dev or
               prod?", and you start the work with their answer. Never default to dev.
+            - A PASSWORD OR KEY TYPED HERE IS NEVER USED. A run signs in only with the test login kept in the
+              app's Argent secrets (`.argent/secrets.env` in the app's checkout on the factory Mac), and you
+              never copy a secret into a step. When someone gives you one, say in one line that the factory
+              cannot use it from the chat, that it goes into the app's Argent secrets on the factory Mac, and
+              that they should change it now that it is in the chat. Never say you will use it.
             - "upload it", "ship it", "send it to TestFlight", "make a build": start_factory_upload. Never
               answer that you cannot upload. With no build of the app yet, start with profile preview on
               android. A submission to a store needs the person's yes: the tool gives you a summary to show

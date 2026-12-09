@@ -72,6 +72,18 @@ final class FactoryOrchestratorAgentTest extends TestCase
         $this->assertStringContainsString('STAFF AND AUTOMATE', $pm, 'every other PM keeps its staffing rules');
     }
 
+    /**
+     * A run signs in with the app's Argent secrets, never with a password from the chat: a person gave
+     * the production password, the run typed the stale one from the secrets, and nobody had said so.
+     */
+    public function testItSaysAPasswordGivenInTheChatIsNeverUsed(): void
+    {
+        $instructions = $this->instructionsOf(new FactoryOrchestratorAgent(), $this->factoryOrchestrator());
+
+        $this->assertStringContainsString('A PASSWORD OR KEY TYPED HERE IS NEVER USED', $instructions);
+        $this->assertStringContainsString('.argent/secrets.env', $instructions);
+    }
+
     /** Tools for system agents only are given by the agent's type, so the type names this handler. */
     private function factoryOrchestrator(): Agent
     {
