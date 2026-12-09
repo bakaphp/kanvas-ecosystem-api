@@ -11,6 +11,12 @@ use Throwable;
 
 class EchoPayException extends ValidationException
 {
+    private const string INVALID_DATA_REASON = 'INVALID_DATA';
+
+    private const string INVALID_CARD_REASON = 'INVALID_CARD';
+
+    private const string CARD_FIELD_PREFIX = 'paymentInformation.card.';
+
     protected array $errorBody;
 
     // The HTTP status of the failed call. Kept explicitly because the LightHouseCustomException
@@ -46,12 +52,16 @@ class EchoPayException extends ValidationException
 
     public function getReason(): ?string
     {
-        return $this->getBodySection('errorInformation')['reason'] ?? null;
+        $reason = $this->getBodySection('errorInformation')['reason'] ?? $this->getBodyValue('reason');
+
+        return $reason === self::INVALID_DATA_REASON && $this->onlyCardFieldsAreInvalid()
+            ? self::INVALID_CARD_REASON
+            : $reason;
     }
 
     public function getGatewayMessage(): ?string
     {
-        return $this->getBodySection('errorInformation')['message'] ?? null;
+        return $this->getBodySection('errorInformation')['message'] ?? $this->getBodyValue('message');
     }
 
     public function getProcessorResponseCode(): ?string
@@ -84,5 +94,31 @@ class EchoPayException extends ValidationException
         $data = $this->errorBody['data'] ?? $this->errorBody;
 
         return is_array($data[$key] ?? null) ? $data[$key] : [];
+    }
+
+    private function onlyCardFieldsAreInvalid(): bool
+    {
+        $details = $this->errorBody['data']['details'] ?? null;
+
+        if (! is_array($details) || $details === []) {
+            return false;
+        }
+
+        foreach ($details as $detail) {
+            $field = is_array($detail) ? $detail['field'] ?? null : null;
+
+            if (! is_string($field) || ! str_starts_with($field, self::CARD_FIELD_PREFIX)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function getBodyValue(string $key): ?string
+    {
+        $data = $this->errorBody['data'] ?? null;
+
+        return is_array($data) && is_string($data[$key] ?? null) ? $data[$key] : null;
     }
 }
