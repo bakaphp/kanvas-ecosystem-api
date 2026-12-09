@@ -15,6 +15,8 @@ type ScribePurchaseOrder {
     order_number: String!
     vendor: Organization @belongsTo(relation: "vendor")
     vendor_code: String
+    "The customer sale this order buys for; empty when it was not bought for one."
+    sales_order: ScribeSalesOrder @belongsTo(relation: "salesOrder")
     "The status an ERP reports for a mirrored order; an order the company issues uses document_status."
     status: String
     "Empty on an order mirrored from an ERP."
@@ -63,6 +65,8 @@ type ScribePurchaseOrderLine {
     unit_cost: Float!
     ext_cost: Money!
     metadata: Mixed
+    "The line of the customer sale this one buys for."
+    sales_order_line: ScribeSalesOrderLine @belongsTo(relation: "salesOrderLine")
 }
 
 input ScribePurchaseOrderLineInput {
@@ -73,10 +77,14 @@ input ScribePurchaseOrderLineInput {
     inventory_variant_id: ID
     expense_account_id: ID
     subaccount_id: ID
+    "The line of the sales order this one buys for."
+    sales_order_line_id: ID
 }
 
 input ScribePurchaseOrderInput {
     vendor_id: ID!
+    "Buy for this customer sale. A company can issue several orders for one sale, for example one per vendor."
+    sales_order_id: ID
     currency: String!
     order_date: Date
     expected_date: Date

@@ -26,6 +26,7 @@ trait PersistsPurchaseOrderLines
                 'inventory_variant_id' => $line->inventory_variant_id,
                 'expense_account_id' => $line->expense_account_id,
                 'subaccount_id' => $line->subaccount_id,
+                'sales_order_line_id' => $line->sales_order_line_id,
                 'order_qty' => $line->quantity,
                 'open_qty' => $line->quantity,
                 'received_qty' => 0,

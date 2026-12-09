@@ -205,7 +205,10 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   draft → pending_approval/approved → sent → partially_received → received, cancelled only before goods arrive) and a
   number from its own `purchase_order` sequence (`PO-` prefix). `Create/Update/CancelPurchaseOrderAction` only touch
   orders where `isIssuedByCompany()`; editing is draft-only and writes only the fields it was sent (the DTO's
-  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. The AP agent drives them
+  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. An order can
+  be bought for a customer sale: `sales_order_id` on create (set once, never changed by an edit; a cancelled sale is
+  refused) and, per line, `sales_order_line_id`, which must be a line of that sale. One sale can have several orders,
+  for example one per vendor (`SalesOrder::purchaseOrders()`). The AP agent drives them
   with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
   `createScribePurchaseOrder`, `updateScribePurchaseOrder` and `cancelScribePurchaseOrder`. Approval runs on the
   generic approvals engine: `SubmitPurchaseOrderForApprovalAction` opens an `approve_purchase_order` request with the
