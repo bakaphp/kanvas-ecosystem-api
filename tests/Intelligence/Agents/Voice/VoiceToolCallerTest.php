@@ -49,16 +49,19 @@ class VoiceToolCallerTest extends TestCase
             ->withCompanyId($this->company->getId())
             ->create(['voice_config' => ['recognize_staff_by_phone' => true]]);
 
-        $tool = new CreateToolAction(
-            new ToolData(
-                app: $this->testApp,
-                name: 'voice-tool-' . uniqid(),
-                frameworks: ['neuron'],
-                toolType: ToolTypeEnum::CUSTOM,
-                handler: WhoIsCallingVoiceTool::class,
-            ),
-        )->execute();
-        $this->agent->selectedTools()->sync([$tool->getId()]);
+        $toolIds = array_map(
+            fn (string $handler): int => new CreateToolAction(
+                new ToolData(
+                    app: $this->testApp,
+                    name: 'voice-tool-' . uniqid(),
+                    frameworks: ['neuron'],
+                    toolType: ToolTypeEnum::CUSTOM,
+                    handler: $handler,
+                ),
+            )->execute()->getId(),
+            [WhoIsCallingVoiceTool::class, AdminOnlyVoiceTool::class, AnyoneVoiceTool::class]
+        );
+        $this->agent->selectedTools()->sync($toolIds);
     }
 
     protected function tearDown(): void
@@ -177,14 +180,63 @@ class VoiceToolCallerTest extends TestCase
         $this->assertNull($result['human_id']);
     }
 
+    public function testAnUnknownCallerIsDeniedAnAdminToolEvenThoughTheAiUserIsAnAdmin(): void
+    {
+        // The tool's context user is the AI user; it must not be what the admin check reads.
+        $this->assertTrue(auth()->user()->isAdmin());
+
+        $result = $this->runTool('+18095557110', 'inbound', 'admin_only_probe');
+
+        $this->assertFalse($result['created']);
+        $this->assertSame('Only an administrator can perform this action.', $result['message']);
+    }
+
+    public function testAnOutboundCallIsDeniedAnAdminTool(): void
+    {
+        $this->admin($this->member('8095557111'));
+
+        $result = $this->runTool('+18095557111', 'outbound', 'admin_only_probe');
+
+        $this->assertFalse($result['created']);
+    }
+
+    public function testAnAdminStaffMemberCallingInMayUseAnAdminTool(): void
+    {
+        $staff = $this->admin($this->member('8095557112'));
+
+        $result = $this->runTool('+18095557112', 'inbound', 'admin_only_probe');
+
+        $this->assertSame(['allowed' => true, 'requesting_id' => $staff->getId()], $result);
+    }
+
+    public function testANonAdminStaffMemberCallingInIsDeniedAnAdminTool(): void
+    {
+        $staff = $this->member('8095557113');
+        Bouncer::scope()->to(RolesEnums::getScope($this->testApp));
+        Bouncer::retract(RolesEnums::ADMIN->value)->from($staff);
+        Bouncer::retract(RolesEnums::OWNER->value)->from($staff);
+        Bouncer::refreshFor($staff);
+
+        $result = $this->runTool('+18095557113', 'inbound', 'admin_only_probe');
+
+        $this->assertFalse($result['created']);
+    }
+
+    public function testAnUnknownCallerStillGetsAToolWithoutAnAdminGuard(): void
+    {
+        $result = $this->runTool('+18095557114', 'inbound', 'anyone_probe');
+
+        $this->assertSame(['ran' => true], $result);
+    }
+
     /**
-     * @return array{human_id: ?int, requesting_id: ?int}
+     * @return array<string, mixed>
      */
-    private function runTool(string $callerNumber, string $direction): array
+    private function runTool(string $callerNumber, string $direction, string $toolName = 'who_is_calling'): array
     {
         return new RunVoiceAgentToolAction(
             agent: $this->agent,
-            toolName: 'who_is_calling',
+            toolName: $toolName,
             arguments: [],
             callerNumber: $callerNumber,
             callDirection: $direction,
@@ -207,6 +259,15 @@ class VoiceToolCallerTest extends TestCase
                 'voice_config' => $voiceConfig,
             ],
         ]);
+    }
+
+    private function admin(Users $user): Users
+    {
+        Bouncer::scope()->to(RolesEnums::getScope($this->testApp));
+        Bouncer::assign(RolesEnums::ADMIN->value)->to($user);
+        Bouncer::refreshFor($user);
+
+        return $user;
     }
 
     private function member(string $phone): Users
@@ -246,5 +307,53 @@ final class WhoIsCallingVoiceTool extends NeuronTool
             'human_id' => $this->conversationHuman?->getId(),
             'requesting_id' => $this->requestingUser?->getId(),
         ];
+    }
+}
+
+/**
+ * An admin-only tool: reports that it ran, and for whom, only when the admin guard lets it.
+ */
+final class AdminOnlyVoiceTool extends NeuronTool
+{
+    use GuardsAdminForTool;
+    use HasKanvasContext;
+
+    public function __construct()
+    {
+        $this->name = 'admin_only_probe';
+        $this->description = 'Test tool guarded to administrators.';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function __invoke(): array
+    {
+        return $this->requireAdminOrError() ?? [
+            'allowed' => true,
+            'requesting_id' => $this->requestingUser?->getId(),
+        ];
+    }
+}
+
+/**
+ * A tool with no admin guard: anyone the agent talks to may use it.
+ */
+final class AnyoneVoiceTool extends NeuronTool
+{
+    use HasKanvasContext;
+
+    public function __construct()
+    {
+        $this->name = 'anyone_probe';
+        $this->description = 'Test tool without an admin guard.';
+    }
+
+    /**
+     * @return array{ran: true}
+     */
+    public function __invoke(): array
+    {
+        return ['ran' => true];
     }
 }
