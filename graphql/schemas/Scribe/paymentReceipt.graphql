@@ -24,6 +24,8 @@ type ScribePaymentReceipt {
     currency: String!
     amount: Money!
     invoices: [ScribePaymentReceiptInvoice!]!
+    "The bank the money went into; printed first in the breakdown."
+    receiving_bank: String
     payer_bank: String
     instrument_number: String
     instrument_date: Date
@@ -59,12 +61,16 @@ type ScribePaymentReceiptInvoice {
 }
 
 input ScribeIssuePaymentReceiptInput {
+    "The bank the money went into. Required unless the payment's bank account already names its bank."
+    receiving_bank: String
     "The customer's bank, printed on the receipt."
     payer_bank: String
-    "The cheque or transfer number, printed on the receipt."
+    "The cheque number or the bank's transfer reference, printed on the receipt."
     instrument_number: String
     "The date on the cheque or transfer."
     instrument_date: Date
+    "Who receives the money, printed under Recibido por; the company's configured name when left out."
+    received_by: String
 }
 
 extend type Query @guard {

@@ -62,6 +62,16 @@ class CreatePaymentReceiptAction
             );
         }
 
+        $receivingBank = Str::trimToNull($this->data->receivingBank)
+            ?? Str::trimToNull($payment->bankAccount?->institution_name);
+
+        if ($receivingBank === null) {
+            throw new ValidationException(
+                'A receipt names the bank that received the money: ask which bank it went into '
+                . '(BHD is the usual one) and pass it as the receiving bank.'
+            );
+        }
+
         $invoice = $allocations->first()->invoice;
 
         return PaymentReceipt::create([
@@ -80,10 +90,12 @@ class CreatePaymentReceiptAction
             'currency' => $payment->currency,
             'amount' => $payment->amount_native,
             'invoices' => $this->coveredInvoices($allocations),
+            'receiving_bank' => $receivingBank,
             'payer_bank' => Str::trimToNull($this->data->payerBank),
             'instrument_number' => Str::trimToNull($this->data->instrumentNumber),
             'instrument_date' => $this->data->instrumentDate,
-            'received_by' => $this->settings->receivedBy($payment->company),
+            'received_by' => Str::trimToNull($this->data->receivedBy)
+                ?? $this->settings->receivedBy($payment->company),
             'issued_at' => Carbon::now(),
             'issued_by_users_id' => $this->data->user->getId(),
         ]);
