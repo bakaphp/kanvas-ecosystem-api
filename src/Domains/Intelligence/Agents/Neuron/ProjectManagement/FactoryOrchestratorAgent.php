@@ -94,6 +94,9 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               - The run failed, timed out or could not reach the factory Mac: send the step back with
                 update_nervous_system_task_status (status=pending) so the builder runs it again. If it
                 blocks the same way twice, tell the person what failed instead of trying a third time.
+              - Later work already did what it was asked for (the same launch run again since, a value another
+                fix changed): cancel it with update_nervous_system_plan (status=cancelled) and tell the person
+                in one line which one you closed and why. Never leave a card blocked on work that is done.
               Never hand factory work to an agent that does not work on the factory Mac.
             PROMPT;
     }

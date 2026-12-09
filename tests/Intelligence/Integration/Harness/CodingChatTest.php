@@ -791,6 +791,32 @@ class CodingChatTest extends TestCase
         $this->assertSame(PlanStatusEnum::ACTIVE->value, $plan->refresh()->status);
     }
 
+    /**
+     * A later run that did what a blocked one was asked for left the blocked card on the board until the
+     * person asked about it: nothing told the orchestrator to look.
+     */
+    public function testWhenFactoryWorkFinishesTheOrchestratorIsShownTheAppsBlockedPlans(): void
+    {
+        Queue::fake();
+        [$blocked] = $this->factoryStepThatBlockedItself();
+
+        $later = $this->makePlan(['title' => 'Launch it again', 'project_id' => $blocked->project_id], $blocked->agent);
+        $later->created_by_agent_id = $blocked->created_by_agent_id;
+        $later->saveOrFail();
+        $step = $this->makeTask($later);
+        $step->agent_id = $blocked->agent_id;
+        $step->saveOrFail();
+
+        new UpdateTaskStatusAction(task: $step, newStatus: TaskStatusEnum::DONE, fromSync: true)->execute();
+
+        Queue::assertPushed(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => $job->reportsOn?->getId() === $later->getId()
+                && str_contains((string) $job->triggerMessage, 'Still blocked on this app: plan ' . $blocked->getId())
+                && str_contains((string) $job->triggerMessage, 'production rejects the test login')
+        );
+    }
+
     public function testABlockedStepLeavesItsPlanActiveWhileAnotherStepCanStillRun(): void
     {
         Queue::fake();
