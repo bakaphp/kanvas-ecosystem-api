@@ -350,6 +350,7 @@ final class ReversePaymentTest extends ScribeTestCase
                 company: $this->company,
                 user: static::$cachedUser,
                 payment: $payment,
+                receivingBank: 'Banco BHD',
             )
         )->execute();
     }

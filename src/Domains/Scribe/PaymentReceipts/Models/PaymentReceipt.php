@@ -32,6 +32,7 @@ use Override;
  * @property string $currency
  * @property float $amount
  * @property list<array{invoice_id: int, invoice_number: string|null, amount: float}> $invoices
+ * @property string|null $receiving_bank
  * @property string|null $payer_bank
  * @property string|null $instrument_number
  * @property Carbon|null $instrument_date
