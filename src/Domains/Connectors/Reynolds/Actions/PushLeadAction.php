@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Reynolds\Actions;
 
+use Illuminate\Support\Carbon;
+use Kanvas\Companies\Models\CompaniesSettings;
 use Kanvas\Connectors\Reynolds\Client;
 use Kanvas\Connectors\Reynolds\DataTransferObject\Lead as LeadData;
+use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Reynolds\Enums\TransactionCodeEnum;
+use Kanvas\Connectors\Reynolds\Exceptions\LeadPredatesReynoldsException;
 use Kanvas\Connectors\Reynolds\Services\ApplicationAreaBuilder;
 use Kanvas\Guild\Leads\Models\Lead as LeadModel;
 
@@ -29,6 +33,15 @@ class PushLeadAction
             return new UpdateLeadAction($this->lead)->execute();
         }
 
+        // A lead older than the company's Reynolds connection came from the CRM it used before, and a
+        // dealer moving to Focus brings those deals along: inserting it again duplicates the deal under
+        // today's date. It is linked instead when the extension syncs the client's prospects.
+        if ($this->predatesReynolds()) {
+            throw new LeadPredatesReynoldsException(
+                "Lead {$this->lead->getId()} predates the company's Reynolds connection; not inserted as a new prospect"
+            );
+        }
+
         $client = new Client($this->lead->app, $this->lead->company);
         $payload = $this->buildPayload($client);
 
@@ -48,6 +61,20 @@ class PushLeadAction
             'prospect_id' => $prospectId,
             'response' => $response,
         ];
+    }
+
+    /**
+     * The dealer-number setting's `created_at` is when the company connected Reynolds: settings are
+     * upserted, and a re-save rewrites only the value and `updated_at`.
+     */
+    private function predatesReynolds(): bool
+    {
+        $connectedAt = CompaniesSettings::query()
+            ->where('companies_id', $this->lead->companies_id)
+            ->where('name', ConfigurationEnum::REYNOLDS_DEALER_NUMBER->value)
+            ->value('created_at');
+
+        return $connectedAt !== null && $this->lead->created_at->lt(Carbon::parse($connectedAt));
     }
 
     private function buildPayload(Client $client): array
