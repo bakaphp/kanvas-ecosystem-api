@@ -335,22 +335,17 @@ class RequestCallAction
      */
     private function callingAgent(): Agent|array
     {
-        $company = $this->request->company;
-        $agentId = $this->request->agentId
-            ?? $this->settingAgentId($this->request->subject?->defaultAgentSetting())
-            ?? $this->settingAgentId(ConfigurationEnum::VOICE_CALLING_AGENT_ID);
-
-        if ($agentId === null) {
+        [$reference, $setting] = $this->agentReference();
+        if ($reference === null) {
             return $this->refused(
                 'no_calling_agent',
                 'Requested calls are not set up for this company: pick a default calling agent in the company settings.'
             );
         }
 
-        try {
-            $agent = Agent::getByIdFromCompanyApp($agentId, $company, $this->request->app);
-        } catch (ModelNotFoundException) {
-            return $this->refused('agent_not_found', "There is no agent {$agentId} in this company.");
+        $agent = $this->findAgent($reference, $setting);
+        if (is_array($agent)) {
+            return $agent;
         }
 
         $number = (string) $agent->phoneNumber(AgentPhoneChannelEnum::VOICE);
@@ -368,11 +363,68 @@ class RequestCallAction
         return $agent;
     }
 
-    private function settingAgentId(?ConfigurationEnum $setting): ?int
+    /**
+     * What names the calling agent, and the company setting it came from (null when the request
+     * named it). A setting that is set is used as written, even when it is wrong: falling through to
+     * another agent would place the call with an agent nobody chose.
+     *
+     * @return array{0: mixed, 1: ?ConfigurationEnum}
+     */
+    private function agentReference(): array
     {
-        $id = $setting !== null ? (int) $this->request->company->get($setting->value) : 0;
+        if ($this->request->agentId !== null) {
+            return [$this->request->agentId, null];
+        }
 
-        return $id > 0 ? $id : null;
+        $settings = [$this->request->subject?->defaultAgentSetting(), ConfigurationEnum::VOICE_CALLING_AGENT_ID];
+        foreach (array_filter($settings) as $setting) {
+            $value = $this->request->company->get($setting->value);
+            $unset = $value === null || (is_scalar($value) && trim((string) $value) === '');
+            if (! $unset) {
+                return [$value, $setting];
+            }
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * The agent with this id or uuid (the admin shows uuids, so settings often hold one), in the
+     * request's company and app. Anything else is refused, never read as a number: (int) of a uuid
+     * is its leading digits, which names some other agent.
+     *
+     * @return Agent|array<string, mixed> the agent, or the result to return
+     */
+    private function findAgent(mixed $reference, ?ConfigurationEnum $setting): Agent|array
+    {
+        $company = $this->request->company;
+        $app = $this->request->app;
+        $value = is_int($reference) || is_string($reference) ? trim((string) $reference) : '';
+        $isId = preg_match('/^[1-9][0-9]*$/', $value) === 1;
+        $isUuid = LaravelStr::isUuid($value);
+
+        if (! $isId && ! $isUuid) {
+            return $setting !== null
+                ? $this->refused(
+                    'invalid_calling_agent_setting',
+                    "The company setting {$setting->value} must hold the calling agent's id or uuid."
+                )
+                : $this->refused('agent_not_found', "There is no agent {$value} in this company.");
+        }
+
+        try {
+            // A uuid is resolved to its id, then found the same way an id is: active rows only.
+            $id = $isId ? (int) $value : Agent::getByUuidFromCompanyApp($value, $company, $app)->getId();
+
+            return Agent::getByIdFromCompanyApp($id, $company, $app);
+        } catch (ModelNotFoundException) {
+            return $this->refused(
+                'agent_not_found',
+                $setting !== null
+                    ? "The company setting {$setting->value} names agent {$value}, which is not in this company."
+                    : "There is no agent {$value} in this company."
+            );
+        }
     }
 
     /**

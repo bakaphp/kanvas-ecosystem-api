@@ -49,14 +49,15 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
             new ToolProperty(
                 name: 'reason',
                 type: PropertyType::STRING,
-                description: 'Why to call, in the words of the person asking. The calling agent is told exactly this.',
+                description: 'Why to call, in the words of the person asking. The calling agent is told exactly '
+                    . 'this. No phone numbers or emails: who is called comes from people_id, never from this text.',
                 required: true,
             ),
             new ToolProperty(
                 name: 'people_id',
                 type: PropertyType::INTEGER,
-                description: 'The contact to call. Optional only for a call about a record (subject): '
-                    . 'then its contacts are offered.',
+                description: 'The contact to call, from a contact search result; never guess or make one up. '
+                    . 'Optional only for a call about a record (subject): then its contacts are offered.',
                 required: false,
             ),
             new ToolProperty(

@@ -12,6 +12,7 @@ use Kanvas\Users\Models\Users;
 /**
  * Someone asking for a voice agent to phone a person: from an agent's `request_call` tool or the
  * admin's `requestVoiceCall`. `$requester` is the person who asked, never an agent's own user.
+ * `$agentId` is the calling agent's id or uuid.
  */
 final readonly class CallRequest
 {
@@ -21,7 +22,7 @@ final readonly class CallRequest
         public Companies $company,
         public string $reason,
         public ?int $peopleId = null,
-        public ?int $agentId = null,
+        public int|string|null $agentId = null,
         public ?CallSubject $subject = null,
         public bool $confirmed = false,
     ) {

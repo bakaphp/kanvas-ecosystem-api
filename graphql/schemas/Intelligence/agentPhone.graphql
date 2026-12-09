@@ -96,6 +96,7 @@ extend type Mutation @guard {
     requestVoiceCall(
         people_id: ID
         reason: String!
+        "The calling agent's id or uuid. Leave it out for the company's default calling agent."
         agent_id: ID
         "What the call is about, when it is about a record: invoice."
         subject_type: String
