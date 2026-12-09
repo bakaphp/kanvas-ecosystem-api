@@ -23,11 +23,12 @@ trait GuardsLeadOwnerForTool
 
     /**
      * The person the write is credited to. On the registry path the context user is the agent's own
-     * user, so the requesting human wins whenever one is known.
+     * user, so the requesting human wins whenever one is known; when the surface said nobody
+     * identified is asking, nobody is (the agent's user may own leads it created).
      */
     protected function actingHuman(): ?Users
     {
-        return $this->requestingUser ?? $this->contextUser();
+        return $this->requestingUser ?? ($this->requesterUnidentified ? null : $this->contextUser());
     }
 
     /**

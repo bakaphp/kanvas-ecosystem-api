@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Services\VoiceAgentSpecService;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Services\CapabilityProvider;
+use Kanvas\Users\Models\Users;
 use NeuronAI\Exceptions\InvalidToolInput;
 use NeuronAI\Exceptions\MissingCallbackParameter;
 use NeuronAI\Tools\Tool as NeuronTool;
@@ -29,7 +30,8 @@ use Throwable;
  * inbound call from a number that belongs to exactly one active user of the company acts for that
  * user, as in chat (forConversationHuman / forRequestingUser): "my expenses" are theirs, and
  * admin tools that check the requesting user check their role. Nobody is set on outbound calls, so
- * a customer called by the agent never acts as a company user.
+ * a customer called by the agent never acts as a company user. When no staff member is identified,
+ * admin-guarded tools check nobody and deny (forUnidentifiedRequester), never the AI user.
  */
 class RunVoiceAgentToolAction
 {
@@ -75,20 +77,19 @@ class RunVoiceAgentToolAction
         return json_last_error() === JSON_ERROR_NONE ? $decoded : $result;
     }
 
+    /**
+     * Hands the tool the staff member calling in, or, when there is none, tells an admin-guarded
+     * tool that nobody identified is asking: its context user is the AI user, usually an admin, and
+     * falling back to it would let any caller pass an admin check.
+     */
     private function identifyCaller(NeuronTool $handler): void
     {
-        $company = $this->agent->company;
-        if (
-            $company === null
-            || ! $this->agent->recognizesStaffByPhone()
-            || $this->callDirection !== 'inbound'
-            || $this->callerNumber === null
-        ) {
-            return;
-        }
-
-        $user = VoiceCallerLookupService::companyUser($this->agent->app, $company, $this->callerNumber);
+        $user = $this->staffCaller();
         if ($user === null) {
+            if (method_exists($handler, 'forUnidentifiedRequester')) {
+                $handler->forUnidentifiedRequester();
+            }
+
             return;
         }
 
@@ -98,6 +99,25 @@ class RunVoiceAgentToolAction
         if (method_exists($handler, 'forRequestingUser')) {
             $handler->forRequestingUser($user);
         }
+    }
+
+    /**
+     * The one active company user whose phone the inbound call comes from, on an agent that
+     * recognizes staff by phone; null otherwise.
+     */
+    private function staffCaller(): ?Users
+    {
+        $company = $this->agent->company;
+        if (
+            $company === null
+            || ! $this->agent->recognizesStaffByPhone()
+            || $this->callDirection !== 'inbound'
+            || $this->callerNumber === null
+        ) {
+            return null;
+        }
+
+        return VoiceCallerLookupService::companyUser($this->agent->app, $company, $this->callerNumber);
     }
 
     /**
