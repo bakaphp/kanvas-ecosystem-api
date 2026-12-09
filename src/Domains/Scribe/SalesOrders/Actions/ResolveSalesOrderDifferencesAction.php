@@ -12,7 +12,6 @@ use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\Concerns\ChangesCustomerPoLines;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
-use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
 
 /**
  * Records how differences found in a check of the order were clarified, one answer for all of them: the same
@@ -24,7 +23,8 @@ use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
  * with a line that cannot be ordered. Such a key is refused when named and left open when none is.
  *
  * Which price a line is billed at is `$price`, never the answer's text: it settles only the PO's price
- * differences, and the customer's price rewrites each line before the order total is added up again.
+ * differences and rewrites each line to match before the order total is added up again, so a price answered a
+ * second time the other way takes the line with it.
  */
 class ResolveSalesOrderDifferencesAction
 {
@@ -91,21 +91,23 @@ class ResolveSalesOrderDifferencesAction
 
             $this->order->{$column} = [...$check, 'differences' => $differences];
 
-            if ($this->price !== DifferencePriceEnum::CUSTOMER) {
+            if ($this->price === null) {
                 $this->order->saveOrFail();
 
                 return $this->order;
             }
 
-            $lines = $this->order->lines()->get()->keyBy(
-                static fn (SalesOrderLine $line): int => (int) ($line->match['position'] ?? 0)
-            );
+            $lines = $this->linesByPosition($this->order);
 
             foreach ($keys as $key) {
                 $position = (int) CustomerPoReviewService::positionOf($key);
-                $this->billAtTheCustomersPrice(
-                    $lines->get($position) ?? throw new ValidationException("Line {$position} is not on this PO.")
-                );
+                $line = $lines->get($position)
+                    ?? throw new ValidationException("Line {$position} is not on this PO.");
+
+                match ($this->price) {
+                    DifferencePriceEnum::CUSTOMER => $this->billAtTheCustomersPrice($line),
+                    DifferencePriceEnum::OURS => $this->billAtOurPrice($line),
+                };
             }
 
             $this->saveWithTotal($this->order);

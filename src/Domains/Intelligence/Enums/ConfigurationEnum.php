@@ -29,9 +29,11 @@ enum ConfigurationEnum: string
      * Claude Sonnet on Bedrock, whatever the app runs on: the app's model left lines out of a long PO with no
      * error (`BedrockClientService::DOCUMENT_READ_MODEL`). A provider name (`gemini`, `bedrock`)
      * picks that one, `default` the app's own. The model setting names a model on it; unset keeps its default.
+     * Unset on an environment with no Bedrock key, the app's own provider reads.
      */
     case DOCUMENT_READ_PROVIDER = 'kanvas-intelligence-document-read-provider';
     case DOCUMENT_READ_MODEL = 'kanvas-intelligence-document-read-model';
+
     case OPEN_AI_EMBEDDINGS_KEY = 'kanvas-intelligence-openai-embeddings-key';
     case OPEN_AI_EMBEDDINGS_MODEL = 'kanvas-intelligence-openai-embeddings-model';
     case PINECONE_API_KEY = 'kanvas-intelligence-pinecone-api-key';

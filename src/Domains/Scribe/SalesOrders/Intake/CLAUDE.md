@@ -194,7 +194,9 @@ Getting to confirm:
 - **Which price a line is billed at is an argument, never the answer's text.** `price: CUSTOMER` on
   `resolveScribeSalesOrderDifference(s)` (`DifferencePriceEnum`, the tool's `price`) rewrites each named
   `line_N_unit_price` line at `match.requested_each_price`, recomputes its total and the order's, and keeps ours in
-  `match.our_price`; `OURS` changes no line. Only while the PO is Received. The written answer alone changed nothing:
+  `match.our_price` (all six decimals of the column); `OURS` puts a line billed at the customer's price back to
+  it and changes no other line, so a price answered again the other way never leaves the line and its answer
+  disagreeing. Only while the PO is Received. The written answer alone changed nothing:
   SO-6 on beta was confirmed at our prices with every line saying "use customer price". A price of 0 is refused: a
   PO printed with $0.00 (Shopify, no costs filled in) opens a price difference on every line and is not asking for
   free goods. With no keys named, a price answer settles every open price difference and nothing else.

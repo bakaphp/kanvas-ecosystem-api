@@ -6,6 +6,7 @@ namespace Kanvas\Scribe\SalesOrders\Intake\Actions\Concerns;
 
 use Baka\Support\Number;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrderLine as SalesOrderLineData;
 use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
@@ -24,6 +25,9 @@ use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
  */
 trait ChangesCustomerPoLines
 {
+    /** `sales_order_lines.unit_price` keeps six: a price kept on the line to go back to must not lose any. */
+    private const int PRICE_DECIMALS = 6;
+
     private function assertInReview(SalesOrder $order): void
     {
         if (! $order->reviewedByIntake() || $order->document_status !== SalesOrderStatusEnum::RECEIVED) {
@@ -33,8 +37,16 @@ trait ChangesCustomerPoLines
 
     private function lineAt(SalesOrder $order, int $position): ?SalesOrderLine
     {
-        return $order->lines()->get()->first(
-            static fn (SalesOrderLine $line): bool => (int) ($line->match['position'] ?? 0) === $position
+        return $this->linesByPosition($order)->get($position);
+    }
+
+    /**
+     * @return Collection<int, SalesOrderLine>
+     */
+    private function linesByPosition(SalesOrder $order): Collection
+    {
+        return $order->lines()->get()->keyBy(
+            static fn (SalesOrderLine $line): int => (int) ($line->match['position'] ?? 0)
         );
     }
 
@@ -71,10 +83,14 @@ trait ChangesCustomerPoLines
     /**
      * The line takes the price per each the customer asked, which the intake kept on it, and its total follows.
      * A rewrite from the matcher prices the line at ours again, so a line billed at the customer's price is billed
-     * at it again after one.
+     * at it again after one. Asked twice, it changes nothing: ours is only read off a line still priced at it.
      */
     private function billAtTheCustomersPrice(SalesOrderLine $row): void
     {
+        if ($this->billedAtTheCustomersPrice($row)) {
+            return;
+        }
+
         $position = (int) ($row->match['position'] ?? $row->line_number);
         $asked = $row->match['requested_each_price'] ?? null;
 
@@ -91,17 +107,41 @@ trait ChangesCustomerPoLines
             );
         }
 
+        $this->reprice($row, (float) $asked, [
+            ...(array) $row->match,
+            'price_billed' => DifferencePriceEnum::CUSTOMER->value,
+            'our_price' => Number::withoutTrailingZeros($row->unit_price, self::PRICE_DECIMALS),
+        ]);
+    }
+
+    /**
+     * A line billed at the customer's price goes back to ours, which it kept; any other line is already there.
+     */
+    private function billAtOurPrice(SalesOrderLine $row): void
+    {
+        if (! $this->billedAtTheCustomersPrice($row)) {
+            return;
+        }
+
+        $this->reprice(
+            $row,
+            (float) $row->match['our_price'],
+            array_diff_key((array) $row->match, ['price_billed' => true, 'our_price' => true])
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $match
+     */
+    private function reprice(SalesOrderLine $row, float $unitPrice, array $match): void
+    {
         $line = new SalesOrderLineData(
             description: $row->description,
             quantity: (float) $row->quantity,
-            unit_price: (float) $asked,
+            unit_price: $unitPrice,
             sku: $row->sku,
             inventory_variant_id: $row->inventory_variant_id,
-            match: [
-                ...(array) $row->match,
-                'price_billed' => DifferencePriceEnum::CUSTOMER->value,
-                'our_price' => Number::withoutTrailingZeros((float) $row->unit_price),
-            ],
+            match: $match,
         );
 
         $row->fill($line->rowValues())->saveOrFail();

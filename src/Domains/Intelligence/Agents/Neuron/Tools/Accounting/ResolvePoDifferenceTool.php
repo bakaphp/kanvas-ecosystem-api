@@ -64,7 +64,8 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
             new ToolProperty(
                 name: 'price',
                 type: PropertyType::STRING,
-                description: 'For a line_N_unit_price key of a PO from the intake: customer or ours, as the person decided.',
+                description: 'For a line_N_unit_price key of a PO from the intake: customer or ours, as the person '
+                    . 'decided.',
                 required: false,
             ),
         ];

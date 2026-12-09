@@ -346,7 +346,12 @@ class CustomerPoScreenTest extends TestCase
 
         $line = $adjusted['lines'][0];
         $this->assertEqualsWithDelta(6.0, (float) $line['quantity'], 0.0001);
-        $this->assertEqualsWithDelta(3.50, (float) $line['unit_price'], 0.0001, 'Still the customer\'s price.');
+        $this->assertEqualsWithDelta(
+            3.50,
+            (float) $line['unit_price'],
+            0.0001,
+            'Still the customer\'s price.'
+        );
         $this->assertSame('customer', $line['match']['price_billed']);
         $this->assertSame('2.9', $line['match']['our_price']);
         $this->assertEqualsWithDelta(6 * 3.50 + 2 * 3.10, (float) $adjusted['order_total'], 0.0001);

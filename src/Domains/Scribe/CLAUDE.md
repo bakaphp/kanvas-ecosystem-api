@@ -431,7 +431,8 @@ the app runs on, because the cheaper models stop early on a long list with no er
 126-line PO Haiku returned 12 lines on dev and then 0, Gemini 3.8 Flash 17 and 29, Nova 2 Lite 124;
 Sonnet read all 126 on three runs, then every code and quantity of three more layouts (35, 80 and 163 lines).
 The app setting `kanvas-intelligence-document-read-provider` names another provider (`gemini`, `bedrock`) or
-`default` for the app's own, and `kanvas-intelligence-document-read-model` the model on it.
+`default` for the app's own, and `kanvas-intelligence-document-read-model` the model on it. With the setting
+unset and no Bedrock key (the app's or the platform's), the app's own provider reads.
 Nothing retries by itself; sending the document again reads it again, because a `failed` row is never a duplicate.
 
 That call is a `StructuredRead` (`Intelligence/Agents/Support`): it always names an output limit and refuses an

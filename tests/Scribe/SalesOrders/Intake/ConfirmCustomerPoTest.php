@@ -116,6 +116,33 @@ class ConfirmCustomerPoTest extends TestCase
         );
     }
 
+    public function testAPriceAnsweredAgainTheOtherWayTakesTheLineWithIt(): void
+    {
+        $black = $this->variant('4511338002490', price: 3.125);
+        $salesOrder = $this->receive([[$black->barcode, 'Black', 6, '2.50', '15.00']]);
+        $ours = $salesOrder->lines()->sole()->unit_price;
+        $this->assertSame('3.125000', $ours);
+        $answer = fn (DifferencePriceEnum $price): SalesOrder => new ResolveSalesOrderDifferenceAction(
+            order: $salesOrder->fresh(),
+            key: 'line_1_unit_price',
+            resolution: null,
+            price: $price,
+        )->execute()->fresh();
+
+        $answer(DifferencePriceEnum::CUSTOMER);
+        $twice = $answer(DifferencePriceEnum::CUSTOMER);
+        $this->assertSame('3.125', $twice->lines()->sole()->match['our_price'], 'Asked twice, ours is still ours.');
+        $this->assertSame(15.00, (float) $twice->order_total);
+
+        $back = $answer(DifferencePriceEnum::OURS);
+        $line = $back->lines()->sole();
+        $this->assertSame($ours, $line->unit_price);
+        $this->assertSame(18.75, (float) $back->order_total);
+        $this->assertArrayNotHasKey('price_billed', $line->match);
+        $this->assertArrayNotHasKey('our_price', $line->match);
+        $this->assertSame('Billed at our price', $back->review['differences'][0]['resolution']);
+    }
+
     public function testAPoPrintedAtZeroIsNeverBilledAtTheCustomersPrice(): void
     {
         $black = $this->variant('4511338002490');
