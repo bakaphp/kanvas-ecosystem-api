@@ -35,7 +35,7 @@ class PushLeadAction
 
         // A lead older than the company's Reynolds connection came from the CRM it used before, and a
         // dealer moving to Focus brings those deals along: inserting it again duplicates the deal under
-        // today's date. It is linked instead when the extension syncs the client's prospects.
+        // today's date. The extension's prospect sync links it instead, when its prospect is still open.
         if ($this->predatesReynolds()) {
             throw new LeadPredatesReynoldsException(
                 "Lead {$this->lead->getId()} predates the company's Reynolds connection; not inserted as a new prospect"

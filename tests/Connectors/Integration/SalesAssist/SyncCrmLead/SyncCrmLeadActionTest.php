@@ -234,7 +234,7 @@ final class SyncCrmLeadActionTest extends TestCase
     }
 
     /**
-     * Griffin's migrated deal: the 2023 lead is active in Kanvas and dead in Focus. Closing it would
+     * A migrated deal: the 2023 lead is active in Kanvas and dead in Focus. Closing it would
      * bury whatever conversation it holds, so it stays as it is.
      */
     public function testAnOldClosedProspectLeavesTheActiveLeadOfItsDealAlone(): void

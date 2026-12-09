@@ -25,10 +25,12 @@ class ResolveCrmLeadPlanAction
     private const int OLD_CLOSED_LEAD_DAYS = 30;
 
     /**
-     * shortcut: fixed; wide enough for a migrated deal (Griffin's eLeads lead is 18h after its Focus
+     * shortcut: fixed; wide enough for a migrated deal (an eLeads lead seen 18h after its Focus
      * prospect). Make it a company setting if a migration's dates drift further.
      */
     private const int ADOPTION_WINDOW_DAYS = 7;
+
+    private ?bool $closedInCrm = null;
 
     public function __construct(
         protected readonly CrmLeadSync $data,
@@ -110,15 +112,14 @@ class ResolveCrmLeadPlanAction
 
     private function isClosedInCrm(): bool
     {
-        $status = $this->driver->resolveStatusName(Str::trimToNull($this->data->lead?->status));
-
-        if ($status === null) {
-            return false;
+        if ($this->closedInCrm !== null) {
+            return $this->closedInCrm;
         }
 
+        $status = $this->driver->resolveStatusName(Str::trimToNull($this->data->lead?->status));
         $closed = array_map('strtolower', LeadsRepository::closedStatusNames($this->data->company));
 
-        return in_array(strtolower($status), $closed, true);
+        return $this->closedInCrm = $status !== null && in_array(strtolower($status), $closed, true);
     }
 
     /**
