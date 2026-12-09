@@ -63,7 +63,7 @@ class PortalFailureClassifier implements ClassifiesPaymentFailures
         'reverse_payment' => Step::REVERSAL,
     ];
 
-    private const array AUTHENTICATION_EVENTS = ['payment_authentication_failed', 'payment_authentication_error'];
+    public const array AUTHENTICATION_EVENTS = ['payment_authentication_failed', 'payment_authentication_error'];
 
     private const array HELD_FOR_REVIEW_STATUSES = ['AUTHORIZED_PENDING_REVIEW', 'AUTHORIZED_RISK_DECLINED'];
 
