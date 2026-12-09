@@ -120,6 +120,112 @@ final class PaymentFailureLossReportTest extends TestCase
         $this->assertSame(1, $report['by_responsible'][0]['customers_lost']);
     }
 
+    public function testADayOfGatewayFailuresIsReportedAsAnIncident(): void
+    {
+        $merchant = $this->createUser();
+        $customer = $this->createUser();
+        $outage = Carbon::parse('2026-11-24 14:00:00', 'UTC');
+
+        foreach (range(0, 5) as $minute) {
+            $this->failed(
+                $merchant,
+                $customer,
+                $outage->copy()->addMinutes($minute),
+                PaymentFailureSourceEnum::GATEWAY,
+                PaymentFailureReasonEnum::GATEWAY_ERROR
+            );
+            $this->failed(
+                $merchant,
+                $customer,
+                $outage->copy()->addMinutes($minute),
+                PaymentFailureSourceEnum::ISSUER,
+                PaymentFailureReasonEnum::INSUFFICIENT_FUNDS
+            );
+        }
+        $this->paid($merchant, $customer, $outage->copy()->subDay());
+        $this->paid($merchant, $customer, $outage->copy()->subDays(2));
+
+        $report = new BuildPaymentFailureLossReportAction(
+            new PaymentFailureSummaryFilter(
+                app: app(Apps::class),
+                company: $merchant->getCurrentCompany(),
+                from: Carbon::parse('2026-11-01 00:00:00'),
+                to: Carbon::parse('2026-11-30 23:59:59'),
+            ),
+            timezone: 'America/Santo_Domingo',
+            incidentMinFailures: 5,
+        )->execute();
+
+        $this->assertCount(1, $report['incidents']);
+        $incident = $report['incidents'][0];
+        $this->assertSame('2026-11-24', $incident['date']);
+        $this->assertSame('gateway', $incident['responsible']);
+        $this->assertSame(6, $incident['failed_attempts']);
+        $this->assertSame(50.0, $incident['share_of_failures']);
+        $this->assertSame(50.0, $incident['share_of_day_attempts']);
+        $this->assertSame('2026-11-24T10:00:00-04:00', $incident['first_failure_at']);
+        $this->assertSame('2026-11-24T10:05:00-04:00', $incident['last_failure_at']);
+        $this->assertSame(['gateway_error' => 6], $incident['reasons']);
+        $this->assertSame(['attempts' => 8, 'failed' => 6, 'failure_rate' => 75.0], $report['excluding_incidents']);
+    }
+
+    public function testRiskHoldsAreNotAnOutage(): void
+    {
+        $merchant = $this->createUser();
+        $customer = $this->createUser();
+
+        foreach (range(0, 5) as $minute) {
+            $this->failed(
+                $merchant,
+                $customer,
+                Carbon::parse('2026-11-24 14:00:00')->addMinutes($minute),
+                PaymentFailureSourceEnum::RISK_RULES,
+                PaymentFailureReasonEnum::HELD_FOR_REVIEW
+            );
+        }
+
+        $report = new BuildPaymentFailureLossReportAction(
+            new PaymentFailureSummaryFilter(
+                app: app(Apps::class),
+                company: $merchant->getCurrentCompany(),
+                from: Carbon::parse('2026-11-01 00:00:00'),
+                to: Carbon::parse('2026-11-30 23:59:59'),
+            ),
+            incidentMinFailures: 5,
+        )->execute();
+
+        $this->assertSame([], $report['incidents']);
+    }
+
+    public function testFailuresBelowTheThresholdAreNotAnIncident(): void
+    {
+        $merchant = $this->createUser();
+        $customer = $this->createUser();
+
+        foreach (range(0, 3) as $minute) {
+            $this->failed(
+                $merchant,
+                $customer,
+                Carbon::parse('2026-11-24 14:00:00')->addMinutes($minute),
+                PaymentFailureSourceEnum::GATEWAY,
+                PaymentFailureReasonEnum::GATEWAY_ERROR
+            );
+        }
+
+        $report = new BuildPaymentFailureLossReportAction(
+            new PaymentFailureSummaryFilter(
+                app: app(Apps::class),
+                company: $merchant->getCurrentCompany(),
+                from: Carbon::parse('2026-11-01 00:00:00'),
+                to: Carbon::parse('2026-11-30 23:59:59'),
+            ),
+            incidentMinFailures: 5,
+        )->execute();
+
+        $this->assertSame([], $report['incidents']);
+        $this->assertSame(4, $report['excluding_incidents']['failed']);
+    }
+
     private function failed(
         Users $merchant,
         Users $customer,
