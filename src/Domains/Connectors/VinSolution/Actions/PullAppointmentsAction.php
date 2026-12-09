@@ -46,14 +46,15 @@ class PullAppointmentsAction
     public function execute(): array
     {
         $company = $this->lead->company;
-        $context = AppointmentLeadContext::fromLead($this->lead);
-        $cookies = Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value));
 
         // Runs on every lead sync, so a company with no session stored is skipped without a log line.
-        if ($cookies === null
-            || $context->dealerId === null
-            || $context->assignedUserId === null
-            || $context->customerId === null) {
+        if (Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value)) === null) {
+            return [];
+        }
+
+        try {
+            $context = AppointmentLeadContext::fromLead($this->lead);
+        } catch (ValidationException) {
             return [];
         }
 
