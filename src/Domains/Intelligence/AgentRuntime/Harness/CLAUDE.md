@@ -450,7 +450,9 @@ Things that bite:
 - **Mixed plans: a Kanvas step waits for the factory step ahead of it** (`Task::waitsOnEarlierFactoryWork()`),
   and the factory worker that finishes starts it. A reopened task on a factory-owned plan, or one that runs
   on the Mac, is woken as a task; its blocked plan unblocks itself (`Plan::resumeIfNothingBlocks()`), only
-  for factory work. Plans with no factory work behave as before.
+  for factory work. The other way too: a factory step that blocks, with no other step left to move, blocks
+  its plan (`Plan::blockIfNothingCanMove()`), because a step's block wakes only the plan's own agent and the
+  person who asked would hear nothing. Plans with no factory work behave as before.
 - **The orchestrator hears every step of a task it handed over, not only the end.** With the app's
   `agent_task_progress_updates_enabled`, `ReportTaskProgressJob` posts a line, as the orchestrator, in the
   conversation the plan was asked in: started (`RunTaskWorkerJob`, any worker), running on the Mac,

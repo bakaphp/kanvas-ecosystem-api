@@ -765,6 +765,46 @@ class CodingChatTest extends TestCase
         $this->assertStringContainsString('Expo access', (string) $task->blocked_reason);
     }
 
+    /**
+     * A step's block wakes only the plan's own agent, which is the one that blocked: a launch whose run
+     * answered "BLOCKED at the sign-in step" left its plan active and the person who asked heard nothing.
+     */
+    public function testAFactoryStepThatBlocksItselfBlocksItsPlanSoWhoeverAskedHears(): void
+    {
+        Queue::fake();
+        [$plan] = $this->factoryStepThatBlockedItself();
+
+        $this->assertSame(PlanStatusEnum::BLOCKED->value, $plan->refresh()->status);
+        Queue::assertPushed(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => $job->wakeAgent?->getId() === $plan->created_by_agent_id
+        );
+    }
+
+    public function testSendingTheBlockedStepBackReopensThePlanItBlocked(): void
+    {
+        Queue::fake();
+        [$plan, $task] = $this->factoryStepThatBlockedItself();
+
+        new UpdateTaskStatusAction(task: $task->refresh(), newStatus: TaskStatusEnum::PENDING)->execute();
+
+        $this->assertSame(PlanStatusEnum::ACTIVE->value, $plan->refresh()->status);
+    }
+
+    public function testABlockedStepLeavesItsPlanActiveWhileAnotherStepCanStillRun(): void
+    {
+        Queue::fake();
+        [$design, $logic] = $this->ticketLine();
+        $run = $this->startFactoryRun($design);
+
+        $this->finishTurn($run, HarnessStatusEnum::IDLE, 'BLOCKED: the design system has no dark palette.');
+        new RunTaskWorkerJob($design->refresh(), 'Task #1 is now done.')->handle();
+
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $design->refresh()->status);
+        $this->assertSame(TaskStatusEnum::PENDING->value, $logic->refresh()->status);
+        $this->assertSame(PlanStatusEnum::ACTIVE->value, $design->plan->refresh()->status);
+    }
+
     public function testATaskRunWorksOnItsOwnBranchUnderItsAgentNamedForItsTicket(): void
     {
         Queue::fake();
@@ -2566,6 +2606,23 @@ class CodingChatTest extends TestCase
         $plan->saveOrFail();
 
         return $plan->refresh();
+    }
+
+    /**
+     * The only step of a plan an orchestrator handed to a factory agent, whose run answered BLOCKED.
+     *
+     * @return array{0: Plan, 1: Task}
+     */
+    private function factoryStepThatBlockedItself(): array
+    {
+        $plan = $this->planAFactoryAgentOwns($this->factoryAgent());
+        $task = $plan->tasks()->firstOrFail();
+        $run = $this->startFactoryRun($task);
+
+        $this->finishTurn($run, HarnessStatusEnum::IDLE, 'BLOCKED at sign-in: production rejects the test login.');
+        new RunTaskWorkerJob($task->refresh(), 'Task #1 is now done.')->handle();
+
+        return [$plan, $task];
     }
 
     /**

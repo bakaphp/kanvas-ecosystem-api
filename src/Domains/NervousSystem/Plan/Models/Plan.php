@@ -214,6 +214,34 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
+     * The other half of `resumeIfNothingBlocks()`: a step blocked and nothing else on the plan can move.
+     * A step's block wakes only the plan's own agent, which is the one that blocked, so left active the
+     * plan blocks with nobody told. Blocked, it reaches whoever asked for it through the blocked-plan path.
+     */
+    public function blockIfNothingCanMove(): void
+    {
+        $from = $this->status;
+        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
+        $settled = [...TaskStatusEnum::completedStatusValues(), TaskStatusEnum::BLOCKED->value];
+
+        if ($from !== PlanStatusEnum::ACTIVE->value
+            || ! $steps()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
+            || $steps()->whereNotIn('status', $settled)->exists()
+        ) {
+            return;
+        }
+
+        $this->status = PlanStatusEnum::BLOCKED->value;
+        $this->save();
+
+        $this->emitLedgerEvent('plan.blocked_by_its_steps', payload: ['status_from' => $from]);
+        $this->broadcastChange(
+            changeType: PlanChangeTypeEnum::UPDATED,
+            previousStatus: $from,
+        );
+    }
+
+    /**
      * A failed run the work has moved past: its own task was dropped, or the task that sent it closed.
      * Left failed, it stays in the board's Blocked column for good though nothing waits on it any more.
      * The failure itself stays readable on `error_message` and the session row.

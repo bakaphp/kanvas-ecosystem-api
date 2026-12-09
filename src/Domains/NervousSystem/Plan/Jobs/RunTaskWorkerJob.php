@@ -506,5 +506,10 @@ class RunTaskWorkerJob implements ShouldQueue
             blockedReason: Str::limit($reason, 500),
             fromSync: true,
         )->execute();
+
+        // Factory work only: other plans keep their status as their agents set it.
+        if ($this->task->parent_task_id === null && $this->task->runsInFactory()) {
+            $this->task->plan?->refresh()->blockIfNothingCanMove();
+        }
     }
 }
