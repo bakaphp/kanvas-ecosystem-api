@@ -33,6 +33,7 @@ use Kanvas\Intelligence\FollowUp\DataTransferObject\ResolvedChannel;
 use Kanvas\Intelligence\FollowUp\Enums\ChannelSelectionEnum;
 use Kanvas\Intelligence\FollowUp\Enums\ExhaustedActionEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpFailureReasonEnum;
+use Kanvas\Intelligence\FollowUp\Enums\FollowUpModeEnum;
 use Kanvas\Intelligence\FollowUp\Enums\LeadSourceSyncOutcomeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\FollowUp\Services\LeadOutboundChannelResolver;
@@ -65,6 +66,8 @@ use Throwable;
  */
 final class FollowUpLeadAction
 {
+    private const int PLAN_STAGE_SLACK_MINUTES = 60;
+
     public function __construct(
         protected readonly Apps $app,
         protected readonly Companies $company,
@@ -120,8 +123,8 @@ final class FollowUpLeadAction
             return $this->skip($pausedReason);
         }
 
-        // The stage path meets a deactivated agent inside the kernel call; a plan never calls it, so the
-        // same refusal, with the same `agent_skipped:` reason, has to happen here.
+        // The stage path meets a deactivated agent inside the kernel call; a fixed-body plan never calls
+        // it, so the same refusal, with the same `agent_skipped:` reason, has to happen here.
         if ($plan !== null && ! $this->agent->is_active) {
             return $this->skip(sprintf('agent_skipped: Agent %d is deactivated', $this->agent->getId()));
         }
@@ -158,7 +161,8 @@ final class FollowUpLeadAction
 
         $targets = $this->selectTargets($candidates, $config);
 
-        return $plan !== null
+        // Only a plan stored with a fixed body skips the agent; one set with a prompt is written by it.
+        return $plan?->body !== null
             ? $this->sendPlanTouch(
                 $plan,
                 $config,
@@ -182,6 +186,7 @@ final class FollowUpLeadAction
         array $targets,
         LeadFollowUpEligibilityService $eligibility,
     ): FollowUpOutcome {
+        $plan = $config->plan;
         // The primary target drives the prompt; fan-out sends the same body to every target.
         $primary = $targets[0];
         $channelType = $primary->channelType;
@@ -267,7 +272,12 @@ final class FollowUpLeadAction
             return $this->skip(FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': ' . $e->getMessage());
         }
 
-        if (! $result->send && ! $result->advanceStage) {
+        // A plan moves the stage on its own schedule, so for one an advance without a message is a decline.
+        $declined = $plan !== null
+            ? ! $result->send || $result->message === null
+            : ! $result->send && ! $result->advanceStage;
+
+        if ($declined) {
             // Agent's "no this turn" is timing feedback, NOT terminal.
             // Skip and let the next cron tick re-evaluate. Terminal exhaustion
             // is operator territory (max_retries hit, handed_off flag, or
@@ -284,13 +294,20 @@ final class FollowUpLeadAction
             }
 
             $sent = $this->dispatchToTargets($session, $targets, $resolvedBody);
+            // A refused send must not use up one of the attempts the person asked for.
+            if ($plan !== null && ! $sent['all_succeeded']) {
+                return FollowUpOutcome::error(FollowUpFailureReasonEnum::SEND_FAILED->value);
+            }
+
             // One touch = one bump regardless of N channels dispatched.
             $this->lead->bumpFollowUp($sent['channels'], $template?->name);
         }
 
-        $advanced = $result->advanceStage && $this->advanceLeadStage();
+        $advanced = $plan !== null
+            ? $this->advancePlanStageWhenDue($plan)
+            : $result->advanceStage && $this->advanceLeadStage();
 
-        return $this->completeTouch(
+        $outcome = $this->completeTouch(
             sent: $sent,
             primary: $primary,
             config: $config,
@@ -299,10 +316,16 @@ final class FollowUpLeadAction
             reason: $result->reason,
             advanced: $advanced,
         );
+
+        if ($plan !== null) {
+            $this->endPlanWhenSpent($plan);
+        }
+
+        return $outcome;
     }
 
     /**
-     * A fixed body bypasses templates and the agent. The last successful attempt ends the plan now.
+     * A fixed body bypasses templates and the agent.
      *
      * @param ResolvedChannel[] $targets
      */
@@ -329,13 +352,51 @@ final class FollowUpLeadAction
             primary: $targets[0],
             config: $config,
             reason: 'plan',
+            advanced: $this->advancePlanStageWhenDue($plan),
         );
 
+        $this->endPlanWhenSpent($plan);
+
+        return $outcome;
+    }
+
+    /**
+     * A plan's touch stands for the stage's own once that stage was due: the lead then moves on, one
+     * stage per touch, so when the plan ends the drip resumes on the day it is on instead of where it
+     * was left. Only a stage that advances by itself is walked; a funnel stage waits for a person.
+     * The slack is one dispatch pass, or a touch a few minutes early would cost the stage a whole day.
+     */
+    private function advancePlanStageWhenDue(ManualFollowUpPlan $plan): bool
+    {
+        $stage = $this->lead->stage;
+        $stageConfig = $stage !== null ? FollowUpConfig::fromStage($stage) : null;
+
+        if (
+            $stageConfig === null
+            || ! $stageConfig->enabled
+            || $stageConfig->mode !== FollowUpModeEnum::TIME_BASED
+            || $stageConfig->timeBased === null
+            || $stageConfig->exhaustedAction !== ExhaustedActionEnum::ADVANCE
+        ) {
+            return false;
+        }
+
+        $waitedMinutes = $plan->stageClock()->diffInMinutes(Carbon::now());
+        if ($waitedMinutes < $stageConfig->timeBased->intervalMinutes - self::PLAN_STAGE_SLACK_MINUTES) {
+            return false;
+        }
+
+        return $this->advanceLeadStage();
+    }
+
+    /**
+     * The last successful attempt ends the plan on the spot rather than on the next hourly pass.
+     */
+    private function endPlanWhenSpent(ManualFollowUpPlan $plan): void
+    {
         if ($this->lead->getFollowUpStateCount() >= $plan->maxAttempts) {
             new EndLeadFollowUpPlanAction($this->lead, ManualFollowUpPlan::REASON_EXHAUSTED)->execute();
         }
-
-        return $outcome;
     }
 
     /**
@@ -494,13 +555,40 @@ final class FollowUpLeadAction
 
         if (is_string($override) && $override !== '') {
             try {
-                return TemplateSandbox::render($override, $context);
+                return $this->withPlanPrompt(TemplateSandbox::render($override, $context), $config);
             } catch (Throwable $e) {
                 report($e);
             }
         }
 
-        return $this->defaultAgentPrompt($context);
+        return $this->withPlanPrompt($this->defaultAgentPrompt($context), $config);
+    }
+
+    /**
+     * The person's prompt goes after the company's, never in its place: the company prompt carries
+     * the dealer's rules and the output contract, and the person only decides what this message says.
+     * Appended as text after rendering, so nothing a person typed is ever evaluated as a template.
+     */
+    private function withPlanPrompt(string $prompt, FollowUpConfig $config): string
+    {
+        $planPrompt = $config->plan?->prompt;
+        if ($planPrompt === null) {
+            return $prompt;
+        }
+
+        return implode("\n", [
+            $prompt,
+            '',
+            'The person who owns this lead set their own follow-up plan for it. It replaces the stage follow-up while it runs.',
+            'This is message ' . ($this->lead->getFollowUpStateCount() + 1) . ' of ' . $config->maxRetries . ' in their plan.',
+            'Their instructions for these messages:',
+            '---',
+            $planPrompt,
+            '---',
+            'Their instructions decide WHAT this message says and win over any stage or day script above.',
+            'Every other rule you were given still applies: compliance, opt-outs, tone, signature and the output format.',
+            'advance_stage is ignored for this lead: the pipeline moves on its own schedule while the plan runs.',
+        ]);
     }
 
     /**
@@ -934,8 +1022,9 @@ final class FollowUpLeadAction
     }
 
     /**
-     * A plan that ran out of attempts never advances the stage, and its state is reset by the end
-     * action so the stage config applies again; the ledger keeps the exhaustion itself.
+     * A plan that ran out of attempts moves nothing here (its touches already walked the stage), and
+     * its state is reset by the end action so the stage config applies again; the ledger keeps the
+     * exhaustion itself.
      */
     private function exhaustPlan(): FollowUpOutcome
     {

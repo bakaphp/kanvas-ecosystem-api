@@ -24,7 +24,7 @@ class GetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
 
     protected string $name = 'get_lead_follow_up_plan';
 
-    protected ?string $description = 'Read the follow-up plan a person set on a lead: channel, text, cadence, attempts sent so '
+    protected ?string $description = 'Read the follow-up plan a person set on a lead: channel, prompt, cadence, attempts sent so '
         . 'far, when the next message is due, and whether it is paused (follow-up switched off, AI off) or already '
         . 'ended and why. Use it before changing a plan or when asked "is the follow-up running on this lead".';
 

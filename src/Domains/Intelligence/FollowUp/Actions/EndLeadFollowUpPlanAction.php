@@ -17,6 +17,12 @@ use Throwable;
  * here, so the stage config applies again the same way every time: the attempt state is reset and
  * the stage interval restarts now. Only the attempts cap tells the person who set it: the other
  * reasons were their own doing or the lead's.
+ *
+ * Known lag, accepted for now (2026-12-09): the plan's touches walked the lead to the stage of the day
+ * it is on, but that stage's interval restarts from the person's last message, which is the plan's last
+ * touch. A plan that ends on day 9 with the lead waiting for Day 10 sends Day 10 a full interval later
+ * (day 12). Closing it means the stage counting from the plan's `stage_clock_at` and ignoring the
+ * plan's own messages in `followUpSilenceMinutesSince()`.
  */
 final class EndLeadFollowUpPlanAction
 {
