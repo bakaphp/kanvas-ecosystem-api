@@ -13,10 +13,7 @@ trait GuardsAdminForTool
 {
     protected ?Users $requestingUser = null;
 
-    /**
-     * Set by a surface that knows nobody it trusts is asking, so admin checks must not fall back to
-     * the tool's context user (see forUnidentifiedRequester()).
-     */
+    /** See forUnidentifiedRequester(). */
     protected bool $requesterUnidentified = false;
 
     public function forRequestingUser(?Users $user): static

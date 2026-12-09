@@ -172,12 +172,19 @@ trait HandlesLeaveForTool
     /**
      * The human the tool is acting for: the conversation's user when the caller set one, otherwise the
      * tool's own context user. An agent's own user is usually an admin, so the distinction is what keeps
-     * a non-admin human from driving a privileged write through the agent. Nobody when the surface said
-     * nobody identified is asking (GuardsAdminForTool::guardedActor(), which the host must use).
+     * a non-admin human from driving a privileged write through the agent. A host that also guards admin
+     * (GuardsAdminForTool) answers through guardedActor(), which is nobody when the surface said nobody
+     * identified is asking; the read-only leave tools don't use that guard.
      */
     protected function actingUser(): ?Users
     {
-        return $this->guardedActor();
+        if (method_exists($this, 'guardedActor')) {
+            return $this->guardedActor();
+        }
+
+        $actor = $this->requestingUser ?? $this->user;
+
+        return $actor instanceof Users ? $actor : null;
     }
 
     protected function actingEmployee(): ?Employee
