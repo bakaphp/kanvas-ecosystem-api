@@ -41,7 +41,7 @@ class SyncSignDocsVehicleAction
         }
 
         $prefill = $this->lead->get(LeadCustomFieldEnum::PREFILL_SIGN_DOCS->value);
-        $rewrittenPrefill = is_array($prefill) ? self::rewrite($prefill, $vehicle) : null;
+        $rewrittenPrefill = is_array($prefill) ? $this->rewrite($prefill, $vehicle) : null;
 
         $activities = Activity::query()
             ->whereIn('subject_type', [Lead::class, SystemModules::getLegacyNamespace(Lead::class)])
@@ -49,13 +49,13 @@ class SyncSignDocsVehicleAction
             ->get()
             ->map(fn (Activity $activity): array => [
                 $activity,
-                self::rewrite($activity->properties?->toArray() ?? [], $vehicle),
+                $this->rewrite($activity->properties?->toArray() ?? [], $vehicle),
             ])
             ->filter(fn (array $pair): bool => $pair[1] !== null);
 
         $from = match (true) {
-            $rewrittenPrefill !== null => self::staleVin($prefill, $vehicle),
-            $activities->isNotEmpty() => self::staleVin(
+            $rewrittenPrefill !== null => $this->staleVin($prefill, $vehicle),
+            $activities->isNotEmpty() => $this->staleVin(
                 $activities->first()[0]->properties->toArray(),
                 $vehicle
             ),
@@ -82,11 +82,11 @@ class SyncSignDocsVehicleAction
     /**
      * @return array<string, mixed>|null the fields with the vehicle keys rebuilt, null when none is stale
      */
-    public static function rewrite(array $fields, LeadVehicleOfInterest $vehicle): ?array
+    protected function rewrite(array $fields, LeadVehicleOfInterest $vehicle): ?array
     {
         $stale = array_filter(
             self::GROUPS,
-            fn (string $prefix): bool => self::isStale($fields[$prefix . 'vin'] ?? null, $vehicle)
+            fn (string $prefix): bool => $this->isStale($fields[$prefix . 'vin'] ?? null, $vehicle)
         );
 
         if ($stale === []) {
@@ -122,10 +122,10 @@ class SyncSignDocsVehicleAction
         return $fields;
     }
 
-    protected static function staleVin(array $fields, LeadVehicleOfInterest $vehicle): ?string
+    protected function staleVin(array $fields, LeadVehicleOfInterest $vehicle): ?string
     {
         foreach (self::GROUPS as $prefix) {
-            if (self::isStale($fields[$prefix . 'vin'] ?? null, $vehicle)) {
+            if ($this->isStale($fields[$prefix . 'vin'] ?? null, $vehicle)) {
                 return (string) $fields[$prefix . 'vin'];
             }
         }
@@ -136,7 +136,7 @@ class SyncSignDocsVehicleAction
     /**
      * Only a VIN on both sides says the car changed; an empty one is left alone.
      */
-    protected static function isStale(mixed $vin, LeadVehicleOfInterest $vehicle): bool
+    protected function isStale(mixed $vin, LeadVehicleOfInterest $vehicle): bool
     {
         $current = is_scalar($vin) ? strtoupper(trim((string) $vin)) : '';
         $wanted = strtoupper(trim((string) $vehicle->vin));
