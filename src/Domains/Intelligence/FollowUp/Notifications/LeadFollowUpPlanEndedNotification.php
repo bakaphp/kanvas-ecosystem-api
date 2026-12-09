@@ -16,7 +16,8 @@ class LeadFollowUpPlanEndedNotification extends Notification
             'app' => $lead->app,
             'company' => $lead->company,
             'message' => sprintf(
-                'Your follow-up plan on lead "%s" reached its limit of %d %s attempt(s). The stage follow-up applies again.',
+                'Your follow-up plan on lead "%s" sent its %d %s message(s) and ended. Follow-up is now off for this lead: '
+                    . 'switch it back on if you want the regular follow-up to continue.',
                 $lead->title,
                 $attemptsSent,
                 $plan->channel,

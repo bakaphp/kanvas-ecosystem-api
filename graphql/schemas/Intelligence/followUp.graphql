@@ -109,6 +109,7 @@ type LeadFollowUpPlan {
     paused_reason: String
     done_at: String
     done_reason: String
+    awaits_stage_follow_up_approval: Boolean!
     set_at: String!
     set_by_users_id: Int!
 }

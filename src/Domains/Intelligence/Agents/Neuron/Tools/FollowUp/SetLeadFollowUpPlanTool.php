@@ -56,7 +56,8 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         . 'follow-up rules. Use it whenever someone asks for several messages to a lead over time: "follow up with '
         . 'this lead for 7 days", "run a 3-day email campaign on this lead", "text them daily until they answer". '
         . 'Never schedule those as tasks for yourself. It replaces the stage\'s automatic follow-up for that lead '
-        . 'while it runs, then the stage follow-up resumes. If the result says the lead\'s follow-up is switched off, tell the person and '
+        . 'while it runs. Once it has sent all its messages, follow-up is switched off for the lead and the person '
+        . 'is asked whether the regular follow-up should continue. If the result says the lead\'s follow-up is switched off, tell the person and '
         . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.';
 
     /**
