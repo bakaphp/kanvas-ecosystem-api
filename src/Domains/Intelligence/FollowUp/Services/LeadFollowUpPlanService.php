@@ -29,6 +29,7 @@ final class LeadFollowUpPlanService
             'is_active' => $active !== null,
             'channel' => $plan->channel,
             'message' => $plan->body,
+            'prompt' => $plan->prompt,
             'interval_minutes' => $plan->intervalMinutes,
             'max_attempts' => $plan->maxAttempts,
             'attempts_sent' => $attemptsSent,

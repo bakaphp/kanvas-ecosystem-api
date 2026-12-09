@@ -50,7 +50,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $result = $this->setTool($this->user())->__invoke(
             lead_id: $lead->getId(),
             channel: 'SMS',
-            message: self::BODY,
+            prompt: self::BODY,
             every_hours: 24,
             max_attempts: 7,
         );
@@ -62,7 +62,9 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->assertFalse($result['follow_up_turned_on']);
 
         $plan = $lead->refresh()->getFollowUpPlan();
-        $this->assertSame(self::BODY, $plan->body);
+        $this->assertSame(self::BODY, $plan->prompt);
+        $this->assertNull($plan->body, 'A new plan carries a prompt for the agent, never a fixed text.');
+        $this->assertSame(self::BODY, $result['prompt']);
         $this->assertSame(1440, $plan->intervalMinutes);
         $this->assertSame($this->user()->getId(), $plan->setByUsersId);
         $this->assertTrue($plan->stopOnReply);
@@ -79,7 +81,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $result = $this->setTool($owner)->__invoke(
             lead_id: $lead->getId(),
             channel: 'sms',
-            message: self::BODY,
+            prompt: self::BODY,
             max_attempts: 1,
             start_at: $noonInTwoDays->format('Y-m-d H:i'),
         );
@@ -98,7 +100,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $lead = $this->seedLead();
         $stranger = Users::factory()->create();
 
-        $result = $this->setTool($stranger)->__invoke(lead_id: $lead->getId(), channel: 'sms', message: self::BODY);
+        $result = $this->setTool($stranger)->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
         $this->assertSame('denied', $result['outcome']);
         $this->assertNull($lead->refresh()->getFollowUpPlan());
@@ -110,7 +112,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $agentUser = Users::factory()->create();
         $tool = $this->setTool($agentUser)->forRequestingUser($this->user());
 
-        $result = $tool->__invoke(lead_id: $lead->getId(), channel: 'sms', message: self::BODY);
+        $result = $tool->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
         $this->assertSame('ok', $result['outcome'], json_encode($result));
         $this->assertSame($this->user()->getId(), $lead->refresh()->getFollowUpPlan()->setByUsersId);
@@ -134,7 +136,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $lead = $this->seedLead();
         $lead->set(IntelligenceConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::OFF->value);
 
-        $result = $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', message: self::BODY);
+        $result = $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
         $this->assertSame('denied', $result['outcome']);
         $this->assertSame('ai_mode_off', $result['reason']);
@@ -146,7 +148,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $lead = $this->seedLead();
         $lead->set(IntelligenceModeEnum::AI_FOLLOW_UP->value, FollowUpTypeEnum::NO_FOLLOW_UP->value);
 
-        $first = $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', message: self::BODY);
+        $first = $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
         $this->assertSame('noop', $first['outcome']);
         $this->assertTrue($first['needs_confirmation']);
@@ -155,7 +157,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $second = $this->setTool($this->user())->__invoke(
             lead_id: $lead->getId(),
             channel: 'sms',
-            message: self::BODY,
+            prompt: self::BODY,
             confirm_enable_follow_up: true,
         );
 
@@ -170,15 +172,20 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $lead = $this->seedLead();
         $tool = $this->setTool($this->user());
 
-        $this->assertSame('invalid_args', $tool->__invoke(lead_id: $lead->getId(), channel: 'fax', message: self::BODY)['outcome']);
-        $this->assertSame('invalid_args', $tool->__invoke(lead_id: $lead->getId(), channel: 'sms', message: '  ')['outcome']);
+        $this->assertSame('invalid_args', $tool->__invoke(lead_id: $lead->getId(), channel: 'fax', prompt: self::BODY)['outcome']);
+        $this->assertSame('invalid_args', $tool->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: '  ')['outcome']);
         $this->assertSame('invalid_args', $tool->__invoke(
             lead_id: $lead->getId(),
             channel: 'sms',
-            message: self::BODY,
+            prompt: str_repeat('a', ManualFollowUpPlan::MAX_PROMPT_LENGTH + 1),
+        )['outcome']);
+        $this->assertSame('invalid_args', $tool->__invoke(
+            lead_id: $lead->getId(),
+            channel: 'sms',
+            prompt: self::BODY,
             start_at: 'next tuesday-ish',
         )['outcome']);
-        $this->assertSame('error', $tool->__invoke(lead_id: 999999999, channel: 'sms', message: self::BODY)['status']);
+        $this->assertSame('error', $tool->__invoke(lead_id: 999999999, channel: 'sms', prompt: self::BODY)['status']);
     }
 
     public function testGetReportsTheRunningPlanThenCancelEndsIt(): void
@@ -187,7 +194,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->setTool($this->user())->__invoke(
             lead_id: $lead->getId(),
             channel: 'sms',
-            message: self::BODY,
+            prompt: self::BODY,
             start_at: Carbon::now()->addDay()->format('Y-m-d H:i'),
         );
 
@@ -195,6 +202,8 @@ final class LeadFollowUpPlanToolsTest extends TestCase
 
         $this->assertSame('ok', $status['outcome']);
         $this->assertTrue($status['is_active']);
+        $this->assertSame(self::BODY, $status['prompt']);
+        $this->assertNull($status['message']);
         $this->assertSame(0, $status['attempts_sent']);
         $this->assertNull($status['paused_reason']);
         $this->assertNotNull($status['next_due_at']);
@@ -216,7 +225,7 @@ final class LeadFollowUpPlanToolsTest extends TestCase
     public function testTheFollowUpSwitchPausesAPlanWithoutEndingIt(): void
     {
         $lead = $this->seedLead();
-        $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', message: self::BODY);
+        $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
 
         $off = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false);
 
