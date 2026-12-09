@@ -72,19 +72,32 @@ final class SyncSignDocsVehicleActionTest extends TestCase
         $this->assertNull(new SyncSignDocsVehicleAction($lead->fresh())->execute());
     }
 
-    public function testTheCommandOnlyWritesWithTheWriteFlag(): void
+    public function testADryRunReportsTheChangeWithoutWriting(): void
     {
         $lead = $this->leadWithStaleSignDocs();
-        $options = ['--app' => app(Apps::class)->getId(), '--lead' => $lead->getId()];
 
-        $this->artisan('kanvas:sales-assist-sync-sign-docs-vehicle', $options)
-            ->expectsOutputToContain(self::OLD_VIN . ' -> ' . self::NEW_VIN)
-            ->assertSuccessful();
+        $this->assertSame(
+            ['from' => self::OLD_VIN, 'to' => self::NEW_VIN, 'activities' => 1],
+            new SyncSignDocsVehicleAction($lead)->execute(dryRun: true)
+        );
         $this->assertSame(self::OLD_VIN, $this->signDocsVin($lead));
+        $this->assertSame(
+            self::OLD_VIN,
+            Activity::query()
+                ->where('subject_type', Lead::class)
+                ->where('subject_id', $lead->getId())
+                ->firstOrFail()
+                ->properties['lead.vehicle-info.vin']
+        );
+    }
 
-        $this->artisan('kanvas:sales-assist-sync-sign-docs-vehicle', [...$options, '--write' => true])
-            ->assertSuccessful();
-        $this->assertSame(self::NEW_VIN, $this->signDocsVin($lead));
+    public function testSkipsAVehicleOfInterestWithoutVin(): void
+    {
+        $lead = $this->leadWithStaleSignDocs();
+        $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, ['year' => 2027, 'make' => 'BMW']);
+
+        $this->assertNull(new SyncSignDocsVehicleAction($lead)->execute());
+        $this->assertSame(self::OLD_VIN, $this->signDocsVin($lead));
     }
 
     private function signDocsVin(Lead $lead): string
