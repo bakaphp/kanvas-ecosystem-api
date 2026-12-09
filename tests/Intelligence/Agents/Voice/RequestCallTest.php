@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Voice;
 
+use App\GraphQL\Intelligence\Mutations\RequestedCallStatusMutation;
+use App\GraphQL\Intelligence\Queries\Agent\VoiceAgentTwilioQuery;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -21,6 +24,7 @@ use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
+use Kanvas\Intelligence\Agents\Actions\Voice\RecordVoiceTranscriptAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\RequestCallTool;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
@@ -29,6 +33,7 @@ use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\RequestedCalls\Subjects\InvoiceCallSubject;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Notifications\RequestedCallOutcomeNotification;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Plan\Support\WorkerToolPolicy;
@@ -36,6 +41,7 @@ use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Users\Models\Users;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Spatie\LaravelData\DataCollection;
 use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
@@ -417,6 +423,245 @@ class RequestCallTest extends TestCase
         $this->assertSame('2026-11-28', $facts['due_date']);
         $this->assertSame('10', $facts['days_overdue']);
         $this->assertSame(ConfigurationEnum::VOICE_COLLECTIONS_AGENT_ID, $subject->defaultAgentSetting());
+    }
+
+    public function testThePlacedCallCarriesWhatItsStatusReportNeeds(): void
+    {
+        $maria = $this->person('María', '8095550120');
+
+        $result = $this->request($maria);
+
+        Http::assertSent(fn (Request $request): bool => $request['run_spec']['context']['people_id']
+            === (string) $maria->getId()
+            && $request['run_spec']['context']['request_ref'] === $result['request_ref']
+            && ! isset($request['callbacks']));
+    }
+
+    public function testTheTranscriptTellsTheRequesterHowTheCallWent(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550121');
+        $placed = $this->request($maria);
+
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: '[voice outbound 2026-12-08 15:10 UTC, conversation] She will pay Friday.',
+        );
+
+        $entry = new CallRequestLog($maria->fresh())->find($placed['request_ref']);
+        $this->assertSame('answered', $entry['status']);
+        $this->assertStringContainsString('She will pay Friday.', $entry['summary']);
+        Notification::assertSentTo(
+            auth()->user(),
+            RequestedCallOutcomeNotification::class,
+            fn (RequestedCallOutcomeNotification $notification): bool => str_contains(
+                $notification->getData()['message'],
+                'She will pay Friday.'
+            )
+        );
+    }
+
+    public function testNoAnswerIsReportedFromTheCallStatus(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550122');
+        $placed = $this->request($maria);
+
+        $this->assertSame('recorded', $this->reportStatus($maria, $placed['request_ref'], 'failed', 'no-answer'));
+
+        $this->assertSame('no_answer', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testAVoicemailIsAnnouncedOnceThoughBothStatusAndTranscriptArrive(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550123');
+        $placed = $this->request($maria);
+
+        $this->assertSame('ignored', $this->reportStatus($maria, $placed['request_ref'], 'answered_machine'));
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: '[voice outbound 2026-12-08 15:10 UTC, voicemail] Left a message.',
+        );
+
+        $entry = new CallRequestLog($maria->fresh())->find($placed['request_ref']);
+        $this->assertSame('voicemail', $entry['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testAMachineGuessDoesntHideAConversation(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550132');
+        $placed = $this->request($maria);
+
+        $this->assertSame('ignored', $this->reportStatus($maria, $placed['request_ref'], 'answered_machine'));
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: '[voice outbound 2026-12-08 15:10 UTC, conversation] She will pay Friday.',
+        );
+
+        $this->assertSame('answered', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertSentTo(
+            auth()->user(),
+            RequestedCallOutcomeNotification::class,
+            fn (RequestedCallOutcomeNotification $notification): bool => str_contains(
+                $notification->getData()['message'],
+                'She will pay Friday.'
+            )
+        );
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testALaterReportNeverChangesHowTheCallEnded(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550133');
+        $placed = $this->request($maria);
+        $this->transcript($maria, $placed['request_ref'], 'She will pay Friday.');
+
+        $this->reportStatus($maria, $placed['request_ref'], 'failed', 'busy');
+
+        $this->assertSame('answered', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testSomeoneWhoLeftTheCompanyIsNotTold(): void
+    {
+        Notification::fake();
+        $member = $this->memberWhoMayRequestCalls();
+        $maria = $this->person('María', '8095550134');
+        $placed = $this->request($maria, requester: $member);
+        $member->softDelete();
+
+        $this->transcript($maria, $placed['request_ref'], 'She will pay Friday.');
+
+        Notification::assertNothingSent();
+    }
+
+    public function testOnlyTheRuntimeMayReportAStatus(): void
+    {
+        $maria = $this->person('María', '8095550124');
+        $placed = $this->request($maria);
+
+        try {
+            $this->reportStatus($maria, $placed['request_ref'], 'failed', 'busy', token: 'wrong');
+            $this->fail('A status without the runtime token was taken.');
+        } catch (AuthorizationException) {
+        }
+
+        $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+    }
+
+    public function testAStatusOnlyEndsTheRequestOfThePersonItNames(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550128');
+        $placed = $this->request($maria);
+        $ana = $this->person('Ana', '8095550129');
+
+        $this->assertSame('not_found', $this->reportStatus($ana, $placed['request_ref'], 'failed', 'busy'));
+
+        $this->assertSame('placed', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+        Notification::assertNothingSent();
+    }
+
+    public function testAStatusThatArrivesWhileTheCallIsBeingPlacedIsKept(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550125');
+        new CallRequestLog($maria)->add([
+            'ref' => 'call:early',
+            'date' => '2026-12-08',
+            'at' => now('UTC')->toIso8601String(),
+            'requested_by' => auth()->user()->getId(),
+            'status' => CallRequestLog::PLACING,
+        ]);
+
+        $this->assertSame('recorded', $this->reportStatus($maria, 'call:early', 'failed', 'busy'));
+        // What RequestCallAction does once the runtime answers: only while still placing.
+        $moved = new CallRequestLog($maria->fresh())->update(
+            'call:early',
+            ['call_id' => 'call_9'],
+            onlyIfStatus: CallRequestLog::PLACING,
+            status: CallRequestLog::PLACED
+        );
+
+        $this->assertFalse($moved);
+        $this->assertSame('busy', new CallRequestLog($maria->fresh())->find('call:early')['status']);
+        Notification::assertSentToTimes(auth()->user(), RequestedCallOutcomeNotification::class, 1);
+    }
+
+    public function testTheRuntimesOutcomeWinsOverTheSummaryHeader(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550126');
+        $placed = $this->request($maria);
+
+        $this->transcript(
+            people: $maria,
+            requestRef: $placed['request_ref'],
+            summary: 'Left a short message.',
+            outcome: 'voicemail',
+        );
+
+        $this->assertSame('voicemail', new CallRequestLog($maria->fresh())->find($placed['request_ref'])['status']);
+    }
+
+    public function testAStatusForADeletedPersonChangesNothing(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550127');
+        $placed = $this->request($maria);
+        $maria->softDelete();
+
+        $this->assertSame('not_found', $this->reportStatus($maria, $placed['request_ref'], 'failed', 'no-answer'));
+
+        Notification::assertNothingSent();
+    }
+
+    /**
+     * What the runtime sends for the call's status (`recordRequestedCallStatus`).
+     */
+    private function reportStatus(
+        People $people,
+        string $requestRef,
+        string $status,
+        ?string $twilioStatus = null,
+        string $token = 'runtime-token'
+    ): string {
+        request()->headers->set(VoiceAgentTwilioQuery::TOKEN_HEADER, $token);
+
+        return new RequestedCallStatusMutation()->record(null, [
+            'agent_uuid' => $this->caller->uuid,
+            'people_id' => (string) $people->getId(),
+            'request_ref' => $requestRef,
+            'status' => $status,
+            'twilio_status' => $twilioStatus,
+        ])['status'];
+    }
+
+    private function transcript(
+        People $people,
+        string $requestRef,
+        string $summary,
+        ?string $outcome = null
+    ): void {
+        new RecordVoiceTranscriptAction(
+            agent: $this->caller,
+            phone: '+1' . substr((string) $people->getAllPhones()->first()->value, -10),
+            callSid: 'CA' . uniqid(),
+            turns: [['role' => 'customer', 'text' => 'Hello?'], ['role' => 'agent', 'text' => 'Hi María.']],
+            direction: 'outbound',
+            summary: $summary,
+            peopleId: $people->getId(),
+            requestRef: $requestRef,
+            outcome: $outcome,
+        )->execute();
     }
 
     /**

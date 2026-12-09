@@ -93,4 +93,11 @@ final class InvoiceCallSubject implements CallSubject
             ->values()
             ->all();
     }
+
+    #[Override]
+    public function recordOutcome(string $note): void
+    {
+        $this->invoice->appendInternalNote($note);
+        $this->invoice->saveOrFail();
+    }
 }

@@ -170,9 +170,26 @@ extend type Mutation @guardByAppKey {
         topics: [String!]
         "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
         people_id: ID
+        "The requested call this was (the call context's request_ref): whoever asked for it is told how it went."
+        request_ref: String
+        "How the call went: conversation or voicemail. Without it the summary header decides."
+        outcome: String
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@recordTranscript"
+        )
+    "Data plane: the call status of a requested call (its context's people_id and request_ref). A call that ends without reaching anyone (busy, no answer, failed) tells whoever asked for it; other statuses are ignored, since a picked-up call reports through recordVoiceTranscript. Voice runtime only (X-Voice-Runtime-Token)."
+    recordRequestedCallStatus(
+        agent_uuid: String!
+        people_id: ID!
+        request_ref: String!
+        "The runtime's status: only failed ends a requested call here."
+        status: String!
+        "Twilio's own status, which tells busy from no-answer."
+        twilio_status: String
+    ): Mixed
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Mutations\\RequestedCallStatusMutation@record"
         )
 }
 
