@@ -200,6 +200,21 @@ provisioner point the vendor at the company's communication receiver, whose job 
 It files under a cache lock on the vendor's message id (`filingLockKey()`), so a message handed over
 twice at once is filed once and the second delivery reads as a redelivery.
 
+## A removed address hides its channel
+
+`channels.is_public` (default 1) says whether a channel is offered as a place to send from. When a
+person's email or phone contact is removed (by hand, or by a CRM update that no longer carries it),
+`SyncContactChannelsVisibilityAction` sets the channels of that address to `is_public = 0`, and back
+to 1 when a contact with the address returns. Never deleted: the messages stay readable.
+
+- The channel is one per company and address, so it stays visible while any live contact in the
+  company still has the address (a second person, or the same number under another phone type).
+- A phone hides its SMS, WhatsApp and RespondIO channels together.
+- The server filters nothing and refuses nothing: `SocialChannel.is_public` is exposed and the client
+  leaves hidden channels out of its reply picker. `socialChannels(where:)` accepts `IS_PUBLIC`.
+- It hangs off `ContactObserver`, so a contact removed with a query-level delete hides nothing.
+  Remove contacts one model at a time, as `ManagesPeopleContacts::syncContactsForUpdate()` does.
+
 ## Who may write in: the sender policy
 
 A provider's `InboundSource` can put an `InboundSenderPolicy` on the message it parses. Without one

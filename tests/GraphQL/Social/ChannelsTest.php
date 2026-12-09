@@ -803,6 +803,63 @@ class ChannelsTest extends TestCase
         ]);
     }
 
+    public function testAChannelReportsWhetherItIsPublicAndCanBeFilteredByIt(): void
+    {
+        $systemModule = SystemModules::fromApp()
+            ->notDeleted()
+            ->firstOrFail();
+
+        $response = $this->graphQL('
+            mutation createSocialChannel($input: SocialChannelInput!) {
+                createSocialChannel(input: $input) {
+                    id
+                    is_public
+                }
+            }
+        ', [
+            'input' => [
+                'name' => fake()->name(),
+                'description' => fake()->text(),
+                'entity_id' => fake()->uuid(),
+                'entity_namespace_uuid' => $systemModule->uuid,
+            ],
+        ])
+        ->assertSuccessful()
+        ->assertJsonPath('data.createSocialChannel.is_public', true);
+
+        $channel = Channel::findOrFail((int) $response->json('data.createSocialChannel.id'));
+        $channel->is_public = false;
+        $channel->saveOrFail();
+
+        $query = '
+            query socialChannels($where: QuerySocialChannelsWhereWhereConditions) {
+                socialChannels(where: $where) {
+                    data {
+                        id
+                        is_public
+                    }
+                }
+            }
+        ';
+        $where = fn (bool $isPublic): array => [
+            'where' => [
+                'AND' => [
+                    ['column' => 'ID', 'operator' => 'EQ', 'value' => $channel->getId()],
+                    ['column' => 'IS_PUBLIC', 'operator' => 'EQ', 'value' => $isPublic],
+                ],
+            ],
+        ];
+
+        $this->graphQL($query, $where(false))
+            ->assertSuccessful()
+            ->assertJsonPath('data.socialChannels.data.0.id', (string) $channel->getId())
+            ->assertJsonPath('data.socialChannels.data.0.is_public', false);
+
+        $this->graphQL($query, $where(true))
+            ->assertSuccessful()
+            ->assertJsonCount(0, 'data.socialChannels.data');
+    }
+
     public function testDetachUserFromSocialChannel(): void
     {
         $systemModule = SystemModules::fromApp()
