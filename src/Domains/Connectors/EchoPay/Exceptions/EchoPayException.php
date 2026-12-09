@@ -46,12 +46,12 @@ class EchoPayException extends ValidationException
 
     public function getReason(): ?string
     {
-        return $this->getBodySection('errorInformation')['reason'] ?? null;
+        return $this->getBodySection('errorInformation')['reason'] ?? $this->getBodyValue('reason');
     }
 
     public function getGatewayMessage(): ?string
     {
-        return $this->getBodySection('errorInformation')['message'] ?? null;
+        return $this->getBodySection('errorInformation')['message'] ?? $this->getBodyValue('message');
     }
 
     public function getProcessorResponseCode(): ?string
@@ -84,5 +84,12 @@ class EchoPayException extends ValidationException
         $data = $this->errorBody['data'] ?? $this->errorBody;
 
         return is_array($data[$key] ?? null) ? $data[$key] : [];
+    }
+
+    private function getBodyValue(string $key): ?string
+    {
+        $data = $this->errorBody['data'] ?? null;
+
+        return is_array($data) && is_string($data[$key] ?? null) ? $data[$key] : null;
     }
 }

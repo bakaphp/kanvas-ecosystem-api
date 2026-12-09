@@ -175,6 +175,31 @@ final class ClassifyPaymentFailuresCommandTest extends TestCase
         $this->assertSame(PaymentFailureReasonEnum::DIRECTORY_UNAVAILABLE->value, $log->failure_reason);
     }
 
+    public function testAGenericGatewayCodeIsReplacedByTheReasonInTheErrorBody(): void
+    {
+        $payment = $this->createPayment();
+        $payment->forceFill([
+            'metadata' => [
+                'data' => [],
+                'echopay_error' => ['data' => ['reason' => 'INVALID_ACCOUNT']],
+                'echopay_error_message' => 'Cannot setup payer',
+            ],
+        ])->saveQuietly();
+        $log = $this->unclassifiedLog(
+            $payment,
+            'payment_error',
+            'EchoPayException',
+            null,
+            ['stage' => 'setup']
+        );
+
+        $this->artisan('kanvas-souk:classify-payment-failures')->assertSuccessful();
+
+        $log = $log->fresh();
+        $this->assertSame(PaymentFailureSourceEnum::ISSUER->value, $log->failure_source);
+        $this->assertSame(PaymentFailureReasonEnum::INVALID_CARD_DATA->value, $log->failure_reason);
+    }
+
     public function testThePaymentEnrollmentNeverShadowsARiskDecisionLog(): void
     {
         $payment = $this->createPayment();
