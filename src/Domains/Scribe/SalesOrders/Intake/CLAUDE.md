@@ -191,6 +191,16 @@ Getting to confirm:
 - **A line to add, change or remove.** `adjust_customer_po_lines`, never `update_customer_order`.
 - **A price or quantity.** Scribe's `resolve_po_difference` records how it was settled; the seller's own
   decision ("billed at our price") is an answer, with no written reply from the customer needed.
+- **Which price a line is billed at is an argument, never the answer's text.** `price: CUSTOMER` on
+  `resolveScribeSalesOrderDifference(s)` (`DifferencePriceEnum`, the tool's `price`) rewrites each named
+  `line_N_unit_price` line at `match.requested_each_price`, recomputes its total and the order's, and keeps ours in
+  `match.our_price`; `OURS` changes no line. Only while the PO is Received. The written answer alone changed nothing:
+  SO-6 on beta was confirmed at our prices with every line saying "use customer price". A price of 0 is refused: a
+  PO printed with $0.00 (Shopify, no costs filled in) opens a price difference on every line and is not asking for
+  free goods. With no keys named, a price answer settles every open price difference and nothing else.
+  A quantity change re-prices the line through the matcher (at ours), so `AdjustCustomerPoLinesAction` bills a
+  line marked `price_billed = customer` at the customer's price again (`ChangesCustomerPoLines::billAtTheCustomersPrice()`).
+  A new way of rewriting a priced line does the same.
 - **Missing PO number or date.** The intake takes ours: the SO number, and the day it arrived
   (`RegisterCustomerPoAction(referenceFromSystem: true)`).
 

@@ -14,6 +14,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoQuoteTool;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\SalesOrders\Actions\ConfirmSalesOrderAction;
+use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferenceAction;
+use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\CreateClientOrderFromSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
@@ -80,6 +82,80 @@ class ConfirmCustomerPoTest extends TestCase
         $salesOrder = $salesOrder->fresh();
         $this->assertSame($clientOrder->getId(), (int) $salesOrder->order_id);
         $this->assertSame('EST-' . $clientOrder->getId(), $salesOrder->get(CreateClientOrderFromSalesOrderAction::QUOTE_FIELD)['number']);
+    }
+
+    public function testTheCustomersPriceIsWhatTheClientOrderAndTheQuoteCarry(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->receive([[$black->barcode, 'Black', 6, '2.50', '15.00']]);
+        $this->assertSame(['line_1_unit_price'], $salesOrder->openDifferenceKeys());
+        $this->assertSame(17.40, (float) $salesOrder->order_total, 'Our price until someone decides.');
+
+        $salesOrder = new ResolveSalesOrderDifferenceAction(
+            order: $salesOrder,
+            key: 'line_1_unit_price',
+            resolution: null,
+            price: DifferencePriceEnum::CUSTOMER,
+        )->execute()->fresh();
+
+        $line = $salesOrder->lines()->sole();
+        $this->assertSame(2.50, (float) $line->unit_price);
+        $this->assertSame(15.00, (float) $line->line_total);
+        $this->assertSame('2.9', $line->match['our_price']);
+        $this->assertSame(15.00, (float) $salesOrder->order_total);
+        $this->assertSame('Billed at the customer\'s price', $salesOrder->review['differences'][0]['resolution']);
+
+        Queue::fake();
+        new ConfirmSalesOrderAction($salesOrder, feasibilityConfirmed: true)->execute();
+        $clientOrder = new CreateClientOrderFromSalesOrderAction($salesOrder->fresh())->execute();
+
+        $this->assertSame(2.50, (float) $clientOrder->items()->sole()->unit_price_net_amount);
+        $this->assertSame(
+            [['order_id' => $clientOrder->getId(), 'client_id' => $this->clientCompany->getId()]],
+            FakeErpCatalog::$quotes
+        );
+    }
+
+    public function testAPoPrintedAtZeroIsNeverBilledAtTheCustomersPrice(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->receive([[$black->barcode, 'Black', 6, '0.00', '0.00']]);
+        $open = $salesOrder->openDifferenceKeys();
+        $this->assertContains('line_1_unit_price', $open);
+
+        try {
+            new ResolveSalesOrderDifferenceAction(
+                order: $salesOrder,
+                key: 'line_1_unit_price',
+                resolution: null,
+                price: DifferencePriceEnum::CUSTOMER,
+            )->execute();
+            $this->fail('A price of 0 must not be billed.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('shows no price (0)', $e->getMessage());
+        }
+
+        $salesOrder = $salesOrder->fresh();
+        $this->assertSame(17.40, (float) $salesOrder->order_total);
+        $this->assertSame($open, $salesOrder->openDifferenceKeys(), 'Nothing is recorded either.');
+    }
+
+    public function testAPriceAnswerIsRefusedOnceThePoIsConfirmed(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->receive([[$black->barcode, 'Black', 6, '2.50', '15.00']]);
+        new ResolveSalesOrderDifferenceAction($salesOrder, 'line_1_unit_price', 'Billed at our price')->execute();
+        Queue::fake();
+        new ConfirmSalesOrderAction($salesOrder->fresh(), feasibilityConfirmed: true)->execute();
+
+        $this->expectExceptionMessage('Only a customer PO still being reviewed can be changed this way.');
+
+        new ResolveSalesOrderDifferenceAction(
+            order: $salesOrder->fresh(),
+            key: 'line_1_unit_price',
+            resolution: null,
+            price: DifferencePriceEnum::CUSTOMER,
+        )->execute();
     }
 
     public function testWithNoErpAConfirmedPoGetsOneDraftInvoiceAtTheConfirmedPrices(): void

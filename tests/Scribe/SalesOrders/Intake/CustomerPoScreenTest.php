@@ -263,6 +263,95 @@ class CustomerPoScreenTest extends TestCase
         );
     }
 
+    public function testAPriceAnswerFromTheScreenRewritesTheLineAndTheTotal(): void
+    {
+        $black = $this->variant('4511338002490');
+        $blender = $this->variant('4511338002483');
+        $this->clientPrices([$black->barcode => 2.90, $blender->barcode => 3.10]);
+        $salesOrder = $this->submit([
+            ['upc' => $black->barcode, 'quantity' => 3, 'quantity_unit' => 'units', 'unit_price' => 3.50],
+            ['upc' => $blender->barcode, 'quantity' => 2, 'quantity_unit' => 'units', 'unit_price' => 3.50],
+            ['description' => 'Something we do not sell', 'quantity' => 1, 'quantity_unit' => 'unit'],
+        ]);
+        $priced = '
+            mutation ($id: ID!, $keys: [String!], $price: ScribeDifferencePrice) {
+                resolveScribeSalesOrderDifferences(id: $id, keys: $keys, price: $price) {
+                    order_total
+                    open_differences_count
+                    differences { key resolution }
+                    lines { unit_price line_total }
+                }
+            }';
+        $id = $salesOrder->getId();
+
+        $this->asSeller($priced, ['id' => $id, 'keys' => ['line_3_product'], 'price' => 'CUSTOMER'])
+            ->assertGraphQLErrorMessage(
+                'line_3_product is a line with no product: say which product it is, or drop the line.'
+            );
+
+        $customer = $this->asSeller($priced, ['id' => $id, 'keys' => ['line_1_unit_price'], 'price' => 'CUSTOMER'])
+            ->assertSuccessful()
+            ->json('data.resolveScribeSalesOrderDifferences');
+
+        $this->assertEqualsWithDelta(3.50, (float) $customer['lines'][0]['unit_price'], 0.0001);
+        $this->assertEqualsWithDelta(10.50, (float) $customer['lines'][0]['line_total'], 0.0001);
+        $this->assertEqualsWithDelta(
+            3.10,
+            (float) $customer['lines'][1]['unit_price'],
+            0.0001,
+            'An unnamed line keeps our price.'
+        );
+        $this->assertEqualsWithDelta(
+            10.50 + 6.20 + (float) $customer['lines'][2]['line_total'],
+            (float) $customer['order_total'],
+            0.0001
+        );
+
+        $ours = $this->asSeller($priced, ['id' => $id, 'price' => 'OURS'])
+            ->assertSuccessful()
+            ->json('data.resolveScribeSalesOrderDifferences');
+
+        $this->assertSame($customer['order_total'], $ours['order_total'], 'Our price changes nothing.');
+        $this->assertSame(1, $ours['open_differences_count'], 'A price answer settles prices only.');
+        $this->assertSame(
+            [
+                'line_1_unit_price' => 'Billed at the customer\'s price',
+                'line_2_unit_price' => 'Billed at our price',
+                'line_3_product' => null,
+            ],
+            array_column($ours['differences'], 'resolution', 'key')
+        );
+    }
+
+    public function testANewQuantityKeepsTheCustomersPriceAndAddsUpAgain(): void
+    {
+        $black = $this->variant('4511338002490');
+        $blender = $this->variant('4511338002483');
+        $this->clientPrices([$black->barcode => 2.90, $blender->barcode => 3.10]);
+        $salesOrder = $this->submit([
+            ['upc' => $black->barcode, 'quantity' => 3, 'quantity_unit' => 'units', 'unit_price' => 3.50],
+            ['upc' => $blender->barcode, 'quantity' => 2, 'quantity_unit' => 'units', 'unit_price' => 3.10],
+        ]);
+        $this->asSeller(
+            'mutation ($id: ID!) {
+                resolveScribeSalesOrderDifference(id: $id, key: "line_1_unit_price", price: CUSTOMER) { id }
+            }',
+            ['id' => $salesOrder->getId()]
+        )->assertSuccessful();
+
+        $adjusted = $this->asSeller(self::ADJUST, [
+            'id' => $salesOrder->getId(),
+            'operations' => [['op' => 'UPDATE', 'line' => 1, 'quantity' => 6]],
+        ])->assertSuccessful()->json('data.adjustScribeCustomerPoLines');
+
+        $line = $adjusted['lines'][0];
+        $this->assertEqualsWithDelta(6.0, (float) $line['quantity'], 0.0001);
+        $this->assertEqualsWithDelta(3.50, (float) $line['unit_price'], 0.0001, 'Still the customer\'s price.');
+        $this->assertSame('customer', $line['match']['price_billed']);
+        $this->assertSame('2.9', $line['match']['our_price']);
+        $this->assertEqualsWithDelta(6 * 3.50 + 2 * 3.10, (float) $adjusted['order_total'], 0.0001);
+    }
+
     public function testLinesAreAddedChangedAndRemovedInOneGo(): void
     {
         $black = $this->variant('4511338002490');
