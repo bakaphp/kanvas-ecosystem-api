@@ -82,6 +82,33 @@ final class HubSpotConnectionTest extends TestCase
         $this->assertSame('the-nonce', $query['state']);
     }
 
+    public function test_an_app_with_its_own_hubspot_app_connects_through_it_without_the_server_one(): void
+    {
+        config(['services.hubspot.client_id' => null, 'services.hubspot.client_secret' => null]);
+        $this->kanvasApp->set(ConfigurationEnum::CLIENT_ID->value, 'own-client');
+        $this->kanvasApp->set(ConfigurationEnum::CLIENT_SECRET->value, 'own-secret');
+
+        $url = new HubSpotOAuthProvider()->getAuthorizationUrl(
+            $this->receiverOf($this->saveHubSpot()),
+            $this->kanvasApp,
+            new Request(),
+            'the-nonce'
+        );
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+
+        $this->assertSame('own-client', $query['client_id']);
+        $this->assertSame('oauth crm.objects.deals.read', $query['scope']);
+    }
+
+    public function test_saving_without_a_hubspot_app_anywhere_says_where_to_set_one(): void
+    {
+        config(['services.hubspot.client_id' => null]);
+
+        $this->saveHubSpotRequest()->assertGraphQLErrorMessage(
+            'HubSpot is not configured for this app: set the app setting hubspot_client_id or services.hubspot.client_id on the server.'
+        );
+    }
+
     public function test_consent_sets_the_whole_connection_up_and_activates_it(): void
     {
         $row = $this->connectHubSpot(hubId: 4242);

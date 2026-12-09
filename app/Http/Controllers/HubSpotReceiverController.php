@@ -11,16 +11,21 @@ use Illuminate\Routing\Controller as BaseController;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\HubSpot\Actions\EnsureHubSpotEventsReceiverAction;
 use Kanvas\Connectors\HubSpot\Actions\StoreHubSpotEventsAction;
+use Kanvas\Connectors\HubSpot\Enums\ConfigurationEnum;
 use Kanvas\Connectors\HubSpot\Enums\SyncStateEnum;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnections;
+use Kanvas\Connectors\HubSpot\Support\HubSpotCredentials;
 use Kanvas\Connectors\HubSpot\Support\HubSpotSignature;
+use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 
 /**
- * The one URL Kanvas's HubSpot app posts every account's events to. Each event names its account
- * (`portalId`); the account's company gets its share on its own receiver.
+ * The one URL every HubSpot app Kanvas connects through posts its accounts' events to. Each event names
+ * its account (`portalId`); an account's events are routed to its company only when the request is
+ * signed with the secret of the HubSpot app that account connected through, so one app's secret can
+ * never speak for another app's accounts.
  *
- * Unknown and disconnected accounts are acknowledged, not refused: HubSpot retries any non-2xx for a
- * day, and the reconciler catches a reconnected company up anyway.
+ * Unknown and disconnected accounts are acknowledged, not refused, when the shared app signed the
+ * request: HubSpot retries any non-2xx for a day, and the reconciler catches a reconnected company up.
  */
 class HubSpotReceiverController extends BaseController
 {
@@ -33,14 +38,42 @@ class HubSpotReceiverController extends BaseController
 
     public function store(Request $request): JsonResponse
     {
-        if (! HubSpotSignature::fromRequest($request)) {
-            return response()->json(['message' => 'Unauthorized'], 401);
+        $authentic = HubSpotSignature::fromRequest(
+            $request,
+            HubSpotCredentials::shared(ConfigurationEnum::CLIENT_SECRET)
+        );
+
+        foreach ($this->byAccount($request) as $hubId => $events) {
+            $integrationCompany = HubSpotConnections::forHub($hubId);
+
+            if ($integrationCompany === null) {
+                continue;
+            }
+
+            $app = Apps::getById((int) $integrationCompany->apps_id);
+
+            if (! HubSpotSignature::fromRequest($request, new HubSpotCredentials($app)->signingSecret())) {
+                continue;
+            }
+
+            $authentic = true;
+            $this->route($integrationCompany, $app, $events, $request);
         }
 
+        return $authentic
+            ? response()->json(['message' => 'Receiver processed'])
+            : response()->json(['message' => 'Unauthorized'], 401);
+    }
+
+    /**
+     * @return array<int, list<array<string, mixed>>> account id => its events
+     */
+    private function byAccount(Request $request): array
+    {
         $events = json_decode($request->getContent(), true);
 
         if (! is_array($events) || ! array_is_list($events)) {
-            return response()->json(['message' => 'Receiver processed']);
+            return [];
         }
 
         $byAccount = [];
@@ -51,28 +84,22 @@ class HubSpotReceiverController extends BaseController
             }
         }
 
-        foreach ($byAccount as $hubId => $accountEvents) {
-            $this->route($hubId, $accountEvents, $request);
-        }
-
-        return response()->json(['message' => 'Receiver processed']);
+        return $byAccount;
     }
 
     /**
      * @param list<array<string, mixed>> $events
      */
-    private function route(int $hubId, array $events, Request $request): void
-    {
-        $integrationCompany = HubSpotConnections::forHub($hubId);
-
-        $routed = $integrationCompany !== null
-            && in_array($integrationCompany->getSyncState(), self::ROUTED_STATES, true);
-
-        if (! $routed) {
+    private function route(
+        IntegrationsCompany $integrationCompany,
+        Apps $app,
+        array $events,
+        Request $request
+    ): void {
+        if (! in_array($integrationCompany->getSyncState(), self::ROUTED_STATES, true)) {
             return;
         }
 
-        $app = Apps::getById((int) $integrationCompany->apps_id);
         $this->overwriteAppService($app);
 
         $receiver = new EnsureHubSpotEventsReceiverAction($integrationCompany, $app)->find();

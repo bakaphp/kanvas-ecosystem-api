@@ -9,6 +9,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\HubSpot\Exceptions\HubSpotApiException;
 use Kanvas\Exceptions\ValidationException;
@@ -34,6 +35,7 @@ final class HubSpotClient
 
     public function __construct(
         public readonly Companies $company,
+        public readonly Apps $app,
         public readonly int $hubId,
     ) {
     }
@@ -46,7 +48,11 @@ final class HubSpotClient
             throw new ValidationException('HubSpot is not connected for this company yet.');
         }
 
-        return new self($integrationCompany->company, $hubId);
+        return new self(
+            $integrationCompany->company,
+            Apps::getById((int) $integrationCompany->apps_id),
+            $hubId
+        );
     }
 
     public function links(): HubSpotLink
@@ -146,7 +152,7 @@ final class HubSpotClient
         array $options,
         bool $idempotent = true
     ): array {
-        $token = new HubSpotTokenStore($this->company)->accessToken();
+        $token = new HubSpotTokenStore($this->company, $this->app)->accessToken();
 
         $response = Redis::throttle('hubspot-api:' . $this->hubId)
             ->allow(self::REQUESTS_PER_WINDOW)

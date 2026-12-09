@@ -23,7 +23,7 @@ class MessageNotificationTextService
      */
     public function notificationText(): string
     {
-        return $this->get((string) $this->engagement->stageMessage->message_notification);
+        return $this->get((string) $this->engagement->stageMessage?->message_notification);
     }
 
     /**
@@ -31,7 +31,7 @@ class MessageNotificationTextService
      */
     public function cardText(): string
     {
-        return $this->get((string) $this->engagement->stageMessage->message);
+        return $this->get((string) $this->engagement->stageMessage?->message);
     }
 
     /**

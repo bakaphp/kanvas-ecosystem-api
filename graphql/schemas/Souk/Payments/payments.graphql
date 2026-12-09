@@ -22,10 +22,104 @@ type PaymentLog @model(class: "Kanvas\\Souk\\Payments\\Models\\PaymentLogs") {
     error_message: String
     processor_response_code: String
     response_insight: String
+    failure_source: PaymentFailureSource @paymentFailureField
+    failure_step: PaymentFailureStep @paymentFailureField
+    failure_reason: PaymentFailureReason @paymentFailureField
+    three_ds: PaymentThreeDsDetail
+        @paymentFailureField
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\Payments\\PaymentLogThreeDsResolver"
+        )
     metadata: Mixed
     created_at: String!
     updated_at: String
     is_deleted: Boolean!
+}
+
+enum PaymentFailureSource {
+    ISSUER @enum(value: "issuer")
+    CARD_NETWORK @enum(value: "card_network")
+    RISK_RULES @enum(value: "risk_rules")
+    GATEWAY @enum(value: "gateway")
+    PLATFORM @enum(value: "platform")
+    UNKNOWN @enum(value: "unknown")
+}
+
+enum PaymentFailureStep {
+    SETUP @enum(value: "setup")
+    DIRECTORY @enum(value: "directory")
+    AUTHENTICATION @enum(value: "authentication")
+    RISK_DECISION @enum(value: "risk_decision")
+    AUTHORIZATION @enum(value: "authorization")
+    CAPTURE @enum(value: "capture")
+    REVERSAL @enum(value: "reversal")
+}
+
+enum PaymentFailureReason {
+    INSUFFICIENT_FUNDS @enum(value: "insufficient_funds")
+    CARD_DECLINED @enum(value: "card_declined")
+    EXPIRED_CARD @enum(value: "expired_card")
+    INVALID_CARD_DATA @enum(value: "invalid_card_data")
+    CARD_NOT_ENABLED_ONLINE @enum(value: "card_not_enabled_online")
+    LIMIT_EXCEEDED @enum(value: "limit_exceeded")
+    CARD_NOT_ENROLLED @enum(value: "card_not_enrolled")
+    DIRECTORY_UNAVAILABLE @enum(value: "directory_unavailable")
+    AUTHENTICATION_FAILED @enum(value: "authentication_failed")
+    AUTHENTICATION_INCONCLUSIVE @enum(value: "authentication_inconclusive")
+    AUTHENTICATION_ABANDONED @enum(value: "authentication_abandoned")
+    ECI_NOT_ACCEPTED @enum(value: "eci_not_accepted")
+    FRAUD_RULE @enum(value: "fraud_rule")
+    HELD_FOR_REVIEW @enum(value: "held_for_review")
+    GATEWAY_ERROR @enum(value: "gateway_error")
+    GATEWAY_UNCONFIRMED @enum(value: "gateway_unconfirmed")
+    VELOCITY_LIMIT @enum(value: "velocity_limit")
+    PLATFORM_ERROR @enum(value: "platform_error")
+    POST_AUTHORIZATION_ERROR @enum(value: "post_authorization_error")
+    UNCLASSIFIED @enum(value: "unclassified")
+}
+
+type PaymentFailureSourceCount {
+    source: PaymentFailureSource!
+    count: Int!
+    percentage: Float!
+}
+
+type PaymentThreeDsDetail {
+    veres_enrolled: String
+    directory_error_code: String
+    directory_error_message: String
+    pares_status: String
+    trans_status_reason: String
+    authentication_result: String
+    eci: String
+    decision_status: String
+    decision_reason: String
+    processor_response_code: String
+}
+
+type PaymentFailureStepCount {
+    step: PaymentFailureStep!
+    count: Int!
+    percentage: Float!
+}
+
+type PaymentFailureReasonCount {
+    source: PaymentFailureSource!
+    step: PaymentFailureStep
+    reason: PaymentFailureReason!
+    count: Int!
+    percentage: Float!
+}
+
+type PaymentFailureSummary {
+    payments_total: Int!
+    payments_paid: Int!
+    payments_failed: Int!
+    customers_tried: Int!
+    customers_paid: Int!
+    by_source: [PaymentFailureSourceCount!]!
+    by_step: [PaymentFailureStepCount!]!
+    by_reason: [PaymentFailureReasonCount!]!
 }
 
 enum RefundReason {
@@ -81,6 +175,11 @@ type Payment @model(class: "Kanvas\\Souk\\Payments\\Models\\Payments") {
     authorization_code: String
     metadata: Mixed
     payment_logs: [PaymentLog!] @hasMany(relation: "paymentLogs")
+    last_failure: PaymentLog
+        @paymentFailureField
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\Payments\\PaymentLastFailureResolver"
+        )
     refunds: [PaymentRefund!]! @hasMany(relation: "refunds")
     created_at: String!
     updated_at: String
@@ -340,6 +439,7 @@ extend type Query @guard {
                     "payable_type"
                     "payment_methods_id"
                     "status"
+                    "processor"
                     "amount"
                     "currency"
                     "payment_date"
@@ -347,6 +447,12 @@ extend type Query @guard {
                     "updated_at"
                 ]
             )
+        failure_source: PaymentFailureSource
+            @builder(method: "App\\GraphQL\\Souk\\Builders\\PaymentLastFailureFilter@source")
+        failure_step: PaymentFailureStep
+            @builder(method: "App\\GraphQL\\Souk\\Builders\\PaymentLastFailureFilter@step")
+        failure_reason: PaymentFailureReason
+            @builder(method: "App\\GraphQL\\Souk\\Builders\\PaymentLastFailureFilter@reason")
         hasOrder: _
             @whereConditions(
                 columns: [
@@ -476,4 +582,16 @@ enum SortOrder {
 input PaymentMethodWhereInput {
     users_id: Int
     # Add other filterable fields here
+}
+
+extend type Query @guard {
+    paymentFailureSummary(
+        from: Date!
+        to: Date!
+        order_type_id: ID
+        processor: String
+    ): PaymentFailureSummary!
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\Payments\\PaymentFailureSummaryQuery"
+        )
 }

@@ -109,6 +109,19 @@ final class HubSpotInboundTest extends TestCase
         Queue::assertPushed(SyncHubSpotObjectJob::class, fn (SyncHubSpotObjectJob $job): bool => $job->objectTypeId === ObjectTypeEnum::CALL->value && $job->objectId === '55');
     }
 
+    public function test_an_account_on_an_app_with_its_own_hubspot_app_only_takes_events_signed_by_it(): void
+    {
+        Queue::fake([SyncHubSpotObjectJob::class]);
+        $this->kanvasApp->set(ConfigurationEnum::CLIENT_SECRET->value, 'own-secret');
+        $events = [['portalId' => self::HUB, 'subscriptionType' => 'deal.propertyChange', 'objectId' => 901]];
+
+        $this->deliver($events, 'kanvas-secret')->assertOk();
+        Queue::assertNotPushed(SyncHubSpotObjectJob::class);
+
+        $this->deliver($events, 'own-secret')->assertOk();
+        Queue::assertPushed(SyncHubSpotObjectJob::class, 1);
+    }
+
     public function test_an_unsigned_delivery_and_a_direct_post_to_the_company_receiver_are_refused(): void
     {
         $this->call('POST', self::ENDPOINT, [], [], [], ['CONTENT_TYPE' => 'application/json'], '[]')->assertStatus(401);
@@ -123,7 +136,7 @@ final class HubSpotInboundTest extends TestCase
             ['subscriptionType' => 'deal.propertyChange', 'objectId' => 1, 'changeSource' => 'INTEGRATION', 'sourceId' => '777'],
             ['subscriptionType' => 'deal.deletion', 'objectId' => 2, 'changeSource' => 'INTEGRATION', 'sourceId' => '777'],
             ['subscriptionType' => 'contact.propertyChange', 'objectId' => 3, 'changeSource' => 'CRM_UI', 'sourceId' => 'userId:12'],
-        ]);
+        ], '777');
 
         $this->assertSame(['2', '3'], array_column($objects, 'id'));
     }
@@ -323,11 +336,11 @@ final class HubSpotInboundTest extends TestCase
     /**
      * @param list<array<string, mixed>> $events
      */
-    private function deliver(array $events)
+    private function deliver(array $events, string $secret = 'kanvas-secret')
     {
         $body = json_encode($events);
         $timestamp = (string) (int) floor(microtime(true) * 1000);
-        $signature = base64_encode(hash_hmac('sha256', 'POST' . self::ENDPOINT . $body . $timestamp, 'kanvas-secret', true));
+        $signature = base64_encode(hash_hmac('sha256', 'POST' . self::ENDPOINT . $body . $timestamp, $secret, true));
 
         return $this->call('POST', self::ENDPOINT, [], [], [], [
             'CONTENT_TYPE' => 'application/json',

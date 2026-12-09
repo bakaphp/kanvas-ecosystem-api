@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\HubSpot\Webhooks;
 use Illuminate\Http\Request;
 use Kanvas\Connectors\HubSpot\Jobs\SyncHubSpotObjectJob;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnections;
+use Kanvas\Connectors\HubSpot\Support\HubSpotCredentials;
 use Kanvas\Connectors\HubSpot\Support\HubSpotEvents;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
@@ -45,7 +46,10 @@ final class HubSpotEventsWebhookJob extends ProcessWebhookJob
         }
 
         $events = (array) ($this->webhookRequest->payload[self::PAYLOAD_KEY] ?? []);
-        $objects = HubSpotEvents::byObject(array_values(array_filter($events, 'is_array')));
+        $objects = HubSpotEvents::byObject(
+            array_values(array_filter($events, 'is_array')),
+            new HubSpotCredentials($this->receiver->app)->appId()
+        );
 
         foreach ($objects as $object) {
             SyncHubSpotObjectJob::dispatch(

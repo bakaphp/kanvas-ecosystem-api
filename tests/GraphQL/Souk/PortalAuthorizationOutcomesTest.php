@@ -110,6 +110,12 @@ class PortalAuthorizationOutcomesTest extends PortalMockFlowCase
         $this->assertSame('Decline - Insufficient funds in the account.', $log->error_message);
         $this->assertSame('51', $log->processor_response_code);
         $this->assertSame('ISSUER_CANNOT_APPROVE_AT_THIS_TIME', $log->response_insight);
+        $this->assertSame('INSUFFICIENT_FUND', $log->metadata['three_ds']['decision_reason']);
+        $this->assertSame('51', $log->metadata['three_ds']['processor_response_code']);
+        $this->assertSame('Y', $log->metadata['three_ds']['pares_status']);
+        $this->assertSame('issuer', $log->failure_source);
+        $this->assertSame('authorization', $log->failure_step);
+        $this->assertSame('insufficient_funds', $log->failure_reason);
         $this->assertCount(0, $reported);
     }
 
@@ -235,6 +241,11 @@ class PortalAuthorizationOutcomesTest extends PortalMockFlowCase
         $log = $this->logsOf($paymentId, '3ds_authorize_declined')->firstOrFail();
         $this->assertSame($expectedErrorCode, $log->error_code);
         $this->assertTrue($log->metadata['hold_reversed']);
+        $this->assertSame($gatewayStatus, $log->metadata['three_ds']['decision_status']);
+        $this->assertSame(
+            $gatewayStatus === 'PARTIAL_AUTHORIZED' ? 'issuer' : 'risk_rules',
+            $log->failure_source
+        );
     }
 
     public static function holdStatuses(): array

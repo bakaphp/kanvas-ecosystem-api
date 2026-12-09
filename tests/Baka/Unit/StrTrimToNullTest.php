@@ -55,4 +55,16 @@ final class StrTrimToNullTest extends TestCase
         $this->assertNull(Str::trimmedStringOrNull(42));
         $this->assertNull(Str::trimmedStringOrNull(true));
     }
+
+    public function testTrimmedScalarOrNullKeepsNumbersAndDropsStructures(): void
+    {
+        $this->assertSame('51', Str::trimmedScalarOrNull(51));
+        $this->assertSame('0', Str::trimmedScalarOrNull(0));
+        $this->assertSame('05', Str::trimmedScalarOrNull(' 05 '));
+        $this->assertSame('1', Str::trimmedScalarOrNull(true));
+        $this->assertNull(Str::trimmedScalarOrNull(false));
+        $this->assertNull(Str::trimmedScalarOrNull('   '));
+        $this->assertNull(Str::trimmedScalarOrNull(null));
+        $this->assertNull(Str::trimmedScalarOrNull(['51']));
+    }
 }
