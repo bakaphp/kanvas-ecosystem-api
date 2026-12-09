@@ -131,6 +131,7 @@ class PullLookupDataFromIntrasAction
             ]);
 
             $eventClass->set(CustomFieldEnum::INTRAS_EVENT_ID->value, $row->id);
+            $this->syncColor($eventClass, $row->color);
             $count++;
         }
 
@@ -175,6 +176,7 @@ class PullLookupDataFromIntrasAction
             ]);
 
             $eventCategory->set(CustomFieldEnum::INTRAS_EVENT_ID->value, $row->id);
+            $this->syncColor($eventCategory, $row->color);
             $count++;
         }
 
@@ -202,6 +204,23 @@ class PullLookupDataFromIntrasAction
         }
 
         return $count;
+    }
+
+    /**
+     * The calendar paints a version with its category's color, falling back to its class's. A color
+     * cleared in SIPGO must be deleted here, not stored empty, or the category would never fall back.
+     */
+    protected function syncColor(EventClass|EventCategory $model, ?string $color): void
+    {
+        $color = Str::trimToNull($color);
+
+        if ($color === null) {
+            $model->del(CustomFieldEnum::COLOR->value);
+
+            return;
+        }
+
+        $model->set(CustomFieldEnum::COLOR->value, $color);
     }
 
     protected function findByIntrasId(string $modelClass, ?int $intrasId): mixed

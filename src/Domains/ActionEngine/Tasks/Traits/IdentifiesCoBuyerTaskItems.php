@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\ActionEngine\Tasks\Traits;
 
+use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Tasks\Models\TaskListItem;
 
 /**
@@ -16,6 +17,11 @@ use Kanvas\ActionEngine\Tasks\Models\TaskListItem;
 trait IdentifiesCoBuyerTaskItems
 {
     protected const CO_BUYER_CONFIG_STEP_TYPE = 'cobuyer-picker';
+
+    /** Verbs whose task items split into main-buyer vs co-buyer; add new ones here. */
+    protected const COBUYER_AWARE_VERBS = [
+        ActionEnum::ID_VERIFICATION->value,
+    ];
 
     protected function taskItemHasCoBuyerStep(TaskListItem $item): bool
     {

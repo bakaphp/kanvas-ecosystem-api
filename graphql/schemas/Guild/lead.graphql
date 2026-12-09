@@ -274,7 +274,7 @@ extend type Query @guard {
                     "pipeline_id"
                     "pipeline_stage_id"
                     "people_id"
-                    "lead_types_id"
+                    "leads_types_id"
                     "status"
                     "is_published"
                     "created_at"

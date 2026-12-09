@@ -87,6 +87,8 @@ final class MicrosoftIntegrationsTest extends TestCase
 
         $this->assertSame($appFirst['oauth_url'], $appSecond['oauth_url']);
         $this->assertNotSame($appFirst['oauth_url'], $company['oauth_url']);
+        $this->assertNull($company['sync_state']);
+        $this->assertSame([], $company['sync_issues']);
 
         $appReceiver = $this->receiverOf($appFirst);
         $companyReceiver = $this->receiverOf($company);
@@ -324,7 +326,7 @@ final class MicrosoftIntegrationsTest extends TestCase
     }
 
     /**
-     * @return array{id: string, oauth_url: string|null}
+     * @return array{id: string, oauth_url: string|null, sync_state: string|null, sync_issues: list<string>}
      */
     private function save(Integrations $integration, array $config): array
     {
@@ -338,6 +340,8 @@ final class MicrosoftIntegrationsTest extends TestCase
                 integrationCompany(input: $input) {
                     id
                     oauth_url
+                    sync_state
+                    sync_issues
                 }
             }
         ', [

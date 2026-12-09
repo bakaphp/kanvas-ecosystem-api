@@ -86,8 +86,6 @@ class EngagementRepository
         string $stage,
         string $order = 'DESC'
     ): Builder {
-        $order = strtoupper($order) === 'ASC' ? 'ASC' : 'DESC';
-
         $companyAction = CompanyAction::getByAction(
             Action::getBySlug($actionSlug, $lead->company),
             $lead->company,
@@ -103,8 +101,34 @@ class EngagementRepository
                 ->where('slug', $stage)
                 ->firstOrFail();
 
+        return self::leadStageQuery($lead, $engagementStage->getId(), $order);
+    }
+
+    /**
+     * Unlike findEngagementForLeadBuilder, it keeps to the one company action (another action can share
+     * its pipeline) and answers null instead of throwing when the action has no pipeline or no such stage.
+     */
+    public static function findLeadEngagementForCompanyAction(
+        Lead $lead,
+        CompanyAction $companyAction,
+        string $stage,
+        string $order = 'DESC'
+    ): ?Engagement {
+        $stageId = $companyAction->pipeline?->stages()->where('slug', $stage)->value('id');
+
+        if ($stageId === null) {
+            return null;
+        }
+
+        return self::leadStageQuery($lead, (int) $stageId, $order)
+            ->where('companies_actions_id', $companyAction->getId())
+            ->first();
+    }
+
+    private static function leadStageQuery(Lead $lead, int $stageId, string $order): Builder
+    {
         return Engagement::query()->where('leads_id', $lead->getId())
-            ->where('pipelines_stages_id', $engagementStage->getId())
+            ->where('pipelines_stages_id', $stageId)
             ->fromApp($lead->app)
             ->fromCompany($lead->company)
             ->notDeleted()
