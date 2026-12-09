@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Concerns;
 
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -36,6 +37,12 @@ trait PostsSessionActivity
         }
 
         $this->postToPlan($session, '🔧 ' . $text, 'coding_progress');
+
+        // The person watching an attended job follows it through these notes, the way the opencode
+        // console shows them: its own words, as they come.
+        if ($session->isAttended()) {
+            $this->postToChat($session, $text);
+        }
     }
 
     protected function postQuestion(AgentTaskSession $session, HarnessQuestion $question): void
@@ -79,7 +86,7 @@ trait PostsSessionActivity
     /** A task run is a chat nobody types into: an ask left there is never answered. */
     private function somebodyIsInTheChat(AgentTaskSession $session): bool
     {
-        return $session->isChat() && ! $session->isTaskRun();
+        return $session->isAttended() || ($session->isChat() && ! $session->isTaskRun());
     }
 
     /**
@@ -165,18 +172,58 @@ trait PostsSessionActivity
      * Into the conversation a coding chat answers to, as the agent, through the plan's origin — the
      * same transcript + broadcast + connector path a finished job's report takes.
      */
-    protected function postToChat(AgentTaskSession $session, string $content): void
+    /**
+     * Name and link per file, in the message text itself: a conversation relayed to a connector (Slack,
+     * email) carries text only, and an attachment alone would never reach it.
+     *
+     * @param list<Filesystem> $files
+     */
+    protected function fileLines(string $heading, array $files): string
+    {
+        if ($files === []) {
+            return '';
+        }
+
+        return "\n\n" . $heading . ":\n" . implode("\n", array_map(
+            static fn (Filesystem $file): string => '· ' . $file->name . ' — ' . $file->url,
+            $files
+        ));
+    }
+
+    /**
+     * As real attachments, so the files show in the thread and not only as links. One field per kind
+     * (`output`, `screenshot`), whether the files arrive mid-job or at the end.
+     *
+     * @param list<Filesystem> $files
+     */
+    protected function attachFiles(?Message $message, array $files, string $fieldName): void
+    {
+        if ($message === null) {
+            return;
+        }
+
+        foreach ($files as $file) {
+            try {
+                $message->addFile($file, $fieldName);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+    }
+
+    protected function postToChat(AgentTaskSession $session, string $content): ?Message
     {
         try {
             /** @var Plan|null $plan */
             $plan = $session->plan;
 
             if ($plan === null) {
-                return;
+                return null;
             }
 
             $this->bindChatOrigin($session, $plan);
-            $this->alsoPostToOriginConversation(
+
+            return $this->alsoPostToOriginConversation(
                 plan: $plan,
                 body: $content,
                 verb: 'coding_chat',
@@ -184,6 +231,8 @@ trait PostsSessionActivity
             );
         } catch (Throwable $e) {
             report($e);
+
+            return null;
         }
     }
 
@@ -198,7 +247,7 @@ trait PostsSessionActivity
             return;
         }
 
-        $channelId = $session->chatSession?->channel_id;
+        $channelId = ($session->chatSession ?? $session->attendedSession)?->channel_id;
 
         if ($channelId === null) {
             return;

@@ -30,6 +30,8 @@ final readonly class FactoryStage
 
     private const string RELEASE_TITLE = 'Release: ';
 
+    private const string FIX_TITLE = 'Fix: ';
+
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
     /** Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person. */
@@ -300,16 +302,7 @@ final readonly class FactoryStage
         $ship = $lines . "\n\n" . $build
             . self::APP_QA . $designCheck . ' Save ' . ($needsDesign ? 'iOS and Android screenshots' : 'the test output')
             . ' with the QA report: the release pull request shows them. ' . self::landOnIntegration()
-            . ' The data comes from Kanvas, never '
-            . 'hard-coded or dummy data: a new kind of thing the app keeps is a Kanvas message with its own '
-            . 'message type (createMessage, the messages query, attachFileToMessage, tags), a single value is a '
-            . 'custom field. Never change kanvas-ecosystem-api yourself. When the Kanvas the app points at lacks '
-            . 'something the ticket needs (an API change not deployed yet, a message type an admin has to create), '
-            . 'that is a backend gap: build everything else, keep the screen in its unavailable state and land the '
-            . 'work so nothing is lost, but the ticket is NOT done. Start your reply with "BLOCKED — waiting on '
-            . 'backend", then name each gap and exactly what a person has to do about it: the ticket stays blocked '
-            . 'on the board until the backend landed and the feature was verified, and no release starts before '
-            . 'then.' . $quoted;
+            . ' ' . self::kanvasData('ticket') . $quoted;
 
         $shipStep = new FactoryStep('Ticket ' . $number . ' logic and landing: ' . $shortName, $ship, $builder);
 
@@ -353,10 +346,10 @@ final readonly class FactoryStage
             $notes !== null ? "The tickets of this stage, from the orchestrator:\n" . TaskDirectives::neutralize($notes) : null,
             '',
             'Steps:',
-            '1. Read `CLAUDE.md` and the specs on commits, pull requests and the changelog. This worktree may have started '
-                . 'from `develop`: run `git fetch origin` and `git reset --hard origin/' . $integration . '` (nothing of '
-                . 'yours is on it yet). Merge `origin/develop` into it so the pull request has no conflict. If the branch '
-                . 'has nothing `develop` lacks, reply that there is nothing to release and stop.',
+            '1. Read `CLAUDE.md` and the specs on commits, pull requests and the changelog. Run `git fetch origin` and '
+                . '`git merge origin/' . $integration . '` so the checkout has every landed ticket, then merge '
+                . '`origin/develop` into it so the pull request has no conflict. If the branch has nothing `develop` '
+                . 'lacks, reply that there is nothing to release and stop.',
             '2. Make sure no ticket\'s work was lost or overwritten when they were unified: every ticket branch of this '
                 . 'stage (the ones listed above; without a list, the `origin/ticket/*` branches whose commits are in this '
                 . 'history) is an ancestor of HEAD (`git merge-base --is-ancestor`); nothing is left of a conflict '
@@ -389,6 +382,110 @@ final readonly class FactoryStage
             'The unified app on `' . $integration . '` tested as a whole, then one pull request from it into `develop`.',
             [new FactoryStep('Release ' . $date . ': test the unified app, pull request into develop', $text, $builder)],
             self::RELEASE_TITLE . Str::escapeLike($repository) . ' into develop (%',
+        );
+    }
+
+    /**
+     * A change to an app that no ticket of its plan covers: a bug the person found, a value to change, a small
+     * addition asked in a chat. The builder makes it on a branch of its own in the app's checkout, runs the same
+     * QA a ticket runs and lands it, so "code it" never needs a ticket the plan does not have.
+     */
+    public static function fix(
+        Project $project,
+        string $repository,
+        string $shortName,
+        string $request
+    ): self {
+        $repository = self::folder($repository);
+        $shortName = self::required($shortName, 'fix short name');
+        $request = TaskDirectives::neutralize(self::required($request, 'request'));
+        $slug = TaskDirectives::branchSlug($shortName);
+
+        if ($slug === '') {
+            throw new ValidationException('The fix short name must name it in a few words, e.g. "reader agent id".');
+        }
+
+        $text = implode("\n", [
+            'Repo: ' . $repository,
+            'Branch: fix/' . $slug,
+            '',
+            'The person asked, in their words:',
+            $request,
+            '',
+            self::startFromIntegration() . ' Then make the change they asked for, and only that: find where it '
+                . 'lives in the code, change it, and add or update the tests that cover it. If what they asked is '
+                . 'not possible as stated, say why and what you did instead. ' . self::APP_QA . ' Save the test '
+                . 'output, and screenshots of any screen the change touches, with the QA report. '
+                . self::landOnIntegration() . ' ' . self::kanvasData('change'),
+        ]);
+
+        return new self(
+            $project,
+            self::FIX_TITLE . $shortName . ' (' . $repository . ')',
+            'A change outside the plan\'s tickets, made and tested on fix/' . $slug . ' and landed on `'
+                . self::INTEGRATION_BRANCH . '`.',
+            [new FactoryStep(self::FIX_TITLE . $shortName, $text, self::builder($project))],
+            self::FIX_TITLE . Str::escapeLike($shortName) . ' (' . Str::escapeLike($repository) . ')',
+        );
+    }
+
+    /** A fix lands like a ticket but is not one: nothing of the plan comes next because of it. */
+    public static function isFix(string $planTitle): bool
+    {
+        return str_starts_with($planTitle, self::FIX_TITLE);
+    }
+
+    /**
+     * A one-off job on an app's checkout outside the plan's tickets: run it, show it, check something on a
+     * device, take screenshots. Nothing in Kanvas can reach the Mac, so "run the app" is a builder step like
+     * any other. It changes nothing, so it runs on the integration branch, where the app's newest work is,
+     * without landing anything, and its reply is the answer.
+     */
+    public static function task(
+        Project $project,
+        string $repository,
+        string $request,
+        ?string $branch = null
+    ): self {
+        $repository = self::folder($repository);
+        $request = TaskDirectives::neutralize(self::required($request, 'request'));
+        $branch = Str::trimToNull((string) $branch);
+        $onBase = $branch === null || in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
+
+        $text = implode("\n", [
+            'Repo: ' . $repository,
+            'Branch: ' . ($onBase ? self::INTEGRATION_BRANCH : $branch),
+            '',
+            'The person asked, in their words:',
+            $request,
+            '',
+            'Steps:',
+            '1. ' . match (true) {
+                $branch === null => 'The checkout is on `' . self::INTEGRATION_BRANCH . '`, which holds what was built '
+                    . 'and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
+                    . '` exists, `git merge --ff-only origin/' . self::INTEGRATION_BRANCH . '`. Never push.',
+                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and '
+                    . '`git switch --detach origin/' . $branch . '`. When you are done, `git switch '
+                    . self::INTEGRATION_BRANCH . '` so the checkout is back where the app\'s work is. Never push.',
+                default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
+                    . 'to `origin/' . $branch . '`. Never push.',
+            },
+            '2. Do what the person asked. To run the app use `.kanvas/device app` (iOS and Android, or only the '
+                . 'platform they named) and leave it open; reach a screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
+                . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',
+            '3. Change no code, commit nothing, push nothing and open no pull request. If what they asked needs a '
+                . 'change, say what and where, and stop there: changes go through a ticket or a fix.',
+            '4. Reply with what you did and what you saw, a screenshot of each screen you were asked about on each '
+                . 'platform, and every error, warning or crash, word for word.',
+        ]);
+
+        $summary = Str::limit((string) Str::of($request)->before("\n")->squish(), 60);
+
+        return new self(
+            $project,
+            'Factory task (' . $repository . '): ' . $summary,
+            'A one-off job on ' . $repository . ' on the factory machine. It changes nothing; its reply is the answer.',
+            [new FactoryStep('On the factory Mac: ' . $summary, $text, self::builder($project))],
         );
     }
 
@@ -448,11 +545,26 @@ final readonly class FactoryStage
             . 'ran and the QA report.';
     }
 
+    /** What the app keeps lives in Kanvas, and what Kanvas lacks is a person's to add, never the builder's. */
+    private static function kanvasData(string $work): string
+    {
+        return 'The data comes from Kanvas, never hard-coded or dummy data: a new kind of thing the app keeps is a '
+            . 'Kanvas message with its own message type (createMessage, the messages query, attachFileToMessage, '
+            . 'tags), a single value is a custom field. Never change kanvas-ecosystem-api yourself. When the Kanvas '
+            . 'the app points at lacks something the ' . $work . ' needs (an API change not deployed yet, a message '
+            . 'type an admin has to create), that is a backend gap: build everything else, keep the screen in its '
+            . 'unavailable state and land the work so nothing is lost, but the ' . $work . ' is NOT done. Start your '
+            . 'reply with "BLOCKED — waiting on backend", then name each gap and exactly what a person has to do '
+            . 'about it: the ' . $work . ' stays blocked on the board until the backend landed and the feature was '
+            . 'verified, and no release starts before then.';
+    }
+
     private static function builder(Project $project): Agent
     {
         return FactoryProjectSettingEnum::builderFor($project) ?? throw new ValidationException(
-            'This project has no factory builder: set its `' . FactoryProjectSettingEnum::BUILDER_AGENT->value
-            . '` to an agent that works on the factory machine.'
+            'This project has no factory builder: set `' . FactoryProjectSettingEnum::BUILDER_AGENT->value
+            . '` to an agent that works on the factory machine, on the company (every app\'s project uses it) '
+            . 'or on this project.'
         );
     }
 

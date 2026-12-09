@@ -17,12 +17,12 @@ use Kanvas\Connectors\BrushCrazy\Support\CorrectionCutoff;
 use Kanvas\Connectors\BrushCrazy\Support\StudioContext;
 use Kanvas\Connectors\BrushCrazy\Webhooks\ProcessBrushCrazyWebhookJob;
 use Kanvas\Event\Themes\Models\ThemeArea;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
 use Tests\TestCase;
-use Throwable;
 
 /**
  * Serial: the cutover case writes an app setting, which lives in Redis and on `ecosystem` and is
@@ -127,15 +127,19 @@ final class DispatchBrushCrazyIncrementalImportCommandTest extends TestCase
         $this->kanvasApp->del(ConfigurationEnum::BRUSHCRAZY_DB_HOST->value);
         $this->kanvasApp->del(ConfigurationEnum::BRUSHCRAZY_DB_DATABASE->value);
 
-        $this->artisan('kanvas:brushcrazy-incremental')->assertExitCode(DispatchBrushCrazyIncrementalImportCommand::FAILURE);
+        // The mocked console binds its own OutputStyle in the container, so the nested import would
+        // write there and leave the buffer this command summarises empty.
+        $exitCode = $this->withoutMockingConsoleOutput()->artisan('kanvas:brushcrazy-incremental');
 
+        $this->assertSame(DispatchBrushCrazyIncrementalImportCommand::FAILURE, $exitCode);
         Exceptions::assertReported(
             fn (RuntimeException $e) => str_contains($e->getMessage(), 'failed for app ' . $this->kanvasApp->getId())
                 && str_contains($e->getMessage(), 'Import failed: ')
                 && ! str_contains($e->getMessage(), '#0 ')
         );
+        // assertReported matches the closure's parameter type against the exact class.
         Exceptions::assertReported(
-            fn (Throwable $e) => ! str_contains($e->getMessage(), 'failed for app ')
+            fn (ValidationException $e) => str_contains($e->getMessage(), 'database configuration is missing')
         );
     }
 

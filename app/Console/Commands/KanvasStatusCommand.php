@@ -39,6 +39,7 @@ class KanvasStatusCommand extends Command
         'ledger',
         'agent-runtime',
         'coding',
+        'coding-stream',
         'agent-chat',
         'agent-task-worker',
         'nervous-system-project',

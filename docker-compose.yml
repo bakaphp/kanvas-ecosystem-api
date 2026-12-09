@@ -116,6 +116,16 @@ services:
             - "-c"
             - "php artisan config:cache && exec php artisan queue:work
               --queue=coding --tries=3 --timeout=3750"
+    # One live browser job holds one worker for each ~50 s stream window, so replicas = jobs watched at once.
+    coding-stream-queue:
+        <<: *common-queue-settings
+        deploy:
+            replicas: 2
+        command:
+            - "sh"
+            - "-c"
+            - "php artisan config:cache && exec php artisan queue:work
+              --queue=coding-stream --tries=1 --timeout=120"
     product-enrichment-queue:
         <<: *common-queue-settings
         container_name: product-enrichment-queue

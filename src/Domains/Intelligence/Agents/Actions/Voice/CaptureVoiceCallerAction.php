@@ -5,13 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Actions\Voice;
 
 use Baka\Support\Str;
-use Kanvas\Companies\Models\Companies;
-use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleProfileAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
 use Kanvas\Guild\Customers\DataTransferObject\Contact;
 use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDto;
-use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\CreateLeadAction;
 use Kanvas\Guild\Leads\Actions\CreateLeadReceiverAction;
@@ -35,9 +32,10 @@ use function Sentry\captureException;
  * Voice data plane: capture the caller the agent is talking to.
  *
  * The first call records a People and no lead, so the caller is recognized next time; a lead is
- * opened once they qualify (qualifiesForLead()). A call summary is appended to the contact history
- * (the lead's, or the People's before there is one), which the next call and the lead's SMS agent
- * session read back. Best-effort: returns a result the LLM can speak; never throws.
+ * opened once they qualify (qualifiesForLead()). The person is the record of every call, lead or
+ * not: the call summary is appended to the person's contact history, which the next call and the
+ * lead's SMS agent session read back (ContactHistoryService::forLead() merges in the person's).
+ * Best-effort: returns a result the LLM can speak; never throws.
  */
 class CaptureVoiceCallerAction
 {
@@ -56,6 +54,7 @@ class CaptureVoiceCallerAction
         ?string $summary = null,
         private readonly bool $wantsAppointment = false,
         ?string $appointmentPreference = null,
+        private readonly ?int $peopleId = null,
     ) {
         $this->name = Str::trimToNull($name);
         $this->interest = Str::trimToNull($interest);
@@ -96,8 +95,13 @@ class CaptureVoiceCallerAction
         }
 
         $user = $company->getAiAgentUser() ?? $this->agent->user;
-        $existing = VoiceCallerLookupService::find($this->agent->app, $company, $this->phone);
-        $people = $existing ?? $this->createPeople($company, $user);
+        $existing = VoiceCallerLookupService::resolve(
+            $this->agent->app,
+            $company,
+            $this->phone,
+            $this->peopleId
+        );
+        $people = $existing ?? new CreateVoiceCallerPeopleAction($this->agent, $this->phone, $user)->execute();
         $this->saveCallerDetails($people);
 
         $lead = LeadsRepository::getPeopleActiveLead($people);
@@ -107,10 +111,12 @@ class CaptureVoiceCallerAction
         }
 
         // Only a summary marks the end of a conversation; interest-only mid-call
-        // captures would otherwise add several entries for one call.
+        // captures would otherwise add several entries for one call. Always on the person:
+        // a contact who never becomes a lead keeps a full history, and one who does keeps
+        // everything from before and after the promotion in one place.
         if ($this->summary !== null) {
             new ContactHistoryService()->record(
-                entity: $lead ?? $people,
+                entity: $people,
                 channel: 'voice',
                 direction: $this->direction,
                 summary: $this->buildContextInfo(),
@@ -139,28 +145,6 @@ class CaptureVoiceCallerAction
         $intent = $this->interested || $this->wantsAppointment;
 
         return $this->direction === 'outbound' ? $intent : ($isReturning || $intent);
-    }
-
-    private function createPeople(Companies $company, Users $user): People
-    {
-        $contactData = [[
-            'value' => $this->phone,
-            'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
-            'weight' => 100,
-        ]];
-
-        $dto = new PeopleDto(
-            app: $this->agent->app,
-            branch: $company->defaultBranch,
-            user: $user,
-            firstname: $this->phone, // placeholder until we learn a real name
-            contacts: Contact::collect($contactData, DataCollection::class),
-            address: Address::collect([], DataCollection::class),
-            lastname: '',
-            tags: ['voice-agent'],
-        );
-
-        return new CreatePeopleAction($dto)->execute();
     }
 
     private function saveCallerDetails(People $people): void

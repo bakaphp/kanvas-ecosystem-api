@@ -1,0 +1,227 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Connectors\HubSpot;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Kanvas\Connectors\HubSpot\Actions\PushNoteAction;
+use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotActivityAction;
+use Kanvas\Connectors\HubSpot\Enums\ConnectionConfigEnum;
+use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
+use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
+use Kanvas\Connectors\HubSpot\Importers\HubSpotDealsImporter;
+use Kanvas\Connectors\HubSpot\Jobs\ReconcileHubSpotConnectionJob;
+use Kanvas\Connectors\HubSpot\Jobs\SyncHubSpotObjectJob;
+use Kanvas\Connectors\HubSpot\Support\HubSpotPipelines;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
+use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
+use PHPUnit\Framework\Attributes\Group;
+use RuntimeException;
+use Tests\Connectors\HubSpot\Concerns\ConnectsHubSpot;
+use Tests\TestCase;
+
+#[Group('serial')]
+final class HubSpotImportAndActivitiesTest extends TestCase
+{
+    use ConnectsHubSpot;
+    use DatabaseTransactions;
+
+    private const int HUB = 4242;
+
+    protected $connectionsToTransact = [null, 'workflow', 'inventory', 'crm', 'social'];
+
+    private IntegrationsCompany $row;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpHubSpot();
+        $this->row = $this->connectHubSpot(self::HUB);
+    }
+
+    protected function tearDown(): void
+    {
+        $this->tearDownHubSpot();
+        parent::tearDown();
+    }
+
+    public function test_an_imported_deal_adopts_its_persons_single_open_lead_instead_of_creating_one(): void
+    {
+        $person = $this->person('carla@example.test');
+        $existing = $this->leadOf($person);
+        $this->fakeDealWithContact('carla@example.test');
+
+        $outcome = new HubSpotDealsImporter($this->row, auth()->user())->importOne('901', []);
+
+        $this->assertSame(ImportOutcomeEnum::UPDATED, $outcome);
+        $this->assertSame('901', $this->links()->objectId($existing->refresh(), CustomFieldEnum::DEAL_ID));
+    }
+
+    public function test_an_imported_deal_whose_person_has_two_open_leads_gets_its_own(): void
+    {
+        $person = $this->person('carla@example.test');
+        $first = $this->leadOf($person);
+        $second = $this->leadOf($person);
+        $this->fakeDealWithContact('carla@example.test');
+
+        $outcome = new HubSpotDealsImporter($this->row, auth()->user())->importOne('901', []);
+
+        $this->assertSame(ImportOutcomeEnum::CREATED, $outcome);
+        $this->assertNull($this->links()->objectId($first->refresh(), CustomFieldEnum::DEAL_ID));
+        $this->assertNull($this->links()->objectId($second->refresh(), CustomFieldEnum::DEAL_ID));
+    }
+
+    public function test_a_lead_note_goes_to_hubspot_once_with_its_deal_and_contact(): void
+    {
+        $person = $this->person('carla@example.test');
+        $this->links()->set($person, CustomFieldEnum::CONTACT_ID, '501');
+        $lead = $this->leadOf($person);
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $note = new RecordLeadNoteAction($lead)->execute(
+            body: 'Called, she wants the blue one',
+            actingUser: auth()->user(),
+            fromIa: false,
+            isPublic: true,
+            messageTypeVerb: LeadMessageTypeEnum::NOTES->value,
+            runWorkflow: false,
+        );
+        $this->fakeHubSpot(['POST /crm/v3/objects/notes' => fn () => Http::response(['id' => '3001'])]);
+
+        $this->assertSame('3001', new PushNoteAction($note, $lead, $this->row)->execute()['created']);
+        Http::assertSent(fn (HttpRequest $request): bool => str_ends_with($request->url(), '/crm/v3/objects/notes')
+            && $request['properties']['hs_note_body'] === 'Called, she wants the blue one'
+            && array_column(array_column($request['associations'], 'types'), 0) === [
+                ['associationCategory' => 'HUBSPOT_DEFINED', 'associationTypeId' => 214],
+                ['associationCategory' => 'HUBSPOT_DEFINED', 'associationTypeId' => 202],
+            ]);
+
+        $this->fakeHubSpot([]);
+        new PushNoteAction($note->refresh(), $lead, $this->row)->execute();
+        Http::assertNothingSent();
+    }
+
+    public function test_a_hubspot_call_becomes_a_note_on_its_lead_once_and_is_not_sent_back(): void
+    {
+        $lead = $this->leadOf($this->person('carla@example.test'));
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $this->fakeHubSpot([
+            'GET /crm/v3/objects/calls/55' => [
+                'id' => '55',
+                'properties' => [
+                    'hs_call_title' => 'Follow-up',
+                    'hs_call_direction' => 'OUTBOUND',
+                    'hs_call_duration' => '125000',
+                    'hs_call_body' => '<p>Left a voicemail</p>',
+                ],
+                'associations' => ['deals' => ['results' => [['id' => '901']]]],
+            ],
+        ]);
+
+        $note = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::CALL, '55')->execute();
+        $again = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::CALL, '55')->execute();
+
+        $this->assertSame($note->getId(), $again->getId());
+        $this->assertSame($lead->getId(), $note->entity(Lead::class)?->getId());
+        $this->assertSame("HubSpot call · Follow-up · OUTBOUND · 2:05\n\nLeft a voicemail", $note->contentText());
+        Http::assertNotSent(fn (HttpRequest $request): bool => $request->method() === 'POST');
+    }
+
+    public function test_the_reconciler_pulls_what_hubspot_changed_and_holds_the_watermark_while_hubspot_fails(): void
+    {
+        Queue::fake([SyncHubSpotObjectJob::class]);
+        $watermark = $this->row->config[ConnectionConfigEnum::WATERMARK->value];
+
+        $this->fakeHubSpot([
+            'GET /crm/v3/owners' => ['results' => []],
+            'GET /crm/v3/pipelines/deals' => ['results' => []],
+            'POST /crm/v3/objects/*/search' => fn () => Http::response(['message' => 'unavailable'], 503),
+        ]);
+        new ReconcileHubSpotConnectionJob($this->row, $this->kanvasApp)->handle();
+        $this->assertSame($watermark, $this->row->refresh()->config[ConnectionConfigEnum::WATERMARK->value]);
+
+        $this->fakeHubSpot([
+            'GET /crm/v3/owners' => ['results' => []],
+            'GET /crm/v3/pipelines/deals' => ['results' => []],
+            'POST /crm/v3/objects/deals/search' => ['results' => [['id' => '901', 'properties' => ['hs_lastmodifieddate' => now()->toIso8601String()]]]],
+            'POST /crm/v3/objects/*/search' => ['results' => []],
+        ]);
+        new ReconcileHubSpotConnectionJob($this->row, $this->kanvasApp)->handle();
+
+        Queue::assertPushed(SyncHubSpotObjectJob::class, fn (SyncHubSpotObjectJob $job): bool => $job->objectTypeId === ObjectTypeEnum::DEAL->value && $job->objectId === '901');
+        $this->assertNotSame($watermark, $this->row->refresh()->config[ConnectionConfigEnum::WATERMARK->value]);
+    }
+
+    public function test_a_sync_out_of_tries_is_queued_again_by_the_next_catch_up_with_its_lifecycle_events(): void
+    {
+        Queue::fake([SyncHubSpotObjectJob::class]);
+        $merge = ['subscriptionType' => 'contact.merge', 'objectId' => 7, 'mergedObjectIds' => [3]];
+        new SyncHubSpotObjectJob(
+            $this->row,
+            $this->kanvasApp,
+            self::HUB,
+            ObjectTypeEnum::CONTACT->value,
+            '7',
+            [$merge, ['subscriptionType' => 'contact.propertyChange', 'objectId' => 7]]
+        )->failed(new RuntimeException('HubSpot was down'));
+
+        $this->fakeHubSpot([
+            'GET /crm/v3/owners' => ['results' => []],
+            'GET /crm/v3/pipelines/deals' => ['results' => []],
+            'POST /crm/v3/objects/*/search' => ['results' => []],
+        ]);
+        new ReconcileHubSpotConnectionJob($this->row, $this->kanvasApp)->handle();
+
+        Queue::assertPushed(SyncHubSpotObjectJob::class, fn (SyncHubSpotObjectJob $job): bool => $job->objectId === '7'
+            && $job->objectTypeId === ObjectTypeEnum::CONTACT->value
+            && $job->events === [$merge]);
+        $this->assertSame([], $this->row->refresh()->config[ConnectionConfigEnum::RETRIES->value]);
+    }
+
+    private function person(string $email): People
+    {
+        $person = People::factory()->withAppId($this->kanvasApp->getId())->withCompanyId($this->company->getId())->create([
+            'firstname' => 'Carla',
+            'lastname' => 'Ruiz',
+        ]);
+        $person->addEmail($email);
+
+        return $person;
+    }
+
+    private function leadOf(People $person): Lead
+    {
+        $entryStage = HubSpotPipelines::entryStage($this->row, self::HUB);
+
+        return Lead::factory()
+            ->withAppId($this->kanvasApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->withPeopleId($person->getId())
+            ->create([
+                'pipeline_id' => $entryStage->pipelines_id,
+                'pipeline_stage_id' => $entryStage->getId(),
+            ]);
+    }
+
+    private function fakeDealWithContact(string $email): void
+    {
+        $this->fakeHubSpot([
+            'GET /crm/v3/objects/deals/901' => [
+                'id' => '901',
+                'properties' => ['dealname' => 'Carla SUV', 'pipeline' => 'default', 'dealstage' => 'appointmentscheduled'],
+                'associations' => ['contacts' => ['results' => [['id' => '501']]]],
+            ],
+            'GET /crm/v3/objects/contacts/501' => [
+                'id' => '501',
+                'properties' => ['firstname' => 'Carla', 'lastname' => 'Ruiz', 'email' => $email],
+            ],
+        ]);
+    }
+}

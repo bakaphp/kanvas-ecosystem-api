@@ -419,9 +419,11 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'generate_quote_sow (render_pdf: false). "Is X in scope?" → get_quote_sow with term X; answer from '
             . 'it, never from memory. When a quote with a SOW is accepted its payment schedule starts billing by '
             . 'itself: do not convert_quote_to_invoice it.',
-            '- "Bill Acme 2,000 every month for support" → schedule_billing (create). Each period becomes a DRAFT '
+            '- "Bill Acme 2,000 every month for support" → schedule_billing (create); "bill this invoice every '
+            . 'month" → find_invoice, then schedule_billing (make_recurring). Each period becomes a DRAFT '
             . 'invoice sent for approval. "What do we bill monthly" / "when is X invoiced next" → '
-            . 'list_billing_schedules. Pause, resume or change one with schedule_billing. Schedules bill on their '
+            . 'list_billing_schedules. Pause, resume, change or delete one with schedule_billing ("turn it off" is '
+            . 'pause; delete only when they say delete). Schedules bill on their '
             . 'date in a nightly run; "create the second invoice" / "bill the balance now" for a SOW milestone or any '
             . 'scheduled payment that is not due yet → say its planned date, then schedule_billing (bill_now) on that '
             . 'schedule: it makes the draft from the quote\'s own lines and marks the period billed. Never move a '

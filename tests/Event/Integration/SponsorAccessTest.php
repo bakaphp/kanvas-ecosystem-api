@@ -26,7 +26,7 @@ use Tests\Event\Concerns\BuildsInviteOnlyParking;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\TestCase;
 
-class EventViewerAccessTest extends TestCase
+class SponsorAccessTest extends TestCase
 {
     use BuildsInviteOnlyParking;
     use DatabaseTransactions;
@@ -125,32 +125,32 @@ class EventViewerAccessTest extends TestCase
         $this->assertNotNull($this->inviteStats()->json('errors'));
     }
 
-    public function testTheViewerRoleCanReadTheReportsAndNothingElse(): void
+    public function testTheSponsorRoleCanReadTheReportsAndNothingElse(): void
     {
         Artisan::call('kanvas:movipass-setup-roles', ['app_id' => $this->apps->getId()]);
-        $viewer = $this->makeUserWithRole(MovipassRolesEnum::EVENT_VIEWER->value);
+        $sponsor = $this->makeUserWithRole(MovipassRolesEnum::SPONSOR->value);
         $stranger = $this->makeUserWithRole(null);
 
-        $this->actingAs($viewer, 'api');
-        EventReportAccess::authorizeStats($viewer);
-        EventReportAccess::authorizeBookings($viewer);
-        $this->assertFalse($viewer->isAdmin());
-        $this->assertTrue($viewer->can('view-event-reports'));
-        $this->assertFalse($viewer->can('validate-pass'));
-        $this->assertFalse($viewer->can('wallet-recharge'));
-        $this->assertFalse($viewer->can('update-orders'));
+        $this->actingAs($sponsor, 'api');
+        EventReportAccess::authorizeStats($sponsor);
+        EventReportAccess::authorizeBookings($sponsor);
+        $this->assertFalse($sponsor->isAdmin());
+        $this->assertTrue($sponsor->can('view-event-reports'));
+        $this->assertFalse($sponsor->can('validate-pass'));
+        $this->assertFalse($sponsor->can('wallet-recharge'));
+        $this->assertFalse($sponsor->can('update-orders'));
 
         $this->actingAs($stranger, 'api');
         $this->expectException(AuthorizationException::class);
         EventReportAccess::authorizeStats($stranger);
     }
 
-    public function testTheViewerCannotGenerateCodesOrChangeCapacity(): void
+    public function testTheSponsorCannotGenerateCodesOrChangeCapacity(): void
     {
         Queue::fake();
         Artisan::call('kanvas:movipass-setup-roles', ['app_id' => $this->apps->getId()]);
-        $viewer = $this->makeUserWithRole(MovipassRolesEnum::EVENT_VIEWER->value);
-        $this->actingAs($viewer, 'api');
+        $sponsor = $this->makeUserWithRole(MovipassRolesEnum::SPONSOR->value);
+        $this->actingAs($sponsor, 'api');
 
         $generate = $this->graphQL(
             'mutation { generateEventInviteCodes(input: { event_id: ' . $this->gatedEvent->getId() . ', quantity: 5 }) { queued } }'
@@ -191,27 +191,39 @@ class EventViewerAccessTest extends TestCase
         $this->assertNull($codes->json('errors'), (string) $codes->getContent());
     }
 
-    public function testTheViewerCannotListOrImportGuests(): void
+    public function testTheSponsorListsCodesButCannotRevokeThemOrImportGuests(): void
     {
         Queue::fake();
         Artisan::call('kanvas:movipass-setup-roles', ['app_id' => $this->apps->getId()]);
-        $viewer = $this->makeUserWithRole(MovipassRolesEnum::EVENT_VIEWER->value);
-        $this->actingAs($viewer, 'api');
+        $code = $this->issueEventCode(uses: 2);
+        $this->issueEventCode(uses: 1);
+        $sponsor = $this->makeUserWithRole(MovipassRolesEnum::SPONSOR->value);
+        $this->company->associateUser($sponsor, true, $this->company->defaultBranch);
+        $sponsor->default_company = $this->company->getId();
+        $sponsor->saveOrFail();
+        $this->actingAs($sponsor, 'api');
 
         $codes = $this->graphQL(
             'query { eventInviteCodes(event_id: ' . $this->gatedEvent->getId() . ', first: 10) { paginatorInfo { total } } }'
+        );
+        $revoke = $this->graphQL(
+            'mutation { revokeEventInviteCode(event_id: ' . $this->gatedEvent->getId() . ', code: "' . $code . '") { code } }'
         );
         $import = $this->graphQL(
             'mutation { importEventParticipants(input: { event_version_id: ' . $this->days[0]['version']->getId() . ', rows: [{ email: "guest@example.test" }] }) { queued } }'
         );
 
-        $this->assertNotNull($codes->json('errors'));
+        $this->assertFalse($sponsor->isAdmin());
+        $this->assertNull($codes->json('errors'), (string) $codes->getContent());
+        $this->assertSame(2, $codes->json('data.eventInviteCodes.paginatorInfo.total'));
+        $this->assertNotNull($revoke->json('errors'));
         $this->assertNotNull($import->json('errors'));
+        $this->assertNull(ParticipantPass::where('event_id', $this->gatedEvent->getId())->whereNotNull('revoked_at')->first());
     }
 
     private function makeUserWithRole(?string $role): Users
     {
-        $user = Users::factory()->create(['email' => 'viewer-' . uniqid() . '@example.test']);
+        $user = Users::factory()->create(['email' => 'sponsor-' . uniqid() . '@example.test']);
         Bouncer::scope()->to(RolesEnums::getScope($this->apps));
 
         if ($role !== null) {

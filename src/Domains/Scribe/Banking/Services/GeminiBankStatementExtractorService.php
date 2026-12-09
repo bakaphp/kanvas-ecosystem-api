@@ -40,7 +40,7 @@ class GeminiBankStatementExtractorService implements BankStatementExtractorInter
     {
         $mimeType = $this->resolveMimeType($bytes);
 
-        $llm = AgentProviderService::llmForApp($this->app, $this->model);
+        $llm = AgentProviderService::documentReadLlm($this->app, $this->model);
 
         try {
             $response = StructuredRead::of(

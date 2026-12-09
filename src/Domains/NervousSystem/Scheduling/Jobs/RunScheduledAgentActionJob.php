@@ -246,6 +246,7 @@ class RunScheduledAgentActionJob implements ShouldQueue
             newStatus: TaskStatusEnum::IN_PROGRESS,
             fromSync: true,
             firingWakeId: $this->action->getId(),
+            worker: $this->action->agent,
         )->execute();
     }
 

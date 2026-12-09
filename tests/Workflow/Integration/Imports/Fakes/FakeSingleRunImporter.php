@@ -10,6 +10,10 @@ final class FakeSingleRunImporter extends SingleRunImporter
 {
     public function run(array $options): array
     {
+        if (FakeImportRegistry::$onRun !== null) {
+            (FakeImportRegistry::$onRun)();
+        }
+
         return ['ran' => true];
     }
 }

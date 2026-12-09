@@ -471,6 +471,73 @@ class Agent extends BaseModel
     }
 
     /**
+     * The SMS numbers a provider carries for the company's agents. A number lives on one provider:
+     * the one its agent names in `sms_config.provider`, or, when it names none, the provider that
+     * `$claimsUnassigned` (Twilio, the default carrier).
+     *
+     * @return array<string, self> E.164 number => the agent that owns it
+     */
+    public static function smsNumbersCarriedBy(
+        IntegrationsCompany $integrationCompany,
+        string $provider,
+        bool $claimsUnassigned = false
+    ): array {
+        return array_filter(
+            self::smsNumberOwners($integrationCompany),
+            fn (self $agent): bool => $agent->smsProvider() === null
+                ? $claimsUnassigned
+                : $agent->smsProvider() === $provider
+        );
+    }
+
+    /**
+     * A provider's own sending number, unless the agent holding it names another provider: a number
+     * on two providers would let a send that names it leave through the wrong one.
+     */
+    public static function smsNumberForProvider(
+        IntegrationsCompany $integrationCompany,
+        ?string $number,
+        string $provider
+    ): ?string {
+        if ($number === null) {
+            return null;
+        }
+
+        $carrier = (self::smsNumberOwners($integrationCompany)[$number] ?? null)?->smsProvider();
+
+        return $carrier === null || $carrier === $provider ? $number : null;
+    }
+
+    public function smsProvider(): ?string
+    {
+        return Str::trimToNull((string) ($this->sms_config['provider'] ?? ''));
+    }
+
+    /**
+     * @return array<string, self> E.164 number => its agent; the oldest agent keeps a number two of
+     *                             them were given
+     */
+    private static function smsNumberOwners(IntegrationsCompany $integrationCompany): array
+    {
+        $numbers = [];
+
+        $agents = self::query()
+            ->ofIntegration($integrationCompany)
+            ->whereNotNull('sms_config')
+            ->get();
+
+        foreach ($agents as $agent) {
+            $number = Str::trimToNull(Str::toE164((string) $agent->smsPhoneNumber()));
+
+            if ($number !== null) {
+                $numbers[$number] ??= $agent;
+            }
+        }
+
+        return $numbers;
+    }
+
+    /**
      * The company's own active agents. An agent is never shared between companies (only an agent
      * type is): a `companies_id = 0` row is the template onboarding clones, and works for nobody.
      */

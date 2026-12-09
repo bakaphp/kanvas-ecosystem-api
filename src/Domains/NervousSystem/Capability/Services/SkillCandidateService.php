@@ -8,7 +8,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentDailyCycle;
-use Kanvas\NervousSystem\Capability\Approvals\SkillProposalPolicyService;
 use Kanvas\NervousSystem\Capability\DataTransferObject\SkillCandidate;
 use Kanvas\NervousSystem\Capability\Models\Skill;
 
@@ -35,14 +34,9 @@ class SkillCandidateService
     {
         $candidates = [];
         foreach ($this->recurringNames($agent, $asOf) as $name => [$days, $confidence]) {
-            $existing = Skill::query()
-                ->availableTo($agent)
-                ->where('name', $name)
-                ->notDeleted()
-                ->orderByDesc('companies_id')
-                ->first();
+            $existing = Skill::query()->namedFor($agent, $name)->notDeleted()->first();
 
-            if ($existing === null || $this->isRevisable($existing, $agent)) {
+            if ($existing === null || $existing->whyNotRevisableBy($agent) === null) {
                 $candidates[] = new SkillCandidate(
                     $name,
                     $days,
@@ -98,12 +92,5 @@ class SkillCandidateService
         }
 
         return $recurring;
-    }
-
-    private function isRevisable(Skill $skill, Agent $agent): bool
-    {
-        return $skill->is_active
-            && $skill->pendingApproval(SkillProposalPolicyService::APPROVAL_TYPE) === null
-            && $skill->isHeldBy($agent);
     }
 }

@@ -16,8 +16,9 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum;
  * Kept in its own custom field, never in LEAD_CONTEXT_INFO: that is the BDC pipeline's array
  * context, merged into the SMS agent's session state.
  *
- * Stored on the lead when there is one, otherwise on the People (a contact that hasn't been
- * promoted yet); reads merge both, so history survives the promotion.
+ * Voice capture stores it on the People, lead or not, so a contact who never becomes a lead has the
+ * same history as one who does. A lead can hold entries of its own; reads merge the lead's and its
+ * person's.
  */
 class ContactHistoryService
 {

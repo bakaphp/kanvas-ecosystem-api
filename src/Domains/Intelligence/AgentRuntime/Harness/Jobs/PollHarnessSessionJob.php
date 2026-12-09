@@ -19,8 +19,10 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatProgressAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
@@ -28,6 +30,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Throwable;
 
 /**
@@ -46,6 +49,9 @@ class PollHarnessSessionJob implements ShouldQueue
     use SerializesModels;
 
     public const int POLL_INTERVAL_SECONDS = 60;
+
+    /** A person is watching an attended job, so each note reaches them within seconds, not a minute. */
+    public const int ATTENDED_POLL_INTERVAL_SECONDS = 10;
     public const int EXTENSION_WAIT_MINUTES = 30;
     /** How long an approved request may take to flip the session back before the resume is judged failed. */
     private const int RESUME_GRACE_MINUTES = 2;
@@ -84,6 +90,13 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         new AbsorbHarnessTickAction($session, $tick)->execute();
+        RunningTurnStatus::remember($session, $tick);
+
+        // After the tick, never before it: an unreachable machine returned above, so the extra SSH login
+        // this needs is to a machine that just answered.
+        if (DeliverSessionFilesAction::appliesTo($session)) {
+            new DeliverSessionFilesAction($session)->execute();
+        }
 
         if ($this->stopForSubstitutedModel($session, $tick)) {
             return;
@@ -106,38 +119,60 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status->isWaitingOnAHuman()) {
-            $this->pollAgain($this->attempt);
+            $this->pollAgain($session, $this->attempt);
 
             return;
         }
 
         if ($tick->status === HarnessStatusEnum::RUNNING) {
+            $silence = new RecoverSilentHarnessRunAction($session, $tick)->execute();
+
+            if ($silence !== null) {
+                if ($session->isChat()) {
+                    $this->stopChatTurn($session, 'silence limit');
+                } else {
+                    $this->fail($session, $silence, HarnessStatusEnum::FAILED);
+                }
+
+                return;
+            }
+
             new PostCodingChatProgressAction($session, $tick)->execute();
         }
 
         $maxMinutes = new SessionCostService()->maxActiveMinutesFor($session);
 
-        if ($this->attempt >= $this->maxAttempts($maxMinutes)) {
+        if ($this->attempt >= $this->maxAttempts($session, $maxMinutes)) {
             $this->reachLimit($session, $tick, 'time limit of ' . $maxMinutes . ' minutes');
 
             return;
         }
 
         $this->pollAgain(
+            $session,
             $this->attempt + 1,
-            PostCodingChatProgressAction::secondsToNextMinute($session, $tick) ?? self::POLL_INTERVAL_SECONDS
+            PostCodingChatProgressAction::secondsToNextMinute($session, $tick)
         );
     }
 
-    private function maxAttempts(int $maxMinutes): int
+    /**
+     * The time limit counts ticks, so a session's ticks must all be one length: an attended job keeps its
+     * short cadence for its whole life, and its limit is the same number of minutes in more ticks.
+     */
+    private function maxAttempts(AgentTaskSession $session, int $maxMinutes): int
     {
-        return (int) ceil($maxMinutes * 60 / self::POLL_INTERVAL_SECONDS);
+        return (int) ceil($maxMinutes * 60 / self::intervalFor($session));
     }
 
-    private function pollAgain(int $attempt, int $delaySeconds = self::POLL_INTERVAL_SECONDS): void
+    private function pollAgain(AgentTaskSession $session, int $attempt, ?int $delaySeconds = null): void
     {
         self::dispatch($this->app, $this->sessionId, $attempt)
-            ->delay(Carbon::now()->addSeconds($delaySeconds));
+            ->delay(Carbon::now()->addSeconds($delaySeconds ?? self::intervalFor($session)));
+    }
+
+    public static function intervalFor(AgentTaskSession $session): int
+    {
+        return $session->isAttended() ? self::ATTENDED_POLL_INTERVAL_SECONDS : self::POLL_INTERVAL_SECONDS;
     }
 
     /**
@@ -195,7 +230,7 @@ class PollHarnessSessionJob implements ShouldQueue
         $postMortem = new SessionPostMortemService()->describe($session, $tick, $limit);
 
         if (new RequestSessionExtensionAction($session, $limit, $postMortem)->execute() !== null) {
-            $this->pollAgain($this->attempt);
+            $this->pollAgain($session, $this->attempt);
 
             return;
         }
@@ -210,7 +245,7 @@ class PollHarnessSessionJob implements ShouldQueue
      */
     private function stopChatTurn(AgentTaskSession $session, string $limit): void
     {
-        $maxAttempts = $this->maxAttempts(new SessionCostService()->maxActiveMinutesFor($session));
+        $maxAttempts = $this->maxAttempts($session, new SessionCostService()->maxActiveMinutesFor($session));
 
         if ($this->attempt >= $maxAttempts + self::CHAT_STOP_GRACE_TICKS) {
             $this->fail($session, 'The turn hit its ' . $limit . ' and did not stop when asked.', HarnessStatusEnum::FAILED);
@@ -219,7 +254,7 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         HarnessFactory::interrupt($session);
-        $this->pollAgain($this->attempt + 1);
+        $this->pollAgain($session, $this->attempt + 1);
     }
 
     /**
@@ -242,7 +277,7 @@ class PollHarnessSessionJob implements ShouldQueue
         if ($verdict === null) {
             $session->touchHeartbeat();
             $session->saveOrFail();
-            $this->pollAgain($this->attempt);
+            $this->pollAgain($session, $this->attempt);
 
             return;
         }
@@ -299,7 +334,7 @@ class PollHarnessSessionJob implements ShouldQueue
         $session->error_message = $e->getMessage();
         $session->saveOrFail();
 
-        if ($this->attempt >= $this->maxAttempts(new SessionCostService()->maxActiveMinutesFor($session))) {
+        if ($this->attempt >= $this->maxAttempts($session, new SessionCostService()->maxActiveMinutesFor($session))) {
             $this->fail(
                 $session,
                 'The coding session became unreachable: ' . $e->getMessage(),
@@ -311,7 +346,7 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
-        $this->pollAgain($this->attempt + 1);
+        $this->pollAgain($session, $this->attempt + 1);
     }
 
     /**
