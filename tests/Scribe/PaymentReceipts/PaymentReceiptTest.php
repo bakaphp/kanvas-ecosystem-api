@@ -242,6 +242,23 @@ final class PaymentReceiptTest extends ScribeTestCase
         $this->assertStringContainsString('dos mil quinientos pesos con 00/100', $html);
     }
 
+    public function test_the_footer_gives_the_address_then_the_phone_and_the_contact_email(): void
+    {
+        $this->company->forceFill([
+            'address' => 'Test Street 1, Test City',
+            'phone' => '809-000-0000',
+            'email' => 'receipts@example.test',
+        ])->save();
+        $customer = $this->seedTestOrganization('Footer Receipt Customer');
+        $receipt = $this->issue($this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0)));
+
+        $html = new PaymentReceiptPdfService($receipt->refresh())->render();
+
+        $this->assertStringContainsString('Test Street 1, Test City', $html);
+        $this->assertStringContainsString('Teléfono: 809-000-0000', $html);
+        $this->assertStringContainsString('contacto: <a href="mailto:receipts@example.test">', $html);
+    }
+
     private function issue(
         Payment $payment,
         ?string $receivingBank = 'Banco BHD',
