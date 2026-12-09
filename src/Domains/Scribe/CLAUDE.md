@@ -224,7 +224,11 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   `ReceivePurchaseOrderAction` records what arrived per order line on a `GR-` receipt (its own `goods_receipt`
   sequence), keeps each line's received and open quantities, and moves a sent order to partially received and then
   received; more than the open quantity is refused, within the company setting
-  `scribe-po-over-receipt-tolerance-percent` when it has one. `PurchaseOrderMatchService` is the three-way match of a
+  `scribe-po-over-receipt-tolerance-percent` when it has one. A receipt also keeps who took the goods in
+  (`received_by`, a name, not a user: `users_id` is whoever recorded it) and, per line, what was open before
+  (`expected_qty`, so `difference_qty` is negative for a short delivery and positive for an over-receipt), how much
+  arrived damaged (`damaged_qty`, never above the quantity) and a note. The signed receipt is a Filesystem file on the
+  receipt, listed by `scribePurchaseOrderReceipts`. `PurchaseOrderMatchService` is the three-way match of a
   vendor bill with the order and what was received: same vendor and currency, every bill line on the order (paired by
   SKU, else description), none billing more than was received, and unit prices within
   `scribe-po-price-tolerance-percent`. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
