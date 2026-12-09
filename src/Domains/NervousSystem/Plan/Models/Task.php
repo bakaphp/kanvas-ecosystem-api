@@ -282,6 +282,17 @@ class Task extends BaseModel
         return in_array($this->status, TaskStatusEnum::terminalStatusValues(), true);
     }
 
+    /** An answer resumes whoever holds the task, so one nobody holds would be delivered to no one. */
+    public function holdIfUnheld(Agent $agent): void
+    {
+        if ($this->agent_id !== null) {
+            return;
+        }
+
+        $this->agent_id = $agent->getId();
+        $this->saveQuietly();
+    }
+
     /**
      * The agent does the work, so an agent-assigned task's lifecycle events are attributed to the
      * Agent (own agent_id, else the parent plan's) even though a human may have created the plan.
@@ -388,6 +399,16 @@ class Task extends BaseModel
         return $query
             ->where('status', TaskStatusEnum::IN_PROGRESS->value)
             ->where('started_at', '<', now()->subMinutes($minutes))
+            ->where('is_deleted', 0);
+    }
+
+    /** In progress or parked with no agent on it or its plan: nothing will ever move it. */
+    public function scopeHeldByNobody(Builder $query): Builder
+    {
+        return $query
+            ->whereIn('status', [TaskStatusEnum::IN_PROGRESS->value, TaskStatusEnum::WAITING->value])
+            ->whereNull('agent_id')
+            ->whereHas('plan', fn (Builder $plan): Builder => $plan->whereNull('agent_id'))
             ->where('is_deleted', 0);
     }
 }

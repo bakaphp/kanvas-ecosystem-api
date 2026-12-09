@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Kanvas\Connectors\OpenCode\Concerns\ResolvesAgentMachine;
+use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
 use Kanvas\Connectors\OpenCode\DataTransferObject\SessionAttachment;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
@@ -101,12 +102,18 @@ class ProvisionCodingSessionAction
         $driver = CodingRuntimeDriverFactory::forMachine($machine);
         $client = SshClient::fromMachine($machine);
         $hostTools = CodingHostToolsService::forMachine($machine);
+        $browser = AgentBrowser::for($agent, $machine, CodingWorkspaceService::rootFor($this->app));
 
         try {
             $runtime = $driver->ensure($agent, $client);
             $this->session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             $workspace = $this->prepareWorkspace($client, $runtime->worktreeRoot);
-            $this->writeRuntimeConfig($client, $workspace, $hostTools);
+            $this->writeRuntimeConfig(
+                client: $client,
+                workspace: $workspace,
+                hostTools: $hostTools,
+                browser: $browser,
+            );
         } finally {
             $client->disconnect();
         }
@@ -174,18 +181,28 @@ class ProvisionCodingSessionAction
      *
      * @param list<string> $hostTools
      */
-    private function writeRuntimeConfig(SshClient $client, string $workspace, array $hostTools): void
-    {
+    private function writeRuntimeConfig(
+        SshClient $client,
+        string $workspace,
+        array $hostTools,
+        ?AgentBrowser $browser
+    ): void {
         $config = new SessionConfigBuilder(
             $this->app,
             $this->repository,
             agent: $this->session->agent,
             hostTools: $hostTools,
+            mcpServers: $browser !== null ? [AgentBrowser::SERVER_NAME => $browser->mcpServer($workspace)] : [],
         )->toJson();
 
         $client->writeFile($workspace . '/opencode.json', $config);
 
-        $this->writeKanvasContext($client, $workspace, $hostTools);
+        $this->writeKanvasContext(
+            client: $client,
+            workspace: $workspace,
+            hostTools: $hostTools,
+            browser: $browser !== null,
+        );
         $this->writeAttachments($client, $workspace);
 
         if ($this->repository === null) {
@@ -233,8 +250,12 @@ class ProvisionCodingSessionAction
      *
      * @param list<string> $hostTools
      */
-    private function writeKanvasContext(SshClient $client, string $workspace, array $hostTools): void
-    {
+    private function writeKanvasContext(
+        SshClient $client,
+        string $workspace,
+        array $hostTools,
+        bool $browser
+    ): void {
         $agent = $this->session->agent;
 
         if ($agent === null) {
@@ -248,10 +269,18 @@ class ProvisionCodingSessionAction
             hostTools: $hostTools,
             simulatorName: CodingHostToolsService::simulatorNameFor($this->session),
             packagerPort: CodingHostToolsService::packagerPortFor($this->session),
+            browser: $browser,
         );
 
         $client->exec('mkdir -p ' . escapeshellarg($workspace . '/.kanvas'), 30);
         $client->writeFile($workspace . '/.kanvas/agent.md', $builder->agentDocument());
+
+        if ($browser) {
+            // A browser job's way to hand files back; `.kanvas/send` creates `.kanvas/out/` on first use,
+            // so the shell allow-list needs no `mkdir` and nothing waits on a permission grant.
+            $client->writeFile($workspace . '/.kanvas/send', SessionContextBuilder::SEND_SCRIPT);
+            $client->exec('chmod 755 ' . escapeshellarg($workspace . '/.kanvas/send'), 30);
+        }
 
         $context = $builder->contextDocument();
 

@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Twilio;
 
 use Baka\Support\Str;
-use Kanvas\Communication\Channels\Sms\Rules\BodyLength;
+use Kanvas\Communication\Channels\Sms\Rules\OutboundText;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Contracts\Transport;
-use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
@@ -71,35 +70,18 @@ class SmsTransport implements Transport
     public function send(Delivery $delivery, Content $content): TransportResult
     {
         $company = $delivery->company;
-        $configuredLimit = (int) $company->get(ConfigurationEnum::TWILIO_MAX_MESSAGE_BODY_LENGTH->value);
+        $text = OutboundText::check(
+            $delivery,
+            $content,
+            (int) $company->get(ConfigurationEnum::TWILIO_MAX_MESSAGE_BODY_LENGTH->value),
+            self::MAX_MEDIA
+        );
 
-        if (BodyLength::exceeds($content->text, $configuredLimit)) {
-            return TransportResult::failed(
-                'content_too_long',
-                'The text exceeds ' . BodyLength::limit($configuredLimit) . ' characters.'
-            );
-        }
-
-        $media = array_map(fn (Attachment $attachment): string => $attachment->url, $content->attachments);
-        $warnings = [];
-
-        if (count($media) > self::MAX_MEDIA) {
-            if ($content->attachmentsRequired) {
-                return TransportResult::failed(
-                    'too_many_attachments',
-                    'A text carries at most ' . self::MAX_MEDIA . ' attachments.'
-                );
-            }
-
-            $warnings[] = 'attachments_truncated';
-            $media = array_slice($media, 0, self::MAX_MEDIA);
+        if ($text->refusal !== null) {
+            return $text->refusal;
         }
 
         $to = (string) $delivery->to_address;
-
-        if (Str::toE164((string) $delivery->connection->account_key) === Str::toE164($to)) {
-            return TransportResult::failed('same_number', 'A text cannot be sent to the number it leaves from.');
-        }
 
         // Someone who texted us is reachable on that number by definition; a number we are about to
         // text unprompted is checked first.
@@ -122,7 +104,7 @@ class SmsTransport implements Transport
 
         $payload = $this->senderRoute($delivery->connection) + array_filter([
             'body' => $content->text,
-            'mediaUrl' => $media,
+            'mediaUrl' => $text->media,
             'statusCallback' => TwilioInbound::statusCallbackUrl($delivery->app, $company),
         ], fn (mixed $value): bool => $value !== null && $value !== '' && $value !== []);
 
@@ -142,7 +124,7 @@ class SmsTransport implements Transport
             );
         }
 
-        return TransportResult::accepted((string) $message->sid, $warnings);
+        return TransportResult::accepted((string) $message->sid, $text->warnings);
     }
 
     #[Override]

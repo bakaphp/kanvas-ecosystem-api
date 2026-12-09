@@ -7,7 +7,9 @@ namespace Kanvas\Scribe\SalesOrders\Actions;
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
+use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
+use Kanvas\Scribe\SalesOrders\Intake\Actions\Concerns\ChangesCustomerPoLines;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 
@@ -19,9 +21,14 @@ use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
  * On a PO read by the intake, a line with no product (`line_N_product`, `line_N_unreadable`) is not settled by
  * an answer: it needs a product or to be dropped (ResolveCustomerPoLineAction), or the order would be confirmed
  * with a line that cannot be ordered. Such a key is refused when named and left open when none is.
+ *
+ * Which price a line is billed at is `$price`, never the answer's text: it settles only the PO's price
+ * differences and rewrites each line to match before the order total is added up again, so a price answered a
+ * second time the other way takes the line with it.
  */
 class ResolveSalesOrderDifferencesAction
 {
+    use ChangesCustomerPoLines;
     use LocksDocumentRow;
 
     /**
@@ -30,8 +37,9 @@ class ResolveSalesOrderDifferencesAction
     public function __construct(
         protected readonly SalesOrder $order,
         protected readonly array $keys,
-        protected readonly string $resolution,
+        protected readonly ?string $resolution,
         protected readonly DifferenceSourceEnum $source = DifferenceSourceEnum::REVIEW,
+        protected readonly ?DifferencePriceEnum $price = null,
     ) {
     }
 
@@ -39,7 +47,12 @@ class ResolveSalesOrderDifferencesAction
     {
         return $this->withRowLocked($this->order, function (): SalesOrder {
             $resolution = Str::trimToNull($this->resolution)
+                ?? $this->price?->resolution()
                 ?? throw new ValidationException('Write down how the difference was clarified.');
+
+            if ($this->price !== null) {
+                $this->assertPriceAnswerFits();
+            }
 
             $column = $this->source->column();
             $check = (array) $this->order->{$column};
@@ -69,14 +82,47 @@ class ResolveSalesOrderDifferencesAction
                     );
                 }
 
+                if ($this->price !== null && ! CustomerPoReviewService::isPrice($key)) {
+                    throw new ValidationException("{$key} is not a price: a price answer settles prices only.");
+                }
+
                 $differences[$index]['resolution'] = $resolution;
             }
 
             $this->order->{$column} = [...$check, 'differences' => $differences];
-            $this->order->saveOrFail();
+
+            if ($this->price === null) {
+                $this->order->saveOrFail();
+
+                return $this->order;
+            }
+
+            $lines = $this->linesByPosition($this->order);
+
+            foreach ($keys as $key) {
+                $position = (int) CustomerPoReviewService::positionOf($key);
+                $line = $lines->get($position)
+                    ?? throw new ValidationException("Line {$position} is not on this PO.");
+
+                match ($this->price) {
+                    DifferencePriceEnum::CUSTOMER => $this->billAtTheCustomersPrice($line),
+                    DifferencePriceEnum::OURS => $this->billAtOurPrice($line),
+                };
+            }
+
+            $this->saveWithTotal($this->order);
 
             return $this->order;
         });
+    }
+
+    private function assertPriceAnswerFits(): void
+    {
+        if ($this->source !== DifferenceSourceEnum::REVIEW) {
+            throw new ValidationException('A price answer settles the prices of a customer PO\'s review only.');
+        }
+
+        $this->assertInReview($this->order);
     }
 
     /**
@@ -88,7 +134,11 @@ class ResolveSalesOrderDifferencesAction
             ? $this->order->openDifferenceKeys()
             : $this->order->openDocumentsDifferenceKeys();
 
-        return array_values(array_filter($open, fn (string $key): bool => ! $this->needsAProduct($key)));
+        return array_values(array_filter(
+            $open,
+            fn (string $key): bool => ! $this->needsAProduct($key)
+                && ($this->price === null || CustomerPoReviewService::isPrice($key))
+        ));
     }
 
     private function needsAProduct(string $key): bool

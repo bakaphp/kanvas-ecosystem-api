@@ -120,6 +120,7 @@ abstract class AbstractCustomerOrderTool extends Tool
         $open = $order->openDifferenceKeys();
 
         return [
+            'sales_order_id' => $order->getId(),
             'order_number' => $order->order_number,
             'document_status' => $order->document_status->value,
             'po_source' => $order->po_source->value,

@@ -1,0 +1,159 @@
+enum ScribeBillingCadence {
+    MONTHLY @enum(value: "monthly")
+    QUARTERLY @enum(value: "quarterly")
+    YEARLY @enum(value: "yearly")
+    ONCE @enum(value: "once")
+}
+
+enum ScribeBillingScheduleStatus {
+    ACTIVE @enum(value: "active")
+    PAUSED @enum(value: "paused")
+    FINISHED @enum(value: "finished")
+}
+
+enum ScribeBillingScheduleRunStatus {
+    PROCESSING @enum(value: "processing")
+    INVOICED @enum(value: "invoiced")
+    SUBMITTED @enum(value: "submitted")
+    FAILED @enum(value: "failed")
+}
+
+type ScribeBillingSchedule {
+    id: ID!
+    uuid: String!
+    name: String
+    customer: Organization! @belongsTo(relation: "customer")
+    currency: String!
+    cadence: ScribeBillingCadence!
+    status: ScribeBillingScheduleStatus!
+    anchor_day: Int
+    start_date: Date!
+    end_date: Date
+    "Next unbilled period. Resuming a paused recurring schedule moves it to the first period on or after today: the paused months are not billed."
+    next_run_at: Date
+    last_run_at: DateTime
+    net_terms_days: Int
+    notes: String
+    amount_per_period: Money! @method(name: "linesTotal") @with(relation: "lines")
+    company: Company! @belongsTo(relation: "company")
+    user: User @belongsTo(relation: "user")
+    source_quote: ScribeQuote @belongsTo(relation: "sourceQuote")
+    source_invoice: ScribeInvoice @belongsTo(relation: "sourceInvoice")
+    lines: [ScribeBillingScheduleLine!]! @hasMany(relation: "lines")
+    runs: [ScribeBillingScheduleRun!]!
+        @hasMany(relation: "runs", type: PAGINATOR, defaultCount: 25, scopes: ["notDeleted"])
+    created_at: DateTime!
+    updated_at: DateTime!
+}
+
+type ScribeBillingScheduleLine {
+    id: ID!
+    sort_order: Int!
+    description: String!
+    quantity: Float!
+    unit_price: Money!
+    discount_amount: Money!
+    tax_rate: Float
+    tax_amount: Money!
+    item: ScribeItem @belongsTo(relation: "item")
+}
+
+type ScribeBillingScheduleRun {
+    id: ID!
+    period_start: Date!
+    status: ScribeBillingScheduleRunStatus!
+    attempts: Int!
+    next_retry_at: DateTime
+    invoice: ScribeInvoice @belongsTo(relation: "invoice")
+    created_at: DateTime!
+    updated_at: DateTime!
+}
+
+input ScribeBillingScheduleLineInput {
+    description: String!
+    quantity: Float
+    unit_price: Money!
+    discount_amount: Money
+    tax_rate: Float
+    tax_amount: Money
+    item_id: Int
+}
+
+input ScribeBillingScheduleInput {
+    customer_organization_id: Int!
+    name: String
+    currency: String!
+    cadence: ScribeBillingCadence! = MONTHLY
+    start_date: Date!
+    end_date: Date
+    anchor_day: Int
+    net_terms_days: Int
+    notes: String
+    lines: [ScribeBillingScheduleLineInput!]!
+}
+
+input ScribeUpdateBillingScheduleInput {
+    name: String
+    currency: String
+    cadence: ScribeBillingCadence
+    start_date: Date
+    "Pass null to remove the end date. Omit to leave it unchanged."
+    end_date: Date
+    anchor_day: Int
+    net_terms_days: Int
+    notes: String
+    "Replaces all lines for future invoices. Omit to retain the current lines."
+    lines: [ScribeBillingScheduleLineInput!]
+}
+
+input ScribeInvoiceRecurrenceInput {
+    name: String
+    cadence: ScribeBillingCadence! = MONTHLY
+    "First new billing period, after the original invoice date. Defaults to one period after it."
+    start_date: Date
+    end_date: Date
+    anchor_day: Int
+}
+
+extend type Query @guard {
+    scribeBillingSchedules(
+        where: _
+            @whereConditions(columns: [
+                "id"
+                "name"
+                "customer_organization_id"
+                "status"
+                "cadence"
+                "currency"
+                "next_run_at"
+                "source_invoice_id"
+                "source_quote_id"
+            ])
+        orderBy: _ @orderBy(columns: ["id", "name", "next_run_at", "created_at"])
+    ): [ScribeBillingSchedule!]!
+        @paginate(
+            model: "Kanvas\\Scribe\\BillingSchedules\\Models\\BillingSchedule"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+}
+
+extend type Mutation @guard {
+    "Creates a schedule. The nightly billing job creates due drafts and submits them for approval."
+    createScribeBillingSchedule(input: ScribeBillingScheduleInput!): ScribeBillingSchedule!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\BillingSchedules\\BillingScheduleMutation@create")
+    "Copies the customer's invoice lines, currency, net terms and notes into a recurring schedule. Repeating this request returns the same schedule."
+    makeScribeInvoiceRecurring(id: ID!, input: ScribeInvoiceRecurrenceInput!): ScribeBillingSchedule!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\BillingSchedules\\BillingScheduleMutation@fromInvoice")
+    "Changes future invoices only. Once billing has begun, the next unbilled date stays in place; the changed cadence applies after it."
+    updateScribeBillingSchedule(id: ID!, input: ScribeUpdateBillingScheduleInput!): ScribeBillingSchedule!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\BillingSchedules\\BillingScheduleMutation@update")
+    pauseScribeBillingSchedule(id: ID!): ScribeBillingSchedule!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\BillingSchedules\\BillingScheduleMutation@pause")
+    "Resumes billing from the first period on or after today; the months it was paused are not billed. A one-time payment that came due while paused is billed."
+    resumeScribeBillingSchedule(id: ID!): ScribeBillingSchedule!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\BillingSchedules\\BillingScheduleMutation@resume")
+    "Deletes a schedule: it bills nothing more, and the invoices it already created stay. A SOW payment schedule is refused; pause it instead."
+    deleteScribeBillingSchedule(id: ID!): Boolean!
+        @field(resolver: "App\\GraphQL\\Scribe\\Mutations\\BillingSchedules\\BillingScheduleMutation@delete")
+}

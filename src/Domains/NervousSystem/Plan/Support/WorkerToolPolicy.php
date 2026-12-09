@@ -71,6 +71,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
 
         // Self-modification. Never, and least of all from an unsupervised worker.
         'update_agent_instructions',
+        'propose_skill',
     ];
 
     /**

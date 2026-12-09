@@ -7,7 +7,6 @@ namespace App\GraphQL\Communication\Presenters;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\DataTransferObject\Operation;
 use Kanvas\Communication\Messages\Models\Delivery;
-use Kanvas\Communication\Support\ProviderRegistry;
 
 /**
  * Shapes the ledger for the schema: status columns are enums on the models and strings in the API.
@@ -19,7 +18,10 @@ final class CommunicationPresenter
         return [
             'id' => $operation->id(),
             'status' => $operation->status(),
-            'deliveries' => $operation->deliveries()->loadMissing('connection')->map(fn (Delivery $delivery): array => self::delivery($delivery))->all(),
+            'deliveries' => $operation->deliveries()
+                ->loadMissing('connection.channelDefaults')
+                ->map(fn (Delivery $delivery): array => self::delivery($delivery))
+                ->all(),
         ];
     }
 
@@ -44,18 +46,17 @@ final class CommunicationPresenter
 
     public static function connection(Connection $connection): array
     {
-        $provider = new ProviderRegistry()->all()[$connection->provider] ?? null;
-
         return [
             'id' => $connection->getId(),
             'uuid' => $connection->uuid,
             'provider' => $connection->provider,
             'account_key' => $connection->account_key,
             'label' => $connection->label,
-            'channels' => $provider !== null ? array_keys($provider::transports()) : [],
+            'channels' => $connection->carriedChannels(),
             'setup_status' => $connection->setup_status->value,
             'health' => $connection->health,
             'enabled' => $connection->enabled,
+            'default_for' => $connection->channelDefaults->pluck('channel')->sort()->values()->all(),
             'last_error' => $connection->last_error,
             'last_probed_at' => $connection->last_probed_at,
         ];

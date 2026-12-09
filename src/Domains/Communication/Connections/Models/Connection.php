@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
 use Kanvas\Communication\Connections\Enums\SetupStatusEnum;
 use Kanvas\Communication\Models\BaseModel;
+use Kanvas\Communication\Support\ProviderRegistry;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
@@ -88,6 +89,21 @@ class Connection extends BaseModel
     public function cleanupTasks(): HasMany
     {
         return $this->hasMany(CleanupTask::class, 'connection_id');
+    }
+
+    public function channelDefaults(): HasMany
+    {
+        return $this->hasMany(ChannelDefault::class, 'connection_id');
+    }
+
+    /**
+     * @return list<string> none for a provider no longer registered
+     */
+    public function carriedChannels(): array
+    {
+        $provider = new ProviderRegistry()->all()[$this->provider] ?? null;
+
+        return $provider !== null ? array_keys($provider::transports()) : [];
     }
 
     /**

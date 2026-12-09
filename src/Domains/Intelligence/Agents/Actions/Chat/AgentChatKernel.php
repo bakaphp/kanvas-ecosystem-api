@@ -219,6 +219,19 @@ class AgentChatKernel
             )->execute();
         }
 
+        // A wake or a driven turn is not the person talking, so it never reaches their job.
+        if ($this->session !== null && ! $this->unattended && ! $this->privateUserTurn) {
+            $relayed = new RelayToAttendedJobAction(
+                agent: $this->agent,
+                conversation: $this->session,
+                message: $this->message,
+            )->execute();
+
+            if ($relayed !== null) {
+                return $relayed;
+            }
+        }
+
         if ($this->agent->isContainerRuntime()) {
             return new RunRuntimeChatAction(
                 agent: $this->agent,

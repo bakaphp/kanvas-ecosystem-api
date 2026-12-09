@@ -17,6 +17,33 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
  */
 class VoiceCallerLookupService
 {
+    /**
+     * The person a call is for. Kanvas names them when it placed the call for someone
+     * (`$peopleId`); that person is used when they belong to the agent's app and company and have
+     * the call's number, so a shared office or household number files the call on the person
+     * dialed, and an id from elsewhere can't file a call on anyone. Otherwise, or when there is no
+     * id, the number decides (find()).
+     */
+    public static function resolve(
+        AppInterface $app,
+        Companies $company,
+        string $phone,
+        ?int $peopleId = null
+    ): ?People {
+        $numbers = Str::phoneSearchTerms($phone);
+        if ($peopleId !== null && $peopleId > 0 && $numbers !== []) {
+            $named = PeoplesRepository::getByPhoneNumber($app, $company, $numbers)
+                ->whereKey($peopleId)
+                ->first();
+
+            if ($named !== null) {
+                return $named;
+            }
+        }
+
+        return self::find($app, $company, $phone);
+    }
+
     public static function find(AppInterface $app, Companies $company, string $phone): ?People
     {
         // A withheld caller id has no digits, and getByPhoneNumber() with no numbers matches everyone.

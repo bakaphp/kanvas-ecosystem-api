@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
@@ -19,7 +20,9 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
@@ -33,9 +36,11 @@ use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
 use Kanvas\NervousSystem\Project\Models\Project;
+use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
+use Tests\Traits\SwitchesAppSetting;
 
 /**
  * The factory's stages written in code. An orchestrator typing its own tasks leaves out the `Repo:`
@@ -45,6 +50,7 @@ final class FactoryStageTest extends TestCase
 {
     use DatabaseTransactions;
     use MakesPlans;
+    use SwitchesAppSetting;
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
@@ -250,6 +256,7 @@ final class FactoryStageTest extends TestCase
         // Both steps start from where earlier tickets landed, and the ticket lands there with no one to wait for.
         $this->assertStringContainsString('merge it into this branch', (string) $design->description);
         $this->assertStringContainsString('git push origin HEAD:factory/integration', (string) $ship->description);
+        $this->assertTrue(FactoryStage::landsOnIntegration((string) $ship->description));
         $this->assertStringContainsString('never open a pull request', (string) $ship->description);
         // A backend gap lands the work and is listed, instead of stopping a line nobody is watching.
         // A ticket whose feature does not work against Kanvas yet is blocked on the board, never done.
@@ -383,7 +390,8 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('example-app', TaskDirectives::repo($steps[0]->fullText()));
         $text = (string) $steps[0]->description;
         $this->assertSame('factory/integration', TaskDirectives::branch($steps[0]->fullText()));
-        $this->assertStringContainsString('git reset --hard origin/factory/integration', $text);
+        $this->assertStringContainsString('git merge origin/factory/integration', $text);
+        $this->assertStringNotContainsString('reset --hard', $text, 'work not pushed yet is never thrown away');
         // Nothing a ticket did may be lost when they are unified, and the whole app is tested before the PR.
         $this->assertStringContainsString('git merge-base --is-ancestor', $text);
         $this->assertStringContainsString('do not overlap or break each other', $text);
@@ -493,13 +501,17 @@ final class FactoryStageTest extends TestCase
 
         $this->assertNotContains('start_app_kickoff', $this->toolNamesOf($pm->refresh()));
         $this->assertNotContains('answer_self_hosted_coding_permission', $this->toolNamesOf($pm));
+        $this->assertStringNotContainsString('CODE IS THE FACTORY\'S WORK', $this->instructionsOf($pm));
 
         $this->factoryAgent();
 
         $tools = $this->toolNamesOf($pm);
         $this->assertContains('start_app_kickoff', $tools);
         $this->assertContains('start_factory_ticket', $tools);
+        $this->assertContains('start_factory_fix', $tools);
         $this->assertContains('start_factory_release', $tools);
+        // "Code it" goes to the builder; looking for a coding tool told the person the app could not change.
+        $this->assertStringContainsString('CODE IS THE FACTORY\'S WORK', $this->instructionsOf($pm));
         $this->assertContains('answer_self_hosted_coding_permission', $tools);
         $this->assertContains('answer_self_hosted_coding_question', $tools);
     }
@@ -598,6 +610,188 @@ final class FactoryStageTest extends TestCase
         $this->assertStringNotContainsString('screenshots', (string) $steps[0]->description);
     }
 
+    /**
+     * Each app gets a project of its own, made by the orchestrator, so a project nobody set up builds with
+     * the company's factory agents.
+     */
+    #[Group('serial')]
+    public function testANewAppProjectBuildsWithTheCompanysFactoryAgents(): void
+    {
+        [, $builder, $designer] = $this->factoryProject();
+        $project = new CreateProjectAction(
+            ProjectData::from(
+                app(Apps::class),
+                static::$cachedUser,
+                static::$cachedUser->getCurrentCompany(),
+                ['title' => 'Example App', 'agent_id' => $this->orchestrator->getId()],
+            ),
+        )->execute();
+        $company = $project->company;
+
+        $resolves = function () use ($project, $builder, $designer): void {
+            $this->assertTrue(FactoryProjectSettingEnum::builderFor($project)?->is($builder));
+            $this->assertTrue(FactoryProjectSettingEnum::designerFor($project)?->is($designer));
+            $this->assertSame(
+                FactoryProjectSettingEnum::DEFAULT_TEMPLATE,
+                FactoryProjectSettingEnum::templateFor($project)
+            );
+        };
+
+        $this->withSetting(
+            $company,
+            FactoryProjectSettingEnum::BUILDER_AGENT->value,
+            $builder->getId(),
+            fn () => $this->withSetting(
+                $company,
+                FactoryProjectSettingEnum::DESIGNER_AGENT->value,
+                $designer->getId(),
+                $resolves
+            )
+        );
+    }
+
+    #[Group('serial')]
+    public function testAProjectsOwnFactoryAgentsWinOverTheCompanys(): void
+    {
+        [$project, $builder] = $this->factoryProject();
+        $other = $this->factoryAgent();
+
+        $this->withSetting(
+            $project->company,
+            FactoryProjectSettingEnum::BUILDER_AGENT->value,
+            $other->getId(),
+            fn () => $this->assertTrue(FactoryProjectSettingEnum::builderFor($project)?->is($builder))
+        );
+    }
+
+    #[Group('serial')]
+    public function testAProjectSetToNoBuilderDoesNotTakeTheCompanys(): void
+    {
+        [$project] = $this->factoryProject();
+        $project->set(FactoryProjectSettingEnum::BUILDER_AGENT->value, 0);
+
+        $this->withSetting(
+            $project->company,
+            FactoryProjectSettingEnum::BUILDER_AGENT->value,
+            $this->factoryAgent()->getId(),
+            fn () => $this->assertNull(FactoryProjectSettingEnum::builderFor($project))
+        );
+    }
+
+    /**
+     * "Run the app" dead-ended in capability_lookup: nothing in Kanvas reaches the Mac except a builder step.
+     */
+    public function testRunningAnAppIsOneBuilderStepThatChangesNothing(): void
+    {
+        Queue::fake();
+        [$project, $builder] = $this->factoryProject();
+
+        $result = $this->task()($project->getId(), 'example-app', 'Run the app on iOS and Android');
+
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        $text = $steps[0]->fullText();
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(1, $steps);
+        $this->assertTrue($steps[0]->agent?->is($builder));
+        $this->assertSame('example-app', TaskDirectives::repo($text));
+        $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($text), 'the app\'s working branch');
+        $this->assertStringContainsString('Run the app on iOS and Android', $text);
+        $this->assertStringContainsString('.kanvas/device app', $text);
+        $this->assertStringContainsString('origin/' . FactoryStage::INTEGRATION_BRANCH, $text, 'the newest work runs');
+        $this->assertStringContainsString('Change no code, commit nothing, push nothing', $text);
+        $this->assertFalse(FactoryStage::landsOnIntegration($text), 'nothing lands, so no next ticket is started');
+    }
+
+    /** "Code it" about something no ticket covers: the builder changes it on its own branch and lands it. */
+    public function testAChangeNoTicketCoversIsOneBuilderStepThatLands(): void
+    {
+        Queue::fake();
+        [$project, $builder] = $this->factoryProject();
+
+        $result = $this->fix()(
+            $project->getId(),
+            'example-app',
+            'Reader agent id',
+            'Use agent 1357 to read documents instead of 18365.',
+        );
+
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        $text = $steps[0]->fullText();
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(1, $steps);
+        $this->assertTrue($steps[0]->agent?->is($builder));
+        $this->assertSame('example-app', TaskDirectives::repo($text));
+        $this->assertSame('fix/reader-agent-id', TaskDirectives::branch($text));
+        $this->assertStringContainsString('Use agent 1357 to read documents instead of 18365.', $text);
+        $this->assertStringContainsString('BOTH the iOS simulator and the Android emulator', $text);
+        $this->assertStringContainsString('Never change kanvas-ecosystem-api yourself', $text);
+        $this->assertTrue(FactoryStage::landsOnIntegration($text));
+        $this->assertTrue(FactoryStage::isFix((string) Plan::find($result['plan_id'])?->title));
+    }
+
+    public function testTheSameFixAgainReturnsTheOneOnTheBoard(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $first = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357.');
+        $again = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357, please.');
+
+        $this->assertSame($first['plan_id'], $again['plan_id']);
+        $this->assertTrue($again['reused']);
+    }
+
+    /** A fix is not a ticket of the plan, so finishing it must not move the orchestrator on to the next one. */
+    public function testAFinishedFixStartsNoTicket(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $result = $this->fix()($project->getId(), 'example-app', 'Reader agent id', 'Use agent 1357.');
+        [$step] = $this->stepsOf((int) $result['plan_id']);
+
+        new UpdateTaskStatusAction($step, TaskStatusEnum::DONE)->execute();
+
+        Queue::assertPushed(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => $job->reason === WakeAgentForProjectJob::REASON_PLAN_OUTCOME
+                && str_contains((string) $job->triggerMessage, 'This fix landed')
+                && ! str_contains((string) $job->triggerMessage, 'start_factory_release')
+        );
+    }
+
+    public function testAFixWithNoNameStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()($project->getId(), 'example-app', '!!!', 'Use agent 1357.');
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('fix short name', (string) ($result['error'] ?? ''));
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testATaskOnANamedBranchWorksThereAndTheBaseBranchIsOnlyLookedAt(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $onTicket = $this->task()($project->getId(), 'example-app', 'Show the login screen', 'ticket/3-login');
+        $onDevelop = $this->task()($project->getId(), 'example-app', 'Show the home screen', 'develop');
+
+        $ticketStep = $this->stepsOf((int) $onTicket['plan_id'])[0];
+
+        $this->assertSame('ticket/3-login', TaskDirectives::branch($ticketStep->fullText()));
+        $developText = $this->stepsOf((int) $onDevelop['plan_id'])[0]->fullText();
+        $this->assertTrue($onDevelop['success'], 'develop is a base branch, not a refused one');
+        // The checkout stays on the working branch; develop is looked at, then left.
+        $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($developText));
+        $this->assertStringContainsString('git switch --detach origin/develop', $developText);
+        $this->assertStringContainsString('git switch factory/integration', $developText);
+    }
+
     public function testWithoutABuilderNothingIsStarted(): void
     {
         Queue::fake();
@@ -676,6 +870,38 @@ final class FactoryStageTest extends TestCase
             $user,
             $this->orchestrator,
         );
+    }
+
+    private function task(): StartFactoryTaskTool
+    {
+        $user = static::$cachedUser;
+
+        return new StartFactoryTaskTool()->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        );
+    }
+
+    private function fix(): StartFactoryFixTool
+    {
+        $user = static::$cachedUser;
+
+        return new StartFactoryFixTool()->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        );
+    }
+
+    private function instructionsOf(Agent $agent): string
+    {
+        $handler = new ProjectManagerAgent();
+        $handler->setConfiguration($agent, user: static::$cachedUser);
+
+        return $handler->instructions();
     }
 
     private function ticket(): StartFactoryTicketTool

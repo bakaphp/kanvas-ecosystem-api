@@ -83,6 +83,17 @@ class CommunicationReceivers
     }
 
     /**
+     * Where a provider is told to report an outbound message's fate: the receiver that takes the
+     * company's inbound too. Null while it has none, and the message then goes out untracked.
+     */
+    public function activeUrl(AppInterface $app, Companies $company, string $provider): ?string
+    {
+        $receiver = $this->find($app, $company, $provider);
+
+        return $receiver?->is_active ? $receiver->getUrl() : null;
+    }
+
+    /**
      * A provider no longer registered keeps the per-tenant behaviour it was created with.
      */
     public function sharesAppReceiver(string $provider): bool

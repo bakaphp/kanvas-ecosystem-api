@@ -13,13 +13,13 @@ use Tests\Scribe\PdfIngest\Stubs\ClassifierWithBytes;
 use Tests\Scribe\ScribeTestCase;
 
 /**
- * The classifier reads on what the app is set to, never on a pinned provider, with its own time limit.
+ * The classifier reads on the document reader (AgentProviderService::documentReadLlm()), with its own time limit.
  */
 final class ClassifierProviderTest extends ScribeTestCase
 {
     private const string PDF_BYTES = "%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n";
 
-    public function test_the_document_is_read_on_the_apps_provider_with_the_long_limit(): void
+    public function test_the_document_is_read_on_the_document_reader_with_the_long_limit(): void
     {
         StructuredRead::fake([
             [
@@ -29,7 +29,7 @@ final class ClassifierProviderTest extends ScribeTestCase
                 'extracted' => ['po_number' => '3848'],
             ],
         ]);
-        $providers = AgentProviderService::llmForApp($this->kanvasApp)->providers();
+        $providers = AgentProviderService::documentReadLlm($this->kanvasApp)->providers();
         $provider = array_key_first($providers);
 
         $result = new ClassifierWithBytes(self::PDF_BYTES)->classify($this->createFilesystemRow());

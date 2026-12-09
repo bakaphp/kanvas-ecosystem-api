@@ -83,6 +83,16 @@ return [
         'tenant_id' => env('MICROSOFT_TENANT_ID', 'common'),
     ],
 
+    // Kanvas's own HubSpot app, shared by every company. `scopes` must equal the scopes the app declares:
+    // HubSpot rejects a consent that asks for fewer.
+    'hubspot' => [
+        'app_id' => env('HUBSPOT_APP_ID'),
+        'client_id' => env('HUBSPOT_CLIENT_ID'),
+        'client_secret' => env('HUBSPOT_CLIENT_SECRET'),
+        'scopes' => env('HUBSPOT_SCOPES', 'oauth crm.objects.contacts.read crm.objects.contacts.write crm.objects.deals.read crm.objects.deals.write crm.objects.owners.read crm.schemas.deals.read crm.schemas.deals.write sales-email-read'),
+        'redirect_uri' => env('HUBSPOT_REDIRECT_URI'),
+    ],
+
     'allratestoday' => [
         'key' => env('ALLRATESTODAY_API_KEY'),
     ],

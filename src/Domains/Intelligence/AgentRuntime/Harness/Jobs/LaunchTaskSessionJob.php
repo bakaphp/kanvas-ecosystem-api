@@ -119,6 +119,10 @@ class LaunchTaskSessionJob implements ShouldQueue
 
         $session->markLaunchStage(null);
         PollHarnessSessionJob::dispatch($this->app, $session->getId());
+
+        if ($session->isAttended()) {
+            RelayHarnessEventsJob::dispatch($this->app, $session->getId());
+        }
     }
 
     /**

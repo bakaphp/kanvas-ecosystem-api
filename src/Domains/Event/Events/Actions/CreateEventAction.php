@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Event\Events\Actions;
 
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -25,6 +26,7 @@ use Kanvas\Guild\Customers\DataTransferObject\Contact;
 use Kanvas\Guild\Customers\DataTransferObject\People;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
+use Kanvas\Inventory\Regions\Models\Regions as InventoryRegions;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Orders\Actions\CancelOrderAction;
@@ -49,6 +51,8 @@ class CreateEventAction
     protected bool $freeBooking = false;
     protected ?ModelsOrder $createdOrder = null;
     protected ?WalkInAccess $walkIn = null;
+    protected ?CompanyInterface $orderCompany = null;
+    protected InventoryRegions|Regions|null $orderRegion = null;
 
     public function __construct(
         protected Event $event,
@@ -216,6 +220,14 @@ class CreateEventAction
         return $this;
     }
 
+    public function placingOrderIn(CompanyInterface $company, InventoryRegions|Regions $region): self
+    {
+        $this->orderCompany = $company;
+        $this->orderRegion = $region;
+
+        return $this;
+    }
+
     public function claimingBookingWith(Closure $claim): self
     {
         $this->bookingClaim = $claim;
@@ -274,7 +286,7 @@ class CreateEventAction
     {
         return new ResolveEventBookingOrderTypeAction(
             $event->app,
-            $event->company,
+            $this->orderCompany ?? $event->company,
             $event->resource
         )->execute();
     }
@@ -349,8 +361,9 @@ class CreateEventAction
         }
 
         $event = $eventVersion->event;
+        $orderCompany = $this->orderCompany ?? $event->company;
 
-        $people = PeoplesRepository::getByEmail($event->user->email, $event->company, $event->app);
+        $people = PeoplesRepository::getByEmail($event->user->email, $orderCompany, $event->app);
         if (! $people) {
             $contacts = [
                 new Contact(
@@ -361,7 +374,7 @@ class CreateEventAction
             ];
             $peopleDto = new People(
                 app: $event->app,
-                branch: $event->company->defaultBranch,
+                branch: $orderCompany->defaultBranch,
                 user: $event->user,
                 firstname: $event->user->firstname,
                 lastname: $event->user->lastname,
@@ -377,9 +390,9 @@ class CreateEventAction
 
         $dto = Order::from([
             'app' => $event->app,
-            'region' => Regions::getDefault($event->company, $event->app),
+            'region' => $this->orderRegion ?? Regions::getDefault($event->company, $event->app),
             'token' => Str::random(32),
-            'company' => $event->company,
+            'company' => $orderCompany,
             'people' => $people,
             'user' => $event->user,
             'orderNumber' => '',

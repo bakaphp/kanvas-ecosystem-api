@@ -12,6 +12,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
+use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasAnthropic;
@@ -33,6 +34,9 @@ class AgentProviderService
     private const array GEMINI_THINKING_LEVELS = ['minimal', 'low', 'medium', 'high'];
 
     public const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+    /** A per-task provider setting with this value takes the app's own provider. */
+    public const string APP_PROVIDER = 'default';
 
     /**
      * For a call that names its own small Gemini model instead of taking the app's. One place, because Google
@@ -186,7 +190,7 @@ class AgentProviderService
             unset($parameters['region']);
             $key = self::tenantKey($source, $agent->app, $provider)
                 ?? BedrockClientService::platformKey()
-                ?? self::missingKey($provider);
+                ?? self::missingKey($provider, $agent);
 
             return new KanvasBedrock(
                 BedrockClientService::make($key, $region),
@@ -227,7 +231,7 @@ class AgentProviderService
             $model = $trialKey !== null ? TrialLlmService::model() : $model;
 
             return new KanvasGemini(
-                key: $tenantKey ?? $trialKey ?? self::missingKey($provider),
+                key: $tenantKey ?? $trialKey ?? self::missingKey($provider, $agent),
                 model: $model,
                 parameters: self::withGeminiThinking($parameters, $app, $model),
                 httpClient: $httpClient,
@@ -379,6 +383,39 @@ class AgentProviderService
     public static function llmForApp(Apps $app, ?string $model = null): KanvasLlm
     {
         return self::withAppFallback(self::llmFrom(self::appSource($app), $app, $model), $app);
+    }
+
+    /**
+     * What reads a document line by line: Claude Sonnet on Bedrock unless the app names another provider
+     * (`ConfigurationEnum::DOCUMENT_READ_PROVIDER`, `default` for the app's own), then the app's fallback.
+     * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`.
+     */
+    public static function documentReadLlm(Apps $app, ?string $model = null): KanvasLlm
+    {
+        $setting = Str::trimToNull(strtolower((string) $app->get(ConfigurationEnum::DOCUMENT_READ_PROVIDER->value)));
+        $model = Str::trimToNull($model)
+            ?? Str::trimToNull((string) $app->get(ConfigurationEnum::DOCUMENT_READ_MODEL->value));
+
+        if ($setting === self::APP_PROVIDER || ($setting === null && ! self::hasBedrockKey($app))) {
+            return self::llmForApp($app, $model);
+        }
+
+        $provider = AgentLlmProviderEnum::tryFrom((string) $setting) ?? AgentLlmProviderEnum::BEDROCK;
+        // Named, because the app's own model belongs to the app's provider: a Bedrock id must not reach Gemini,
+        // and on Bedrock an id of another provider would resolve to the app's cheaper default.
+        $model = match ($provider) {
+            AgentLlmProviderEnum::BEDROCK => self::bedrockModel($model) ?? BedrockClientService::DOCUMENT_READ_MODEL,
+            AgentLlmProviderEnum::GEMINI => $model ?? self::geminiModel($app),
+            default => $model,
+        };
+
+        return self::withAppFallback(self::llmFrom(self::namedSource($provider->value, $model), $app, $model), $app);
+    }
+
+    private static function hasBedrockKey(Apps $app): bool
+    {
+        return self::tenantKey(['key' => null], $app, AgentLlmProviderEnum::BEDROCK) !== null
+            || BedrockClientService::platformKey() !== null;
     }
 
     /**
@@ -693,7 +730,7 @@ class AgentProviderService
      */
     private static function requireKey(array $source, Agent $agent, AgentLlmProviderEnum $provider): string
     {
-        return self::tenantKey($source, $agent->app, $provider) ?? self::missingKey($provider);
+        return self::tenantKey($source, $agent->app, $provider) ?? self::missingKey($provider, $agent);
     }
 
     /**
@@ -706,10 +743,24 @@ class AgentProviderService
         return is_string($key) ? Str::trimToNull($key) : null;
     }
 
-    private static function missingKey(AgentLlmProviderEnum $provider): never
+    /**
+     * A config the agent cannot use (another company's, inactive or deleted) is skipped without a word, so
+     * the provider that then has no key is not the one anybody chose: the message says which was skipped.
+     */
+    private static function missingKey(AgentLlmProviderEnum $provider, Agent $agent): never
     {
-        throw new ValidationException(
-            $provider->value . ' API key is not configured for this agent or app.'
+        $skipped = $agent->agent_llm_config_id !== null && self::selectedConfig($agent) === null
+            ? sprintf(
+                ' Agent #%d is set to LLM config #%d, which it cannot use (inactive, deleted or another company\'s),'
+                . ' so it fell back to the app\'s %s provider: pick one of its own company\'s LLM configs.',
+                $agent->getId(),
+                $agent->agent_llm_config_id,
+                $provider->value,
+            )
+            : '';
+
+        throw new AgentModelUnavailableException(
+            $provider->value . ' API key is not configured for this agent or app.' . $skipped
             . ' Set it on the selected LLM config, agent.config.key, or the app '
             . self::appKeySetting($provider)->value . ' setting.'
         );
