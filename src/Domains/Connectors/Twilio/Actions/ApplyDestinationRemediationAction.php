@@ -17,7 +17,7 @@ use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
  */
 final class ApplyDestinationRemediationAction
 {
-    private const array REMEDIATED_CODES = ['21610', '30003', '30005', '30006'];
+    public const array REMEDIATED_CODES = ['21610', '30003', '30005', '30006'];
 
     private const string OPTED_OUT_CODE = '21610';
 

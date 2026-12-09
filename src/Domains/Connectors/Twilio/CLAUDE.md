@@ -30,15 +30,17 @@ shared resource; a plain number on its own `smsUrl`.
 
 ## Sending
 
-Every text goes through `Communication::send()` / `reply()` and `SmsTransport`. Nothing else calls
-the Messages API.
+Every text goes through `Communication::send()` / `reply()` and `SmsTransport`. The one other caller
+of the Messages API is the notification channel (`Notifications\Channels\TwilioSmsChannel`: hand-off
+and stakeholder texts to users), described last.
 
 - **Only `mobile` numbers, and `fixedVoip` / `nonFixedVoip` on a carrier known to carry texts, are
-  texted.** `SmsTransport::refusalForLine()` is an allow-list on the Lookup line type: any other type
+  texted.** `LineVerdict::fromLookup()` is the rule, an allow-list on the Lookup line type, and
+  `SmsTransport::refusalForLine()` applies it: any other type
   (`landline`, `tollFree`, `unknown`...), a missing type or a `line_type_intelligence` error is refused
   before the Messages API is called. Keep it an allow-list — a block-list lets every type Twilio adds
   later through. Lookup cannot say whether a VoIP number has texting enabled, so a VoIP line passes
-  only when its `carrier_name` contains one of `VOIP_CARRIER_KEYWORDS` (a fixed list in that class,
+  only when its `carrier_name` contains one of `VOIP_CARRIER_KEYWORDS` (a fixed list in `LineVerdict`,
   not a setting); no carrier name is a refusal. That refusal's reason is exactly `VOIP without SMS`
   (code `voip_without_sms`) — it is what the person who wrote the text reads, so do not add the
   number or the carrier to it. A refused `nonFixedVoip` line reads `Non Fixed Voip` instead
@@ -61,6 +63,16 @@ the Messages API.
   (`ResendFailedMessageAction`), which retries the same delivery: every send guard still applies.
 - **MMS**: at most 10 media per message is Twilio's cap. The lead send batches below that
   (`twilio-mms-batch-size`, default 8, because 21623 fires on some carriers before 10).
+- **A notification text is held to the same rule, and marks nothing on `People`.** It goes to a
+  user's phone, so there is no contact to mark: `NotificationSmsGuardService` keeps what it learns in
+  cache instead. The `LineVerdict` of a number is cached by E.164 number — it is a fact about the
+  number, not the company — 30 days when refused for what the line is, 7 when it passed; a refusal
+  that may not last (line off or unreachable, no line type named) is asked again on the next text. The text carries the company's
+  receiver as `statusCallback`; a receipt whose SID is not in the ledger is a notification's, and
+  `30003` / `30005` / `30006` / `21610` on it (or a `21610` refusal at send) block the number for that
+  company for 30 days. A Lookup that fails means no text (it fails closed, and is not cached). A
+  skipped text is logged and never throws: the notification's mail, push and database channels still
+  go out.
 
 ## Inbound
 

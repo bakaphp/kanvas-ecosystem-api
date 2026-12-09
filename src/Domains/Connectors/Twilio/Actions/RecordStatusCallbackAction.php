@@ -7,7 +7,9 @@ namespace Kanvas\Connectors\Twilio\Actions;
 use Baka\Support\Str;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
+use Kanvas\Connectors\Twilio\Services\NotificationSmsGuardService;
 use Kanvas\Connectors\Twilio\StatusMap;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 
@@ -49,7 +51,17 @@ final class RecordStatusCallbackAction
             ->first();
 
         if (! $delivery instanceof Delivery) {
-            return ['message' => 'No outbound text on record for this MessageSid, ignored', 'sid' => $sid];
+            // A notification text is not in the ledger, and this is the only place its fate arrives.
+            return [
+                'message' => 'No outbound text on record for this MessageSid, ignored',
+                'sid' => $sid,
+                'destination_blocked' => $this->receiver->company instanceof Companies
+                    && NotificationSmsGuardService::blockOnCarrierFailure(
+                        $this->receiver->company,
+                        (string) ($this->payload['To'] ?? ''),
+                        (string) $errorCode
+                    ),
+            ];
         }
 
         $deliveryStatus = StatusMap::toDeliveryStatus($status);
