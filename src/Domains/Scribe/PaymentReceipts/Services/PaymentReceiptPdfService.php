@@ -7,6 +7,7 @@ namespace Kanvas\Scribe\PaymentReceipts\Services;
 use Baka\Support\AmountInWords;
 use Baka\Support\Money;
 use Baka\Support\Str;
+use Illuminate\Support\Carbon;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Scribe\Documents\Concerns\AttachesRenderedPdf;
 use Kanvas\Scribe\Documents\Services\DocumentIssuerBlock;
@@ -75,7 +76,7 @@ final class PaymentReceiptPdfService
 
         return [
             'number' => $receipt->receipt_number,
-            'issued_date' => $receipt->issued_at->locale('es')->isoFormat('D [de] MMMM [de] YYYY'),
+            'issued_date' => $this->longDate($receipt->issued_at),
             'customer_name' => $receipt->customer_name,
             'amount' => $this->currencyLabel($receipt->currency) . Money::format($receipt->amount),
             'amount_words' => AmountInWords::spanish(
@@ -137,7 +138,10 @@ final class PaymentReceiptPdfService
         $payment = $this->receipt->payment;
 
         [$method, $numberLabel] = match ($payment->method) {
-            PaymentMethodEnum::WIRE, PaymentMethodEnum::ACH => ['Transferencia', 'Número de referencia'],
+            PaymentMethodEnum::WIRE, PaymentMethodEnum::ACH => [
+                $this->receipt->transfer_scope?->label() ?? 'Transferencia',
+                'Número de referencia',
+            ],
             PaymentMethodEnum::CHECK => ['Cheque', 'Cheque No.'],
             PaymentMethodEnum::CASH => ['Efectivo', null],
             PaymentMethodEnum::CARD, PaymentMethodEnum::STRIPE => ['Tarjeta', 'Número de referencia'],
@@ -151,8 +155,13 @@ final class PaymentReceiptPdfService
             'number' => $numberLabel === null
                 ? null
                 : $this->receipt->instrument_number ?? Str::trimToNull($payment->reference),
-            'date' => $this->receipt->instrument_date?->format('d/m/Y'),
+            'date' => $this->longDate($this->receipt->instrument_date ?? $payment->payment_date),
             'bank' => $this->receipt->payer_bank,
         ];
+    }
+
+    private function longDate(Carbon $date): string
+    {
+        return $date->locale('es')->isoFormat('D [de] MMMM [de] YYYY');
     }
 }

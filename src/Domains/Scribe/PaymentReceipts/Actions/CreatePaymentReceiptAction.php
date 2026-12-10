@@ -72,6 +72,15 @@ class CreatePaymentReceiptAction
             );
         }
 
+        $isTransfer = $payment->method->isBankTransfer();
+
+        if ($isTransfer && $this->data->transferScope === null) {
+            throw new ValidationException(
+                'A transfer receipt says whether the transfer was national or international: ask which one '
+                . 'and pass it as the transfer scope.'
+            );
+        }
+
         $invoice = $allocations->first()->invoice;
 
         return PaymentReceipt::create([
@@ -91,6 +100,7 @@ class CreatePaymentReceiptAction
             'amount' => $payment->amount_native,
             'invoices' => $this->coveredInvoices($allocations),
             'receiving_bank' => $receivingBank,
+            'transfer_scope' => $isTransfer ? $this->data->transferScope : null,
             'payer_bank' => Str::trimToNull($this->data->payerBank),
             'instrument_number' => Str::trimToNull($this->data->instrumentNumber),
             'instrument_date' => $this->data->instrumentDate,

@@ -127,6 +127,9 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   with the receiving bank (`receiving_bank`, required: the input, else the payment's bank account institution,
   else the issue is refused so the agent asks; BHD is the usual one), then the form of payment, then the number
   labelled by form (`Número de referencia` for a transfer or card, `Cheque No.` for a cheque, none for cash).
+  A bank transfer (wire or ACH) also needs `transfer_scope` (`national` / `international`, else the issue is
+  refused so the agent asks) and prints as `Transferencia nacional` / `Transferencia internacional`; the date
+  line is always there, the cheque or transfer date when given, else the payment's date.
   Per company: the name under "Recibido por" is the setting `payment-receipt-received-by`, overridden per receipt
   by `received_by` (the agent asks who is receiving); the signature and seal are company files named
   `payment_receipt_signature` and `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field

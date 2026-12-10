@@ -12,6 +12,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTenantRecordForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Services\PaymentReceiptPdfService;
 use Kanvas\Scribe\Payments\Models\Payment;
 use NeuronAI\Tools\PropertyType;
@@ -34,8 +35,9 @@ class GeneratePaymentReceiptTool extends Tool
         . 'invoices, and returns it as a PDF. One receipt covers every invoice the payment paid; asking again for the '
         . 'same payment returns the same receipt. Call it right after apply_ar_payment, with the payment_id it returned. '
         . 'Before calling it, ask the person which bank received the money (BHD is the usual one) and who is '
-        . 'receiving it, and for a transfer or cheque the bank\'s reference or the cheque number. It refuses a '
-        . 'payment that is not confirmed, and a receipt with no receiving bank.';
+        . 'receiving it, for a transfer whether it was national or international, and for a transfer or cheque the '
+        . 'bank\'s reference or the cheque number. It refuses a payment that is not confirmed, a receipt with no '
+        . 'receiving bank, and a bank transfer with no national or international.';
 
     /**
      * @return array<int, ToolProperty>
@@ -55,6 +57,13 @@ class GeneratePaymentReceiptTool extends Tool
                 type: PropertyType::STRING,
                 description: 'The bank the money went into, as the person told you (BHD is the usual one). Ask for '
                     . 'it; never assume it.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'transfer_scope',
+                type: PropertyType::STRING,
+                description: 'For a bank transfer: "national" or "international", as the person told you. Ask for '
+                    . 'it; leave it out for a cheque, cash or card.',
                 required: false,
             ),
             new ToolProperty(
@@ -92,6 +101,7 @@ class GeneratePaymentReceiptTool extends Tool
     public function __invoke(
         int $payment_id,
         ?string $receiving_bank = null,
+        ?string $transfer_scope = null,
         ?string $received_by = null,
         ?string $payer_bank = null,
         ?string $instrument_number = null,
@@ -124,6 +134,17 @@ class GeneratePaymentReceiptTool extends Tool
             );
         }
 
+        $transferScope = $transfer_scope === null
+            ? null
+            : TransferScopeEnum::tryFrom(strtolower(trim($transfer_scope)));
+
+        if ($transfer_scope !== null && $transferScope === null) {
+            return $this->failure(
+                'invalid_transfer_scope',
+                "\"{$transfer_scope}\" is not a transfer type. Pass transfer_scope as national or international."
+            );
+        }
+
         try {
             $receipt = new CreatePaymentReceiptAction(
                 new PaymentReceiptData(
@@ -132,6 +153,7 @@ class GeneratePaymentReceiptTool extends Tool
                     user: $user,
                     payment: $payment,
                     receivingBank: $receiving_bank,
+                    transferScope: $transferScope,
                     payerBank: $payer_bank,
                     instrumentNumber: $instrument_number,
                     instrumentDate: $instrumentDate,
