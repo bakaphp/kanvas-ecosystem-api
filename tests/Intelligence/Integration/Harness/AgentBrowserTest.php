@@ -68,6 +68,39 @@ class AgentBrowserTest extends TestCase
         );
     }
 
+    /**
+     * The value is pasted as the extension shows it, `NAME=value`. It goes to a file of the agent's own
+     * and the session config still only points at that file.
+     */
+    public function testAnAgentsOwnTokenGetsItsOwnFileAndStaysOutOfTheConfig(): void
+    {
+        $agent = $this->agent('Default');
+        $agent->set(AgentBrowserProfile::TOKEN_FIELD, ' PLAYWRIGHT_MCP_EXTENSION_TOKEN=tok_from-the_extension ');
+
+        $browser = AgentBrowser::for($agent, $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($browser);
+
+        $file = '/srv/kanvas/.kanvas-browser/agent-' . $agent->getId() . '.token';
+        $config = new SessionConfigBuilder(
+            app(Apps::class),
+            mcpServers: [AgentBrowser::SERVER_NAME => $browser->mcpServer(self::WORKSPACE)],
+        )->toJson();
+
+        $this->assertSame('tok_from-the_extension', $browser->token);
+        $this->assertSame($file, $browser->tokenFile);
+        $this->assertStringContainsString('{file:' . $file . '}', $config);
+        $this->assertStringNotContainsString('tok_from-the_extension', $config);
+    }
+
+    public function testAnAgentWithoutATokenKeepsTheFileSavedByHand(): void
+    {
+        $browser = AgentBrowser::for($this->agent('Default'), $this->machine('host'), '/srv/kanvas');
+
+        $this->assertNotNull($browser);
+        $this->assertNull($browser->token);
+        $this->assertSame('/srv/kanvas/.kanvas-browser/token', $browser->tokenFile);
+    }
+
     public function testTheConfigCarriesTheServerOnlyWhenGivenOne(): void
     {
         $app = app(Apps::class);

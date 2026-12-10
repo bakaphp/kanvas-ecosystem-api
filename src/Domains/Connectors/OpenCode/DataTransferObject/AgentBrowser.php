@@ -9,6 +9,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\AgentBrowserProfile;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
+use SensitiveParameter;
 
 /**
  * The logged-in Chrome an agent's opencode drives, as the Playwright MCP server entry of `opencode.json`.
@@ -30,8 +31,13 @@ final readonly class AgentBrowser
 
     public const string TAB_GROUP = 'Kanvas agent';
 
-    /** Relative to the machine's workspace root. */
-    public const string TOKEN_FILE = '.kanvas-browser/token';
+    public const string TOKEN_ENV = 'PLAYWRIGHT_MCP_EXTENSION_TOKEN';
+
+    /** Relative to the machine's workspace root: what the browser keeps there, shared by its agents. */
+    private const string DIRECTORY = '.kanvas-browser';
+
+    /** The token a person saved by hand, used by an agent that carries none of its own. */
+    public const string TOKEN_FILE = self::DIRECTORY . '/token';
 
     /** Relative to the session's workspace; under `.kanvas/`, so it never reaches a diff. */
     public const string SNAPSHOT_DIRECTORY = '.kanvas/playwright';
@@ -41,13 +47,15 @@ final readonly class AgentBrowser
      * where the job works, so the agent's profile is pointed here by hand and `.kanvas/send --download`
      * reads from here.
      */
-    public const string DOWNLOADS_DIRECTORY = '.kanvas-browser/downloads';
+    public const string DOWNLOADS_DIRECTORY = self::DIRECTORY . '/downloads';
 
     public function __construct(
         public string $profile,
         public string $chromeDirectory,
         public string $tokenFile,
         public string $downloadsDirectory,
+        #[SensitiveParameter]
+        public ?string $token = null,
     ) {
     }
 
@@ -60,11 +68,18 @@ final readonly class AgentBrowser
             return null;
         }
 
+        $root = rtrim($workspaceRoot, '/');
+        // The extension shows the token as `NAME=value`, and that whole line is what gets pasted.
+        $token = Str::trimToNull(Str::after((string) AgentBrowserProfile::tokenOf($agent), self::TOKEN_ENV . '='));
+
         return new self(
             profile: $profile,
             chromeDirectory: '/Users/' . $user . '/Library/Application Support/Google/Chrome',
-            tokenFile: rtrim($workspaceRoot, '/') . '/' . self::TOKEN_FILE,
-            downloadsDirectory: rtrim($workspaceRoot, '/') . '/' . self::DOWNLOADS_DIRECTORY,
+            tokenFile: $token === null
+                ? $root . '/' . self::TOKEN_FILE
+                : $root . '/' . self::DIRECTORY . '/agent-' . $agent->getId() . '.token',
+            downloadsDirectory: $root . '/' . self::DOWNLOADS_DIRECTORY,
+            token: $token,
         );
     }
 
@@ -99,7 +114,7 @@ final readonly class AgentBrowser
                 '--image-responses', 'omit',
             ],
             'environment' => [
-                'PLAYWRIGHT_MCP_EXTENSION_TOKEN' => '{file:' . $this->tokenFile . '}',
+                self::TOKEN_ENV => '{file:' . $this->tokenFile . '}',
             ],
         ];
     }
