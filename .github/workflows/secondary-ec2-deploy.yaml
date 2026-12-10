@@ -84,11 +84,8 @@ jobs:
             # again after the blanket restart so they stay down.
             docker stop \
               queue-scrapper-worker-{1..4} \
-              queue-social \
               queue-sync-shopify-queue \
               queue-sync-shopify-queue-worker-{1..2} \
-              batch-logger-queue \
-              queue-user-interactions \
               || true
 
             docker exec -i phpkanvas-ecosystem php artisan octane:reload
