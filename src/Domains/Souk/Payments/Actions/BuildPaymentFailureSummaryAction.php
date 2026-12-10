@@ -75,19 +75,32 @@ class BuildPaymentFailureSummaryAction
             fn (Builder $logs) => $logs->classified()
         );
 
-        $authorizedLast = (clone $withoutClassifiedLog)->whereIn(
-            'id',
-            PaymentLogs::query()
-                ->latestOfPayment()
-                ->where('event_type', PaymentFailureClassification::AUTHORIZED_EVENT)
-                ->select('payments_id')
-        )->count();
-        $unknown = $withoutClassifiedLog->count() - $authorizedLast;
+        $authorizedLast = $this->countWithLastEvent(
+            $withoutClassifiedLog,
+            PaymentFailureClassification::AUTHORIZED_EVENT
+        );
+        $initiatedLast = $this->countWithLastEvent(
+            $withoutClassifiedLog,
+            PaymentFailureClassification::INITIATED_EVENT
+        );
+        $unknown = $withoutClassifiedLog->count() - $authorizedLast - $initiatedLast;
 
         return array_values(array_filter([
             $this->row(PaymentFailureClassification::postAuthorization(), $authorizedLast),
+            $this->row(PaymentFailureClassification::setupNotRecorded(), $initiatedLast),
             $this->row(PaymentFailureClassification::unclassified(), $unknown),
         ], fn (array $row) => $row['total'] > 0));
+    }
+
+    private function countWithLastEvent(Builder $payments, string $eventType): int
+    {
+        return (clone $payments)->whereIn(
+            'id',
+            PaymentLogs::query()
+                ->latestOfPayment()
+                ->where('event_type', $eventType)
+                ->select('payments_id')
+        )->count();
     }
 
     private function row(PaymentFailureClassification $classification, int $total): array
