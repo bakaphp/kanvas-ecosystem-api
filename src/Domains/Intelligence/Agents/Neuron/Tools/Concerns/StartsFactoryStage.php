@@ -200,8 +200,24 @@ trait StartsFactoryStage
      */
     private function personSaidLocal(): bool
     {
+        foreach ($this->lastTypedMessages(self::LOCAL_ASKED_WITHIN_MESSAGES) as $words) {
+            if (FactoryEnvironmentEnum::saysLocal($words)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The person's own last messages in this chat, newest first; none without a chat.
+     *
+     * @return list<string>
+     */
+    protected function lastTypedMessages(int $count): array
+    {
         if ($this->session === null) {
-            return false;
+            return [];
         }
 
         return AgentConversationMessage::query()
@@ -209,8 +225,10 @@ trait StartsFactoryStage
             ->where('role', MessageRole::USER->value)
             ->whereNull('kind')
             ->latest('created_at')
-            ->limit(self::LOCAL_ASKED_WITHIN_MESSAGES)
+            ->limit($count)
             ->pluck('content')
-            ->contains(fn (mixed $words): bool => FactoryEnvironmentEnum::saysLocal((string) $words));
+            ->map(fn (mixed $words): string => (string) $words)
+            ->values()
+            ->all();
     }
 }

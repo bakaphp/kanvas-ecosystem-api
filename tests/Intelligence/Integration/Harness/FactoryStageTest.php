@@ -13,8 +13,10 @@ use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Services\FactoryServeClient;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
@@ -966,15 +968,48 @@ final class FactoryStageTest extends TestCase
         );
     }
 
-    public function testAnUploadIsOneBuilderStepThroughTheShipHelper(): void
+    /** An upload asks dev or prod and the platform every time: the chat's earlier environment is no answer. */
+    public function testAnUploadAsksDevOrProdAndThePlatformUntilThePersonAnswered(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $nothing = $this->upload($this->chatWhereThePersonSaid('Upload the app to EAS'))(
+            project_id: $project->getId(),
+            environment: 'prod',
+            platform: 'ios',
+            repository: 'example-app',
+        );
+        $longAgo = $this->upload($this->chatWhereThePersonSaid(
+            'Run it on prod',
+            'Looks good',
+            'Thanks',
+            'Upload the app to EAS',
+            'ios'
+        ))(
+            project_id: $project->getId(),
+            environment: 'prod',
+            platform: 'ios',
+            repository: 'example-app',
+        );
+
+        $this->assertFalse($nothing['success']);
+        $this->assertStringContainsString('"Dev or prod? iOS, Android or both?"', (string) $nothing['note']);
+        $this->assertFalse($longAgo['success']);
+        $this->assertStringContainsString('"Dev or prod?"', (string) $longAgo['note']);
+        $this->assertStringNotContainsString('both?"', (string) $longAgo['note']);
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testAnUploadRunsTheAppsOwnShipScriptForWhatThePersonAnswered(): void
     {
         Queue::fake();
         [$project, $builder] = $this->factoryProject();
 
-        $result = $this->upload()(
+        $result = $this->upload($this->chatWhereThePersonSaid('Upload the app to EAS', 'prod', 'ios'))(
             project_id: $project->getId(),
-            profile: 'preview',
-            platform: 'android',
+            environment: 'prod',
+            platform: 'ios',
             repository: 'example-app',
         );
         $steps = $this->stepsOf((int) $result['plan_id']);
@@ -984,59 +1019,141 @@ final class FactoryStageTest extends TestCase
         $this->assertCount(1, $steps);
         $this->assertTrue($steps[0]->agent?->is($builder));
         $this->assertSame(FactoryStage::INTEGRATION_BRANCH, TaskDirectives::branch($text));
-        $this->assertStringContainsString('`.kanvas/ship status`', $text);
-        $this->assertStringContainsString('`.kanvas/ship build preview --platform android`', $text);
-        $this->assertStringContainsString('never `eas` itself', $text);
+        $this->assertStringContainsString('`.kanvas/ship app prod --platform ios`', $text);
+        $this->assertStringContainsString('`eas:ship:prod:ios`', $text);
+        $this->assertStringContainsString('TestFlight', $text);
+        $this->assertStringContainsString('Never run `eas` or `yarn eas:*` yourself', $text);
         $this->assertStringContainsString('Change no code', $text);
-        $this->assertStringNotContainsString('--submit', $text);
     }
 
-    /** A submission reaches Apple or Google and cannot be taken back: only a yes in a later message starts it. */
-    public function testASubmissionStartsOnlyOnThePersonsYesInANewMessage(): void
+    public function testBothPlatformsRunTheIosAndAndroidScripts(): void
     {
         Queue::fake();
         [$project] = $this->factoryProject();
-        $ask = fn (string $turn, ?string $token = null): array => $this->upload()->withTurn('thread-1', $turn)(
+
+        $result = $this->upload($this->chatWhereThePersonSaid('Upload it to EAS', 'dev, both'))(
             project_id: $project->getId(),
-            profile: 'production',
+            environment: 'dev',
+            platform: 'both',
+            repository: 'example-app',
+        );
+        $text = $this->stepsOf((int) $result['plan_id'])[0]->fullText();
+
+        $this->assertTrue($result['success']);
+        $this->assertStringContainsString('`.kanvas/ship app dev --platform all`', $text);
+        $this->assertStringContainsString('`eas:ship:dev:ios` and `eas:ship:dev:android`', $text);
+        $this->assertStringContainsString('TestFlight and the Play Store', $text);
+    }
+
+    /** The answers are the person's: a model that heard "dev" and "android" cannot ship prod iOS. */
+    public function testAnUploadThatDisagreesWithThePersonsAnswersStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->upload($this->chatWhereThePersonSaid('Upload the app to EAS', 'dev', 'android'))(
+            project_id: $project->getId(),
+            environment: 'prod',
             platform: 'ios',
-            submit: true,
-            confirmation_token: $token,
             repository: 'example-app',
         );
 
-        $preview = $ask('turn-1');
-        $sameTurn = $ask('turn-1', (string) $preview['confirmation_token']);
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('environment dev and platform android', (string) $result['note']);
         $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
-
-        $preview = $ask('turn-1');
-        $confirmed = $ask('turn-2', (string) $preview['confirmation_token']);
-
-        $this->assertSame('confirmation_required', $preview['status']);
-        $this->assertStringContainsString('submit it to TestFlight', (string) $preview['summary']);
-        $this->assertFalse($sameTurn['success']);
-        $this->assertTrue($confirmed['success']);
-        $this->assertStringContainsString(
-            '`.kanvas/ship build production --platform ios --submit`',
-            $this->stepsOf((int) $confirmed['plan_id'])[0]->fullText()
-        );
     }
 
-    public function testAnUploadForAnUnknownPlatformStartsNothing(): void
+    public function testAnUploadWithNoChatStartsNothing(): void
     {
         Queue::fake();
         [$project] = $this->factoryProject();
 
         $result = $this->upload()(
             project_id: $project->getId(),
-            profile: 'preview',
-            platform: 'windows',
+            environment: 'prod',
+            platform: 'ios',
             repository: 'example-app',
         );
 
         $this->assertFalse($result['success']);
-        $this->assertStringContainsString('android, ios or all', (string) $result['error']);
         $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    /** A finished release is a finished app: its iOS and Android upload starts by itself, on the release's Kanvas. */
+    public function testAFinishedReleaseUploadsTheAppOnTheEnvironmentItRanOn(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $release = $this->startRelease($project, FactoryEnvironmentEnum::PROD);
+
+        new UpdateTaskStatusAction($this->stepsOf($release->getId())[0], TaskStatusEnum::DONE)->execute();
+
+        $upload = Plan::query()
+            ->where('project_id', $project->getId())
+            ->where('title', 'like', 'Upload: %')
+            ->sole();
+        $text = $this->stepsOf($upload->getId())[0]->fullText();
+
+        $this->assertSame('Upload: prod iOS and Android (example-app)', $upload->title);
+        $this->assertStringContainsString('`.kanvas/ship app prod --platform all`', $text);
+        Queue::assertPushed(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => str_contains(
+                (string) $job->triggerMessage,
+                'its upload started by itself as plan ' . $upload->getId()
+            )
+        );
+    }
+
+    public function testABlockedReleaseUploadsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $release = $this->startRelease($project, FactoryEnvironmentEnum::PROD);
+
+        new UpdateTaskStatusAction($this->stepsOf($release->getId())[0], TaskStatusEnum::BLOCKED)->execute();
+
+        $this->assertSame(0, $this->uploadsOf($project));
+    }
+
+    /** Local Kanvas is a laptop's: nothing built against it goes to a store, so the person is asked instead. */
+    public function testAReleaseOnLocalAsksBeforeAnyUpload(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $release = $this->startRelease($project, FactoryEnvironmentEnum::LOCAL);
+
+        new UpdateTaskStatusAction($this->stepsOf($release->getId())[0], TaskStatusEnum::DONE)->execute();
+
+        $this->assertSame(0, $this->uploadsOf($project));
+        Queue::assertPushed(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => str_contains(
+                (string) $job->triggerMessage,
+                '"Dev or prod? iOS, Android or both?"'
+            )
+        );
+    }
+
+    /** A run starts with no memory of the app, so every step that works on it reads its rules first. */
+    public function testEveryStepThatWorksOnTheAppReadsItsClaudeMdAndSpecsFirst(): void
+    {
+        [$project] = $this->factoryProject();
+        $stages = [
+            FactoryStage::ticket($project, 'example-app', 1, 'Login', 'Build the login screen.'),
+            FactoryStage::fix($project, 'example-app', 'Reader agent id', 'Use agent 1357.'),
+            FactoryStage::task($project, 'example-app', 'Take screenshots of home.', FactoryEnvironmentEnum::DEV),
+        ];
+
+        foreach ($stages as $stage) {
+            foreach ($stage->steps as $step) {
+                $this->assertStringContainsString(
+                    'First read `CLAUDE.md`, `specs/README.md` and every spec that covers',
+                    $step->instructions,
+                    $step->title
+                );
+            }
+        }
     }
 
     /** The model typing the folder name on every call is where a wrong checkout comes from. */
@@ -1460,11 +1577,28 @@ final class FactoryStageTest extends TestCase
         );
     }
 
-    private function upload(): StartFactoryUploadTool
+    private function uploadsOf(Project $project): int
+    {
+        return Plan::query()
+            ->where('project_id', $project->getId())
+            ->where('title', 'like', 'Upload: %')
+            ->count();
+    }
+
+    private function startRelease(Project $project, FactoryEnvironmentEnum $environment): Plan
+    {
+        return new StartFactoryStageAction(
+            FactoryStage::release($project, 'example-app', environment: $environment),
+            $this->orchestrator,
+            $this->chatWhereThePersonSaid('Release it on ' . $environment->value),
+        )->execute();
+    }
+
+    private function upload(?Session $chat = null): StartFactoryUploadTool
     {
         $user = static::$cachedUser;
 
-        return new StartFactoryUploadTool()->withContext(
+        return new StartFactoryUploadTool($chat)->withContext(
             app(Apps::class),
             $user->getCurrentCompany(),
             $user,

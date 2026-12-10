@@ -4,15 +4,17 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\RequiresTurnConfirmation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesProjectForTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\NervousSystem\Project\Models\Project;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -21,28 +23,33 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /**
- * A submission reaches Apple or Google and cannot be taken back, so it runs only after the person confirmed
- * it in a later message. A build alone goes to Expo's cloud and nowhere else, and starts right away.
+ * An upload runs the app's own `eas:ship:<env>:<platform>` script, which builds it and sends it to the
+ * stores, so it starts only on the person's own answers to "dev or prod?" and "iOS, Android or both?",
+ * read off what they typed while asking for it. Those answers are the go-ahead: a model left to fill
+ * them in would send a build to a store nobody chose, and the chat's earlier environment is not an answer.
  */
 #[AgentTool(name: 'Start Factory Upload', category: 'nervous_system')]
 class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
 {
     use HasKanvasContext;
-    use RequiresTurnConfirmation;
+    use ReportsToolOutcome;
     use ResolvesProjectForTool;
     use StartsFactoryStage;
     use TrackByInputs;
 
+    /** "Upload it" → "Dev or prod? iOS, Android or both?" → "prod" → "ios": the answers are this recent. */
+    private const int ANSWERED_WITHIN_MESSAGES = 3;
+
     protected string $name = 'start_factory_upload';
 
-    protected ?string $description = 'Have the builder upload an app from the factory Mac: an EAS build in Expo\'s '
-        . 'cloud of what the app\'s factory/integration branch holds, and with submit, its submission to TestFlight '
-        . 'or the Play Store. This is "upload it", "ship it", "send it to TestFlight", "make a build". The profile is '
-        . 'one of the app\'s eas.json build profiles: preview (an internal test build, the safe first try), '
-        . 'development or production. A build starts right away. A submission goes to Apple or Google and cannot '
-        . 'be undone: this tool first answers with a summary for the person to confirm, and only their yes in a new '
-        . 'message, sent back with confirmation_token, starts it. It changes no code; when the app is not ready '
-        . 'to upload, the builder says what is missing, and a setting in the app is then a start_factory_fix.';
+    protected ?string $description = 'Have the builder upload an app from the factory Mac to EAS: it runs the app\'s '
+        . 'own eas:ship script from its package.json (yarn eas:ship:prod:ios and so on) on what the app\'s '
+        . 'factory/integration branch holds, which builds it in Expo\'s cloud and sends it to TestFlight or the Play '
+        . 'Store. This is "upload it", "upload the app to EAS", "ship it", "send it to TestFlight". It needs the '
+        . 'person\'s two answers, typed by them when they ask: dev or prod, and iOS, Android or both. Until they '
+        . 'gave both, ask "Dev or prod? iOS, Android or both?" (only what is missing) and call it with their answers; '
+        . 'those answers are the go-ahead, ask nothing more. It changes no code; when the app is not ready to '
+        . 'upload, the builder says what is missing, and a setting in the app is then a start_factory_fix.';
 
     public function __construct(
         private readonly ?Session $session = null,
@@ -63,30 +70,16 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
                 required: true,
             ),
             new ToolProperty(
-                name: 'profile',
+                name: 'environment',
                 type: PropertyType::STRING,
-                description: 'The eas.json build profile: preview, development or production.',
+                description: 'dev or prod, as the person answered it.',
                 required: true,
             ),
             new ToolProperty(
                 name: 'platform',
                 type: PropertyType::STRING,
-                description: 'android, ios or all.',
+                description: 'ios, android or both, as the person answered it.',
                 required: true,
-            ),
-            new ToolProperty(
-                name: 'submit',
-                type: PropertyType::BOOLEAN,
-                description: 'true to send the finished build to TestFlight or the Play Store; needs the person\'s '
-                    . 'confirmation first.',
-                required: false,
-            ),
-            new ToolProperty(
-                name: 'confirmation_token',
-                type: PropertyType::STRING,
-                description: 'Only when this tool asked for confirmation and the person said yes in a new message: '
-                    . 'the token it gave, with the exact same other arguments.',
-                required: false,
             ),
             new ToolProperty(
                 name: 'repository',
@@ -103,39 +96,43 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
      */
     public function __invoke(
         int $project_id,
-        string $profile,
-        string $platform,
-        ?bool $submit = null,
-        ?string $confirmation_token = null,
+        ?string $environment = null,
+        ?string $platform = null,
         ?string $repository = null
     ): array {
-        $submit ??= false;
+        if ($this->session === null) {
+            return $this->denied('An upload starts only when a person asks for it in a chat, and this is not one.');
+        }
 
-        if ($submit) {
-            $unconfirmed = $this->requireConfirmation(
-                action: 'submit',
-                arguments: [
-                    'project_id' => $project_id,
-                    'profile' => $profile,
-                    'platform' => $platform,
-                ],
-                confirmationToken: $confirmation_token,
-                summary: sprintf(
-                    'Build %s for %s from factory/integration on EAS and submit it to %s. A submission cannot be '
-                        . 'taken back.',
-                    $profile,
-                    $platform,
-                    match (strtolower($platform)) {
-                        'ios' => 'TestFlight',
-                        'android' => 'the Play Store',
-                        default => 'TestFlight and the Play Store',
-                    }
-                ),
+        $answered = $this->lastTypedMessages(self::ANSWERED_WITHIN_MESSAGES);
+        $saidEnvironment = $this->firstNamed($answered, FactoryEnvironmentEnum::lastDevOrProdIn(...));
+        $saidPlatform = $this->firstNamed($answered, FactoryUploadPlatformEnum::namedIn(...));
+
+        $unanswered = array_keys(array_filter([
+            'Dev or prod?' => $saidEnvironment === null,
+            'iOS, Android or both?' => $saidPlatform === null,
+        ]));
+
+        if ($unanswered !== []) {
+            return $this->invalidArgs(
+                'The person has not answered ' . implode(' ', $unanswered) . ' for this upload, and only they decide.',
+                guidance: 'Nothing was started. Your whole reply is "' . implode(' ', $unanswered) . '", then call '
+                    . 'it again with their answers. An environment from earlier in the chat is not an answer.'
             );
+        }
 
-            if ($unconfirmed !== null) {
-                return $unconfirmed;
-            }
+        $disagrees = array_filter([
+            'environment ' . $saidEnvironment->value => Str::trimToNull($environment) !== null
+                && FactoryEnvironmentEnum::fromAsked($environment) !== $saidEnvironment,
+            'platform ' . $saidPlatform->value => Str::trimToNull($platform) !== null
+                && FactoryUploadPlatformEnum::fromAsked($platform) !== $saidPlatform,
+        ]);
+
+        if ($disagrees !== []) {
+            return $this->invalidArgs(
+                'The person answered ' . $saidEnvironment->value . ' and ' . $saidPlatform->label() . '.',
+                guidance: 'Nothing was started. Call it again with ' . implode(' and ', array_keys($disagrees)) . '.'
+            );
         }
 
         return $this->startStage(
@@ -144,17 +141,31 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
             fn (Project $project, string $repository): FactoryStage => FactoryStage::upload(
                 $project,
                 $repository,
-                $profile,
-                $platform,
-                $submit
+                $saidEnvironment,
+                $saidPlatform
             ),
-            strtolower($profile) === 'production' ? FactoryEnvironmentEnum::PROD : FactoryEnvironmentEnum::DEV,
+            $saidEnvironment,
         );
     }
 
-    #[Override]
-    protected function confirmingUserId(): int
+    /**
+     * @template T
+     *
+     * @param list<string> $messages newest first
+     * @param callable(string): (T|null) $read
+     *
+     * @return T|null
+     */
+    private function firstNamed(array $messages, callable $read): mixed
     {
-        return $this->user->getId();
+        foreach ($messages as $words) {
+            $named = $read($words);
+
+            if ($named !== null) {
+                return $named;
+            }
+        }
+
+        return null;
     }
 }

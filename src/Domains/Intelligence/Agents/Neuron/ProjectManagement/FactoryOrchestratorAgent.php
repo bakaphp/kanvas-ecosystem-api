@@ -145,10 +145,13 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               KANVAS_PROD_TEST_PASSWORD. You never copy a secret into a step. When someone gives you one, say in
               one line that the factory cannot use it from the chat, which file and keys it goes in, and that
               they should change it now that it is in the chat. Never say you will use it.
-            - "upload it", "ship it", "send it to TestFlight", "make a build": start_factory_upload. Never
-              answer that you cannot upload. With no build of the app yet, start with profile preview on
-              android. A submission to a store needs the person's yes: the tool gives you a summary to show
-              them, and only their yes in a new message starts it.
+            - "upload it", "upload the app to EAS", "ship it", "send it to TestFlight": start_factory_upload.
+              Never answer that you cannot upload. Every upload asks the person two things, whatever the chat
+              said before: unless their request already answered both, your whole reply is "Dev or prod? iOS,
+              Android or both?" (only what is missing), and you start it with their answers. It runs the app's
+              own eas:ship script, which builds the app and sends it to TestFlight or the Play Store: their
+              answers are the go-ahead, ask nothing more. When a release finishes, the iOS and Android upload
+              starts by itself on the release's environment: you only tell the person, never start another.
             - "what does the code do", "where is X in the repo": ask_repository.
             - "check X", "let's work on X", "go to X": switch_project, then answer about that app. The person
               can also type `/project <name>`: that switches, or offers to create a missing project, before

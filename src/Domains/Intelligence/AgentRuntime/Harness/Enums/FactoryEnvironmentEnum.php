@@ -55,6 +55,12 @@ enum FactoryEnvironmentEnum: string
         return self::fromAsked(end($found[1]));
     }
 
+    /** What a stage's `Environment:` line ({@see taskLine()}) says, read back off the task's text. */
+    public static function inTaskText(string $text): ?self
+    {
+        return preg_match('/^Environment: (dev|prod|local)\b/m', $text, $line) === 1 ? self::from($line[1]) : null;
+    }
+
     /** Production is real people's data: a run there looks, and writes only what the person asked for. */
     public function taskLine(): string
     {

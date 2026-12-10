@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -38,6 +39,11 @@ final readonly class FactoryStage
     private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
 
     private const string UPLOAD_TITLE = 'Upload: ';
+
+    /** A run starts with no memory of the app: its rules and workflows are in these files, never in the task. */
+    private const string READ_FIRST = 'First read `CLAUDE.md`, `specs/README.md` and every spec that covers what '
+        . 'this work touches (feature, components, services, navigation, design system): they are the app\'s rules '
+        . 'and workflows, and they win over your habits.';
 
     private const string INTEGRATION_UP_TO_DATE = 'The checkout is on `' . self::INTEGRATION_BRANCH . '`, which holds '
         . 'what was built and not released yet: run `git fetch origin` and, if `origin/' . self::INTEGRATION_BRANCH
@@ -299,7 +305,7 @@ final readonly class FactoryStage
         $mockups = self::mockupSection($number);
 
         $design = $lines . "\n\n"
-            . self::startFromIntegration() . ' Then design ticket ' . $number . ' in code: screens, components, theme tokens, the loading/empty/error '
+            . self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then design ticket ' . $number . ' in code: screens, components, theme tokens, the loading/empty/error '
             . 'states, en/es copy and accessibility. When the app has ' . $mockups . ', that section is the design of '
             . 'this ticket: build its screens and states to match their mockups (layout, colours, type, spacing, '
             . 'copy), add nothing it does not show, and lay out every piece of data where the section says it comes '
@@ -308,7 +314,7 @@ final readonly class FactoryStage
             . 'and its section disagree, the ticket text wins: build it and name the difference in your reply. Commit '
             . 'only: do not push and do not open a pull request.' . $quoted;
 
-        $build = self::startFromIntegration() . ' '
+        $build = self::READ_FIRST . ' ' . self::startFromIntegration() . ' '
             . ($needsDesign
                 ? 'Build the logic of ticket ' . $number . ' on top of the design already committed on this branch: '
                     . 'interfaces, services, hooks, data wiring, and tests for hooks and utils. Do not redo the design. '
@@ -444,7 +450,8 @@ final readonly class FactoryStage
             'The person asked, in their words:',
             $request,
             '',
-            self::startFromIntegration() . ' Then make the change they asked for, and only that: find where it '
+            self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then make the change they asked for, and only '
+                . 'that: find where it '
                 . 'lives in the code, change it, and add or update the tests that cover it. If what they asked is '
                 . 'not possible as stated, say why and what you did instead. ' . self::APP_QA . ' Save the test '
                 . 'output, and screenshots of any screen the change touches, with the QA report. '
@@ -459,6 +466,12 @@ final readonly class FactoryStage
             [new FactoryStep(self::FIX_TITLE . $shortName, $text, self::builder($project))],
             self::FIX_TITLE . Str::escapeLike($shortName) . ' (' . Str::escapeLike($repository) . ')',
         );
+    }
+
+    /** The stage that finishes the app: every ticket landed, the whole app tested, one pull request. */
+    public static function isRelease(string $planTitle): bool
+    {
+        return str_starts_with($planTitle, self::RELEASE_TITLE);
     }
 
     /** A fix lands like a ticket but is not one: nothing of the plan comes next because of it. */
@@ -502,7 +515,7 @@ final readonly class FactoryStage
                 default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
                     . 'to `origin/' . $branch . '`. Never push.',
             },
-            '2. Do what the person asked. To run the app use ' . $environment->deviceCommand() . ' (iOS and Android, '
+            '2. ' . self::READ_FIRST . ' Then do what the person asked. To run the app use ' . $environment->deviceCommand() . ' (iOS and Android, '
                 . 'or `android` / `ios` in place of `app` for the platform they named) and leave it open; reach a '
                 . 'screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
                 . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',
@@ -523,60 +536,56 @@ final readonly class FactoryStage
     }
 
     /**
-     * The app built in Expo's cloud from what `factory/integration` holds, and with `$submit` sent on to the
-     * stores. It changes no code: whatever stops it (a project setting, a credential) comes back as BLOCKED for
-     * a fix or a person. Everything goes through the factory's `.kanvas/ship`, which keeps the credentials out
-     * of the agent's hands and never waits on a prompt.
+     * What `factory/integration` holds, through the app's own `eas:ship:<env>:<platform>` script from its
+     * package.json: built on EAS and sent to the stores. It changes no code: whatever stops it (a setting, a
+     * credential) comes back as BLOCKED for a fix or a person. `.kanvas/ship app` checks every platform before
+     * starting any, keeps the credentials out of the agent's hands and never waits on a prompt.
      */
     public static function upload(
         Project $project,
         string $repository,
-        string $profile,
-        string $platform,
-        bool $submit
+        FactoryEnvironmentEnum $environment,
+        FactoryUploadPlatformEnum $platform
     ): self {
         $repository = self::folder($repository);
-        $profile = strtolower((string) Str::trimToNull($profile));
-        $platform = strtolower((string) Str::trimToNull($platform));
 
-        if (preg_match('/^[a-z0-9][a-z0-9_-]{0,49}$/', $profile) !== 1) {
-            throw new ValidationException(
-                'The build profile must be one of the app\'s eas.json build profiles, e.g. preview.'
-            );
+        if ($environment === FactoryEnvironmentEnum::LOCAL) {
+            throw new ValidationException('An upload goes to dev or prod, never local.');
         }
 
-        if (! in_array($platform, ['android', 'ios', 'all'], true)) {
-            throw new ValidationException('The platform must be android, ios or all.');
-        }
-
-        $command = '`.kanvas/ship build ' . $profile . ' --platform ' . $platform . ($submit ? ' --submit' : '') . '`';
-        $what = $profile . ' ' . $platform . ($submit ? ' to the store' : '');
+        $scripts = implode(' and ', array_map(
+            fn (string $os): string => '`eas:ship:' . $environment->value . ':' . $os . '`',
+            $platform === FactoryUploadPlatformEnum::BOTH ? ['ios', 'android'] : [$platform->value]
+        ));
+        $what = $environment->value . ' ' . $platform->label();
 
         $text = implode("\n", [
             'Repo: ' . $repository,
             self::ON_INTEGRATION,
             '',
-            'Upload the app: an EAS ' . $profile . ' build for ' . $platform . ($submit
-                ? ', submitted to the store when it finishes.'
-                : ', not submitted anywhere.'),
+            'Upload the app: its own ' . $scripts . ' script from package.json, which builds it on EAS and sends it '
+                . 'to ' . $platform->stores() . '. The person chose ' . $what . '.',
             '',
             'Steps:',
             '1. ' . self::INTEGRATION_UP_TO_DATE,
-            '2. Run `.kanvas/ship status`. If it says NOT ready, stop: change no code and reply BLOCKED with its '
-                . 'lines. A setting in the app (its slug, eas.json, an uncommitted change) is a fix for the '
-                . 'orchestrator to start; a credential or a store account is the person\'s.',
-            '3. Run ' . $command . '. Run every EAS command through `.kanvas/ship`, never `eas` itself, and never '
-                . 'print, copy or commit a credential. Change no code, commit nothing, push nothing.',
+            '2. Run `.kanvas/ship app ' . $environment->value . ' --platform ' . $platform->value . '`. It checks '
+                . 'that the app can upload, then runs those scripts without a prompt. If it says NOT ready or a '
+                . 'script did not start, stop: change no code and reply BLOCKED with its lines word for word. A '
+                . 'setting in the app (a missing script, eas.json) is a fix for the orchestrator to start; a '
+                . 'credential, a store account or the app\'s first build by hand is the person\'s.',
+            '3. Never run `eas` or `yarn eas:*` yourself, and never print, copy or commit a credential. Change no '
+                . 'code, commit nothing, push nothing.',
             '4. Wait for each build it started with `.kanvas/ship wait <build-id>`; each call waits up to 9 minutes, '
                 . 'so run it again until the build is finished, errored or canceled.',
-            '5. Reply with each build\'s link and how it ended' . ($submit ? ', and that it was sent to the store' : '')
-                . '. A build that errored is BLOCKED: give EAS\'s error word for word.',
+            '5. Reply with each build\'s link and how it ended, and that EAS sends a finished build to '
+                . $platform->stores() . '. A build that errored is BLOCKED: give EAS\'s error word for word.',
         ]);
 
         return new self(
             $project,
             self::UPLOAD_TITLE . $what . ' (' . $repository . ')',
-            'An EAS ' . $what . ' build of `' . self::INTEGRATION_BRANCH . '`, through the factory\'s `.kanvas/ship`.',
+            'The app\'s own ' . $scripts . ' script on `' . self::INTEGRATION_BRANCH . '`, through the factory\'s '
+                . '`.kanvas/ship app`.',
             [new FactoryStep(self::UPLOAD_TITLE . $what, $text, self::builder($project))],
         );
     }

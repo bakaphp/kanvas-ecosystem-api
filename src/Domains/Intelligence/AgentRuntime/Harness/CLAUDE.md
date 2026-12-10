@@ -384,15 +384,27 @@ Things that bite:
   line set to the one named now (`ContinueFactoryFixAction`). Matching by title alone failed: the model
   names each attempt differently, and a blocked fix only ever came back as "already on the board", so it
   opened another one to get the work done; one rename left three fixes, two blocked for good.
-- **"Upload it" is a builder step too** (`start_factory_upload`, `FactoryStage::upload()`). It builds what
-  `factory/integration` holds on EAS with one of the app's `eas.json` profiles and changes no code. Every
-  EAS command goes through the factory's `.kanvas/ship` (opencode-factory `scripts/ship.sh`): `status`
-  says what an upload still lacks, `build` starts it non-interactively and hands the iOS build the App
-  Store Connect key the app's own `eas.json` names, `wait` polls for up to 9 minutes. The agent never
-  runs `eas` or sees a credential. A build starts right away; `submit` reaches Apple or Google and cannot
-  be undone, so it runs only on the person's yes in a later message (`RequiresTurnConfirmation`).
-  Per app, a person still creates the store entries (App Store Connect, Play Console); EAS holds each
-  app's signing credentials, so several Apple teams work through one Expo login.
+- **"Upload it" is a builder step too** (`start_factory_upload`, `FactoryStage::upload()`). It runs the
+  app's own `eas:ship:<env>:<platform>` script from its `package.json` (build on EAS + `--auto-submit` to
+  TestFlight / the Play Store) on what `factory/integration` holds, and changes no code. Dev or prod and
+  iOS, Android or both are **asked on every upload** and read off the person's last three typed messages
+  (`FactoryUploadPlatformEnum::namedIn()`, `FactoryEnvironmentEnum::lastDevOrProdIn()`), never off the
+  chat's earlier environment or the model's arguments, which are refused when they disagree; those answers
+  are the go-ahead, so there is no second yes. No chat, no upload. On the Mac, `.kanvas/ship app <env>
+  --platform ios|android|all` (opencode-factory `scripts/ship.sh` + `scripts/eas_submit.py`) checks every
+  platform's script and its eas.json submit profile (iOS: the App Store Connect key **and** `ascAppId`;
+  Android: `serviceAccountKeyPath`) before starting any, then runs `yarn <script> --non-interactive
+  --no-wait --json` with the key exported. The agent never runs `eas` or sees a credential. Per app, a
+  person still creates the store entries, the Google Play service account and the **first iOS build by
+  hand** (EAS creates signing credentials only interactively); after that EAS holds them, so several Apple
+  teams work through one Expo login. **A finished release uploads the app by itself**
+  (`StartAppUploadAfterReleaseAction`, from `WakeProjectManagerOnPlanOutcomeListener` when every step of a
+  `Release:` plan is DONE): iOS and Android, on the release task's own `Environment:` line, reported to the
+  conversation the release came from. A blocked release uploads nothing; a local one asks the person instead.
+- **Every step that works on an app reads its rules first** (`FactoryStage::READ_FIRST`: `CLAUDE.md`,
+  `specs/README.md` and the specs the work touches), on tickets, fixes and one-off runs; kickoff, design and
+  release name their own reading. A run starts with no memory of the app, and the factory's own rules are
+  easy to skim past.
 - **The factory's orchestrator is its own agent type** (`FactoryOrchestratorAgent`, "Factory Orchestrator", a
   `ProjectManagerAgent` subclass). Every conversation is about the factory, each project is one app, and its
   own stored manual (role `background` + `steps`) is in its prompt, which a plain PM leaves out. It keeps the

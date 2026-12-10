@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
 use Baka\Support\Str;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartAppUploadAfterReleaseAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
@@ -225,10 +226,15 @@ class WakeProjectManagerOnPlanOutcomeListener
     }
 
     /**
-     * Nobody else starts what follows a landed ticket, so the fact has to say what comes next.
+     * Nobody else starts what follows a landed ticket, so the fact has to say what comes next. After a
+     * release nobody is asked: the app's upload starts here, and the fact says it did.
      */
     private function nextFactoryStage(Plan $plan): string
     {
+        if (FactoryStage::isRelease((string) $plan->title)) {
+            return new StartAppUploadAfterReleaseAction($plan)->execute();
+        }
+
         $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );
