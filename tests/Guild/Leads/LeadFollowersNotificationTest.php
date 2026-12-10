@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Customers\Actions\FollowPeopleOnMessageAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\FollowLeadOnMessageAction;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -60,6 +61,28 @@ final class LeadFollowersNotificationTest extends TestCase
         $this->assertSame(1, $this->followRows($lead, $sender));
         $this->assertSame(0, $this->followRows($lead->people, $sender));
         Exceptions::assertNothingReported();
+    }
+
+    public function testWritingToSomeoneElsesPersonFollowsThemOnce(): void
+    {
+        $sender = auth()->user();
+        $people = $this->makeLead(Users::factory()->create())->people;
+
+        $follow = new FollowPeopleOnMessageAction($people, $sender)->execute();
+        $again = new FollowPeopleOnMessageAction($people, $sender)->execute();
+
+        $this->assertInstanceOf(UsersFollows::class, $follow);
+        $this->assertSame($follow->getId(), $again->getId());
+        $this->assertSame(1, $this->followRows($people, $sender));
+    }
+
+    public function testThePersonsOwnerIsNotAddedAsFollower(): void
+    {
+        $sender = auth()->user();
+        $people = $this->makeLead($sender)->people;
+
+        $this->assertNull(new FollowPeopleOnMessageAction($people, $sender)->execute());
+        $this->assertSame(0, $this->followRows($people, $sender));
     }
 
     public function testFollowPeopleRefusesAnotherCompanysPersonAndAUserOutsideTheCompany(): void
@@ -261,12 +284,15 @@ final class LeadFollowersNotificationTest extends TestCase
 
     private function makeLead(Users $owner, ?Users $creator = null): Lead
     {
-        return Lead::factory()
+        $lead = Lead::factory()
             ->withAppId(app(Apps::class)->getId())
             ->withCompanyId(auth()->user()->getCurrentCompany()->getId())
             ->create([
                 'leads_owner_id' => $owner->getId(),
                 'users_id' => ($creator ?? $owner)->getId(),
             ]);
+        $lead->people->forceFill(['users_id' => $owner->getId()])->saveQuietly();
+
+        return $lead;
     }
 }
