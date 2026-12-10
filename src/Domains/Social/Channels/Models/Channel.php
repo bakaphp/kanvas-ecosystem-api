@@ -154,7 +154,7 @@ class Channel extends BaseModel
             ]
         );
 
-        if ($message->isPublic() && ! $message->isLocked()) {
+        if ($message->isBroadcastable()) {
             ChannelMessageCreatedEvent::dispatch($this, $message);
         }
     }

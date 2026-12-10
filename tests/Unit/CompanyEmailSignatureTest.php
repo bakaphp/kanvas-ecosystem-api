@@ -98,6 +98,25 @@ final class CompanyEmailSignatureTest extends TestCaseUnit
         }
     }
 
+    public function testACompanyHasItsOwnDataWithAnAddressAPhoneOrAWebsite(): void
+    {
+        $this->assertTrue(CompanyEmailSignature::hasOwnDataFor($this->company(null)));
+
+        $own = ['address' => '1 Main St', 'city' => 'Springfield', 'phone' => '207-555-0100', 'website' => 'example.com'];
+
+        foreach ($own as $field => $value) {
+            $company = new Companies();
+            $company->setRawAttributes(['name' => 'Example Auto', $field => $value]);
+
+            $this->assertTrue(CompanyEmailSignature::hasOwnDataFor($company), $field);
+        }
+
+        $bare = new Companies();
+        $bare->setRawAttributes(['name' => 'Example Auto', 'phone' => '  ', 'website' => '']);
+
+        $this->assertFalse(CompanyEmailSignature::hasOwnDataFor($bare));
+    }
+
     public function testASendWithoutASignerBuildsNothing(): void
     {
         $this->assertNull(CompanyEmailSignature::for($this->company(self::LOTS), null, ['toyota']));

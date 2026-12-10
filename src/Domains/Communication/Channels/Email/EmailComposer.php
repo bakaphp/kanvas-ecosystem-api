@@ -88,8 +88,9 @@ final class EmailComposer
     /**
      * The signature is built from the company's data (CompanyEmailSignature) for the named user, or
      * for the company's agents' signer when the email asks for the company's sign-off. A company that
-     * keeps the lots map signs for the lot the lead's tags name; in any other, a signature the named
-     * user saved for themselves comes before the built one.
+     * keeps the lots map signs for the lot the lead's tags name; one without it signs from its own
+     * address, phone and website. Only a company with neither falls to the signature the named user
+     * saved for themselves, and to the built one again when they saved none.
      */
     public function signature(): ?EmailSignature
     {
@@ -104,7 +105,9 @@ final class EmailComposer
             default => null,
         };
 
-        $saved = $this->options->signatureUserId !== null && ! CompanyEmailSignature::isConfiguredFor($company)
+        $isBuiltFromCompany = CompanyEmailSignature::isConfiguredFor($company)
+            || CompanyEmailSignature::hasOwnDataFor($company);
+        $saved = $this->options->signatureUserId !== null && ! $isBuiltFromCompany
             ? UserEmailSignature::fromUser($signer, $company)
             : null;
         $this->signature = $saved ?? CompanyEmailSignature::for($company, $signer, $this->lotTagSlugs($signer));
