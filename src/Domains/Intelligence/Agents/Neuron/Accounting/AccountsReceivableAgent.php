@@ -443,11 +443,11 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'method they named (wire, ach, check, cash, card).',
             '- Once apply_ar_payment succeeds, the payment is confirmed: before generate_payment_receipt, ask the '
             . 'person which bank received the money (BHD is the usual one), who is receiving it (the name printed '
-            . 'under Recibido por) and, for a transfer or cheque, the bank\'s reference or the cheque number, unless '
-            . 'they already told you. Then call it with the payment_id it returned, those answers, and the '
-            . 'customer\'s bank and the date only when the payment or remittance names them, and give the person '
-            . 'the receipt number and a link with get_file_link. One receipt covers every invoice a payment paid, '
-            . 'and asking again returns the same one.',
+            . 'under Recibido por), for a transfer whether it was national or international, and for a transfer or '
+            . 'cheque the bank\'s reference or the cheque number, unless they already told you. Then call it with '
+            . 'the payment_id it returned, those answers, and the customer\'s bank and the date only when the '
+            . 'payment or remittance names them, and give the person the receipt number and a link with '
+            . 'get_file_link. One receipt covers every invoice a payment paid, and asking again returns the same one.',
             '- "Issue a standalone credit memo for customer X" (e.g. a rebate) → create_ar_credit_memo, '
             . 'only on explicit request. Not tied to any invoice — needs the customer name, a reference for the '
             . 'request, and one or more lines with an amount each; a line takes a GL account number only when the '

@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\Models\BaseModel;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
 use Kanvas\Users\Models\Users;
 use Override;
@@ -33,6 +34,7 @@ use Override;
  * @property float $amount
  * @property list<array{invoice_id: int, invoice_number: string|null, amount: float}> $invoices
  * @property string|null $receiving_bank
+ * @property TransferScopeEnum|null $transfer_scope
  * @property string|null $payer_bank
  * @property string|null $instrument_number
  * @property Carbon|null $instrument_date
@@ -58,6 +60,7 @@ class PaymentReceipt extends BaseModel
 
     protected $casts = [
         'amount' => 'float',
+        'transfer_scope' => TransferScopeEnum::class,
         'invoices' => Json::class,
         'instrument_date' => 'date',
         'issued_at' => 'datetime',
