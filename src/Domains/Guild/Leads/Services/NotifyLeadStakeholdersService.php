@@ -148,7 +148,7 @@ class NotifyLeadStakeholdersService
             return ['skipped' => 'inbound_notifications_disabled'];
         }
 
-        if ($this->isSilencedByWorkHours($message)) {
+        if (! $this->isAllowedAtThisHour($message)) {
             return ['skipped' => 'outside_work_hours'];
         }
 
@@ -295,13 +295,13 @@ class NotifyLeadStakeholdersService
         ];
     }
 
-    protected function isSilencedByWorkHours(Message $message): bool
+    protected function isAllowedAtThisHour(Message $message): bool
     {
         if ($this->lead->company->get(self::NOTIFY_AFTER_HOURS)) {
-            return false;
+            return true;
         }
 
-        return new CompanyWorkHoursTool($message)->execute()['status'] !== 'work_hours';
+        return new CompanyWorkHoursTool($message)->execute()['status'] === 'work_hours';
     }
 
     protected function isWithinAgentReplyDedupeWindow(Channel $channel): bool
