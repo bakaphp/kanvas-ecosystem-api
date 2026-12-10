@@ -62,12 +62,14 @@ class LedgerEventDispatcher
             return;
         }
 
-        if ((int) ($model->apps_id ?? 0) === 0) {
+        $owner = $model->nervousSystemTenantOwner();
+
+        if ((int) ($owner?->apps_id ?? 0) === 0) {
             return;
         }
 
-        $app = $model->app ?? null;
-        $company = $model->company ?? null;
+        $app = $owner->app ?? null;
+        $company = $owner->company ?? null;
 
         if ($app === null || $company === null) {
             return;
