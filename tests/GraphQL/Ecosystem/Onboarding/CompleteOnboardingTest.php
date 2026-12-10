@@ -13,6 +13,7 @@ use Kanvas\Companies\Onboarding\Actions\CompleteOnboardingAction;
 use Kanvas\Companies\Onboarding\Actions\SelectOnboardingAreasAction;
 use Kanvas\Companies\Onboarding\Models\CompanyOnboarding;
 use Kanvas\Companies\Onboarding\Models\OnboardingSection;
+use Kanvas\Companies\Onboarding\Services\OnboardingSectionsSeedService;
 use Kanvas\Companies\Onboarding\Services\OnboardingStateService;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -91,6 +92,35 @@ final class CompleteOnboardingTest extends TestCase
             WakeAgentInSessionJob::class,
             fn (WakeAgentInSessionJob $job): bool => $job->agent->getId() === $ginny->first()->getId(),
         );
+    }
+
+    public function testTheCatalogsBlankAreaCompletesWithItsOwnChecklistOnGinny(): void
+    {
+        new OnboardingSectionsSeedService()->seed(0);
+        $row = new OnboardingStateService()->forCompany(app(Apps::class), $this->currentCompany(), auth()->user());
+        new SelectOnboardingAreasAction(
+            $row,
+            auth()->user(),
+            ['blank'],
+            'blank',
+        )->execute();
+
+        $response = $this->graphQL(self::MUTATION);
+        $data = $response->json('data.completeOnboarding');
+        $this->assertNotNull($data, json_encode($response->json()));
+
+        $this->assertSame('COMPLETED', $data['status']);
+        $this->assertSame([['template' => ['slug' => 'ginny'], 'status' => 'READY']], $data['items']);
+        $this->assertSame('Ginny', $data['setup_plan']['agent']['name']);
+        $this->assertSame(
+            [
+                'Tell Ginny what your company does',
+                'Pick the first thing to take off your plate',
+                'Add the assistant for it',
+            ],
+            array_column($data['setup_plan']['tasks'], 'title'),
+        );
+        $this->assertCount(1, $this->companyGinny());
     }
 
     public function testLeavingTheWizardStillLeavesGinny(): void
