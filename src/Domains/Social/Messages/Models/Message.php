@@ -689,6 +689,11 @@ class Message extends BaseModel
         return (bool) $this->is_locked;
     }
 
+    public function isBroadcastable(): bool
+    {
+        return $this->isPublic() && ! $this->isLocked();
+    }
+
     public function getUniqueId(): string
     {
         return (string) $this->verb . '-' . (string) $this->visitor_id;
