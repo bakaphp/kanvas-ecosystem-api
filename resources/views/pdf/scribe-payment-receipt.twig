@@ -23,7 +23,8 @@
         .signature-img { display: block; margin: 0 auto 4px; max-height: 70px; max-width: 180px; }
         .seal-img { display: block; margin: 0 auto; max-height: 90px; max-width: 120px; }
         .line { border-top: 1px solid #1f2933; padding-top: 4px; }
-        .footer { margin-top: 48px; padding-top: 10px; border-top: 1px solid #e5e7eb; text-align: center; font-size: 11px; color: #6b7280; }
+        .footer { margin-top: 36px; text-align: center; font-size: 13px; line-height: 1.6; }
+        .footer a { color: #1a56db; }
     </style>
 </head>
 <body>
@@ -50,10 +51,11 @@
 <div class="field">
     <div class="label">Desglose:</div>
     <table class="breakdown">
+        {% if payment.receiving_bank %}<tr><td class="key">Banco receptor</td><td>{{ payment.receiving_bank }}</td></tr>{% endif %}
         <tr><td class="key">Forma de pago</td><td>{{ payment.method }}</td></tr>
-        {% if payment.number %}<tr><td class="key">No.</td><td>{{ payment.number }}</td></tr>{% endif %}
+        {% if payment.number %}<tr><td class="key">{{ payment.number_label }}</td><td>{{ payment.number }}</td></tr>{% endif %}
         {% if payment.date %}<tr><td class="key">Fechado</td><td>{{ payment.date }}</td></tr>{% endif %}
-        {% if payment.bank %}<tr><td class="key">Banco</td><td>{{ payment.bank }}</td></tr>{% endif %}
+        {% if payment.bank %}<tr><td class="key">Banco emisor</td><td>{{ payment.bank }}</td></tr>{% endif %}
     </table>
 </div>
 
@@ -69,8 +71,12 @@
 </table>
 
 <div class="footer">
-    {{ issuer.address_lines|join(' · ') }}
-    {% if issuer.phone %}<br>{{ issuer.phone }}{% endif %}{% if issuer.email %}{% if issuer.phone %} · {% else %}<br>{% endif %}{{ issuer.email }}{% endif %}
+    {% if issuer.address_lines %}<div>{{ issuer.address_lines|join(', ') }}</div>{% endif %}
+    {% if issuer.phone or issuer.email %}
+    <div>
+        {% if issuer.phone %}Teléfono: {{ issuer.phone }}{% endif %}{% if issuer.phone and issuer.email %}&emsp;{% endif %}{% if issuer.email %}contacto: <a href="mailto:{{ issuer.email }}">{{ issuer.email }}</a>{% endif %}
+    </div>
+    {% endif %}
 </div>
 </body>
 </html>

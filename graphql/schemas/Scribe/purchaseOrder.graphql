@@ -145,6 +145,8 @@ extend type Mutation @guard {
         lines: [ScribeReceiptLineInput!]!
         reference: String
         notes: String
+        "Who took the goods in, by name. It need not be a user."
+        received_by: String
     ): ScribePurchaseOrderReceipt!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderReceiptMutation@receive"
@@ -163,8 +165,15 @@ extend type Mutation @guard {
 
 type ScribePurchaseOrderReceiptLine {
     id: ID!
-    "How much of the order line arrived on this receipt."
+    "How much of the order line arrived on this receipt, damaged units included."
     quantity: Float!
+    "What was still open on the order line when this receipt was made; empty on a receipt that predates it."
+    expected_qty: Float
+    "Negative when less than was open arrived, positive when more."
+    difference_qty: Float
+    "How much of the quantity arrived damaged."
+    damaged_qty: Float!
+    notes: String
     line: ScribePurchaseOrderLine! @belongsTo(relation: "line")
 }
 
@@ -174,15 +183,29 @@ type ScribePurchaseOrderReceipt {
     received_on: Date!
     "The vendor's delivery note or packing slip."
     reference: String
+    "Who took the goods in."
+    received_by: String
     notes: String
+    purchase_order: ScribePurchaseOrder! @belongsTo(relation: "purchaseOrder")
     lines: [ScribePurchaseOrderReceiptLine!]! @hasMany(relation: "lines")
+    "The signed receipt and any other file attached to it."
+    files: [Filesystem!]!
+        @cacheRedis
+        @paginate(
+            defaultCount: 25
+            builder: "App\\GraphQL\\Ecosystem\\Queries\\Filesystem\\FilesystemQuery@getFileByGraphType"
+        )
     created_at: DateTime!
 }
 
 input ScribeReceiptLineInput {
     "The order's line number."
     line_number: Int!
+    "What arrived, damaged units included."
     quantity: Float!
+    "How much of the quantity arrived damaged."
+    damaged_quantity: Float
+    notes: String
 }
 
 "One reason a vendor bill does not match its purchase order and what was received."
@@ -235,6 +258,25 @@ extend type Query @guard {
     ): [ScribePurchaseOrder!]!
         @paginate(
             model: "Kanvas\\Scribe\\Purchasing\\Models\\PurchaseOrder"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 50
+        )
+
+    scribePurchaseOrderReceipts(
+        where: _
+            @whereConditions(
+                columns: [
+                    "receipt_number"
+                    "purchase_order_id"
+                    "received_on"
+                    "reference"
+                    "received_by"
+                ]
+            )
+        orderBy: _ @orderBy(columns: ["id", "receipt_number", "received_on", "created_at"])
+    ): [ScribePurchaseOrderReceipt!]!
+        @paginate(
+            model: "Kanvas\\Scribe\\Purchasing\\Models\\PurchaseOrderReceipt"
             scopes: ["fromApp", "fromCompany", "notDeleted"]
             defaultCount: 50
         )

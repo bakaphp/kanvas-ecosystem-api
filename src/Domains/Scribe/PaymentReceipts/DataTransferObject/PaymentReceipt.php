@@ -18,9 +18,11 @@ class PaymentReceipt extends Data
         public readonly CompanyInterface $company,
         public readonly UserInterface $user,
         public readonly Payment $payment,
+        public readonly ?string $receivingBank = null,
         public readonly ?string $payerBank = null,
         public readonly ?string $instrumentNumber = null,
         public readonly ?Carbon $instrumentDate = null,
+        public readonly ?string $receivedBy = null,
     ) {
     }
 }

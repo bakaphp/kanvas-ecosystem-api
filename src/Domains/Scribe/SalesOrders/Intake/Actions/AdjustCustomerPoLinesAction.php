@@ -131,6 +131,7 @@ class AdjustCustomerPoLinesAction
         );
         $asWritten = (array) ($row->match['line'] ?? ['position' => $position]);
         $from = (float) $row->quantity;
+        $billedAtTheirs = $this->billedAtTheCustomersPrice($row);
 
         $matched = $this->matched(
             $order,
@@ -155,6 +156,11 @@ class AdjustCustomerPoLinesAction
         }
 
         $this->writeLine($order, $row, $matched);
+
+        if ($billedAtTheirs) {
+            $this->billAtTheCustomersPrice($row);
+        }
+
         $this->followQuantity($order, $matched, $quantity);
         $this->openNewDifferences($order, $matched);
 

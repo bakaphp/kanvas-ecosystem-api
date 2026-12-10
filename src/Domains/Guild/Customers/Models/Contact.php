@@ -10,6 +10,7 @@ use Baka\Traits\NoCompanyRelationshipTrait;
 use Baka\Traits\SoftDeletesTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
@@ -160,6 +161,12 @@ class Contact extends BaseModel
             'peoples_id',
             'id'
         );
+    }
+
+    #[Override]
+    public function nervousSystemTenantOwner(): ?Model
+    {
+        return $this->people;
     }
 
     public function type(): BelongsTo

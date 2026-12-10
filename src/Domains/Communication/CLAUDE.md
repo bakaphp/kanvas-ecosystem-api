@@ -45,6 +45,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
+  person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
+  lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows
+  the other lead's texts. An inbound message points the conversation at the person; a send does the
+  same when another lead than the one it is about owns it (`HandConversationToPersonAction`, called
+  by `forOutbound()` and by the follow-up). A path that files a lead's message on a conversation it
+  looked up itself calls it too. What is specific to a lead is its history channel, not the conversation.
 - **A message can say where it goes.** `sendMessageToPeopleContact` (`CreatePeopleConversationMessageAction`)
   posts a teammate's message in the person's conversation on that medium with that contact's
   address (the transport's `conversation()` slug, the channel the answer arrives on), attaches it
@@ -136,9 +143,10 @@ when the company has no default connection for email — a connected provider al
   company's agent user (`ai-agent-user-id`, a member of the company) signs for the agents and the
   template gets `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
   lots keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`): the lot
-  is the first tag of the email's lead that the map knows, and the built signature is then the only
-  one. Without the map, a signature the person saved for themselves comes before the built one. The
-  SalesAssist clients preview the same signature, so the cascade must not drift from theirs.
+  is the first tag of the email's lead that the map knows. The order is: the signature built from
+  the map, else the one built from the company's own address, phone and website, and only for a
+  company with neither, the one the person saved for themselves (`UserEmailSignature`). The
+  SalesAssist clients preview the built signature, so the cascade must not drift from theirs.
 - `MailTransport` sends in the delivery's own process (`notifyNow`), so the outcome on the ledger is
   the server's answer. It fixes the Message-ID itself: that is what a host's later events carry.
 - `'all'` channels reads chosen defaults only, so it never starts emailing through the built-in.
@@ -199,6 +207,21 @@ provisioner point the vendor at the company's communication receiver, whose job 
 `ReceiveMessageAction` files the person, lead, consent and conversation the same way for all of them.
 It files under a cache lock on the vendor's message id (`filingLockKey()`), so a message handed over
 twice at once is filed once and the second delivery reads as a redelivery.
+
+## A removed address hides its channel
+
+`channels.is_public` (default 1) says whether a channel is offered as a place to send from. When a
+person's email or phone contact is removed (by hand, or by a CRM update that no longer carries it),
+`SyncContactChannelsVisibilityAction` sets the channels of that address to `is_public = 0`, and back
+to 1 when a contact with the address returns. Never deleted: the messages stay readable.
+
+- The channel is one per company and address, so it stays visible while any live contact in the
+  company still has the address (a second person, or the same number under another phone type).
+- A phone hides its SMS, WhatsApp and RespondIO channels together.
+- The server filters nothing and refuses nothing: `SocialChannel.is_public` is exposed and the client
+  leaves hidden channels out of its reply picker. `socialChannels(where:)` accepts `IS_PUBLIC`.
+- It hangs off `ContactObserver`, so a contact removed with a query-level delete hides nothing.
+  Remove contacts one model at a time, as `ManagesPeopleContacts::syncContactsForUpdate()` does.
 
 ## Who may write in: the sender policy
 

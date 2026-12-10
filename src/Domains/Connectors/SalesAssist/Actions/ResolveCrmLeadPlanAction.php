@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Baka\Support\Str;
+use Carbon\Exceptions\InvalidFormatException;
+use Illuminate\Support\Carbon;
 use Kanvas\Connectors\SalesAssist\Contracts\CrmLeadDriver;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadPlan;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
@@ -19,6 +21,17 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
  */
 class ResolveCrmLeadPlanAction
 {
+    /** shortcut: one fixed age for every company; make it a company setting if a dealer needs another. */
+    private const int OLD_CLOSED_LEAD_DAYS = 30;
+
+    /**
+     * shortcut: fixed; wide enough for a migrated deal (an eLeads lead seen 18h after its Focus
+     * prospect). Make it a company setting if a migration's dates drift further.
+     */
+    private const int ADOPTION_WINDOW_DAYS = 7;
+
+    private ?bool $closedInCrm = null;
+
     public function __construct(
         protected readonly CrmLeadSync $data,
         protected readonly CrmLeadDriver $driver
@@ -43,14 +56,18 @@ class ResolveCrmLeadPlanAction
         }
 
         if ($match === null) {
-            return new CrmLeadPlan($this->withoutLeadId() ? CrmLeadSyncOutcomeEnum::PEOPLE_ONLY : CrmLeadSyncOutcomeEnum::CREATED_ALL);
+            return new CrmLeadPlan(
+                $this->withoutLeadId() || $this->isOldClosedLead()
+                    ? CrmLeadSyncOutcomeEnum::PEOPLE_ONLY
+                    : CrmLeadSyncOutcomeEnum::CREATED_ALL
+            );
         }
 
         $lead = $this->activeLead($match->people);
 
         if (! $lead instanceof Lead) {
             return new CrmLeadPlan(
-                outcome: $this->withoutLeadId() || ! $this->driver->canCreate()
+                outcome: $this->withoutLeadId() || ! $this->driver->canCreate() || $this->isOldClosedLead()
                     ? CrmLeadSyncOutcomeEnum::PEOPLE_ONLY
                     : CrmLeadSyncOutcomeEnum::CREATED_LEAD,
                 people: $match->people,
@@ -78,6 +95,62 @@ class ResolveCrmLeadPlanAction
     private function withoutLeadId(): bool
     {
         return $this->data->identity->lead_id === null;
+    }
+
+    /**
+     * A deal the CRM closed and opened long ago is history, not work: creating it now would show it as
+     * a lead dated today. A dealer migrated from another CRM has years of these on every customer.
+     */
+    private function isOldClosedLead(): bool
+    {
+        $createdAt = $this->crmCreatedAt();
+
+        return $createdAt !== null
+            && $this->isClosedInCrm()
+            && $createdAt->lt(now()->subDays(self::OLD_CLOSED_LEAD_DAYS));
+    }
+
+    private function isClosedInCrm(): bool
+    {
+        if ($this->closedInCrm !== null) {
+            return $this->closedInCrm;
+        }
+
+        $status = $this->driver->resolveStatusName(Str::trimToNull($this->data->lead?->status));
+        $closed = array_map('strtolower', LeadsRepository::closedStatusNames($this->data->company));
+
+        return $this->closedInCrm = $status !== null && in_array(strtolower($status), $closed, true);
+    }
+
+    /**
+     * Without the CRM's date, any unlinked lead may be adopted, as before. With it, only by the CRM lead
+     * created near it: a customer who comes back gets a new CRM lead, which must not take over the old
+     * deal. And never by a closed one, which would close a lead that may hold a live conversation.
+     */
+    private function mayAdopt(Lead $lead, ?Carbon $crmCreatedAt): bool
+    {
+        return $crmCreatedAt === null
+            || (! $this->isClosedInCrm()
+                && abs($lead->created_at->diffInDays($crmCreatedAt)) <= self::ADOPTION_WINDOW_DAYS);
+    }
+
+    /**
+     * Null when the CRM sent no date or one that does not parse: adopting and creating then work as
+     * before, which is what eLead and an older extension build get. Focus sends UTC without the offset.
+     */
+    private function crmCreatedAt(): ?Carbon
+    {
+        $value = Str::trimToNull($this->data->lead?->created_at);
+
+        if ($value === null) {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value, 'UTC');
+        } catch (InvalidFormatException) {
+            return null;
+        }
     }
 
     private function leadByCrmId(): ?Lead
@@ -126,6 +199,7 @@ class ResolveCrmLeadPlanAction
     private function activeLead(People $people): ?Lead
     {
         $incoming = $this->data->identity->lead_id;
+        $crmCreatedAt = $incoming === null ? null : $this->crmCreatedAt();
 
         $leads = LeadsRepository::getPeopleActiveLeads($people)
             ->orderByDesc('updated_at')
@@ -139,7 +213,7 @@ class ResolveCrmLeadPlanAction
 
             $stored = Str::trimToNull((string) $lead->get($this->driver->leadIdField()));
 
-            if ($stored === null || $stored === $incoming) {
+            if ($stored === $incoming || ($stored === null && $this->mayAdopt($lead, $crmCreatedAt))) {
                 return $lead;
             }
         }

@@ -33,6 +33,12 @@ enum ScribeDifferenceSource {
     DOCUMENTS @enum(value: "documents")
 }
 
+"Which price a customer PO's line is billed at. CUSTOMER rewrites the line with the price the customer asked and adds up the order again; OURS keeps the line as it is."
+enum ScribeDifferencePrice {
+    CUSTOMER @enum(value: "customer")
+    OURS @enum(value: "ours")
+}
+
 "One step of the follow-up from the bill of lading date until the invoice is paid."
 type ScribeCollectionStep {
     day: Int!
@@ -381,22 +387,24 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@review"
         )
-    "Writes down how one difference of the review was clarified with the customer."
+    "Writes down how one difference of the review was clarified with the customer. On a customer PO still received, price settles a line_N_unit_price difference and resolution may be left out."
     resolveScribeSalesOrderDifference(
         id: ID!
         key: String!
-        resolution: String!
+        resolution: String
         source: ScribeDifferenceSource = REVIEW
+        price: ScribeDifferencePrice
     ): ScribeSalesOrder!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resolveDifference"
         )
-    "keys left out: every open difference an answer can settle. On a PO from the intake a line with no product is never settled this way."
+    "keys left out: every open difference an answer can settle, or with price every open price difference. On a PO from the intake a line with no product is never settled this way."
     resolveScribeSalesOrderDifferences(
         id: ID!
         keys: [String!]
-        resolution: String!
+        resolution: String
         source: ScribeDifferenceSource = REVIEW
+        price: ScribeDifferencePrice
     ): ScribeSalesOrder!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resolveDifferences"

@@ -33,6 +33,7 @@ the one company setting is `$company->set()`; unset means the default.
 | `agent_skill_proposals_enabled` | app | `SkillConfigurationEnum::PROPOSALS` | **on** | `0` stops the app's agents proposing skills, nightly and when a teammate asks; proposals always wait for a person (`NervousSystem/Capability/CLAUDE.md`) |
 | `agent_attachment_descriptions_enabled` | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTIONS` | **on** | `0` stops describing the files saved on messages; the history then shows a bare `[Attachment]` (`Agents/CLAUDE.md` → "Files in a conversation") |
 | `agent_attachment_description_llm_model` (+ `agent_attachment_description_llm_provider`) | app | `AgentRunConfigurationEnum::ATTACHMENT_DESCRIPTION_MODEL` / `ATTACHMENT_DESCRIPTION_PROVIDER` | Flash-Lite on Gemini, the default model on Bedrock | the model that describes those files, with the app's key |
+| `kanvas-intelligence-document-read-provider` (+ `-document-read-model`) | app | `ConfigurationEnum::DOCUMENT_READ_PROVIDER` / `DOCUMENT_READ_MODEL` | Claude Sonnet on Bedrock | what reads an inbox document or a bank statement line by line; `default` is the app's own provider (`AgentProviderService::documentReadLlm()`) |
 | `company_assistant_agent_id` | **company** | `CompanyAssistantSettingEnum::AGENT_ID` | oldest active Company Brain | which Company Brain is the company's assistant and owns its Operations board; only matters with more than one |
 
 Add a row here whenever a new `*ConfigurationEnum` case lands.

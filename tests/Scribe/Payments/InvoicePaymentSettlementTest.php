@@ -132,6 +132,7 @@ class InvoicePaymentSettlementTest extends ScribeTestCase
                 company: $this->company,
                 user: static::$cachedUser,
                 payment: Payment::findOrFail($paymentId),
+                receivingBank: 'Banco BHD',
             )
         )->execute();
 
@@ -380,8 +381,10 @@ class InvoicePaymentSettlementTest extends ScribeTestCase
             'keep_excess_as_credit' => true,
         ])->assertSuccessful()->json('data.allocateScribeInvoicePayment.payment.id');
         $this->graphQL(
-            'mutation ($id: ID!) { issueScribePaymentReceipt(payment_id: $id) { id } }',
-            ['id' => $paymentId]
+            'mutation ($id: ID!, $input: ScribeIssuePaymentReceiptInput) {
+                issueScribePaymentReceipt(payment_id: $id, input: $input) { id }
+            }',
+            ['id' => $paymentId, 'input' => ['receiving_bank' => 'Banco BHD']]
         )->assertSuccessful();
 
         $history = $this->graphQL('

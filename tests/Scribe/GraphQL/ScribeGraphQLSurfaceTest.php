@@ -32,6 +32,7 @@ use Kanvas\Scribe\Payments\Enums\PaymentDirectionEnum;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
 use Kanvas\Scribe\Payments\Models\Payment;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderReceipt;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Scribe\SalesReceipts\Models\SalesReceipt;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -459,6 +460,18 @@ class ScribeGraphQLSurfaceTest extends TestCase
                 'order_date' => '2026-06-15',
                 'source' => 'test',
             ]),
+            'ScribePurchaseOrderReceipt' => $this->newDocument(PurchaseOrderReceipt::class, [
+                'receipt_number' => $reference,
+                'purchase_order_id' => $this->newDocument(PurchaseOrder::class, [
+                    'order_number' => $reference . '-PO',
+                    'order_type' => 'PO',
+                    'order_total' => 500.0,
+                    'currency' => 'USD',
+                    'order_date' => '2026-06-15',
+                    'source' => 'test',
+                ])->getId(),
+                'received_on' => '2026-06-15',
+            ]),
             'ScribeBankTransaction' => $this->newDocument(BankTransaction::class, [
                 'external_id' => $reference,
                 'bank_account_id' => $this->testBankAccount()->getId(),
@@ -616,6 +629,7 @@ class ScribeGraphQLSurfaceTest extends TestCase
             'payment' => [Payment::class, 'ScribePayment', 'payment.graphql', 'scribePayments', 'EXTERNAL_ID', 'remittance'],
             'payment receipt' => [PaymentReceipt::class, 'ScribePaymentReceipt', 'paymentReceipt.graphql', 'scribePaymentReceipts', 'RECEIPT_NUMBER', 'payment_receipt_pdf'],
             'purchase order' => [PurchaseOrder::class, 'ScribePurchaseOrder', 'purchaseOrder.graphql', 'scribePurchaseOrders', 'ORDER_NUMBER', 'po_pdf'],
+            'purchase order receipt' => [PurchaseOrderReceipt::class, 'ScribePurchaseOrderReceipt', 'purchaseOrder.graphql', 'scribePurchaseOrderReceipts', 'RECEIPT_NUMBER', 'signed_receipt'],
             'bank transaction' => [BankTransaction::class, 'ScribeBankTransaction', 'banking.graphql', 'scribeBankTransactions', 'EXTERNAL_ID', 'statement'],
             'bank account' => [BankAccount::class, 'ScribeBankAccount', 'banking.graphql', 'scribeBankAccounts', 'ACCOUNT_NAME', 'bank_letter'],
             'item' => [Item::class, 'ScribeItem', 'masterData.graphql', 'scribeItems', 'NAME', 'spec_sheet'],

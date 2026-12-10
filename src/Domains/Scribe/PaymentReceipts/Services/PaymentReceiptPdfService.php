@@ -32,6 +32,7 @@ final class PaymentReceiptPdfService
     public const string FIELD_NAME = 'payment_receipt_pdf';
 
     private const array CURRENCY_LABELS = ['DOP' => 'RD$', 'USD' => 'US$'];
+    private const array CURRENCY_NAMES = ['DOP' => 'pesos', 'USD' => 'dólares'];
 
     public function __construct(private readonly PaymentReceipt $receipt)
     {
@@ -77,7 +78,10 @@ final class PaymentReceiptPdfService
             'issued_date' => $receipt->issued_at->locale('es')->isoFormat('D [de] MMMM [de] YYYY'),
             'customer_name' => $receipt->customer_name,
             'amount' => $this->currencyLabel($receipt->currency) . Money::format($receipt->amount),
-            'amount_words' => AmountInWords::spanish($receipt->amount),
+            'amount_words' => AmountInWords::spanish(
+                $receipt->amount,
+                self::CURRENCY_NAMES[$receipt->currency] ?? $receipt->currency
+            ),
             'concept' => $this->concept(),
             'payment' => $this->paymentBreakdown(),
             'received_by' => $receipt->received_by,
@@ -119,21 +123,34 @@ final class PaymentReceiptPdfService
     }
 
     /**
-     * @return array{method: string, number: ?string, date: ?string, bank: ?string}
+     * @return array{
+     *     receiving_bank: ?string,
+     *     method: string,
+     *     number_label: ?string,
+     *     number: ?string,
+     *     date: ?string,
+     *     bank: ?string
+     * }
      */
     private function paymentBreakdown(): array
     {
         $payment = $this->receipt->payment;
 
+        [$method, $numberLabel] = match ($payment->method) {
+            PaymentMethodEnum::WIRE, PaymentMethodEnum::ACH => ['Transferencia', 'Número de referencia'],
+            PaymentMethodEnum::CHECK => ['Cheque', 'Cheque No.'],
+            PaymentMethodEnum::CASH => ['Efectivo', null],
+            PaymentMethodEnum::CARD, PaymentMethodEnum::STRIPE => ['Tarjeta', 'Número de referencia'],
+            default => ['Otro', 'Número de referencia'],
+        };
+
         return [
-            'method' => match ($payment->method) {
-                PaymentMethodEnum::WIRE, PaymentMethodEnum::ACH => 'Transferencia',
-                PaymentMethodEnum::CHECK => 'Cheque',
-                PaymentMethodEnum::CASH => 'Efectivo',
-                PaymentMethodEnum::CARD, PaymentMethodEnum::STRIPE => 'Tarjeta',
-                default => 'Otro',
-            },
-            'number' => $this->receipt->instrument_number ?? Str::trimToNull($payment->reference),
+            'receiving_bank' => $this->receipt->receiving_bank,
+            'method' => $method,
+            'number_label' => $numberLabel,
+            'number' => $numberLabel === null
+                ? null
+                : $this->receipt->instrument_number ?? Str::trimToNull($payment->reference),
             'date' => $this->receipt->instrument_date?->format('d/m/Y'),
             'bank' => $this->receipt->payer_bank,
         ];
