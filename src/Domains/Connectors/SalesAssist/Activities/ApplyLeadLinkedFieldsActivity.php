@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Illuminate\Database\Eloquent\Model;
-use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\SalesAssist\LinkedFields\Actions\SaveLeadLinkedFieldsAction;
 use Kanvas\Connectors\SalesAssist\LinkedFields\Actions\UpdatePersonFromLinkedFieldsAction;
+use Kanvas\Connectors\SalesAssist\LinkedFields\LinkedFieldsSource;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\KanvasActivity;
@@ -30,9 +30,9 @@ class ApplyLeadLinkedFieldsActivity extends KanvasActivity
             return $this->skipWorkflow('Not a lead');
         }
 
-        $fields = $entity->get(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
+        $fields = LinkedFieldsSource::editorFields($entity);
 
-        if (! is_array($fields) || $fields === []) {
+        if ($fields === []) {
             return $this->skipWorkflow('The lead has no PDF editor fields');
         }
 

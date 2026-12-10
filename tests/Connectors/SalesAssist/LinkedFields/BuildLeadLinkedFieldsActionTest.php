@@ -10,6 +10,9 @@ use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\LinkedFields\Actions\BuildLeadLinkedFieldsAction;
 use Kanvas\Connectors\SalesAssist\LinkedFields\LinkedFieldsSource;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as VinSolutionCustomFieldEnum;
+use Kanvas\CustomFields\Models\AppsCustomFields;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\SystemModules\Models\SystemModules;
 use Tests\Connectors\SalesAssist\LinkedFields\Concerns\BuildsLinkedFieldsLead;
 use Tests\TestCase;
 
@@ -39,6 +42,38 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
         $this->assertSame('555', $fields['lead.external.id']);
         $this->assertSame(auth()->user()->fullName(), $fields['lead.salesman']);
         $this->assertSame($lead->company->name, $fields['company.name']);
+    }
+
+    public function testTheContactShownIsThePersonsHighestPriorityOne(): void
+    {
+        $lead = $this->makeLead();
+        $lead->people->addEmail('priority@example.com', weight: 5);
+        $lead->people->addPhone('3055550188', weight: 9);
+
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+
+        $this->assertSame('priority@example.com', $fields['contact.email']);
+        $this->assertSame('3055550100', $fields['contact.phone'], 'a cell phone still comes before a home phone');
+    }
+
+    /**
+     * The legacy app saves the editor under the lead's old model name and Kanvas under the current
+     * one, so a lead can hold both copies.
+     */
+    public function testTheNewestCopyOfTheEditorsValuesWinsWhicheverModelNameHoldsIt(): void
+    {
+        $lead = $this->makeLead();
+        $lead->set('actions_pdf_custom_form', ['contact.name' => 'Saved by Kanvas']);
+
+        $this->travel(5)->seconds();
+        $this->saveLegacyEditorCopy($lead, ['contact.name' => 'Saved by legacy']);
+
+        $this->assertSame('Saved by legacy', new BuildLeadLinkedFieldsAction($lead)->execute()['contact.name']);
+
+        $this->travel(5)->seconds();
+        $lead->set('actions_pdf_custom_form', ['contact.name' => 'Saved by Kanvas again']);
+
+        $this->assertSame('Saved by Kanvas again', new BuildLeadLinkedFieldsAction($lead)->execute()['contact.name']);
     }
 
     public function testTheCoBuyerIsTheCoBuyerParticipant(): void
@@ -251,5 +286,18 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
 
         $this->assertSame('Ana Diaz', $fields['contact.name']);
         $this->assertSame('Floor mats', $fields['prefill.we-owe-1']);
+    }
+
+    private function saveLegacyEditorCopy(Lead $lead, array $fields): void
+    {
+        AppsCustomFields::create([
+            'companies_id' => $lead->companies_id,
+            'users_id' => $lead->users_id,
+            'model_name' => SystemModules::getLegacyNamespace(Lead::class),
+            'entity_id' => $lead->getId(),
+            'label' => 'actions_pdf_custom_form',
+            'name' => 'actions_pdf_custom_form',
+            'value' => $fields,
+        ]);
     }
 }

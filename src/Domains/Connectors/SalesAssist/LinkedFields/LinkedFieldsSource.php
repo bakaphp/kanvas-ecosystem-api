@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
+use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
@@ -36,9 +37,32 @@ class LinkedFieldsSource
      */
     public function pdf(string $key): mixed
     {
-        $this->pdfForm ??= $this->arrayField(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
+        $this->pdfForm ??= self::editorFields($this->lead);
 
         return $this->pdfForm[$key] ?? null;
+    }
+
+    /**
+     * What staff last saved in the PDF editor, whichever side saved it.
+     */
+    public static function editorFields(Lead $lead): array
+    {
+        $value = self::latestField($lead, ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value)?->value;
+
+        return is_array($value) ? $value : [];
+    }
+
+    /**
+     * A custom field can exist twice, once under the lead's old model name and once under the current
+     * one, and a single-field read does not say which it returns. The newest copy is the truth.
+     */
+    public static function latestField(Lead $lead, string $name): ?AppsCustomFields
+    {
+        return $lead->customFields()
+            ->where('name', $name)
+            ->orderByRaw('COALESCE(updated_at, created_at) DESC')
+            ->orderByDesc('id')
+            ->first();
     }
 
     /**
@@ -52,20 +76,27 @@ class LinkedFieldsSource
             return $this->prefill;
         }
 
-        $editorRow = $this->lead->getCustomField(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
-        $signDocsRow = $this->lead->getCustomField(self::SIGN_DOCS_FIELD);
-        $editor = $this->lead->get(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
+        $editorRow = self::latestField($this->lead, ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
+        $signDocsRow = self::latestField($this->lead, self::SIGN_DOCS_FIELD);
+        $editor = $editorRow?->value;
+        $signDocs = is_array($signDocsRow?->value) ? $signDocsRow->value : [];
+        $this->signDocs = $signDocs;
 
         if ($editorRow !== null && $signDocsRow !== null && $signDocsRow->updated_at > $editorRow->updated_at) {
-            return $this->prefill = [...(array) $editor, ...$this->signDocs()];
+            return $this->prefill = [...(array) $editor, ...$signDocs];
         }
 
-        return $this->prefill = is_array($editor) ? $editor : $this->signDocs();
+        return $this->prefill = is_array($editor) ? $editor : $signDocs;
     }
 
     public function signDocs(): array
     {
-        return $this->signDocs ??= $this->arrayField(self::SIGN_DOCS_FIELD);
+        if ($this->signDocs === null) {
+            $value = self::latestField($this->lead, self::SIGN_DOCS_FIELD)?->value;
+            $this->signDocs = is_array($value) ? $value : [];
+        }
+
+        return $this->signDocs;
     }
 
     public function prefillValue(string $key): mixed

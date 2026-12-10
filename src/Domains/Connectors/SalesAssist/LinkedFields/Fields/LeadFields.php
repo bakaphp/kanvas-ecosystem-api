@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\SalesAssist\LinkedFields\Fields;
 use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum as EleadCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as VinSolutionCustomFieldEnum;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
 
@@ -36,7 +37,9 @@ class LeadFields extends FieldSection
             'lead.participants.firstname' => $this->filledOrNull($coBuyer?->firstname),
             'lead.participants.lastname' => $this->filledOrNull($coBuyer?->lastname),
             'lead.participants.dob' => $this->formatDate($coBuyer?->dob, 'm/d/Y'),
-            'lead.participants.phone' => $this->filledOrNull($coBuyer?->getAllPhones()->first()?->value),
+            'lead.participants.phone' => $this->filledOrNull(
+                $coBuyer?->getPriorityContact(ContactTypeEnum::CELLPHONE, ContactTypeEnum::PHONE)?->value
+            ),
         ];
     }
 

@@ -12,6 +12,7 @@ use Kanvas\Connectors\OCR\DataTransferObjects\DriversLicense;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as VinSolutionCustomFieldEnum;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Address;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Locations\Models\States;
@@ -28,7 +29,7 @@ class ContactFields extends FieldSection
         $address = $people?->getDefaultAddress();
         $leadLicense = $this->source->arrayField(LeadCustomFieldEnum::DRIVERS_LICENSE->value);
         $license = $leadLicense !== [] ? $leadLicense : $this->scannedLicense($people);
-        $phone = $people?->getAllPhones()->first()?->value;
+        $phone = $people?->getPriorityContact(ContactTypeEnum::CELLPHONE, ContactTypeEnum::PHONE)?->value;
 
         return [
             'contact.id' => $people?->getId(),
@@ -40,7 +41,7 @@ class ContactFields extends FieldSection
             'contact.dob_new_format' => $this->formatDate($people?->dob, 'm-d-Y'),
             'contact.cell_phone' => $phone,
             'contact.phone' => $phone,
-            'contact.email' => $people?->getEmails()->first()?->value,
+            'contact.email' => $people?->getPriorityContact(ContactTypeEnum::EMAIL)?->value,
             'contact.address.address' => $address?->address,
             'contact.address.address_2' => $address?->address_2,
             'contact.address.city' => $this->city($address),

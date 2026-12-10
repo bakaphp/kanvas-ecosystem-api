@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Actions;
 
-use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
+use Kanvas\Connectors\SalesAssist\LinkedFields\LinkedFieldsSource;
 use Kanvas\Connectors\VinSolution\ClientCredential;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
@@ -34,8 +34,7 @@ class PushLinkedFieldsVehiclesAction
      */
     public function execute(): array
     {
-        $fields = $this->lead->get(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
-        $fields = is_array($fields) ? $fields : [];
+        $fields = LinkedFieldsSource::editorFields($this->lead);
         $vehicle = self::vehicleOfInterest($fields);
         $tradeIn = self::tradeIn($fields);
 

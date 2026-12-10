@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\SalesAssist\LinkedFields\Actions;
 
 use Baka\Support\Str;
 use Kanvas\Guild\Customers\DataTransferObject\Address as AddressData;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Locations\Models\States;
@@ -36,7 +37,7 @@ class UpdatePersonFromLinkedFieldsAction
 
         if ($phone !== null) {
             $this->replaceOr(
-                $this->people->getAllPhones()->first(),
+                $this->people->getPriorityContact(ContactTypeEnum::CELLPHONE, ContactTypeEnum::PHONE),
                 $phone,
                 fn () => $this->people->addCellPhone($phone)
             );
@@ -44,7 +45,7 @@ class UpdatePersonFromLinkedFieldsAction
 
         if ($email !== null) {
             $this->replaceOr(
-                $this->people->getEmails()->first(),
+                $this->people->getPriorityContact(ContactTypeEnum::EMAIL),
                 $email,
                 fn () => $this->people->addEmail($email)
             );
