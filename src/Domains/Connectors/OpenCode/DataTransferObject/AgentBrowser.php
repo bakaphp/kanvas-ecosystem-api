@@ -69,6 +69,17 @@ final readonly class AgentBrowser
     }
 
     /**
+     * Extension mode attaches to a running Chrome and never starts one, so a job on a Mac where Chrome was
+     * quit waits on a browser that is not there. `open` over SSH starts it in the logged-in desktop session;
+     * a Chrome already running is left alone, since `--args` only applies at launch.
+     */
+    public function openCommand(): string
+    {
+        return "pgrep -xq 'Google Chrome' || open -a 'Google Chrome' --args --profile-directory="
+            . escapeshellarg($this->profile);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function mcpServer(string $workspace): array

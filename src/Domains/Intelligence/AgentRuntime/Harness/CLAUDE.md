@@ -400,8 +400,12 @@ other agent). The value is the Chrome profile directory on the agent's **host** 
   profile logged in, the extension installed in it, its token in that file, and the profile's download
   location set to `<root>/.kanvas-browser/downloads` with "Ask where to save" off. Chrome saves an
   export where the profile says, not where the job works; left in `~/Downloads`, the first production
-  job exported its Excel and could not find it. Chrome must also be running: the extension attaches to
-  an open Chrome and a job with none waits without a word. The extension token is the value only.
+  job exported its Excel and could not find it. The extension token is the value only.
+- **Kanvas opens Chrome, the extension never does.** It attaches to a running Chrome, so before each job
+  the provisioner runs `AgentBrowser::openCommand()` over SSH: `open -a 'Google Chrome' --args
+  --profile-directory=<profile>` when no Chrome is running (verified on the runtime user's SSH session,
+  which reaches the logged-in desktop). A Chrome already running is left alone, `--args` only applies at
+  launch, so one open on another profile still needs a person.
 
 A browser job is **attended** (`attended_session_id`, the conversation it was started from):
 

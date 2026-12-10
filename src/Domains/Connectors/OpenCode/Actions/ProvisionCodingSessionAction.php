@@ -282,6 +282,7 @@ class ProvisionCodingSessionAction
             $client->writeFile($workspace . '/.kanvas/send', $script);
             $client->exec('chmod 755 ' . escapeshellarg($workspace . '/.kanvas/send'), 30);
             $client->exec('mkdir -p ' . escapeshellarg($browser->downloadsDirectory), 30);
+            $client->exec($browser->openCommand(), 30);
         }
 
         $context = $builder->contextDocument();

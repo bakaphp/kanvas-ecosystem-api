@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\File;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
@@ -104,6 +105,18 @@ class AgentBrowserTest extends TestCase
         $this->assertArrayNotHasKey('.kanvas/send *', $plain);
     }
 
+    public function testChromeIsOpenedInTheAgentsProfileOnlyWhenItIsNotRunning(): void
+    {
+        $browser = AgentBrowser::for($this->agent('Profile 1'), $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($browser);
+
+        $this->assertSame(
+            ['-a', 'Google Chrome', '--args', '--profile-directory=Profile 1'],
+            $this->runOpenCommand($browser, chromeRunning: false)
+        );
+        $this->assertNull($this->runOpenCommand($browser, chromeRunning: true));
+    }
+
     public function testDownloadsLandInAFolderUnderTheWorkspaceRoot(): void
     {
         $browser = AgentBrowser::for($this->agent('Default'), $this->machine('host'), '/srv/kanvas/');
@@ -150,6 +163,31 @@ class AgentBrowserTest extends TestCase
         $machine->ssh_user = 'kanvasrun';
 
         return $machine;
+    }
+
+    /**
+     * Runs the real command under `sh` with stand-in `pgrep` and `open` first on the PATH, so both
+     * branches execute here as they do on the Mac.
+     *
+     * @return list<string>|null the arguments `open` received, null when it was not called
+     */
+    private function runOpenCommand(AgentBrowser $browser, bool $chromeRunning): ?array
+    {
+        $bin = sys_get_temp_dir() . '/kanvas-open-' . bin2hex(random_bytes(6));
+        $opened = $bin . '/opened';
+
+        File::ensureDirectoryExists($bin);
+        File::put($bin . '/pgrep', "#!/bin/sh\nexit " . ($chromeRunning ? '0' : '1') . "\n");
+        File::put($bin . '/open', "#!/bin/sh\nprintf '%s\\n' \"\$@\" > " . escapeshellarg($opened) . "\n");
+        chmod($bin . '/pgrep', 0755);
+        chmod($bin . '/open', 0755);
+
+        exec('PATH=' . escapeshellarg($bin . ':/usr/bin:/bin') . ' sh -c ' . escapeshellarg($browser->openCommand()));
+
+        $arguments = is_file($opened) ? file($opened, FILE_IGNORE_NEW_LINES) : null;
+        File::deleteDirectory($bin);
+
+        return $arguments === null ? null : array_values($arguments);
     }
 
     /**
