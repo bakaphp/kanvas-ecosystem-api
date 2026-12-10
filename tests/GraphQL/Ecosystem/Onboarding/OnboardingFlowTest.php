@@ -48,6 +48,7 @@ final class OnboardingFlowTest extends TestCase
 
         $this->assertSame(
             [
+                'blank',
                 'accounts_payable',
                 'accounts_receivable',
                 'sales',

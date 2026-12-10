@@ -1,6 +1,30 @@
 {
   "sections": [
     {
+      "slug": "blank",
+      "label": "Blank workspace",
+      "title": "Start from nothing",
+      "description": "Only Ginny, the assistant that comes with every workspace. Add areas when you are ready.",
+      "icon": "plus",
+      "is_available": true,
+      "display_order": 0,
+      "config": {
+        "agents": [],
+        "modules": [],
+        "requirements": [],
+        "capabilities": [
+          "An assistant that knows your whole business",
+          "Answers across sales, money and operations",
+          "Add areas and assistants when you are ready"
+        ],
+        "setup_steps": [
+          "Tell Ginny what your company does",
+          "Pick the first thing to take off your plate",
+          "Add the assistant for it"
+        ]
+      }
+    },
+    {
       "slug": "accounts_payable",
       "label": "Accounts payable · AP",
       "title": "Pay my suppliers' bills on time",
