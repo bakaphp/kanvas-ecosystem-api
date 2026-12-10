@@ -84,8 +84,8 @@ class AgentBrowserTest extends TestCase
     }
 
     /**
-     * The agent document told every browser job to run `.kanvas/send` while the deny-all refused it,
-     * so the first production job exported its Excel and could not hand it back.
+     * The agent document tells a browser job to run `.kanvas/send`, so its bash rules have to allow it:
+     * the deny-all refuses anything they do not name.
      */
     public function testOnlyABrowserSessionMayRunTheSendScript(): void
     {

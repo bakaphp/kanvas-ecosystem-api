@@ -99,7 +99,7 @@ class SessionContextBuilder
           case "$dir/" in
             "$work"/*) queue "$f" ;;
             *)
-              echo "refused: only files in this job's folder can be sent; for a download run .kanvas/send --download <name>: $f" >&2
+              echo "refused: $f is outside this job's folder; send a download with .kanvas/send --download <name>" >&2
               exit 1
               ;;
           esac
