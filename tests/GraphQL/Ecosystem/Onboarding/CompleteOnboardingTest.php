@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Ecosystem\Onboarding;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
@@ -73,13 +74,49 @@ final class CompleteOnboardingTest extends TestCase
         ]);
     }
 
-    public function testRefusedFromStarted(): void
+    public function testABlankWorkspaceCompletesWithGinnyAndNoPlan(): void
     {
+        $response = $this->graphQL(self::MUTATION);
+        $data = $response->json('data.completeOnboarding');
+        $this->assertNotNull($data, json_encode($response->json()));
+
+        $this->assertSame('COMPLETED', $data['status']);
+        $this->assertNull($data['setup_plan']);
+        $this->assertNotEmpty($data['setup_session_id']);
+        $this->assertSame([['template' => ['slug' => 'ginny'], 'status' => 'READY']], $data['items']);
+
+        $ginny = $this->companyGinny();
+        $this->assertCount(1, $ginny);
+        Queue::assertPushed(
+            WakeAgentInSessionJob::class,
+            fn (WakeAgentInSessionJob $job): bool => $job->agent->getId() === $ginny->first()->getId(),
+        );
+    }
+
+    public function testLeavingTheWizardStillLeavesGinny(): void
+    {
+        $skipped = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
+            mutation { skipOnboarding { status items { template { slug } status agent { id name } } } }
+        '), 'skipOnboarding');
+
+        $this->assertSame('SKIPPED', $skipped['status']);
+        $this->assertSame('ginny', $skipped['items'][0]['template']['slug']);
+        $this->assertSame('READY', $skipped['items'][0]['status']);
+        $this->assertSame($this->companyGinny()->first()->getId(), (int) $skipped['items'][0]['agent']['id']);
+
+        $this->graphQL('mutation { skipOnboarding { status } }')->assertSuccessful();
+        $this->assertCount(1, $this->companyGinny(), 'skipping again makes no second Ginny');
+    }
+
+    public function testRefusedOnceSkipped(): void
+    {
+        $this->graphQL('mutation { skipOnboarding { status } }')->assertSuccessful();
+
         $response = $this->graphQL(self::MUTATION);
 
         $this->assertNull($response->json('data.completeOnboarding'));
         $this->assertNotEmpty($response->json('errors'));
-        $this->assertSame('started', CompanyOnboarding::forCompany(app(Apps::class), $this->currentCompany())->status);
+        $this->assertSame('skipped', CompanyOnboarding::forCompany(app(Apps::class), $this->currentCompany())->status);
     }
 
     public function testCreatesPlanWithOneTaskPerSetupStepAssignedToGinny(): void
@@ -99,12 +136,7 @@ final class CompleteOnboardingTest extends TestCase
         );
         $this->assertSame('Ginny', $data['setup_plan']['agent']['name']);
 
-        $ginny = Agent::query()
-            ->fromApp(app(Apps::class))
-            ->fromCompany($this->currentCompany())
-            ->where('name', 'Ginny')
-            ->notDeleted()
-            ->firstOrFail();
+        $ginny = $this->companyGinny()->firstOrFail();
         $this->assertSame($ginny->getId(), (int) $data['setup_plan']['agent']['id']);
 
         Queue::assertPushed(WakeAgentInSessionJob::class, fn (WakeAgentInSessionJob $job): bool => $job->agent->getId() === $ginny->getId()
@@ -199,5 +231,18 @@ final class CompleteOnboardingTest extends TestCase
 
         $this->assertNull($response->json('data.completeOnboarding'));
         $this->assertSame('areas_selected', $row->refresh()->status);
+    }
+
+    /**
+     * @return Collection<int, Agent>
+     */
+    private function companyGinny(): Collection
+    {
+        return Agent::query()
+            ->fromApp(app(Apps::class))
+            ->fromCompany($this->currentCompany())
+            ->where('name', 'Ginny')
+            ->notDeleted()
+            ->get();
     }
 }

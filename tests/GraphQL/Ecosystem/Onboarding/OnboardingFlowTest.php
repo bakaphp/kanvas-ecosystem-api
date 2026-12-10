@@ -78,7 +78,18 @@ final class OnboardingFlowTest extends TestCase
         '), 'selectOnboardingAreas');
         $this->assertSame('AREAS_SELECTED', $selected['status']);
         $this->assertSame(
-            ['accounts_payable', 'approvals', 'setup_accounting', 'sally', 'first_message', 'follow_up', 'voice', 'sales_manager', 'pipeline'],
+            [
+                'ginny',
+                'accounts_payable',
+                'approvals',
+                'setup_accounting',
+                'sally',
+                'first_message',
+                'follow_up',
+                'voice',
+                'sales_manager',
+                'pipeline',
+            ],
             array_column(array_column($selected['items'], 'template'), 'slug'),
         );
 
@@ -99,6 +110,8 @@ final class OnboardingFlowTest extends TestCase
         $this->assertSame('TEAM_READY', $team['status']);
 
         $items = collect($team['items'])->keyBy('template.slug');
+        $this->assertSame('READY', $items['ginny']['status']);
+        $this->assertSame('Ginny', $items['ginny']['agent']['name']);
         $this->assertSame('READY', $items['accounts_payable']['status']);
         $this->assertSame('Accounts Payable', $items['accounts_payable']['agent']['name']);
         $this->assertSame('READY', $items['approvals']['status']);

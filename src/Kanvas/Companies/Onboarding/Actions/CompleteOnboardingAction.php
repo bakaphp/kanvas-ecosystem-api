@@ -7,13 +7,11 @@ namespace Kanvas\Companies\Onboarding\Actions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Communication\Setup\Enums\DefaultAgentEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Onboarding\Concerns\FlipsWelcomeFlag;
 use Kanvas\Companies\Onboarding\Enums\OnboardingStatusEnum;
 use Kanvas\Companies\Onboarding\Models\CompanyOnboarding;
 use Kanvas\Companies\Onboarding\Models\OnboardingSection;
-use Kanvas\Companies\Onboarding\Services\OnboardingAgentTemplateService;
 use Kanvas\Companies\Onboarding\Services\OnboardingPromptBlockService;
 use Kanvas\Companies\Onboarding\Services\OnboardingSectionsService;
 use Kanvas\Companies\Onboarding\Services\OnboardingSetupHookRegistry;
@@ -64,25 +62,33 @@ final class CompleteOnboardingAction
     {
         $this->row->refresh();
 
-        $allowed = [OnboardingStatusEnum::AREAS_SELECTED, OnboardingStatusEnum::PROVISIONING, OnboardingStatusEnum::TEAM_READY];
+        // A blank workspace picks no area: it finishes from the profile with Ginny and no setup plan.
+        $blank = (array) $this->row->dataGet('areas_selected', []) === [];
+        $allowed = $blank
+            ? [OnboardingStatusEnum::STARTED, OnboardingStatusEnum::PROFILED]
+            : [
+                OnboardingStatusEnum::AREAS_SELECTED,
+                OnboardingStatusEnum::PROVISIONING,
+                OnboardingStatusEnum::TEAM_READY,
+            ];
         if (! in_array($this->row->statusEnum(), $allowed, true)) {
-            throw new ValidationException(sprintf(
-                'Onboarding cannot be completed from status "%s"; pick the areas first',
-                $this->row->status,
-            ));
+            throw new ValidationException(
+                sprintf('Onboarding cannot be completed from status "%s"', $this->row->status),
+            );
         }
 
         $app = $this->row->app;
         $company = $this->row->company;
-        $section = $this->firstSection($app);
-        $ginny = $this->ginny($app, $company);
+        $section = $blank ? null : $this->firstSection($app);
+        // Ginny must exist even if provisioning never ran.
+        $ginny = new EnsureSetupAgentAction($this->row, $this->user)->executeOrFail();
 
-        $plan = $this->existingPlan($app, $company) ?? $this->createPlan(
+        $plan = $section === null ? null : ($this->existingPlan($app, $company) ?? $this->createPlan(
             $app,
             $company,
             $section,
             $ginny,
-        );
+        ));
         $session = new UserAgentChannelService()->resolveSession(
             human: $this->user,
             agent: $ginny,
@@ -91,7 +97,9 @@ final class CompleteOnboardingAction
             entity: $this->user,
         );
 
-        $this->row->dataSet('setup_plan_id', $plan->getId());
+        if ($plan !== null) {
+            $this->row->dataSet('setup_plan_id', $plan->getId());
+        }
         $this->row->dataSet('setup_session_id', (string) $session->uuid);
         OnboardingSetupHookRegistry::syncSetupPlan($this->row);
         $this->row->completed_at = Carbon::now();
@@ -102,7 +110,11 @@ final class CompleteOnboardingAction
 
         $this->row->emitLedgerEvent(
             'onboarding.completed',
-            payload: ['plan_id' => $plan->getId(), 'session_uuid' => (string) $session->uuid, 'first_area' => $section->slug],
+            payload: [
+                'plan_id' => $plan?->getId(),
+                'session_uuid' => (string) $session->uuid,
+                'first_area' => $section?->slug,
+            ],
             actorType: 'User',
             actorId: $this->user->getId(),
         );
@@ -127,34 +139,6 @@ final class CompleteOnboardingAction
 
         return $sections->bySlug($app, $first)
             ?? throw new ValidationException('No onboarding area selected to set up');
-    }
-
-    /**
-     * Ginny must exist even if provisioning never ran; the one-item provisioning path builds her
-     * from the platform template exactly as the job would.
-     */
-    private function ginny(Apps $app, Companies $company): Agent
-    {
-        $templates = new OnboardingAgentTemplateService();
-        $name = $templates->setupAgentName($app);
-
-        $existing = DefaultAgentEnum::named($app, $company, $name);
-        if ($existing !== null) {
-            return $existing;
-        }
-
-        $result = new ProvisionOnboardingItemAction(
-            $app,
-            $company,
-            $company->user ?? $this->user,
-            $templates->setupAgentItem($app),
-        )->execute();
-
-        $agent = ! empty($result['agent_id']) ? Agent::query()->whereKey((int) $result['agent_id'])->first() : null;
-
-        return $agent ?? throw new ValidationException(
-            (string) ($result['error'] ?? "Setup agent \"{$name}\" could not be provisioned"),
-        );
     }
 
     /**
@@ -206,10 +190,20 @@ final class CompleteOnboardingAction
         )->execute();
     }
 
-    private function openingInstruction(Companies $company, OnboardingSection $section, Plan $plan): string
+    private function openingInstruction(Companies $company, ?OnboardingSection $section, ?Plan $plan): string
     {
         $profile = (array) ($company->get('company_profile') ?? []);
         $summary = trim((string) ($profile['summary'] ?? ''));
+
+        if ($section === null || $plan === null) {
+            return sprintf(
+                'The company "%s" just started a blank workspace.%s Greet them by first name, say you are their '
+                . 'assistant to help organize and grow the company, and ask what they want to take care of first.',
+                $company->name,
+                $summary !== '' ? ' Profile: ' . $summary : '',
+            );
+        }
+
         $selected = array_column((array) $this->row->dataGet('areas_selected', []), 'label');
 
         return sprintf(
