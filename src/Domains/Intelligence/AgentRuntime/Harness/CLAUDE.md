@@ -397,7 +397,15 @@ other agent). The value is the Chrome profile directory on the agent's **host** 
 - **The token is referenced, never copied**: `{file:<root>/.kanvas-browser/token}`, resolved by opencode
   when it starts the server. A missing file resolves to empty and the extension asks for a click.
 - **The machine, once, by a person**: Chrome, `npm i -g @playwright/mcp` (binary `playwright-mcp`), the
-  profile logged in, the extension installed in it, its token in that file.
+  profile logged in, the extension installed in it, its token in that file, and the profile's download
+  location set to `<root>/.kanvas-browser/downloads` with "Ask where to save" off. Chrome saves an
+  export where the profile says, not where the job works; left in `~/Downloads`, the first production
+  job exported its Excel and could not find it. The extension token is the value only.
+- **Kanvas opens Chrome, the extension never does.** It attaches to a running Chrome, so before each job
+  the provisioner runs `AgentBrowser::openCommand()` over SSH: `open -a 'Google Chrome' --args
+  --profile-directory=<profile>` when no Chrome is running (verified on the runtime user's SSH session,
+  which reaches the logged-in desktop). A Chrome already running is left alone, `--args` only applies at
+  launch, so one open on another profile still needs a person.
 
 A browser job is **attended** (`attended_session_id`, the conversation it was started from):
 
@@ -407,7 +415,7 @@ A browser job is **attended** (`attended_session_id`, the conversation it was st
 | its notes and questions | narration and asks go to the conversation (`PostsSessionActivity`), the plan's origin bound from the attended session |
 | cadence | polled every 10 s (`PollHarnessSessionJob::intervalFor()`); the time limit still counts minutes |
 | live steps | `RelayHarnessEventsJob` on its own `coding-stream` queue follows `/api/event` over SSH in ~50 s windows and broadcasts `agent.chat.activity` (`HarnessEventTranslator`); transient, the poller stays the record |
-| files | the agent runs `.kanvas/send <file>` (written by the provisioner, `SessionContextBuilder::SEND_SCRIPT`), which only copies into `.kanvas/out/`. Every poll of a chat or attended job runs `DeliverSessionFilesAction`: the collector downloads that folder over SSH, posts "📎 Files" with each name and link in the text (a connector relays text only) and the files attached, and removes each stored file. `.kanvas/send` copies under a `.part` name and renames, so a poll never uploads a half-written file. A factory chat reads `.kanvas/out/` under `session_data_path` (its checkout) |
+| files | the agent runs `.kanvas/send <file>` (written by the provisioner, `SessionContextBuilder::sendScript()`; allowed in the bash rules only of a session whose `opencode.json` carries the browser's MCP server), which only copies into `.kanvas/out/`. It sends only from the job's own folder, or by name from the downloads folder (`.kanvas/send --downloads` lists it, `--download <name>` sends one): any other path and any symlink is refused, because a page can talk the job into naming one. Every poll of a chat or attended job runs `DeliverSessionFilesAction`: the collector downloads that folder over SSH, posts "📎 Files" with each name and link in the text (a connector relays text only) and the files attached, and removes each stored file. `.kanvas/send` copies under a `.part` name and renames, so a poll never uploads a half-written file. A factory chat reads `.kanvas/out/` under `session_data_path` (its checkout) |
 | the end | no handoff turn, `RAN` even with files (nothing to push); finalize collects whatever is still in `.kanvas/out/` (`CollectSessionOutputFilesAction`) |
 
 **The collector never trusts the listing.** `find … -print0`, split on NUL, and keep only a direct

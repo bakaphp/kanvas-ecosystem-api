@@ -36,10 +36,18 @@ final readonly class AgentBrowser
     /** Relative to the session's workspace; under `.kanvas/`, so it never reaches a diff. */
     public const string SNAPSHOT_DIRECTORY = '.kanvas/playwright';
 
+    /**
+     * Relative to the machine's workspace root. Chrome saves a site's export where its profile says, not
+     * where the job works, so the agent's profile is pointed here by hand and `.kanvas/send --download`
+     * reads from here.
+     */
+    public const string DOWNLOADS_DIRECTORY = '.kanvas-browser/downloads';
+
     public function __construct(
         public string $profile,
         public string $chromeDirectory,
         public string $tokenFile,
+        public string $downloadsDirectory,
     ) {
     }
 
@@ -56,7 +64,19 @@ final readonly class AgentBrowser
             profile: $profile,
             chromeDirectory: '/Users/' . $user . '/Library/Application Support/Google/Chrome',
             tokenFile: rtrim($workspaceRoot, '/') . '/' . self::TOKEN_FILE,
+            downloadsDirectory: rtrim($workspaceRoot, '/') . '/' . self::DOWNLOADS_DIRECTORY,
         );
+    }
+
+    /**
+     * Extension mode attaches to a running Chrome and never starts one, so a job on a Mac where Chrome was
+     * quit waits on a browser that is not there. `open` over SSH starts it in the logged-in desktop session;
+     * a Chrome already running is left alone, since `--args` only applies at launch.
+     */
+    public function openCommand(): string
+    {
+        return "pgrep -xq 'Google Chrome' || open -a 'Google Chrome' --args --profile-directory="
+            . escapeshellarg($this->profile);
     }
 
     /**

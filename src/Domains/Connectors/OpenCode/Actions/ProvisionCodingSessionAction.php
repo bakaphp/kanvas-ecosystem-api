@@ -201,7 +201,7 @@ class ProvisionCodingSessionAction
             client: $client,
             workspace: $workspace,
             hostTools: $hostTools,
-            browser: $browser !== null,
+            browser: $browser,
         );
         $this->writeAttachments($client, $workspace);
 
@@ -254,7 +254,7 @@ class ProvisionCodingSessionAction
         SshClient $client,
         string $workspace,
         array $hostTools,
-        bool $browser
+        ?AgentBrowser $browser
     ): void {
         $agent = $this->session->agent;
 
@@ -275,11 +275,15 @@ class ProvisionCodingSessionAction
         $client->exec('mkdir -p ' . escapeshellarg($workspace . '/.kanvas'), 30);
         $client->writeFile($workspace . '/.kanvas/agent.md', $builder->agentDocument());
 
-        if ($browser) {
+        if ($browser !== null) {
             // A browser job's way to hand files back; `.kanvas/send` creates `.kanvas/out/` on first use,
             // so the shell allow-list needs no `mkdir` and nothing waits on a permission grant.
-            $client->writeFile($workspace . '/.kanvas/send', SessionContextBuilder::SEND_SCRIPT);
+            $script = SessionContextBuilder::sendScript($browser->downloadsDirectory);
+            $client->writeFile($workspace . '/.kanvas/send', $script);
             $client->exec('chmod 755 ' . escapeshellarg($workspace . '/.kanvas/send'), 30);
+
+            $client->exec('mkdir -p ' . escapeshellarg($browser->downloadsDirectory), 30);
+            $client->exec($browser->openCommand(), 30);
         }
 
         $context = $builder->contextDocument();

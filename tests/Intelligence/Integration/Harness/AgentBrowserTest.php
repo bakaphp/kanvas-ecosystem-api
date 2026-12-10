@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\File;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
@@ -82,14 +83,60 @@ class AgentBrowserTest extends TestCase
         $this->assertArrayNotHasKey('mcp', new SessionConfigBuilder($app)->toArray());
     }
 
+    /**
+     * The agent document tells a browser job to run `.kanvas/send`, so its bash rules have to allow it:
+     * the deny-all refuses anything they do not name.
+     */
+    public function testOnlyABrowserSessionMayRunTheSendScript(): void
+    {
+        $app = app(Apps::class);
+        $server = AgentBrowser::for($this->agent('Default'), $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($server);
+
+        $browser = new SessionConfigBuilder(
+            $app,
+            mcpServers: [AgentBrowser::SERVER_NAME => $server->mcpServer(self::WORKSPACE)],
+        )->toArray()['permission']['bash'];
+        $plain = new SessionConfigBuilder($app)->toArray()['permission']['bash'];
+
+        $this->assertSame('allow', $browser['.kanvas/send *']);
+        $this->assertSame('allow', $browser['./.kanvas/send *']);
+        $this->assertSame('deny', $browser['*']);
+        $this->assertArrayNotHasKey('.kanvas/send *', $plain);
+    }
+
+    public function testChromeIsOpenedInTheAgentsProfileOnlyWhenItIsNotRunning(): void
+    {
+        $browser = AgentBrowser::for($this->agent('Profile 1'), $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($browser);
+
+        $this->assertSame(
+            ['-a', 'Google Chrome', '--args', '--profile-directory=Profile 1'],
+            $this->runOpenCommand($browser, chromeRunning: false)
+        );
+        $this->assertNull($this->runOpenCommand($browser, chromeRunning: true));
+    }
+
+    public function testDownloadsLandInAFolderUnderTheWorkspaceRoot(): void
+    {
+        $browser = AgentBrowser::for($this->agent('Default'), $this->machine('host'), '/srv/kanvas/');
+
+        $this->assertNotNull($browser);
+        $this->assertSame('/srv/kanvas/.kanvas-browser/downloads', $browser->downloadsDirectory);
+    }
+
     public function testTheAgentDocumentExplainsTheBrowserOnlyToAFlaggedSession(): void
     {
         $agent = $this->agent('Default');
+        $browser = AgentBrowser::for($agent, $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($browser);
 
-        $document = new SessionContextBuilder($agent, browser: true)->agentDocument();
+        $document = new SessionContextBuilder($agent, browser: $browser)->agentDocument();
 
         $this->assertStringContainsString('## The browser', $document);
         $this->assertStringContainsString('`.kanvas/send <path>`', $document);
+        $this->assertStringContainsString('`/srv/kanvas/.kanvas-browser/downloads`', $document);
+        $this->assertStringContainsString('`.kanvas/send --download "<name>"`', $document);
         $this->assertStringContainsString('Keep each step short', $document);
         $this->assertStringContainsString('never a file to send', $document);
         $this->assertStringContainsString('pipe it into that command without printing it', $document);
@@ -116,6 +163,31 @@ class AgentBrowserTest extends TestCase
         $machine->ssh_user = 'kanvasrun';
 
         return $machine;
+    }
+
+    /**
+     * Runs the real command under `sh` with stand-in `pgrep` and `open` first on the PATH, so both
+     * branches execute here as they do on the Mac.
+     *
+     * @return list<string>|null the arguments `open` received, null when it was not called
+     */
+    private function runOpenCommand(AgentBrowser $browser, bool $chromeRunning): ?array
+    {
+        $bin = sys_get_temp_dir() . '/kanvas-open-' . bin2hex(random_bytes(6));
+        $opened = $bin . '/opened';
+
+        File::ensureDirectoryExists($bin);
+        File::put($bin . '/pgrep', "#!/bin/sh\nexit " . ($chromeRunning ? '0' : '1') . "\n");
+        File::put($bin . '/open', "#!/bin/sh\nprintf '%s\\n' \"\$@\" > " . escapeshellarg($opened) . "\n");
+        chmod($bin . '/pgrep', 0755);
+        chmod($bin . '/open', 0755);
+
+        exec('PATH=' . escapeshellarg($bin . ':/usr/bin:/bin') . ' sh -c ' . escapeshellarg($browser->openCommand()));
+
+        $arguments = is_file($opened) ? file($opened, FILE_IGNORE_NEW_LINES) : null;
+        File::deleteDirectory($bin);
+
+        return $arguments === null ? null : array_values($arguments);
     }
 
     /**
