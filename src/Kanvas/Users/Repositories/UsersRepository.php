@@ -28,8 +28,11 @@ class UsersRepository
      * findUsersByIds
      * @psalm-suppress MixedReturnStatement
      */
-    public static function findUsersByArray(array $users, AppInterface $app, ?CompanyInterface $company = null): Collection
-    {
+    public static function findUsersByArray(
+        array $users,
+        AppInterface $app,
+        ?CompanyInterface $company = null
+    ): Collection {
         return Users::select('users.*')
             ->join('users_associated_apps', 'users_associated_apps.users_id', 'users.id')
             ->where('users_associated_apps.apps_id', $app->id)
@@ -136,8 +139,10 @@ class UsersRepository
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException
      */
-    public static function belongsToCompany(Users|UserInterface $user, CompanyInterface $company): UsersAssociatedCompanies
-    {
+    public static function belongsToCompany(
+        Users|UserInterface $user,
+        CompanyInterface $company
+    ): UsersAssociatedCompanies {
         if ($user->isAppOwner()) {
             return new UsersAssociatedCompanies();
         }
@@ -159,8 +164,11 @@ class UsersRepository
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException
      */
-    public static function belongsToCompanyBranch(Users|UserInterface $user, CompanyInterface $company, CompaniesBranches $branch): UsersAssociatedCompanies
-    {
+    public static function belongsToCompanyBranch(
+        Users|UserInterface $user,
+        CompanyInterface $company,
+        CompaniesBranches $branch
+    ): UsersAssociatedCompanies {
         if ($user->isAppOwner()) {
             return new UsersAssociatedCompanies();
         }
@@ -183,8 +191,11 @@ class UsersRepository
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException
      */
-    public static function belongsToThisApp(Users|UserInterface $user, Apps $app, ?CompanyInterface $company = null): UsersAssociatedApps
-    {
+    public static function belongsToThisApp(
+        Users|UserInterface $user,
+        Apps $app,
+        ?CompanyInterface $company = null
+    ): UsersAssociatedApps {
         try {
             $query = UsersAssociatedApps::where('users_id', $user->getKey())
                 ->where('apps_id', $app->getKey())
@@ -240,8 +251,11 @@ class UsersRepository
             ->where('assigned_roles.role_id', $role->id);
     }
 
-    public static function getCompanyAppUserByRole(CompanyInterface $company, AppInterface $app, string $roleName): Builder
-    {
+    public static function getCompanyAppUserByRole(
+        CompanyInterface $company,
+        AppInterface $app,
+        string $roleName
+    ): Builder {
         $roleScope = RolesEnums::getScope($app);
         $role = RolesRepository::getByNameFromCompany(
             name: $roleName,
@@ -265,18 +279,61 @@ class UsersRepository
      *
      * @throws ModelNotFoundException when the role was never created for the app
      */
-    public static function getActiveCompanyAppUsersByRole(CompanyInterface $company, AppInterface $app, string $roleName): Builder
-    {
-        return self::getCompanyAppUserByRole($company, $app, $roleName)
-            ->where('users_associated_apps.is_deleted', 0)
-            ->where('users_associated_apps.is_active', 1)
-            ->where(
-                fn (Builder $query) => $query->whereNull('users_associated_apps.banned')
-                    ->orWhere('users_associated_apps.banned', 0)
-            )
+    public static function getActiveCompanyAppUsersByRole(
+        CompanyInterface $company,
+        AppInterface $app,
+        string $roleName
+    ): Builder {
+        $members = self::getCompanyAppUserByRole($company, $app, $roleName);
+
+        return self::activeMembership($members, 'users_associated_apps')
             ->notDeleted()
             ->whereNotNull('users.email')
             ->where('users.email', '!=', '');
+    }
+
+    /**
+     * Active members of the company in the app whose phone or cell phone is one of `$phoneDigits`,
+     * compared on digits only (pass Str::phoneSearchTerms()). Several people can share a number,
+     * so callers decide what a second match means. Membership is read first and on its own:
+     * users_associated_apps is on the ecosystem connection and users on the default one, which are
+     * separate databases where they aren't the same server (tests among them), so no join.
+     *
+     * @param list<string> $phoneDigits
+     */
+    public static function getActiveCompanyAppUsersByPhone(
+        CompanyInterface $company,
+        AppInterface $app,
+        array $phoneDigits
+    ): Builder {
+        $memberIds = self::activeMembership(UsersAssociatedApps::query(), 'users_associated_apps')
+            ->where('apps_id', $app->getId())
+            ->where('companies_id', $company->getId())
+            ->pluck('users_id')
+            ->all();
+
+        return Users::query()
+            ->whereKey($memberIds)
+            ->where(function (Builder $query) use ($phoneDigits) {
+                foreach ($phoneDigits as $digits) {
+                    $query->orWhereRaw("REGEXP_REPLACE(cell_phone_number, '[^0-9]', '') = ?", [$digits])
+                        ->orWhereRaw("REGEXP_REPLACE(phone_number, '[^0-9]', '') = ?", [$digits]);
+                }
+            })
+            ->notDeleted();
+    }
+
+    /**
+     * Membership rows (on `$table`) that still count: not removed, active, not banned.
+     */
+    private static function activeMembership(Builder $query, string $table): Builder
+    {
+        return $query->where("{$table}.is_deleted", 0)
+            ->where("{$table}.is_active", 1)
+            ->where(
+                fn (Builder $query) => $query->whereNull("{$table}.banned")
+                    ->orWhere("{$table}.banned", 0)
+            );
     }
 
     /**

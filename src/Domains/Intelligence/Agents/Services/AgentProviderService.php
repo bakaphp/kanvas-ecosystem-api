@@ -35,6 +35,9 @@ class AgentProviderService
 
     public const string DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
 
+    /** A per-task provider setting with this value takes the app's own provider. */
+    public const string APP_PROVIDER = 'default';
+
     /**
      * For a call that names its own small Gemini model instead of taking the app's. One place, because Google
      * retires an id by quietly rerouting it: NoRetiredGeminiModelIdTest lists any file still naming one.
@@ -380,6 +383,39 @@ class AgentProviderService
     public static function llmForApp(Apps $app, ?string $model = null): KanvasLlm
     {
         return self::withAppFallback(self::llmFrom(self::appSource($app), $app, $model), $app);
+    }
+
+    /**
+     * What reads a document line by line: Claude Sonnet on Bedrock unless the app names another provider
+     * (`ConfigurationEnum::DOCUMENT_READ_PROVIDER`, `default` for the app's own), then the app's fallback.
+     * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`.
+     */
+    public static function documentReadLlm(Apps $app, ?string $model = null): KanvasLlm
+    {
+        $setting = Str::trimToNull(strtolower((string) $app->get(ConfigurationEnum::DOCUMENT_READ_PROVIDER->value)));
+        $model = Str::trimToNull($model)
+            ?? Str::trimToNull((string) $app->get(ConfigurationEnum::DOCUMENT_READ_MODEL->value));
+
+        if ($setting === self::APP_PROVIDER || ($setting === null && ! self::hasBedrockKey($app))) {
+            return self::llmForApp($app, $model);
+        }
+
+        $provider = AgentLlmProviderEnum::tryFrom((string) $setting) ?? AgentLlmProviderEnum::BEDROCK;
+        // Named, because the app's own model belongs to the app's provider: a Bedrock id must not reach Gemini,
+        // and on Bedrock an id of another provider would resolve to the app's cheaper default.
+        $model = match ($provider) {
+            AgentLlmProviderEnum::BEDROCK => self::bedrockModel($model) ?? BedrockClientService::DOCUMENT_READ_MODEL,
+            AgentLlmProviderEnum::GEMINI => $model ?? self::geminiModel($app),
+            default => $model,
+        };
+
+        return self::withAppFallback(self::llmFrom(self::namedSource($provider->value, $model), $app, $model), $app);
+    }
+
+    private static function hasBedrockKey(Apps $app): bool
+    {
+        return self::tenantKey(['key' => null], $app, AgentLlmProviderEnum::BEDROCK) !== null
+            || BedrockClientService::platformKey() !== null;
     }
 
     /**

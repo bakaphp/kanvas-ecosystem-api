@@ -650,7 +650,9 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   so a foreign id resolves to nothing rather than another tenant's row (`FindsTenantRecordForTool`,
   `ReadUserActivityTool`).
 - Mutating tools gate on the **requesting human** via `GuardsAdminForTool::requireAdminOrError()` (the
-  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user.
+  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user. A surface that knows nobody
+  identified is asking calls `forUnidentifiedRequester()`, and the guard then denies instead of falling
+  back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**

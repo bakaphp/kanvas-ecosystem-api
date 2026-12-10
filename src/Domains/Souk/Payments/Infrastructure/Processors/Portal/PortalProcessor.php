@@ -323,6 +323,7 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 'processor' => $this->name(),
                 'order_id' => $order->id,
                 'reason' => 'Missing payment instrument id on payment method',
+                'three_ds' => $this->threeDsContext(),
             ]);
 
             return new ThreeDSResult(
@@ -555,6 +556,7 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 'outcome' => $outcome->value,
                 'eci' => $consumerData->resolvedEci(),
                 'pares_status' => $consumerData->paresStatus,
+                'three_ds' => $this->threeDsContext($consumerData, response: $response),
             ]);
         }
 
@@ -724,7 +726,8 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 $order,
                 $e,
                 '3ds_authorize_failed',
-                $start
+                $start,
+                $consumerData
             );
         }
 
@@ -738,7 +741,8 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 $order,
                 $response,
                 $authorizationStatus,
-                $responseTimeMs
+                $responseTimeMs,
+                $consumerData
             );
         }
 
@@ -784,7 +788,8 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
         Order $order,
         array $response,
         ?AuthorizationStatusEnum $authorizationStatus,
-        int $responseTimeMs
+        int $responseTimeMs,
+        ConsumerAuthentication $consumerData
     ): ThreeDSResult {
         $failure = $this->authorizationFailure($response, $authorizationStatus);
 
@@ -809,6 +814,7 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 'order_id' => $order->id,
                 'status' => $response['status'] ?? null,
                 'response_time_ms' => $responseTimeMs,
+                'three_ds' => $this->threeDsContext($consumerData, response: $response),
                 ...($reversal === null ? [] : [
                     'intent_id' => (string) ($response['id'] ?? ''),
                     'hold_reversed' => $reversal['success'],
@@ -861,6 +867,9 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
         return new PaymentFailure(
             code: Str::trimToNull($errors['code']) ?? $authorizationStatus->failureCode(),
             message: Str::trimToNull($errors['message']) ?? $authorizationStatus->failureMessage(),
+            processorResponseCode: Str::trimmedScalarOrNull(
+                $response['processorInformation']['responseCode'] ?? null
+            ),
         );
     }
 
@@ -1209,7 +1218,8 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 $payment,
                 $stage,
                 $this->echoPayFailureMetadata($e),
-                $e->toPaymentFailure()
+                $e->toPaymentFailure(),
+                $e
             );
 
             return new ThreeDSResult(
@@ -1228,7 +1238,8 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
             [
                 'error' => $errorMessage,
             ],
-            $this->paymentFailure($e, $errorMessage)
+            $this->paymentFailure($e, $errorMessage),
+            $e
         );
 
         return new ThreeDSResult(
@@ -1243,7 +1254,8 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
         Order $order,
         Throwable $e,
         string $logEvent,
-        int|float $start
+        int|float $start,
+        ?ConsumerAuthentication $consumerData = null
     ): ThreeDSResult {
         $this->reportUnlessDecline($e);
 
@@ -1265,6 +1277,7 @@ final class PortalProcessor implements PaymentProcessorInterface, ReleasesHoldIn
                 'error' => $errorMessage,
                 ...($e instanceof EchoPayException ? ['error_body' => $e->getErrorBody()] : ['error_class' => $e::class]),
                 'response_time_ms' => $this->elapsedMs($start),
+                'three_ds' => $this->threeDsContext($consumerData, $e),
             ],
             $this->paymentFailure($e, $errorMessage)
         );

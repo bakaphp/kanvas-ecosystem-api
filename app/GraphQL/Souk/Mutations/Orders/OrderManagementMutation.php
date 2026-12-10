@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Souk\Mutations\Orders;
 
 use Baka\Support\IPInfo;
+use Illuminate\Auth\Access\AuthorizationException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Enums\AppEnums;
@@ -405,6 +406,11 @@ class OrderManagementMutation
         $company = B2BConfigurationService::getConfiguredB2BCompany($app, LocationContext::shoppingCompany($user));
 
         $input = $request['input'];
+        $forceCancel = (bool) ($input['force_cancel'] ?? false);
+
+        if ($forceCancel && ! $user->isAdmin()) {
+            throw new AuthorizationException('Only admins can force an order cancellation.');
+        }
 
         $order = Order::where([
             'apps_id' => $app->getId(),
@@ -433,13 +439,12 @@ class OrderManagementMutation
         }
 
         try {
-            $date = $input['date'] ?? null;
-
             return new TransitionOrderStateAction(
-                $order,
-                $user,
-                $newOrderStatus
-            )->execute(false, $date);
+                order: $order,
+                user: $user,
+                newOrderStatus: $newOrderStatus,
+                forceCancel: $forceCancel,
+            )->execute(customDate: $input['date'] ?? null);
         } catch (Throwable $e) {
             throw new ValidationException($e->getMessage());
         }

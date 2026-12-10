@@ -60,6 +60,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         'add_people_to_campaign',
         'send_email_to_user',
         'send_slack_direct_message',
+        'request_call',
         'create_message',
         'hand_off_lead',
 

@@ -87,6 +87,10 @@ type VoiceAgentLeadContext {
     is_returning: Boolean
     "Short natural-language block (who + recent history) for the LLM."
     summary: String
+    "A requested call's brief (request_ref): who asked, why, and the facts, in the calling agent's language."
+    call_brief: String
+    "A requested call's placeholder values (customer_name, call_reason, requested_by, the subject's facts)."
+    call_context: Mixed
 }
 
 extend type Query @guardByAppKey {
@@ -110,6 +114,8 @@ extend type Query @guardByAppKey {
         phone: String!
         "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
         people_id: ID
+        "The requested call being placed (its context's request_ref): adds its call_brief and call_context."
+        request_ref: String
     ): VoiceAgentLeadContext
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Queries\\Agent\\VoiceAgentLeadContextQuery"
@@ -122,6 +128,10 @@ extend type Mutation @guardByAppKey {
         agent_uuid: String!
         tool_name: String!
         arguments: Mixed
+        "The other party's number. On an inbound call it identifies a company user calling in (exactly one active user with that phone)."
+        caller_number: String
+        "inbound or outbound. Only inbound calls identify a company user."
+        call_direction: String
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentToolMutation@run"
@@ -160,9 +170,26 @@ extend type Mutation @guardByAppKey {
         topics: [String!]
         "The person Kanvas placed the call for. Used when they are in the agent's company and have this phone; otherwise the phone decides."
         people_id: ID
+        "The requested call this was (the call context's request_ref): whoever asked for it is told how it went."
+        request_ref: String
+        "How the call went: conversation or voicemail. Without it the summary header decides."
+        outcome: String
     ): Mixed
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallerMutation@recordTranscript"
+        )
+    "Data plane: the call status of a requested call (its context's people_id and request_ref). A call that ends without reaching anyone (busy, no answer, failed) tells whoever asked for it; other statuses are ignored, since a picked-up call reports through recordVoiceTranscript. Voice runtime only (X-Voice-Runtime-Token)."
+    recordRequestedCallStatus(
+        agent_uuid: String!
+        people_id: ID!
+        request_ref: String!
+        "The runtime's status: only failed ends a requested call here."
+        status: String!
+        "Twilio's own status, which tells busy from no-answer."
+        twilio_status: String
+    ): Mixed
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Mutations\\RequestedCallStatusMutation@record"
         )
 }
 

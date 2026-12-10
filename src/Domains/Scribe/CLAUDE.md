@@ -123,9 +123,13 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   sequence (7 digits by default) and freezes the invoices the payment covered; asking again for the same payment
   returns the same receipt. Only a `cleared` inbound payment applied to invoices gets one. The one-page Spanish
   PDF is the `scribe-payment-receipt` Twig row (packaged fallback `resources/views/pdf/scribe-payment-receipt.twig`),
-  labelled `RD$` / `US$` by currency. Per company: the name under "Recibido por" is the setting
-  `payment-receipt-received-by`; the signature and seal are company files named `payment_receipt_signature` and
-  `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
+  labelled `RD$` / `US$` by currency, and the amount in words names it (`pesos` / `dólares`). The breakdown starts
+  with the receiving bank (`receiving_bank`, required: the input, else the payment's bank account institution,
+  else the issue is refused so the agent asks; BHD is the usual one), then the form of payment, then the number
+  labelled by form (`Número de referencia` for a transfer or card, `Cheque No.` for a cheque, none for cash).
+  Per company: the name under "Recibido por" is the setting `payment-receipt-received-by`, overridden per receipt
+  by `received_by` (the agent asks who is receiving); the signature and seal are company files named
+  `payment_receipt_signature` and `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
   left out stays, an empty name clears it) and `scribePaymentReceiptSettings` reads them. The AR agent's `generate_payment_receipt` issues it right after
   `apply_ar_payment`; a person issues it with `issueScribePaymentReceipt(payment_id)`. Both go through
   `CreatePaymentReceiptAction` + `PaymentReceiptPdfService::existingOrGenerate()`, so a second ask returns the same
@@ -224,7 +228,11 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   `ReceivePurchaseOrderAction` records what arrived per order line on a `GR-` receipt (its own `goods_receipt`
   sequence), keeps each line's received and open quantities, and moves a sent order to partially received and then
   received; more than the open quantity is refused, within the company's
-  over-receipt tolerance. `PurchaseOrderMatchService` is the three-way match of a
+  over-receipt tolerance. A receipt also keeps who took the goods in
+  (`received_by`, a name, not a user: `users_id` is whoever recorded it) and, per line, what was open before
+  (`expected_qty`, so `difference_qty` is negative for a short delivery and positive for an over-receipt), how much
+  arrived damaged (`damaged_qty`, never above the quantity) and a note. The signed receipt is a Filesystem file on the
+  receipt, listed by `scribePurchaseOrderReceipts`. `PurchaseOrderMatchService` is the three-way match of a
   vendor bill with the order and what was received: same vendor and currency, every bill line on the order (paired by
   SKU, else description), none billing more than was received, and unit prices within
   the company's price tolerance. Both tolerances live on the company's purchase order policy (`PurchaseOrderPolicy`, setting `scribe_purchase_order_policy`, 0 = none; a company that never set the policy falls back to the old `scribe-po-over-receipt-tolerance-percent` / `scribe-po-price-tolerance-percent` settings), read with `PurchaseOrderPolicy::forCompany()` and changed by `configureScribePurchaseOrderPolicy` (admin only; a field left out keeps its value); `scribePurchaseOrderPolicy` reads it. New purchasing rules join this policy section by section. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
@@ -424,10 +432,16 @@ interchangeable: which one a document is sent to decides what it becomes.
 | Who hears about it | the approver, through the approval | the mailbox owner, one email per PO; no agent task |
 | Readiness key | `inbox`, part of `check()` | `po_inbox` + `po_erp`, `customerPoIntake()` only |
 
-The document is read by one model call on the app's provider, then on the app's fallback
-(`GeminiPdfClassifierService`, `KanvasLlm::providers()`), with 180 seconds to answer: a long PO comes back whole
-in that call. Nothing retries by itself; sending the document again reads it again, because a `failed` row is
-never a duplicate.
+The document is read by one model call on the document reader, then on the app's fallback
+(`GeminiPdfClassifierService`, `AgentProviderService::documentReadLlm()`, `KanvasLlm::providers()`), with 180
+seconds to answer. The bank statement reader uses the same one. The reader is Claude Sonnet on Bedrock whatever
+the app runs on, because the cheaper models stop early on a long list with no error and nothing flags it: on a
+126-line PO Haiku returned 12 lines on dev and then 0, Gemini 3.8 Flash 17 and 29, Nova 2 Lite 124;
+Sonnet read all 126 on three runs, then every code and quantity of three more layouts (35, 80 and 163 lines).
+The app setting `kanvas-intelligence-document-read-provider` names another provider (`gemini`, `bedrock`) or
+`default` for the app's own, and `kanvas-intelligence-document-read-model` the model on it. With the setting
+unset and no Bedrock key (the app's or the platform's), the app's own provider reads.
+Nothing retries by itself; sending the document again reads it again, because a `failed` row is never a duplicate.
 
 That call is a `StructuredRead` (`Intelligence/Agents/Support`): it always names an output limit and refuses an
 answer cut off at it. Without a limit Bedrock stops Claude at 4,096 tokens and returns only the fields that were

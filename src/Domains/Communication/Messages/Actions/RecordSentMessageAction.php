@@ -93,7 +93,7 @@ final class RecordSentMessageAction
             $message->addEntity($lead);
         }
 
-        $this->channelFor($conversation, $user)->addMessage($message);
+        $this->channelFor($conversation, $user, $lead)->addMessage($message);
 
         // The person's whole conversation, and the lead's when they have one, beside the channel it
         // went out on.
@@ -163,12 +163,17 @@ final class RecordSentMessageAction
         ];
     }
 
-    private function channelFor(ConversationRef $conversation, Users $user): Channel
+    private function channelFor(ConversationRef $conversation, Users $user, ?Lead $lead): Channel
     {
         return new FindOrCreateConversationChannelAction(
             $this->delivery->app,
             $this->delivery->company,
             $conversation->channelSlug
-        )->forOutbound($conversation->thread, $user, $this->delivery->request->people_id);
+        )->forOutbound(
+            $conversation->thread,
+            $user,
+            $this->delivery->request->people_id,
+            $lead
+        );
     }
 }

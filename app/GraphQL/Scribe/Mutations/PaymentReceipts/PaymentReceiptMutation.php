@@ -31,9 +31,11 @@ class PaymentReceiptMutation
                 company: $ctx->company,
                 user: $ctx->user,
                 payment: $payment,
+                receivingBank: $input['receiving_bank'] ?? null,
                 payerBank: $input['payer_bank'] ?? null,
                 instrumentNumber: $input['instrument_number'] ?? null,
                 instrumentDate: isset($input['instrument_date']) ? Carbon::parse($input['instrument_date']) : null,
+                receivedBy: $input['received_by'] ?? null,
             )
         )->execute();
 

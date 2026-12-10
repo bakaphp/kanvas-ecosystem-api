@@ -35,9 +35,11 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
                 customer_name
                 currency
                 amount
+                receiving_bank
                 payer_bank
                 instrument_number
                 instrument_date
+                received_by
                 invoices { invoice_id invoice_number amount }
                 payment { id receipt { id } }
                 files { data { name } }
@@ -61,12 +63,20 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
 
         $receipt = $this->graphQL(self::ISSUE, [
             'payment_id' => $payment['id'],
-            'input' => ['payer_bank' => 'Test Bank', 'instrument_number' => '4471', 'instrument_date' => '2026-06-20'],
+            'input' => [
+                'receiving_bank' => 'Banco BHD',
+                'payer_bank' => 'Test Bank',
+                'instrument_number' => '4471',
+                'instrument_date' => '2026-06-20',
+                'received_by' => 'Test Receiver',
+            ],
         ])->assertSuccessful()->json('data.issueScribePaymentReceipt');
 
         $this->assertSame('Receipt GraphQL Customer', $receipt['customer_name']);
         $this->assertSame('USD', $receipt['currency']);
         $this->assertEqualsWithDelta(1000.0, (float) $receipt['amount'], 0.001);
+        $this->assertSame('Banco BHD', $receipt['receiving_bank']);
+        $this->assertSame('Test Receiver', $receipt['received_by']);
         $this->assertSame('Test Bank', $receipt['payer_bank']);
         $this->assertSame('4471', $receipt['instrument_number']);
         $this->assertSame('2026-06-20', $receipt['instrument_date']);
@@ -96,8 +106,10 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
         $invoice = $this->issueTestInvoice($this->seedTestOrganization('Listed Receipt Customer'), 250.0);
         $paymentId = $this->graphQL(self::PAY_INVOICE, ['id' => $invoice->getId(), 'input' => ['amount_native' => 250]])
             ->json('data.allocateScribeInvoicePayment.payment.id');
-        $receiptId = $this->graphQL(self::ISSUE, ['payment_id' => $paymentId])
-            ->json('data.issueScribePaymentReceipt.id');
+        $receiptId = $this->graphQL(
+            self::ISSUE,
+            ['payment_id' => $paymentId, 'input' => ['receiving_bank' => 'Banco BHD']]
+        )->json('data.issueScribePaymentReceipt.id');
 
         $list = fn (string $from, string $to): array => $this->graphQL('
             query ($payment: Mixed, $from: Mixed, $to: Mixed) {

@@ -11,6 +11,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
 use Throwable;
@@ -21,6 +22,9 @@ use function Sentry\captureException;
  * Who is behind a phone number and what we know about them, as a compact context the voice agent
  * opens the call with: the lead (or the bare contact) plus the shared contact history, so the
  * agent knows how and when we last talked, on any channel.
+ *
+ * A call placed on request (`$requestRef`) also gets that request's `call_brief` and
+ * `call_context` (placeholder values), when this agent is the one placing it.
  *
  * Best-effort: returns null rather than throwing, so a call is never blocked by a lookup miss.
  * The `summary` is a short, bounded block to hand the LLM as call context.
@@ -37,6 +41,7 @@ class BuildVoiceAgentLeadContextAction
         private readonly Agent $agent,
         private readonly string $phone,
         private readonly ?int $peopleId = null,
+        private readonly ?string $requestRef = null,
     ) {
     }
 
@@ -54,14 +59,32 @@ class BuildVoiceAgentLeadContextAction
             // Known lead -> full context. Known contact with no lead -> a lighter
             // "returning caller" context (recognition without pretending we have a
             // lead). Both set is_returning so callers can tailor the greeting.
-            return $lead !== null
+            $context = $lead !== null
                 ? $this->leadContext($lead)
                 : $this->contactContext($person);
+
+            return [...$context, ...$this->requestedCall($person)];
         } catch (Throwable $e) {
             captureException($e);
 
             return null; // never block the call over a context miss
         }
+    }
+
+    /**
+     * @return array{call_brief?: string, call_context?: array<string, string>}
+     */
+    private function requestedCall(People $person): array
+    {
+        $request = $this->requestRef !== null ? new CallRequestLog($person)->find($this->requestRef) : null;
+        if ($request === null || (int) ($request['agent_id'] ?? 0) !== $this->agent->getId()) {
+            return [];
+        }
+
+        return array_filter([
+            'call_brief' => $request['call_brief'] ?? null,
+            'call_context' => $request['call_context'] ?? null,
+        ]);
     }
 
     /**

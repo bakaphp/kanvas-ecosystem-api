@@ -248,6 +248,7 @@ class SendPaymentReceiptTest extends ScribeTestCase
                 company: $this->company,
                 user: static::$cachedUser,
                 payment: $allocation->payment,
+                receivingBank: 'Banco BHD',
             )
         )->execute();
         $receipt->addFileFromUrl('https://example.test/receipts/receipt.pdf', PaymentReceiptPdfService::FIELD_NAME);

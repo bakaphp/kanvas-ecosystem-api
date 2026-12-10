@@ -12,7 +12,8 @@ use Laravel\Ai\StructuredAnonymousAgent;
 use Tests\Intelligence\Concerns\AssertsPromptedOnLlm;
 
 /**
- * Scribe's one-shot model calls take the app's provider and model: none of them names one of its own.
+ * Scribe's one-shot model calls take the app's provider and model, and a document is read on the document reader:
+ * none of them names a provider of its own.
  */
 final class OneShotCallsOnTheAppProviderTest extends ScribeTestCase
 {
@@ -34,7 +35,7 @@ final class OneShotCallsOnTheAppProviderTest extends ScribeTestCase
         $this->assertPromptedOn(StructuredAnonymousAgent::class, AgentProviderService::llmForApp($this->kanvasApp));
     }
 
-    public function test_a_bank_statement_is_read_on_the_apps_provider(): void
+    public function test_a_bank_statement_is_read_on_the_document_reader(): void
     {
         StructuredRead::fake([
             [
@@ -53,6 +54,6 @@ final class OneShotCallsOnTheAppProviderTest extends ScribeTestCase
 
         $this->assertCount(1, $statement->lines);
         $this->assertSame(-100.0, $statement->lines[0]->amount);
-        $this->assertPromptedOn(StructuredRead::class, AgentProviderService::llmForApp($this->kanvasApp));
+        $this->assertPromptedOn(StructuredRead::class, AgentProviderService::documentReadLlm($this->kanvasApp));
     }
 }
