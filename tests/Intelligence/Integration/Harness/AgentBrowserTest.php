@@ -82,14 +82,48 @@ class AgentBrowserTest extends TestCase
         $this->assertArrayNotHasKey('mcp', new SessionConfigBuilder($app)->toArray());
     }
 
+    /**
+     * The agent document told every browser job to run `.kanvas/send` while the deny-all refused it,
+     * so the first production job exported its Excel and could not hand it back.
+     */
+    public function testOnlyABrowserSessionMayRunTheSendScript(): void
+    {
+        $app = app(Apps::class);
+        $server = AgentBrowser::for($this->agent('Default'), $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($server);
+
+        $browser = new SessionConfigBuilder(
+            $app,
+            mcpServers: [AgentBrowser::SERVER_NAME => $server->mcpServer(self::WORKSPACE)],
+        )->toArray()['permission']['bash'];
+        $plain = new SessionConfigBuilder($app)->toArray()['permission']['bash'];
+
+        $this->assertSame('allow', $browser['.kanvas/send *']);
+        $this->assertSame('allow', $browser['./.kanvas/send *']);
+        $this->assertSame('deny', $browser['*']);
+        $this->assertArrayNotHasKey('.kanvas/send *', $plain);
+    }
+
+    public function testDownloadsLandInAFolderUnderTheWorkspaceRoot(): void
+    {
+        $browser = AgentBrowser::for($this->agent('Default'), $this->machine('host'), '/srv/kanvas/');
+
+        $this->assertNotNull($browser);
+        $this->assertSame('/srv/kanvas/.kanvas-browser/downloads', $browser->downloadsDirectory);
+    }
+
     public function testTheAgentDocumentExplainsTheBrowserOnlyToAFlaggedSession(): void
     {
         $agent = $this->agent('Default');
+        $browser = AgentBrowser::for($agent, $this->machine('host'), '/srv/kanvas');
+        $this->assertNotNull($browser);
 
-        $document = new SessionContextBuilder($agent, browser: true)->agentDocument();
+        $document = new SessionContextBuilder($agent, browser: $browser)->agentDocument();
 
         $this->assertStringContainsString('## The browser', $document);
         $this->assertStringContainsString('`.kanvas/send <path>`', $document);
+        $this->assertStringContainsString('`/srv/kanvas/.kanvas-browser/downloads`', $document);
+        $this->assertStringContainsString('`.kanvas/send --download "<name>"`', $document);
         $this->assertStringContainsString('Keep each step short', $document);
         $this->assertStringContainsString('never a file to send', $document);
         $this->assertStringContainsString('pipe it into that command without printing it', $document);
