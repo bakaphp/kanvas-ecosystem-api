@@ -76,6 +76,10 @@ final class PortalFailureClassifierTest extends TestCase
             'gateway 5xx' => ['3ds_authorize_failed', 'EchoPayException', null, 'Server error: POST resulted in a 502 Bad Gateway', Source::GATEWAY, Reason::GATEWAY_ERROR],
             'gateway response missing' => ['3ds_authorize_failed', 'EchoPayException', null, 'Gateway response is missing the status', Source::GATEWAY, Reason::GATEWAY_ERROR],
             'gateway not approved' => ['3ds_authorize_failed', 'EchoPayException', null, 'Payment not approved', Source::ISSUER, Reason::CARD_DECLINED],
+            'setup refused by portal' => ['payment_error', 'EchoPayException', null, 'Cannot setup payer', Source::GATEWAY, Reason::GATEWAY_ERROR],
+            'enrollment refused by portal' => ['payment_authentication_error', 'EchoPayException', null, 'Cannot enroll payer', Source::GATEWAY, Reason::GATEWAY_ERROR],
+            'portal permission check' => ['payment_error', 'EchoPayException', null, 'Unable to verify user permissions', Source::GATEWAY, Reason::GATEWAY_ERROR],
+            'connection dropped mid response' => ['payment_error', 'EchoPayException', null, 'cURL error 56: OpenSSL SSL_read: OpenSSL/3.5.7: error:0A000126:SSL routines::unexpected eof while reading', Source::GATEWAY, Reason::GATEWAY_UNCONFIRMED],
             'echo pay exception unknown' => ['3ds_authorize_failed', 'EchoPayException', null, 'Something odd', Source::UNKNOWN, Reason::UNCLASSIFIED],
             'type error is ours' => ['payment_error', 'TypeError', null, 'Argument must be string', Source::PLATFORM, Reason::PLATFORM_ERROR],
             'missing merchant credentials' => ['3ds_setup_payer_failed', 'Exception', null, 'Missing merchant credentials', Source::PLATFORM, Reason::PLATFORM_ERROR],
@@ -258,10 +262,10 @@ final class PortalFailureClassifierTest extends TestCase
         );
     }
 
-    public function testAuthenticationFailedByOurEciRuleIsPlatform(): void
+    public function testAnEciOtherThanFullAuthenticationIsARiskRule(): void
     {
         $this->assertClassification(
-            Source::PLATFORM,
+            Source::RISK_RULES,
             Reason::ECI_NOT_ACCEPTED,
             $this->classify(
                 'payment_authentication_failed',

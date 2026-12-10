@@ -25,5 +25,6 @@ enum PaymentFailureReasonEnum: string
     case VELOCITY_LIMIT = 'velocity_limit';
     case PLATFORM_ERROR = 'platform_error';
     case POST_AUTHORIZATION_ERROR = 'post_authorization_error';
+    case SETUP_NOT_RECORDED = 'setup_not_recorded';
     case UNCLASSIFIED = 'unclassified';
 }

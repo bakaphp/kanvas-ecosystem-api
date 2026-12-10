@@ -159,7 +159,13 @@ class PortalFailureClassifier implements ClassifiesPaymentFailures
 
     private const string WATCHLIST_SUFFIX = '_WATCHLIST_MATCH';
 
-    private const array TIMEOUT_MARKERS = ['timed out', 'timeout', 'curl error 28', 'connectexception'];
+    private const array TIMEOUT_MARKERS = [
+        'timed out',
+        'timeout',
+        'curl error 28',
+        'curl error 56',
+        'connectexception',
+    ];
 
     private const array UNCONFIRMED_RESPONSE_MARKERS = [
         'authorize payment response is missing',
@@ -172,6 +178,9 @@ class PortalFailureClassifier implements ClassifiesPaymentFailures
         'service unavailable',
         'internal server error',
         'response is missing',
+        'cannot setup payer',
+        'cannot enroll payer',
+        'unable to verify user permissions',
     ];
 
     private const string GATEWAY_EXCEPTION_CODE = 'EchoPayException';
@@ -327,7 +336,11 @@ class PortalFailureClassifier implements ClassifiesPaymentFailures
         mixed $paresStatus
     ): ?PaymentFailureClassification {
         if ($failure->code === 'CONSUMER_AUTHENTICATION_FAILED' && $enrollmentStatus === self::ENROLLMENT_SUCCESSFUL) {
-            return new PaymentFailureClassification(Source::PLATFORM, Reason::ECI_NOT_ACCEPTED, Step::AUTHENTICATION);
+            return new PaymentFailureClassification(
+                Source::RISK_RULES,
+                Reason::ECI_NOT_ACCEPTED,
+                Step::AUTHENTICATION
+            );
         }
 
         if ($enrollmentStatus === self::ENROLLMENT_PENDING) {
