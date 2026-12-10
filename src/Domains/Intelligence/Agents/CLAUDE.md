@@ -653,6 +653,9 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   tool-layer mirror of `@guardByAdmin`) — not on the agent's own user. A surface that knows nobody
   identified is asking calls `forUnidentifiedRequester()`, and the guard then denies instead of falling
   back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
+  Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
+  context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
+  as a contact or lead.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**

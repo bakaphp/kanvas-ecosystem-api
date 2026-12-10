@@ -101,23 +101,9 @@ class RunVoiceAgentToolAction
         }
     }
 
-    /**
-     * The one active company user whose phone the inbound call comes from, on an agent that
-     * recognizes staff by phone; null otherwise.
-     */
     private function staffCaller(): ?Users
     {
-        $company = $this->agent->company;
-        if (
-            $company === null
-            || ! $this->agent->recognizesStaffByPhone()
-            || $this->callDirection !== 'inbound'
-            || $this->callerNumber === null
-        ) {
-            return null;
-        }
-
-        return VoiceCallerLookupService::companyUser($this->agent->app, $company, $this->callerNumber);
+        return VoiceCallerLookupService::staffCaller($this->agent, $this->callDirection, $this->callerNumber);
     }
 
     /**
