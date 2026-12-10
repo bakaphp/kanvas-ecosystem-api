@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Actions;
 
+use Baka\Support\Str;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentLeadContext;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
  * VinSolutions times how long a dealer takes to answer a new lead, and a logged outbound call is
@@ -17,13 +19,12 @@ use Kanvas\Guild\Leads\Models\Lead;
  */
 class StopResponseClockAction
 {
-    private const string DEFAULT_NOTE = 'Sally has stopped the clock.';
-
     private const int OUTBOUND = 0;
     private const string NOT_CONTACTED = 'N';
 
     public function __construct(
         protected Lead $lead,
+        protected ?Agent $agent = null,
         protected ?string $note = null,
         protected ?PhoneCallClient $client = null,
         protected ?SessionTokenService $session = null,
@@ -59,7 +60,7 @@ class StopResponseClockAction
             'NumberDialed' => $phone['Number'] ?? null,
             'SelectedPhoneType' => $phone['Type'] ?? null,
             'CustomerContactedCode' => self::NOT_CONTACTED,
-            'Note' => $this->note ?? self::DEFAULT_NOTE,
+            'Note' => $this->note ?? $this->defaultNote(),
             'CompleteTask' => true,
             'AutoLeadMessageID' => null,
             'IsReadOnly' => false,
@@ -70,5 +71,13 @@ class StopResponseClockAction
         $this->lead->set(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value, $stoppedAt);
 
         return $stoppedAt;
+    }
+
+    /**
+     * The dealer reads this note in VinSolutions, and knows the agent by the name they gave it.
+     */
+    private function defaultNote(): string
+    {
+        return (Str::trimToNull($this->agent?->name) ?? 'The agent') . ' has stopped the clock.';
     }
 }
