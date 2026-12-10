@@ -498,7 +498,7 @@ final readonly class FactoryStage
         $branch = Str::trimToNull((string) $branch);
         $onBase = $branch === null || in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
 
-        $text = implode("\n", array_filter([
+        $text = implode("\n", [
             'Repo: ' . $repository,
             $onBase ? self::ON_INTEGRATION : 'Branch: ' . $branch,
             $environment->taskLine(),
@@ -523,7 +523,7 @@ final readonly class FactoryStage
                 . 'change, say what and where, and stop there: changes go through a ticket or a fix.',
             '4. Reply with what you did and what you saw, a screenshot of each screen you were asked about on each '
                 . 'platform, and every error, warning or crash, word for word.',
-        ], fn (?string $line): bool => $line !== null));
+        ]);
 
         $summary = Str::limit((string) Str::of($request)->before("\n")->squish(), 60);
 

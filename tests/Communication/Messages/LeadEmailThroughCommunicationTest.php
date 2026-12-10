@@ -192,11 +192,32 @@ final class LeadEmailThroughCommunicationTest extends TestCase
         );
     }
 
-    public function testAnEmailAPersonWroteClosesWithTheirOwnSignature(): void
+    public function testACompanyWithItsOwnDataSignsBeforeTheSignatureThePersonSaved(): void
     {
         auth()->user()->set(UserEmailSignature::SETTING, ['append' => true, 'text' => "Sales Rep\nInternet Sales"]);
+        $lead = $this->lead();
+        $this->companyData($lead, ['phone' => '207-555-0100', 'website' => 'https://www.example.com']);
 
-        new SendMessageToLeadAction($this->lead())
+        new SendMessageToLeadAction($lead)
+            ->sentByUser(auth()->user())
+            ->execute(channel: 'email', message: 'Hello', signature: false);
+
+        Notification::assertSentOnDemand(
+            Blank::class,
+            fn (Blank $notification): bool => $notification->getData()['signature'] === false
+                && str_contains((string) $notification->getData()['user_signature'], e(auth()->user()->fullName()))
+                && str_contains((string) $notification->getData()['user_signature'], '207-555-0100')
+                && ! str_contains((string) $notification->getData()['user_signature'], 'Internet Sales')
+        );
+    }
+
+    public function testACompanyWithNothingOfItsOwnFallsToTheSignatureThePersonSaved(): void
+    {
+        auth()->user()->set(UserEmailSignature::SETTING, ['append' => true, 'text' => "Sales Rep\nInternet Sales"]);
+        $lead = $this->lead();
+        $this->companyData($lead, []);
+
+        new SendMessageToLeadAction($lead)
             ->sentByUser(auth()->user())
             ->execute(channel: 'email', message: 'Hello', signature: false);
 
@@ -207,17 +228,22 @@ final class LeadEmailThroughCommunicationTest extends TestCase
         );
     }
 
-    public function testAPersonWhoSwitchedTheirSignatureOffSendsNone(): void
+    public function testAPersonWithNoSavedSignatureClosesWithOneBuiltFromTheCompany(): void
     {
-        auth()->user()->set(UserEmailSignature::SETTING, ['append' => false, 'text' => 'Sales Rep']);
+        auth()->user()->set(UserEmailSignature::SETTING, ['append' => false, 'text' => 'Typed Title']);
+        $lead = $this->lead();
+        $this->companyData($lead, []);
 
-        new SendMessageToLeadAction($this->lead())
+        new SendMessageToLeadAction($lead)
             ->sentByUser(auth()->user())
             ->execute(channel: 'email', message: 'Hello', signature: false);
 
         Notification::assertSentOnDemand(
             Blank::class,
-            fn (Blank $notification): bool => ! isset($notification->getData()['user_signature'])
+            fn (Blank $notification): bool => $notification->getData()['signature'] === false
+                && str_contains((string) $notification->getData()['user_signature'], e(auth()->user()->fullName()))
+                && str_contains((string) $notification->getData()['user_signature'], e((string) $lead->company->name))
+                && ! str_contains((string) $notification->getData()['user_signature'], 'Typed Title')
         );
     }
 
@@ -285,6 +311,26 @@ final class LeadEmailThroughCommunicationTest extends TestCase
         $partial->shouldReceive('signsEmailsAsOwner')->andReturn($signs);
 
         return $partial;
+    }
+
+    /**
+     * What the company has of its own to sign with, and nothing else: the test company's real address,
+     * phone and website must not decide which signature signs.
+     *
+     * @param array<string, string> $data
+     */
+    private function companyData(Lead $lead, array $data): void
+    {
+        $lead->company->forceFill([
+            'address' => null,
+            'address_2' => null,
+            'city' => null,
+            'state' => null,
+            'zip' => null,
+            'phone' => null,
+            'website' => null,
+            ...$data,
+        ])->saveQuietly();
     }
 
     private function lead(): Lead

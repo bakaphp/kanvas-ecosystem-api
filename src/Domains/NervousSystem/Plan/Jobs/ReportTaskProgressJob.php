@@ -81,21 +81,18 @@ class ReportTaskProgressJob implements ShouldQueue
         $plan = $task->plan;
         $creator = $plan?->createdByAgent;
         $worker = $task->agent ?? $plan?->agent;
-        $parent = $task->parent;
 
-        if ($plan === null
-            || ($parent !== null && ($worker === null || $worker->is($parent->agent ?? $plan->agent)))
-            || $plan->origin_session_id === null
-            || $creator === null
-            || ! $creator->is_active
-            || $worker === null
-            || $creator->is($worker)
-            || CodingChatSettingEnum::isEnabledFor($creator)
-        ) {
+        if ($plan === null || $worker === null || $creator === null || $plan->origin_session_id === null) {
             return false;
         }
 
-        return $plan->app instanceof Apps
+        $stepOfTheHoldersOwnWork = $task->parent !== null && $worker->is($task->parent->agent ?? $plan->agent);
+
+        return ! $stepOfTheHoldersOwnWork
+            && $creator->is_active
+            && ! $creator->is($worker)
+            && ! CodingChatSettingEnum::isEnabledFor($creator)
+            && $plan->app instanceof Apps
             && $plan->app->getBool(AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES->value);
     }
 

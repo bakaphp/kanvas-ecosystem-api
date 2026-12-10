@@ -8,6 +8,7 @@ use Carbon\CarbonInterface;
 use Carbon\CarbonInterval;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Actions\HandConversationToPersonAction;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum as TwilioConfigurationEnum;
@@ -22,10 +23,9 @@ use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Actions\Outreach\BootstrapChannelForLeadAction;
-use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\FollowUp\DataTransferObject\AgentFollowUpResult;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ChannelConfig;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\FollowUpConfig;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\FollowUpOutcome;
@@ -239,7 +239,7 @@ final class FollowUpLeadAction
                 // later turn cannot recall it as a request; the sent follow-up is stored on the lead.
                 privateUserTurn: true,
             )->execute();
-            $result = AgentFollowUpResult::fromKernelResponse($raw);
+            $result = AgentSendDecision::parse($raw);
         } catch (AgentReplySkippedException $e) {
             // Caught ahead of Throwable: the wrap below reports a fresh RuntimeException, so the
             // skip's ShouldntReport marker would be lost and every tick of a deactivated agent
@@ -268,7 +268,7 @@ final class FollowUpLeadAction
             return $this->skip(FollowUpFailureReasonEnum::AGENT_CALL_FAILED->value . ': ' . $e->getMessage());
         }
 
-        if (! $result->shouldRespond && ! $result->advanceStage) {
+        if (! $result->send && ! $result->advanceStage) {
             // Agent's "no this turn" is timing feedback, NOT terminal.
             // Skip and let the next cron tick re-evaluate. Terminal exhaustion
             // is operator territory (max_retries hit, handed_off flag, or
@@ -278,8 +278,8 @@ final class FollowUpLeadAction
         }
 
         $sent = null;
-        if ($result->shouldRespond && $result->message !== null) {
-            $resolvedBody = $this->resolveOutboundBody($template, LeadLabel::strip($result->message));
+        if ($result->send && $result->message !== null) {
+            $resolvedBody = $this->resolveOutboundBody($template, $result->message);
             if ($resolvedBody === null) {
                 return $this->skipWithNote(FollowUpFailureReasonEnum::TEMPLATE_RENDER_FAILED->value, 'Follow-up not sent: its template failed to render.');
             }
@@ -840,11 +840,12 @@ final class FollowUpLeadAction
 
     /**
      * A first touch on a channel opens it on the person, like the inbound connectors do, so the
-     * conversation and the follow-up interval see it.
+     * conversation and the follow-up interval see it. A thread another lead owns goes to the person
+     * too: left there, that lead's page shows this lead's follow-ups.
      */
     private function resolveTargetChannel(ResolvedChannel $target): Channel
     {
-        return $this->findTargetChannel($target) ?? new CreateChannelAction(ChannelDto::from([
+        $channel = $this->findTargetChannel($target) ?? new CreateChannelAction(ChannelDto::from([
             'apps' => $this->app,
             'companies' => $this->company,
             'users' => $this->company->getAiAgentUserOrFail(),
@@ -853,6 +854,9 @@ final class FollowUpLeadAction
             'name' => ucfirst($target->channelType) . ' People ' . $this->lead->people_id,
             'slug' => $this->targetChannelSlug($target),
         ]))->execute();
+
+        return new HandConversationToPersonAction($channel, (int) $this->lead->people_id)
+            ->execute($this->lead);
     }
 
     private function targetChannelSlug(ResolvedChannel $target): string

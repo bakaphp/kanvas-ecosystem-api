@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\BrushCrazy\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
+use PDO;
 use Pdo\Mysql;
 
 /**
@@ -20,6 +21,8 @@ use Pdo\Mysql;
  */
 class Client
 {
+    private const int CONNECT_TIMEOUT_SECONDS = 10;
+
     protected ConnectionInterface $connection;
 
     public static function isConfigured(AppInterface $app): bool
@@ -64,13 +67,16 @@ class Client
      */
     private static function pdoOptions(AppInterface $app, string $host): array
     {
+        // Without it an unreachable host waits out default_socket_timeout twice (Laravel retries a
+        // timed-out connect), so every cron tick hangs two minutes before failing.
+        $options = [PDO::ATTR_TIMEOUT => self::CONNECT_TIMEOUT_SECONDS];
         $sslCa = $app->get(ConfigurationEnum::BRUSHCRAZY_DB_SSL_CA->value);
 
         if (! $sslCa) {
-            return [];
+            return $options;
         }
 
-        $options = [Mysql::ATTR_SSL_CA => self::caFile((string) $sslCa)];
+        $options[Mysql::ATTR_SSL_CA] = self::caFile((string) $sslCa);
 
         // Reaching the instance through an SSH tunnel means connecting to localhost, which never
         // matches the certificate's RDS hostname. The tunnel already encrypts the hop, so verify

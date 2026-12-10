@@ -100,7 +100,7 @@ class SendMessageToLeadAction
 
     /**
      * A person wrote and sent this themselves, so their own opt-in signature closes the email — no
-     * agent's signing grant is involved (see UserEmailSignature::forSender() for agent sends).
+     * agent's signing grant is involved (see SendEmailToPeopleAction::compose() for agent sends).
      */
     public function sentByUser(?Users $user): self
     {

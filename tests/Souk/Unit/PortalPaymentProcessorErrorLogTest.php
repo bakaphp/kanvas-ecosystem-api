@@ -71,7 +71,12 @@ final class PortalPaymentProcessorErrorLogTest extends TestCaseUnit
             ->with(
                 $payment,
                 'payment_error',
-                ['order_id' => 122, 'amount' => 1000, 'stage' => 'setup', 'error' => 'Payment not approved'],
+                $this->contextWithThreeDs([
+                    'order_id' => 122,
+                    'amount' => 1000,
+                    'stage' => 'setup',
+                    'error' => 'Payment not approved',
+                ]),
                 Mockery::on(fn (PaymentFailure $failure) => $failure->code === 'INVALID_ACCOUNT'),
                 null
             );
@@ -96,6 +101,14 @@ final class PortalPaymentProcessorErrorLogTest extends TestCaseUnit
         return new EchoPayException(message: 'Payment not approved', code: 400, errorBody: ['data' => $data]);
     }
 
+    private function contextWithThreeDs(array $context): mixed
+    {
+        return Mockery::on(
+            fn (array $logged) => array_diff_key($logged, ['three_ds' => true]) === $context
+                && is_array($logged['three_ds'] ?? null)
+        );
+    }
+
     private function assertPaymentErrorLogged(Throwable $exception, PaymentFailure $expected, ?string $resolvedMessage = null): void
     {
         $payment = new Payments();
@@ -107,7 +120,7 @@ final class PortalPaymentProcessorErrorLogTest extends TestCaseUnit
             ->with(
                 $payment,
                 'payment_error',
-                $context,
+                $this->contextWithThreeDs($context),
                 Mockery::on(fn (PaymentFailure $failure) => $failure == $expected),
                 null
             );

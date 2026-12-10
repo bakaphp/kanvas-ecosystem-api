@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Transports;
 
+use Closure;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\MachineUnreachableException;
@@ -69,6 +70,28 @@ class SshExecHarnessTransport implements HarnessTransport
         }
 
         return $this->parse($method, $path, $raw);
+    }
+
+    /**
+     * Follows the runtime's event stream for `$seconds`, handing each chunk to `$onChunk` as it arrives;
+     * returning true from it ends the stream early. curl's own `--max-time` ends it otherwise, so the
+     * caller decides between windows whether to keep watching.
+     */
+    public function streamEvents(int $seconds, Closure $onChunk): void
+    {
+        $client = null;
+        $curl = 'curl -sN --max-time ' . $seconds
+            . ' -u ' . escapeshellarg($this->username . ':' . $this->password)
+            . ' ' . escapeshellarg('http://127.0.0.1:' . $this->port . '/api/event');
+
+        try {
+            $client = $this->openSshClient();
+            $client->stream($this->inRuntime($curl, stdin: false), $seconds + 30, $onChunk);
+        } catch (Throwable $e) {
+            throw new HarnessTransportException('Harness event stream failed over ssh: ' . $e->getMessage());
+        } finally {
+            $client?->disconnect();
+        }
     }
 
     protected function openSshClient(): SshClient

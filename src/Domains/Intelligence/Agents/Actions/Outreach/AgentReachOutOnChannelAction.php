@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Actions\Outreach;
 
+use Baka\Support\Str;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\RespondIO\Enums\MessageTypeEnum as RespondIoMessageTypeEnum;
@@ -14,6 +15,8 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
@@ -40,6 +43,7 @@ class AgentReachOutOnChannelAction
         protected readonly string $recipient,
         protected readonly bool $deferDelivery = false,
         protected readonly ?string $from = null,
+        protected readonly bool $mayDecline = true,
     ) {
     }
 
@@ -58,10 +62,10 @@ class AgentReachOutOnChannelAction
 
         // The agent's role / soul / instructions / output_format columns are the system
         // prompt; this user-turn is just the action trigger.
-        $responseContent = new AgentChatKernel(
+        $ask = fn (string $message): string => new AgentChatKernel(
             agent: $this->agent,
             session: $session,
-            message: $this->buildTriggerMessage(),
+            message: $message,
             user: $aiAgentUser,
             currentLead: $this->lead,
             sourceChannel: $channel,
@@ -73,14 +77,15 @@ class AgentReachOutOnChannelAction
             privateUserTurn: true,
         )->execute();
 
-        $responseText = ChatHelper::extractTextFromResponse($responseContent);
+        $trigger = $this->buildTriggerMessage();
+        $decision = AgentSendDecision::settle($trigger, $ask($trigger), $ask, $this->mayDecline);
+        $responseText = (string) $decision->message;
 
-        // Email needs a real subject as the mail title. Prefer a structured `subject`
-        // field from the agent's JSON envelope (what buildTriggerMessage asks for); fall
-        // back to a legacy in-body `Subject: ...` line for agents that don't emit it.
+        // Email needs a real subject as the mail title. Prefer the decision's `subject`; fall
+        // back to a legacy in-body `Subject: ...` line for agents that put it there.
         $emailSubject = null;
-        if ($this->channelType === ChannelCategoryEnum::EMAIL->value) {
-            $emailSubject = ChatHelper::extractSubjectFromResponse($responseContent);
+        if ($this->isEmail()) {
+            $emailSubject = $decision->subject;
 
             if ($emailSubject === null) {
                 $parsed = ChatHelper::extractEmailSubjectAndBody($responseText);
@@ -161,7 +166,7 @@ class AgentReachOutOnChannelAction
             $outbound->setLock();
             $outbound->setPrivate();
         } elseif (
-            $this->channelType === ChannelCategoryEnum::EMAIL->value
+            $this->isEmail()
             && $company->requiresAgentHumanApproval()
         ) {
             $outbound->setLock();
@@ -197,25 +202,41 @@ class AgentReachOutOnChannelAction
     }
 
     /**
-     * The user-turn that triggers the first reach-out. For email we additionally ask
-     * the agent to return a JSON envelope carrying a `subject` so it becomes the mail
-     * title instead of being buried in the body. ChatHelper parses the envelope on the
-     * way out (and falls back gracefully if the agent ignores the request).
+     * The opening sentence is fixed: tenant prompts are written against it.
      */
     private function buildTriggerMessage(): string
     {
-        $message = sprintf(
-            'Send the first reach-out %s message to this lead now. Use get_lead_ref to load context.',
+        return sprintf(
+            'Send the first reach-out %s message to this lead now. Use get_lead_ref to load context. ',
             $this->channelType,
-        );
+        ) . $this->whatThisLeadIs() . AgentSendDecision::instruction($this->isEmail(), $this->mayDecline);
+    }
 
-        if ($this->channelType === ChannelCategoryEnum::EMAIL->value) {
-            $message .= ' Reply with a JSON object of the form'
-                . ' {"subject": "<concise email subject>", "response": "<the email body>"}'
-                . ' and nothing else. Do not put the subject line inside the body.';
-        }
+    /**
+     * The history is the person's, across every lead they had, and a new lead has no message of its
+     * own yet: without this the agent reads what the person said on an earlier lead as their answer
+     * to this one (one refused to write to a person who had come back a month after saying no).
+     */
+    private function whatThisLeadIs(): string
+    {
+        $opened = SentAt::of($this->lead->created_at, $this->lead->company->getTimezone());
+        $source = Str::trimToNull($this->lead->source?->name);
 
-        return $message;
+        $facts = 'This lead was opened ' . $opened . ($source !== null ? ' from "' . $source . '"' : '') . '. ';
+
+        $hasOtherLeads = $this->lead->people?->leads()
+            ->where('id', '!=', $this->lead->getId())
+            ->exists() ?? false;
+
+        return $hasOtherLeads
+            ? $facts . 'Messages marked as an earlier lead are from before it was opened: they are what you '
+                . 'know about this person, and this lead is a new request from them. '
+            : $facts;
+    }
+
+    private function isEmail(): bool
+    {
+        return $this->channelType === ChannelCategoryEnum::EMAIL->value;
     }
 
     /** Match the verb the inbound responder uses so history loaders find both. */

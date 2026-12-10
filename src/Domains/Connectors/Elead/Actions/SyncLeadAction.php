@@ -10,6 +10,8 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Elead\Services\LeadUserService;
 use Kanvas\Connectors\Elead\Support\EleadCache;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadTradeIn;
+use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadVehicleOfInterest;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Connectors\SalesAssist\Enums\LeadVehicleNoteEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -64,11 +66,9 @@ class SyncLeadAction
         }
 
         if (! empty($eLeadOpportunity->soughtVehicles)) {
-            $vehicleOfInterest = current($eLeadOpportunity->soughtVehicles);
-
-            if (! empty($vehicleOfInterest) && ! empty($vehicleOfInterest['yearTo'])) {
-                $vehicleOfInterest['year'] = $vehicleOfInterest['yearTo'];
-            }
+            $vehicleOfInterest = LeadVehicleOfInterest::fromCrmList(
+                $eLeadOpportunity->soughtVehicles
+            )->toCustomField();
 
             $lead->set(
                 LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value,
@@ -111,7 +111,7 @@ class SyncLeadAction
         if (! empty($eLeadOpportunity->tradeIns)) {
             $lead->set(
                 LeadCustomFieldEnum::TRADE_IN->value,
-                end($eLeadOpportunity->tradeIns)
+                LeadTradeIn::fromCrm((array) end($eLeadOpportunity->tradeIns))->toCustomField()
             );
             new RecordLeadVehicleNotesAction($lead, LeadVehicleNoteEnum::TRADE_IN)->execute();
         }

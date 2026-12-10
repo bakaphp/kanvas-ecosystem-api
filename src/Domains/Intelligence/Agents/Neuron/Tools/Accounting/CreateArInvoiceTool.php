@@ -4,10 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
+use Baka\Support\Money;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Exceptions\ApprovalRequiredException;
 use Kanvas\Approvals\Services\ApprovalOriginService;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\PresentsInvoiceTerms;
@@ -19,6 +22,7 @@ use Kanvas\Scribe\Approvals\Actions\ResolveApproverEmailAction;
 use Kanvas\Scribe\Approvals\Enums\OrganizationApproverCustomFieldEnum;
 use Kanvas\Scribe\Approvals\Traits\ReadsApprovalSourceFields;
 use Kanvas\Scribe\ElectronicInvoicing\Services\EcfIssuanceService;
+use Kanvas\Scribe\FxRates\Services\FxRateService;
 use Kanvas\Scribe\Invoices\Actions\CreateInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\IssueInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\SubmitInvoiceForApprovalAction;
@@ -30,6 +34,7 @@ use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\PaymentTerms\Models\PaymentTerm;
 use Kanvas\Scribe\Quotes\Enums\QuoteStatusEnum;
 use Kanvas\Scribe\Quotes\Models\Quote;
+use Kanvas\Scribe\Support\DocumentTotals;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -228,6 +233,17 @@ class CreateArInvoiceTool extends Tool
             return $this->invoiceFromQuote($quote, $customerDisplayName);
         }
 
+        try {
+            $rateToLedger = new FxRateService()->rateToLedger(
+                $app,
+                $company,
+                $currency,
+                Carbon::today()
+            );
+        } catch (ValidationException $e) {
+            return ['created' => false, 'reason' => 'no_exchange_rate', 'message' => $e->getMessage()];
+        }
+
         $netTermsDays = $net_terms_days ?? PaymentTerm::defaultFor($app, $company)?->net_days;
 
         $invoice = new CreateInvoiceAction(
@@ -237,7 +253,7 @@ class CreateArInvoiceTool extends Tool
                 billable: $customer,
                 lines: new DataCollection(InvoiceLineData::class, $lineData),
                 currency: $currency,
-                fx_rate_to_base: 1.0,
+                fx_rate_to_base: $rateToLedger,
                 net_terms_days: $netTermsDays,
                 issued_date: Carbon::today(),
                 due_date: $netTermsDays !== null ? Carbon::today()->addDays($netTermsDays) : null,
@@ -409,15 +425,17 @@ class CreateArInvoiceTool extends Tool
     }
 
     /**
-     * An open invoice of the same amount for the same customer is the invoice; a second one is a duplicate. An
-     * approved draft whose action failed is still that invoice: the agent once rebuilt one and issued a second e-CF
-     * for the same work.
+     * A draft of the same amount for the same customer is the invoice, and so is one issued this month; a second
+     * one is a duplicate. An approved draft whose action failed is still that invoice: the agent once rebuilt one and
+     * issued a second e-CF for the same work. An unpaid invoice from an earlier month is not: a monthly fee bills the
+     * same amount every month.
      *
      * @param list<InvoiceLineData> $lineData
      */
     private function openInvoiceForTheSameAmount(Organization $customer, array $lineData, string $currency): ?Invoice
     {
         $total = $this->totalOf($lineData);
+        $today = Carbon::today();
 
         return Invoice::query()
             ->fromApp($this->app)
@@ -426,7 +444,21 @@ class CreateArInvoiceTool extends Tool
             ->where('customer_organization_id', $customer->getId())
             ->where('currency', $currency)
             ->where('document_type', DocumentTypeEnum::INVOICE->value)
-            ->whereIn('document_status', [InvoiceDocumentStatusEnum::DRAFT->value, InvoiceDocumentStatusEnum::ISSUED->value, InvoiceDocumentStatusEnum::SENT->value])
+            ->where(
+                fn (Builder $open): Builder => $open
+                    ->where('document_status', InvoiceDocumentStatusEnum::DRAFT->value)
+                    ->orWhere(
+                        fn (Builder $issued): Builder => $issued
+                            ->whereIn('document_status', [
+                                InvoiceDocumentStatusEnum::ISSUED->value,
+                                InvoiceDocumentStatusEnum::SENT->value,
+                            ])
+                            ->whereBetween('issued_date', [
+                                $today->copy()->startOfMonth()->toDateString(),
+                                $today->copy()->endOfMonth()->toDateString(),
+                            ])
+                    )
+            )
             ->whereBetween('total_native', [$total - 0.01, $total + 0.01])
             ->orderByDesc('id')
             ->first();
@@ -451,12 +483,11 @@ class CreateArInvoiceTool extends Tool
             'invoice_id' => $invoice->getId(),
             'invoice_status' => $invoice->document_status->value,
             'message' => sprintf(
-                '%s already has invoice %d for %s %s, %s Nothing was created: a second invoice for the same work bills '
+                '%s already has invoice %d for %s, %s Nothing was created: a second invoice for the same work bills '
                 . 'the customer twice. Work with that invoice.',
                 $customer,
                 $invoice->getId(),
-                number_format((float) $invoice->total_native, 2, '.', ''),
-                $invoice->currency,
+                Money::format((float) $invoice->total_native, $invoice->currency),
                 $state
             ),
         ];
@@ -467,10 +498,7 @@ class CreateArInvoiceTool extends Tool
      */
     private function totalOf(array $lineData): float
     {
-        return round(array_sum(array_map(
-            fn (InvoiceLineData $line): float => $line->quantity * $line->unit_price_native - $line->discount_amount_native + $line->tax_amount_native,
-            $lineData
-        )), 2);
+        return DocumentTotals::ofLines($lineData, 1.0)[0]['total'];
     }
 
     /**

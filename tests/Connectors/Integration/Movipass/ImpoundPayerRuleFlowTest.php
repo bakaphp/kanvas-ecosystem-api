@@ -28,7 +28,7 @@ final class ImpoundPayerRuleFlowTest extends TestCase
 
     protected array $connectionsToTransact = ['mysql', 'commerce', 'crm', 'workflow'];
 
-    public function testAPaidRetentionMovesToItsPayerThroughTheAdminRule(): void
+    public function testAPaidRetentionTakesItsPayerAsCustomerThroughTheAdminRule(): void
     {
         $app = app(Apps::class);
 
@@ -69,13 +69,8 @@ final class ImpoundPayerRuleFlowTest extends TestCase
             'amount' => 100,
         ]);
 
-        // Read as the payer, whose order it is now. The operator only still sees it when their role may
-        // view every order, and the user the app-key request above leaves signed in has that role in
-        // some databases and not in a fresh one.
-        $after = $this->owner($order, $payer)->json('data.orders.data.0');
-        $this->assertNotNull($after, 'The payer cannot see the order that was moved to them.');
-        $this->assertSame((string) $payer->getId(), (string) $after['user']['id']);
-        $this->assertSame($payer->email, $after['user']['email']);
+        $after = $this->owner($order, $operator)->json('data.orders.data.0');
+        $this->assertSame((string) $operator->getId(), (string) $after['user']['id']);
         $this->assertNotSame($before['people']['id'], $after['people']['id']);
     }
 

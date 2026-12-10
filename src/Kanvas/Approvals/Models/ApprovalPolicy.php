@@ -8,10 +8,12 @@ use Baka\Casts\Json;
 use Baka\Concerns\HasHandlerClass;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Collection;
 use Kanvas\Approvals\Contracts\ApprovalHandlerInterface;
 use Kanvas\Approvals\DataTransferObject\ApprovalStep;
 use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
 use Kanvas\Approvals\Observers\ApprovalPolicyObserver;
+use Kanvas\Approvals\Resolvers\ExplicitUsersResolver;
 use Kanvas\Models\BaseModel;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\SystemModules\Models\SystemModules;
@@ -149,6 +151,20 @@ class ApprovalPolicy extends BaseModel
     protected function resolveDefaultActorId(): ?int
     {
         return $this->changedBy?->getId();
+    }
+
+    /**
+     * The people asked when no step resolves anyone, when the fallback is a fixed list; empty for any other fallback.
+     *
+     * @return Collection<int, Users>
+     */
+    public function fallbackApprovers(): Collection
+    {
+        if ($this->fallback_resolver !== ExplicitUsersResolver::KEY) {
+            return collect();
+        }
+
+        return new ExplicitUsersResolver()->resolve($this, $this->fallback_config ?? []);
     }
 
     public function stepAt(int $step): ?ApprovalStep

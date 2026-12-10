@@ -88,7 +88,7 @@ forward.
 | `failed`, temporary | event recorded, stays `accepted` (Mailgun retries) | — |
 | `failed`, permanent | `failed` + SMTP code, pushed | that address → `hard_bounce` |
 | `complained` / `unsubscribed` | event recorded, reads as `delivered` | `ApplyDoNotContactAction` — person-wide, like a STOP |
-| `opened` | `read`, pushed; note on the lead or person; campaign slot opened; a bot open is ignored | — |
+| `opened` | `read`, pushed; campaign slot opened; a bot open is ignored. No note: the status on the message is the record | — |
 
 A complaint or an unsubscribe is the person asking us to stop, so it follows the consent rule in
 `Guild/Customers/CLAUDE.md` rather than opting out the one address.

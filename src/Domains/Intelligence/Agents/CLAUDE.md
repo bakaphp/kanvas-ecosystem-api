@@ -650,7 +650,9 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   so a foreign id resolves to nothing rather than another tenant's row (`FindsTenantRecordForTool`,
   `ReadUserActivityTool`).
 - Mutating tools gate on the **requesting human** via `GuardsAdminForTool::requireAdminOrError()` (the
-  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user.
+  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user. A surface that knows nobody
+  identified is asking calls `forUnidentifiedRequester()`, and the guard then denies instead of falling
+  back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
@@ -978,8 +980,46 @@ Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 - **Don't instantiate agent handlers manually.** Pre-refactor, every connector did `new $this->agent->type->handler()` + `setConfiguration()` by hand. This bypassed the kernel and the four backends got out of sync. Always go through `new AgentChatKernel(...)->execute()`.
 - **`EntityRollupMessageStore` rolls up cross-channel by design.** If you find yourself wanting to scope it to a specific channel, re-read its class docblock first — the rollup is the design intent for sales agents.
 - **A customer-facing history is the customer conversation and nothing else.** With `includeInternal: false` the rollup drops every staff-side row (`isStaffSide()`): an internal verb, anything on a Notes or AI Assist channel whoever wrote it, and an `ai-chat` turn with an agent that is not customer-facing. A row the agent wrote on the staff side reads back as its own reply: an AI Assist draft nobody approved ("Want me to send this text to her?") sat in a sales agent's history, the customer texted "Yes" to a follow-up, and the draft was sent to her. The filter listed `ai_assist` while the writer filed `ai-assist`, so **a message-type verb is written from `LeadMessageTypeEnum` / `AgentMessageTypeEnum`, never as a literal**. An internal agent (`includeInternal: true`) still reads everything. `EntityRollupAudienceTest`.
+- **A customer-facing history says which lead a message is on, relative to the lead in scope.** The
+  rollup is the person's, across every lead they had. For a customer-facing agent with a lead in scope
+  (`currentLead`, `includeInternal: false`), a message on another lead is marked
+  `[Lead: <title> · earlier lead #id, <status>]` (or `later lead`), and the lead's own messages
+  `· this lead` once there is another to tell it from, even when the lead in scope has no message yet:
+  that is every first reach-out to a returning person, and an agent read "not interested" from a lead
+  closed a month before as the answer to the new one. The title alone cannot tell them apart (a
+  person's leads often share one). A person with one lead gets no mark: it would cost tokens on every
+  turn and separate nothing. An internal assistant keeps the plain title label. The reach-out trigger
+  also states when the lead was opened and from which source. A customer-facing agent's own turns still
+  carry no label, so the marks are on the person's lines.
 - **`[Lead: …]` is history-only (`ChatHistory\LeadLabel`).** It is added only when the person's loaded messages span several leads, and never to a customer-facing agent's own turns: a model writes its next reply in the shape of its past ones. `ChatHelper::extractTextFromResponse()` strips a copied label from every reply a person reads, the lead send tools and the follow-up strip it from their text, and a stored reply is cleaned when read back. A reply whose reader is another agent (a sub-agent's report, the report a cut-short turn hands its continuation) goes through `extractReportFromResponse()`, which keeps it: stripped, it no longer says which lead is which.
 - **The email outreach anchors the thread subject on the lead.** `AgentReachOutOnChannelAction` calls `Lead::anchorEmailThread()` with the agent's email subject (first touch wins; the field is `title_email_follow_up`). The inbound email responder and the cron follow-up engine read it back through `Lead::emailThreadReplySubject()` so every email stays in one thread. Never read or write the field by name, and don't stop anchoring from the outreach without updating both readers — see [FollowUp/CLAUDE.md → "Email follow-ups thread under the original outreach"](../FollowUp/CLAUDE.md).
+- **A customer-facing agent answers with a decision, never with the message** (`AgentSendDecision`):
+  `{"send": true, "response": …}` or `{"send": false, "reason": …, "customer_asked_no_contact": …}`,
+  on the first reach-out and on every reply to an inbound email, text or Outlook mail
+  (`BaseAgentChannelReplyAction::replyFrom()`, gated on `conversesWithCustomer()`). Taken as the
+  message, a decline is sent to the customer it is about: a reach-out refusal was texted and emailed,
+  and a reply that said "I have not replied to him, because…" was emailed to a vendor. Only a readable
+  `send: true` goes out. `AgentSendDecision::settle()` asks once more for anything else, repeating the
+  request and quoting the rejected answer (a customer-facing history keeps a turn's tool calls and
+  nothing else, so neither is there to read), and then sends nothing (`AgentMessageNotSentException`, a
+  skip, never reported). What the agent wrote in place of a message stays on the lead (or the person,
+  with no lead) as a private **note** (`RecordUnsentAgentMessageAction`, `notes` verb), never a private
+  row of the channel: the rollup replays those as the agent's own turns. Follow-up is turned off only
+  when the customer asked for no contact. A failed turn's persona fallback is not an answer and goes
+  out unchanged (`AgentChatKernel::endedOnFallback()`). An agent that talks to staff is never asked.
+  - **Reach-out:** the first answer decides for the lead. A decline ends it before any message exists,
+    is a skipped run and notifies the owner. Once a message is filed, the remaining channels are asked
+    only what to write and are not offered a decline (`mayDecline`), so a filed message never has to be
+    taken back: taking one back races whoever delivers it (the delayed send, an approval). An answer
+    that was never a decision, on every channel, is a failed run and notifies the owner.
+  - **Reply:** a decline is a skipped run, reason `agent_declined`, and notifies nobody (the agent calls
+    `handoff_lead` when a person must act). An answer that was never a decision is a failed run, reason
+    `not_a_decision`, and the lead's owner is told the customer got no answer.
+  - **Follow-up and invoice dunning:** the same class reads their answer (`should_respond` is read as
+    `send`, plus `advance_stage`) through `AgentSendDecision::parse()`, which throws: the engine skips
+    the tick, reports it, and tries again on the next one.
+  Do not add a "treat plain text as the message" fallback: that fallback is the hole. Do not add a
+  second parser for a new sender either: a flag cast with `(bool)` reads the text "false" as true.
 - **A message store loads rows; it never folds or trims them.** `KanvasHistoryTrimmer` runs inside the
   `ChatHistory` that `resources()` builds. A store that pre-cuts hides rows from the fold and the two
   diverge. New store = extend `KanvasMessageStore`, implement `loadActive()` + `persist()`, pick it in
@@ -1044,6 +1084,12 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   `ConfigurationEnum::STRUCTURED_READ_MAX_OUTPUT_TOKENS`, kept apart from the agents' `agent_max_output_tokens`
   because the fallback model refuses the value agents run with. In a test fake `StructuredRead`, not
   `StructuredAnonymousAgent`: laravel/ai fakes by exact class.
+- **An image reaches a model only through `ModelImage`** (`Agents/Support`), whichever framework sends it:
+  JPEG, PNG and WebP go as they are, anything else (HEIC, an iPhone photo) goes as JPEG, and anything over
+  Claude's 5 MB / 8000 px is shrunk. Bedrock, Anthropic and OpenAI refuse the rest, and that refusal is not
+  one the provider fallback retries. A PDF is a `Document`; an image sent as one fails on Bedrock with
+  "Document format is required". Neuron (`AttachmentDescriptionService`), laravel/ai chat and the Scribe
+  inbox all use it.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
   ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
   converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.

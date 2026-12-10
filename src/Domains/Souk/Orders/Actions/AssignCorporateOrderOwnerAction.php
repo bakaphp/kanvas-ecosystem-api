@@ -113,7 +113,7 @@ class AssignCorporateOrderOwnerAction
             : null;
     }
 
-    protected function resolveCustomer(Users $creator): ?People
+    public function resolveCustomer(Users $creator): ?People
     {
         try {
             return $this->existingCustomer($creator) ?? $this->createCustomerOf($creator);

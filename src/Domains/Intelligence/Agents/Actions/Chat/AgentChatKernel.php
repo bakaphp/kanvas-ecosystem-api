@@ -159,6 +159,15 @@ class AgentChatKernel
         return $this->neuronRun?->executedToolCalls() ?? [];
     }
 
+    /**
+     * True when the turn failed and its answer is the fallback copy. Only the Neuron backend falls
+     * back; every other backend rethrows, so it reads false.
+     */
+    public function endedOnFallback(): bool
+    {
+        return $this->neuronRun?->endedOnFallback() ?? false;
+    }
+
     public function agent(): Agent
     {
         return $this->agent;
@@ -210,6 +219,19 @@ class AgentChatKernel
                 message: $this->message,
                 user: $this->user,
             )->execute();
+        }
+
+        // A wake or a driven turn is not the person talking, so it never reaches their job.
+        if ($this->session !== null && ! $this->unattended && ! $this->privateUserTurn) {
+            $relayed = new RelayToAttendedJobAction(
+                agent: $this->agent,
+                conversation: $this->session,
+                message: $this->message,
+            )->execute();
+
+            if ($relayed !== null) {
+                return $relayed;
+            }
         }
 
         if ($this->agent->isContainerRuntime()) {

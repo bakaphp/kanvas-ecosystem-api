@@ -103,10 +103,7 @@ class ResumeParentTaskJob implements ShouldQueue
             return;
         }
 
-        if ($parent->agent_id === null) {
-            $parent->agent_id = $holder->getId();
-            $parent->saveQuietly();
-        }
+        $parent->holdIfUnheld($holder);
 
         $via = match (true) {
             $this->hasWorkerSession($parent) => 'worker',

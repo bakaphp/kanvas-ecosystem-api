@@ -10,6 +10,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Enums\FlagEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
+use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Models\LeadVariantInterest;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Locations\Models\Cities;
@@ -1392,5 +1393,40 @@ class LeadTest extends TestCase
                 ],
             ],
         ]);
+    }
+
+    public function testFilterLeadsByLeadType(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+
+        $type = LeadType::create([
+            'apps_id' => $app->getId(),
+            'companies_id' => $company->getId(),
+            'name' => 'Internet',
+            'description' => 'Internet',
+            'is_active' => 1,
+            'is_deleted' => 0,
+        ]);
+
+        $leadId = (int) $this->createLeadAndGetResponse()['data']['createLead']['id'];
+        Lead::where('id', $leadId)->update(['leads_types_id' => $type->getId()]);
+
+        $query = '
+            query($id: Mixed, $types: Mixed) {
+                leads(where: { AND: [
+                    { column: ID, operator: EQ, value: $id },
+                    { column: LEADS_TYPES_ID, operator: IN, value: $types }
+                ] }) {
+                    data { id }
+                }
+            }
+        ';
+
+        $this->graphQL($query, ['id' => $leadId, 'types' => [$type->getId()]])
+            ->assertJsonPath('data.leads.data.0.id', (string) $leadId);
+
+        $this->graphQL($query, ['id' => $leadId, 'types' => [$type->getId() + 1000]])
+            ->assertJsonCount(0, 'data.leads.data');
     }
 }

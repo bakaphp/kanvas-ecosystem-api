@@ -127,8 +127,9 @@ class CreateLeadWithZohoDuplicateCheckJob extends CreateLeadsFromReceiverJob
 
     /**
      * Saved without workflows: the regular Zoho push rewrites every mapped field from the Kanvas copy,
-     * and the Zoho lead may have been edited since. That push also rebuilds Description, so the origin
-     * line goes on both sides. The custom field covers a matched lead whose first push is still queued.
+     * and the Zoho lead may have been edited since. The origin line goes on both sides: with
+     * ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE the push leaves Zoho's Description alone, so Zoho gets it here.
+     * The custom field covers a matched lead whose first push is still queued.
      */
     private function reassignExistingLead(LeadReceiver $leadReceiver, ?string $zohoOwnerId): array
     {
@@ -259,16 +260,17 @@ class CreateLeadWithZohoDuplicateCheckJob extends CreateLeadsFromReceiverJob
 
         return array_filter(
             $fields,
-            fn (mixed $value, string $key) => ! $this->isUnfilled($value)
+            fn (mixed $value, string $key) => ! $this->isUnfilled($value, $key)
                 && ! in_array($key, self::NEVER_FILLED_FIELDS, true)
-                && $this->isUnfilled($zohoRecord[$key] ?? null),
+                && $this->isUnfilled($zohoRecord[$key] ?? null, $key),
             ARRAY_FILTER_USE_BOTH
         );
     }
 
-    private function isUnfilled(mixed $value): bool
+    private function isUnfilled(mixed $value, string $field): bool
     {
-        return in_array(is_string($value) ? trim($value) : $value, self::UNFILLED_VALUES, true);
+        return in_array(is_string($value) ? trim($value) : $value, self::UNFILLED_VALUES, true)
+            || ZohoFieldMapService::isPlaceholderStreet($field, $value);
     }
 
     /**
@@ -278,8 +280,10 @@ class CreateLeadWithZohoDuplicateCheckJob extends CreateLeadsFromReceiverJob
     private function fillEmptyKanvasFields(Lead $lead): void
     {
         foreach ($this->submissionCustomFields() as $key => $value) {
-            if (! $this->isUnfilled($value) && $this->isUnfilled($lead->get((string) $key))) {
-                $lead->set((string) $key, $value);
+            $key = (string) $key;
+
+            if (! $this->isUnfilled($value, $key) && $this->isUnfilled($lead->get($key), $key)) {
+                $lead->set($key, $value);
             }
         }
     }

@@ -181,12 +181,12 @@ class ProjectHeartbeatService
             return [];
         }
 
-        $active = Task::query()
+        $pending = Task::query()
             ->whereIn('plan_id', $planIds)
             ->notDeleted()
             ->where('status', TaskStatusEnum::PENDING->value)
             ->orderBy('id')
-            ->get(['id', 'status']);
+            ->pluck('id');
 
         // A waiting task is idle only once its wake is overdue: before that it is waiting as planned,
         // and nudging the PM about it would be the "still waiting" turn the wait exists to avoid.
@@ -196,7 +196,12 @@ class ProjectHeartbeatService
             ->orderBy('id')
             ->pluck('id');
 
-        return $active->pluck('id')->merge($overdue)->map(fn (mixed $id): int => (int) $id)->unique()->sort()->values()->all();
+        return $pending->merge($overdue)
+            ->map(fn (mixed $id): int => (int) $id)
+            ->unique()
+            ->sort()
+            ->values()
+            ->all();
     }
 
     /**

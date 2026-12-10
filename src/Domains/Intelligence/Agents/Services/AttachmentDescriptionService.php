@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
+use Kanvas\Intelligence\Agents\Support\ModelImage;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\Enums\SourceType;
 use NeuronAI\Chat\Messages\ContentBlocks\AudioContent;
@@ -214,15 +215,28 @@ class AttachmentDescriptionService
         // Normalized here rather than only inside nativeKind(): a stored file_type can carry a charset
         // and arbitrary casing, and it is handed straight to the provider as the block's media type.
         $mimeType = self::normalizeMimeType($mimeType ?? FilesystemServices::detectMimeTypeFromBytes($binary));
-        $base64 = base64_encode($binary);
 
         return match (self::nativeKind($mimeType, $allowStructuredText)) {
-            'image' => new ImageContent($base64, SourceType::BASE64, $mimeType),
-            'audio' => new AudioContent($base64, SourceType::BASE64, $mimeType),
-            'pdf' => new FileContent($base64, SourceType::BASE64, $mimeType),
+            'image' => self::imageBlock($binary, $mimeType),
+            'audio' => new AudioContent(base64_encode($binary), SourceType::BASE64, $mimeType),
+            'pdf' => new FileContent(base64_encode($binary), SourceType::BASE64, $mimeType),
             'text' => self::textBlock($binary, $mimeType),
             default => null,
         };
+    }
+
+    /**
+     * Null when no model could take it, which leaves its URL in the prompt.
+     */
+    private static function imageBlock(string $binary, string $mimeType): ?ImageContent
+    {
+        $image = ModelImage::from($binary, $mimeType);
+
+        if ($image === null) {
+            return null;
+        }
+
+        return new ImageContent($image->base64(), SourceType::BASE64, $image->mimeType);
     }
 
     /**

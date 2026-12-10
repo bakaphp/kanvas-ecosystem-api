@@ -15,7 +15,7 @@ use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Notifications\Support\UserEmailSignature;
+use Kanvas\Notifications\Support\CompanyEmailSignature;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -38,6 +38,8 @@ class SendEmailToPeopleAction
      * @param  array<string, mixed>  $variables  Extra template context laid over `content` and `people`;
      *     the company and the signature keys stay the sender's own.
      * @param  bool  $trackOpens  Off for a test send to a teammate, so their open never lands on the person.
+     * @param  bool  $agentSignature  The email is written as the company's agent, so its built signature
+     *     closes it. A company that builds none sends these unsigned.
      */
     public function execute(
         string $to,
@@ -52,6 +54,7 @@ class SendEmailToPeopleAction
         ?CampaignRecipient $campaignRecipient = null,
         array $variables = [],
         bool $trackOpens = true,
+        bool $agentSignature = false,
     ): array {
         $content = $this->compose(
             message: $message,
@@ -61,6 +64,8 @@ class SendEmailToPeopleAction
             options: new EmailOptions(
                 cc: $cc,
                 templateData: $variables,
+                companySignature: $agentSignature
+                    && CompanyEmailSignature::signsAgentsOf($this->people->company, $this->people->app),
                 campaignRecipientId: $campaignRecipient?->getId(),
                 trackOpens: $trackOpens,
                 important: $important
@@ -100,10 +105,13 @@ class SendEmailToPeopleAction
         ?Users $signatureOwner = null,
         bool $writtenByOwner = false
     ): Content {
-        // A person who wrote the email signs it themselves; no agent's signing grant is involved.
-        $ownerSignature = $writtenByOwner && $fromAgent === null
-            ? UserEmailSignature::fromUser($signatureOwner, $this->people->company)
-            : UserEmailSignature::forSender($signatureOwner, $this->people->company, $fromAgent);
+        $company = $this->people->company;
+        // A person who wrote the email signs it themselves; an agent signs for its owner only when
+        // it was granted that (Agent::signsEmailsAsOwner()). They sign whether they saved a signature
+        // or not: one is built from the company's data (CompanyEmailSignature).
+        $signer = ($writtenByOwner && $fromAgent === null) || ($fromAgent?->signsEmailsAsOwner() ?? false)
+            ? $signatureOwner
+            : null;
         $writesAsItself = Communication::for($this->people->app, $this->people->company)
             ->speaksFromOwnAddress(ChannelTypeEnum::EMAIL, $fromAgent);
         $template = $writesAsItself ? null : $template;
@@ -115,8 +123,11 @@ class SendEmailToPeopleAction
                 cc: $options->cc,
                 template: $template,
                 templateData: [...$options->templateData, 'noHi' => true],
-                companySignature: $template !== null && $options->companySignature && $ownerSignature === null,
-                signatureUserId: $ownerSignature !== null ? $signatureOwner?->getId() : null,
+                // With no template there is no sign-off to show, unless the company builds its agents' one.
+                companySignature: $options->companySignature
+                    && $signer === null
+                    && ($template !== null || CompanyEmailSignature::signsAgentsOf($company, $this->people->app)),
+                signatureUserId: $signer?->getId(),
                 leadId: $options->leadId,
                 campaignRecipientId: $options->campaignRecipientId,
                 trackOpens: $options->trackOpens,

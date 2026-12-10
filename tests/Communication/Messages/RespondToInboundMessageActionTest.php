@@ -7,6 +7,7 @@ namespace Tests\Communication\Messages;
 use ErrorException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Actions\AgentChannelResponderAction;
@@ -22,13 +23,16 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\ChatHistory\SentAt;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
+use Kanvas\Intelligence\Notifications\LeadNotification;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
@@ -52,8 +56,11 @@ use Tests\Stubs\Intelligence\CustomerFacingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\LeadSummaryCustomerAgentStub;
 use Tests\Stubs\Intelligence\LeadSummaryStubProviders;
+use Tests\Stubs\Intelligence\PartlessCustomerFacingAgentStub;
 use Tests\Stubs\Intelligence\PartlessNeuronAgentStub;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
+use Tests\Stubs\Intelligence\ScriptedCustomerFacingAgentStub;
+use Tests\Stubs\Intelligence\ScriptedNeuronProvider;
 use Tests\Stubs\Intelligence\StructuredNeuronAgentStub;
 use Tests\TestCase;
 
@@ -69,6 +76,13 @@ final class RespondToInboundMessageActionTest extends TestCase
     protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
 
     private const string ONE_PIXEL_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+
+    private const string GMAIL_REACTION = "💖\n\nAna Pérez reacted via Gmail <https://www.google.com/gmail/about/"
+        . '?utm_source=gmail-in-product&utm_medium=et&utm_campaign=emojireactionemail#app>';
+
+    /** What an agent that decides not to answer writes for staff, in place of a reply. */
+    private const string STAFF_REPORT = 'I have not replied to him, because the standing instruction is that '
+        . 'Pat confirms scope and pricing first.';
 
     private FakeTransport $transport;
 
@@ -204,6 +218,95 @@ final class RespondToInboundMessageActionTest extends TestCase
         $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
         $this->assertTrue($inbound->hasTag(['communication-connection_disabled']));
         $this->assertSame([], $this->transport->sent);
+    }
+
+    public function testAReactionToOurOwnTextIsFiledAndNotAnswered(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550680');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550681');
+        $sent = $this->respond($channel, $inbound)['response'];
+
+        $reaction = $this->textFrom(
+            $connection,
+            $channel,
+            $lead,
+            "👍\u{200B} to “ " . str_replace("\n\n", ' ', $sent) . ' ”'
+        );
+        [$activity, $result] = $this->runActivity($channel, $reaction);
+
+        $this->assertTrue($result['skipped']);
+        $this->assertSame('reaction', $result['message']);
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertTrue($reaction->hasTag(['communication-reaction']), 'why nobody answered stays on the message');
+        $this->assertCount(1, $this->transport->sent, 'only the first answer went out');
+    }
+
+    public function testAMessageThatQuotesOurTextAndSaysMoreIsAnswered(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550682');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550683');
+        $sent = $this->respond($channel, $inbound)['response'];
+
+        $answer = $this->textFrom(
+            $connection,
+            $channel,
+            $lead,
+            'Liked "' . str_replace("\n\n", ' ', $sent) . '" and yes, Thursday at 3'
+        );
+        [, $result] = $this->runActivity($channel, $answer);
+
+        $this->assertArrayNotHasKey('skipped', $result);
+        $this->assertCount(2, $this->transport->sent);
+    }
+
+    public function testAGmailReactionIsFiledAndNotAnswered(): void
+    {
+        $connection = $this->connection('fake', 'sales@kanvas.test');
+        [$channel, $reaction] = $this->emailOn(
+            $connection,
+            'ana@customer.test',
+            'Re: Your quote',
+            self::GMAIL_REACTION
+        );
+        $this->own($connection, $this->agent(SalesNeuronAgentStub::class));
+
+        [$activity, $result] = $this->runActivity($channel, $reaction);
+
+        $this->assertTrue($result['skipped']);
+        $this->assertSame('reaction', $result['message']);
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus());
+        $this->assertTrue($reaction->hasTag(['communication-reaction']));
+        $this->assertSame([], $this->transport->sent);
+    }
+
+    /**
+     * Gmail sends the reaction in the same second as the reply it sits under; the burst makes them
+     * one turn, and that turn has a reply in it to answer.
+     */
+    public function testAReplyAndItsGmailReactionInOneBurstAreAnsweredOnce(): void
+    {
+        $connection = $this->connection('fake', 'sales@kanvas.test');
+        [$channel, $reply, $lead] = $this->emailOn(
+            $connection,
+            'ana@customer.test',
+            'Re: Your quote',
+            'No problem at all.  Thank you so much'
+        );
+        $reaction = $this->fileInConversation(
+            $channel,
+            $lead,
+            'fake-email',
+            [...$reply->message, 'content' => self::GMAIL_REACTION]
+        );
+        $this->own($connection, $this->agent(SalesNeuronAgentStub::class));
+
+        [, $result] = $this->runActivity($channel, $reply, [
+            'burst_text' => $reply->contentText() . "\n" . $reaction->contentText(),
+            'burst_message_ids' => [$reply->getId(), $reaction->getId()],
+        ]);
+
+        $this->assertArrayNotHasKey('skipped', $result);
+        $this->assertCount(1, $this->transport->sent);
     }
 
     public function testTheActivityAnswersAsTheOwnerAndIsNeverRetried(): void
@@ -629,7 +732,7 @@ final class RespondToInboundMessageActionTest extends TestCase
 
     /**
      * From the company's address the answer is the company's email; from its own mailbox the agent
-     * writes the text as it is.
+     * writes the text as it is, closed by the company's agent user where there is one to sign.
      */
     public function testOnlyAnAgentsOwnMailboxWritesTheTextAsItIs(): void
     {
@@ -643,7 +746,8 @@ final class RespondToInboundMessageActionTest extends TestCase
 
         $this->assertSame(EmailComposer::REPLY_TEMPLATE, $this->transport->sent[0]['content']->email?->template);
         $this->assertTrue($this->transport->sent[0]['content']->email->companySignature);
-        $this->assertNull($this->transport->sent[1]['content']->email);
+        $this->assertNull($this->transport->sent[1]['content']->email?->template);
+        $this->assertTrue($this->transport->sent[1]['content']->email->companySignature);
     }
 
     public function testAnEmailToAnAgentsOwnMailboxReachesTheModelAsAnEmail(): void
@@ -863,10 +967,203 @@ final class RespondToInboundMessageActionTest extends TestCase
     }
 
     /**
+     * A customer-facing agent's reply is a decision. One that decides not to answer sends nothing, and
+     * its reason stays on the lead for the team, never emailed or texted to whoever wrote in.
+     */
+    #[DataProvider('media')]
+    public function testACustomerFacingAgentThatDeclinesSendsNothing(string $medium): void
+    {
+        Notification::fake();
+        [$channel, $inbound, $lead] = $this->conversationOn($medium);
+        ScriptedNeuronProvider::script(['{"send": false, "reason": "Pat confirms scope and pricing first."}']);
+        $this->own(Connection::forFiledMessage($inbound), $this->agent(ScriptedCustomerFacingAgentStub::class));
+
+        [$activity, $result] = $this->runActivity($channel, $inbound);
+
+        $this->assertSame([], $this->transport->sent);
+        $this->assertSame(StatusEnum::SKIPPED, $activity->workflowStatus(), json_encode($result));
+        $this->assertTrue($inbound->hasTag(['communication-agent_declined']));
+        $this->assertCount(1, ScriptedNeuronProvider::$asked, 'a decline is not asked again');
+
+        $note = $this->unsentReplyNote();
+        $this->assertTrue($lead->is($note->entity(Lead::class)));
+        $this->assertSame(0, (int) $note->is_public);
+        $this->assertStringContainsString('Pat confirms scope and pricing first.', $note->message['content']);
+        Notification::assertSentTimes(LeadNotification::class, 0);
+    }
+
+    /**
+     * @return array<string, array{string}>
+     */
+    public static function media(): array
+    {
+        return ['an email to its own mailbox' => ['email'], 'a text' => ['sms']];
+    }
+
+    public function testOnlyTheReplyOfASendDecisionGoesOut(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550702');
+        [$channel, $inbound] = $this->inboundOn($connection, '+18095550703');
+        ScriptedNeuronProvider::script(['{"send": true, "response": "Yes, it is. Want to see it Thursday?"}']);
+
+        $this->respond($channel, $inbound, ScriptedCustomerFacingAgentStub::class);
+
+        $this->assertSame(
+            "Yes, it is. Want to see it Thursday?\n\nReply STOP to opt out.",
+            $this->transport->sent[0]['text'] ?? null
+        );
+        $this->assertStringContainsString('Is it still available?', ScriptedNeuronProvider::$asked[0]);
+        $this->assertStringContainsString('"send": false', ScriptedNeuronProvider::$asked[0]);
+    }
+
+    /**
+     * Taken as the message, a refusal or a report to staff reaches the customer. An answer that is
+     * not a decision is asked for once more, then nothing is sent and the lead's owner hears of it.
+     */
+    public function testAnAnswerThatIsNotADecisionIsAskedOnceMoreThenNotSent(): void
+    {
+        Notification::fake();
+        $connection = $this->defaultSmsConnection(number: '+18095550704');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550705');
+        $lead->forceFill(['leads_owner_id' => auth()->user()->getId()])->saveOrFail();
+        ScriptedNeuronProvider::script([self::STAFF_REPORT]);
+        $this->own($connection, $this->agent(ScriptedCustomerFacingAgentStub::class));
+
+        [$activity, $result] = $this->runActivity($channel, $inbound);
+
+        $this->assertSame([], $this->transport->sent);
+        $this->assertSame(StatusEnum::FAILED, $activity->workflowStatus(), json_encode($result));
+        $this->assertCount(2, ScriptedNeuronProvider::$asked);
+        $this->assertStringContainsString('Is it still available?', ScriptedNeuronProvider::$asked[1]);
+        $this->assertStringContainsString(self::STAFF_REPORT, ScriptedNeuronProvider::$asked[1]);
+        $this->assertStringContainsString(self::STAFF_REPORT, $this->unsentReplyNote()->message['content']);
+        Notification::assertSentTo(auth()->user(), LeadNotification::class);
+    }
+
+    public function testASecondAnswerThatIsADecisionIsSent(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550706');
+        [$channel, $inbound] = $this->inboundOn($connection, '+18095550707');
+        ScriptedNeuronProvider::script([
+            'Yes, it is available.',
+            '{"send": true, "response": "Yes, it is available."}',
+        ]);
+
+        $this->respond($channel, $inbound, ScriptedCustomerFacingAgentStub::class);
+
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertStringStartsWith('Yes, it is available.', $this->transport->sent[0]['text']);
+    }
+
+    public function testFollowUpIsTurnedOffOnlyWhenTheCustomerAskedNotToBeContacted(): void
+    {
+        $eligibility = new LeadFollowUpEligibilityService();
+
+        [$channel, $inbound, $lead] = $this->inboundOn(
+            $this->defaultSmsConnection(number: '+18095550708'),
+            '+18095550709'
+        );
+        ScriptedNeuronProvider::script(['{"send": false, "reason": "Nothing to add."}']);
+        $this->respond($channel, $inbound, ScriptedCustomerFacingAgentStub::class);
+
+        $this->assertFalse($eligibility->aiFollowUpDisabled($lead->fresh()));
+
+        [$channel, $inbound, $lead] = $this->inboundOn(
+            $this->defaultSmsConnection(number: '+18095550710'),
+            '+18095550711'
+        );
+        ScriptedNeuronProvider::script([
+            '{"send": false, "reason": "They asked us to stop writing.", "customer_asked_no_contact": true}',
+        ]);
+        $this->respond($channel, $inbound, ScriptedCustomerFacingAgentStub::class);
+
+        $this->assertTrue($eligibility->aiFollowUpDisabled($lead->fresh()));
+    }
+
+    /**
+     * A conversation with no lead keeps the reason on the person.
+     */
+    public function testADeclineOnAConversationWithNoLeadIsKeptOnThePerson(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550712');
+        [$channel, $inbound, $lead] = $this->inboundOn($connection, '+18095550713');
+        $inbound->appModuleMessages()->delete();
+        $inbound->addEntity($lead->people);
+        ScriptedNeuronProvider::script(['{"send": false, "reason": "A vendor, not a customer."}']);
+
+        $this->respond($channel, $inbound->fresh(), ScriptedCustomerFacingAgentStub::class);
+
+        $note = $this->unsentReplyNote();
+        $this->assertSame([], $this->transport->sent);
+        $this->assertTrue($lead->people->is($note->entity(People::class)));
+        $this->assertStringContainsString('A vendor, not a customer.', $note->message['content']);
+    }
+
+    /**
+     * An agent that talks to staff writes its answer for them; it is not asked for a decision.
+     */
+    public function testAnInternalAgentIsNotAskedForADecision(): void
+    {
+        $mailbox = $this->connection('fake', 'ginny@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+        [$channel, $inbound] = $this->emailOn($mailbox, 'pat@kanvas.test');
+
+        $this->respond($channel, $inbound);
+
+        $this->assertStringNotContainsString('"send"', $this->lastPrompt());
+        $this->assertSame('Hola Mundo', $this->transport->sent[0]['text'] ?? null);
+    }
+
+    /**
+     * A text turn that fails ends on the persona's fallback, which is not the agent's answer and
+     * goes out as it always has.
+     */
+    public function testAFailedTextTurnStillSendsThePersonasFallback(): void
+    {
+        $connection = $this->defaultSmsConnection(number: '+18095550714');
+        [$channel, $inbound] = $this->inboundOn($connection, '+18095550715');
+
+        $this->respond($channel, $inbound, PartlessCustomerFacingAgentStub::class);
+
+        $this->assertCount(1, $this->transport->sent);
+        $this->assertStringStartsWith('What do you mean?', $this->transport->sent[0]['text']);
+    }
+
+    /**
      * @return array{Channel, Message, Lead}
      */
-    private function emailOn(Connection $connection, string $from, string $subject = 'Availability'): array
+    private function conversationOn(string $medium): array
     {
+        if ($medium === 'email') {
+            $mailbox = $this->connection('fake', 'sofia@kanvas.test', ['config' => [Connection::PERSONAL => true]]);
+
+            return $this->emailOn($mailbox, 'alex@vendor.test');
+        }
+
+        return $this->inboundOn($this->defaultSmsConnection(number: '+18095550700'), '+18095550701');
+    }
+
+    private function unsentReplyNote(): Message
+    {
+        return Message::query()
+            ->fromApp($this->currentApp())
+            ->fromCompany($this->currentCompany())
+            ->whereHas('messageType', fn ($query) => $query->where('verb', LeadMessageTypeEnum::NOTES->value))
+            ->latest('id')
+            ->limit(20)
+            ->get()
+            ->first(fn (Message $note): bool => $note->hasTag(['agent-reply-not-sent']))
+            ?? $this->fail('No note was kept for the reply that was not sent.');
+    }
+
+    /**
+     * @return array{Channel, Message, Lead}
+     */
+    private function emailOn(
+        Connection $connection,
+        string $from,
+        string $subject = 'Availability',
+        string $text = 'Is it still available?'
+    ): array {
         $lead = $this->leadOf($this->personWithCellphone('+1809555' . random_int(1000, 9999)));
         $channel = $this->conversationChannel($lead, 'fake-email-');
 
@@ -875,7 +1172,7 @@ final class RespondToInboundMessageActionTest extends TestCase
             $lead,
             'fake-email',
             [
-                'content' => 'Is it still available?',
+                'content' => $text,
                 'from_me' => false,
                 'chat_jid' => $from,
                 'raw_data' => ['sender' => $from, 'recipient' => $connection->account_key, 'subject' => $subject],
@@ -899,12 +1196,35 @@ final class RespondToInboundMessageActionTest extends TestCase
         $lead = $this->leadOf($this->personWithCellphone($from));
         $channel = $this->conversationChannel($lead);
 
-        $inbound = $this->fileInConversation(
+        $inbound = $this->textFrom(
+            $connection,
+            $channel,
+            $lead,
+            'Is it still available?',
+            $from
+        );
+
+        return [$channel, $inbound, $lead];
+    }
+
+    /**
+     * @param string|null $from the lead's own number when not given
+     */
+    private function textFrom(
+        Connection $connection,
+        Channel $channel,
+        Lead $lead,
+        string $text,
+        ?string $from = null
+    ): Message {
+        $from ??= (string) $lead->people->getCellPhones()->first()?->value;
+
+        return $this->fileInConversation(
             $channel,
             $lead,
             'fake-sms',
             [
-                'content' => 'Is it still available?',
+                'content' => $text,
                 'from_me' => false,
                 'chat_jid' => $from,
                 'communication' => [
@@ -915,8 +1235,6 @@ final class RespondToInboundMessageActionTest extends TestCase
                 ],
             ]
         );
-
-        return [$channel, $inbound, $lead];
     }
 
     private function delayedTurn(Channel $channel, Message $inbound, Agent $agent): SendUnrespondedAgentMessageJob

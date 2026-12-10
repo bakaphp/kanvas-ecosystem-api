@@ -84,6 +84,15 @@ goes there. The intake emails (`SendLeadEmailsAction`, `SendRotationEmailsAction
 `SendLeadConfirmationToContactAction`) stay in `Actions/`: they are notifications of the receiver flow above,
 not conversation messages.
 
+## The lead page hears about a message on the lead's Pusher channel only
+
+A conversation message is broadcast from the conversation it is posted on, under its owner's name:
+`new-message-channel-lead-{id}` or `new-message-channel-people-{id}`. The admin's lead page subscribes to
+the lead name alone, and a customer who has written in has a conversation owned by the person. So
+`LeadChannelService::recordOnLeadAndPerson()` announces the message on the lead's channel when it files
+the copy there, unless a conversation the lead owns already did. `attachMessageToLeadChannel()` on its own
+stays silent: backfills and agent memory turns use it.
+
 ## One endpoint, several receivers
 
 [`CreateLeadsFromRoutedReceiverJob`](Jobs/CreateLeadsFromRoutedReceiverJob.php) is for a source that posts
@@ -122,3 +131,9 @@ by the user alone, so a rep who belongs to two companies has the same link in bo
 The placeholder names match the Zoho link fields (`ZohoFieldMapService::recordLinkFields()`, which adds
 `{zoho_lead_id}` and writes the URLs to Zoho instead of handing them to an agent). The two are separate on
 purpose; keep the names the same in both.
+
+## Lead timeline events in the people chat
+
+When `guild_lead_timeline_events_enabled` is on for the company, `LeadObserver` writes a `lead-event` message (`lead.opened` / `lead.closed` / `lead.reopened`) through [`WriteLeadEventMessageAction`](Actions/Timeline/WriteLeadEventMessageAction.php). The message carries only the event name and a link to the lead (`addEntity($lead)`): never title, status or role, the app reads those from the lead when it draws the event.
+
+It is filed on the buyer's and every co-buyer's `people-channel-{id}` with `PeopleChannelService::placeOnPersonChannel` (raw attach). A co-buyer added later gets the lead's existing events from `LeadParticipantObserver::created`, not from `AddLeadParticipantAction`: the CRM pulls add co-buyers with `Lead::addCoBuyerParticipant()`, which never runs that action. Do not use `attachMessageToPeopleChannel` or `Channel::addMessage` for it: the first links the message to the person (the lead link would become ambiguous), the second moves `last_message_id` and broadcasts. The verb is in `NOT_CONVERSATION_VERBS` / `INTERNAL_VERBS`, so events stay out of the lead summary and the agent history. Slugs are `lead-event-{id}-opened` and `lead-event-{id}-closed-{ts}` / `-reopened-{ts}`, which is what makes `kanvas-guild:backfill-lead-timeline` idempotent.

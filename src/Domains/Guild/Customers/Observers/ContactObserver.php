@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Observers;
 
+use Baka\Support\Str;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
+use Kanvas\Guild\Customers\Actions\SyncContactChannelsVisibilityAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 
@@ -12,18 +14,19 @@ class ContactObserver
 {
     public function creating(Contact $contact): void
     {
-        $this->cleanPhoneNumber($contact);
+        $this->cleanValue($contact);
     }
 
     public function updating(Contact $contact): void
     {
-        $this->cleanPhoneNumber($contact);
+        $this->cleanValue($contact);
     }
 
     public function created(Contact $contact): void
     {
         $this->runWorkflow($contact);
         $this->createSocialChannels($contact);
+        $this->syncChannelsVisibility($contact);
         $this->reindexPeople($contact);
     }
 
@@ -36,19 +39,29 @@ class ContactObserver
         }
 
         if ($contact->wasChanged(['value', 'contacts_types_id', 'is_deleted'])) {
+            $this->syncChannelsVisibility($contact);
             $this->reindexPeople($contact);
         }
     }
 
     public function deleted(Contact $contact): void
     {
+        $this->syncChannelsVisibility($contact);
         $this->reindexPeople($contact);
     }
 
-    private function cleanPhoneNumber(Contact $contact): void
+    private function cleanValue(Contact $contact): void
     {
-        if (! empty($contact->value) && Contact::isPhoneType((int) $contact->contacts_types_id)) {
+        if (empty($contact->value)) {
+            return;
+        }
+
+        $typeId = (int) $contact->contacts_types_id;
+
+        if (Contact::isPhoneType($typeId)) {
             $contact->value = Contact::cleanPhone($contact->value);
+        } elseif (Contact::isEmailType($typeId)) {
+            $contact->value = Str::lowerTrim($contact->value);
         }
     }
 
@@ -81,6 +94,32 @@ class ContactObserver
         }
 
         new CreatePeopleSocialChannelsAction($contact->people)->execute();
+    }
+
+    /**
+     * An edited contact leaves one address and takes another, so both are settled: the channel of
+     * the address it left is hidden unless someone else in the company still has it.
+     */
+    private function syncChannelsVisibility(Contact $contact): void
+    {
+        if ($contact->people === null) {
+            return;
+        }
+
+        $addresses = [
+            [(int) $contact->contacts_types_id, (string) $contact->value],
+        ];
+
+        if ($contact->wasChanged(['value', 'contacts_types_id'])) {
+            $addresses[] = [
+                (int) $contact->getOriginal('contacts_types_id'),
+                (string) $contact->getOriginal('value'),
+            ];
+        }
+
+        foreach ($addresses as [$typeId, $value]) {
+            new SyncContactChannelsVisibilityAction($contact->people, $typeId, $value)->execute();
+        }
     }
 
     /**

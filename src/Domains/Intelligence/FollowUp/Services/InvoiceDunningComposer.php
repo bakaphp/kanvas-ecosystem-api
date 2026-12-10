@@ -7,8 +7,8 @@ namespace Kanvas\Intelligence\FollowUp\Services;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\FollowUp\DataTransferObject\AgentFollowUpResult;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Social\Messages\Models\Message;
@@ -31,7 +31,7 @@ class InvoiceDunningComposer
         Agent $agent,
         int $step,
         ?Carbon $openedAt
-    ): AgentFollowUpResult {
+    ): AgentSendDecision {
         $session = $this->latestSession($people, $invoice);
 
         $raw = new AgentChatKernel(
@@ -50,7 +50,7 @@ class InvoiceDunningComposer
             fallbackOnFailure: false,
         )->execute();
 
-        return AgentFollowUpResult::fromKernelResponse($raw);
+        return AgentSendDecision::parse($raw);
     }
 
     private function prompt(

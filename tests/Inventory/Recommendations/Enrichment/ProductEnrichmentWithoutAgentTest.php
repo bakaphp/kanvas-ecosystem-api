@@ -152,7 +152,14 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
         return [
             'flash-lite never thinks and rejects every level' => ['gemini-2.5-flash-lite', []],
             '2.5 flash takes low, not minimal' => ['gemini-2.5-flash', ['generation_config' => ['thinking_level' => 'low']]],
-            'gemini 3 takes minimal' => ['gemini-3-flash-preview', ['generation_config' => ['thinking_level' => 'minimal']]],
+            '3 flash preview takes minimal' => [
+                'gemini-3-flash-preview',
+                ['generation_config' => ['thinking_level' => 'minimal']],
+            ],
+            '3.8 flash answers 400 to minimal, so it gets low' => [
+                'gemini-3.8-flash',
+                ['generation_config' => ['thinking_level' => 'low']],
+            ],
         ];
     }
 

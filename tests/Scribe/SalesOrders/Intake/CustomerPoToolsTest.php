@@ -237,6 +237,7 @@ class CustomerPoToolsTest extends TestCase
             ->withContext($this->kanvasApp, $this->seller, $this->user)
             ->__invoke(order_number: $submitted['order_number']);
 
+        $this->assertSame($submitted['sales_order_id'], $found['sales_order_id']);
         $this->assertSame($this->customer->name, $found['customer']);
         $this->assertStringContainsString('there is no quote', $found['compared_with']);
         $this->assertSame(

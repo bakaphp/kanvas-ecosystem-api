@@ -57,12 +57,9 @@ final class DrFiscalRegime implements FiscalRegimeInterface
         return self::CURRENCY;
     }
 
-    /**
-     * DGII's technical consultation (October 2025) points to the Banco Central's daily buy rate.
-     */
     public function officialRateSource(): OfficialRateSource
     {
-        return new OfficialRateSource(bank: 'bcrd', type: 'buy', localCurrency: self::CURRENCY);
+        return new OfficialRateSource(bank: 'bcrd', localCurrency: self::CURRENCY);
     }
 
     public function documentTypes(): array

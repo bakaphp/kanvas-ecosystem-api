@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\OpenCode\Services;
 
 use Baka\Support\Str;
 use Kanvas\Connectors\OpenCode\Actions\PrepareSessionWorktreeAction;
+use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionScreenshotsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -26,6 +27,28 @@ use Kanvas\Intelligence\Agents\Models\Agent;
  */
 class SessionContextBuilder
 {
+    /**
+     * `.kanvas/send <file>` — the agent's one way to hand a file to the person. It only copies into
+     * `.kanvas/out/` beside itself; Kanvas collects that folder on every poll. No network, no key, so a
+     * steered browser agent cannot turn it into an exfiltration channel. The factory chat gets its own
+     * copy from the factory repo; this is the browser-job copy the provisioner writes.
+     *
+     * Copied under a `.part` name and renamed: the collector matches by extension and removes what it
+     * uploads, so a poll landing mid-copy would otherwise deliver a truncated file and delete it.
+     */
+    public const string SEND_SCRIPT = <<<'SH'
+        #!/bin/sh
+        # .kanvas/send <file>... — give files to the person in the chat. Kanvas picks them up within a minute.
+        out="$(cd "$(dirname "$0")" && pwd)/out"
+        mkdir -p "$out"
+        for f in "$@"; do
+          [ -f "$f" ] || { echo "no such file: $f" >&2; exit 1; }
+          name="$(basename "$f")"
+          cp "$f" "$out/$name.part" && mv "$out/$name.part" "$out/$name" || exit 1
+          echo "queued for the chat: $name"
+        done
+        SH;
+
     private const int HISTORY_LIMIT = 5;
     private const int MEMORY_LIMIT = 25;
     private const int MEMORY_PER_CATEGORY = 6;
@@ -43,6 +66,7 @@ class SessionContextBuilder
         private readonly array $hostTools = [],
         private readonly ?string $simulatorName = null,
         private readonly ?int $packagerPort = null,
+        private readonly bool $browser = false,
     ) {
     }
 
@@ -73,9 +97,58 @@ class SessionContextBuilder
         $lines[] = '## Rules of engagement';
         $lines[] = '';
         $lines[] = CodingPolicy::BLOCK;
-        $lines = [...$lines, ...$this->hostToolsSection(), ...$this->appStoreConnectSection()];
+        $lines = [
+            ...$lines,
+            ...$this->hostToolsSection(),
+            ...$this->appStoreConnectSection(),
+            ...$this->browserSection(),
+        ];
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * Each rule is a failure from the first live runs: a model clicking record by record ran out of
+     * context where the site's export took one step, a run that met a login wall quietly switched to a
+     * public site, and a person watching reads the job only through the notes it writes.
+     *
+     * @return list<string>
+     */
+    private function browserSection(): array
+    {
+        if (! $this->browser) {
+            return [];
+        }
+
+        return [
+            '',
+            '## The browser',
+            '',
+            'You drive a real Chrome that a person keeps logged in to the sites you need, through the '
+                . 'Playwright tools (search your tools for "browser" if you do not see them). Your tabs open '
+                . 'in their own "' . AgentBrowser::TAB_GROUP . '" group.',
+            '',
+            'To hand the person a file, run `.kanvas/send <path>` the moment it is ready — a CSV, an export, '
+                . 'a PDF. They get it in the chat within a minute, while you keep working, so send each '
+                . 'result when its stage is done rather than holding everything to the end. Write your '
+                . 'working files anywhere in the workspace. Never paste a file\'s contents into your answer '
+                . 'instead of sending it.',
+            '',
+            '- Keep each step short: one page action or one command per call. The person reaches you only '
+                . 'between your steps, so a long one-shot script means minutes in which they cannot.',
+            '- Use the site the task names. Never switch to another source without saying so first.',
+            '- If the site can export (Excel/CSV), export instead of opening records one by one.',
+            '- After each stage write one short progress note ("155 comps found, exporting"). The person '
+                . 'follows the job through those notes.',
+            '- A login page, a verification code, a captcha or a block: stop and ask with your question '
+                . 'tool. Never guess a code and never type a password.',
+            '- A credential, a cookie or a token is never a file to send and never goes in your answer. If '
+                . 'the task names a local command to hand it to, pipe it into that command without printing '
+                . 'it and report only what the command prints; otherwise report that you captured it and stop.',
+            '- Work only in tabs you open, and close only those. Never touch the person\'s own tabs.',
+            '- Never invent data. Leave a field blank and say "not found".',
+            '- Finish with the files you sent, the counts, and what you could not get.',
+        ];
     }
 
     /**

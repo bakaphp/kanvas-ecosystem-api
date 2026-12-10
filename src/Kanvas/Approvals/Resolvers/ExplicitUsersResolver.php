@@ -15,6 +15,8 @@ use Override;
  */
 class ExplicitUsersResolver implements ApproverResolverInterface
 {
+    public const string KEY = 'explicit_users';
+
     #[Override]
     public function resolve(Model $entity, array $config): Collection
     {

@@ -73,12 +73,12 @@ final class PeopleMatchScore
         if ($emails !== []) {
             $peopleEmails = $people->getEmails()
                 ->pluck('value')
-                ->map(fn ($value) => strtolower(trim((string) $value)))
+                ->map(fn ($value) => Str::lowerTrim((string) $value))
                 ->all();
 
             foreach ($emails as $email) {
                 $total++;
-                $matched += in_array(strtolower($email), $peopleEmails, true) ? 1 : 0;
+                $matched += in_array(Str::lowerTrim($email), $peopleEmails, true) ? 1 : 0;
             }
         }
 

@@ -45,6 +45,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
+  person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
+  lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows
+  the other lead's texts. An inbound message points the conversation at the person; a send does the
+  same when another lead than the one it is about owns it (`HandConversationToPersonAction`, called
+  by `forOutbound()` and by the follow-up). A path that files a lead's message on a conversation it
+  looked up itself calls it too. What is specific to a lead is its history channel, not the conversation.
 - **A message can say where it goes.** `sendMessageToPeopleContact` (`CreatePeopleConversationMessageAction`)
   posts a teammate's message in the person's conversation on that medium with that contact's
   address (the transport's `conversation()` slug, the channel the answer arrives on), attaches it
@@ -64,6 +71,12 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - Which connection: `fromAccount` when the caller names the number or mailbox, else the one the
   speaking agent owns (`from: Sender::agent($agent)`), else the channel's default. A named account
   the company does not have is no connection, never a fallback to another number.
+- **The channel's default** (`communication_channel_defaults`) is set by setup only when the
+  channel has none, so the first provider connected keeps it. When two providers serve one channel
+  (SMS on Twilio or Telnyx), the tenant switches with `communicationConnectionDefault(id:)`
+  (`MakeConnectionDefaultAction`), which points every channel that connection carries at it.
+  `CommunicationConnection.default_for` lists the channels a connection is the default for. Only
+  new sends move: a reply stays on its conversation's connection.
 - `toAddress` reaches the person on an address that is not their first contact of that kind.
 - Email-only extras ride on the content: `Content::text($body)->withEmail(new EmailOptions(cc: ...,
   template: ..., leadId: ..., trackOpens: true))`. Ids and scalars only — it is stored on the request.
@@ -91,7 +104,7 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 | `Contracts/` — `CommunicationProvider`, `Transport`, `InboundSource`, `Provisioner` | the classes that implement them |
 | `Webhooks/ProcessCommunicationWebhookJob`, `Messages/Actions/ReceiveMessageAction` | signature check and payload parsing (`InboundSource`) |
 | `Connections/` — setup, claims, cleanup, shared registrations | vendor registration calls (`Provisioner`) |
-| channel rules that hold for any vendor (`Channels/Sms/Rules/BodyLength`) | anything that names the vendor |
+| channel rules that hold for any vendor (`Channels/Sms/Rules/`: `BodyLength`, and `OutboundText`, the checks every SMS transport runs before it calls its vendor) | anything that names the vendor |
 
 **This domain imports no `Kanvas\Connectors\*` class.** `CommunicationLayoutTest` fails CI on one.
 The two meet in `config/communication.php`, the same way `config/scribe.php` joins Scribe to its
@@ -125,6 +138,15 @@ when the company has no default connection for email — a connected provider al
 
 - `EmailComposer` turns a delivery into the email (subject, template, signature, copies) for every
   email transport. A transport only decides how it leaves; never compose in one.
+- The signature is built by `CompanyEmailSignature` from the company's own name, address, phone and
+  website, for the person named in `signatureUserId`; when the email asks for `companySignature`, the
+  company's agent user (`ai-agent-user-id`, a member of the company) signs for the agents and the
+  template gets `signature = false`, so a template must gate its own sign-off on `signature`. A company with several
+  lots keeps the `email_signature` setting (a map of lots keyed by tag slug, plus `default`): the lot
+  is the first tag of the email's lead that the map knows. The order is: the signature built from
+  the map, else the one built from the company's own address, phone and website, and only for a
+  company with neither, the one the person saved for themselves (`UserEmailSignature`). The
+  SalesAssist clients preview the built signature, so the cascade must not drift from theirs.
 - `MailTransport` sends in the delivery's own process (`notifyNow`), so the outcome on the ledger is
   the server's answer. It fixes the Message-ID itself: that is what a host's later events carry.
 - `'all'` channels reads chosen defaults only, so it never starts emailing through the built-in.
@@ -156,6 +178,14 @@ The pieces every provider would otherwise write again:
 | the integration row for a company served by app-level credentials | `Connections\Actions\EnsureProviderIntegrationAction` |
 | a lead for a conversation with none (type, source, receiver, pipeline) | `Guild\Leads\Actions\Communication\OpenLeadFromConversationAction` |
 | retiring the receivers and the responder rule from before the cutover | `RetireLegacyInboundAction`, then `Connection::candidateOwner()` / `handTo()` |
+| the URL a send names for its delivery statuses (the company's receiver, null while it has none) | `CommunicationReceivers::activeUrl()` |
+| an SMS transport's checks before it calls its vendor (body length, media cap, own number) | `Channels/Sms/Rules/OutboundText::check()` |
+| which SMS provider carries an agent's number (`agents.sms_config.provider`, none = Twilio) | `Agent::smsNumbersCarriedBy()` / `smsNumberForProvider()` in `accounts()` |
+
+**A second provider for a channel files under the same conversation as the first.** An SMS
+provider uses `SessionChannelService::createChannelSlug('sms', $theirNumber)` as its conversation
+slug and `sms:<number>` as its burst key, as Twilio and Telnyx both do, so a company that switches
+providers keeps each customer's history in one conversation.
 
 Nothing under `src/Domains/Communication` changes. If it has to, the contract is missing something:
 extend the contract, not the core.
@@ -177,6 +207,21 @@ provisioner point the vendor at the company's communication receiver, whose job 
 `ReceiveMessageAction` files the person, lead, consent and conversation the same way for all of them.
 It files under a cache lock on the vendor's message id (`filingLockKey()`), so a message handed over
 twice at once is filed once and the second delivery reads as a redelivery.
+
+## A removed address hides its channel
+
+`channels.is_public` (default 1) says whether a channel is offered as a place to send from. When a
+person's email or phone contact is removed (by hand, or by a CRM update that no longer carries it),
+`SyncContactChannelsVisibilityAction` sets the channels of that address to `is_public = 0`, and back
+to 1 when a contact with the address returns. Never deleted: the messages stay readable.
+
+- The channel is one per company and address, so it stays visible while any live contact in the
+  company still has the address (a second person, or the same number under another phone type).
+- A phone hides its SMS, WhatsApp and RespondIO channels together.
+- The server filters nothing and refuses nothing: `SocialChannel.is_public` is exposed and the client
+  leaves hidden channels out of its reply picker. `socialChannels(where:)` accepts `IS_PUBLIC`.
+- It hangs off `ContactObserver`, so a contact removed with a query-level delete hides nothing.
+  Remove contacts one model at a time, as `ManagesPeopleContacts::syncContactsForUpdate()` does.
 
 ## Who may write in: the sender policy
 
@@ -208,6 +253,22 @@ answers as the owning agent through `Communication::reply()`.
 - A turn that is refused (switched off, stale, no counterpart) is tagged `communication-<reason>` on
   the message and recorded as skipped with that reason. `$tries = 1`: a retry after a send would
   message the customer twice.
+- A customer-facing agent's reply is a decision, not the text it writes: only `send: true` goes out, a
+  decline is skipped with reason `agent_declined`, and an answer that is not a decision (asked twice) is
+  failed with `not_a_decision` and the lead's owner is told. See `AgentSendDecision` in
+  [Agents/CLAUDE.md](../Intelligence/Agents/CLAUDE.md). An agent that talks to staff is taken at its word.
+- A reaction to one of our texts is not a turn (`Support\MessageReaction`, reason `reaction`). A phone
+  sends a thumbs-up as a text that quotes ours (`Liked "…"`, `👍 to "…"`); answered like a message, the
+  agent read its own words coming back approved and replied as if to a person on staff. Both halves
+  have to hold: what stands in front of the quote is, whole, a phone's wording for a reaction (an emoji,
+  or a tapback phrase the class lists), and the quote is something we sent on that conversation. The
+  quote alone is not enough: `What do you mean by "…"` quotes us too. A wording the class does not know
+  is answered as a message, and so is a quote followed by more words: answering a reaction is a
+  nuisance, ignoring a customer's question is not.
+  Gmail mails a reaction as a reply: the emoji, then `<name> reacted via Gmail <link>`
+  (`MessageReaction::isEmailReaction()`). The wording is in the reader's language, so the match is the
+  emoji and the link's `emojireactionemail` tag, whole. A reaction that lands in the same burst as a
+  real reply is answered with it, once.
 - Every other channel that fires the event (Microsoft email) has no connection on its messages, so
   the activity skips it. A rule a tenant wrote on the event still hears every turn.
 - Ownership is read from the agent (`sms_config.phone_number`, `whatsapp_config.phone_number`) by the

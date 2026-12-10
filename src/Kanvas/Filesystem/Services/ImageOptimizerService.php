@@ -8,7 +8,10 @@ use Baka\Support\Str;
 use Exception;
 use Illuminate\Http\File;
 use Illuminate\Support\Facades\Log;
+use Imagick;
+use Intervention\Image\Decoders\NativeObjectDecoder;
 use Intervention\Image\Drivers\Imagick\Driver;
+use Intervention\Image\Format;
 use Intervention\Image\ImageManager;
 use Intervention\Image\Interfaces\ImageInterface;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -186,6 +189,45 @@ class ImageOptimizerService
         }
 
         return $filePath;
+    }
+
+    /**
+     * For bytes held in memory, not a file. JPEG because it is what every vision model takes and
+     * the one format a quality setting shrinks; transparency is flattened onto the driver's background
+     * and an animation keeps its first frame. Null when the bytes do not decode.
+     */
+    public static function shrinkBinaryToJpeg(string $binary, int $maxEdge, int $quality = 85): ?string
+    {
+        try {
+            return (string) self::decodeFirstFrame($binary)
+                ->scaleDown($maxEdge, $maxEdge)
+                ->encodeUsingFormat(Format::JPEG, quality: $quality, strip: true);
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * ImageMagick loads every frame of a blob before any can be dropped, and the policy's list-length
+     * cap refuses an animation of 128 frames or more outright. Only a path can name the frame to read.
+     */
+    private static function decodeFirstFrame(string $binary): ImageInterface
+    {
+        $path = tempnam(sys_get_temp_dir(), 'frame');
+
+        if ($path === false) {
+            throw new RuntimeException('Failed to create a temp file for the image');
+        }
+
+        try {
+            file_put_contents($path, $binary);
+
+            return self::manager()->decode(new Imagick($path . '[0]'), NativeObjectDecoder::class);
+        } finally {
+            @unlink($path);
+        }
     }
 
     /**

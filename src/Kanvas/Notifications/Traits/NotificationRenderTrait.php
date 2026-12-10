@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Exceptions\ModelNotFoundException;
+use Kanvas\Notifications\Interfaces\EmailSignature;
 use Kanvas\Notifications\Models\NotificationTypes;
 use Kanvas\Notifications\Support\PushTemplateParser;
 use Kanvas\Notifications\Support\UserEmailSignature;
@@ -72,7 +73,7 @@ trait NotificationRenderTrait
      * Exposed to the template as `user_signature` (already-rendered HTML, so `{{ user_signature|raw }}`);
      * getEmailContent() adds it when the template does not.
      */
-    public function setUserSignature(?UserEmailSignature $signature): self
+    public function setUserSignature(?EmailSignature $signature): self
     {
         if ($signature !== null) {
             $this->data['user_signature'] = $signature->toHtml();

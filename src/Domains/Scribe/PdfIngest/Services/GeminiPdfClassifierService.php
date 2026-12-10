@@ -6,21 +6,19 @@ namespace Kanvas\Scribe\PdfIngest\Services;
 
 use Baka\Http\SafeUrlFetcher;
 use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\Scribe\PdfIngest\Concerns\CreatesAiFileAttachments;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\DataTransferObject\PdfClassificationResult;
 use Kanvas\Scribe\PdfIngest\Enums\PdfIngestDocumentTypeEnum;
-use Kanvas\Scribe\PdfIngest\Exceptions\UnsupportedDocumentTypeException;
-use Laravel\Ai\Files\Document;
 use Override;
 use RuntimeException;
 use Throwable;
 
 /**
- * One structured multimodal call extracts and classifies a document, on the app's provider
- * (AgentProviderService::llmForApp(): Gemini unless the app is set to another) and then on the app's
+ * One structured multimodal call extracts and classifies a document, on the document reader
+ * (AgentProviderService::documentReadLlm(): Sonnet on Bedrock unless the app names another), then on the app's
  * fallback when that one cannot be reached.
  *
  * The bytes are fetched through SafeUrlFetcher and their type is read from them, never from `file_type`.
@@ -32,17 +30,10 @@ use Throwable;
  */
 class GeminiPdfClassifierService implements PdfClassifierServiceInterface
 {
+    use CreatesAiFileAttachments;
+
     /** A PO of a few hundred lines is returned whole in this one call: 60 seconds cut a 70-line PO off. */
     public const int DEFAULT_TIMEOUT_SECONDS = 180;
-
-    public const array SUPPORTED_MIME_TYPES = [
-        'application/pdf',
-        'image/jpeg',
-        'image/png',
-        'image/webp',
-        'image/heic',
-        'image/heif',
-    ];
 
     public function __construct(
         protected readonly ?string $modelOverride = null,
@@ -57,7 +48,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
         $mimeType = $this->resolveMimeType($bytes);
         $sent = sprintf('%s, %d bytes', $mimeType, strlen($bytes));
         $prompt = self::buildPrompt($hints);
-        $llm = AgentProviderService::llmForApp($pdf->app, $this->modelOverride);
+        $llm = AgentProviderService::documentReadLlm($pdf->app, $this->modelOverride);
 
         try {
             $response = StructuredRead::of(
@@ -135,7 +126,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
             )->promptOn(
                 $llm,
                 $prompt,
-                [Document::fromBase64(base64_encode($bytes), $mimeType)],
+                [$this->attachmentForMimeType($bytes, $mimeType)],
                 $this->timeoutSeconds,
             );
         } catch (Throwable $e) {
@@ -256,22 +247,6 @@ Payment status — drive the `payment_status_hint` field:
 Empty-string is acceptable for any extracted field that's not on the document. Do NOT invent
 values that aren't visible.
 PROMPT;
-    }
-
-    /**
-     * What the model is told the bytes are, read from the bytes. `file_type` is not evidence: a file
-     * attached by URL — every email attachment — takes it from the URL's extension, and Gemini answers
-     * a mislabelled document with a bare 400 INVALID_ARGUMENT (KANVAS-ECOSYSTEM-6CH).
-     */
-    protected function resolveMimeType(string $bytes): string
-    {
-        $mimeType = FilesystemServices::detectMimeTypeFromBytes($bytes);
-
-        if (! in_array($mimeType, self::SUPPORTED_MIME_TYPES, true)) {
-            throw new UnsupportedDocumentTypeException($mimeType);
-        }
-
-        return $mimeType;
     }
 
     protected function fetchPdfBytes(Filesystem $pdf): string

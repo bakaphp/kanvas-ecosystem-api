@@ -33,7 +33,7 @@ trait LogsEchoPayFailures
             return $e->toPaymentFailure();
         }
 
-        return new PaymentFailure(code: class_basename($e), message: $message ?? $e->getMessage());
+        return PaymentFailure::fromThrowable($e, $message);
     }
 
     protected function resolveErrorMessage(Throwable $e): string
@@ -60,9 +60,50 @@ trait LogsEchoPayFailures
         Payments $payment,
         Throwable $e,
         array $context,
-        ?string $errorMessage = null
+        ?string $errorMessage = null,
+        ?ConsumerAuthentication $consumerData = null
     ): void {
-        $payment->addLog('payment_error', $context, $this->paymentFailure($e, $errorMessage));
+        $isPostAuthorization = isset($context['context']);
+
+        $payment->addLog(
+            'payment_error',
+            $isPostAuthorization
+                ? $context
+                : [...$context, 'three_ds' => $this->threeDsContext($consumerData, $e)],
+            $this->paymentFailure($e, $errorMessage)
+        );
+    }
+
+    protected function threeDsContext(
+        ?ConsumerAuthentication $consumerData = null,
+        ?Throwable $error = null,
+        array $response = []
+    ): array {
+        $body = $error instanceof EchoPayException ? $error->getErrorBody() : $response;
+        $data = is_array($body['data'] ?? null) ? $body['data'] : $body;
+        $authentication = $consumerData?->toArray()
+            ?? (is_array($data['consumerAuthenticationInformation'] ?? null)
+                ? $data['consumerAuthenticationInformation']
+                : []);
+
+        return [
+            'veres_enrolled' => Str::trimmedScalarOrNull($authentication['veresEnrolled'] ?? null),
+            'directory_error_code' => Str::trimmedScalarOrNull($authentication['directoryServerErrorCode'] ?? null),
+            'directory_error_message' => Str::trimmedScalarOrNull(
+                $authentication['directoryServerErrorDescription'] ?? null
+            ),
+            'pares_status' => Str::trimmedScalarOrNull($authentication['paresStatus'] ?? null),
+            'trans_status_reason' => Str::trimmedScalarOrNull(
+                $authentication['transStatusReason'] ?? $authentication['signedParesStatusReason'] ?? null
+            ),
+            'authentication_result' => Str::trimmedScalarOrNull($authentication['authenticationResult'] ?? null),
+            'eci' => Str::trimmedScalarOrNull($authentication['eci'] ?? $authentication['eciRaw'] ?? null),
+            'decision_status' => Str::trimmedScalarOrNull($data['status'] ?? null),
+            'decision_reason' => Str::trimmedScalarOrNull($data['errorInformation']['reason'] ?? null),
+            'processor_response_code' => Str::trimmedScalarOrNull(
+                $data['processorInformation']['responseCode'] ?? null
+            ),
+        ];
     }
 
     protected function extractErrorsFromEnrollment(array $responseResult): array
@@ -98,6 +139,7 @@ trait LogsEchoPayFailures
                 'eci' => $consumerAuthentication->resolvedEci(),
                 'authentication_transaction_id' => $consumerAuthentication->authenticationTransactionId,
                 'request_id' => $enrollmentData['id'] ?? null,
+                'three_ds' => $this->threeDsContext($consumerAuthentication, response: $enrollmentData),
             ],
             new PaymentFailure(
                 code: Str::trimToNull($errors['code']),
@@ -110,7 +152,8 @@ trait LogsEchoPayFailures
         Payments $payment,
         string $stage,
         array $metadata,
-        PaymentFailure $failure
+        PaymentFailure $failure,
+        ?Throwable $error = null
     ): void {
         $payment->status = PaymentStatusEnum::FAILED->value;
         $payment->addMetadata($metadata);
@@ -123,6 +166,7 @@ trait LogsEchoPayFailures
                 'amount' => $payment->amount,
                 'stage' => $stage,
                 'error' => $failure->message,
+                'three_ds' => $this->threeDsContext(error: $error),
             ],
             $failure,
         );

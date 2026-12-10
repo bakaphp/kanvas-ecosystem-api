@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RecordCallOutcomeAction;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -38,10 +39,14 @@ use function Sentry\captureException;
  * call lands. Filing on the lead and person channels looks up a role under Bouncer's scope,
  * which the mutation sets to that app.
  *
- * Runs after capture, so the caller already has a person; a number with none is skipped, never
- * created here. The slug is the call's CallSid, so a re-sent call saves nothing twice (and uploads no
- * second file). A file the storage refuses is reported and left out: the message still saves. No Message
- * workflow fires: these are records of a call that already happened, not messages to answer.
+ * Runs after capture, so the caller usually has a person already. When they don't (capture failed
+ * or never ran), one is created from the number, so the call is never lost; only a withheld number,
+ * which names nobody, is skipped. When Kanvas placed the call for a named person (`$peopleId`), the
+ * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
+ * request (`$requestRef`) also tells them how it went. The slug is the call's CallSid, so a re-sent
+ * call saves nothing twice (and uploads no second file). A file the storage refuses is reported and
+ * left out: the message still saves. No Message workflow fires: these are records of a call that
+ * already happened, not messages to answer.
  * Best-effort: returns a structured result; never throws.
  */
 class RecordVoiceTranscriptAction
@@ -71,6 +76,9 @@ class RecordVoiceTranscriptAction
         private readonly array $actionItems = [],
         private readonly array $keyQuestions = [],
         private readonly array $topics = [],
+        private readonly ?int $peopleId = null,
+        private readonly ?string $requestRef = null,
+        private readonly ?string $outcome = null,
     ) {
     }
 
@@ -111,10 +119,17 @@ class RecordVoiceTranscriptAction
             return ['status' => 'skipped', 'reason' => 'nothing_said', 'saved' => 0];
         }
 
-        $people = VoiceCallerLookupService::find($this->agent->app, $company, $this->phone);
-        if ($people === null) {
-            return ['status' => 'skipped', 'reason' => 'no_contact', 'saved' => 0];
+        if (Str::phoneSearchTerms($this->phone) === []) {
+            return ['status' => 'skipped', 'reason' => 'no_caller_number', 'saved' => 0];
         }
+
+        $user = $company->getAiAgentUser() ?? $this->agent->user;
+        $people = VoiceCallerLookupService::resolve(
+            $this->agent->app,
+            $company,
+            $this->phone,
+            $this->peopleId
+        ) ?? new CreateVoiceCallerPeopleAction($this->agent, $this->phone, $user)->execute();
 
         $lead = LeadsRepository::getPeopleActiveLead($people);
         $saved = Message::query()
@@ -123,7 +138,6 @@ class RecordVoiceTranscriptAction
             ->exists();
 
         if (! $saved) {
-            $user = $company->getAiAgentUser() ?? $this->agent->user;
             $notes = $summary !== null ? implode("\n\n", [$summary, ...$this->sections()]) : null;
             $message = $this->createCallMessage(
                 $user,
@@ -147,12 +161,35 @@ class RecordVoiceTranscriptAction
             );
         }
 
+        // A call someone requested: they hear how it went (RecordCallOutcomeAction announces it once).
+        if ($this->requestRef !== null) {
+            new RecordCallOutcomeAction(
+                people: $people,
+                requestRef: $this->requestRef,
+                outcome: $this->callOutcome($summary),
+                summary: $summary,
+            )->execute();
+        }
+
         return [
             'status' => 'success',
             'people_id' => $people->getId(),
             'lead_id' => $lead?->getId(),
             'saved' => $saved ? 0 : 1,
         ];
+    }
+
+    /**
+     * Voicemail or answered: from the runtime's `outcome` when it sends one, else from the summary
+     * header, which ends with it (`[voice outbound <time> UTC, voicemail]`).
+     */
+    private function callOutcome(?string $summary): string
+    {
+        $voicemail = $this->outcome !== null
+            ? $this->outcome === 'voicemail'
+            : $summary !== null && str_contains($summary, ', voicemail]');
+
+        return $voicemail ? RecordCallOutcomeAction::VOICEMAIL : RecordCallOutcomeAction::ANSWERED;
     }
 
     /**

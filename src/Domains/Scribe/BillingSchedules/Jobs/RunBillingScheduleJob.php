@@ -16,7 +16,7 @@ use Kanvas\Scribe\BillingSchedules\Models\BillingSchedule;
 
 /**
  * Bills every period of one schedule that is due by $todayIso. A schedule that fell behind (the
- * scheduler was down, a paused schedule resumed) catches up one invoice per missed period, capped so
+ * scheduler was down) catches up one invoice per missed period, capped so
  * a misconfigured start date cannot flood a customer.
  */
 final class RunBillingScheduleJob implements ShouldQueue

@@ -49,20 +49,47 @@ trait ResolvesExpenseForTool
      */
     protected function resolveMyExpenseOrError(int $expenseId, int $callerUsersId): Expense|array
     {
+        return $this->resolveExpenseOfCallerOrError(
+            $expenseId,
+            static fn (Expense $expense): bool => (int) $expense->paid_by_users_id === $callerUsersId,
+        );
+    }
+
+    /**
+     * Filed OR paid by the caller. A company-card expense has no payer (`paid_by_users_id` stays null
+     * so nobody is owed for it), so the person who filed it is the only one it belongs to.
+     *
+     * @return Expense|array{status: string, message: string}
+     */
+    protected function resolveOwnExpenseOrError(int $expenseId, int $callerUsersId): Expense|array
+    {
+        return $this->resolveExpenseOfCallerOrError(
+            $expenseId,
+            static fn (Expense $expense): bool => in_array(
+                $callerUsersId,
+                [(int) $expense->users_id, (int) $expense->paid_by_users_id],
+                true
+            ),
+        );
+    }
+
+    /**
+     * @param callable(Expense): bool $isCallers
+     *
+     * @return Expense|array{status: string, message: string}
+     */
+    private function resolveExpenseOfCallerOrError(int $expenseId, callable $isCallers): Expense|array
+    {
         $result = $this->resolveExpenseOrError($expenseId);
 
-        if (is_array($result)) {
+        if (is_array($result) || $isCallers($result)) {
             return $result;
         }
 
-        if ((int) $result->paid_by_users_id !== $callerUsersId) {
-            return [
-                'status' => 'error',
-                'message' => "Expense {$expenseId} is not yours, so you cannot act on it. Tell the person it "
-                    . 'belongs to someone else and that nothing was changed.',
-            ];
-        }
-
-        return $result;
+        return [
+            'status' => 'error',
+            'message' => "Expense {$expenseId} is not yours, so you cannot act on it. Tell the person it "
+                . 'belongs to someone else and that nothing was changed.',
+        ];
     }
 }

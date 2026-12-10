@@ -53,7 +53,7 @@ class AdjustCustomerPoLinesTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'sales_order_id',
                 type: PropertyType::INTEGER,
-                description: 'The sales order id, as submit_customer_po returned it.',
+                description: 'The sales order id, as submit_customer_po or find_customer_order returned it.',
                 required: true,
             ),
             new ArrayProperty(

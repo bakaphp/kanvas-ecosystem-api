@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Communication\Messages\DataTransferObject\InboundMessage;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Mailgun\MailgunInbound;
 use Kanvas\Connectors\Twilio\TwilioInbound;
 use Kanvas\Social\Messages\DataTransferObject\BurstPolicy;
 use Tests\TestCase;
@@ -75,5 +76,24 @@ final class BurstPolicyFromCompanySettingsTest extends TestCase
         $this->assertSame(20, $policy->chainIdleSeconds);
         $this->assertSame(['sms:8095550199'], $policy->correlationKeys);
         $this->assertSame([90, 0], [$policy->maxSeconds, $policy->jitterSeconds]);
+    }
+
+    public function testEmailBurstsPerSenderOnAWiderWindowThanText(): void
+    {
+        $company = Companies::factory()->create();
+        $inbound = new InboundMessage(
+            provider: 'mailgun',
+            channel: ChannelTypeEnum::EMAIL,
+            inboundIdentity: 'sales@example.com',
+            from: 'tina@example.com',
+        );
+
+        $policy = new MailgunInbound()->burstPolicy($inbound, $company);
+
+        $this->assertSame(['email:tina@example.com'], $policy->correlationKeys);
+        $this->assertSame([30, 120, 0], [$policy->chainIdleSeconds, $policy->maxSeconds, $policy->jitterSeconds]);
+
+        $company->set('mailgun_burst_idle_seconds', 10);
+        $this->assertSame(10, new MailgunInbound()->burstPolicy($inbound, $company)->closeIdleSeconds);
     }
 }

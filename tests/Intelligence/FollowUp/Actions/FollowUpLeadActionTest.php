@@ -833,6 +833,71 @@ class FollowUpLeadActionTest extends TestCase
         $this->assertSame(0, $this->countMessagesOn($emailSession->channel, (string) $outcome->message));
     }
 
+    public function testAFollowUpHandsAThreadAnotherLeadOfThePersonOpenedToThePerson(): void
+    {
+        $lead = $this->seedLeadWithStageConfig($this->defaultStageConfig());
+        $this->seedSessionAndChannel($lead, 'sms');
+        $earlierLead = Lead::factory()
+            ->withAppAndCompany($this->testApp->getId(), $this->company->getId())
+            ->withPeopleId((int) $lead->people_id)
+            ->create();
+        $thread = $this->seedSmsChannelWithPriorOutbound($lead);
+        $thread->forceFill(['entity_namespace' => Lead::class, 'entity_id' => $earlierLead->getId()])
+            ->saveOrFail();
+
+        FollowUpAgentStub::configure(
+            shouldRespond: true,
+            advanceStage: false,
+            message: 'Hello Maria, still interested?',
+            reason: 'polite_check_in',
+        );
+
+        $outcome = new FollowUpLeadAction(
+            app: $this->testApp,
+            company: $this->company,
+            lead: $lead,
+            agent: $this->seedFollowUpAgent(),
+        )->execute();
+
+        $this->assertSame(FollowUpOutcomeKindEnum::SENT, $outcome->kind, $outcome->reason ?? '');
+        $thread->refresh();
+        $leadHistory = Channel::query()->where('slug', 'lead-channel-' . $lead->getId())->sole();
+
+        $this->assertSame(People::class, $thread->entity_namespace);
+        $this->assertSame((int) $lead->people_id, (int) $thread->entity_id);
+        $this->assertFalse($earlierLead->socialChannels()->whereKey($thread->getId())->exists());
+        $this->assertSame(1, $this->countMessagesOn($thread, 'Hello Maria, still interested?'));
+        $this->assertSame(1, $this->countMessagesOn($leadHistory, 'Hello Maria, still interested?'));
+    }
+
+    public function testAFollowUpLeavesAThreadItsOwnLeadOpenedWhereItIs(): void
+    {
+        $lead = $this->seedLeadWithStageConfig($this->defaultStageConfig());
+        $this->seedSessionAndChannel($lead, 'sms');
+        $thread = $this->seedSmsChannelWithPriorOutbound($lead);
+        $thread->forceFill(['entity_namespace' => Lead::class, 'entity_id' => $lead->getId()])->saveOrFail();
+
+        FollowUpAgentStub::configure(
+            shouldRespond: true,
+            advanceStage: false,
+            message: 'Hello Maria, still interested?',
+            reason: 'polite_check_in',
+        );
+
+        $outcome = new FollowUpLeadAction(
+            app: $this->testApp,
+            company: $this->company,
+            lead: $lead,
+            agent: $this->seedFollowUpAgent(),
+        )->execute();
+
+        $this->assertSame(FollowUpOutcomeKindEnum::SENT, $outcome->kind, $outcome->reason ?? '');
+        $thread->refresh();
+
+        $this->assertSame(Lead::class, $thread->entity_namespace);
+        $this->assertSame((int) $lead->getId(), (int) $thread->entity_id);
+    }
+
     public function testNonSmsFollowUpNeverCarriesTheSmsOptOutNotice(): void
     {
         $cfg = $this->defaultStageConfig();
@@ -2237,10 +2302,9 @@ class FollowUpLeadActionTest extends TestCase
 
     public function testInvalidJsonAgentResponseSkipsWithRawOutputInReason(): void
     {
-        // Agent returns non-JSON. AgentFollowUpResult::fromKernelResponse now
-        // throws a RuntimeException with the raw output truncated to 2000 chars.
-        // The action's try/catch reports + skips with 'agent_call_failed: ...'
-        // so the lead retries next tick (was: terminal exhaust on invalid JSON).
+        // An answer that is not a decision: AgentSendDecision::parse() throws with the raw output,
+        // and the action reports it and skips with 'agent_call_failed: ...' so the lead retries
+        // next tick.
         $cfg = $this->defaultStageConfig();
         $cfg['follow_up']['channels'] = [
             ['type' => 'sms', 'enabled' => true, 'template_name' => null],

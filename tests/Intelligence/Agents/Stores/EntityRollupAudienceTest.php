@@ -23,6 +23,7 @@ use NeuronAI\Chat\Messages\Message as Turn;
 use ReflectionClass;
 use Tests\TestCase;
 use Tests\Traits\MakesLeadConversations;
+use Tests\Traits\MakesLeadStatuses;
 
 /**
  * A customer-facing agent's history is the conversation with the customer. Real case: an AI Assist
@@ -33,6 +34,7 @@ final class EntityRollupAudienceTest extends TestCase
 {
     use DatabaseTransactions;
     use MakesLeadConversations;
+    use MakesLeadStatuses;
 
     private const string SMS = 'twilio-sms';
     private const string DRAFT = 'Here is a draft we can send her: Hi Jane, could you text a photo of the '
@@ -191,6 +193,89 @@ final class EntityRollupAudienceTest extends TestCase
         );
     }
 
+    /**
+     * Real case: a person said no on one lead, opened another a month later, and the agent asked to
+     * write the new lead's first message read the old conversation as this one and refused.
+     */
+    public function testAnEarlierLeadIsMarkedEvenWhenTheLeadInScopeHasNoMessagesYet(): void
+    {
+        Queue::fake();
+        $earlier = $this->makeLead();
+        $earlier->forceFill(['leads_status_id' => self::lostLeadStatusId()])->saveOrFail();
+        $inScope = $this->secondLeadOf($earlier);
+
+        $this->customerSays($earlier, 'Not interested in selling it.');
+        $this->agentSays($earlier, 'Understood.');
+
+        $this->assertSame(
+            [
+                'user | [Lead: ' . $earlier->title . ' · earlier lead #' . $earlier->getId() . ', Lost] '
+                    . 'Not interested in selling it.',
+                'assistant | Understood.',
+            ],
+            $this->read($earlier, currentLead: $inScope),
+        );
+    }
+
+    public function testWithALeadInScopeEveryMessageSaysWhichLeadItIsOn(): void
+    {
+        Queue::fake();
+        $first = $this->makeLead();
+        $first->forceFill(['leads_status_id' => self::lostLeadStatusId()])->saveOrFail();
+        $inScope = $this->secondLeadOf($first);
+        $later = $this->secondLeadOf($first);
+
+        $this->customerSays($first, 'Not interested in selling it.');
+        $this->customerSays($inScope, 'What would you give me for it now?');
+        $this->customerSays($later, 'Also looking for a van.');
+
+        $this->assertSame(
+            [
+                'user | [Lead: ' . $first->title . ' · earlier lead #' . $first->getId() . ', Lost] '
+                    . 'Not interested in selling it.',
+                'user | [Lead: Second deal (used) · this lead] What would you give me for it now?',
+                'user | [Lead: Second deal (used) · later lead #' . $later->getId() . ', '
+                    . $later->status()->first()->name . '] Also looking for a van.',
+            ],
+            $this->read($first, currentLead: $inScope),
+        );
+    }
+
+    public function testAnInternalAssistantKeepsThePlainLeadLabel(): void
+    {
+        Queue::fake();
+        $earlier = $this->makeLead();
+        $inScope = $this->secondLeadOf($earlier);
+
+        $this->customerSays($earlier, 'Not interested in selling it.');
+
+        $this->assertSame(
+            ['user | Not interested in selling it.'],
+            $this->read($earlier, includeInternal: true, currentLead: $inScope),
+            'one lead with messages is nothing to tell apart for a person on staff',
+        );
+
+        $this->customerSays($inScope, 'What would you give me for it now?');
+
+        $this->assertSame(
+            [
+                'user | [Lead: ' . $earlier->title . '] Not interested in selling it.',
+                'user | [Lead: Second deal (used)] What would you give me for it now?',
+            ],
+            $this->read($earlier, includeInternal: true, currentLead: $inScope),
+        );
+    }
+
+    public function testTheLeadInScopeOnItsOwnNeedsNoLabel(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $this->customerSays($lead, 'Yes');
+
+        $this->assertSame(['user | Yes'], $this->read($lead, currentLead: $lead));
+    }
+
     public function testAStoredReplyThatCarriesTheLabelIsReadWithoutIt(): void
     {
         Queue::fake();
@@ -216,7 +301,7 @@ final class EntityRollupAudienceTest extends TestCase
     /**
      * @return list<string> "role | content" per turn, without the tag that says who a user turn is from
      */
-    private function read(Lead $lead, bool $includeInternal = false): array
+    private function read(Lead $lead, bool $includeInternal = false, ?Lead $currentLead = null): array
     {
         $turns = new EntityRollupMessageStore(
             app: $lead->app,
@@ -224,6 +309,7 @@ final class EntityRollupAudienceTest extends TestCase
             user: auth()->user(),
             entity: $lead->people,
             includeInternal: $includeInternal,
+            currentLead: $currentLead,
         )->loadActive('thread');
 
         return array_map(

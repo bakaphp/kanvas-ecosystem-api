@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Chat;
 
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunNeuronChatAction;
 use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
@@ -20,6 +21,10 @@ use Tests\TestCase;
  */
 final class RunNeuronChatModelUnavailableTest extends TestCase
 {
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'intelligence', 'social'];
+
     public function testTheCallerIsToldWhyTheAgentHasNoModel(): void
     {
         $reply = $this->runTurn();

@@ -164,6 +164,15 @@ class Str extends IlluminateStr
     }
 
     /**
+     * Whether `$phone` is already strict E.164: a '+', a non-zero country code, 7 to 15 digits in all.
+     * toE164() formats; this checks, for a number a carrier will be asked to dial as is.
+     */
+    public static function isE164(?string $phone): bool
+    {
+        return preg_match('/^\+[1-9]\d{6,14}$/', (string) $phone) === 1;
+    }
+
+    /**
      * A value used literally inside a SQL LIKE pattern: its own `%` and `_` would otherwise match as
      * wildcards, so "my_app" also finds "my-app".
      */
@@ -181,6 +190,26 @@ class Str extends IlluminateStr
         $value = trim((string) $value);
 
         return $value === '' ? null : $value;
+    }
+
+    /**
+     * Compares keys however a form spells them: `Do_you_have_a_Co_Applicant_1` and
+     * `do-you-have-a-co-applicant1` are the same field.
+     */
+    public static function alphanumericLower(?string $value): string
+    {
+        return strtolower((string) preg_replace('/[^A-Za-z0-9]/', '', (string) $value));
+    }
+
+    /**
+     * What partner lead feeds send for a street they don't have, e.g. LendingTree's "Not Provided".
+     */
+    public static function isPlaceholderAddress(?string $value): bool
+    {
+        return (bool) preg_match(
+            '/^(?:not\s+(?:provided|available|applicable|given)|n\s*\/?\s*a|none|unknown|null|undefined|tbd)$/i',
+            rtrim(trim((string) $value), '. ')
+        );
     }
 
     /**
@@ -217,6 +246,11 @@ class Str extends IlluminateStr
         return self::trimToNull(is_string($value) ? $value : null);
     }
 
+    public static function trimmedScalarOrNull(mixed $value): ?string
+    {
+        return self::trimToNull(is_scalar($value) ? (string) $value : null);
+    }
+
     /**
      * Splits a comma-separated value into trimmed parts, dropping blanks — `"a, ,b"` → `['a', 'b']`.
      * The shape agent tools take for lists, since a tool schema can't safely declare an array of
@@ -247,6 +281,43 @@ class Str extends IlluminateStr
             array_map(static fn (mixed $email): string => trim(is_scalar($email) ? (string) $email : ''), $candidates),
             static fn (string $email): bool => filter_var($email, FILTER_VALIDATE_EMAIL) !== false
         ));
+    }
+
+    /**
+     * Curled and angled quotes as the plain ones, so text typed on a phone compares equal to the same
+     * text typed on a keyboard.
+     */
+    public static function straightenQuotes(string $value): string
+    {
+        return strtr($value, [
+            '“' => '"',
+            '”' => '"',
+            '„' => '"',
+            '«' => '"',
+            '»' => '"',
+            '‘' => "'",
+            '’' => "'",
+        ]);
+    }
+
+    /**
+     * Removes zero-width spaces, joiners and byte-order marks wherever they are: trim() and squish()
+     * only drop them at the ends. For comparing text, not for showing it, since an emoji made of
+     * several joined ones comes apart.
+     */
+    public static function stripZeroWidth(string $value): string
+    {
+        return (string) preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}]/u', '', $value);
+    }
+
+    /**
+     * A text without the dots or the ellipsis it ends with, to compare one that was cut short with
+     * the text it was cut from. Not `rtrim($value, '.…')`: that list is read as bytes, and the
+     * ellipsis ends with the byte "æ" and "Ц" end with, so they are cut in half.
+     */
+    public static function withoutTrailingEllipsis(string $value): string
+    {
+        return trim((string) preg_replace('/[\s.…]+$/u', '', $value));
     }
 
     /**

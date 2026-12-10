@@ -9,9 +9,9 @@ use Illuminate\Support\Facades\Notification;
 use Kanvas\ActionEngine\Engagements\Models\Engagement;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\FollowUp\Actions\FollowUpInvoiceAction;
-use Kanvas\Intelligence\FollowUp\DataTransferObject\AgentFollowUpResult;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\FollowUpOutcome;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpOutcomeKindEnum;
 use Kanvas\Intelligence\FollowUp\Services\InvoiceDunningComposer;
@@ -37,13 +37,13 @@ class InvoiceDunningTest extends DocumentDeliveryTestCase
 {
     /** @var list<array{step: int, opened: ?Carbon}> */
     public array $composed = [];
-    public AgentFollowUpResult $reply;
+    public AgentSendDecision $reply;
 
     protected function afterScribeSetUp(): void
     {
         parent::afterScribeSetUp();
 
-        $this->reply = new AgentFollowUpResult(shouldRespond: true, advanceStage: false, message: 'Hola Ana, le recordamos la factura.');
+        $this->reply = new AgentSendDecision(send: true, message: 'Hola Ana, le recordamos la factura.');
         $test = $this;
         app()->instance(InvoiceDunningComposer::class, new class ($test) extends InvoiceDunningComposer {
             public function __construct(private readonly InvoiceDunningTest $test)
@@ -56,7 +56,7 @@ class InvoiceDunningTest extends DocumentDeliveryTestCase
                 Agent $agent,
                 int $step,
                 ?Carbon $openedAt
-            ): AgentFollowUpResult {
+            ): AgentSendDecision {
                 $this->test->composed[] = ['step' => $step, 'opened' => $openedAt];
 
                 return $this->test->reply;
@@ -131,7 +131,7 @@ class InvoiceDunningTest extends DocumentDeliveryTestCase
     public function test_an_agent_that_declines_skips_without_spending_the_step(): void
     {
         [$invoice] = $this->sentInvoice();
-        $this->reply = new AgentFollowUpResult(shouldRespond: false, advanceStage: false, reason: 'they promised to pay Friday');
+        $this->reply = new AgentSendDecision(send: false, reason: 'they promised to pay Friday');
 
         $this->assertSame('agent: they promised to pay Friday', $this->runOn($invoice, '2026-07-12')->reason);
         $this->assertNull($invoice->refresh()->getFollowUpLastTemplate());

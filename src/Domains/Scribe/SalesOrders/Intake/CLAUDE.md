@@ -30,6 +30,16 @@ organization) and the ERP document are the seller's either way. `CustomerPoClien
 clients first, then the seller's other customers by a targeted query (a company can have 40,000 organizations:
 never load them to search).
 
+Who the PO is from is read off the email printed on it, then the sender's, then the printed name:
+- **An email names a customer** when it is the organization's own, on a domain the organization answers to, a
+  user of the linked company, or the email of a person on file for the organization
+  (`Organization::findByPersonEmail()`). An organization has several people and a PO carries one of theirs, so a
+  customer does not need an email of its own to be found.
+- **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
+- **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
+  Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+- A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
+
 The customer is the client's **Organization** on the seller's books, linked to its company through
 `organizations.linked_companies_id`. That link is the platform standard for "this organization is that company":
 read it with `Organization::linkedCompany` / `forLinkedCompany()` and write it only with
@@ -181,6 +191,18 @@ Getting to confirm:
 - **A line to add, change or remove.** `adjust_customer_po_lines`, never `update_customer_order`.
 - **A price or quantity.** Scribe's `resolve_po_difference` records how it was settled; the seller's own
   decision ("billed at our price") is an answer, with no written reply from the customer needed.
+- **Which price a line is billed at is an argument, never the answer's text.** `price: CUSTOMER` on
+  `resolveScribeSalesOrderDifference(s)` (`DifferencePriceEnum`, the tool's `price`) rewrites each named
+  `line_N_unit_price` line at `match.requested_each_price`, recomputes its total and the order's, and keeps ours in
+  `match.our_price` (all six decimals of the column); `OURS` puts a line billed at the customer's price back to
+  it and changes no other line, so a price answered again the other way never leaves the line and its answer
+  disagreeing. Only while the PO is Received. The written answer alone changed nothing:
+  SO-6 on beta was confirmed at our prices with every line saying "use customer price". A price of 0 is refused: a
+  PO printed with $0.00 (Shopify, no costs filled in) opens a price difference on every line and is not asking for
+  free goods. With no keys named, a price answer settles every open price difference and nothing else.
+  A quantity change re-prices the line through the matcher (at ours), so `AdjustCustomerPoLinesAction` bills a
+  line marked `price_billed = customer` at the customer's price again (`ChangesCustomerPoLines::billAtTheCustomersPrice()`).
+  A new way of rewriting a priced line does the same.
 - **Missing PO number or date.** The intake takes ours: the SO number, and the day it arrived
   (`RegisterCustomerPoAction(referenceFromSystem: true)`).
 

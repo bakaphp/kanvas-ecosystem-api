@@ -9,13 +9,13 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PostCodingChatMessageAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RelayMessageToSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RestartFactoryServerAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\AgentHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPrompt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\PermissionDecisionEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
@@ -48,10 +48,6 @@ class RunCodingChatAction
 
     private const string SWITCH_REQUEST = '/^\W*(?:please\s+|por\s+favor\s+)?'
         . '(?:open|switch|go|move|change|work|abre|abrir|ve|vamos|cambia|cambiar|trabaja)\b/iu';
-
-    private const array ALLOW_ONCE = ['yes', 'y', 'ok', 'once', 'allow', 'si', 'sí'];
-    private const array ALLOW_ALWAYS = ['always', 'siempre'];
-    private const array REJECT = ['no', 'n', 'reject', 'deny'];
 
     public function __construct(
         private readonly Agent $agent,
@@ -263,13 +259,12 @@ class RunCodingChatAction
     {
         $status = $live->harnessStatus();
 
-        return match ($status) {
-            HarnessStatusEnum::AWAITING_PERMISSION => $this->answerPermission($live, $text),
-            HarnessStatusEnum::AWAITING_ANSWER => $this->answerQuestion($live, $text),
-            HarnessStatusEnum::IDLE => $this->nextTurn($live, $text),
-            HarnessStatusEnum::RUNNING => $this->steer($live, $text),
-            default => 'The coding agent is busy (' . $status->value . '). Try again in a moment.',
-        };
+        if ($status === HarnessStatusEnum::IDLE) {
+            return $this->nextTurn($live, $text);
+        }
+
+        return new RelayMessageToSessionAction($live, $text, $this->transport)->execute()
+            ?? 'The coding agent is busy (' . $status->value . '). Try again in a moment.';
     }
 
     /**
@@ -295,7 +290,7 @@ class RunCodingChatAction
 
     private function nextTurn(AgentTaskSession $live, string $text): string
     {
-        $this->markRunning($live);
+        $live->markRunning();
 
         try {
             // A checkout opened without an instruction has no opencode session yet; the first message makes it.
@@ -314,83 +309,6 @@ class RunCodingChatAction
         PollHarnessSessionJob::dispatch($this->agent->app, $live->getId());
 
         return '⏳ On it.';
-    }
-
-    private function steer(AgentTaskSession $live, string $text): string
-    {
-        $this->harness($live)->steer($live, $text);
-
-        return 'Added to the current turn.';
-    }
-
-    private function answerPermission(AgentTaskSession $live, string $text): string
-    {
-        $harness = $this->harness($live);
-        $pending = $harness->poll($live)->permissions[0] ?? null;
-
-        if ($pending === null) {
-            return $this->steerPastAStaleWait($live, $text);
-        }
-
-        $decision = $this->decision($text);
-
-        if ($decision === null) {
-            return 'It is waiting for permission to run `' . $pending->describe() . '`. Reply **yes**, **always** or **no**.';
-        }
-
-        $harness->answerPermission($live, $pending->id, $decision);
-        $this->markRunning($live);
-
-        return match ($decision) {
-            PermissionDecisionEnum::ONCE => 'Allowed once.',
-            PermissionDecisionEnum::ALWAYS => 'Allowed for the rest of this chat.',
-            PermissionDecisionEnum::REJECT => 'Refused.',
-        };
-    }
-
-    private function answerQuestion(AgentTaskSession $live, string $text): string
-    {
-        $harness = $this->harness($live);
-        $question = $harness->poll($live)->questions[0] ?? null;
-
-        if ($question === null) {
-            return $this->steerPastAStaleWait($live, $text);
-        }
-
-        $harness->answerQuestion($live, $question->id, $text);
-        $this->markRunning($live);
-
-        return 'Answer sent.';
-    }
-
-    /**
-     * The row says the agent is waiting until the next poll tick, up to a minute after it was answered
-     * and moved on. A message landing in that gap is meant for the running turn, not to be dropped.
-     */
-    private function steerPastAStaleWait(AgentTaskSession $live, string $text): string
-    {
-        $this->markRunning($live);
-
-        return $this->steer($live, $text);
-    }
-
-    private function markRunning(AgentTaskSession $live): void
-    {
-        $live->status = HarnessStatusEnum::RUNNING->value;
-        $live->touchHeartbeat();
-        $live->saveOrFail();
-    }
-
-    private function decision(string $text): ?PermissionDecisionEnum
-    {
-        $word = mb_strtolower(trim($text, " \t\n\r\0\x0B.!"));
-
-        return match (true) {
-            in_array($word, self::ALLOW_ONCE, true) => PermissionDecisionEnum::ONCE,
-            in_array($word, self::ALLOW_ALWAYS, true) => PermissionDecisionEnum::ALWAYS,
-            in_array($word, self::REJECT, true) => PermissionDecisionEnum::REJECT,
-            default => null,
-        };
     }
 
     private function status(?AgentTaskSession $live): string

@@ -17,6 +17,7 @@ use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
@@ -135,6 +136,37 @@ final class SendMessageActionTest extends TestCase
         $this->assertTrue($onLeadHistory, 'on the lead\'s history');
         $this->assertTrue($alone->is($onPerson->entity(People::class)));
         $this->assertNull($onPerson->entity(Lead::class), 'a person with no lead stays on the person alone');
+    }
+
+    public function testASendHandsAConversationAnotherLeadOfThePersonOpenedToThePerson(): void
+    {
+        $this->useFakeProvider();
+        $this->defaultSmsConnection();
+        $person = $this->personWithCellphone('+18095550135');
+        $earlierLead = $this->leadOf($person);
+        $lead = $this->leadOf($person);
+        $conversation = Channel::create([
+            'apps_id' => $this->currentApp()->getId(),
+            'companies_id' => $this->currentCompany()->getId(),
+            'users_id' => auth()->user()->getId(),
+            'name' => 'Sms ' . $earlierLead->getId(),
+            'description' => 'Conversation with +18095550135',
+            'slug' => 'fake-18095550135',
+            'entity_namespace' => Lead::class,
+            'entity_id' => $earlierLead->getId(),
+        ]);
+
+        $message = $this->filedMessageOf(
+            $this->communication()->send($person, 'Your quote is ready', channels: ['sms'])
+        );
+
+        $conversation->refresh();
+
+        $this->assertTrue($lead->is($message->entity(Lead::class)), 'filed on the lead being worked');
+        $this->assertTrue($conversation->messages()->whereKey($message->getId())->exists());
+        $this->assertSame(People::class, $conversation->entity_namespace);
+        $this->assertSame($person->getId(), (int) $conversation->entity_id);
+        $this->assertFalse($earlierLead->socialChannels()->whereKey($conversation->getId())->exists());
     }
 
     public function testIdempotencyKeyDedupes(): void

@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Models;
 
+use Baka\Support\Str;
 use Baka\Traits\NoAppRelationshipTrait;
 use Baka\Traits\NoCompanyRelationshipTrait;
 use Baka\Traits\SoftDeletesTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
@@ -161,6 +163,12 @@ class Contact extends BaseModel
         );
     }
 
+    #[Override]
+    public function nervousSystemTenantOwner(): ?Model
+    {
+        return $this->people;
+    }
+
     public function type(): BelongsTo
     {
         return $this->belongsTo(
@@ -238,7 +246,7 @@ class Contact extends BaseModel
         // Every email type, not just the first: a `Primary Email` normalized by trim() alone dedups
         // case-sensitively, so "Snow@X.io" and "snow@x.io" are stored as two contacts for one address.
         if (self::isEmailType($contactsTypesId)) {
-            return strtolower(trim($value));
+            return Str::lowerTrim($value);
         }
 
         return trim($value);

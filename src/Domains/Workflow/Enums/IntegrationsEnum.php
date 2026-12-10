@@ -40,6 +40,7 @@ enum IntegrationsEnum: string
     case OFAC = 'ofac';
     case TEE_TIME = 'teetime';
     case TWILIO = 'twilio';
+    case TELNYX = 'telnyx';
     case MAILGUN = 'mailgun';
     case DEALERSOCKET = 'dealersocket';
     case SUPERCARROS = 'supercarros';
@@ -77,4 +78,6 @@ enum IntegrationsEnum: string
     case SHORTIO = 'shortio';
     case DHL = 'dhl';
     case READ_AI = 'read_ai';
+    case HUBSPOT = 'hubspot';
+    case BOOSTED_CRM = 'boosted_crm';
 }

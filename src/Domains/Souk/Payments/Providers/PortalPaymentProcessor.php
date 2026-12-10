@@ -184,7 +184,8 @@ class PortalPaymentProcessor
                     'echopay_error' => $e->getErrorBody(),
                     'echopay_error_timestamp' => now()->toIso8601String(),
                 ],
-                $e->toPaymentFailure()
+                $e->toPaymentFailure(),
+                $e
             );
 
             return [
@@ -205,7 +206,8 @@ class PortalPaymentProcessor
                     'enrollment_data' => $enrollmentData,
                     'error' => $errorMessage,
                 ],
-                $this->paymentFailure($e, $errorMessage)
+                $this->paymentFailure($e, $errorMessage),
+                $e
             );
 
             return [
@@ -267,7 +269,8 @@ class PortalPaymentProcessor
                     'echopay_error' => $e->getErrorBody(),
                     'echopay_error_timestamp' => now()->toIso8601String(),
                 ],
-                $e->toPaymentFailure()
+                $e->toPaymentFailure(),
+                $e
             );
 
             return [
@@ -288,7 +291,8 @@ class PortalPaymentProcessor
                     'enrollment_data' => $validatedData,
                     'error' => $errorMessage,
                 ],
-                $this->paymentFailure($e, $errorMessage)
+                $this->paymentFailure($e, $errorMessage),
+                $e
             );
 
             return [
@@ -473,12 +477,17 @@ class PortalPaymentProcessor
             $errorBody = $e->getErrorBody();
             $userMessage = $e->getUserMessage();
 
-            $this->logPaymentError($payment, $e, [
-                'error_type' => 'EchoPayException',
-                'error_message' => $errorMessage,
-                'error_body' => $errorBody,
-                'order_id' => $order->id,
-            ]);
+            $this->logPaymentError(
+                $payment,
+                $e,
+                [
+                    'error_type' => 'EchoPayException',
+                    'error_message' => $errorMessage,
+                    'error_body' => $errorBody,
+                    'order_id' => $order->id,
+                ],
+                consumerData: $consumerData
+            );
 
             $payment->status = PaymentStatusEnum::FAILED->value;
             $order->updateQuietly([
@@ -521,7 +530,8 @@ class PortalPaymentProcessor
                     'error_message' => $errorMessage,
                     'order_id' => $order->id,
                 ],
-                $errorMessage
+                $errorMessage,
+                $consumerData
             );
 
             $payment->status = PaymentStatusEnum::FAILED->value;
@@ -809,6 +819,8 @@ class PortalPaymentProcessor
                 'trace' => $e->getTraceAsString(),
             ];
         } catch (Throwable $e) {
+            report($e);
+
             $order->updateQuietly([
                 'status' => OrderStatusEnum::FAILED->value,
             ]);
@@ -816,6 +828,17 @@ class PortalPaymentProcessor
             $payment->updateQuietly([
                 'status' => PaymentStatusEnum::FAILED->value,
             ]);
+
+            $this->logPaymentError(
+                $payment,
+                $e,
+                [
+                    'order_id' => $order->id,
+                    'amount' => $payment->amount,
+                    'stage' => 'enrollment',
+                    'error' => $e->getMessage(),
+                ]
+            );
 
             $order->set(CustomFieldEnum::ECHO_PAY_PAYMENT_RESPONSE->value, $e->getMessage());
 

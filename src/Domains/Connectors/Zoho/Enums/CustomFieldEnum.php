@@ -26,6 +26,17 @@ enum CustomFieldEnum: string
     case ZOHO_DEAL_ID = 'ZOHO_DEAL_ID';
     case ZOHO_DEAL_FIELDS_MAP = 'ZOHO_DEAL_FIELDS_MAP';
     case ZOHO_DEAL_RAW = 'ZOHO_DEAL_RAW';
+
+    /**
+     * The lead's Zoho deal Amount and Closing_Date, so its funded outcome is readable from the lead.
+     */
+    case ZOHO_DEAL_AMOUNT = 'ZOHO_DEAL_AMOUNT';
+    case ZOHO_DEAL_CLOSING_DATE = 'ZOHO_DEAL_CLOSING_DATE';
+
+    /**
+     * Lead field => the deal note last appended to it, so a repeated deal webhook appends nothing.
+     */
+    case ZOHO_DEAL_APPENDED_NOTES = 'ZOHO_DEAL_APPENDED_NOTES';
     case ZOHO_MESSAGE_SYNC_FILES = 'ZOHO_MESSAGE_SYNC_FILES';
     case ZOHO_DEAL_SYNC_FILES = 'ZOHO_DEAL_SYNC_FILES';
     case ZOHO_DEAL_PULLED_ATTACHMENTS = 'ZOHO_DEAL_PULLED_ATTACHMENTS';
@@ -41,6 +52,13 @@ enum CustomFieldEnum: string
      * The create still sends it, because Zoho requires a stage on a new deal.
      */
     case ZOHO_DEAL_SKIP_STAGE_ON_UPDATE = 'ZOHO_DEAL_SKIP_STAGE_ON_UPDATE';
+
+    /**
+     * Company setting: an update to an existing Zoho lead never replaces a Description Zoho already has,
+     * for a company whose reps keep their notes there and never get them pulled back to Kanvas. An empty
+     * one is still filled, and the create still sends it.
+     */
+    case ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE = 'ZOHO_LEAD_SKIP_DESCRIPTION_ON_UPDATE';
 
     /**
      * Company maps of Zoho field => URL template, one per module. Placeholders: {zoho_lead_id},

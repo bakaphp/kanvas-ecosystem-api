@@ -85,6 +85,7 @@ use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use RuntimeException;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
+use Tests\Intelligence\Integration\Harness\Concerns\FakesHarnessTransport;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
 use Tests\Traits\SwitchesAppSetting;
@@ -97,6 +98,7 @@ class CodingChatTest extends TestCase
 {
     use CreatesTaskSessions;
     use DatabaseTransactions;
+    use FakesHarnessTransport;
     use MakesPlans;
     use SwitchesAppSetting;
 
@@ -1410,7 +1412,9 @@ class CodingChatTest extends TestCase
         $this->assertSame(LaunchStageEnum::WAITING_FOR_FACTORY, $run->launchStage());
         $this->assertSame(TaskStatusEnum::WAITING->value, $task->refresh()->status);
         $this->assertTrue($holder->refresh()->isLive(), 'the person\'s chat keeps its checkout');
-        $this->assertEmpty(array_filter($factory->commands, fn (string $command): bool => str_contains($command, "'release'")));
+        $this->assertEmpty(
+            array_filter($factory->commands, fn (string $command): bool => str_contains($command, "'release'"))
+        );
         Queue::assertPushed(
             LaunchCodingChatJob::class,
             fn (LaunchCodingChatJob $job): bool => $job->sessionId === $run->getId() && $job->delay !== null
@@ -2907,44 +2911,6 @@ class CodingChatTest extends TestCase
     private function user(): Users
     {
         return static::$cachedUser;
-    }
-
-    /**
-     * @param array<string, array<string, mixed>> $payloads path suffix => response
-     */
-    private function transport(array $payloads = []): HarnessTransport
-    {
-        $payloads += [
-            'message' => ['data' => [['type' => 'assistant', 'time' => ['created' => 1000], 'content' => []]]],
-            'permission' => ['data' => []],
-            'form' => ['data' => []],
-        ];
-
-        return new class ($payloads) implements HarnessTransport {
-            /** @var list<array{0: string, 1: string, 2: array<string, mixed>|null}> */
-            public array $requests = [];
-
-            /**
-             * @param array<string, array<string, mixed>> $payloads
-             */
-            public function __construct(
-                private readonly array $payloads,
-            ) {
-            }
-
-            #[Override]
-            public function request(
-                string $method,
-                string $path,
-                ?array $body = null,
-                int $timeout = 30
-            ): array {
-                $this->requests[] = [$method, $path, $body];
-                $route = basename((string) parse_url($path, PHP_URL_PATH));
-
-                return $this->payloads[$route] ?? [];
-            }
-        };
     }
 
     private function liveChatOnAMachine(Agent $agent, Session $chat, HarnessStatusEnum $status): AgentTaskSession

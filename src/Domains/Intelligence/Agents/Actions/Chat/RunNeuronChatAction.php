@@ -89,6 +89,8 @@ class RunNeuronChatAction
 
     private bool $endedOnToolBudget = false;
 
+    private bool $endedOnFallback = false;
+
     private AgentTurnTimingService $timing;
 
     /** @var list<string> */
@@ -179,20 +181,18 @@ class RunNeuronChatAction
                 continue;
             }
 
-            if (! $budget->admits($attachment, strlen($binary))) {
-                continue;
-            }
-
             $mimeType = FilesystemServices::detectMimeTypeFromBytes($binary);
 
             if ($this->handler instanceof BehavesAsKanvasAgent && $this->needsTranscript($this->handler, $mimeType)) {
-                $userMessage->addContent(new TextContent($this->voiceNoteText($this->handler, $binary, $mimeType)));
+                if ($budget->admits($attachment, strlen($binary))) {
+                    $userMessage->addContent(new TextContent($this->voiceNoteText($this->handler, $binary, $mimeType)));
+                }
 
                 continue;
             }
 
             $block = AttachmentDescriptionService::contentBlockFor($binary, $mimeType, allowStructuredText: $allowStructuredText);
-            if ($block !== null) {
+            if ($block !== null && $budget->admitsBlock($attachment, $block)) {
                 $userMessage->addContent($block);
             }
         }
@@ -291,6 +291,8 @@ class RunNeuronChatAction
                 report($e);
             }
 
+            $this->endedOnFallback = true;
+
             return $fallback;
         }
 
@@ -380,6 +382,14 @@ class RunNeuronChatAction
     public function executedToolCalls(): array
     {
         return $this->executedToolCalls;
+    }
+
+    /**
+     * True when the turn failed and its answer is the fallback copy, not anything the agent said.
+     */
+    public function endedOnFallback(): bool
+    {
+        return $this->endedOnFallback;
     }
 
     /**
@@ -691,7 +701,7 @@ class RunNeuronChatAction
 
         // Named, because the caller is often another agent or an app, and "a hiccup" sends it looking
         // everywhere but the agent's own model setup.
-        $unavailable = $this->modelUnavailable($e);
+        $unavailable = $this->causeOf($e, AgentModelUnavailableException::class);
 
         if ($unavailable !== null) {
             return 'I cannot answer right now: this agent has no AI model it can use. That is a setup problem, '
@@ -734,15 +744,7 @@ class RunNeuronChatAction
     {
         $bedrock = $this->causeOf($e, BedrockRuntimeException::class);
 
-        return $bedrock instanceof BedrockRuntimeException
-            && in_array($bedrock->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
-    }
-
-    private function modelUnavailable(Throwable $e): ?AgentModelUnavailableException
-    {
-        $cause = $this->causeOf($e, AgentModelUnavailableException::class);
-
-        return $cause instanceof AgentModelUnavailableException ? $cause : null;
+        return $bedrock !== null && in_array($bedrock->getStatusCode(), self::BEDROCK_SETUP_FAULT_STATUSES, true);
     }
 
     private function isDuplicateEntryError(Throwable $e): bool
@@ -753,7 +755,11 @@ class RunNeuronChatAction
     /**
      * The first exception of that class in the chain, the outermost first.
      *
-     * @param class-string<Throwable> $class
+     * @template T of Throwable
+     *
+     * @param class-string<T> $class
+     *
+     * @return T|null
      */
     private function causeOf(Throwable $e, string $class): ?Throwable
     {

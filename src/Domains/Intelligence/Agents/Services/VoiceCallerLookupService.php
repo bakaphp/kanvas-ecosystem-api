@@ -10,6 +10,8 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 
 /**
  * The person behind a caller's phone number. Every voice read and write resolves the caller here,
@@ -17,6 +19,53 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
  */
 class VoiceCallerLookupService
 {
+    /**
+     * The company user calling in from `$phone`: the one active member of the company in the app
+     * with that phone on their profile. Two members sharing the number name nobody, and neither
+     * does an unknown number. Only for inbound calls: on an outbound call the person on the line
+     * is the one being called, whoever's number it is.
+     */
+    public static function companyUser(AppInterface $app, Companies $company, string $phone): ?Users
+    {
+        $numbers = Str::phoneSearchTerms($phone);
+        if ($numbers === []) {
+            return null;
+        }
+
+        $users = UsersRepository::getActiveCompanyAppUsersByPhone($company, $app, $numbers)
+            ->limit(2)
+            ->get();
+
+        return $users->count() === 1 ? $users->first() : null;
+    }
+
+    /**
+     * The person a call is for. Kanvas names them when it placed the call for someone
+     * (`$peopleId`); that person is used when they belong to the agent's app and company and have
+     * the call's number, so a shared office or household number files the call on the person
+     * dialed, and an id from elsewhere can't file a call on anyone. Otherwise, or when there is no
+     * id, the number decides (find()).
+     */
+    public static function resolve(
+        AppInterface $app,
+        Companies $company,
+        string $phone,
+        ?int $peopleId = null
+    ): ?People {
+        $numbers = Str::phoneSearchTerms($phone);
+        if ($peopleId !== null && $peopleId > 0 && $numbers !== []) {
+            $named = PeoplesRepository::getByPhoneNumber($app, $company, $numbers)
+                ->whereKey($peopleId)
+                ->first();
+
+            if ($named !== null) {
+                return $named;
+            }
+        }
+
+        return self::find($app, $company, $phone);
+    }
+
     public static function find(AppInterface $app, Companies $company, string $phone): ?People
     {
         // A withheld caller id has no digits, and getByPhoneNumber() with no numbers matches everyone.

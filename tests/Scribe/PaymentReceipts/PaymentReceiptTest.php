@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\PaymentReceipts;
 
+use Baka\Http\SafeUrlFetcher;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Scribe\Banking\Actions\CreateBankAccountAction;
+use Kanvas\Scribe\Banking\DataTransferObject\BankAccount as BankAccountData;
 use Kanvas\Scribe\Invoices\Actions\AllocateInvoicePaymentAction;
 use Kanvas\Scribe\Invoices\Models\Invoice;
+use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
 use Kanvas\Scribe\PaymentReceipts\Enums\ConfigurationEnum;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\PaymentReceipts\Services\PaymentReceiptPdfService;
 use Kanvas\Scribe\Payments\Actions\CreateScribePaymentAction;
@@ -143,11 +148,145 @@ final class PaymentReceiptTest extends ScribeTestCase
         $this->assertStringContainsString('Recibo de pago # 0000001', $html);
         $this->assertStringContainsString('Printed Receipt Customer', $html);
         $this->assertStringContainsString('US$1,250.50XXXXX', $html);
-        $this->assertStringContainsString('mil doscientos cincuenta con 50/100', $html);
+        $this->assertStringContainsString('mil doscientos cincuenta dólares con 50/100', $html);
         $this->assertStringContainsString("Pago facts. No. {$first->invoice_number}, {$second->invoice_number}", $html);
         $this->assertStringContainsString('Transferencia', $html);
-        $this->assertStringContainsString('20/11/2026', $html);
+        $this->assertStringContainsString('20 de noviembre de 2026', $html);
+        $this->assertStringContainsString('Transferencia nacional', $html);
         $this->assertStringContainsString('Test Bank', $html);
+    }
+
+    public function test_the_breakdown_starts_with_the_receiving_bank_and_names_the_number_by_how_it_was_paid(): void
+    {
+        $customer = $this->seedTestOrganization('Breakdown Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+        $receipt = $this->issue($payment, instrumentNumber: 'REF-889');
+
+        $html = new PaymentReceiptPdfService($receipt)->render();
+
+        $this->assertLessThan(strpos($html, 'Forma de pago'), strpos($html, 'Banco receptor'));
+        $this->assertStringContainsString('Banco BHD', $html);
+        $this->assertStringContainsString('Número de referencia', $html);
+        $this->assertStringContainsString('REF-889', $html);
+
+        $payment->method = PaymentMethodEnum::CHECK;
+        $payment->save();
+        $this->assertStringContainsString('Cheque No.', new PaymentReceiptPdfService($receipt->refresh())->render());
+
+        $payment->method = PaymentMethodEnum::CASH;
+        $payment->save();
+        $cash = new PaymentReceiptPdfService($receipt->refresh())->render();
+        $this->assertStringContainsString('Efectivo', $cash);
+        $this->assertStringNotContainsString('REF-889', $cash);
+    }
+
+    public function test_the_header_shows_the_logo_alone_and_the_company_name_only_without_a_logo(): void
+    {
+        $customer = $this->seedTestOrganization('Header Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+        $receipt = $this->issue($payment);
+
+        $this->assertStringContainsString('class="issuer-name"', new PaymentReceiptPdfService($receipt)->render());
+
+        $this->company->addFile(
+            $this->createFilesystemRow(extension: 'png', fileType: 'image/png'),
+            'photo'
+        );
+        SafeUrlFetcher::fake(fn (): string => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='));
+
+        $withLogo = new PaymentReceiptPdfService($receipt->fresh())->render();
+
+        $this->assertStringContainsString('<img class="logo"', $withLogo);
+        $this->assertStringNotContainsString('class="issuer-name"', $withLogo);
+    }
+
+    public function test_a_bank_transfer_says_whether_it_was_national_or_international(): void
+    {
+        $customer = $this->seedTestOrganization('Scope Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+
+        try {
+            $this->issue($payment, transferScope: null);
+            $this->fail('A bank transfer receipt with no national or international must be refused.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('national or international', $e->getMessage());
+        }
+
+        $receipt = $this->issue($payment, transferScope: TransferScopeEnum::INTERNATIONAL);
+
+        $this->assertSame(TransferScopeEnum::INTERNATIONAL, $receipt->transfer_scope);
+        $this->assertStringContainsString(
+            'Transferencia internacional',
+            new PaymentReceiptPdfService($receipt)->render()
+        );
+    }
+
+    public function test_a_cheque_needs_no_transfer_type_and_the_date_is_the_payments_when_none_is_given(): void
+    {
+        $customer = $this->seedTestOrganization('Cheque Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+        $payment->method = PaymentMethodEnum::CHECK;
+        $payment->payment_date = Carbon::parse('2026-11-16');
+        $payment->save();
+
+        $receipt = $this->issue($payment, transferScope: TransferScopeEnum::NATIONAL);
+        $html = new PaymentReceiptPdfService($receipt)->render();
+
+        $this->assertNull($receipt->transfer_scope);
+        $this->assertStringContainsString('Cheque No.', $html);
+        $this->assertStringContainsString('16 de noviembre de 2026', $html);
+        $this->assertStringNotContainsString('Transferencia', $html);
+    }
+
+    public function test_a_receipt_with_no_receiving_bank_is_refused_and_spends_no_number(): void
+    {
+        $customer = $this->seedTestOrganization('No Bank Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+
+        try {
+            $this->issue($payment, receivingBank: null);
+            $this->fail('A receipt with no receiving bank must be refused.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('ask which bank', $e->getMessage());
+        }
+
+        $this->assertFalse(PaymentReceipt::query()->where('payment_id', $payment->getId())->exists());
+        $this->assertSame('0000001', $this->issue($payment)->receipt_number);
+    }
+
+    public function test_the_receiving_bank_comes_from_the_payments_bank_account_when_none_is_given(): void
+    {
+        $customer = $this->seedTestOrganization('Account Bank Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+        $payment->bank_account_id = new CreateBankAccountAction(
+            data: new BankAccountData(
+                app: $this->kanvasApp,
+                company: $this->company,
+                account_name: 'Receipts account',
+                gl_account_id: $this->accountIdBySubType(AccountSubTypeEnum::CASH_CHECKING),
+                currency: 'USD',
+                institution_name: 'Banco Popular',
+                source: 'kanvas',
+            ),
+            user: static::$cachedUser,
+        )->execute()->getId();
+        $payment->save();
+
+        $this->assertSame('Banco Popular', $this->issue($payment, receivingBank: null)->receiving_bank);
+    }
+
+    public function test_the_person_named_for_this_receipt_beats_the_company_default(): void
+    {
+        $this->company->set(ConfigurationEnum::RECEIVED_BY->value, 'Company Default');
+        $customer = $this->seedTestOrganization('Receiver Receipt Customer');
+        $named = $this->issue(
+            $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0)),
+            receivedBy: 'Test Receiver'
+        );
+        $default = $this->issue($this->clearedPayment(50.0, $this->issueTestInvoice($customer, 50.0)));
+
+        $this->assertSame('Test Receiver', $named->received_by);
+        $this->assertSame('Company Default', $default->received_by);
     }
 
     public function test_a_peso_receipt_is_labelled_rd(): void
@@ -161,14 +300,34 @@ final class PaymentReceiptTest extends ScribeTestCase
         $html = new PaymentReceiptPdfService($receipt)->render();
 
         $this->assertStringContainsString('RD$2,500.00XXXXX', $html);
-        $this->assertStringContainsString('dos mil quinientos con 00/100', $html);
+        $this->assertStringContainsString('dos mil quinientos pesos con 00/100', $html);
+    }
+
+    public function test_the_footer_gives_the_address_then_the_phone_and_the_contact_email(): void
+    {
+        $this->company->forceFill([
+            'address' => 'Test Street 1, Test City',
+            'phone' => '809-000-0000',
+            'email' => 'receipts@example.test',
+        ])->save();
+        $customer = $this->seedTestOrganization('Footer Receipt Customer');
+        $receipt = $this->issue($this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0)));
+
+        $html = new PaymentReceiptPdfService($receipt->refresh())->render();
+
+        $this->assertStringContainsString('Test Street 1, Test City', $html);
+        $this->assertStringContainsString('Teléfono: 809-000-0000', $html);
+        $this->assertStringContainsString('contacto: <a href="mailto:receipts@example.test">', $html);
     }
 
     private function issue(
         Payment $payment,
+        ?string $receivingBank = 'Banco BHD',
+        ?TransferScopeEnum $transferScope = TransferScopeEnum::NATIONAL,
         ?string $payerBank = null,
         ?string $instrumentNumber = null,
         ?Carbon $instrumentDate = null,
+        ?string $receivedBy = null,
     ): PaymentReceipt {
         return new CreatePaymentReceiptAction(
             new PaymentReceiptData(
@@ -176,9 +335,12 @@ final class PaymentReceiptTest extends ScribeTestCase
                 company: $this->company,
                 user: static::$cachedUser,
                 payment: $payment,
+                receivingBank: $receivingBank,
+                transferScope: $transferScope,
                 payerBank: $payerBank,
                 instrumentNumber: $instrumentNumber,
                 instrumentDate: $instrumentDate,
+                receivedBy: $receivedBy,
             )
         )->execute();
     }

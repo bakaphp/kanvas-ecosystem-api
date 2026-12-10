@@ -47,6 +47,12 @@ class RunIntegrationImportJob implements ShouldQueue
     {
         $this->overwriteAppService($this->run->app);
 
+        if ($this->run->wasCancelled()) {
+            $this->forgetItemsFrom($this->chunkNumber());
+
+            return;
+        }
+
         // Disconnecting can delete the row needed to build the importer.
         if (! $this->stillImportable()) {
             $this->forgetItemsFrom($this->chunkNumber());
@@ -60,7 +66,11 @@ class RunIntegrationImportJob implements ShouldQueue
 
         if ($importer instanceof SingleRunImporter) {
             $this->run->markRunning(null);
-            $this->run->complete($importer->run($options));
+            $summary = $importer->run($options);
+
+            if (! $this->run->wasCancelled()) {
+                $this->run->complete($summary);
+            }
 
             return;
         }
@@ -70,6 +80,10 @@ class RunIntegrationImportJob implements ShouldQueue
         }
 
         $items = $this->offset === 0 ? $this->listItems($importer, $options) : $this->cachedChunk();
+
+        if ($items === null) {
+            return;
+        }
 
         $chunk = new ImportChunkResult();
         foreach ($items as $index => $item) {
@@ -97,6 +111,10 @@ class RunIntegrationImportJob implements ShouldQueue
 
     public function failed(Throwable $exception): void
     {
+        if ($this->run->wasCancelled()) {
+            return;
+        }
+
         $this->run->fail($exception->getMessage());
     }
 
@@ -124,10 +142,15 @@ class RunIntegrationImportJob implements ShouldQueue
     /**
      * The run is marked finished before completed() runs, so a follow-up import it starts is not
      * blocked by this one. A follow-up that blows up is reported, but the records are already in, so
-     * the run stays completed and says what went wrong.
+     * the run stays completed and says what went wrong. A run cancelled during its last chunk stays
+     * cancelled and starts no follow-up.
      */
     private function complete(ChunkedImporter $importer): void
     {
+        if ($this->run->wasCancelled()) {
+            return;
+        }
+
         $this->run->complete();
 
         try {
@@ -153,11 +176,16 @@ class RunIntegrationImportJob implements ShouldQueue
 
     /**
      * Each chunk is cached under its own key so a continuation unserialises its 100 records, not the
-     * whole list. The first chunk is imported straight from memory and never cached.
+     * whole list. The first chunk is imported straight from memory and never cached. Null when the run
+     * was cancelled while the external system was listing, which can take minutes.
      */
-    private function listItems(ChunkedImporter $importer, array $options): array
+    private function listItems(ChunkedImporter $importer, array $options): ?array
     {
         $chunks = array_chunk($importer->list($options), self::CHUNK_SIZE);
+
+        if ($this->run->wasCancelled()) {
+            return null;
+        }
 
         foreach (array_slice($chunks, 1, preserve_keys: true) as $number => $chunk) {
             Cache::put($this->chunkKey($number), $chunk, now()->addHours(self::ITEMS_TTL_HOURS));

@@ -14,9 +14,11 @@ Per-connector `CLAUDE.md` (load when working in that connector's tree):
 - [`RespondIO/CLAUDE.md`](RespondIO/CLAUDE.md) — a Communication provider: the workspace as one account and how it is keyed, why the webhook cannot be registered by API and how the old receiver is adopted, which events go through the shared pipeline, and the send order.
 - [`Twilio/CLAUDE.md`](Twilio/CLAUDE.md) — a Communication provider (implements the domain's contracts, named in `config/communication.php`). Inbound SMS/MMS: the consent halt, the shared burst debounce and its
   config table, why nothing in the webhook replies, and the support-mode delayed turn.
+- [`Telnyx/CLAUDE.md`](Telnyx/CLAUDE.md) — a Communication provider interchangeable with Twilio for SMS/MMS: switching a company with `communicationConnectionDefault`, `sms_config.provider` deciding which provider carries an agent's number, the messaging profile as the shared inbound resource, the Ed25519 signature, and what Twilio does that Telnyx does not yet.
 - [`SalesAssist/CLAUDE.md`](SalesAssist/CLAUDE.md) — dealer CRM lead notes (VinSolution, Elead, Reynolds, DealerSocket, DriveCentric): the two
   note-writing activities and which messages each one handles, why a company sees no conversation notes (missing comment
   rule, or the Message → Lead row-order bug), how to wire the comment rule without double notes, and the lookup query.
+- [`BoostedCrm/CLAUDE.md`](BoostedCrm/CLAUDE.md) — sends a form submission to a Boosted CRM (Zoho function) webhook: the rule condition picks the leads, the payload mapping and the per-company setup.
 - [`Zoho/CLAUDE.md`](Zoho/CLAUDE.md) — client setup recipe for a Zoho-scheduled campaign sent by a Kanvas agent: the campaign/step/template key mapping, pipeline and stage config, the receiver, the Deluge function, cut-over order and every stop reason.
 - [`InAppPurchase/CLAUDE.md`](InAppPurchase/CLAUDE.md) — App Store and Google Play subscriptions: the rules every entry point (purchase mutation, both webhooks) shares — staleness, who moves `ends_at`, refunds, preference changes, ownership, the bundle check, the purchase lock — and the app settings each store needs.
 - [`Yusen/CLAUDE.md`](Yusen/CLAUDE.md) — 3PL Item Balance XML → discrepancy report: the exact POST Yusen makes (multipart vs raw body), why the connector writes no stock (a per-source warehouse double-counts `Variants::setTotalQuantity()`), the lot-summing assumption and its `multi_record_items` tripwire, and the synthetic-fixture rule.
@@ -110,8 +112,9 @@ Two rules that are not obvious:
   `attachToBurst()` / `armBurstClose()` itself instead of `fileIntoBurst()` — see
   `WaSender\Actions\BaseInboundMessageAction::fileIntoBurstWithMedia()`.
 
-Email is the deliberate exception: it has real RFC threading headers (`In-Reply-To`/`References`) and
-does not need a time-based debounce.
+Email debounces too (`MailgunInbound::burstPolicy()`, keyed on the sender, 30 s idle / 120 s max,
+tunable as `mailgun_burst_*_seconds`). Threading headers say which conversation a mail belongs to, not
+which mails are one turn: a reply and the Gmail reaction under it arrive in the same second.
 
 ### A connector must not own a model or a table the platform reads
 

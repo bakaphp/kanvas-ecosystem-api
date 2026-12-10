@@ -18,13 +18,22 @@ final class LeadLabel
     private const string AT_LINE_START = '/^((?:[ \t]*<[a-z][^>\r\n]*>)*[ \t]*)'
         . '(?:\[Lead: (?:[^\[\]\r\n]|\[[^\[\]\r\n]*\])*+\][ \t]*)++/mi';
 
-    public static function for(string $leadTitle): string
+    /**
+     * @param string $which what tells this lead from the person's others when a turn has one in scope
+     *                      ("this lead", "earlier lead #12, Lost"): two leads of a person often share a
+     *                      title, and a title says nothing about which one the conversation is on now
+     */
+    public static function for(string $leadTitle, string $which = ''): string
     {
         // A bracket or line break in the title would end the label early and leave the rest of the
         // title behind when it is stripped.
         $title = trim(str_replace(['[', ']', "\r", "\n"], ['(', ')', ' ', ' '], $leadTitle));
 
-        return $title === '' ? '' : "[Lead: {$title}] ";
+        if ($title === '') {
+            return '';
+        }
+
+        return $which === '' ? "[Lead: {$title}] " : "[Lead: {$title} · {$which}] ";
     }
 
     public static function strip(string $text): string

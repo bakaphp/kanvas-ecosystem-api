@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunNeuronChatAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
 use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
 use NeuronAI\Chat\Messages\ContentBlocks\AudioContent;
 use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
@@ -17,6 +18,7 @@ use NeuronAI\Chat\Messages\ContentBlocks\FileContent;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
 use NeuronAI\Chat\Messages\Message;
+use Tests\Intelligence\Concerns\MakesTestImages;
 use Tests\Stubs\Intelligence\CapturingNeuronAgentStub;
 use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\HearingCapturingNeuronAgentStub;
@@ -30,6 +32,7 @@ use Tests\TestCase;
 class RunNeuronChatAttachmentTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesTestImages;
 
     /** @var list<string> */
     private array $tempFiles = [];
@@ -153,6 +156,46 @@ class RunNeuronChatAttachmentTest extends TestCase
         $this->assertNotNull($audio, 'A model that can listen gets the audio itself');
         $this->assertSame('audio/x-wav', $audio->mediaType);
         $this->assertNull($this->firstTextContaining($blocks, 'Transcript:'));
+    }
+
+    /** An AP agent on Slack told a teammate a receipt photo was too large to open, though it shrinks to ~1 MB. */
+    public function testAPhotoOverTheTurnBudgetIsShrunkAndSentNotSkipped(): void
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+
+        $agentType = AgentType::factory()
+            ->withAppId($app->getId())
+            ->create(['provider' => 'neuron', 'handler' => CapturingNeuronAgentStub::class]);
+
+        $agent = Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['agent_type_id' => $agentType->getId()]);
+
+        $handler = new CapturingNeuronAgentStub();
+        $handler->setConfiguration(agent: $agent, user: $user);
+
+        $photo = $this->noisePng(2200, 1700);
+        $this->assertGreaterThan(AttachmentBudgetService::MAX_TURN_BYTES, strlen($photo));
+
+        new RunNeuronChatAction(
+            agent: $agent,
+            session: null,
+            message: 'here is the receipt',
+            app: $app,
+            user: $user,
+            handler: $handler,
+            media: [$this->writeTempFile('png', $photo)],
+        )->execute();
+
+        $blocks = $this->capturedBlocks($handler);
+
+        $image = $this->firstOfType($blocks, ImageContent::class);
+        $this->assertNotNull($image, 'The photo must reach the model');
+        $this->assertSame('image/jpeg', $image->mediaType);
+        $this->assertNull($this->firstTextContaining($blocks, 'too large'));
     }
 
     public function testUnsupportedAttachmentTypeIsSkipped(): void

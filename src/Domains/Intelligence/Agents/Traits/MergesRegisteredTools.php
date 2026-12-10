@@ -8,9 +8,12 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Connectors\Mcp\Services\McpConnectionService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\AgentBrowserProfile;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesToolDependencies;
+use Kanvas\Intelligence\Agents\Contracts\RequiresAgentBrowser;
 use Kanvas\Intelligence\Agents\Contracts\RequiresMcpConnection;
+use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
@@ -87,7 +90,7 @@ trait MergesRegisteredTools
         $baseline = array_map(fn (object $tool): object => $this->fillKanvasContext($tool), $baseline);
         $baseline = array_values(array_filter(
             $baseline,
-            fn (object $tool): bool => $this->keepIfSystemAgent($tool, $agent) !== null,
+            fn (object $tool): bool => $this->keepForAgent($tool, $agent) !== null,
         ));
 
         if ($agent === null) {
@@ -287,7 +290,7 @@ trait MergesRegisteredTools
 
         $ctor = new ReflectionClass($handlerClass)->getConstructor();
         if ($ctor === null || $ctor->getNumberOfParameters() === 0) {
-            return $this->keepIfSystemAgent($this->keepIfConnected($this->fillKanvasContext(new $handlerClass())));
+            return $this->keepForAgent($this->keepIfConnected($this->fillKanvasContext(new $handlerClass())));
         }
 
         $candidates = $this->dependencyCandidates();
@@ -308,7 +311,7 @@ trait MergesRegisteredTools
             }
         }
 
-        return $this->keepIfSystemAgent($this->keepIfConnected($this->fillKanvasContext(new $handlerClass(...$args))));
+        return $this->keepForAgent($this->keepIfConnected($this->fillKanvasContext(new $handlerClass(...$args))));
     }
 
     /**
@@ -333,6 +336,26 @@ trait MergesRegisteredTools
         $agent ??= $this->firstCandidateOfType($this->dependencyCandidates(), Agent::class);
 
         return $agent instanceof Agent && $agent->conversesWithUser() ? $tool : null;
+    }
+
+    /**
+     * Every filter that depends on who the agent is, in one place: the baseline and both registry paths
+     * apply the same set, so a new one cannot reach two of them and miss the third.
+     */
+    private function keepForAgent(?object $tool, ?Agent $agent = null): ?object
+    {
+        return $this->keepIfBrowser($this->keepIfSystemAgent($tool, $agent), $agent);
+    }
+
+    private function keepIfBrowser(?object $tool, ?Agent $agent = null): ?object
+    {
+        if (! $tool instanceof RequiresAgentBrowser) {
+            return $tool;
+        }
+
+        $agent ??= $this->firstCandidateOfType($this->dependencyCandidates(), Agent::class);
+
+        return $agent instanceof Agent && AgentBrowserProfile::of($agent) !== null ? $tool : null;
     }
 
     /**
@@ -419,6 +442,9 @@ trait MergesRegisteredTools
             $human = method_exists($this, 'requestingHuman')
                 ? $this->requestingHuman()
                 : (property_exists($this, 'user') ? $this->user : null);
+            if ($tool instanceof RequiresPersonPresent) {
+                $human = method_exists($this, 'personAtKeyboard') ? $this->personAtKeyboard() : null;
+            }
 
             if ($human instanceof Users) {
                 $tool->forConversationHuman($human);

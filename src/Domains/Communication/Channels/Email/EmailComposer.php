@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Channels\Email;
 
+use Illuminate\Database\Eloquent\Model;
 use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
@@ -11,12 +12,16 @@ use Kanvas\Communication\Messages\DataTransferObject\InboundTurn;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Notifications\Interfaces\EmailSignature;
+use Kanvas\Notifications\Support\CompanyEmailSignature;
 use Kanvas\Notifications\Support\MarkdownEmailRenderer;
 use Kanvas\Notifications\Support\UserEmailSignature;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Repositories\TemplatesRepository;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 
 /**
  * Turns a delivery's content into the email itself, the same for every email transport: the subject,
@@ -37,6 +42,14 @@ final class EmailComposer
     public const string REPLY_TEMPLATE = 'agent-email-response';
 
     public readonly EmailOptions $options;
+
+    private ?EmailSignature $signature = null;
+
+    private bool $signatureResolved = false;
+
+    private ?Lead $lead = null;
+
+    private bool $leadResolved = false;
 
     public function __construct(
         private readonly Delivery $delivery,
@@ -72,16 +85,35 @@ final class EmailComposer
         return $messageId !== null ? Message::query()->find($messageId) : null;
     }
 
-    public function signature(): ?UserEmailSignature
+    /**
+     * The signature is built from the company's data (CompanyEmailSignature) for the named user, or
+     * for the company's agents' signer when the email asks for the company's sign-off. A company that
+     * keeps the lots map signs for the lot the lead's tags name; one without it signs from its own
+     * address, phone and website. Only a company with neither falls to the signature the named user
+     * saved for themselves, and to the built one again when they saved none.
+     */
+    public function signature(): ?EmailSignature
     {
-        if ($this->options->signatureUserId === null) {
-            return null;
+        if ($this->signatureResolved) {
+            return $this->signature;
         }
 
-        return UserEmailSignature::fromUser(
-            Users::query()->find($this->options->signatureUserId),
-            $this->delivery->company
-        );
+        $company = $this->delivery->company;
+        $signer = match (true) {
+            $this->options->signatureUserId !== null => Users::query()->find($this->options->signatureUserId),
+            $this->options->companySignature => CompanyEmailSignature::agentSigner($company, $this->delivery->app),
+            default => null,
+        };
+
+        $isBuiltFromCompany = CompanyEmailSignature::isConfiguredFor($company)
+            || CompanyEmailSignature::hasOwnDataFor($company);
+        $saved = $this->options->signatureUserId !== null && ! $isBuiltFromCompany
+            ? UserEmailSignature::fromUser($signer, $company)
+            : null;
+        $this->signature = $saved ?? CompanyEmailSignature::for($company, $signer, $this->lotTagSlugs($signer));
+        $this->signatureResolved = true;
+
+        return $this->signature;
     }
 
     public function template(): string
@@ -110,6 +142,7 @@ final class EmailComposer
         $lead = $this->lead();
         $people = $this->delivery->request?->people;
         $attachments = array_map(fn (Attachment $attachment): string => $attachment->url, $this->content->attachments);
+        $signature = $this->signature();
 
         $notification = new Blank(
             $this->template(),
@@ -122,7 +155,8 @@ final class EmailComposer
                 ...$this->options->templateData,
                 'app' => $this->delivery->app,
                 'company' => $this->delivery->company,
-                'signature' => $this->options->companySignature,
+                // A built signature stands in for the sign-off the template carries.
+                'signature' => $this->options->companySignature && ! $signature instanceof CompanyEmailSignature,
             ],
             ['mail'],
             $lead ?? $people ?? $this->delivery->company,
@@ -134,7 +168,7 @@ final class EmailComposer
         }
 
         $notification->setSubject($this->subject());
-        $notification->setUserSignature($this->signature());
+        $notification->setUserSignature($signature);
         $notification->setCc($this->options->cc);
 
         if ($this->options->important) {
@@ -163,14 +197,43 @@ final class EmailComposer
         return self::writtenText($this->content->text, $this->signature());
     }
 
-    public static function writtenHtml(string $markdown, ?UserEmailSignature $signature = null): string
+    public static function writtenHtml(string $markdown, ?EmailSignature $signature = null): string
     {
         return MarkdownEmailRenderer::toEmailHtml($markdown) . ($signature?->toHtml() ?? '');
     }
 
-    public static function writtenText(string $text, ?UserEmailSignature $signature = null): string
+    public static function writtenText(string $text, ?EmailSignature $signature = null): string
     {
-        return $text . ($signature !== null ? "\n\nBest Regards,\n" . $signature->text : '');
+        return $text . ($signature !== null ? "\n\n" . $signature->toText() : '');
+    }
+
+    /**
+     * The lead's tags decide the lot before the signer's own, which live on their membership in the
+     * company. An email that names no lead is about the one its person has, as the ledger files it.
+     *
+     * @return list<string>
+     */
+    private function lotTagSlugs(?Users $signer): array
+    {
+        if ($signer === null || ! CompanyEmailSignature::isConfiguredFor($this->delivery->company)) {
+            return [];
+        }
+
+        $people = $this->delivery->request?->people;
+        $lead = $this->lead() ?? ($people !== null ? LeadsRepository::getPeopleCurrentLead($people) : null);
+        // Oldest first, so a lead left with two lots signs the same way every time.
+        $slugsOf = static fn (?Model $tagged): array => $tagged?->tags()
+            ->orderBy('tags_entities.id')
+            ->pluck('slug')
+            ->all() ?? [];
+
+        try {
+            $membership = UsersRepository::belongsToThisApp($signer, $this->delivery->app, $this->delivery->company);
+        } catch (ModelNotFoundException) {
+            $membership = null;
+        }
+
+        return [...$slugsOf($lead), ...$slugsOf($membership)];
     }
 
     private function lead(): ?Lead
@@ -179,9 +242,14 @@ final class EmailComposer
             return null;
         }
 
-        return Lead::query()
-            ->fromApp($this->delivery->app)
-            ->fromCompany($this->delivery->company->getId())
-            ->find($this->options->leadId);
+        if (! $this->leadResolved) {
+            $this->lead = Lead::query()
+                ->fromApp($this->delivery->app)
+                ->fromCompany($this->delivery->company->getId())
+                ->find($this->options->leadId);
+            $this->leadResolved = true;
+        }
+
+        return $this->lead;
     }
 }

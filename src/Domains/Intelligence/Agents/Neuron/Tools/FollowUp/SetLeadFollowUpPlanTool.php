@@ -52,8 +52,10 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
     protected ?string $description = 'Set up repeated follow-up messages to a lead on the person\'s behalf: one channel, the exact '
         . 'text they want sent, every N hours, up to a number of attempts, stopping as soon as the lead replies. '
         . 'Use it when someone asks you to "follow up with this lead for 7 days", "text them daily until they '
-        . 'answer" or similar. It replaces the stage\'s automatic follow-up for that lead while it runs, then the '
-        . 'stage follow-up resumes. If the result says the lead\'s follow-up is switched off, tell the person and '
+        . 'answer" or similar. It is also how to send ONE message to a lead later ("text her at noon", "email him '
+        . 'tomorrow at 9"): max_attempts=1 with start_at; it goes out on the first hourly pass at or after start_at. '
+        . 'Any lead owner can use it, no administrator needed. It replaces the stage\'s automatic follow-up for '
+        . 'that lead while it runs, then the stage follow-up resumes. If the result says the lead\'s follow-up is switched off, tell the person and '
         . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.';
 
     /**

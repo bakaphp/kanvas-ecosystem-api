@@ -15,7 +15,8 @@ class LeadNotification extends Notification
         protected Lead $lead,
         protected string $message,
         protected array $enabledChannels,
-        ?Users $fromUser = null
+        ?Users $fromUser = null,
+        protected string $title = 'Reminder Notification',
     ) {
         parent::__construct($lead, [
             'company' => $lead->company,
@@ -28,7 +29,7 @@ class LeadNotification extends Notification
     #[Override]
     public function getNotificationTitle(): string
     {
-        return 'Reminder Notification - ' . $this->lead->people->name;
+        return $this->title . ' - ' . $this->lead->people->name;
     }
 
     #[Override]
@@ -47,7 +48,7 @@ class LeadNotification extends Notification
     {
         return json_encode([
             'message' => $this->message,
-            'title' => 'Reminder Notification',
+            'title' => $this->title,
             'subtitle' => $this->lead->people->name,
             'apps_id' => $this->lead->app->getId(),
             'data' => [

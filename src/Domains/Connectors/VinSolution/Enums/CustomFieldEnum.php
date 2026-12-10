@@ -27,4 +27,5 @@ enum CustomFieldEnum: string
     case LEAD_CO_BUYER_PROCESSED = 'processCoBuyer';
     case VEHICLE_OF_INTEREST = 'vehicle_of_interest';
     case APPOINTMENT_ID = 'VIN_SOLUTION_APPOINTMENT_ID';
+    case RESPONSE_CLOCK_STOPPED_AT = 'VIN_SOLUTION_RESPONSE_CLOCK_STOPPED_AT';
 }
