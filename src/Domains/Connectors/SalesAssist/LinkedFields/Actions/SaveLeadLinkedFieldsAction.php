@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SalesAssist\LinkedFields\Actions;
 
-use Baka\Contracts\AppInterface;
 use Kanvas\Guild\Leads\Models\Lead;
 use Spatie\Activitylog\Models\Activity;
 
@@ -18,7 +17,6 @@ class SaveLeadLinkedFieldsAction
 
     public function __construct(
         private readonly Lead $lead,
-        private readonly AppInterface $app,
     ) {
     }
 
@@ -52,8 +50,8 @@ class SaveLeadLinkedFieldsAction
                 'description' => 'Lead linked field data',
                 'subject_type' => Lead::class,
                 'subject_id' => $this->lead->getId(),
-                'causer_type' => get_class($this->app),
-                'causer_id' => $this->app->getId(),
+                'causer_type' => $this->lead->app::class,
+                'causer_id' => $this->lead->app->getId(),
                 'properties' => $mergedData,
             ]);
         }

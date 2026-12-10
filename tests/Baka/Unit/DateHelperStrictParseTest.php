@@ -49,15 +49,15 @@ class DateHelperStrictParseTest extends TestCase
         $this->assertNull(DateHelper::parseYmd(''));
     }
 
-    public function testIsValidRequiresTheExactFormat(): void
+    public function testParseStrictRequiresTheExactFormat(): void
     {
-        $this->assertTrue(DateHelper::isValid('2026-02-28'));
-        $this->assertTrue(DateHelper::isValid('02-28-26', 'm-d-y'));
-        $this->assertFalse(DateHelper::isValid('2026-2-28'));
-        $this->assertFalse(DateHelper::isValid('2026-02-31'));
-        $this->assertFalse(DateHelper::isValid('2026-02-28 10:00:00'));
-        $this->assertFalse(DateHelper::isValid(''));
-        $this->assertFalse(DateHelper::isValid(null));
-        $this->assertFalse(DateHelper::isValid(20260228));
+        $this->assertSame('2026-02-28', DateHelper::parseStrict('2026-02-28')?->format('Y-m-d'));
+        $this->assertSame('2026-02-28', DateHelper::parseStrict('02-28-26', 'm-d-y')?->format('Y-m-d'));
+        $this->assertNull(DateHelper::parseStrict('2026-2-28'));
+        $this->assertNull(DateHelper::parseStrict('2026-02-31'));
+        $this->assertNull(DateHelper::parseStrict('2026-02-28 10:00:00'));
+        $this->assertNull(DateHelper::parseStrict(''));
+        $this->assertNull(DateHelper::parseStrict(null));
+        $this->assertNull(DateHelper::parseStrict(20260228));
     }
 }

@@ -36,7 +36,7 @@ class LeadFields extends FieldSection
             'lead.participants.firstname' => $this->filledOrNull($coBuyer?->firstname),
             'lead.participants.lastname' => $this->filledOrNull($coBuyer?->lastname),
             'lead.participants.dob' => $this->formatDate($coBuyer?->dob, 'm/d/Y'),
-            'lead.participants.phone' => $this->filledOrNull($coBuyer?->getPhones()->first()?->value),
+            'lead.participants.phone' => $this->filledOrNull($coBuyer?->getAllPhones()->first()?->value),
         ];
     }
 
@@ -62,8 +62,9 @@ class LeadFields extends FieldSection
 
         $referral = AppModuleMessage::query()
             ->forEntity($lead)
-            ->where('apps_id', $lead->apps_id)
-            ->where('companies_id', $lead->companies_id)
+            ->fromApp($lead->app)
+            ->fromCompany($lead->company)
+            ->notDeleted()
             ->whereHas(
                 'message',
                 fn (Builder $query) => $query->where('message_types_id', self::REFERRAL_MESSAGE_TYPE_ID)

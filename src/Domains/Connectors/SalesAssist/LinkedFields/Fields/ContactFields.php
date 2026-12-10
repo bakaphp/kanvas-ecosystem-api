@@ -18,8 +18,7 @@ use Kanvas\Locations\Models\States;
 use TypeError;
 
 /**
- * `contact.dob` is left to the prefill: the legacy endpoint listed it twice and its prefill entry
- * always replaced the formatted date of birth.
+ * `contact.dob` is not built here: the PDF takes it from the prefill only.
  */
 class ContactFields extends FieldSection
 {
@@ -27,8 +26,9 @@ class ContactFields extends FieldSection
     {
         $people = $this->source->lead->people;
         $address = $people?->getDefaultAddress();
-        $license = $this->driversLicense($people);
-        $phone = $people?->getCellPhones()->first()?->value ?: $people?->getPhones()->first()?->value;
+        $leadLicense = $this->source->arrayField(LeadCustomFieldEnum::DRIVERS_LICENSE->value);
+        $license = $leadLicense !== [] ? $leadLicense : $this->scannedLicense($people);
+        $phone = $people?->getAllPhones()->first()?->value;
 
         return [
             'contact.id' => $people?->getId(),
@@ -53,7 +53,7 @@ class ContactFields extends FieldSection
             'contact.license_state' => $this->filledOrNull($license['state'] ?? null)
                 ?? $this->source->pdf('contact.license_state'),
             'contact.license_exp_date' => $this->source->pdf('contact.license_exp_date')
-                ?? $this->licenseExpirationDate(),
+                ?? $this->licenseExpirationDate($leadLicense),
             'contact.ssn' => $this->pdfOrNull('contact.ssn'),
             'contact.external.id' => (string) (
                 $people?->get(VinSolutionCustomFieldEnum::CONTACT->value)
@@ -63,19 +63,13 @@ class ContactFields extends FieldSection
     }
 
     /**
-     * The lead's own scan first, then the person's OCR scan.
+     * The person's OCR scan, for a lead that has no licence of its own.
      *
      * @return array{license?: string, state?: string}
      */
-    private function driversLicense(?People $people): array
+    private function scannedLicense(?People $people): array
     {
-        $license = $this->source->arrayField(LeadCustomFieldEnum::DRIVERS_LICENSE->value);
-
-        if (! empty($license) || $people === null) {
-            return $license;
-        }
-
-        $scan = $people->get(PeopleCustomFieldEnum::DRIVERS_LICENSE->value);
+        $scan = $people?->get(PeopleCustomFieldEnum::DRIVERS_LICENSE->value);
 
         if (empty($scan) || ! is_array($scan)) {
             return [];
@@ -90,9 +84,8 @@ class ContactFields extends FieldSection
         return ['license' => $scanned->documentNumber, 'state' => $scanned->state];
     }
 
-    private function licenseExpirationDate(): ?string
+    private function licenseExpirationDate(array $license): ?string
     {
-        $license = $this->source->arrayField(LeadCustomFieldEnum::DRIVERS_LICENSE->value);
         $expires = $license['exp_date'] ?? $license['expDate'] ?? null;
 
         if (! is_array($expires) || ! isset($expires['year'], $expires['month'], $expires['day'])) {
@@ -114,7 +107,7 @@ class ContactFields extends FieldSection
     }
 
     /**
-     * The PDF wants the state's name; a code with no match leaves it blank, as the legacy endpoint did.
+     * The PDF wants the state's name; a code with no match leaves it blank.
      */
     private function stateName(?string $state): ?string
     {

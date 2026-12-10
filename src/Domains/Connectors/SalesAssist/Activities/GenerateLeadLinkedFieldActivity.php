@@ -25,7 +25,8 @@ class GenerateLeadLinkedFieldActivity extends KanvasActivity
             entity: $lead,
             app: $app,
             integration: IntegrationsEnum::INTERNAL,
-            integrationOperation: fn ($lead, $app) => new SaveLeadLinkedFieldsAction($lead, $app)->execute(),
+            integrationOperation: fn () => new SaveLeadLinkedFieldsAction($lead)->execute(),
+            additionalParams: $params,
             company: $lead->company,
         );
     }

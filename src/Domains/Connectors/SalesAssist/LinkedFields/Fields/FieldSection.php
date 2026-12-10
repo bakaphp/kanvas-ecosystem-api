@@ -43,18 +43,29 @@ abstract class FieldSection
         return Money::of($number ?? 0);
     }
 
-    protected function formatDate(mixed $value, string $format, string $from = 'Y-m-d'): ?string
+    protected function date(mixed $value): ?DateTimeInterface
     {
-        if ($value instanceof DateTimeInterface) {
-            return $value->format($format);
-        }
+        return $value instanceof DateTimeInterface ? $value : DateHelper::parseStrict($value);
+    }
 
-        return DateHelper::isValid($value, $from) ? DateHelper::parseExact($value, $from)->format($format) : null;
+    protected function formatDate(mixed $value, string $format): ?string
+    {
+        return $this->date($value)?->format($format);
+    }
+
+    protected function miles(mixed $value): int
+    {
+        return is_scalar($value) ? (int) str_replace(',', '', (string) $value) : 0;
     }
 
     protected function mileage(mixed $value): string
     {
-        return Number::format((int) str_replace(',', '', (string) $value));
+        return Number::format($this->miles($value));
+    }
+
+    protected function arrayAt(array $data, string $key): array
+    {
+        return is_array($data[$key] ?? null) ? $data[$key] : [];
     }
 
     protected function vinLastEight(mixed $vin): ?string

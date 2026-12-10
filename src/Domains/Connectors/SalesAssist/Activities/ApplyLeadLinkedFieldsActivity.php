@@ -26,7 +26,11 @@ class ApplyLeadLinkedFieldsActivity extends KanvasActivity
     {
         $this->overwriteAppService($app);
 
-        $fields = $entity instanceof Lead ? $entity->get(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value) : null;
+        if (! $entity instanceof Lead) {
+            return $this->skipWorkflow('Not a lead');
+        }
+
+        $fields = $entity->get(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
 
         if (! is_array($fields) || $fields === []) {
             return $this->skipWorkflow('The lead has no PDF editor fields');
@@ -36,6 +40,6 @@ class ApplyLeadLinkedFieldsActivity extends KanvasActivity
             new UpdatePersonFromLinkedFieldsAction($entity->people, $fields)->execute();
         }
 
-        return new SaveLeadLinkedFieldsAction($entity, $app)->execute();
+        return new SaveLeadLinkedFieldsAction($entity)->execute();
     }
 }

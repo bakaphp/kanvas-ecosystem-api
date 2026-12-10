@@ -22,6 +22,8 @@ use Kanvas\Guild\Leads\Models\Lead;
  */
 class PushLinkedFieldsVehiclesAction
 {
+    private const string NOTHING_TO_SEND = 'nothing to send';
+
     public function __construct(
         private readonly Lead $lead,
     ) {
@@ -34,6 +36,13 @@ class PushLinkedFieldsVehiclesAction
     {
         $fields = $this->lead->get(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
         $fields = is_array($fields) ? $fields : [];
+        $vehicle = self::vehicleOfInterest($fields);
+        $tradeIn = self::tradeIn($fields);
+
+        if ($vehicle === [] && $tradeIn === []) {
+            return ['vehicle_of_interest' => self::NOTHING_TO_SEND, 'trade_in' => self::NOTHING_TO_SEND];
+        }
+
         $vinLeadId = (int) $this->lead->get(CustomFieldEnum::LEADS->value);
         $user = LeadUserService::resolve($this->lead);
 
@@ -48,17 +57,15 @@ class PushLinkedFieldsVehiclesAction
         $credential = ClientCredential::get($this->lead->company, $user, $this->lead->app);
 
         return [
-            'vehicle_of_interest' => $this->pushVehicleOfInterest($credential, $vinLeadId, $fields),
-            'trade_in' => $this->pushTradeIn($credential, $vinLeadId, $fields),
+            'vehicle_of_interest' => $this->pushVehicleOfInterest($credential, $vinLeadId, $vehicle),
+            'trade_in' => $this->pushTradeIn($credential, $vinLeadId, $tradeIn),
         ];
     }
 
-    private function pushVehicleOfInterest(ClientCredential $credential, int $vinLeadId, array $fields): string
+    private function pushVehicleOfInterest(ClientCredential $credential, int $vinLeadId, array $vehicle): string
     {
-        $vehicle = self::vehicleOfInterest($fields);
-
         if ($vehicle === []) {
-            return 'nothing to send';
+            return self::NOTHING_TO_SEND;
         }
 
         $interest = Interest::getByLeadId($credential->dealer, $credential->user, $vinLeadId);
@@ -68,7 +75,12 @@ class PushLinkedFieldsVehiclesAction
                 return 'no vehicle in VinSolutions and no VIN to create one';
             }
 
-            Interest::create($credential->dealer, $credential->user, $vinLeadId, $vehicle);
+            Interest::create(
+                $credential->dealer,
+                $credential->user,
+                $vinLeadId,
+                $vehicle
+            );
 
             return 'created';
         }
@@ -84,13 +96,16 @@ class PushLinkedFieldsVehiclesAction
         return 'updated';
     }
 
-    private function pushTradeIn(ClientCredential $credential, int $vinLeadId, array $fields): string
+    private function pushTradeIn(ClientCredential $credential, int $vinLeadId, array $vehicle): string
     {
-        $vehicle = self::tradeIn($fields);
+        if ($vehicle === []) {
+            return self::NOTHING_TO_SEND;
+        }
+
         $tradeIn = TradeIn::getByLeadId($credential->dealer, $credential->user, $vinLeadId);
 
-        if ($vehicle === [] || empty($tradeIn->items)) {
-            return 'nothing to update';
+        if (empty($tradeIn->items)) {
+            return 'no trade-in in VinSolutions to update';
         }
 
         $current = $tradeIn->getVehicleByIndex(0);

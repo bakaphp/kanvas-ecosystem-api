@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SalesAssist\LinkedFields\Fields;
 
-use Baka\Support\DateHelper;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 
 /**
@@ -17,14 +16,12 @@ class PayoffFields extends FieldSection
     public function fields(): array
     {
         $form = $this->source->submittedForm(ActionEnum::PAYOFF_FORM);
-        $bank = is_array($form['bank_information'] ?? null) ? $form['bank_information'] : [];
-        $physical = is_array($bank['overnight_physical'] ?? null) ? $bank['overnight_physical'] : [];
+        $bank = $this->arrayAt($form, 'bank_information');
+        $physical = $this->arrayAt($bank, 'overnight_physical');
         $owner = $this->source->lead->owner;
         $ownerName = $owner !== null ? $owner->firstname . ' ' . $owner->lastname : '';
         $editor = fn (string $key): mixed => $this->source->pdf('lead.payoff.bank.' . $key) ?? '';
-        $goodUntil = DateHelper::isValid($bank['good_until'] ?? null)
-            ? DateHelper::parseExact($bank['good_until'], 'Y-m-d')
-            : now()->addDays(self::GOOD_UNTIL_DEFAULT_DAYS);
+        $goodUntil = $this->date($bank['good_until'] ?? null) ?? now()->addDays(self::GOOD_UNTIL_DEFAULT_DAYS);
 
         return [
             'lead.payoff.bank.name' => $bank['name'] ?? $editor('name'),

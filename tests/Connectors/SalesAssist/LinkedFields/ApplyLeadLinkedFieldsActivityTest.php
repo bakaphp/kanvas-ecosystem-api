@@ -20,6 +20,8 @@ final class ApplyLeadLinkedFieldsActivityTest extends TestCase
     use BuildsLinkedFieldsLead;
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'crm'];
+
     public function testSavingThePdfEditorUpdatesThePersonAndTheLinkedFields(): void
     {
         $lead = $this->makeLead();

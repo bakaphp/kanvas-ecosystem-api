@@ -95,7 +95,7 @@ class TradeInFields extends FieldSection
 
         $stored = $this->source->arrayField(LeadCustomFieldEnum::TRADE_IN->value);
         $form = ! empty($stored) ? $this->storedForm($stored) : $this->submittedForm();
-        $miles = (int) str_replace(',', '', (string) ($form['mileage'] ?? ''));
+        $miles = $this->miles($form['mileage'] ?? null);
         $editor = fn (string $key, string $field): mixed => ! empty($form[$field])
             ? $form[$field]
             : ($this->source->pdf('lead.trade-in.' . $key) ?? '');
@@ -140,11 +140,8 @@ class TradeInFields extends FieldSection
 
     private function submittedForm(): array
     {
-        $tradeWalk = $this->source->submittedMessage(ActionEnum::TRADE_WALK, ActionStatusEnum::ORDER_ASC);
-        $message = ! empty($tradeWalk) ? $tradeWalk : $this->source->submittedMessage(ActionEnum::ADD_TRADE);
-        $form = $message['data']['form'] ?? [];
-
-        return is_array($form) ? $form : [];
+        return $this->source->submittedForm(ActionEnum::TRADE_WALK, ActionStatusEnum::ORDER_ASC)
+            ?: $this->source->submittedForm(ActionEnum::ADD_TRADE);
     }
 
     /**

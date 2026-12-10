@@ -54,7 +54,7 @@ class VehicleFields extends FieldSection
     private function vehicle(): array
     {
         $vehicle = $this->source->arrayField(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value);
-        $inventory = is_array($vehicle['autoEntity'] ?? null) ? $vehicle['autoEntity'] : [];
+        $inventory = $this->arrayAt($vehicle, 'autoEntity');
 
         if (isset($vehicle['isNew'])) {
             $condition = (bool) $vehicle['isNew'] ? 'New' : 'Used';
@@ -98,7 +98,7 @@ class VehicleFields extends FieldSection
             'model' => $vehicle['model'] ?? $this->source->pdf('lead.vehicle-info.model') ?? '',
             'vin' => $vehicle['vin'] ?? $this->source->pdf('lead.vehicle-info.vin') ?? '',
             'trim' => $vehicle['trim'] ?? $this->source->pdf('lead.vehicle-info.trim') ?? '',
-            'mileage' => (int) str_replace(',', '', (string) $mileage) === 0 ? 0 : $this->mileage($mileage),
+            'mileage' => $this->miles($mileage) === 0 ? 0 : $this->mileage($mileage),
             'engine_size' => $vehicle['engineName'] ?? $inventory['engineName'] ?? '',
             'body_style' => $vehicle['bodyStyle'] ?? $inventory['decodeD_BodyStyle'] ?? '',
             'ext_color' => $vehicle['exteriorColor'] ?? '',

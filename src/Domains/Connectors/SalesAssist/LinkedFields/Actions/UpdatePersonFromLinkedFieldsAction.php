@@ -36,7 +36,7 @@ class UpdatePersonFromLinkedFieldsAction
 
         if ($phone !== null) {
             $this->replaceOr(
-                $this->people->getCellPhones()->first() ?? $this->people->getPhones()->first(),
+                $this->people->getAllPhones()->first(),
                 $phone,
                 fn () => $this->people->addCellPhone($phone)
             );

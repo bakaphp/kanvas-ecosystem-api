@@ -37,8 +37,8 @@ class InsuranceFields extends FieldSection
     public function fields(): array
     {
         $form = $this->source->submittedForm(ActionEnum::CREDIT_APP);
-        $insurance = is_array($form['insurance'] ?? null) ? $form['insurance'] : [];
-        $address = is_array($insurance['address'] ?? null) ? $insurance['address'] : [];
+        $insurance = $this->arrayAt($form, 'insurance');
+        $address = $this->arrayAt($insurance, 'address');
         $card = fn (string $key, mixed $value): mixed => $value ?? $this->source->pdf(self::CARD . $key) ?? '';
 
         $fields = [
@@ -70,7 +70,7 @@ class InsuranceFields extends FieldSection
 
     private function effectiveDate(array $insurance, string $bound): ?string
     {
-        return $this->formatDate($insurance['effective_dates'][$bound] ?? null, 'm/d/Y')
+        return $this->formatDate($this->arrayAt($insurance, 'effective_dates')[$bound] ?? null, 'm/d/Y')
             ?? $this->editorDate(self::CARD . 'effective_dates.' . $bound);
     }
 

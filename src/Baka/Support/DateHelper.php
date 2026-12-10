@@ -28,23 +28,24 @@ class DateHelper
         return null;
     }
 
-    /**
-     * True only when the value is exactly a date in that format: "2026-1-5" is not a valid `Y-m-d`.
-     */
-    public static function isValid(mixed $value, string $format = 'Y-m-d'): bool
-    {
-        if (! is_string($value) || $value === '') {
-            return false;
-        }
-
-        return self::parseExact($value, $format)?->format($format) === $value;
-    }
-
     public static function parseYmd(string $value): ?DateTimeImmutable
     {
-        $date = self::parseExact($value, 'Y-m-d');
+        return self::parseStrict($value);
+    }
 
-        return $date !== null && $date->format('Y-m-d') === $value ? $date : null;
+    /**
+     * Only a value written exactly in that format: "2026-1-5" is not a `Y-m-d` date, and neither is
+     * anything that is not a string.
+     */
+    public static function parseStrict(mixed $value, string $format = 'Y-m-d'): ?DateTimeImmutable
+    {
+        if (! is_string($value) || $value === '') {
+            return null;
+        }
+
+        $date = self::parseExact($value, $format);
+
+        return $date?->format($format) === $value ? $date : null;
     }
 
     /**

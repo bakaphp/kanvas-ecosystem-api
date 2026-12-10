@@ -44,7 +44,7 @@ class LinkedFieldsSource
     /**
      * The form values laid over the built fields at the end. The PDF editor and the Kanvas sign-docs
      * form each save their own copy; when the Kanvas one is newer it wins key by key, otherwise the
-     * editor's copy is used whole, as the legacy endpoint did.
+     * editor's copy is used whole.
      */
     public function prefill(): array
     {

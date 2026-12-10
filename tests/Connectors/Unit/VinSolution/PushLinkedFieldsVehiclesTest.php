@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Unit\VinSolution;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\VinSolution\Actions\PushLinkedFieldsVehiclesAction;
 use Kanvas\Connectors\VinSolution\DataTransferObject\Lead as VinSolutionLead;
@@ -18,6 +19,8 @@ use Tests\TestCase;
 final class PushLinkedFieldsVehiclesTest extends TestCase
 {
     use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'crm'];
 
     public function testTheEditorsVehicleIsSentUnderVinSolutionsNames(): void
     {
@@ -73,10 +76,22 @@ final class PushLinkedFieldsVehiclesTest extends TestCase
         $this->assertTrue($this->runActivity($lead)['skipped'] ?? false);
     }
 
+    public function testAnEditorWithNoVehicleValuesNeverReachesVinSolutions(): void
+    {
+        $lead = Lead::factory()->create();
+        $lead->set(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value, ['contact.name' => 'Ana Diaz']);
+
+        $this->assertSame(
+            ['vehicle_of_interest' => 'nothing to send', 'trade_in' => 'nothing to send'],
+            new PushLinkedFieldsVehiclesAction($lead)->execute()
+        );
+    }
+
     public function testALeadWhoseUserIsNotOnVinSolutionsFailsWithoutCallingIt(): void
     {
         $lead = Lead::factory()->create();
         $lead->set(CustomFieldEnum::LEADS->value, 555);
+        $lead->set(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value, ['lead.vehicle-info.make' => 'Honda']);
 
         $this->expectException(VinSolutionException::class);
         $this->expectExceptionMessage('User not found in VinSolution');

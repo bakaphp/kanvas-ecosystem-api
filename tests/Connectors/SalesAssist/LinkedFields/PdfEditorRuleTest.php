@@ -9,7 +9,6 @@ use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Elead\Handlers\ELeadHandler;
 use Kanvas\Connectors\SalesAssist\Activities\ApplyLeadLinkedFieldsActivity;
-use Kanvas\Connectors\SalesAssist\Concerns\DeclaresSalesAssistPullRules;
 use Kanvas\Connectors\VinSolution\Handlers\VinSolutionHandler;
 use Kanvas\Connectors\VinSolution\Workflow\PushLinkedFieldsVehiclesActivity;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -28,6 +27,8 @@ use Workflow\WorkflowStub;
 final class PdfEditorRuleTest extends TestCase
 {
     use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'crm', 'workflow'];
 
     public function testSavingACustomFieldTellsTheWorkflowWhichFieldItWas(): void
     {
@@ -56,10 +57,9 @@ final class PdfEditorRuleTest extends TestCase
 
     public function testTheRuleMatchesOnlyThePdfEditorField(): void
     {
-        $condition = DeclaresSalesAssistPullRules::pdfEditorSaved();
-        $rule = Rule::factory()->create([
-            'rules_types_id' => RuleType::firstOrCreate(['name' => WorkflowEnum::CREATE_CUSTOM_FIELD->value])->getId(),
-        ]);
+        $condition = VinSolutionHandler::pdfEditorSaved();
+        $ruleType = RuleType::firstOrCreate(['name' => WorkflowEnum::CREATE_CUSTOM_FIELD->value]);
+        $rule = Rule::factory()->create(['rules_types_id' => $ruleType->getId()]);
         RuleCondition::factory()->create([
             'rules_id' => $rule->getId(),
             'attribute_name' => $condition->attribute_name,

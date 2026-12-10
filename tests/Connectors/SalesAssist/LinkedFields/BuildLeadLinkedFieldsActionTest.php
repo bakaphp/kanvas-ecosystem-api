@@ -18,6 +18,8 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
     use BuildsLinkedFieldsLead;
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'crm', 'action_engine', 'social'];
+
     public function testTheContactComesFromTheLeadsPerson(): void
     {
         $lead = $this->makeLead();
@@ -42,10 +44,13 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
     public function testTheCoBuyerIsTheCoBuyerParticipant(): void
     {
         $lead = $this->makeLead();
-        $this->addCoBuyer($lead, $this->makePerson('Carlos', 'Ruiz', '1988-01-02'));
+        $coBuyer = $this->makePerson('Carlos', 'Ruiz', '1988-01-02');
+        $coBuyer->addCellPhone('3055550177');
+        $this->addCoBuyer($lead, $coBuyer);
 
         $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
 
+        $this->assertSame('3055550177', $fields['lead.participants.phone']);
         $this->assertSame('Carlos Ruiz', $fields['lead.co-buyer.name']);
         $this->assertSame('Carlos', $fields['lead.participants.firstname']);
         $this->assertSame('01/02/1988', $fields['lead.participants.dob']);

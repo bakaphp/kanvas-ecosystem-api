@@ -29,9 +29,7 @@ class PrefillOverlay
     public function apply(array $fields): array
     {
         foreach ($this->prefill() as $key => $value) {
-            if (DateHelper::isValid($value, 'm-d-y')) {
-                $value = DateHelper::parseExact($value, 'm-d-y')->format('m/d/Y');
-            }
+            $value = DateHelper::parseStrict($value, 'm-d-y')?->format('m/d/Y') ?? $value;
 
             $fields[$key] = match (true) {
                 isset($value) && $value !== '' => $value,

@@ -16,8 +16,8 @@ class ValidIdFields extends FieldSection
     public function fields(): array
     {
         $form = $this->source->submittedForm(ActionEnum::CREDIT_APP);
-        $personal = is_array($form['personal'] ?? null) ? $form['personal'] : [];
-        $housing = is_array($form['housing'] ?? null) ? $form['housing'] : [];
+        $personal = $this->arrayAt($form, 'personal');
+        $housing = $this->arrayAt($form, 'housing');
         $editor = fn (string $key): mixed => $this->source->pdf(self::VALID_ID . $key) ?? '';
 
         return [
@@ -25,7 +25,7 @@ class ValidIdFields extends FieldSection
             self::VALID_ID . 'dob' => $this->formatDate($personal['dob'] ?? null, 'Y-m-d')
                 ?? $this->formatDate($this->source->pdf(self::VALID_ID . 'dob'), 'Y-m-d'),
             self::VALID_ID . 'photo' => $personal['photo'] ?? $editor('photo'),
-            // The legacy endpoint printed the first name alone, or the last name when there was no first.
+            // Parity with the legacy PDF: the first name alone, or the last name when there is no first.
             self::VALID_ID . 'name' => $personal['first_name'] ?? (string) ($personal['last_name'] ?? ''),
             self::VALID_ID . 'sex' => $personal['sex'] ?? $editor('sex'),
             self::VALID_ID . 'address.address' => $housing['address'] ?? $editor('address.address'),
