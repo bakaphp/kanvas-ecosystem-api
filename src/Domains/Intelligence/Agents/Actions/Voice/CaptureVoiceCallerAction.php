@@ -35,6 +35,8 @@ use function Sentry\captureException;
  * opened once they qualify (qualifiesForLead()). The person is the record of every call, lead or
  * not: the call summary is appended to the person's contact history, which the next call and the
  * lead's SMS agent session read back (ContactHistoryService::forLead() merges in the person's).
+ * A staff member calling in (VoiceCallerLookupService::staffCaller()) is a colleague, not a
+ * customer: nothing is captured for them, and no contact or lead is created from their number.
  * Best-effort: returns a result the LLM can speak; never throws.
  */
 class CaptureVoiceCallerAction
@@ -92,6 +94,14 @@ class CaptureVoiceCallerAction
         $company = $this->agent->company;
         if ($company === null) {
             return ['status' => 'error', 'message' => 'No company is set for this agent.'];
+        }
+
+        if (VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone) !== null) {
+            return [
+                'status' => 'skipped',
+                'reason' => 'staff_caller',
+                'message' => 'A staff member is calling, so nothing was saved as a contact or lead.',
+            ];
         }
 
         $user = $company->getAiAgentUser() ?? $this->agent->user;
