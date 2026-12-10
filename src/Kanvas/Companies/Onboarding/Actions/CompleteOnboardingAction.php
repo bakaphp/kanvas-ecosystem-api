@@ -7,13 +7,11 @@ namespace Kanvas\Companies\Onboarding\Actions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Communication\Setup\Enums\DefaultAgentEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Onboarding\Concerns\FlipsWelcomeFlag;
 use Kanvas\Companies\Onboarding\Enums\OnboardingStatusEnum;
 use Kanvas\Companies\Onboarding\Models\CompanyOnboarding;
 use Kanvas\Companies\Onboarding\Models\OnboardingSection;
-use Kanvas\Companies\Onboarding\Services\OnboardingAgentTemplateService;
 use Kanvas\Companies\Onboarding\Services\OnboardingPromptBlockService;
 use Kanvas\Companies\Onboarding\Services\OnboardingSectionsService;
 use Kanvas\Companies\Onboarding\Services\OnboardingSetupHookRegistry;
@@ -75,7 +73,8 @@ final class CompleteOnboardingAction
         $app = $this->row->app;
         $company = $this->row->company;
         $section = $this->firstSection($app);
-        $ginny = $this->ginny($app, $company);
+        // Ginny must exist even if provisioning never ran.
+        $ginny = new EnsureSetupAgentAction($this->row, $this->user)->executeOrFail();
 
         $plan = $this->existingPlan($app, $company) ?? $this->createPlan(
             $app,
@@ -127,34 +126,6 @@ final class CompleteOnboardingAction
 
         return $sections->bySlug($app, $first)
             ?? throw new ValidationException('No onboarding area selected to set up');
-    }
-
-    /**
-     * Ginny must exist even if provisioning never ran; the one-item provisioning path builds her
-     * from the platform template exactly as the job would.
-     */
-    private function ginny(Apps $app, Companies $company): Agent
-    {
-        $templates = new OnboardingAgentTemplateService();
-        $name = $templates->setupAgentName($app);
-
-        $existing = DefaultAgentEnum::named($app, $company, $name);
-        if ($existing !== null) {
-            return $existing;
-        }
-
-        $result = new ProvisionOnboardingItemAction(
-            $app,
-            $company,
-            $company->user ?? $this->user,
-            $templates->setupAgentItem($app),
-        )->execute();
-
-        $agent = ! empty($result['agent_id']) ? Agent::query()->whereKey((int) $result['agent_id'])->first() : null;
-
-        return $agent ?? throw new ValidationException(
-            (string) ($result['error'] ?? "Setup agent \"{$name}\" could not be provisioned"),
-        );
     }
 
     /**

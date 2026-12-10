@@ -73,6 +73,46 @@ final class CompleteOnboardingTest extends TestCase
         ]);
     }
 
+    public function testThePickerShowsGinnyBeforeAnythingIsPicked(): void
+    {
+        $assistant = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
+            query { onboardingAssistant { template { slug kind name } area status agent { id } } }
+        '), 'onboardingAssistant');
+
+        $this->assertSame(['slug' => 'ginny', 'kind' => 'agent', 'name' => 'Ginny'], $assistant['template']);
+        $this->assertNull($assistant['area']);
+        $this->assertSame('WAITING', $assistant['status']);
+        $this->assertNull($assistant['agent']);
+    }
+
+    public function testABlankWorkspaceStillGetsGinny(): void
+    {
+        $skipped = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
+            mutation { skipOnboarding { status assistant { status agent { id name } } items { template { slug } } } }
+        '), 'skipOnboarding');
+
+        $this->assertSame('SKIPPED', $skipped['status']);
+        $this->assertSame('READY', $skipped['assistant']['status']);
+        $this->assertSame('Ginny', $skipped['assistant']['agent']['name']);
+        $this->assertSame(['ginny'], array_column(array_column($skipped['items'], 'template'), 'slug'));
+
+        $ginny = Agent::query()
+            ->fromApp(app(Apps::class))
+            ->fromCompany($this->currentCompany())
+            ->where('name', 'Ginny')
+            ->notDeleted()
+            ->get();
+        $this->assertCount(1, $ginny);
+        $this->assertSame($ginny->first()->getId(), (int) $skipped['assistant']['agent']['id']);
+
+        $this->graphQL('mutation { skipOnboarding { status } }')->assertSuccessful();
+        $this->assertSame(
+            1,
+            Agent::query()->fromApp(app(Apps::class))->fromCompany($this->currentCompany())->where('name', 'Ginny')->notDeleted()->count(),
+            'skipping again makes no second Ginny',
+        );
+    }
+
     public function testRefusedFromStarted(): void
     {
         $response = $this->graphQL(self::MUTATION);

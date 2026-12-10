@@ -24,6 +24,7 @@ final class OnboardingStateService
     public function __construct(
         private readonly OnboardingSectionsService $sections = new OnboardingSectionsService(),
         private readonly OnboardingRequirementsService $requirements = new OnboardingRequirementsService(),
+        private readonly OnboardingAgentTemplateService $templates = new OnboardingAgentTemplateService(),
     ) {
     }
 
@@ -109,6 +110,7 @@ final class OnboardingStateService
             areas: $sections->map(fn (OnboardingSection $section): array => $this->area($section, $selected))->all(),
             first_area: $row->dataGet('first_area'),
             items: $items,
+            assistant: $items[0],
             requirements: array_values($requirements),
             setup_plan: $planId > 0 ? Plan::query()->whereKey($planId)->first() : null,
             setup_session_id: $row->dataGet('setup_session_id'),
@@ -146,6 +148,9 @@ final class OnboardingStateService
     }
 
     /**
+     * Ginny first, with no area: every company gets her whatever it picks, as provisioning does
+     * (`OnboardingProvisioningItemsService`), so the screen shows her card too.
+     *
      * @param Collection<int, OnboardingSection> $sections
      * @param list<string> $selected
      * @return list<array<string, mixed>>
@@ -153,7 +158,7 @@ final class OnboardingStateService
     private function items(Collection $sections, array $selected, CompanyOnboarding $row): array
     {
         $provisioning = (array) $row->dataGet('provisioning', []);
-        $items = [];
+        $items = [$this->item($this->templates->setupAgentItem($row->app), null, $provisioning)];
         $setups = [];
 
         foreach ($sections as $section) {
@@ -170,24 +175,33 @@ final class OnboardingStateService
             }
 
             foreach ($sectionItems as $item) {
-                $slug = (string) $item['slug'];
-                $state = (array) ($provisioning[$slug] ?? []);
-                $status = ProvisionStatusEnum::tryFrom((string) ($state['status'] ?? '')) ?? ProvisionStatusEnum::WAITING;
-                $agentId = (int) ($state['agent_id'] ?? 0);
-
-                $items[] = [
-                    'template' => $this->template($item),
-                    'area' => $section->slug,
-                    'agent' => $agentId > 0 ? Agent::query()->whereKey($agentId)->first() : null,
-                    'status' => strtoupper($status->value),
-                    'ready' => false,
-                    'requirements' => [],
-                    'error' => $state['error'] ?? null,
-                ];
+                $items[] = $this->item($item, $section->slug, $provisioning);
             }
         }
 
         return $items;
+    }
+
+    /**
+     * @param array<string, mixed> $item
+     * @param array<string, mixed> $provisioning
+     * @return array<string, mixed>
+     */
+    private function item(array $item, ?string $area, array $provisioning): array
+    {
+        $state = (array) ($provisioning[(string) $item['slug']] ?? []);
+        $status = ProvisionStatusEnum::tryFrom((string) ($state['status'] ?? '')) ?? ProvisionStatusEnum::WAITING;
+        $agentId = (int) ($state['agent_id'] ?? 0);
+
+        return [
+            'template' => $this->template($item),
+            'area' => $area,
+            'agent' => $agentId > 0 ? Agent::query()->whereKey($agentId)->first() : null,
+            'status' => strtoupper($status->value),
+            'ready' => false,
+            'requirements' => [],
+            'error' => $state['error'] ?? null,
+        ];
     }
 
     /**

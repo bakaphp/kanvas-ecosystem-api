@@ -21,7 +21,7 @@ final class OnboardingMutationsTest extends TestCase
     use DatabaseTransactions;
     use ReadsOnboardingGraphQL;
 
-    protected $connectionsToTransact = [null, 'ecosystem'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'intelligence'];
 
     private string $prefix;
 
@@ -112,7 +112,8 @@ final class OnboardingMutationsTest extends TestCase
         $this->assertFalse($areas[$this->slug('crm')]['available']);
         $this->assertFalse($areas[$this->slug('accounts_payable')]['selected']);
 
-        $this->assertSame(['sally', 'approvals_like'], array_column(array_column($data['items'], 'template'), 'slug'));
+        $this->assertSame(['ginny', 'sally', 'approvals_like'], array_column(array_column($data['items'], 'template'), 'slug'));
+        $this->assertSame([null, $this->slug('sales'), $this->slug('sales')], array_column($data['items'], 'area'));
         $this->assertSame('WAITING', $data['items'][0]['status']);
 
         $row = CompanyOnboarding::forCompany(app(Apps::class), $this->currentCompany());

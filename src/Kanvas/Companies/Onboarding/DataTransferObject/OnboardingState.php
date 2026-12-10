@@ -17,6 +17,7 @@ use Kanvas\NervousSystem\Plan\Models\Plan;
  * @param array<string, mixed> $research
  * @param list<array<string, mixed>> $areas
  * @param list<array<string, mixed>> $items
+ * @param array<string, mixed> $assistant Ginny's item, also the first of $items
  * @param list<array<string, mixed>> $requirements
  */
 final readonly class OnboardingState
@@ -33,6 +34,7 @@ final readonly class OnboardingState
         public array $areas,
         public ?string $first_area,
         public array $items,
+        public array $assistant,
         public array $requirements,
         public ?Plan $setup_plan,
         public ?string $setup_session_id,
