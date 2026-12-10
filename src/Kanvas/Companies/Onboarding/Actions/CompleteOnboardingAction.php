@@ -62,7 +62,11 @@ final class CompleteOnboardingAction
     {
         $this->row->refresh();
 
-        $allowed = [OnboardingStatusEnum::AREAS_SELECTED, OnboardingStatusEnum::PROVISIONING, OnboardingStatusEnum::TEAM_READY];
+        // A blank workspace picks no area: it finishes from the profile with Ginny and no setup plan.
+        $blank = (array) $this->row->dataGet('areas_selected', []) === [];
+        $allowed = $blank
+            ? [OnboardingStatusEnum::STARTED, OnboardingStatusEnum::PROFILED]
+            : [OnboardingStatusEnum::AREAS_SELECTED, OnboardingStatusEnum::PROVISIONING, OnboardingStatusEnum::TEAM_READY];
         if (! in_array($this->row->statusEnum(), $allowed, true)) {
             throw new ValidationException(sprintf(
                 'Onboarding cannot be completed from status "%s"; pick the areas first',
@@ -72,16 +76,16 @@ final class CompleteOnboardingAction
 
         $app = $this->row->app;
         $company = $this->row->company;
-        $section = $this->firstSection($app);
+        $section = $blank ? null : $this->firstSection($app);
         // Ginny must exist even if provisioning never ran.
         $ginny = new EnsureSetupAgentAction($this->row, $this->user)->executeOrFail();
 
-        $plan = $this->existingPlan($app, $company) ?? $this->createPlan(
+        $plan = $section === null ? null : ($this->existingPlan($app, $company) ?? $this->createPlan(
             $app,
             $company,
             $section,
             $ginny,
-        );
+        ));
         $session = new UserAgentChannelService()->resolveSession(
             human: $this->user,
             agent: $ginny,
@@ -90,7 +94,9 @@ final class CompleteOnboardingAction
             entity: $this->user,
         );
 
-        $this->row->dataSet('setup_plan_id', $plan->getId());
+        if ($plan !== null) {
+            $this->row->dataSet('setup_plan_id', $plan->getId());
+        }
         $this->row->dataSet('setup_session_id', (string) $session->uuid);
         OnboardingSetupHookRegistry::syncSetupPlan($this->row);
         $this->row->completed_at = Carbon::now();
@@ -101,7 +107,7 @@ final class CompleteOnboardingAction
 
         $this->row->emitLedgerEvent(
             'onboarding.completed',
-            payload: ['plan_id' => $plan->getId(), 'session_uuid' => (string) $session->uuid, 'first_area' => $section->slug],
+            payload: ['plan_id' => $plan?->getId(), 'session_uuid' => (string) $session->uuid, 'first_area' => $section?->slug],
             actorType: 'User',
             actorId: $this->user->getId(),
         );
@@ -177,11 +183,20 @@ final class CompleteOnboardingAction
         )->execute();
     }
 
-    private function openingInstruction(Companies $company, OnboardingSection $section, Plan $plan): string
+    private function openingInstruction(Companies $company, ?OnboardingSection $section, ?Plan $plan): string
     {
         $profile = (array) ($company->get('company_profile') ?? []);
         $summary = trim((string) ($profile['summary'] ?? ''));
         $selected = array_column((array) $this->row->dataGet('areas_selected', []), 'label');
+
+        if ($section === null || $plan === null) {
+            return sprintf(
+                'The company "%s" just started a blank workspace.%s Greet them by first name, say you are their assistant '
+                . 'to help organize and grow the company, and ask what they want to take care of first.',
+                $company->name,
+                $summary !== '' ? ' Profile: ' . $summary : '',
+            );
+        }
 
         return sprintf(
             'The company "%s" just finished onboarding.%s They picked: %s. Start with "%s" using the setup checklist (plan %d). '

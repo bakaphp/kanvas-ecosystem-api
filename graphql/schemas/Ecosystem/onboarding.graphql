@@ -55,8 +55,6 @@ type CompanyOnboarding {
     "The catalog with `selected` set from this company's picks."
     areas: [OnboardingArea!]!
     first_area: String
-    "Ginny, the company's assistant: in every workspace whatever is picked, blank included."
-    assistant: OnboardingItem!
     "What the selected areas provision, with per-item progress; Ginny first."
     items: [OnboardingItem!]!
     "Every slot the selected items need, company-level: a shared slot appears once."
@@ -183,11 +181,6 @@ extend type Query @guard {
     onboardingAreas: [OnboardingArea!]!
         @field(
             resolver: "App\\GraphQL\\Ecosystem\\Queries\\Onboarding\\OnboardingQuery@areas"
-        )
-    "Ginny's card for the area picker: she comes with every workspace, so she is shown, never picked."
-    onboardingAssistant: OnboardingItem!
-        @field(
-            resolver: "App\\GraphQL\\Ecosystem\\Queries\\Onboarding\\OnboardingQuery@assistant"
         )
 }
 

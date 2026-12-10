@@ -62,7 +62,8 @@ final class OnboardingStateService
         $company = $row->company;
         $sections = $this->sections->forApp($app);
         $selected = array_column((array) $row->dataGet('areas_selected', []), 'slug');
-        $items = $this->items($sections, $selected, $row);
+        $ginny = $this->templates->setupAgentItem($app);
+        $items = $this->items($sections, $selected, $row, $ginny);
         $requirements = $this->requirements->forItems($row, $items);
 
         foreach ($items as &$item) {
@@ -107,10 +108,9 @@ final class OnboardingStateService
                 'finished_at' => $research['finished_at'] ?? null,
                 'error' => $research['error'] ?? null,
             ],
-            areas: $sections->map(fn (OnboardingSection $section): array => $this->area($section, $selected))->all(),
+            areas: $sections->map(fn (OnboardingSection $section): array => $this->area($section, $selected, $ginny))->all(),
             first_area: $row->dataGet('first_area'),
             items: $items,
-            assistant: $items[0],
             requirements: array_values($requirements),
             setup_plan: $planId > 0 ? Plan::query()->whereKey($planId)->first() : null,
             setup_session_id: $row->dataGet('setup_session_id'),
@@ -126,10 +126,13 @@ final class OnboardingStateService
     }
 
     /**
+     * Ginny leads every live area's items: she comes with any pick, so the picker shows her on each card.
+     *
      * @param list<string> $selected
+     * @param array<string, mixed> $ginny
      * @return array<string, mixed>
      */
-    private function area(OnboardingSection $section, array $selected): array
+    private function area(OnboardingSection $section, array $selected, array $ginny): array
     {
         $config = $section->config();
 
@@ -143,7 +146,10 @@ final class OnboardingStateService
             'selected' => in_array($section->slug, $selected, true),
             'capabilities' => $config->capabilities,
             'setup_steps' => $config->setupSteps,
-            'items' => array_map(fn (array $item): array => $this->template($item), $config->items()),
+            'items' => array_map(
+                fn (array $item): array => $this->template($item),
+                $section->is_available ? [$ginny, ...$config->items()] : $config->items(),
+            ),
         ];
     }
 
@@ -153,12 +159,17 @@ final class OnboardingStateService
      *
      * @param Collection<int, OnboardingSection> $sections
      * @param list<string> $selected
+     * @param array<string, mixed> $ginny
      * @return list<array<string, mixed>>
      */
-    private function items(Collection $sections, array $selected, CompanyOnboarding $row): array
-    {
+    private function items(
+        Collection $sections,
+        array $selected,
+        CompanyOnboarding $row,
+        array $ginny
+    ): array {
         $provisioning = (array) $row->dataGet('provisioning', []);
-        $items = [$this->item($this->templates->setupAgentItem($row->app), null, $provisioning)];
+        $items = [$this->item($ginny, null, $provisioning)];
         $setups = [];
 
         foreach ($sections as $section) {

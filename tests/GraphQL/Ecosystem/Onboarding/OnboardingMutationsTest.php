@@ -130,6 +130,20 @@ final class OnboardingMutationsTest extends TestCase
         $this->assertSame([$this->slug('crm')], $event->payload['soon']);
     }
 
+    public function testThePickerShowsGinnyOnEveryLiveArea(): void
+    {
+        $areas = collect($this->graphQLData($this->graphQL(/** @lang GraphQL */ '
+            query { onboardingAreas { slug available items { slug kind name } } }
+        '), 'onboardingAreas'))->keyBy('slug');
+
+        $this->assertSame(
+            ['ginny', 'sally', 'approvals_like'],
+            array_column($areas[$this->slug('sales')]['items'], 'slug'),
+        );
+        $this->assertSame(['slug' => 'ginny', 'kind' => 'agent', 'name' => 'Ginny'], $areas[$this->slug('accounts_payable')]['items'][0]);
+        $this->assertSame([], $areas[$this->slug('crm')]['items'], 'a Soon card stays empty');
+    }
+
     public function testSelectAreasRejectsUnknownSlug(): void
     {
         $response = $this->graphQL(/** @lang GraphQL */ '

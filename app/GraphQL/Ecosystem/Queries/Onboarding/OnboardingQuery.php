@@ -43,14 +43,6 @@ final class OnboardingQuery
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    public function assistant(mixed $root, array $request): array
-    {
-        return $this->companyOnboarding($root, $request)->assistant;
-    }
-
-    /**
      * @return Collection<int, Filesystem>
      */
     public function knowledgeDocuments(OnboardingState $root): Collection
