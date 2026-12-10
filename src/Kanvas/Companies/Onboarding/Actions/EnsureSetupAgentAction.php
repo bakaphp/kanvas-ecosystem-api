@@ -11,9 +11,9 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Users\Models\Users;
 
 /**
- * Ginny comes with every onboarding, whichever way it ends: provisioned, completed, or skipped for a
- * blank workspace. She is built exactly as the provisioning run builds her and recorded under her
- * item, so the screens show her state the same way on every path.
+ * Ginny comes with every onboarding, whichever way it ends: provisioned, completed (a blank workspace
+ * included) or skipped. She is built exactly as the provisioning run builds her and recorded under
+ * her item, so the screens show her state the same way on every path.
  */
 final class EnsureSetupAgentAction
 {

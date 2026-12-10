@@ -78,7 +78,18 @@ final class OnboardingFlowTest extends TestCase
         '), 'selectOnboardingAreas');
         $this->assertSame('AREAS_SELECTED', $selected['status']);
         $this->assertSame(
-            ['ginny', 'accounts_payable', 'approvals', 'setup_accounting', 'sally', 'first_message', 'follow_up', 'voice', 'sales_manager', 'pipeline'],
+            [
+                'ginny',
+                'accounts_payable',
+                'approvals',
+                'setup_accounting',
+                'sally',
+                'first_message',
+                'follow_up',
+                'voice',
+                'sales_manager',
+                'pipeline',
+            ],
             array_column(array_column($selected['items'], 'template'), 'slug'),
         );
 

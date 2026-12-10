@@ -112,7 +112,10 @@ final class OnboardingMutationsTest extends TestCase
         $this->assertFalse($areas[$this->slug('crm')]['available']);
         $this->assertFalse($areas[$this->slug('accounts_payable')]['selected']);
 
-        $this->assertSame(['ginny', 'sally', 'approvals_like'], array_column(array_column($data['items'], 'template'), 'slug'));
+        $this->assertSame(
+            ['ginny', 'sally', 'approvals_like'],
+            array_column(array_column($data['items'], 'template'), 'slug'),
+        );
         $this->assertSame([null, $this->slug('sales'), $this->slug('sales')], array_column($data['items'], 'area'));
         $this->assertSame('WAITING', $data['items'][0]['status']);
 
@@ -140,7 +143,10 @@ final class OnboardingMutationsTest extends TestCase
             ['ginny', 'sally', 'approvals_like'],
             array_column($areas[$this->slug('sales')]['items'], 'slug'),
         );
-        $this->assertSame(['slug' => 'ginny', 'kind' => 'agent', 'name' => 'Ginny'], $areas[$this->slug('accounts_payable')]['items'][0]);
+        $this->assertSame(
+            ['slug' => 'ginny', 'kind' => 'agent', 'name' => 'Ginny'],
+            $areas[$this->slug('accounts_payable')]['items'][0],
+        );
         $this->assertSame([], $areas[$this->slug('crm')]['items'], 'a Soon card stays empty');
     }
 
@@ -219,8 +225,12 @@ final class OnboardingMutationsTest extends TestCase
         return $this->prefix . $base;
     }
 
-    private function section(string $base, string $title, bool $available, int $order): OnboardingSection
-    {
+    private function section(
+        string $base,
+        string $title,
+        bool $available,
+        int $order
+    ): OnboardingSection {
         $agents = $base === 'sales'
             ? [['slug' => 'sally', 'name' => 'Sally', 'description' => 'Sales', 'source_agent' => 'Sally', 'agent_type' => 'Sales Agent', 'requirements' => []]]
             : [];

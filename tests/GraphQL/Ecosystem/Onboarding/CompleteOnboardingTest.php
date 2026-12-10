@@ -136,12 +136,7 @@ final class CompleteOnboardingTest extends TestCase
         );
         $this->assertSame('Ginny', $data['setup_plan']['agent']['name']);
 
-        $ginny = Agent::query()
-            ->fromApp(app(Apps::class))
-            ->fromCompany($this->currentCompany())
-            ->where('name', 'Ginny')
-            ->notDeleted()
-            ->firstOrFail();
+        $ginny = $this->companyGinny()->firstOrFail();
         $this->assertSame($ginny->getId(), (int) $data['setup_plan']['agent']['id']);
 
         Queue::assertPushed(WakeAgentInSessionJob::class, fn (WakeAgentInSessionJob $job): bool => $job->agent->getId() === $ginny->getId()

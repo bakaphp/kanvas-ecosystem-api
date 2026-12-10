@@ -108,7 +108,9 @@ final class OnboardingStateService
                 'finished_at' => $research['finished_at'] ?? null,
                 'error' => $research['error'] ?? null,
             ],
-            areas: $sections->map(fn (OnboardingSection $section): array => $this->area($section, $selected, $ginny))->all(),
+            areas: $sections
+                ->map(fn (OnboardingSection $section): array => $this->area($section, $selected, $ginny))
+                ->all(),
             first_area: $row->dataGet('first_area'),
             items: $items,
             requirements: array_values($requirements),

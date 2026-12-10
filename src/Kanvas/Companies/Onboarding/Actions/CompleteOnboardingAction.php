@@ -66,12 +66,15 @@ final class CompleteOnboardingAction
         $blank = (array) $this->row->dataGet('areas_selected', []) === [];
         $allowed = $blank
             ? [OnboardingStatusEnum::STARTED, OnboardingStatusEnum::PROFILED]
-            : [OnboardingStatusEnum::AREAS_SELECTED, OnboardingStatusEnum::PROVISIONING, OnboardingStatusEnum::TEAM_READY];
+            : [
+                OnboardingStatusEnum::AREAS_SELECTED,
+                OnboardingStatusEnum::PROVISIONING,
+                OnboardingStatusEnum::TEAM_READY,
+            ];
         if (! in_array($this->row->statusEnum(), $allowed, true)) {
-            throw new ValidationException(sprintf(
-                'Onboarding cannot be completed from status "%s"; pick the areas first',
-                $this->row->status,
-            ));
+            throw new ValidationException(
+                sprintf('Onboarding cannot be completed from status "%s"', $this->row->status),
+            );
         }
 
         $app = $this->row->app;
@@ -107,7 +110,11 @@ final class CompleteOnboardingAction
 
         $this->row->emitLedgerEvent(
             'onboarding.completed',
-            payload: ['plan_id' => $plan?->getId(), 'session_uuid' => (string) $session->uuid, 'first_area' => $section?->slug],
+            payload: [
+                'plan_id' => $plan?->getId(),
+                'session_uuid' => (string) $session->uuid,
+                'first_area' => $section?->slug,
+            ],
             actorType: 'User',
             actorId: $this->user->getId(),
         );
@@ -187,16 +194,17 @@ final class CompleteOnboardingAction
     {
         $profile = (array) ($company->get('company_profile') ?? []);
         $summary = trim((string) ($profile['summary'] ?? ''));
-        $selected = array_column((array) $this->row->dataGet('areas_selected', []), 'label');
 
         if ($section === null || $plan === null) {
             return sprintf(
-                'The company "%s" just started a blank workspace.%s Greet them by first name, say you are their assistant '
-                . 'to help organize and grow the company, and ask what they want to take care of first.',
+                'The company "%s" just started a blank workspace.%s Greet them by first name, say you are their '
+                . 'assistant to help organize and grow the company, and ask what they want to take care of first.',
                 $company->name,
                 $summary !== '' ? ' Profile: ' . $summary : '',
             );
         }
+
+        $selected = array_column((array) $this->row->dataGet('areas_selected', []), 'label');
 
         return sprintf(
             'The company "%s" just finished onboarding.%s They picked: %s. Start with "%s" using the setup checklist (plan %d). '
