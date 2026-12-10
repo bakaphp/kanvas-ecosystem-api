@@ -36,6 +36,7 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
                 currency
                 amount
                 receiving_bank
+                transfer_scope
                 payer_bank
                 instrument_number
                 instrument_date
@@ -65,6 +66,7 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
             'payment_id' => $payment['id'],
             'input' => [
                 'receiving_bank' => 'Banco BHD',
+                'transfer_scope' => 'INTERNATIONAL',
                 'payer_bank' => 'Test Bank',
                 'instrument_number' => '4471',
                 'instrument_date' => '2026-06-20',
@@ -76,6 +78,7 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
         $this->assertSame('USD', $receipt['currency']);
         $this->assertEqualsWithDelta(1000.0, (float) $receipt['amount'], 0.001);
         $this->assertSame('Banco BHD', $receipt['receiving_bank']);
+        $this->assertSame('INTERNATIONAL', $receipt['transfer_scope']);
         $this->assertSame('Test Receiver', $receipt['received_by']);
         $this->assertSame('Test Bank', $receipt['payer_bank']);
         $this->assertSame('4471', $receipt['instrument_number']);
@@ -108,7 +111,7 @@ class PaymentReceiptGraphQLTest extends ScribeTestCase
             ->json('data.allocateScribeInvoicePayment.payment.id');
         $receiptId = $this->graphQL(
             self::ISSUE,
-            ['payment_id' => $paymentId, 'input' => ['receiving_bank' => 'Banco BHD']]
+            ['payment_id' => $paymentId, 'input' => ['receiving_bank' => 'Banco BHD', 'transfer_scope' => 'NATIONAL']]
         )->json('data.issueScribePaymentReceipt.id');
 
         $list = fn (string $from, string $to): array => $this->graphQL('

@@ -31,8 +31,11 @@
 <table>
     <tr>
         <td>
-            {% if issuer.logo %}<img class="logo" src="{{ issuer.logo }}" alt="{{ issuer.name }}">{% endif %}
-            <div class="issuer-name">{{ issuer.name }}</div>
+            {% if issuer.logo %}
+                <img class="logo" src="{{ issuer.logo }}" alt="{{ issuer.name }}">
+            {% else %}
+                <div class="issuer-name">{{ issuer.name }}</div>
+            {% endif %}
         </td>
     </tr>
 </table>

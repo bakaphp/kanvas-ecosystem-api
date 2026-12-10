@@ -22,6 +22,7 @@ use Kanvas\Scribe\Ledger\Enums\JournalEntryStatusEnum;
 use Kanvas\Scribe\Ledger\Models\JournalEntry;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\Payments\Actions\ApplyCustomerCreditAction;
 use Kanvas\Scribe\Payments\Actions\CreateScribePaymentAction;
@@ -351,6 +352,7 @@ final class ReversePaymentTest extends ScribeTestCase
                 user: static::$cachedUser,
                 payment: $payment,
                 receivingBank: 'Banco BHD',
+                transferScope: TransferScopeEnum::NATIONAL,
             )
         )->execute();
     }

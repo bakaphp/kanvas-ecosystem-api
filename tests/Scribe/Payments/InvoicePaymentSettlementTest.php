@@ -15,6 +15,7 @@ use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Ledger\Models\JournalEntry;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Services\PaymentReceiptPdfService;
 use Kanvas\Scribe\Payments\Actions\RefundCustomerCreditAction;
 use Kanvas\Scribe\Payments\Actions\ReversePaymentAction;
@@ -133,6 +134,7 @@ class InvoicePaymentSettlementTest extends ScribeTestCase
                 user: static::$cachedUser,
                 payment: Payment::findOrFail($paymentId),
                 receivingBank: 'Banco BHD',
+                transferScope: TransferScopeEnum::NATIONAL,
             )
         )->execute();
 
@@ -384,7 +386,7 @@ class InvoicePaymentSettlementTest extends ScribeTestCase
             'mutation ($id: ID!, $input: ScribeIssuePaymentReceiptInput) {
                 issueScribePaymentReceipt(payment_id: $id, input: $input) { id }
             }',
-            ['id' => $paymentId, 'input' => ['receiving_bank' => 'Banco BHD']]
+            ['id' => $paymentId, 'input' => ['receiving_bank' => 'Banco BHD', 'transfer_scope' => 'NATIONAL']]
         )->assertSuccessful();
 
         $history = $this->graphQL('
