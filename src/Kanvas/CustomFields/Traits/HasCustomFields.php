@@ -28,12 +28,6 @@ trait HasCustomFields
 {
     use HasSchemaAccessors;
 
-    /**
-     * The `create-custom-field` workflow param naming the field that was saved, so a rule can react
-     * to one field only.
-     */
-    public const string CUSTOM_FIELD_NAME_PARAM = 'custom_field_name';
-
     public array $customFields = [];
 
     public function customFields(): HasMany
@@ -300,10 +294,7 @@ trait HasCustomFields
         }
 
         if (method_exists($this, 'fireWorkflow')) {
-            $this->fireWorkflow(
-                WorkflowEnum::CREATE_CUSTOM_FIELD->value,
-                params: [self::CUSTOM_FIELD_NAME_PARAM => $name]
-            );
+            $this->fireWorkflow(WorkflowEnum::CREATE_CUSTOM_FIELD->value);
         }
 
         return $customField;

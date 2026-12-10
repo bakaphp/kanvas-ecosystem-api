@@ -9,7 +9,6 @@ use Baka\Contracts\DefaultRule;
 use Kanvas\Connectors\SalesAssist\Concerns\DeclaresSalesAssistPullRules;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
-use Kanvas\Connectors\VinSolution\Workflow\PushLinkedFieldsVehiclesActivity;
 use Kanvas\Connectors\VinSolution\Workflow\StopResponseClockActivity;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -32,14 +31,6 @@ class VinSolutionHandler extends BaseIntegration
                 activity: StopResponseClockActivity::class,
                 name: 'VinSolution stop the response clock',
                 isAsync: true,
-            ),
-            new DefaultRule(
-                trigger: WorkflowEnum::CREATE_CUSTOM_FIELD,
-                model: Lead::class,
-                activity: PushLinkedFieldsVehiclesActivity::class,
-                name: 'VinSolution push the PDF editor vehicles',
-                isAsync: true,
-                conditions: [self::pdfEditorSaved()],
             ),
         ];
     }

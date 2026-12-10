@@ -45,7 +45,7 @@ class LinkedFieldsSource
     /**
      * What staff last saved in the PDF editor, whichever side saved it.
      */
-    public static function editorFields(Lead $lead): array
+    private static function editorFields(Lead $lead): array
     {
         $value = self::latestField($lead, ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value)?->value;
 
@@ -56,7 +56,7 @@ class LinkedFieldsSource
      * A custom field can exist twice, once under the lead's old model name and once under the current
      * one, and a single-field read does not say which it returns. The newest copy is the truth.
      */
-    public static function latestField(Lead $lead, string $name): ?AppsCustomFields
+    private static function latestField(Lead $lead, string $name): ?AppsCustomFields
     {
         return $lead->customFields()
             ->where('name', $name)

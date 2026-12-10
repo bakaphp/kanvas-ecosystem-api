@@ -23,7 +23,7 @@ final class GenerateLeadLinkedFieldActivityTest extends TestCase
     use DatabaseTransactions;
     use RegistersInternalIntegration;
 
-    protected $connectionsToTransact = [null, 'crm', 'workflow'];
+    protected $connectionsToTransact = [null, 'crm', 'workflow', 'ecosystem'];
 
     public function testTheFieldsAreBuiltHereAndSavedOnTheLeadsLog(): void
     {

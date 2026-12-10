@@ -21,7 +21,7 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
     use BuildsLinkedFieldsLead;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm', 'action_engine', 'social'];
+    protected $connectionsToTransact = [null, 'crm', 'action_engine', 'social', 'ecosystem'];
 
     public function testTheContactComesFromTheLeadsPerson(): void
     {

@@ -15,6 +15,12 @@ class SaveLeadLinkedFieldsAction
 {
     public const string LOG_NAME = 'linkedfield';
 
+    /**
+     * App setting: on, the fields come from the legacy Gewaer API again. The way back while the Kanvas
+     * build is new in production.
+     */
+    public const string FROM_LEGACY_SETTING = 'sales_assist_linked_fields_from_legacy';
+
     public function __construct(
         private readonly Lead $lead,
     ) {
@@ -33,7 +39,16 @@ class SaveLeadLinkedFieldsAction
             ? $linkedField->properties->toArray()
             : [];
 
-        $newData = new BuildLeadLinkedFieldsAction($this->lead)->execute();
+        $newData = $this->lead->app->get(self::FROM_LEGACY_SETTING)
+            ? new FetchLegacyLinkedFieldsAction($this->lead)->execute()
+            : new BuildLeadLinkedFieldsAction($this->lead)->execute();
+
+        if ($newData === []) {
+            return [
+                'error' => 'Failed to fetch linked field data from API',
+                'lead_uuid' => $this->lead->uuid,
+            ];
+        }
 
         $mergedData = $existingData;
         foreach ($newData as $key => $value) {

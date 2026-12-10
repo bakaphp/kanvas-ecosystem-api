@@ -39,7 +39,7 @@ final class StopResponseClockActivityTest extends TestCase
         $this->assertSame(WorkflowEnum::AGENT_REACHED_OUT, $rule->trigger);
         $this->assertSame(Lead::class, $rule->model);
         $this->assertTrue($rule->isAsync);
-        $this->assertCount(6, $handler->defaultRules(), 'the SalesAssist rules and the PDF editor push stay beside it');
+        $this->assertCount(4, $handler->defaultRules(), 'the SalesAssist rules stay beside it');
     }
 
     public function testALeadVinSolutionsIsNotTimingIsLeftAlone(): void
