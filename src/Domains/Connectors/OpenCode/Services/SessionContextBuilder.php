@@ -27,6 +27,10 @@ use Kanvas\Intelligence\Agents\Models\Agent;
  */
 class SessionContextBuilder
 {
+    private const int HISTORY_LIMIT = 5;
+    private const int MEMORY_LIMIT = 25;
+    private const int MEMORY_PER_CATEGORY = 6;
+
     /**
      * `.kanvas/send` — the agent's one way to hand a file to the person. It only copies into
      * `.kanvas/out/` beside itself; Kanvas collects that folder on every poll. No network, no key, so a
@@ -41,8 +45,11 @@ class SessionContextBuilder
      * Copied under a `.part` name and renamed: the collector matches by extension and removes what it
      * uploads, so a poll landing mid-copy would otherwise deliver a truncated file and delete it.
      */
-    private const string SEND_SCRIPT = <<<'SH'
-        #!/bin/sh
+    public static function sendScript(string $downloadsDirectory): string
+    {
+        return "#!/bin/sh\n"
+            . 'downloads=' . escapeshellarg($downloadsDirectory) . "\n"
+            . <<<'SH'
         # .kanvas/send <file>...          give files from this job's folder to the person in the chat
         # .kanvas/send --downloads        list what the browser downloaded, newest first
         # .kanvas/send --download <name>  give the person a file the browser downloaded
@@ -50,7 +57,6 @@ class SessionContextBuilder
         here="$(cd "$(dirname "$0")" && pwd -P)"
         work="$(dirname "$here")"
         out="$here/out"
-        downloads=__DOWNLOADS__
 
         queue() {
           if [ ! -f "$1" ] || [ -L "$1" ]; then
@@ -99,14 +105,6 @@ class SessionContextBuilder
           esac
         done
         SH;
-
-    private const int HISTORY_LIMIT = 5;
-    private const int MEMORY_LIMIT = 25;
-    private const int MEMORY_PER_CATEGORY = 6;
-
-    public static function sendScript(string $downloadsDirectory): string
-    {
-        return str_replace('__DOWNLOADS__', escapeshellarg($downloadsDirectory), self::SEND_SCRIPT);
     }
 
     /**
