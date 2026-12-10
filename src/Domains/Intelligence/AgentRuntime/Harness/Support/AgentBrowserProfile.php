@@ -17,8 +17,19 @@ final class AgentBrowserProfile
 {
     public const string FIELD = 'CODING_BROWSER_PROFILE';
 
+    /**
+     * The Playwright extension's token for that profile. Optional: with it Kanvas puts the token on the
+     * machine before each job, without it a person saves it there once by hand.
+     */
+    public const string TOKEN_FIELD = 'CODING_BROWSER_TOKEN';
+
     public static function of(Agent $agent): ?string
     {
         return Str::trimToNull((string) $agent->get(self::FIELD));
+    }
+
+    public static function tokenOf(Agent $agent): ?string
+    {
+        return Str::trimToNull((string) $agent->get(self::TOKEN_FIELD));
     }
 }

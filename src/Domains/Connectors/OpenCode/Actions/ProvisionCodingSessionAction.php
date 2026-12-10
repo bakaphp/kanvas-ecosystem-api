@@ -187,6 +187,10 @@ class ProvisionCodingSessionAction
         array $hostTools,
         ?AgentBrowser $browser
     ): void {
+        if ($browser?->token !== null) {
+            $this->writeBrowserToken($client, $browser);
+        }
+
         $config = new SessionConfigBuilder(
             $this->app,
             $this->repository,
@@ -291,6 +295,20 @@ class ProvisionCodingSessionAction
         if ($context !== null) {
             $client->writeFile($workspace . '/.kanvas/context.md', $context);
         }
+    }
+
+    /**
+     * The agent's own extension token, where its `opencode.json` points, before opencode starts the
+     * browser server: with no token the extension stops on its connect page until a person clicks.
+     * The file exists with its final mode before the token goes in.
+     */
+    private function writeBrowserToken(SshClient $client, AgentBrowser $browser): void
+    {
+        $file = escapeshellarg($browser->tokenFile);
+        $directory = escapeshellarg(dirname($browser->tokenFile));
+
+        $client->exec('mkdir -p ' . $directory . ' && touch ' . $file . ' && chmod 600 ' . $file, 30);
+        $client->writeFile($browser->tokenFile, (string) $browser->token);
     }
 
     /**

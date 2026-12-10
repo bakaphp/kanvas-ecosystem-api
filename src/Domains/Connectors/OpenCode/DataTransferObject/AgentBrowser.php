@@ -30,7 +30,9 @@ final readonly class AgentBrowser
 
     public const string TAB_GROUP = 'Kanvas agent';
 
-    /** Relative to the machine's workspace root. */
+    public const string TOKEN_ENV = 'PLAYWRIGHT_MCP_EXTENSION_TOKEN';
+
+    /** Relative to the machine's workspace root: the token a person saved there by hand. */
     public const string TOKEN_FILE = '.kanvas-browser/token';
 
     /** Relative to the session's workspace; under `.kanvas/`, so it never reaches a diff. */
@@ -48,6 +50,7 @@ final readonly class AgentBrowser
         public string $chromeDirectory,
         public string $tokenFile,
         public string $downloadsDirectory,
+        public ?string $token = null,
     ) {
     }
 
@@ -60,11 +63,18 @@ final readonly class AgentBrowser
             return null;
         }
 
+        $root = rtrim($workspaceRoot, '/');
+        // The extension shows the token as `NAME=value`, and that whole line is what gets pasted.
+        $token = Str::trimToNull(Str::after((string) AgentBrowserProfile::tokenOf($agent), self::TOKEN_ENV . '='));
+
         return new self(
             profile: $profile,
             chromeDirectory: '/Users/' . $user . '/Library/Application Support/Google/Chrome',
-            tokenFile: rtrim($workspaceRoot, '/') . '/' . self::TOKEN_FILE,
-            downloadsDirectory: rtrim($workspaceRoot, '/') . '/' . self::DOWNLOADS_DIRECTORY,
+            tokenFile: $token === null
+                ? $root . '/' . self::TOKEN_FILE
+                : $root . '/.kanvas-browser/agent-' . $agent->getId() . '.token',
+            downloadsDirectory: $root . '/' . self::DOWNLOADS_DIRECTORY,
+            token: $token,
         );
     }
 
@@ -99,7 +109,7 @@ final readonly class AgentBrowser
                 '--image-responses', 'omit',
             ],
             'environment' => [
-                'PLAYWRIGHT_MCP_EXTENSION_TOKEN' => '{file:' . $this->tokenFile . '}',
+                self::TOKEN_ENV => '{file:' . $this->tokenFile . '}',
             ],
         ];
     }

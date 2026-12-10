@@ -396,6 +396,10 @@ other agent). The value is the Chrome profile directory on the agent's **host** 
   Chrome's folder through `HOME`; without it every call is "Playwright Extension not found".
 - **The token is referenced, never copied**: `{file:<root>/.kanvas-browser/token}`, resolved by opencode
   when it starts the server. A missing file resolves to empty and the extension asks for a click.
+  With `CODING_BROWSER_TOKEN` on the agent (the value, or the whole `PLAYWRIGHT_MCP_EXTENSION_TOKEN=…`
+  line the extension shows) the provisioner writes it to `<root>/.kanvas-browser/agent-<id>.token`
+  (mode 600) before each job and the config points there, so nobody saves a file on the Mac. The
+  token still never enters `opencode.json`. Rotating it in the extension means updating the field.
 - **The machine, once, by a person**: Chrome, `npm i -g @playwright/mcp` (binary `playwright-mcp`), the
   profile logged in, the extension installed in it, its token in that file, and the profile's download
   location set to `<root>/.kanvas-browser/downloads` with "Ask where to save" off. Chrome saves an
@@ -621,6 +625,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `CODING_GIT_AUTHOR_NAME` / `_EMAIL` | no | Commit author + committer; default `{agent name} <agent@kanvas.dev>`. Set when a deploy platform (Vercel) blocks commits from an email no team member owns: any email via the admin command `kanvas:coding:git-identity`, or the agent's `set_coding_commit_identity` tool, which can only pick the requesting human (`requestingHuman()`, never the agent's own user) or reset — it deliberately takes no email input. The host's `git config` is never consulted — the push passes `-c user.*` on every commit. |
 | `CODING_SYSTEM_PROMPT` | no | Appended to the agent document. |
 | `CODING_BROWSER_PROFILE` | no | Chrome profile directory on the agent's host machine. Set, its sessions get the Playwright MCP and it gets `run_browser_job`. See "Browser jobs". |
+| `CODING_BROWSER_TOKEN` | no | The Playwright extension's token for that profile. Set, Kanvas places it on the machine before each job and the extension never stops on its connect page. Unset, the token file saved by hand is used. |
 | `CODING_CONTAINER_PORT` / `_PASSWORD` | never set by hand | Written by the provisioner. On a host machine the port is the launchd job's loopback port. |
 
 **Run-only jobs.** `agent_task_sessions.expects_changes` (default true) is set at dispatch — the PM
