@@ -8,6 +8,7 @@ use Carbon\CarbonInterface;
 use Carbon\CarbonInterval;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Actions\HandConversationToPersonAction;
 use Kanvas\Communication\Messages\Actions\LinkDeliveryMessageAction;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum as TwilioConfigurationEnum;
@@ -839,11 +840,12 @@ final class FollowUpLeadAction
 
     /**
      * A first touch on a channel opens it on the person, like the inbound connectors do, so the
-     * conversation and the follow-up interval see it.
+     * conversation and the follow-up interval see it. A thread another lead owns goes to the person
+     * too: left there, that lead's page shows this lead's follow-ups.
      */
     private function resolveTargetChannel(ResolvedChannel $target): Channel
     {
-        return $this->findTargetChannel($target) ?? new CreateChannelAction(ChannelDto::from([
+        $channel = $this->findTargetChannel($target) ?? new CreateChannelAction(ChannelDto::from([
             'apps' => $this->app,
             'companies' => $this->company,
             'users' => $this->company->getAiAgentUserOrFail(),
@@ -852,6 +854,9 @@ final class FollowUpLeadAction
             'name' => ucfirst($target->channelType) . ' People ' . $this->lead->people_id,
             'slug' => $this->targetChannelSlug($target),
         ]))->execute();
+
+        return new HandConversationToPersonAction($channel, (int) $this->lead->people_id)
+            ->execute($this->lead);
     }
 
     private function targetChannelSlug(ResolvedChannel $target): string

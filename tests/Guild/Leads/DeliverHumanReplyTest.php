@@ -7,6 +7,7 @@ namespace Tests\Guild\Leads;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Queue;
+use Kanvas\Communication\Messages\Actions\HandConversationToPersonAction;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
@@ -184,6 +185,33 @@ final class DeliverHumanReplyTest extends TestCase
             );
         }
         $this->assertCount(0, $this->notDeliveredNotes($lead));
+    }
+
+    /**
+     * A conversation handed to the person no longer says which lead a reply is about: the lead on
+     * the message does, and only that lead's history gets it.
+     */
+    public function testAReplyInAConversationHandedToThePersonIsFiledOnTheLeadItIsAbout(): void
+    {
+        $this->defaultSmsConnection(number: '+18095550725');
+        $person = $this->personWithCellphone('+18095550726');
+        $earlierLead = $this->leadOf($person);
+        $lead = $this->leadOf($person);
+        $channel = $this->conversationChannel($earlierLead);
+        new HandConversationToPersonAction($channel, (int) $person->getId())->execute($lead);
+        $reply = $this->written($channel, $lead, 'On my way');
+
+        $result = $this->deliver($channel, $reply);
+
+        $onHistoryOf = fn (Lead $of): bool => Channel::query()
+            ->where('slug', 'lead-channel-' . $of->getId())
+            ->whereHas('messages', fn ($messages) => $messages->whereKey($reply->getId()))
+            ->exists();
+
+        $this->assertTrue($result['delivered']);
+        $this->assertSame('+18095550726', $this->transport->sent[0]['to']);
+        $this->assertTrue($onHistoryOf($lead), 'on the history of the lead it is about');
+        $this->assertFalse($onHistoryOf($earlierLead), 'not on the lead that opened the conversation');
     }
 
     /**

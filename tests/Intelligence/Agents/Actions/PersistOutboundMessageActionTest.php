@@ -145,6 +145,73 @@ class PersistOutboundMessageActionTest extends TestCase
         );
     }
 
+    public function testASendForOneLeadHandsAConversationAnotherLeadOpenedToThePerson(): void
+    {
+        $lead = $this->makeLead();
+        $earlierLead = Lead::factory()
+            ->withAppId($this->kanvasApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->withPeopleId((int) $lead->people_id)
+            ->create();
+        $slug = 'twilio-' . uniqid();
+        $conversation = Channel::create([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->user->getId(),
+            'name' => 'Sms ' . $earlierLead->getId(),
+            'description' => 'Conversation with +14047907132',
+            'slug' => $slug,
+            'entity_namespace' => Lead::class,
+            'entity_id' => $earlierLead->getId(),
+        ]);
+
+        ['channel' => $channel, 'message' => $message] = new PersistOutboundMessageAction(
+            entity: $lead,
+            user: $this->user,
+            channelType: LeadCommunicationChannelEnum::SMS->value,
+            recipient: '+14047907132',
+            content: 'Your car is ready',
+        )->execute(['messages' => [['sid' => 'SM' . uniqid()]], 'channel_slug' => $slug]);
+
+        $conversation->refresh();
+
+        $this->assertTrue($channel->is($conversation));
+        $this->assertSame(People::class, $conversation->entity_namespace);
+        $this->assertSame((int) $lead->people_id, (int) $conversation->entity_id);
+        $this->assertFalse($earlierLead->socialChannels()->whereKey($conversation->getId())->exists());
+        $this->assertTrue($this->onChannel($message, 'lead-channel-' . $lead->getId()));
+        $this->assertFalse($this->onChannel($message, 'lead-channel-' . $earlierLead->getId()));
+    }
+
+    public function testASendLeavesAConversationItsOwnLeadOpenedWhereItIs(): void
+    {
+        $lead = $this->makeLead();
+        $slug = 'twilio-' . uniqid();
+        $conversation = Channel::create([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->user->getId(),
+            'name' => 'Sms ' . $lead->getId(),
+            'description' => 'Conversation with +14047907133',
+            'slug' => $slug,
+            'entity_namespace' => Lead::class,
+            'entity_id' => $lead->getId(),
+        ]);
+
+        new PersistOutboundMessageAction(
+            entity: $lead,
+            user: $this->user,
+            channelType: LeadCommunicationChannelEnum::SMS->value,
+            recipient: '+14047907133',
+            content: 'Your car is ready',
+        )->execute(['messages' => [['sid' => 'SM' . uniqid()]], 'channel_slug' => $slug]);
+
+        $conversation->refresh();
+
+        $this->assertSame(Lead::class, $conversation->entity_namespace);
+        $this->assertSame((int) $lead->getId(), (int) $conversation->entity_id);
+    }
+
     public function testAWhatsAppSendIsNotFiledAsAFailedText(): void
     {
         $lead = $this->makeLead();
