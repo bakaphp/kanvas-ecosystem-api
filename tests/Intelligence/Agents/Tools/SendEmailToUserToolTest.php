@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Tools;
 
+use Baka\Http\SafeUrlFetcher;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
@@ -11,6 +12,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Mailgun\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Mailgun\Services\AgentMailboxService;
+use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendEmailToUserTool;
@@ -19,10 +21,15 @@ use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Notifications\KanvasMailable;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
+use Tests\Traits\MakesFilesystemRows;
 
 final class SendEmailToUserToolTest extends TestCase
 {
+    use MakesFilesystemRows;
+
     private const string DOMAIN = 'agents.kanvas.test';
+
+    private const string PDF_BYTES = "%PDF-1.4\nthe tender terms";
 
     private Apps $kanvasApp;
     private Companies $company;
@@ -169,6 +176,106 @@ final class SendEmailToUserToolTest extends TestCase
 
         $this->assertSame('success', $result['status']);
         Mail::assertSent(KanvasMailable::class);
+        Http::assertNothingSent();
+    }
+
+    public function testTheMailboxSendCarriesTheNamedFiles(): void
+    {
+        Mail::fake();
+        $this->fakeMailgun();
+        SafeUrlFetcher::fake(fn (string $url): string => self::PDF_BYTES);
+        $agent = $this->makeAgent();
+        $agent->set(CustomFieldEnum::MAILBOX_ADDRESS->value, Str::slug($agent->name) . '@' . self::DOMAIN);
+        $terms = $this->makeFilesystemRowForCurrentCompany('terms.pdf');
+        $matrix = $this->makeFilesystemRowForCurrentCompany('matrix.pdf');
+
+        $result = new SendEmailToUserTool($agent)->__invoke(
+            recipient_email: $this->user->email,
+            subject: 'Tender documents',
+            body: 'Please review both.',
+            attachment_filesystem_ids: [$terms->getId(), $matrix->getId()],
+        );
+
+        $this->assertSame('success', $result['status'], json_encode($result));
+        $this->assertSame(['terms.pdf', 'matrix.pdf'], array_column($result['attachments'], 'file_name'));
+        $this->assertStringContainsString('2 file(s) attached', $result['message']);
+
+        Http::assertSent(fn ($request): bool => str_contains((string) $request->body(), 'filename="terms.pdf"')
+            && str_contains((string) $request->body(), 'filename="matrix.pdf"')
+            && str_contains((string) $request->body(), self::PDF_BYTES));
+
+        $event = Event::query()
+            ->where('event_type', SendEmailToUserTool::LEDGER_EVENT)
+            ->where('actor_id', $agent->getId())
+            ->latest('id')
+            ->first();
+        $this->assertSame(
+            [$terms->getId(), $matrix->getId()],
+            array_column($event->payload['attachments'], 'filesystem_id')
+        );
+    }
+
+    public function testTheCompanySenderCarriesTheNamedFile(): void
+    {
+        Mail::fake();
+        SafeUrlFetcher::fake(fn (string $url): string => self::PDF_BYTES);
+        $agent = $this->makeAgent();
+        $file = $this->makeFilesystemRowForCurrentCompany('terms.pdf');
+        $subject = 'Tender documents ' . uniqid();
+
+        $result = new SendEmailToUserTool($agent)->__invoke(
+            recipient_email: $this->user->email,
+            subject: $subject,
+            body: 'Please review.',
+            attachment_filesystem_ids: $file->getId(),
+        );
+
+        $this->assertSame('success', $result['status'], json_encode($result));
+        Mail::assertSent(
+            KanvasMailable::class,
+            fn (KanvasMailable $mail): bool => $mail->hasAttachedData(
+                self::PDF_BYTES,
+                'terms.pdf',
+                ['mime' => FilesystemServices::detectMimeTypeFromBytes(self::PDF_BYTES)]
+            )
+        );
+
+        $session = new UserAgentChannelService()->resolveSession(
+            human: $this->user,
+            agent: $agent,
+            app: $this->kanvasApp,
+            company: $this->company,
+            entity: $this->user,
+        );
+        $this->assertStringContainsString(
+            'Attached: terms.pdf',
+            $session->channel->messages()->latest('messages.id')->first()->contentText(),
+            'The chat copy says what the email carried, so the agent knows on the next turn'
+        );
+    }
+
+    /**
+     * An email that says "attached" and carries nothing is worse than no email, so one file that
+     * cannot go stops the send.
+     */
+    public function testAFileOfAnotherCompanyRefusesTheWholeSend(): void
+    {
+        Mail::fake();
+        $this->fakeMailgun();
+        $own = $this->makeFilesystemRowForCurrentCompany('terms.pdf');
+        $foreign = $this->makeFilesystemRow(Companies::factory()->create()->getId(), 'payroll.pdf');
+
+        $result = new SendEmailToUserTool($this->makeAgent())->__invoke(
+            recipient_email: $this->user->email,
+            subject: 'Tender documents',
+            body: 'Please review both.',
+            attachment_filesystem_ids: [$own->getId(), $foreign->getId()],
+        );
+
+        $this->assertSame('error', $result['status']);
+        $this->assertStringContainsString('Nothing was sent', $result['message']);
+        $this->assertStringContainsString((string) $foreign->getId(), $result['message']);
+        Mail::assertNothingSent();
         Http::assertNothingSent();
     }
 

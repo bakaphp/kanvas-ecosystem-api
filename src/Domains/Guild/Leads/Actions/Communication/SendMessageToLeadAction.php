@@ -722,7 +722,8 @@ class SendMessageToLeadAction
                 continue;
             }
             if (isset($file['url'])) {
-                $attachments[] = $file['url'];
+                // The stored URL ends in a generated name; the recipient gets the file's own.
+                $attachments[] = new Attachment($file['url'], $file['name'] ?? null);
             }
         }
 
@@ -769,7 +770,7 @@ class SendMessageToLeadAction
             to: $leadEmail,
             ccList: $ccList,
             body: $message,
-            attachments: $attachments,
+            attachments: array_map(fn (Attachment $attachment): string => $attachment->url, $attachments),
             engagementUrls: $this->engagementLinks(),
             template: $template ?? 'agent-mailbox',
             signature: $content->email->companySignature,

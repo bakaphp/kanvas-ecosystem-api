@@ -741,6 +741,16 @@ agent's mailbox, Reply-To included, and only otherwise the company SMTP sender
 company whose `from_email_name` is its outreach agent put Sofia's teammate email in the inbox as "Sally
 Castro" (2026-10-28) — so a new send path takes the mailbox branch first, never the SMTP sender alone.
 
+**Attaching a file** is `attachment_filesystem_ids` on `send_email_to_user`, `send_lead_email` and
+`send_person_email` (`Neuron/Tools/Concerns/AttachesFilesToEmail`): ids from the attachment markers,
+resolved inside the tool's app and company, at most 10 files and 18 MB together. One id that does not
+resolve refuses the whole send, because an email that says "attached" and carries nothing is the
+failure it exists for (Sofia mailed two teammates a tender with no PDFs, 2026-12-10). On
+`send_lead_email` the input is declared and honoured only for an agent known not to be customer-facing
+(`mayAttachFiles()`): any file of the company resolves by id, so on a customer surface it would mail
+one prospect another's document. The files are also saved on the message that records the send. A new
+email tool takes files through this trait, never through a URL the model writes.
+
 Every send writes its history through `PersistOutboundMessageAction` (Lead or People) or, for a teammate,
 into their chat with the agent — an email that leaves no record is invisible to the activity timeline and to
 the agent's next turn. A new send path writes history in the same change.

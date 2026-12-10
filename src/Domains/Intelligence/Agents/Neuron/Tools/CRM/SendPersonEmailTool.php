@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Customers\Models\People;
@@ -13,6 +14,7 @@ use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesPersonForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -29,6 +31,7 @@ use Throwable;
 #[AgentTool(name: 'Send Email To Person', category: 'crm')]
 class SendPersonEmailTool extends Tool implements RequiresSystemAgent
 {
+    use AttachesFilesToEmail;
     use ReportsToolOutcome;
     use ResolvesPersonForTool;
     use SendsEmailToPeople;
@@ -85,10 +88,13 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
                     . '(you cannot CC arbitrary people). Leave empty to email only the person.',
                 required: false,
             ),
+            $this->emailAttachmentsProperty(),
         ];
     }
 
     /**
+     * @param array<int, mixed>|int|string|null $attachment_filesystem_ids
+     *
      * @return array<string, mixed>
      */
     public function __invoke(
@@ -97,6 +103,7 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
         string $body,
         ?string $cc = null,
         ?bool $sign_as_me = null,
+        array|int|string|null $attachment_filesystem_ids = null,
     ): array {
         $subject = trim(LeadLabel::strip($subject));
         $body = trim(LeadLabel::strip($body));
@@ -123,6 +130,12 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
             return $this->invalidArgs($this->noDeliverableEmailMessage($person, 'manage_person_contact'));
         }
 
+        try {
+            $attachments = $this->resolveEmailAttachments($attachment_filesystem_ids, $this->app, $this->company);
+        } catch (ValidationException $e) {
+            return $this->invalidArgs($e->getMessage());
+        }
+
         $ccResult = $this->resolveCcRecipients($this->ccCandidatePeopleIds($person), $cc, $contact->value);
 
         try {
@@ -130,6 +143,7 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
                 to: $contact->value,
                 message: $body,
                 subject: $subject,
+                attachmentUrls: $this->emailAttachmentsByUrl($attachments),
                 fromAgent: $this->contextAgent(),
                 signatureOwner: $this->signatureOwner($sign_as_me ?? false),
                 cc: $ccResult['accepted'],
@@ -154,13 +168,16 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
             agent: $this->contextAgent(),
         )->execute($sent);
 
+        $this->fileEmailAttachmentsOnMessage($persisted['message'], $attachments);
+
         $recipients = $contact->value;
         if ($ccResult['accepted'] !== []) {
             $recipients .= ' (cc: ' . implode(', ', $ccResult['accepted']) . ')';
         }
 
         new RecordPeopleNoteAction($person)->execute(
-            'Emailed ' . $recipients . ' — "' . $subject . '"' . "\n\n" . $body,
+            'Emailed ' . $recipients . ' — "' . $subject . '"' . "\n\n" . $body
+                . $this->emailAttachmentsLine($attachments),
             'agent-email',
         );
 
@@ -173,6 +190,7 @@ class SendPersonEmailTool extends Tool implements RequiresSystemAgent
             'subject' => $subject,
             'message_id' => $persisted['message']->getId(),
             'channel_id' => $persisted['channel']->getId(),
+            'attachments' => $this->describeEmailAttachments($attachments),
         ], guidance: 'Email sent and logged on the person. Tell them it is on the way, in one short line.'
             . $this->rejectedCcNote(
                 $ccResult['rejected'],
