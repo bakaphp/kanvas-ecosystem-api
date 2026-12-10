@@ -11,6 +11,7 @@ use Kanvas\Connectors\VinSolution\Actions\StopResponseClockAction;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
@@ -25,7 +26,8 @@ use Kanvas\Workflow\KanvasActivity;
     description: 'Logs the agent\'s first message to a lead on its VinSolutions record as an outbound call '
         . 'marked not contacted, which stops VinSolutions\' response-time clock. Needs the company\'s '
         . 'VinSolutions browser session; a lead that did not come from VinSolutions is skipped '
-        . '(runs on agent-reached-out, optional param note)',
+        . '(runs on agent-reached-out, whose agent_id names the agent in the note; optional param note '
+        . 'replaces that note)',
     integration: IntegrationsEnum::VIN_SOLUTION,
 )]
 class StopResponseClockActivity extends KanvasActivity
@@ -50,8 +52,9 @@ class StopResponseClockActivity extends KanvasActivity
             integrationOperation: function () use ($entity, $params): array {
                 try {
                     $stoppedAt = new StopResponseClockAction(
-                        $entity,
-                        Str::trimmedStringOrNull($params['note'] ?? null)
+                        lead: $entity,
+                        agent: AgentReachOutAction::agentWhoReachedOut($entity, $params),
+                        note: Str::trimmedStringOrNull($params['note'] ?? null)
                     )->execute();
                 } catch (ValidationException $e) {
                     return $this->failWorkflow([

@@ -45,6 +45,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
+  person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
+  lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows
+  the other lead's texts. An inbound message points the conversation at the person; a send does the
+  same when another lead than the one it is about owns it (`HandConversationToPersonAction`, called
+  by `forOutbound()` and by the follow-up). A path that files a lead's message on a conversation it
+  looked up itself calls it too. What is specific to a lead is its history channel, not the conversation.
 - **A message can say where it goes.** `sendMessageToPeopleContact` (`CreatePeopleConversationMessageAction`)
   posts a teammate's message in the person's conversation on that medium with that contact's
   address (the transport's `conversation()` slug, the channel the answer arrives on), attaches it

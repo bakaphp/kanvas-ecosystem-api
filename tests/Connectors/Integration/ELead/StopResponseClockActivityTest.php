@@ -102,6 +102,38 @@ final class StopResponseClockActivityTest extends TestCase
         $this->assertCount(0, $this->firedWith($reachedOut));
     }
 
+    public function testARuleReadsBackTheAgentTheReachOutNamed(): void
+    {
+        $lead = $this->lead();
+        $agent = Agent::factory()
+            ->withAppId($lead->apps_id)
+            ->withCompanyId($lead->companies_id)
+            ->create();
+
+        $found = AgentReachOutAction::agentWhoReachedOut($lead, ['agent_id' => $agent->getId()]);
+
+        $this->assertSame($agent->getId(), $found?->getId());
+        $this->assertSame($agent->name, $found->name);
+    }
+
+    public function testARuleGetsNoAgentWhenTheReachOutNamedNoneOrItIsGone(): void
+    {
+        $lead = $this->lead();
+        $deleted = Agent::factory()
+            ->withAppId($lead->apps_id)
+            ->withCompanyId($lead->companies_id)
+            ->create();
+        $deleted->delete();
+        $otherApps = Agent::factory()
+            ->withAppId($lead->apps_id + 1)
+            ->withCompanyId($lead->companies_id)
+            ->create();
+
+        $this->assertNull(AgentReachOutAction::agentWhoReachedOut($lead, []));
+        $this->assertNull(AgentReachOutAction::agentWhoReachedOut($lead, ['agent_id' => $deleted->getId()]));
+        $this->assertNull(AgentReachOutAction::agentWhoReachedOut($lead, ['agent_id' => $otherApps->getId()]));
+    }
+
     private function lead(): Lead
     {
         return Lead::factory()
