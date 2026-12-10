@@ -75,6 +75,7 @@ enum PaymentFailureReason {
     VELOCITY_LIMIT @enum(value: "velocity_limit")
     PLATFORM_ERROR @enum(value: "platform_error")
     POST_AUTHORIZATION_ERROR @enum(value: "post_authorization_error")
+    SETUP_NOT_RECORDED @enum(value: "setup_not_recorded")
     UNCLASSIFIED @enum(value: "unclassified")
 }
 

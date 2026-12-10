@@ -27,6 +27,11 @@ final class PaymentFailureResponsibleEnumTest extends TestCase
             'held for review is unconfirmed' => [Source::RISK_RULES, Reason::HELD_FOR_REVIEW, Responsible::UNCONFIRMED],
             'a card not enrolled in 3DS is the bank' => [Source::CARD_NETWORK, Reason::CARD_NOT_ENROLLED, Responsible::BANK],
             'the velocity limit is our protection' => [Source::PLATFORM, Reason::VELOCITY_LIMIT, Responsible::PLATFORM_PROTECTION],
+            'an ECI the merchant account does not accept is the gateway' => [
+                Source::RISK_RULES,
+                Reason::ECI_NOT_ACCEPTED,
+                Responsible::GATEWAY,
+            ],
             'a platform error is ours' => [Source::PLATFORM, Reason::POST_AUTHORIZATION_ERROR, Responsible::PLATFORM_ERROR],
             'unknown stays unclassified' => [Source::UNKNOWN, Reason::UNCLASSIFIED, Responsible::UNCLASSIFIED],
         ];
