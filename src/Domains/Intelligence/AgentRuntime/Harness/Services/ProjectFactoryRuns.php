@@ -13,6 +13,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryRunPhaseEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryRunProgress;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningStep;
 use Kanvas\NervousSystem\Plan\Jobs\PostStillWorkingUpdateJob;
 use Kanvas\NervousSystem\Project\Models\Project;
 
@@ -65,12 +66,6 @@ class ProjectFactoryRuns
             ->get();
     }
 
-    public function find(int $id): ?AgentTaskSession
-    {
-        /** @var AgentTaskSession|null */
-        return $this->runs()->whereKey($id)->first();
-    }
-
     /**
      * One run as the board reads it. The step is the task the run works and the ticket its plan, the
      * card the run belongs to.
@@ -82,6 +77,7 @@ class ProjectFactoryRuns
         $progress = FactoryRunProgress::of($run);
         $phase = $progress->phase($run);
         $quiet = $run->isLive() && $run->isProvisioned() ? $run->minutesSinceLastMessage() : null;
+        $running = RunningStep::of($run);
         $step = $run->task?->parent;
 
         return [
@@ -92,9 +88,12 @@ class ProjectFactoryRuns
             'waiting_on_answer' => $run->harnessStatus()->isWaitingOnAHuman(),
             'phase' => $phase->value,
             'phase_label' => $phase->label(),
-            'phases' => self::track($run, $phase),
+            'phases' => self::track($run, $progress, $phase),
             'minutes_quiet' => $quiet,
-            'is_moving' => $quiet === null || $quiet < intdiv(PostStillWorkingUpdateJob::SILENT_SECONDS, 60),
+            // The chat's own rule (PostStillWorkingUpdateJob): inside a long command that is not hung is moving.
+            'is_moving' => $quiet === null
+                || ($running !== null && ! $running->isHung())
+                || $quiet < intdiv(PostStillWorkingUpdateJob::SILENT_SECONDS, 60),
             'started_at' => $run->started_at ?? $run->created_at,
             'completed_at' => $run->completed_at,
             'ended_because' => $run->isLive() ? null : $run->error_message,
@@ -118,12 +117,16 @@ class ProjectFactoryRuns
      *
      * @return list<array{key: string, label: string, state: string}>
      */
-    private static function track(AgentTaskSession $run, FactoryRunPhaseEnum $phase): array
+    private static function track(
+        AgentTaskSession $run,
+        FactoryRunProgress $progress,
+        FactoryRunPhaseEnum $phase
+    ): array
     {
         $completed = $run->status === HarnessStatusEnum::COMPLETED->value;
         $at = match (true) {
             $run->isLive() => $phase === FactoryRunPhaseEnum::WAITING ? FactoryRunPhaseEnum::OPENING_FOLDER : $phase,
-            default => FactoryRunProgress::of($run)->lastPhaseBeforeClosing($run),
+            default => $progress->lastPhaseBeforeClosing($run),
         };
         $here = $run->isLive() ? 'current' : 'stopped';
 
@@ -155,7 +158,7 @@ class ProjectFactoryRuns
 
         return AgentTaskSession::query()
             ->where('id', '<=', $run->getId())
-            ->where('apps_id', $run->apps_id)
+            ->fromApp($run->apps_id)
             ->whereHas('task', fn (Builder $task): Builder => $task->where('parent_task_id', $stepId))
             ->count();
     }

@@ -387,10 +387,11 @@ Things that bite:
 - **"Upload it" is a builder step too** (`start_factory_upload`, `FactoryStage::upload()`). It runs the
   app's own `eas:ship:<env>:<platform>` script from its `package.json` (build on EAS + `--auto-submit` to
   TestFlight / the Play Store) on what `factory/integration` holds, and changes no code. Dev or prod and
-  iOS, Android or both are **asked on every upload** and read off the person's last three typed messages
-  (`FactoryUploadPlatformEnum::namedIn()`, `FactoryEnvironmentEnum::lastDevOrProdIn()`), never off the
-  chat's earlier environment or the model's arguments, which are refused when they disagree; those answers
-  are the go-ahead, so there is no second yes. No chat, no upload. On the Mac, `.kanvas/ship app <env>
+  iOS, Android or both are **asked on every upload** and read off what the person typed since the
+  orchestrator's last reply that was not those questions (`StartsFactoryStage::answersSinceAsked()`, at most
+  three messages; `FactoryUploadPlatformEnum::namedIn()`, `FactoryEnvironmentEnum::lastDevOrProdIn()`, which
+  skips a negated "not prod"), never off an earlier exchange or the model's arguments, which are refused when
+  they disagree; those answers are the go-ahead, so there is no second yes. No person's chat, no upload. On the Mac, `.kanvas/ship app <env>
   --platform ios|android|all` (opencode-factory `scripts/ship.sh` + `scripts/eas_submit.py`) checks every
   platform's script and its eas.json submit profile (iOS: the App Store Connect key **and** `ascAppId`;
   Android: `serviceAccountKeyPath`) before starting any, then runs `yarn <script> --non-interactive
@@ -425,7 +426,10 @@ Things that bite:
   last named anywhere in that chat (`StartsFactoryStage::environmentThePersonNamed()`, their typed messages
   newest first), refuses an argument that disagrees with it, and with nothing named refuses so the
   orchestrator asks "dev or prod?". There is no dev default: one ran a fix of a conversation about
-  production on dev. A chat-less call (a wake) trusts the argument; the kickoff is dev. **Local is never the
+  production on dev. **A wake is not the person**: it runs on a board session whose user turns are Kanvas's
+  own prompts, so `StartsFactoryStage::personsChat()` reads the conversation the plan was asked in (following
+  a plan's origin up to five hops), and on the project's own board, with no person's chat, the argument is
+  trusted; the kickoff is dev. **Local is never the
   model's choice**: every stage tool refuses `local` unless one of the person's last three typed messages in
   that chat says "local" or "localhost" (`StartsFactoryStage::personSaidLocal()`, read off the transcript
   through `AgentConversation::ofSession()`, never off the tool's arguments; `.env.local` does not count),

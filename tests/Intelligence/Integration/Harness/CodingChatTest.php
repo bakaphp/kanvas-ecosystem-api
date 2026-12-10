@@ -59,6 +59,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AskRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AssignNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AssignNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
+use Kanvas\Intelligence\Agents\Types\OpenClawAgentHandler;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Models\Event;
@@ -73,10 +74,12 @@ use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Models\TaskChildOutcome;
+use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
 use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForProjectJob;
 use Kanvas\NervousSystem\Project\Jobs\WakeAgentForTaskJob;
+use Kanvas\Social\Messages\Actions\ParseMessageMentionsAction;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
@@ -838,12 +841,12 @@ class CodingChatTest extends TestCase
         Queue::fake();
         [$agent, $chat] = $this->chatAgent();
         $worker = $this->factoryAgent();
-        $worker->name = 'Akira Builder';
+        $worker->name = 'Builder Builder';
         $worker->saveQuietly();
         $task = $this->factoryTask($worker, 'Build the login screen');
         $run = $this->startFactoryRun($task);
 
-        $this->assertSame('akira-builder/task-' . $task->getId() . '-build-the-login-screen', $run->taskRunBranch());
+        $this->assertSame('builder-builder/task-' . $task->getId() . '-build-the-login-screen', $run->taskRunBranch());
         $this->assertNull(
             $this->liveChat($agent, $chat, HarnessStatusEnum::IDLE)->taskRunBranch(),
             'a chat works in the checkout as it is'
@@ -968,7 +971,7 @@ class CodingChatTest extends TestCase
         Queue::fake();
         $builder = $this->factoryAgent();
         $designer = $this->factoryAgent();
-        $designer->name = 'Tailor';
+        $designer->name = 'Designer';
         $designer->saveOrFail();
         $design = $this->factoryTask($designer, 'Design the settings screen', inProject: true);
         $build = $this->factoryTask($builder, 'Build the settings screen', inProject: true);
@@ -982,7 +985,7 @@ class CodingChatTest extends TestCase
         new LaunchCodingChatJob(app(Apps::class), $this->factoryRunOf($design)->getId(), 'the brief')->handle();
         new LaunchCodingChatJob(app(Apps::class), $this->factoryRunOf($build)->getId(), 'the brief')->handle();
 
-        $this->assertStringContainsString("'--copy' 'tailor'", $factory->commands[0]);
+        $this->assertStringContainsString("'--copy' 'designer'", $factory->commands[0]);
         $this->assertStringNotContainsString('--copy', $factory->commands[1]);
     }
 
@@ -994,17 +997,17 @@ class CodingChatTest extends TestCase
 
         Queue::assertPushed(
             LaunchCodingChatJob::class,
-            fn (LaunchCodingChatJob $job): bool => str_contains($job->instruction, '@Tailor (designs this app)')
+            fn (LaunchCodingChatJob $job): bool => str_contains($job->instruction, '@Designer (designs this app)')
         );
     }
 
-    /** "@Tailor …" is for the teammate; a question addressed to nobody is still the person's. */
+    /** "@Designer …" is for the teammate; a question addressed to nobody is still the person's. */
     public function testAQuestionForATeammateGoesToTheTeammate(): void
     {
         Queue::fake();
         [$asking] = $this->teammatesAtWork();
 
-        $questions = ['frm_1' => '@Tailor which blue is the primary button?', 'frm_2' => 'Which blue is it?'];
+        $questions = ['frm_1' => '@Designer which blue is the primary button?', 'frm_2' => 'Which blue is it?'];
 
         foreach ($questions as $id => $title) {
             new AbsorbHarnessTickAction($asking, new HarnessTick(
@@ -1017,11 +1020,38 @@ class CodingChatTest extends TestCase
         Queue::assertPushed(AskFactoryColleagueJob::class, 1);
         Queue::assertPushed(
             AskFactoryColleagueJob::class,
-            fn (AskFactoryColleagueJob $job): bool => $job->colleague->name === 'Tailor' && $job->questionId === 'frm_1'
+            fn (AskFactoryColleagueJob $job): bool => $job->colleague->name === 'Designer'
+                && $job->questionId === 'frm_1'
         );
     }
 
-    /** Tailor pauses ticket #2, answers Akira from its own session, and goes back to ticket #2. */
+    /** A teammate whose turn just closed is asked again, not paused: that turn is its own, still unread. */
+    public function testATeammateWhoseTurnJustClosedIsAskedAgainNotPaused(): void
+    {
+        Queue::fake();
+        [$asking, $working] = $this->teammatesAtWork();
+        $idle = $this->transport(['message' => ['data' => [
+            ['type' => 'assistant', 'time' => ['created' => 1000], 'content' => []],
+            ['type' => 'idle', 'time' => ['created' => 1200], 'outcome' => 'succeeded'],
+        ]]]);
+
+        new AskFactoryColleagueJob(
+            asker: $asking,
+            colleague: $working->agent,
+            questionId: 'frm_1',
+            question: '@Designer which blue is the primary button?',
+            transport: $idle,
+        )->handle();
+
+        $this->assertNotContains('/api/session/ses_run/interrupt', array_column($idle->requests, 1));
+        $this->assertNull(FactoryColleagues::pendingOn($working->refresh()));
+        Queue::assertPushed(
+            AskFactoryColleagueJob::class,
+            fn (AskFactoryColleagueJob $job): bool => $job->attempt === 2
+        );
+    }
+
+    /** Designer pauses ticket #2, answers Builder from its own session, and goes back to ticket #2. */
     public function testABusyTeammatePausesAnswersAndGoesBackToItsTask(): void
     {
         Queue::fake();
@@ -1032,7 +1062,7 @@ class CodingChatTest extends TestCase
             asker: $asking,
             colleague: $working->agent,
             questionId: 'frm_1',
-            question: '@Tailor which blue is the primary button?',
+            question: '@Designer which blue is the primary button?',
             transport: $onTheMac,
         )->handle();
 
@@ -1054,8 +1084,8 @@ class CodingChatTest extends TestCase
             attempt: 9,
         );
 
-        $replied = $this->requestTo($answering, '/api/session/ses_akira/form/frm_1/reply');
-        $this->assertSame('Tailor: Use #0055FF, the brand blue.', $replied[2]['answer']['answer'] ?? null);
+        $replied = $this->requestTo($answering, '/api/session/ses_builder/form/frm_1/reply');
+        $this->assertSame('Designer: Use #0055FF, the brand blue.', $replied[2]['answer']['answer'] ?? null);
         $resumed = $this->requestTo($answering, '/api/session/ses_run/prompt');
         $this->assertStringContainsString('carry on with your own task', (string) ($resumed[2]['text'] ?? ''));
         $working->refresh();
@@ -1131,7 +1161,7 @@ class CodingChatTest extends TestCase
             asker: $asking,
             colleague: $working->agent,
             questionId: 'frm_1',
-            question: '@Tailor which blue is the primary button?',
+            question: '@Designer which blue is the primary button?',
             transport: $onTheMac,
         )->handle();
 
@@ -1140,7 +1170,7 @@ class CodingChatTest extends TestCase
             Message::query()->latest('id')->take(10)->get()->contains(
                 fn (Message $message): bool => str_contains(
                     (string) $message->contentText(),
-                    'Tailor has nothing running on the factory Mac'
+                    'Designer has nothing running on the factory Mac'
                 )
             ),
             'the question reaches the person instead'
@@ -1301,7 +1331,7 @@ class CodingChatTest extends TestCase
         );
     }
 
-    /** Answered by its Kanvas chat, a factory agent said it had no model and the instruction never reached the work. */
+    /** A factory agent's Kanvas chat has no model: what it is told on a plan goes into its run. */
     public function testAMessageToAFactoryAgentOnItsPlanGoesIntoItsRun(): void
     {
         Queue::fake();
@@ -1316,7 +1346,12 @@ class CodingChatTest extends TestCase
         $transport = $this->transport();
 
         $route = $task->plan->handleAgentMention($worker, $comment, (int) $comment->getId());
-        new DeliverMentionToFactoryRunJob($task->plan, $worker, $comment, $transport)->handle();
+        new DeliverMentionToFactoryRunJob(
+            $task->plan,
+            $worker,
+            $comment,
+            $transport
+        )->handle();
 
         $this->assertInstanceOf(DeliverMentionToFactoryRunJob::class, $route);
         $this->assertSame('/api/session/ses_run/prompt', $transport->requests[0][1]);
@@ -1336,7 +1371,12 @@ class CodingChatTest extends TestCase
         )->execute();
         $transport = $this->transport();
 
-        new DeliverMentionToFactoryRunJob($task->plan, $worker, $comment, $transport)->handle();
+        new DeliverMentionToFactoryRunJob(
+            $task->plan,
+            $worker,
+            $comment,
+            $transport
+        )->handle();
 
         $reply = Message::query()->where('users_id', $worker->user?->getId())->latest('id')->first();
         $this->assertSame([], $transport->requests);
@@ -1365,6 +1405,30 @@ class CodingChatTest extends TestCase
             DeliverMentionToFactoryRunJob::class,
             fn (DeliverMentionToFactoryRunJob $job): bool => $job->agent->is($worker) && $job->plan->is($plan)
         );
+    }
+
+    /** Named on its own plan, a factory agent of any type gets the comment once, never from both paths. */
+    public function testAFactoryAgentNamedOnItsOwnPlanGetsTheCommentOnce(): void
+    {
+        Queue::fake();
+        $worker = $this->factoryAgent();
+        $worker->type->update(['handler' => OpenClawAgentHandler::class]);
+        $task = $this->factoryTask($worker, 'Fix the reader');
+        $plan = $task->plan;
+        $plan->agent_id = $worker->getId();
+        $plan->saveOrFail();
+        $handle = MentionHandle::forUser($worker->user, $worker->app);
+        $this->assertNotNull($handle);
+
+        $comment = new PostChannelMessageAction(
+            channel: $plan->socialChannels->firstOrFail(),
+            author: $this->user(),
+            verb: 'comment',
+            content: '@' . $handle . ' also keep real-data reads off.',
+        )->execute();
+        new ParseMessageMentionsAction($comment)->execute();
+
+        Queue::assertPushed(DeliverMentionToFactoryRunJob::class, 1);
     }
 
     /**
@@ -2171,12 +2235,12 @@ class CodingChatTest extends TestCase
         [$agent] = $this->chatAgent();
         $agent->type->soul = 'You delegate coding work to a runtime and report back what changed.';
         $agent->type->saveOrFail();
-        $agent->soul = '  You are Akira, a calm senior React Native engineer.  ';
+        $agent->soul = '  You are Builder, a calm senior React Native engineer.  ';
         $agent->instructions = 'Run tsc before you say it is done.';
         $agent->saveOrFail();
 
         $this->assertSame(
-            "You are Akira, a calm senior React Native engineer.\n\nRun tsc before you say it is done.",
+            "You are Builder, a calm senior React Native engineer.\n\nRun tsc before you say it is done.",
             CodingChatSettingEnum::personaFor($agent->refresh())
         );
 
@@ -2200,18 +2264,18 @@ class CodingChatTest extends TestCase
             'provider' => 'kanvas-openrouter',
             'model' => 'deepseek/deepseek-v4.1-flash-1017',
         ]));
-        $persona = "You are Akira.\nSay \"it's done\" only after tsc; never `rm -rf`.";
+        $persona = "You are Builder.\nSay \"it's done\" only after tsc; never `rm -rf`.";
 
         $client->open(
             repo: 'Quorum-app',
             owner: 'owner-1',
-            name: 'Akira',
+            name: 'Builder',
             persona: $persona,
         );
 
         $this->assertSame(
             "cd && 'Documents/Projects/opencode-factory/scripts/serve.sh' 'open' 'Quorum-app' 'owner-1' "
-            . "'--name' '" . base64_encode('Akira') . "' '--persona' '" . base64_encode($persona) . "' 2>/dev/null",
+            . "'--name' '" . base64_encode('Builder') . "' '--persona' '" . base64_encode($persona) . "' 2>/dev/null",
             $client->commands[0]
         );
     }
@@ -2669,17 +2733,17 @@ class CodingChatTest extends TestCase
     }
 
     /**
-     * Akira builds an app and Tailor designs it, each with a run going: Akira's is waiting on a question.
+     * Builder builds an app and Designer designs it, each with a run going: Builder's is waiting on a question.
      *
      * @return array{0: AgentTaskSession, 1: AgentTaskSession}
      */
     private function teammatesAtWork(): array
     {
         $builder = $this->factoryAgent();
-        $builder->name = 'Akira';
+        $builder->name = 'Builder';
         $builder->saveOrFail();
         $designer = $this->factoryAgent();
-        $designer->name = 'Tailor';
+        $designer->name = 'Designer';
         $designer->saveOrFail();
         $build = $this->factoryTask($builder, 'Build the settings screen', inProject: true);
         $design = $this->factoryTask($designer, 'Design the profile screen', inProject: true);
@@ -2692,7 +2756,7 @@ class CodingChatTest extends TestCase
         $asking = $this->startFactoryRun($build);
         $asking->forceFill([
             'status' => HarnessStatusEnum::AWAITING_ANSWER->value,
-            'external_session_id' => 'ses_akira',
+            'external_session_id' => 'ses_builder',
             'session_data_path' => '/Users/factory/Documents/Projects/Quorum-app',
             'branch' => 'ticket/1-settings',
         ])->saveOrFail();

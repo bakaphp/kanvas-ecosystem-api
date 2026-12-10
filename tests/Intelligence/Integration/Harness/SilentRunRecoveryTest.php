@@ -121,6 +121,23 @@ class SilentRunRecoveryTest extends TestCase
         $this->assertSame([], $transport->requests, 'nothing more is sent to a run being given up');
     }
 
+    /** A cut `execute` leaves no running tool and only minutes of silence: the answer window still holds. */
+    public function testNoAnswerAfterAHungExecuteWasCutIsGivenUpBeforeTheSilenceLimit(): void
+    {
+        $session = $this->runSilentFor(SessionPostMortemService::WEDGED_AFTER_MINUTES - 3);
+        $session->set(
+            RecoverSilentHarnessRunAction::NUDGED_AT,
+            Carbon::now()->subMinutes(RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES + 1)->getTimestampMs()
+        );
+        $transport = $this->transport();
+
+        $verdict = $this->recover($session, $transport);
+
+        $this->assertNotNull($verdict);
+        $this->assertStringContainsString('after its hung step was stopped', $verdict);
+        $this->assertSame([], $transport->requests);
+    }
+
     public function testATellingIsGivenTimeToWork(): void
     {
         $session = $this->runSilentFor(SessionPostMortemService::WEDGED_AFTER_MINUTES * 2);

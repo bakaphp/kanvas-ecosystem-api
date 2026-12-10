@@ -127,13 +127,16 @@ class WakePlanAgentOnChannelCommentListener
     }
 
     /**
-     * Whether `RespondToMentionJob` will actually answer for this agent.
-     *
-     * It only runs a Neuron-shaped handler, so a hosted or container agent named in a comment would
-     * otherwise be left to a path that returns without a trace.
+     * Whether the mention path handles this agent named in a comment. It answers a Neuron-shaped handler
+     * and steers a factory agent's comment into its run (`Plan::handleAgentMention()`), whatever its type;
+     * anything else would be left to a path that returns without a trace.
      */
     private function mentionPathHandles(Agent $agent): bool
     {
+        if (CodingChatSettingEnum::isEnabledFor($agent)) {
+            return true;
+        }
+
         $handler = $agent->type?->handler;
 
         return is_string($handler)

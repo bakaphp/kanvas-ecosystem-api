@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
@@ -39,6 +40,9 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
 
     /** "Upload it" → "Dev or prod? iOS, Android or both?" → "prod" → "ios": the answers are this recent. */
     private const int ANSWERED_WITHIN_MESSAGES = 3;
+
+    /** How the orchestrator asks; its replies asking these carry the request on to the answers. */
+    private const array QUESTIONS = ['dev or prod', 'android or both'];
 
     protected string $name = 'start_factory_upload';
 
@@ -84,8 +88,7 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
-                description: 'Only when the project does not know its app\'s repository yet: the app\'s folder name '
-                    . 'on the factory Mac.',
+                description: FactoryProjectSettingEnum::REPOSITORY_ARGUMENT,
                 required: false,
             ),
         ];
@@ -100,11 +103,11 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
         ?string $platform = null,
         ?string $repository = null
     ): array {
-        if ($this->session === null) {
+        if ($this->personsChat() === null) {
             return $this->denied('An upload starts only when a person asks for it in a chat, and this is not one.');
         }
 
-        $answered = $this->lastTypedMessages(self::ANSWERED_WITHIN_MESSAGES);
+        $answered = $this->answersSinceAsked(self::QUESTIONS, self::ANSWERED_WITHIN_MESSAGES);
         $saidEnvironment = $this->firstNamed($answered, FactoryEnvironmentEnum::lastDevOrProdIn(...));
         $saidPlatform = $this->firstNamed($answered, FactoryUploadPlatformEnum::namedIn(...));
 
@@ -146,26 +149,5 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
             ),
             $saidEnvironment,
         );
-    }
-
-    /**
-     * @template T
-     *
-     * @param list<string> $messages newest first
-     * @param callable(string): (T|null) $read
-     *
-     * @return T|null
-     */
-    private function firstNamed(array $messages, callable $read): mixed
-    {
-        foreach ($messages as $words) {
-            $named = $read($words);
-
-            if ($named !== null) {
-                return $named;
-            }
-        }
-
-        return null;
     }
 }

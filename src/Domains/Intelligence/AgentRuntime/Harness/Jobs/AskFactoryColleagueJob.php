@@ -15,7 +15,6 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverColleagueAnswerAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
-use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -24,7 +23,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Throwable;
 
 /**
- * A task run asked a teammate (`@Tailor …`). The teammate's own run is paused where it is, answers in the
+ * A task run asked a teammate (`@Designer …`). The teammate's own run is paused where it is, answers in the
  * same session, so it answers from everything it knows of the app, and goes back to its task once the
  * answer is delivered ({@see DeliverColleagueAnswerAction}).
  *
@@ -134,9 +133,9 @@ class AskFactoryColleagueJob implements ShouldQueue
     }
 
     /**
-     * False when it is answering somebody else: asked again later. `turn_offset` moves past the turn being
-     * cut before the cut, as the silence nudge does, so a poll landing in between does not read the cut turn
-     * as the run failing.
+     * False when it is answering somebody else, or its last turn has not been read yet: asked again later.
+     * `turn_offset` moves past the turn being cut before the cut, as the silence nudge does, so a poll landing
+     * in between does not read the cut turn as the run failing.
      */
     private function askUnlessBusy(AgentTaskSession $run, AgentTaskSession $asker): bool
     {
@@ -155,15 +154,18 @@ class AskFactoryColleagueJob implements ShouldQueue
             return true;
         }
 
-        $cutting = $tick->status !== HarnessStatusEnum::IDLE;
+        // A task run idles only between its turn closing and the poll reading it: skipping that turn would
+        // lose the run's own answer.
+        if ($tick->status === HarnessStatusEnum::IDLE) {
+            return false;
+        }
+
         $offset = (int) $run->turn_offset;
-        $run->turn_offset = $tick->closedTurns + ($cutting ? 1 : 0);
+        $run->turn_offset = $tick->closedTurns + 1;
         $run->saveOrFail();
 
         try {
-            if ($cutting) {
-                $harness->stop($run);
-            }
+            $harness->stop($run);
         } catch (Throwable $e) {
             // Nothing was cut, so no interrupted turn is coming: the next real one must still count.
             $run->turn_offset = $offset;
@@ -176,6 +178,7 @@ class AskFactoryColleagueJob implements ShouldQueue
             'asker' => $asker->getId(),
             'question_id' => $this->questionId,
             'question' => $this->question,
+            'fields' => $this->fields,
             'turns_before' => $tick->closedTurns,
         ]);
 
@@ -219,10 +222,14 @@ class AskFactoryColleagueJob implements ShouldQueue
 
     private function leaveItToThePerson(AgentTaskSession $asker, string $why): void
     {
-        $this->postQuestion($asker, new HarnessQuestion(
-            id: $this->questionId,
-            title: $this->question . "\n\n(" . $why . ', so this one is yours to answer.)',
-            fields: $this->fields,
-        ));
+        $this->postQuestion(
+            $asker,
+            FactoryColleagues::forThePerson(
+                $this->questionId,
+                $this->question,
+                $this->fields,
+                $why
+            )
+        );
     }
 }

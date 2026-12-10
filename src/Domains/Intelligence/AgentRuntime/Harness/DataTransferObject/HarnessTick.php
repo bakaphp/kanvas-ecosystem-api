@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
-use Illuminate\Support\Carbon;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Spatie\LaravelData\Data;
 
 /**
@@ -72,7 +72,7 @@ class HarnessTick extends Data
             return null;
         }
 
-        return intdiv(max(0, Carbon::now()->getTimestamp() - $this->runningToolSince), 60);
+        return AgentTaskSession::minutesSince($this->runningToolSince * 1000);
     }
 
     /** The turn ended because Kanvas cut it short: a limit, a cancel, a pause. */

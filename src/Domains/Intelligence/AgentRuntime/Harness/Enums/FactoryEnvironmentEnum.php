@@ -17,6 +17,11 @@ enum FactoryEnvironmentEnum: string
     case PROD = 'prod';
     case LOCAL = 'local';
 
+    /** Neither a file name (`.env.dev`), a word (`prod-ready`) nor an address (`dev@…`). */
+    private const string DEV_OR_PROD = '/(?<![.\w-])(dev|development|prod|production)(?![-@\w])/i';
+
+    private const string NEGATED = '/(\bnot|\bnever|\bno|n\'t|\binstead of|\brather than)\s+(\w+\s+){0,2}$/i';
+
     /** What every stage tool's `environment` argument says, so the four tools cannot drift apart. */
     public const string TOOL_ARGUMENT = 'The Kanvas the app runs against: dev or prod as the person last named it in '
         . 'this chat, which holds until they name another (leave it out to use that). local only when they said '
@@ -48,11 +53,19 @@ enum FactoryEnvironmentEnum: string
      */
     public static function lastDevOrProdIn(string $words): ?self
     {
-        if (preg_match_all('/(?<![.\w-])(dev|development|prod|production)\b/i', $words, $found) === 0) {
-            return null;
+        preg_match_all(self::DEV_OR_PROD, $words, $found, PREG_OFFSET_CAPTURE);
+        $named = null;
+
+        foreach ($found[1] as [$word, $at]) {
+            // "dev, not prod" and "prod instead of dev" name the one they keep.
+            $before = substr($words, max(0, $at - 40), min(40, $at));
+
+            if (preg_match(self::NEGATED, $before) !== 1) {
+                $named = $word;
+            }
         }
 
-        return self::fromAsked(end($found[1]));
+        return $named === null ? null : self::fromAsked($named);
     }
 
     /** What a stage's `Environment:` line ({@see taskLine()}) says, read back off the task's text. */

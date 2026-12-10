@@ -28,7 +28,7 @@ class StartAppUploadAfterReleaseAction
 
     public function execute(): string
     {
-        $steps = $this->release->tasks()->whereNull('parent_task_id')->get();
+        $steps = $this->release->tasks()->whereNull('parent_task_id')->orderBy('sequence')->get();
         $orchestrator = $this->release->createdByAgent;
         $project = $this->release->project;
 

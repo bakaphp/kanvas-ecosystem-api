@@ -59,7 +59,10 @@ final class TaskRunBoard
                 'task',
                 fn (Builder $task): Builder => $task->where(
                     fn (Builder $inPlan): Builder => $inPlan->where('plan_id', $plan->getId())
-                        ->orWhereHas('parent', fn (Builder $parent): Builder => $parent->where('plan_id', $plan->getId()))
+                        ->orWhereHas(
+                            'parent',
+                            fn (Builder $parent): Builder => $parent->where('plan_id', $plan->getId())
+                        )
                 )
             )
             ->exists();

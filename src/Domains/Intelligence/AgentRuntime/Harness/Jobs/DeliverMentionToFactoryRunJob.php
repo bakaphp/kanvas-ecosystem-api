@@ -24,8 +24,8 @@ use Throwable;
 
 /**
  * A factory agent named on a plan is working on the Mac, not in Kanvas: what it is told goes into the run
- * it has going on that plan, as a message to the turn in progress. Answered by its Kanvas chat instead,
- * the agent replied with no model of its own, and the instruction never reached the work.
+ * it has going on that plan, as a message to the turn in progress. Its Kanvas chat has no model of its own
+ * to answer with, and would keep the instruction away from the work.
  */
 class DeliverMentionToFactoryRunJob implements ShouldQueue
 {
@@ -44,6 +44,7 @@ class DeliverMentionToFactoryRunJob implements ShouldQueue
         public readonly Message $mention,
         private readonly ?HarnessTransport $transport = null,
     ) {
+        $this->onQueue('coding');
     }
 
     public function handle(): void
@@ -75,27 +76,47 @@ class DeliverMentionToFactoryRunJob implements ShouldQueue
         );
 
         try {
-            $this->deliver($run, $text);
+            $outcome = $this->deliver($run, $text);
         } catch (Throwable $e) {
             report($e);
-            $this->record('coding.mention.undelivered', $run, EventStatusEnum::ERROR, $e->getMessage());
+            $this->record(
+                'coding.mention.undelivered',
+                $run,
+                EventStatusEnum::ERROR,
+                $e->getMessage()
+            );
 
             return;
         }
 
-        $this->record('coding.mention.delivered', $run, EventStatusEnum::INFO);
+        $this->record(
+            'coding.mention.' . $outcome,
+            $run,
+            $outcome === 'run_ended' ? EventStatusEnum::ERROR : EventStatusEnum::INFO
+        );
     }
 
-    /** A run still opening gets it with its first instruction; one already working gets it now. */
-    private function deliver(AgentTaskSession $run, string $text): void
+    /**
+     * A run still opening gets it with its first instruction, the way the coding chat holds a message:
+     * its endpoint is saved before opencode has a session to steer.
+     *
+     * @return 'delivered'|'held'|'run_ended'
+     */
+    private function deliver(AgentTaskSession $run, string $text): string
     {
-        $handedBack = $run->isProvisioned() ? [$text] : HeldChatMessages::holdUnlessStarted($run, $text);
+        $handedBack = HeldChatMessages::holdUnlessStarted($run, $text);
 
-        if ($handedBack === null || $handedBack === [] || ! $run->isLive()) {
-            return;
+        if ($handedBack === null) {
+            return 'held';
+        }
+
+        if ($handedBack === [] || ! $run->isLive()) {
+            return 'run_ended';
         }
 
         HarnessFactory::forSession($run, $this->transport)->steer($run, implode("\n\n", $handedBack));
+
+        return 'delivered';
     }
 
     private function record(

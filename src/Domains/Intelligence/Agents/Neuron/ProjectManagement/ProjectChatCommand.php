@@ -94,7 +94,12 @@ final class ProjectChatCommand
     private function create(string $title): string
     {
         $result = new CreateNervousSystemProjectTool($this->pm, $this->session)
-            ->withContext($this->pm->app, $this->pm->company, $this->human, $this->pm)
+            ->withContext(
+                $this->pm->app,
+                $this->pm->company,
+                $this->human,
+                $this->pm
+            )
             ->__invoke(title: $title);
 
         if (isset($result['error'])) {

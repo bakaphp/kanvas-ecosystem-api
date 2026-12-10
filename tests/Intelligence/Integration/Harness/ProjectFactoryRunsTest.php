@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
@@ -17,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryRunProgress;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningStep;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\TaskChildOutcome;
@@ -268,6 +270,33 @@ final class ProjectFactoryRunsTest extends TestCase
         $this->assertSame(5, $row['minutes_quiet']);
     }
 
+    /** The chat's own rule: a long build says nothing until it ends; only an `execute` call can hang. */
+    public function testARunInsideALongCommandIsMovingUnlessItIsAHungExecute(): void
+    {
+        $project = $this->project();
+        $quiet = ['last_message_at' => Carbon::now()->subMinutes(5)->getTimestampMs()];
+        [, $building] = $this->factoryTaskRun($this->ticket($project), attributes: $quiet);
+        [, $hung] = $this->factoryTaskRun($this->ticket($project), attributes: $quiet);
+        $this->runningFor($building, 'bash', minutes: 4);
+        $this->runningFor($hung, RecoverSilentHarnessRunAction::EXECUTE_TOOL, minutes: 4);
+
+        $rows = collect($this->runsOf($project)['live'])->keyBy('id');
+
+        $this->assertTrue($rows[$building->getId()]['is_moving'], 'a 4-minute build is working');
+        $this->assertFalse($rows[$hung->getId()]['is_moving'], 'a 4-minute execute is stuck');
+    }
+
+    private function runningFor(AgentTaskSession $run, string $tool, int $minutes): void
+    {
+        RunningStep::record($run, new HarnessTick(
+            status: HarnessStatusEnum::RUNNING,
+            usage: new HarnessUsage(),
+            activity: 'running ' . $tool,
+            runningTool: $tool,
+            runningToolSince: Carbon::now()->subMinutes($minutes)->getTimestamp(),
+        ));
+    }
+
     public function testARunWaitingForTheMacSitsOnSetUp(): void
     {
         $project = $this->project();
@@ -345,7 +374,7 @@ final class ProjectFactoryRunsTest extends TestCase
             app(Apps::class),
             static::$cachedUser,
             static::$cachedUser->getCurrentCompany(),
-            ['title' => 'Health Records App ' . uniqid(), 'agent_id' => $this->makeAgent()->getId()],
+            ['title' => 'Example App ' . uniqid(), 'agent_id' => $this->makeAgent()->getId()],
         ))->execute();
     }
 

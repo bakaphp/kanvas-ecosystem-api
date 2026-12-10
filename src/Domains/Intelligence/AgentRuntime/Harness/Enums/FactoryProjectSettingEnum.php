@@ -24,6 +24,11 @@ enum FactoryProjectSettingEnum: string
 
     public const string DEFAULT_TEMPLATE = 'kanvas-mobile-skeleton';
 
+    /** What every stage tool's `repository` argument says: the project remembers it after the first stage. */
+    public const string REPOSITORY_ARGUMENT = 'Only when the project does not know its app\'s repository yet (the '
+        . 'first stage of an app): the app\'s repository name on the factory Mac, e.g. example-app. Leave it out '
+        . 'after that; the project remembers it.';
+
     public static function builderFor(Project $project): ?Agent
     {
         return self::BUILDER_AGENT->factoryAgentOf($project);

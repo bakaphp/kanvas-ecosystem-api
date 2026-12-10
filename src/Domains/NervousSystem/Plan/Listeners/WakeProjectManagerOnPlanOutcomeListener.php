@@ -87,6 +87,11 @@ class WakeProjectManagerOnPlanOutcomeListener
             $delivery->reserveForCreator($blockCycle);
         }
 
+        // A finished release is a finished app: its upload starts here, before the wake, which says so.
+        $afterRelease = $finishedEveryTask && FactoryStage::isRelease((string) $plan->title)
+            ? new StartAppUploadAfterReleaseAction($plan)->execute()
+            : '';
+
         $plan->emitLedgerEvent(
             'plan.project_manager.wake_dispatched',
             payload: [
@@ -105,7 +110,7 @@ class WakeProjectManagerOnPlanOutcomeListener
                 $project,
                 WakeAgentForProjectJob::REASON_PLAN_OUTCOME,
                 ($finishedEveryTask
-                    ? $this->everyTaskFinishedFact($plan)
+                    ? $this->everyTaskFinishedFact($plan) . $afterRelease
                     : $this->outcomeFact($plan, $event->changeType))
                 . ($finishedEveryTask || $plan->status === PlanStatusEnum::DONE->value
                     ? $this->stillBlockedOnTheApp($plan, $creator)
@@ -226,15 +231,10 @@ class WakeProjectManagerOnPlanOutcomeListener
     }
 
     /**
-     * Nobody else starts what follows a landed ticket, so the fact has to say what comes next. After a
-     * release nobody is asked: the app's upload starts here, and the fact says it did.
+     * Nobody else starts what follows a landed ticket, so the fact has to say what comes next.
      */
     private function nextFactoryStage(Plan $plan): string
     {
-        if (FactoryStage::isRelease((string) $plan->title)) {
-            return new StartAppUploadAfterReleaseAction($plan)->execute();
-        }
-
         $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );

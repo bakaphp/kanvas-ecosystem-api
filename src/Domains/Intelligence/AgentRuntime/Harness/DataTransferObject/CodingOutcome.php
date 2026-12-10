@@ -118,13 +118,17 @@ final readonly class CodingOutcome
     }
 
     /**
-     * The reason is also the run's answer: a cancelled task is SKIPPED, which carries no blocked reason,
-     * so without it the task waiting on the run resumed with no word of who stopped it or why, and an
-     * orchestrator read that as a run to start again.
+     * The reason is also the run's answer: a cancelled task is SKIPPED, which carries no blocked reason, and
+     * the task waiting on the run must hear who stopped it and why, or it reads as a run to start again.
      */
     public static function cancelled(?HarnessDiff $diff, string $reason): self
     {
-        return new self(CodingOutcomeEnum::CANCELLED, $diff, reason: $reason, reply: Str::trimToNull($reason));
+        return new self(
+            CodingOutcomeEnum::CANCELLED,
+            $diff,
+            reason: $reason,
+            reply: Str::trimToNull($reason),
+        );
     }
 
     /**

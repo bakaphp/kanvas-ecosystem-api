@@ -82,13 +82,31 @@ final class FactoryColleagues
     }
 
     /**
-     * @return array{asker: int, question_id: string, question: string, turns_before: int}|null
+     * @return array{asker: int, question_id: string, question: string, fields?: list<string>, turns_before: int}|null
      */
     public static function pendingOn(AgentTaskSession $run): ?array
     {
         $pending = $run->get(self::PENDING);
 
         return is_array($pending) && isset($pending['asker'], $pending['question_id']) ? $pending : null;
+    }
+
+    /**
+     * A question no teammate could take, put to the person in its place, with the asker's form fields.
+     *
+     * @param list<string> $fields
+     */
+    public static function forThePerson(
+        string $questionId,
+        string $question,
+        array $fields,
+        string $why
+    ): HarnessQuestion {
+        return new HarnessQuestion(
+            id: $questionId,
+            title: $question . "\n\n(" . $why . ', so this one is yours to answer.)',
+            fields: $fields,
+        );
     }
 
     /** Turns a run spent answering teammates, which its own budget of turns does not count. */

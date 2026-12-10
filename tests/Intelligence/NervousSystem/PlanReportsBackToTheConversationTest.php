@@ -809,7 +809,10 @@ final class PlanReportsBackToTheConversationTest extends TestCase
             'launch_stage' => LaunchStageEnum::WAITING_FOR_FACTORY->value,
         ]);
 
-        $this->assertStringContainsString('is waiting for its turn on the factory Mac on "Audit the template"', $content);
+        $this->assertStringContainsString(
+            'is waiting for its turn on the factory Mac on "Audit the template"',
+            $content
+        );
     }
 
     /**
@@ -1003,7 +1006,10 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         }
 
         if ($nudgedMinutesAgo !== null) {
-            $runSession->set(RecoverSilentHarnessRunAction::NUDGED_AT, now()->subMinutes($nudgedMinutesAgo)->getTimestampMs());
+            $runSession->set(
+                RecoverSilentHarnessRunAction::NUDGED_AT,
+                now()->subMinutes($nudgedMinutesAgo)->getTimestampMs()
+            );
         }
 
         $this->saidInTheChat($this->conversationFor($pm, $session->uuid), minutesAgo: 4);

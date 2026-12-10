@@ -94,7 +94,7 @@ final class ConversationProject
         return new Collection();
     }
 
-    /** The title a new app's project gets: "health-records-app" and "Health records" are "Health Records App". */
+    /** The title a new app's project gets: "example-app" and "Example" are "Example App". */
     public static function appTitle(string $asked): string
     {
         $name = self::bareName($asked);

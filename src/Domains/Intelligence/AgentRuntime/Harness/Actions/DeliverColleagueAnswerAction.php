@@ -7,7 +7,6 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
-use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
@@ -72,11 +71,10 @@ class DeliverColleagueAnswerAction
     }
 
     /**
-     * @param array{asker: int, question_id: string, question: string, turns_before: int} $pending
+     * @param array{asker: int, question_id: string, question: string, fields?: list<string>, turns_before: int} $pending
      */
     private function answer(AgentTaskSession $asker, array $pending, string $answer): void
     {
-
         FactoryColleagues::tellTheTicket($asker, '💬 ' . $answer);
 
         try {
@@ -84,10 +82,11 @@ class DeliverColleagueAnswerAction
                 ->answerQuestion($asker, $pending['question_id'], $answer);
         } catch (Throwable $e) {
             report($e);
-            $this->postQuestion($asker, new HarnessQuestion(
-                id: $pending['question_id'],
-                title: $pending['question'] . "\n\n(" . $answer . ' — it could not be handed to the run, so this one '
-                    . 'is yours to answer.)',
+            $this->postQuestion($asker, FactoryColleagues::forThePerson(
+                $pending['question_id'],
+                $pending['question'],
+                $pending['fields'] ?? [],
+                $answer . ' — it could not be handed to the run',
             ));
         }
     }

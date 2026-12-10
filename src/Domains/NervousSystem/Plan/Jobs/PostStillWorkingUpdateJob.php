@@ -138,7 +138,7 @@ class PostStillWorkingUpdateJob implements ShouldQueue
 
             $running = $runSession !== null ? RunningStep::of($runSession) : null;
 
-            if ($running !== null && ! $this->isHung($running)) {
+            if ($running !== null && ! $running->isHung()) {
                 return sprintf(
                     '• %s: %s, %s %s%s%s',
                     (string) $plan->title,
@@ -185,12 +185,6 @@ class PostStillWorkingUpdateJob implements ShouldQueue
      * A command still running is work, however long since the last step: a native build is one step of ten
      * minutes. Only an `execute` call past its limit is hung, and the silence guard cuts it.
      */
-    private function isHung(RunningStep $running): bool
-    {
-        return $running->tool === RecoverSilentHarnessRunAction::EXECUTE_TOOL
-            && $running->minutes() >= RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES;
-    }
-
     private function sessionOf(Task $run): ?AgentTaskSession
     {
         /** @var AgentTaskSession|null */

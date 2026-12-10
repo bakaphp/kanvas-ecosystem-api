@@ -55,17 +55,17 @@ final class ProjectChatCommandTest extends TestCase
         $agent = $this->factoryOrchestrator();
         $session = $this->conversationWith($agent);
 
-        $offer = $this->say($agent, $session, '/project health-records-app');
+        $offer = $this->say($agent, $session, '/project example-app');
 
-        $this->assertStringContainsString('There is no project "health-records-app"', $offer);
-        $this->assertStringContainsString('**Health Records App**', $offer);
-        $this->assertFalse($this->exists($agent, 'Health Records App'), 'nothing is created before the yes');
+        $this->assertStringContainsString('There is no project "example-app"', $offer);
+        $this->assertStringContainsString('**Example App**', $offer);
+        $this->assertFalse($this->exists($agent, 'Example App'), 'nothing is created before the yes');
 
         $created = $this->say($agent, $session, 'Yes!');
 
-        $this->assertStringContainsString('Created **Health Records App**', $created);
-        $this->assertTrue($this->exists($agent, 'Health Records App'));
-        $this->assertSame('Health Records App', ConversationProject::of($session, $agent)?->title);
+        $this->assertStringContainsString('Created **Example App**', $created);
+        $this->assertTrue($this->exists($agent, 'Example App'));
+        $this->assertSame('Example App', ConversationProject::of($session, $agent)?->title);
     }
 
     public function testAnythingButYesDropsTheOfferAndGoesToTheModel(): void

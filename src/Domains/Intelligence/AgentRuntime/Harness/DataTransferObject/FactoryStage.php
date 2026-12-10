@@ -52,16 +52,15 @@ final readonly class FactoryStage
     /**
      * Any step that looks at a signed-in screen on a device needs it; left out, the agent asks a person.
      * Keyed by the task's `Environment:` line, not by the stage that wrote it: a fix sent again on another
-     * environment rewrites only that line. One pair for every environment typed the dev account into prod
-     * until the retries locked it.
+     * environment rewrites only that line, and each environment's login is its own.
      */
     private const string ARGENT_LOGIN = 'signed in through Argent with the test login of this task\'s environment, '
         . 'held as secrets and never printed or committed: on `Environment: prod` `{{secret:KANVAS_PROD_TEST_EMAIL}}` '
         . 'and `{{secret:KANVAS_PROD_TEST_PASSWORD}}`, on `Environment: local` '
-        . '`{{secret:KANVAS_LOCAL_TEST_EMAIL}}` and `{{secret:KANVAS_LOCAL_TEST_PASSWORD}}`, otherwise `{{secret:KANVAS_TEST_EMAIL}}` and '
-        . '`{{secret:KANVAS_TEST_PASSWORD}}`; never another environment\'s login. When that pair is not set, or the '
-        . 'login is rejected once, stop signing in and reply BLOCKED naming the two keys and the app\'s '
-        . '`.argent/secrets.env` they go in: a wrong password tried again locks the account';
+        . '`{{secret:KANVAS_LOCAL_TEST_EMAIL}}` and `{{secret:KANVAS_LOCAL_TEST_PASSWORD}}`, otherwise '
+        . '`{{secret:KANVAS_TEST_EMAIL}}` and `{{secret:KANVAS_TEST_PASSWORD}}`; never another environment\'s login. '
+        . 'When that pair is not set, or the login is rejected once, stop signing in and reply BLOCKED naming the '
+        . 'two keys and the app\'s `.argent/secrets.env` they go in: a wrong password tried again locks the account';
 
     /**
      * The app's own `CLAUDE.md` makes this mandatory after every change, but a builder follows the specs
@@ -305,8 +304,9 @@ final readonly class FactoryStage
         $mockups = self::mockupSection($number);
 
         $design = $lines . "\n\n"
-            . self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then design ticket ' . $number . ' in code: screens, components, theme tokens, the loading/empty/error '
-            . 'states, en/es copy and accessibility. When the app has ' . $mockups . ', that section is the design of '
+            . self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then design ticket ' . $number
+            . ' in code: screens, components, theme tokens, the loading/empty/error states, en/es copy and '
+            . 'accessibility. When the app has ' . $mockups . ', that section is the design of '
             . 'this ticket: build its screens and states to match their mockups (layout, colours, type, spacing, '
             . 'copy), add nothing it does not show, and lay out every piece of data where the section says it comes '
             . 'from. Put your iOS and Android screenshots next to the mockups and fix every difference; reach a screen '
@@ -509,14 +509,15 @@ final readonly class FactoryStage
             'Steps:',
             '1. ' . match (true) {
                 $branch === null => self::INTEGRATION_UP_TO_DATE,
-                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and `git switch --detach '
-                    . 'origin/' . $branch . '`. When you are done, `git switch ' . self::INTEGRATION_BRANCH . '` so the '
-                    . 'checkout is back where the app\'s work is. Never push.',
+                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and '
+                    . '`git switch --detach origin/' . $branch . '`. When you are done, `git switch '
+                    . self::INTEGRATION_BRANCH . '` so the checkout is back where the app\'s work is. Never push.',
                 default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
                     . 'to `origin/' . $branch . '`. Never push.',
             },
-            '2. ' . self::READ_FIRST . ' Then do what the person asked. To run the app use ' . $environment->deviceCommand() . ' (iOS and Android, '
-                . 'or `android` / `ios` in place of `app` for the platform they named) and leave it open; reach a '
+            '2. ' . self::READ_FIRST . ' Then do what the person asked. To run the app use '
+                . $environment->deviceCommand() . ' (iOS and Android, or `android` / `ios` in place of `app` for the '
+                . 'platform they named) and leave it open; reach a '
                 . 'screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
                 . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',
             '3. Change no code, commit nothing, push nothing and open no pull request. If what they asked needs a '

@@ -27,7 +27,16 @@ final class FactoryOrchestratorAgentTest extends TestCase
     {
         $tools = $this->toolNamesOf(new FactoryOrchestratorAgent(), $this->factoryOrchestrator());
 
-        foreach (['start_app_kickoff', 'start_factory_ticket', 'start_factory_fix', 'start_factory_task', 'start_factory_release'] as $tool) {
+        $stages = [
+            'start_app_kickoff',
+            'start_factory_ticket',
+            'start_factory_fix',
+            'start_factory_task',
+            'start_factory_release',
+            'start_factory_upload',
+        ];
+
+        foreach ($stages as $tool) {
             $this->assertContains($tool, $tools);
         }
 
@@ -58,7 +67,10 @@ final class FactoryOrchestratorAgentTest extends TestCase
     public function testItWorksFromItsOwnManualAndAPlainProjectManagerDoesNot(): void
     {
         $agent = $this->factoryOrchestrator();
-        $agent->role = ['background' => 'Ship every app through the gates.', 'steps' => 'Gate 0: the brief scores 70 or more.'];
+        $agent->role = [
+            'background' => 'Ship every app through the gates.',
+            'steps' => 'Gate 0: the brief scores 70 or more.',
+        ];
         $agent->saveOrFail();
 
         $factory = $this->instructionsOf(new FactoryOrchestratorAgent(), $agent);

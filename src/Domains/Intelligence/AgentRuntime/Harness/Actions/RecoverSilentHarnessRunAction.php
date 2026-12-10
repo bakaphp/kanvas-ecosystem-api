@@ -58,24 +58,26 @@ final class RecoverSilentHarnessRunAction
     public function execute(): ?string
     {
         $silent = $this->session->minutesSinceLastMessage();
-        $hungExecute = $this->tick->minutesRunning(self::EXECUTE_TOOL);
-        $hung = $hungExecute !== null && $hungExecute >= self::HUNG_EXECUTE_MINUTES;
-
-        if (! $hung && ($silent === null || $silent < SessionPostMortemService::WEDGED_AFTER_MINUTES)) {
-            return null;
-        }
-
         $nudgedAt = (int) $this->session->get(self::NUDGED_AT);
 
+        // Checked before the silence below: a cut `execute` leaves no running tool and only minutes of
+        // silence, and the run still has just these minutes to answer.
         if ($nudgedAt > (int) $this->session->last_message_at) {
             $sinceNudge = AgentTaskSession::minutesSince($nudgedAt);
 
             return $sinceNudge < self::ANSWER_AFTER_NUDGE_MINUTES ? null : sprintf(
                 'The agent said nothing for %d minutes, and nothing again in the %d minutes after its hung '
                 . 'step was stopped.',
-                $silent,
+                (int) $silent,
                 $sinceNudge,
             );
+        }
+
+        $hungExecute = $this->tick->minutesRunning(self::EXECUTE_TOOL);
+        $hung = $hungExecute !== null && $hungExecute >= self::HUNG_EXECUTE_MINUTES;
+
+        if (! $hung && ($silent === null || $silent < SessionPostMortemService::WEDGED_AFTER_MINUTES)) {
+            return null;
         }
 
         if ($hung) {

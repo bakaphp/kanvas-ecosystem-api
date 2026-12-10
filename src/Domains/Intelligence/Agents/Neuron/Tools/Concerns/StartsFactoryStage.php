@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Concerns;
 
 use Baka\Support\Str;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
@@ -13,6 +14,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
+use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Models\Project;
 use NeuronAI\Chat\Enums\MessageRole;
@@ -27,6 +30,9 @@ trait StartsFactoryStage
 {
     /** "Run the app" → "dev or prod?" → "local": the word can be a couple of messages back. */
     private const int LOCAL_ASKED_WITHIN_MESSAGES = 3;
+
+    /** A wake about a plan started from another wake: the person's chat is a few origins up at most. */
+    private const int ORIGINS_FOLLOWED = 5;
 
     /**
      * `$repository` may be left out once the project knows its app's repository: the first stage that names
@@ -109,8 +115,7 @@ trait StartsFactoryStage
 
     /**
      * Which Kanvas the app talks to on the Mac: the dev or prod the person last named in this chat, until
-     * they name another. Nobody named one, and the person is asked. A model left to pick ran a production
-     * conversation's fix on dev.
+     * they name another. Nobody named one, and the person is asked: the model never picks it.
      *
      * @return FactoryEnvironmentEnum|array<string, mixed>
      */
@@ -136,8 +141,8 @@ trait StartsFactoryStage
             );
         }
 
-        // No chat to read (a wake with no conversation): the argument is all there is.
-        if ($this->session === null || $environment === $named) {
+        // No person's chat to read (a wake on the project's own board): the argument is all there is.
+        if ($this->personsChat() === null || $environment === $named) {
             return $environment;
         }
 
@@ -171,27 +176,12 @@ trait StartsFactoryStage
      */
     private function environmentThePersonNamed(): ?FactoryEnvironmentEnum
     {
-        if ($this->session === null) {
-            return null;
-        }
+        $typed = $this->typedMessages()?->select('content')->cursor();
 
-        $typed = AgentConversationMessage::query()
-            ->whereIn('conversation_id', AgentConversation::query()->ofSession($this->session)->select('id'))
-            ->where('role', MessageRole::USER->value)
-            ->whereNull('kind')
-            ->latest('created_at')
-            ->select('content')
-            ->cursor();
-
-        foreach ($typed as $message) {
-            $environment = FactoryEnvironmentEnum::lastDevOrProdIn((string) $message->content);
-
-            if ($environment !== null) {
-                return $environment;
-            }
-        }
-
-        return null;
+        return $typed === null ? null : $this->firstNamed(
+            $typed->map(fn (AgentConversationMessage $row): string => (string) $row->content),
+            FactoryEnvironmentEnum::lastDevOrProdIn(...)
+        );
     }
 
     /**
@@ -200,35 +190,113 @@ trait StartsFactoryStage
      */
     private function personSaidLocal(): bool
     {
-        foreach ($this->lastTypedMessages(self::LOCAL_ASKED_WITHIN_MESSAGES) as $words) {
-            if (FactoryEnvironmentEnum::saysLocal($words)) {
-                return true;
-            }
-        }
-
-        return false;
+        return (bool) $this->typedMessages()
+            ?->limit(self::LOCAL_ASKED_WITHIN_MESSAGES)
+            ->pluck('content')
+            ->contains(fn (mixed $said): bool => FactoryEnvironmentEnum::saysLocal((string) $said));
     }
 
     /**
-     * The person's own last messages in this chat, newest first; none without a chat.
+     * What the person typed since the last reply that was not `$questions`, newest first: their request and
+     * their answers to those questions, never words from an earlier exchange. None without a person's chat.
+     *
+     * @param list<string> $questions what the reply asked, matched case-insensitively
      *
      * @return list<string>
      */
-    protected function lastTypedMessages(int $count): array
+    protected function answersSinceAsked(array $questions, int $atMost): array
     {
-        if ($this->session === null) {
-            return [];
+        $rows = $this->conversationRows()
+            ?->whereIn('role', [MessageRole::USER->value, MessageRole::ASSISTANT->value])
+            ->limit($atMost * 3)
+            ->get(['role', 'content']) ?? [];
+        $said = [];
+
+        foreach ($rows as $row) {
+            $text = (string) $row->content;
+
+            if ($row->role === MessageRole::ASSISTANT->value) {
+                $asked = array_filter($questions, fn (string $question): bool => stripos($text, $question) !== false);
+
+                if ($asked === []) {
+                    break;
+                }
+
+                continue;
+            }
+
+            $said[] = $text;
+
+            if (count($said) >= $atMost) {
+                break;
+            }
         }
 
-        return AgentConversationMessage::query()
-            ->whereIn('conversation_id', AgentConversation::query()->ofSession($this->session)->select('id'))
-            ->where('role', MessageRole::USER->value)
+        return $said;
+    }
+
+    /**
+     * @template T
+     *
+     * @param iterable<mixed> $messages newest first
+     * @param callable(string): (T|null) $read
+     *
+     * @return T|null
+     */
+    protected function firstNamed(iterable $messages, callable $read): mixed
+    {
+        foreach ($messages as $words) {
+            $named = $read((string) $words);
+
+            if ($named !== null) {
+                return $named;
+            }
+        }
+
+        return null;
+    }
+
+    private function typedMessages(): ?Builder
+    {
+        return $this->conversationRows()?->where('role', MessageRole::USER->value);
+    }
+
+    private function conversationRows(): ?Builder
+    {
+        $chat = $this->personsChat();
+
+        return $chat === null ? null : AgentConversationMessage::query()
+            ->whereIn('conversation_id', AgentConversation::query()->ofSession($chat)->select('id'))
             ->whereNull('kind')
             ->latest('created_at')
-            ->limit($count)
-            ->pluck('content')
-            ->map(fn (mixed $words): string => (string) $words)
-            ->values()
-            ->all();
+            ->latest('id');
+    }
+
+    /**
+     * The conversation a person typed in. A wake runs on a board session (a plan's or the project's), whose
+     * user turns are Kanvas's own prompts: a plan's board reads the conversation that plan was asked in, and
+     * the project's board has none.
+     */
+    protected function personsChat(): ?Session
+    {
+        $session = $this->session;
+
+        for ($hop = 0; $session !== null && $hop < self::ORIGINS_FOLLOWED; $hop++) {
+            if ($session->entity_namespace === Project::class) {
+                return null;
+            }
+
+            if ($session->entity_namespace !== Plan::class) {
+                return $session;
+            }
+
+            $session = Plan::query()
+                ->fromApp($session->apps_id)
+                ->whereKey($session->entity_id)
+                ->first()
+                ?->originSession;
+        }
+
+        return null;
     }
 }

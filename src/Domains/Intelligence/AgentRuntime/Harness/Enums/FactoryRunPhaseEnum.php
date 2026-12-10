@@ -20,7 +20,8 @@ enum FactoryRunPhaseEnum: string
     case TESTING = 'testing';
     case CLOSED = 'closed';
 
-    private const string TEST_COMMAND = '/(\.kanvas\/device|\btest\b|\btsc\b|\blint\b|\bjest\b|\bvitest\b|xcodebuild|maestro)/i';
+    private const string TEST_COMMAND = '/(\.kanvas\/device|\btest\b|\btsc\b|\blint\b|\bjest\b|\bvitest\b'
+        . '|xcodebuild|maestro)/i';
 
     public function label(): string
     {

@@ -143,10 +143,10 @@ class OpenCodeHarness implements CodingHarness
                     continue;
                 }
 
-                $startedMs = $part['time']['ran'] ?? $part['time']['created'] ?? null;
+                $startedMs = self::stepStartedMs($part);
 
-                return is_string($part['name'] ?? null) && is_numeric($startedMs)
-                    ? ['name' => $part['name'], 'since' => intdiv((int) $startedMs, 1000)]
+                return is_string($part['name'] ?? null) && $startedMs !== null
+                    ? ['name' => $part['name'], 'since' => intdiv($startedMs, 1000)]
                     : null;
             }
         }
@@ -584,13 +584,12 @@ class OpenCodeHarness implements CodingHarness
     }
 
     /**
-     * @param list<array<string, mixed>> $assistant
-     */
-    /**
      * The newest moment the agent did something: a message, or a step it started inside one. One message
-     * can hold twenty tool calls over several minutes, and read by the message alone a run busy on a device
-     * was reported as silent and cut. A step's start, never its end: the next message is created after the
-     * last step of this one started, so `narrationSince()` never mistakes it for one already told.
+     * can hold twenty tool calls over several minutes, so the message alone makes a run busy on a device
+     * look silent. A step's start, never its end: the next message is created after the last step of this
+     * one started, so `narrationSince()` never mistakes it for one already told.
+     *
+     * @param list<array<string, mixed>> $assistant
      */
     private function newestMessageAt(array $assistant): ?int
     {
@@ -598,15 +597,27 @@ class OpenCodeHarness implements CodingHarness
 
         foreach ($assistant as $message) {
             foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $part) {
-                $started = is_array($part) ? ($part['time']['ran'] ?? $part['time']['created'] ?? null) : null;
+                $started = is_array($part) ? self::stepStartedMs($part) : null;
 
-                if (is_numeric($started) && (int) $started > 0) {
-                    $times[] = (int) $started;
+                if ($started !== null && $started > 0) {
+                    $times[] = $started;
                 }
             }
         }
 
         return $times === [] ? null : max($times);
+    }
+
+    /**
+     * When a tool part began: `time.ran` on opencode 2.2 (when the call actually ran), else `time.created`.
+     *
+     * @param array<string, mixed> $part
+     */
+    private static function stepStartedMs(array $part): ?int
+    {
+        $started = $part['time']['ran'] ?? $part['time']['created'] ?? null;
+
+        return is_numeric($started) ? (int) $started : null;
     }
 
     /**

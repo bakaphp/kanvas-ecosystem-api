@@ -6,9 +6,11 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Baka\Support\Str;
 use Illuminate\Support\Collection;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueFactoryFixAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -74,9 +76,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
-                description: 'Only when the project does not know its app\'s repository yet (the first stage of an app): the '
-                    . 'app\'s repository name on the factory Mac, e.g. example-app. Leave it out after that; the '
-                    . 'project remembers it.',
+                description: FactoryProjectSettingEnum::REPOSITORY_ARGUMENT,
                 required: false,
             ),
             new ToolProperty(
@@ -136,9 +136,8 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
 
         $open = $this->openFixesOf($project);
 
-        // A model fills an optional id it means to leave out with 0, next to new_change: true; taken as a
-        // plan id, every call was refused and the same call repeated until the turn's budget ran out.
-        if ($continues_plan_id !== null && $continues_plan_id > 0) {
+        // A model fills an optional id it means to leave out with 0, next to new_change: true: that is no plan.
+        if (($continues_plan_id ?? 0) > 0) {
             return $this->continueFix(
                 $open,
                 $continues_plan_id,
@@ -219,7 +218,12 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
             $environment,
             $orchestrator
         );
-        $action->execute();
+        try {
+            $action->execute();
+        } catch (ValidationException $e) {
+            return $this->invalidArgs($e->getMessage(), guidance: 'Nothing was changed. Tell the person why.');
+        }
+
         $payload = $this->describe($plan->refresh());
 
         if ($action->sentBack()) {

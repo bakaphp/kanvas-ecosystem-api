@@ -10,9 +10,9 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryRunPhaseEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 
 /**
- * The steps a factory task run has taken, kept on the run so a board can show them. The poller sees
- * only the latest step of each tick and dropped it after posting, so without this nothing could say
- * what a run did a minute ago, nor how far it got.
+ * The steps a factory task run has taken, kept on the run so a board can show them. A poll sees only
+ * the latest step of its tick, so this is the only place that says what a run did a minute ago, and
+ * how far it got.
  *
  * Kept as a custom field on the run: a short rolling list is all a person watching needs, and the
  * run's chat transcript stays the full record.
@@ -92,9 +92,7 @@ final class FactoryRunProgress
             return FactoryRunPhaseEnum::ofLaunchStage($stage);
         }
 
-        return $run->isProvisioned()
-            ? $this->reached ?? FactoryRunPhaseEnum::WORKING
-            : FactoryRunPhaseEnum::STARTING_OPENCODE;
+        return $this->workPhase($run, before: FactoryRunPhaseEnum::STARTING_OPENCODE);
     }
 
     /**
@@ -103,8 +101,12 @@ final class FactoryRunProgress
      */
     public function lastPhaseBeforeClosing(AgentTaskSession $run): FactoryRunPhaseEnum
     {
-        return $run->isProvisioned()
-            ? $this->reached ?? FactoryRunPhaseEnum::WORKING
-            : FactoryRunPhaseEnum::OPENING_FOLDER;
+        return $this->workPhase($run, before: FactoryRunPhaseEnum::OPENING_FOLDER);
+    }
+
+    /** Once opencode answers, a run is as far as its steps went; before that, `$before`. */
+    private function workPhase(AgentTaskSession $run, FactoryRunPhaseEnum $before): FactoryRunPhaseEnum
+    {
+        return $run->isProvisioned() ? $this->reached ?? FactoryRunPhaseEnum::WORKING : $before;
     }
 }

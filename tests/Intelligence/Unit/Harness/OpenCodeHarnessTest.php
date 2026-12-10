@@ -406,7 +406,7 @@ class OpenCodeHarnessTest extends TestCase
         $this->assertNull($done->runningTool, 'a finished call is not the one running');
     }
 
-    /** Run 9804 made twenty steps inside one message over four minutes and was reported silent, then cut. */
+    /** One message can hold twenty steps over several minutes: each step's start is activity. */
     public function testAStepStartedInsideAMessageCountsAsActivity(): void
     {
         $step = fn (int $at): array => [

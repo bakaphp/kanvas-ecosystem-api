@@ -5,14 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Support;
 
 use Baka\Support\Str;
-use Illuminate\Support\Carbon;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 
 /**
  * The command a run is in the middle of, kept from the last poll. A native build runs ten minutes as one
- * step, so "no new step" alone reported a working run as stuck: the chat was told "Not moving right now"
- * while the iOS build compiled.
+ * step and says nothing meanwhile, so "no new step" alone cannot tell a working run from a stuck one.
  */
 final class RunningStep
 {
@@ -63,6 +62,13 @@ final class RunningStep
 
     public function minutes(): int
     {
-        return intdiv(max(0, Carbon::now()->getTimestamp() - $this->since), 60);
+        return AgentTaskSession::minutesSince($this->since * 1000);
+    }
+
+    /** An `execute` call never finishes on its own: past this long it is stuck, however busy it looks. */
+    public function isHung(): bool
+    {
+        return $this->tool === RecoverSilentHarnessRunAction::EXECUTE_TOOL
+            && $this->minutes() >= RecoverSilentHarnessRunAction::HUNG_EXECUTE_MINUTES;
     }
 }
