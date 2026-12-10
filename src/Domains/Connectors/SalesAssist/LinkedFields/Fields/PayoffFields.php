@@ -21,7 +21,8 @@ class PayoffFields extends FieldSection
         $owner = $this->source->lead->owner;
         $ownerName = $owner !== null ? $owner->firstname . ' ' . $owner->lastname : '';
         $editor = fn (string $key): mixed => $this->source->pdf('lead.payoff.bank.' . $key) ?? '';
-        $goodUntil = $this->date($bank['good_until'] ?? null) ?? now()->addDays(self::GOOD_UNTIL_DEFAULT_DAYS);
+        $goodUntil = $this->date($bank['good_until'] ?? null)
+            ?? now()->addDays(self::GOOD_UNTIL_DEFAULT_DAYS);
 
         return [
             'lead.payoff.bank.name' => $bank['name'] ?? $editor('name'),

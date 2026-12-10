@@ -68,12 +68,14 @@ final class BuildLeadLinkedFieldsActionTest extends TestCase
         $this->travel(5)->seconds();
         $this->saveLegacyEditorCopy($lead, ['contact.name' => 'Saved by legacy']);
 
-        $this->assertSame('Saved by legacy', new BuildLeadLinkedFieldsAction($lead)->execute()['contact.name']);
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+        $this->assertSame('Saved by legacy', $fields['contact.name']);
 
         $this->travel(5)->seconds();
         $lead->set('actions_pdf_custom_form', ['contact.name' => 'Saved by Kanvas again']);
 
-        $this->assertSame('Saved by Kanvas again', new BuildLeadLinkedFieldsAction($lead)->execute()['contact.name']);
+        $fields = new BuildLeadLinkedFieldsAction($lead)->execute();
+        $this->assertSame('Saved by Kanvas again', $fields['contact.name']);
     }
 
     public function testTheCoBuyerIsTheCoBuyerParticipant(): void

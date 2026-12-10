@@ -26,6 +26,9 @@ class LinkedFieldsSource
     private ?array $signDocs = null;
     private array $messages = [];
 
+    /** @var array<string, AppsCustomFields|null> */
+    private array $latestFields = [];
+
     public function __construct(
         public readonly Lead $lead,
     ) {
@@ -37,32 +40,33 @@ class LinkedFieldsSource
      */
     public function pdf(string $key): mixed
     {
-        $this->pdfForm ??= self::editorFields($this->lead);
+        $this->pdfForm ??= $this->latestValues(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
 
         return $this->pdfForm[$key] ?? null;
-    }
-
-    /**
-     * What staff last saved in the PDF editor, whichever side saved it.
-     */
-    private static function editorFields(Lead $lead): array
-    {
-        $value = self::latestField($lead, ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value)?->value;
-
-        return is_array($value) ? $value : [];
     }
 
     /**
      * A custom field can exist twice, once under the lead's old model name and once under the current
      * one, and a single-field read does not say which it returns. The newest copy is the truth.
      */
-    private static function latestField(Lead $lead, string $name): ?AppsCustomFields
+    private function latestField(string $name): ?AppsCustomFields
     {
-        return $lead->customFields()
-            ->where('name', $name)
-            ->orderByRaw('COALESCE(updated_at, created_at) DESC')
-            ->orderByDesc('id')
-            ->first();
+        if (! array_key_exists($name, $this->latestFields)) {
+            $this->latestFields[$name] = $this->lead->customFields()
+                ->where('name', $name)
+                ->orderByRaw('COALESCE(updated_at, created_at) DESC')
+                ->orderByDesc('id')
+                ->first();
+        }
+
+        return $this->latestFields[$name];
+    }
+
+    private function latestValues(string $name): array
+    {
+        $value = $this->latestField($name)?->value;
+
+        return is_array($value) ? $value : [];
     }
 
     /**
@@ -76,27 +80,20 @@ class LinkedFieldsSource
             return $this->prefill;
         }
 
-        $editorRow = self::latestField($this->lead, ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
-        $signDocsRow = self::latestField($this->lead, self::SIGN_DOCS_FIELD);
+        $editorRow = $this->latestField(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
+        $signDocsRow = $this->latestField(self::SIGN_DOCS_FIELD);
         $editor = $editorRow?->value;
-        $signDocs = is_array($signDocsRow?->value) ? $signDocsRow->value : [];
-        $this->signDocs = $signDocs;
 
         if ($editorRow !== null && $signDocsRow !== null && $signDocsRow->updated_at > $editorRow->updated_at) {
-            return $this->prefill = [...(array) $editor, ...$signDocs];
+            return $this->prefill = [...(array) $editor, ...$this->signDocs()];
         }
 
-        return $this->prefill = is_array($editor) ? $editor : $signDocs;
+        return $this->prefill = is_array($editor) ? $editor : $this->signDocs();
     }
 
     public function signDocs(): array
     {
-        if ($this->signDocs === null) {
-            $value = self::latestField($this->lead, self::SIGN_DOCS_FIELD)?->value;
-            $this->signDocs = is_array($value) ? $value : [];
-        }
-
-        return $this->signDocs;
+        return $this->signDocs ??= $this->latestValues(self::SIGN_DOCS_FIELD);
     }
 
     public function prefillValue(string $key): mixed
