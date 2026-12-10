@@ -76,7 +76,9 @@ jobs:
             # leaked into /tmp survived every deploy. Names come from docker-compose, no list to rot
             # (a stale list is how scribe-pdf-ingest-queue kept running old code
             # and crashed unserialize() with __PHP_Incomplete_Class).
-            $COMPOSE up -d --force-recreate --no-deps $($COMPOSE config --services | grep -E 'queue|scheduler')
+            # The script removes then creates (never --force-recreate) and fails when a worker is not
+            # running afterwards; the failure is raised at the end so the API still reloads.
+            COMPOSE="$COMPOSE" sh scripts/deploy/recreate-workers.sh || WORKERS_FAILED=1
 
             # Queues intentionally NOT run on this secondary host — stop them
             # again after the blanket restart so they stay down.
@@ -90,3 +92,8 @@ jobs:
               || true
 
             docker exec -i phpkanvas-ecosystem php artisan octane:reload
+
+            if [ -n "${WORKERS_FAILED:-}" ]; then
+              echo "Not every queue worker is running on this host: see recreate-workers.sh output above."
+              exit 1
+            fi
