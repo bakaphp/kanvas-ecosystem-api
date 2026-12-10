@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Connectors\SalesAssist\LinkedFields\Fields;
+
+use Illuminate\Database\Eloquent\Builder;
+use Kanvas\Connectors\Elead\Enums\CustomFieldEnum as EleadCustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as VinSolutionCustomFieldEnum;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Social\Messages\Models\AppModuleMessage;
+
+class LeadFields extends FieldSection
+{
+    /**
+     * The message type of a refer-me message, as the legacy app stored it.
+     */
+    private const int REFERRAL_MESSAGE_TYPE_ID = 651;
+
+    public function fields(): array
+    {
+        $lead = $this->source->lead;
+        $coBuyer = $this->coBuyer();
+
+        return [
+            'lead.salesman' => $this->salesman(),
+            'lead.deal.date' => now()->format('m/d/Y H:i:s'),
+            'lead.manager' => $lead->get(VinSolutionCustomFieldEnum::LEAD_MANAGER->value),
+            'lead.referral' => $this->referral(),
+            'lead.external.id' => (string) (
+                $lead->get(VinSolutionCustomFieldEnum::LEADS->value)
+                    ?: ($lead->get(EleadCustomFieldEnum::OPPORTUNITY_ID->value) ?? '')
+            ),
+            'lead.co-buyer.name' => $coBuyer?->name,
+            'cobuyer.name' => $coBuyer?->name,
+            'lead.participants.firstname' => $this->filledOrNull($coBuyer?->firstname),
+            'lead.participants.lastname' => $this->filledOrNull($coBuyer?->lastname),
+            'lead.participants.dob' => $this->formatDate($coBuyer?->dob, 'm/d/Y'),
+            'lead.participants.phone' => $this->filledOrNull($coBuyer?->getPhones()->first()?->value),
+        ];
+    }
+
+    private function salesman(): string
+    {
+        $lead = $this->source->lead;
+        $user = $lead->owner ?? $lead->user;
+
+        return $user !== null ? ($user->fullName() ?: (string) $lead->user?->fullName()) : 'N/A';
+    }
+
+    private function coBuyer(): ?People
+    {
+        return $this->source->lead->participants()
+            ->whereHas('type', fn (Builder $query) => $query->where('name', 'Co-buyer'))
+            ->first()
+            ?->people;
+    }
+
+    private function referral(): ?string
+    {
+        $lead = $this->source->lead;
+
+        $referral = AppModuleMessage::query()
+            ->forEntity($lead)
+            ->where('apps_id', $lead->apps_id)
+            ->where('companies_id', $lead->companies_id)
+            ->whereHas(
+                'message',
+                fn (Builder $query) => $query->where('message_types_id', self::REFERRAL_MESSAGE_TYPE_ID)
+            )
+            ->first();
+
+        $referrer = $referral?->message?->user;
+
+        return $referrer !== null ? 'Referral - ' . $referrer->firstname . ' ' . $referrer->lastname : null;
+    }
+}

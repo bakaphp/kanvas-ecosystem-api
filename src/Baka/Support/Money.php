@@ -96,6 +96,14 @@ final class Money
     }
 
     /**
+     * "1250.50": two decimals, no grouping, no currency, for a form field a person fills in.
+     */
+    public static function plain(BigDecimal|string|int|float $amount): string
+    {
+        return (string) self::roundCollect(self::decimal($amount));
+    }
+
+    /**
      * For people, never for storage: "USD 1,250.50", at the currency's own decimals (JPY has none, KWD three).
      */
     public static function format(BigDecimal|string|int|float $amount, ?string $currency = null): string

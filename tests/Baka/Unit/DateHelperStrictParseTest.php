@@ -48,4 +48,16 @@ class DateHelperStrictParseTest extends TestCase
         $this->assertNull(DateHelper::parseYmd('2026-02-01 trailing text'));
         $this->assertNull(DateHelper::parseYmd(''));
     }
+
+    public function testIsValidRequiresTheExactFormat(): void
+    {
+        $this->assertTrue(DateHelper::isValid('2026-02-28'));
+        $this->assertTrue(DateHelper::isValid('02-28-26', 'm-d-y'));
+        $this->assertFalse(DateHelper::isValid('2026-2-28'));
+        $this->assertFalse(DateHelper::isValid('2026-02-31'));
+        $this->assertFalse(DateHelper::isValid('2026-02-28 10:00:00'));
+        $this->assertFalse(DateHelper::isValid(''));
+        $this->assertFalse(DateHelper::isValid(null));
+        $this->assertFalse(DateHelper::isValid(20260228));
+    }
 }

@@ -42,7 +42,7 @@ final class StopResponseClockActivityTest extends TestCase
         $this->assertInstanceOf(DefaultRule::class, $rule);
         $this->assertSame(WorkflowEnum::AGENT_REACHED_OUT, $rule->trigger);
         $this->assertSame(Lead::class, $rule->model);
-        $this->assertCount(4, $handler->defaultRules(), 'the SalesAssist rules stay beside it');
+        $this->assertCount(5, $handler->defaultRules(), 'the SalesAssist rules stay beside it');
         $this->assertNotNull(array_find(
             $handler->defaultRules(),
             fn (DefaultRule $rule): bool => $rule->activity === RecordAgentReachOutActivity::class
