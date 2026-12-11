@@ -6,6 +6,7 @@ namespace Tests\Ecosystem\Integration\SystemModules;
 
 use Baka\Support\Str;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Inventory\Products\Actions\EnableProductImportModuleAction;
 use Kanvas\Inventory\Products\Actions\ImportProductFromFilesystemAction;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\SystemModules\Actions\EnableImportModuleAction;
@@ -62,6 +63,7 @@ final class EnableImportModuleActionTest extends TestCase
         $products = SystemModulesRepository::findImportable(Products::class);
 
         $this->assertNotNull($products, 'Run the 2026_12_10_100000_enable_products_import_module migration.');
+        $this->assertSame($products->getId(), new EnableProductImportModuleAction()->execute()->getId());
         $this->assertSame('Products', $products->name);
         $this->assertSame(ImportProductFromFilesystemAction::MAPPER_FIELDS, $products->fields);
     }
