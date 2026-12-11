@@ -6,6 +6,7 @@ namespace App\GraphQL\Inventory\Mutations\Products;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Illuminate\Support\Facades\Validator;
+use Kanvas\Filesystem\Enums\FilesystemImportOriginEnum;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Inventory\Channels\Models\Channels;
@@ -60,6 +61,7 @@ class ProductFileImportMutation
             'filesystem_id' => $filesystem->getId(),
             'filesystem_mapper_id' => null,
             'status' => 'pending',
+            'origin' => FilesystemImportOriginEnum::INLINE,
             'extra' => ['inline_product_import' => [
                 'mapping' => $input['mapping'],
                 'configuration' => $input['configuration'],

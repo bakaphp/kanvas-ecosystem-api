@@ -101,6 +101,21 @@ importing the same company at the same time would close each other's run.
 The same reasoning is why `FtpRemoteFileClient::downloadTo()` checks `stream_copy_to_stream`'s return:
 a copy that dies mid-transfer would otherwise report success and merge a truncated feed.
 
+## Run history, origin and retry
+
+- **Every real run is an `import_source_runs` row**, skipped and failed included. `queueRun()` opens
+  it at QUEUED (with the user for Run now) and the action closes it. The source's `last_*` columns are
+  only a cache of the newest run. A worker killed mid-run is caught by `RunImportSourceJob::failed()`.
+  Dry runs record nothing.
+- **`filesystem_imports.origin`** (`upload` / `scheduled` / `api` / `inline`) and `import_sources_id`
+  are stamped where each row is created: `CreateFileSystemImportAction` (via the DTO),
+  `WriteImporterArrayToJsonlFileAction`, `ProductFileImportMutation`. A new creation point must set
+  them too. Rows older than the column are `NULL`.
+- **The observer and `retryFilesystemImport` start an import through one path**,
+  `DispatchFilesystemImportAction`, which marks the row failed when the handler throws before its job
+  is queued. `AbstractImporterJob::failed()` covers a job that dies later. An API spool (no mapper, no
+  inline config) cannot be retried: its resolver dispatched the job, so the caller resends it.
+
 ## Adding a second entity type
 
 Everything up to `FilesystemImports` is entity-agnostic — the entity comes from the mapper's

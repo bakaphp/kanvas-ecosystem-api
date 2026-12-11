@@ -11,7 +11,10 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\Imports\Actions\RunImportSourceAction;
+use Kanvas\Imports\Enums\ImportRunStatusEnum;
 use Kanvas\Imports\Models\ImportSource;
+use Kanvas\Imports\Models\ImportSourceRun;
+use Throwable;
 
 class RunImportSourceJob implements ShouldQueue
 {
@@ -27,6 +30,7 @@ class RunImportSourceJob implements ShouldQueue
 
     public function __construct(
         public readonly ImportSource $source,
+        public readonly ?ImportSourceRun $run = null,
     ) {
         $this->onQueue('imports');
     }
@@ -35,6 +39,18 @@ class RunImportSourceJob implements ShouldQueue
     {
         $this->overwriteAppService($this->source->app);
 
-        new RunImportSourceAction($this->source)->execute();
+        new RunImportSourceAction($this->source, sourceRun: $this->run)->execute();
+    }
+
+    /**
+     * A worker killed mid-run (timeout, out of memory) never reaches the action's own catch.
+     */
+    public function failed(?Throwable $exception): void
+    {
+        $this->run?->refresh();
+
+        if ($this->run !== null && in_array($this->run->status, [ImportRunStatusEnum::QUEUED, ImportRunStatusEnum::RUNNING], true)) {
+            $this->run->fail($exception?->getMessage() ?? 'The import worker stopped before the run finished');
+        }
     }
 }
