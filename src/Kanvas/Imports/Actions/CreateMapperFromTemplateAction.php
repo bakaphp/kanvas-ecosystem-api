@@ -25,16 +25,18 @@ class CreateMapperFromTemplateAction
         $options = $template->resolveOptions($this->data->options);
         $signature = $template->signature($options);
         $company = $this->data->branch->company;
-        $systemModule = SystemModulesRepository::getByModelName($template->systemModule, $this->data->app);
+        $systemModule = SystemModulesRepository::getForImport($template->systemModule, $this->data->app);
 
         // Matched in PHP rather than with a JSON path in SQL: legacy rows can hold non-JSON
         // `configuration`, and MySQL fails the whole query on invalid JSON text. Company is filtered
         // explicitly because fromCompany() drops the filter entirely under an app-key request.
+        // Any module of the model counts: a mapper made before the template moved to the app-wide
+        // module must be reused, or the next setup run creates a second one (and a second source).
         $existing = FilesystemMapper::query()
             ->fromApp($this->data->app)
             ->where('companies_id', $company->getId())
             ->notDeleted()
-            ->where('system_modules_id', $systemModule->getId())
+            ->whereIn('system_modules_id', SystemModulesRepository::getIdsForModel($template->systemModule, $this->data->app))
             ->get()
             ->first(fn (FilesystemMapper $mapper): bool => ($mapper->configuration['template']['signature'] ?? null) === $signature);
 

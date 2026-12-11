@@ -79,6 +79,43 @@ class SystemModulesRepository
     }
 
     /**
+     * The module a new mapper for this model should point at: the app-wide importable one, the same
+     * row the admin's mapper screens list, so every mapper of an entity shares one id. A model with
+     * no importable app-wide module keeps the app's own row.
+     */
+    public static function getForImport(string $modelName, AppInterface $app): SystemModules
+    {
+        return self::findImportable($modelName) ?? self::getByModelName($modelName, $app);
+    }
+
+    public static function findImportable(string $modelName): ?SystemModules
+    {
+        return SystemModules::query()
+            ->where('model_name', self::normalizeModelName($modelName))
+            ->where('apps_id', 0)
+            ->where('use_import', 1)
+            ->notDeleted()
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * Every module id a mapper for this model may already point at, app-wide or the app's own,
+     * without creating one.
+     *
+     * @return list<int>
+     */
+    public static function getIdsForModel(string $modelName, AppInterface $app): array
+    {
+        return SystemModules::query()
+            ->where('model_name', self::normalizeModelName($modelName))
+            ->whereIn('apps_id', [0, $app->getKey()])
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+    }
+
+    /**
      * Resolve many model names in one round trip, keyed by model name.
      *
      * App creation resolves ~46 models at once. A firstOrCreate apiece costs 46 round trips and, since
