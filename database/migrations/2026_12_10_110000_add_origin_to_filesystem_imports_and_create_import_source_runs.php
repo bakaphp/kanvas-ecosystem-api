@@ -40,6 +40,7 @@ return new class () extends Migration {
 
             $table->index(['import_sources_id', 'id']);
             $table->index(['apps_id', 'companies_id', 'is_deleted']);
+            $table->index('created_at');
         });
     }
 

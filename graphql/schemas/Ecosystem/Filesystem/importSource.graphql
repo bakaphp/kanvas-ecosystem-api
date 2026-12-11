@@ -190,7 +190,13 @@ extend type Query @guardByAdmin {
     importSourceRuns(
         where: _
             @whereConditions(
-                columns: ["id", "import_sources_id", "status", "trigger"]
+                columns: [
+                    "id"
+                    "import_sources_id"
+                    "status"
+                    "trigger"
+                    "created_at"
+                ]
             )
         orderBy: _ @orderBy(columns: ["id", "created_at"])
     ): [ImportSourceRun!]!

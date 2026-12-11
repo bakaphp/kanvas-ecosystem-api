@@ -139,4 +139,30 @@ final class ImportHistoryTest extends TestCase
         $this->assertCount(1, $filtered);
         $this->assertSame((string) $skipped->getId(), $filtered[0]['id']);
     }
+
+    public function testRunsCanBeListedByDate(): void
+    {
+        $source = $this->makeSource([['pattern' => 'MP10425.csv']]);
+        $lastWeek = $source->queueRun();
+        $lastWeek->forceFill(['created_at' => now()->subDays(7)])->save();
+        $today = $source->queueRun();
+
+        $runs = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
+            query($id: Mixed, $since: Mixed) {
+                importSourceRuns(
+                    where: {
+                        AND: [
+                            { column: IMPORT_SOURCES_ID, value: $id }
+                            { column: CREATED_AT, operator: GTE, value: $since }
+                        ]
+                    }
+                    orderBy: [{ column: CREATED_AT, order: DESC }]
+                ) {
+                    data { id }
+                }
+            }
+        ', ['id' => $source->getId(), 'since' => now()->subDay()->toDateTimeString()]), 'importSourceRuns')['data'];
+
+        $this->assertSame([(string) $today->getId()], array_column($runs, 'id'));
+    }
 }
