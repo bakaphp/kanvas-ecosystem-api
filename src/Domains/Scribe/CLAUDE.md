@@ -91,7 +91,9 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   itself (`view-invoice`, `view-quote`, `sign-sow`; aliases `scribe_invoice` / `scribe_quote`), through
   `SendInvoiceAction` / `SendQuoteAction(deliverTo:)` → `SendDocumentEngagementAction`, whose engagement
   step is `OpenDocumentEngagementAction` — the same one `get_document_link` uses, so a hand-shared link and
-  a later send are one engagement. Recipients come from `BillingContactResolverService` (named person →
+  a later send are one engagement. A draft quote has no engagement and no customer page: `get_document_link`
+  answers one with its quote and SOW PDFs (`DocumentFilesService::forDraftReview`), for the person who approves
+  it before it is sent. Recipients come from `BillingContactResolverService` (named person →
   quote contact → every person linked to the customer with the `billing-contact` people tag → billing
   email); naming a person tags and links them. Never the old `billing_contact_people_id` custom field
   (`scribe:migrate-billing-contacts` moved it once). An agent reaches a customer with an invoice, quote or SOW only

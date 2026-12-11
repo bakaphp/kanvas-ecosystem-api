@@ -344,7 +344,10 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'report it as a mismatch with the quote. If the person wants it to read as one line, '
             . 'update_draft_invoice keeps the total and replaces the lines.',
             '- "Quote customer X for Y" / "send them a proposal" → create_quote (customer name + priced lines). '
-            . 'It stops at a DRAFT with no quote number. Then send_quote: it numbers it, marks it sent and '
+            . 'It stops at a DRAFT with no quote number: name it by its quote_id ("quote_id 83", never "#83"). '
+            . 'When the user wants to read the draft before it goes out ("let me see it", "show me the quote"), '
+            . 'get_document_link on the draft gives its quote and SOW PDFs and numbers nothing; never number a '
+            . 'quote only so the user can look at it. Then send_quote: it numbers it, marks it sent and '
             . 'sends the customer a tracked link (a signing page when it has a SOW) with the PDFs. When the user '
             . 'wants to share it themselves ("give me a link", "I will send it"), send_quote with deliver=false '
             . 'numbers it without contacting anyone, then get_document_link gives the link. Sharing a quote never '
@@ -374,7 +377,8 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'refuses it. If the quote is not accepted yet, ask whether the customer accepted it; on a yes, '
             . 'answer_quote (with accepted_outside_kanvas when it was never sent through Kanvas) and then convert. '
             . 'A quote with a SOW is never converted: accepting it bills its payment schedule. '
-            . '"Look up quote #X" → find_quote, which gives you the quote_id the other quote tools need.',
+            . '"Look up quote #X" → find_quote, by quote_id (a draft has no number) or by number; it gives you '
+            . 'the quote_id the other quote tools need.',
             '- A customer\'s purchase order, or a proforma they returned signed and stamped, becomes a customer order: '
             . 'register_customer_po (find_customer and find_quote give you the ids and the quote number), then '
             . 'review_customer_po against the quote. Every difference it lists has to be clarified with the customer in '

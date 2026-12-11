@@ -151,6 +151,22 @@ class Quote extends BaseModel implements EngageableInterface
         ])->values()->all();
     }
 
+    /**
+     * The lines with the ids a line change names them by. A revision is a new quote, so its lines have new ids.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function lineSummaries(): array
+    {
+        return $this->lines->map(fn (QuoteLine $line): array => [
+            'quote_line_id' => (int) $line->id,
+            'description' => $line->description,
+            'quantity' => $line->quantity,
+            'unit_price' => $line->unit_price_native,
+            'total' => $line->line_total_native,
+        ])->values()->all();
+    }
+
     /** One per payment of its SOW, created when the quote is accepted. */
     public function billingSchedules(): HasMany
     {

@@ -16,7 +16,6 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateInvoicePdfTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateQuotePdfTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateQuoteSowTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GetDocumentLinkTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendQuoteTool;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
@@ -230,13 +229,8 @@ class QuoteAgentToolsTest extends ScribeTestCase
     public function test_send_quote_without_delivery_numbers_the_draft_and_contacts_and_accepts_nothing(): void
     {
         $organization = $this->seedTestOrganization('Hand Shared Co');
-        $contact = $this->seedOrganizationContact($organization, 'Hana', 'Share');
+        $this->seedOrganizationContact($organization, 'Hana', 'Share');
         $created = $this->createQuote('Hand Shared Co', [['description' => 'Work', 'unit_price' => 500.0]]);
-        $link = new GetDocumentLinkTool()->withContext($this->kanvasApp, $this->company, static::$cachedUser);
-
-        $refused = $link->__invoke(document_type: 'quote', document_id: $created['quote_id'], person_id: $contact->getId());
-        $this->assertFalse($refused['success']);
-        $this->assertStringContainsString('deliver=false', $refused['error']);
 
         $marked = new SendQuoteTool()
             ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
@@ -494,6 +488,26 @@ class QuoteAgentToolsTest extends ScribeTestCase
             ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
             ->__invoke(quote_number: 'Q-DOES-NOT-EXIST');
         $this->assertFalse($missing['found']);
+    }
+
+    public function test_find_quote_reaches_a_draft_by_its_id_or_by_the_id_typed_as_a_number(): void
+    {
+        $this->seedTestOrganization('Draft Only SA');
+        $created = $this->createQuote('Draft Only SA', [['description' => 'Work', 'unit_price' => 120.0]]);
+        $tool = new FindQuoteTool()->withContext($this->kanvasApp, $this->company, static::$cachedUser);
+
+        $byId = $tool->__invoke(quote_id: $created['quote_id']);
+        $this->assertTrue($byId['found']);
+        $this->assertSame($created['quote_id'], $byId['quote_id']);
+        $this->assertNull($byId['quote_number']);
+        $this->assertSame(QuoteStatusEnum::DRAFT->value, $byId['status']);
+
+        $typedAsNumber = $tool->__invoke(quote_number: (string) $created['quote_id']);
+        $this->assertTrue($typedAsNumber['found']);
+        $this->assertSame($created['quote_id'], $typedAsNumber['quote_id']);
+
+        $nothing = $tool->__invoke();
+        $this->assertFalse($nothing['found']);
     }
 
     public function test_quote_and_invoice_pdf_tools_attach_the_file(): void
