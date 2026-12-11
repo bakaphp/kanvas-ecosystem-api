@@ -91,7 +91,9 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   itself (`view-invoice`, `view-quote`, `sign-sow`; aliases `scribe_invoice` / `scribe_quote`), through
   `SendInvoiceAction` / `SendQuoteAction(deliverTo:)` → `SendDocumentEngagementAction`, whose engagement
   step is `OpenDocumentEngagementAction` — the same one `get_document_link` uses, so a hand-shared link and
-  a later send are one engagement. Recipients come from `BillingContactResolverService` (named person →
+  a later send are one engagement. A draft quote has no engagement and no customer page: `get_document_link`
+  answers one with its quote and SOW PDFs (`DocumentFilesService::forDraftReview`), for the person who approves
+  it before it is sent. Recipients come from `BillingContactResolverService` (named person →
   quote contact → every person linked to the customer with the `billing-contact` people tag → billing
   email); naming a person tags and links them. Never the old `billing_contact_people_id` custom field
   (`scribe:migrate-billing-contacts` moved it once). An agent reaches a customer with an invoice, quote or SOW only
@@ -309,6 +311,8 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   keeping their share, the history in `metadata.line_changes`. What is done with the result stays per document:
   `AdjustQuoteLinesAction` never rewrites a quote, it builds the next revision (`CreateQuoteRevisionAction`,
   `QuoteData::forRevision()`); `AdjustInvoiceLinesAction` rewrites a draft in place (`InvoiceData::forUpdate()`).
+  The AR agent's `revise_quote` runs the same two quote actions (lines, then notes) and reports what the SOW the
+  revision carried over no longer covers (`SowConsistencyService`), since nothing checks it again before a send.
   A customer PO's lines follow other rules (the price list decides) and keep `AdjustCustomerPoLinesAction`. A draft's
   notes are set alone with `UpdateQuoteNotesAction` / `UpdateInvoiceNotesAction` (`Concerns\SetsDocumentNotes`): the
   invoice one rewrites no line and leaves a pending approval alone, since a note is not what an approver signs off. A tax rate is read as it is stored: 18 and 0.18 both mean 18%.
