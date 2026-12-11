@@ -36,6 +36,34 @@ class ImportProductFromFilesystemAction
         'variant_tags' => 'tags',
     ];
 
+    /**
+     * The row keys this importer reads, as the admin offers them when a mapper is built. They are
+     * copied into the Products system module's `fields` by EnableProductImportModuleAction, so a change
+     * here reaches the admin only through a new migration that runs that action again.
+     */
+    public const array MAPPER_FIELDS = [
+        'product_name' => ['required' => true],
+        'sku' => ['required' => true],
+        'price' => ['required' => true],
+        'handler' => ['required' => false],
+        'product_description' => ['required' => false],
+        'product_slug' => ['required' => false],
+        'variant_name' => ['required' => false],
+        'description' => ['required' => false],
+        'slug' => ['required' => false],
+        'discounted_price' => ['required' => false],
+        'quantity' => ['required' => false],
+        'is_published' => ['required' => false],
+        'status' => ['required' => false],
+        'categories' => ['required' => false],
+        'product_tags' => ['required' => false],
+        'variant_tags' => ['required' => false],
+        'files' => ['required' => false],
+        'product_files' => ['required' => false],
+        'warehouses' => ['required' => false],
+        'attributes' => ['required' => false],
+    ];
+
     public function __construct(
         public FilesystemImports $filesystemImports,
         protected ?FilesystemServices $filesystemService = null,

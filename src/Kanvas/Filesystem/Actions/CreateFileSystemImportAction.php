@@ -25,6 +25,8 @@ class CreateFileSystemImportAction
             'filesystem_id' => $this->filesystemImportDto->filesystem->getId(),
             'filesystem_mapper_id' => $this->filesystemImportDto->filesystemMapper->getId(),
             'extra' => $this->filesystemImportDto->extra,
+            'origin' => $this->filesystemImportDto->origin,
+            'import_sources_id' => $this->filesystemImportDto->importSource?->getId(),
         ]);
 
         return $filesystemImport;
