@@ -12,6 +12,8 @@ use Kanvas\Filesystem\Models\FilesystemMapper;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Imports\Actions\CreateImportSourceAction;
 use Kanvas\Imports\Actions\CreateMapperFromTemplateAction;
+use Kanvas\Imports\Actions\RunImportSourceAction;
+use Kanvas\Imports\DataTransferObject\ImportRunResult;
 use Kanvas\Imports\DataTransferObject\ImportSourceData;
 use Kanvas\Imports\DataTransferObject\MapperFromTemplate;
 use Kanvas\Imports\Enums\ImportDriverEnum;
@@ -23,6 +25,8 @@ use Kanvas\Inventory\Regions\Models\Regions;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Users\Models\Users;
 use Mockery;
+use Tests\Ecosystem\Integration\Imports\Fakes\FakeRemoteFileClient;
+use Tests\Ecosystem\Integration\Imports\Fakes\FakeRemoteFileClientFactory;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 
 trait CreatesImportSources
@@ -105,6 +109,15 @@ trait CreatesImportSources
         }
 
         return implode("\n", $lines) . "\n";
+    }
+
+    protected function runWith(ImportSource $source, FakeRemoteFileClient $client): ImportRunResult
+    {
+        return new RunImportSourceAction(
+            source: $source,
+            clients: new FakeRemoteFileClientFactory($client),
+            filesystemService: $this->fakeUploads(),
+        )->execute();
     }
 
     protected function fakeUploads(): FilesystemServices

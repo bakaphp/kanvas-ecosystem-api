@@ -37,8 +37,9 @@ class ImportProductFromFilesystemAction
     ];
 
     /**
-     * The row keys this importer reads, as the admin offers them when a mapper is built: they become
-     * the Products system module's `fields`. Add a key here when the importer starts reading one.
+     * The row keys this importer reads, as the admin offers them when a mapper is built. They are
+     * copied into the Products system module's `fields` by a migration, so a change here reaches the
+     * admin only through a new migration that runs EnableImportModuleAction again.
      */
     public const array MAPPER_FIELDS = [
         'product_name' => ['required' => true],

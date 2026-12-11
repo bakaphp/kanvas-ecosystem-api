@@ -11,7 +11,6 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\Imports\Actions\RunImportSourceAction;
-use Kanvas\Imports\Enums\ImportRunStatusEnum;
 use Kanvas\Imports\Models\ImportSource;
 use Kanvas\Imports\Models\ImportSourceRun;
 use Throwable;
@@ -28,10 +27,15 @@ class RunImportSourceJob implements ShouldQueue
     public int $tries = 1;
     public int $timeout = 1800;
 
+    // Declared with a default instead of promoted: a job queued by the release before this property
+    // existed unserializes without it, and a promoted typed property would be uninitialized there.
+    public ?ImportSourceRun $run = null;
+
     public function __construct(
         public readonly ImportSource $source,
-        public readonly ?ImportSourceRun $run = null,
+        ?ImportSourceRun $run = null,
     ) {
+        $this->run = $run;
         $this->onQueue('imports');
     }
 
@@ -47,10 +51,11 @@ class RunImportSourceJob implements ShouldQueue
      */
     public function failed(?Throwable $exception): void
     {
-        $this->run?->refresh();
-
-        if ($this->run !== null && in_array($this->run->status, [ImportRunStatusEnum::QUEUED, ImportRunStatusEnum::RUNNING], true)) {
-            $this->run->fail($exception?->getMessage() ?? 'The import worker stopped before the run finished');
+        $run = $this->run?->fresh();
+        if ($run === null || ! $run->isUnfinished()) {
+            return;
         }
+
+        $run->fail($exception?->getMessage() ?? 'The import worker stopped before the run finished');
     }
 }

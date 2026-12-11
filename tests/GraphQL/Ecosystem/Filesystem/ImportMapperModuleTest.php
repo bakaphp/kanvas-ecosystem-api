@@ -16,6 +16,8 @@ final class ImportMapperModuleTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'ecosystem'];
+
     private const array FIELDS = [
         'product_name' => ['required' => true],
         'sku' => ['required' => true],

@@ -43,7 +43,10 @@ final class FilesystemImportRetryTest extends TestCase
         $this->assertSame('pending', $import->status);
         $this->assertNull($import->exception);
         $this->assertNull($import->finished_at);
-        Queue::assertPushed(RetryFilesystemImportJob::class, fn (RetryFilesystemImportJob $job) => $job->filesystemImport->is($import));
+        Queue::assertPushed(
+            RetryFilesystemImportJob::class,
+            fn (RetryFilesystemImportJob $job) => $job->filesystemImport->is($import)
+        );
     }
 
     public function testAnImportStuckForMoreThanTwoHoursCanBeRetried(): void
@@ -81,15 +84,7 @@ final class FilesystemImportRetryTest extends TestCase
     {
         $import = $this->makeImport(['status' => 'processing']);
 
-        new ProductImporterJob(
-            $import->uuid,
-            [],
-            $import->companiesBranches,
-            $import->user,
-            $import->regions,
-            app(Apps::class),
-            $import,
-        )->failed(new RuntimeException('Worker timed out'));
+        $this->importerJob($import)->failed(new RuntimeException('Worker timed out'));
 
         $import->refresh();
         $this->assertSame('failed', $import->status);
@@ -97,9 +92,22 @@ final class FilesystemImportRetryTest extends TestCase
         $this->assertNotNull($import->finished_at);
     }
 
+    public function testAnErrorAfterTheRowsAreInLeavesTheImportCompleted(): void
+    {
+        $errors = [['sku' => 'A', 'message' => 'Missing price']];
+        $import = $this->makeImport(['status' => 'completed', 'exception' => $errors]);
+
+        $this->importerJob($import)->failed(new RuntimeException('The notification could not be sent'));
+
+        $import->refresh();
+        $this->assertSame('completed', $import->status);
+        $this->assertSame($errors, $import->exception);
+    }
+
     public function testAHandlerThatThrowsBeforeQueueingMarksTheImportFailed(): void
     {
-        $import = $this->makeImport(['filesystem_mapper_id' => $this->mapperFor(FailingImportModel::class)->getId()]);
+        $mapper = $this->mapperFor(FailingImportModel::class);
+        $import = $this->makeImport(['filesystem_mapper_id' => $mapper->getId()]);
 
         try {
             new DispatchFilesystemImportAction($import)->execute();
@@ -115,7 +123,9 @@ final class FilesystemImportRetryTest extends TestCase
     {
         $finished = $this->makeImport([
             'status' => 'completed',
-            'results' => ['summary' => ['total_items' => 5, 'total_process_successfully' => 3, 'total_process_failed' => 2]],
+            'results' => [
+                'summary' => ['total_items' => 5, 'total_process_successfully' => 3, 'total_process_failed' => 2],
+            ],
             'exception' => [['sku' => 'A'], ['sku' => 'B']],
         ]);
         $failed = $this->makeImport(['status' => 'failed', 'exception' => ['message' => 'Worker timed out']]);
@@ -126,6 +136,19 @@ final class FilesystemImportRetryTest extends TestCase
         $this->assertSame(1, $failed->errorsCount());
         $this->assertNull($pending->summary());
         $this->assertSame(0, $pending->errorsCount());
+    }
+
+    private function importerJob(FilesystemImports $import): ProductImporterJob
+    {
+        return new ProductImporterJob(
+            $import->uuid,
+            [],
+            $import->companiesBranches,
+            $import->user,
+            $import->regions,
+            app(Apps::class),
+            $import,
+        );
     }
 
     private function importLastTouched(string $status, int $hoursAgo): FilesystemImports

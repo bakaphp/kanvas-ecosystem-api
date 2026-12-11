@@ -30,15 +30,18 @@ class CreateMapperFromTemplateAction
         // Matched in PHP rather than with a JSON path in SQL: legacy rows can hold non-JSON
         // `configuration`, and MySQL fails the whole query on invalid JSON text. Company is filtered
         // explicitly because fromCompany() drops the filter entirely under an app-key request.
-        // Any module of the model counts: a mapper made before the template moved to the app-wide
-        // module must be reused, or the next setup run creates a second one (and a second source).
+        // Any module of the model counts: a mapper still on the app's own module must be reused, or
+        // the next setup run creates a second mapper (and a second source) for the same company.
+        $moduleIds = SystemModulesRepository::getIdsForModel($template->systemModule, $this->data->app);
         $existing = FilesystemMapper::query()
             ->fromApp($this->data->app)
             ->where('companies_id', $company->getId())
             ->notDeleted()
-            ->whereIn('system_modules_id', SystemModulesRepository::getIdsForModel($template->systemModule, $this->data->app))
+            ->whereIn('system_modules_id', $moduleIds)
             ->get()
-            ->first(fn (FilesystemMapper $mapper): bool => ($mapper->configuration['template']['signature'] ?? null) === $signature);
+            ->first(
+                fn (FilesystemMapper $mapper): bool => $mapper->templateSignature() === $signature
+            );
 
         if ($existing !== null) {
             return $existing;

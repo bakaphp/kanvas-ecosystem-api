@@ -8,7 +8,6 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Imports\Actions\RunImportSourceAction;
-use Kanvas\Imports\DataTransferObject\ImportRunResult;
 use Kanvas\Imports\Enums\ImportRunStatusEnum;
 use Kanvas\Imports\Models\ImportSource;
 use Kanvas\Inventory\Importer\Actions\FinishProductImportAction;
@@ -202,14 +201,5 @@ final class RunImportSourceActionTest extends TestCase
         $source->update(['channels_id' => $channel->getId()]);
 
         return [$source->refresh(), $variants];
-    }
-
-    private function runWith(ImportSource $source, FakeRemoteFileClient $client): ImportRunResult
-    {
-        return new RunImportSourceAction(
-            source: $source,
-            clients: new FakeRemoteFileClientFactory($client),
-            filesystemService: $this->fakeUploads(),
-        )->execute();
     }
 }

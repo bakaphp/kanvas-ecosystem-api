@@ -32,14 +32,21 @@ final class ImportHistoryTest extends TestCase
             'status' => 'completed',
             'origin' => FilesystemImportOriginEnum::SCHEDULED,
             'import_sources_id' => $source->getId(),
-            'results' => ['summary' => ['total_items' => 4, 'total_process_successfully' => 4, 'total_process_failed' => 0]],
+            'results' => [
+                'summary' => ['total_items' => 4, 'total_process_successfully' => 4, 'total_process_failed' => 0],
+            ],
             'finished_at' => now(),
         ]);
 
         $rows = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
             query($source: Mixed) {
                 filesystemImportHistory(
-                    where: { AND: [{ column: ORIGIN, value: "scheduled" }, { column: IMPORT_SOURCES_ID, value: $source }] }
+                    where: {
+                        AND: [
+                            { column: ORIGIN, value: "scheduled" }
+                            { column: IMPORT_SOURCES_ID, value: $source }
+                        ]
+                    }
                 ) {
                     data {
                         id origin retryable errors_count finished_at
@@ -100,7 +107,11 @@ final class ImportHistoryTest extends TestCase
         $runs = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
             query($id: Mixed) {
                 importSources(where: { column: ID, value: $id }) {
-                    data { runs(first: 10) { data { status trigger message user { id } files { pattern downloaded } } } }
+                    data {
+                        runs(first: 10) {
+                            data { status trigger message user { id } files { pattern downloaded } }
+                        }
+                    }
                 }
             }
         ', ['id' => $source->getId()]), 'importSources')['data'][0]['runs']['data'];
@@ -112,7 +123,14 @@ final class ImportHistoryTest extends TestCase
 
         $filtered = $this->graphQLData($this->graphQL(/** @lang GraphQL */ '
             query($id: Mixed) {
-                importSourceRuns(where: { AND: [{ column: IMPORT_SOURCES_ID, value: $id }, { column: STATUS, value: "skipped" }] }) {
+                importSourceRuns(
+                    where: {
+                        AND: [
+                            { column: IMPORT_SOURCES_ID, value: $id }
+                            { column: STATUS, value: "skipped" }
+                        ]
+                    }
+                ) {
                     data { id message import_source { id } }
                 }
             }

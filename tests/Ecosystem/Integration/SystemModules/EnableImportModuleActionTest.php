@@ -10,11 +10,14 @@ use Kanvas\Inventory\Products\Actions\ImportProductFromFilesystemAction;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\SystemModules\Actions\EnableImportModuleAction;
 use Kanvas\SystemModules\Models\SystemModules;
+use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Tests\TestCase;
 
 final class EnableImportModuleActionTest extends TestCase
 {
     use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'ecosystem'];
 
     private const array FIELDS = [
         'product_name' => ['required' => true],
@@ -56,13 +59,7 @@ final class EnableImportModuleActionTest extends TestCase
 
     public function testProductsIsImportableWithTheImporterFields(): void
     {
-        $products = SystemModules::query()
-            ->where('model_name', Products::class)
-            ->where('apps_id', 0)
-            ->where('use_import', 1)
-            ->notDeleted()
-            ->orderBy('id')
-            ->first();
+        $products = SystemModulesRepository::findImportable(Products::class);
 
         $this->assertNotNull($products, 'Run the 2026_12_10_100000_enable_products_import_module migration.');
         $this->assertSame('Products', $products->name);

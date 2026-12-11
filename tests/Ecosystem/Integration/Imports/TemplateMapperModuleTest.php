@@ -118,7 +118,9 @@ final class TemplateMapperModuleTest extends TestCase
             'name' => 'Old mapper ' . Str::random(10),
             'file_header' => $template->fileHeader,
             'mapping' => $template->mappingFor($options),
-            'configuration' => $configuration ?? ['template' => ['key' => $template->key, 'signature' => $template->signature($options)]],
+            'configuration' => $configuration ?? [
+                'template' => ['key' => $template->key, 'signature' => $template->signature($options)],
+            ],
         ]);
     }
 }

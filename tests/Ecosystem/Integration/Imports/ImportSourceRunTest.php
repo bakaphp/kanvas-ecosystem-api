@@ -122,7 +122,10 @@ final class ImportSourceRunTest extends TestCase
         $this->assertSame([], $manual->files);
         $this->assertSame(ImportRunTriggerEnum::SCHEDULE, $scheduled->trigger);
         $this->assertNull($scheduled->users_id);
-        Queue::assertPushed(RunImportSourceJob::class, fn (RunImportSourceJob $job) => $job->run?->is($manual) === true);
+        Queue::assertPushed(
+            RunImportSourceJob::class,
+            fn (RunImportSourceJob $job) => $job->run?->is($manual) === true
+        );
     }
 
     public function testTheJobFailsARunTheWorkerNeverFinished(): void
@@ -147,14 +150,5 @@ final class ImportSourceRunTest extends TestCase
         $this->assertCount(1, $runs);
 
         return $runs->first();
-    }
-
-    private function runWith(ImportSource $source, FakeRemoteFileClient $client): ImportRunResult
-    {
-        return new RunImportSourceAction(
-            source: $source,
-            clients: new FakeRemoteFileClientFactory($client),
-            filesystemService: $this->fakeUploads(),
-        )->execute();
     }
 }

@@ -81,6 +81,11 @@ class ImportSourceRun extends BaseModel
         return $this->belongsTo(FilesystemImports::class, 'filesystem_imports_id', 'id');
     }
 
+    public function isUnfinished(): bool
+    {
+        return in_array($this->status, [ImportRunStatusEnum::QUEUED, ImportRunStatusEnum::RUNNING], true);
+    }
+
     public function start(): void
     {
         $this->forceFill([
@@ -91,22 +96,25 @@ class ImportSourceRun extends BaseModel
 
     public function finish(ImportRunResult $result): void
     {
-        $this->forceFill([
-            'status' => $result->status,
-            'message' => mb_substr($result->message, 0, 1000),
+        $this->close($result->status, $result->message, [
             'files' => $result->files,
             'rows' => $result->rows,
             'skipped_rows' => $result->skippedRows,
             'unpublished_count' => $result->unpublishedCount,
             'filesystem_imports_id' => $result->filesystemImport?->getId(),
-            'finished_at' => now(),
-        ])->save();
+        ]);
     }
 
     public function fail(string $message): void
     {
+        $this->close(ImportRunStatusEnum::FAILED, $message);
+    }
+
+    private function close(ImportRunStatusEnum $status, string $message, array $attributes = []): void
+    {
         $this->forceFill([
-            'status' => ImportRunStatusEnum::FAILED,
+            ...$attributes,
+            'status' => $status,
             'message' => mb_substr($message, 0, 1000),
             'finished_at' => now(),
         ])->save();

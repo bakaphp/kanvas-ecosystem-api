@@ -67,6 +67,14 @@ class FilesystemMapper extends BaseModel
         return $this->belongsTo(SystemModules::class, 'system_modules_id');
     }
 
+    /**
+     * Set only on a mapper made from an import template.
+     */
+    public function templateSignature(): ?string
+    {
+        return is_array($this->configuration) ? ($this->configuration['template']['signature'] ?? null) : null;
+    }
+
     public function imports(): HasMany
     {
         return $this->hasMany(FilesystemImports::class, 'filesystem_mapper_id', 'id');

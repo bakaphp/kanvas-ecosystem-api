@@ -9,8 +9,8 @@ use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 
 /**
- * Template mappers made before the template moved to the app-wide importable module still point at
- * the app's own row, so the admin shows them under a second entity id with no name. Only
+ * A template mapper still on its app's own module shows in the admin under a second entity id with no
+ * name. This moves it onto the app-wide importable module of the same model. Only
  * `system_modules_id` changes; the mapping and the sources using the mapper stay as they are.
  */
 class RepointTemplateMappersAction
@@ -29,20 +29,19 @@ class RepointTemplateMappersAction
         $importable = [];
 
         FilesystemMapper::query()
+            ->select(['id', 'apps_id', 'companies_id', 'name', 'system_modules_id', 'configuration'])
             ->notDeleted()
             ->with('systemModule')
             ->chunkById(500, function ($mappers) use (&$moved, &$importable): void {
                 foreach ($mappers as $mapper) {
                     $module = $mapper->systemModule;
-                    if (! is_array($mapper->configuration) || ! isset($mapper->configuration['template'])) {
+                    if ($mapper->templateSignature() === null || $module === null || (int) $module->apps_id === 0) {
                         continue;
                     }
 
-                    if ($module === null || (int) $module->apps_id === 0) {
-                        continue;
-                    }
-
-                    $target = $importable[$module->model_name] ??= SystemModulesRepository::findImportable($module->model_name) ?? false;
+                    $importable[$module->model_name] ??= SystemModulesRepository::findImportable($module->model_name)
+                        ?? false;
+                    $target = $importable[$module->model_name];
                     if (! $target instanceof SystemModules) {
                         continue;
                     }

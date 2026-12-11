@@ -8,7 +8,10 @@ return new class () extends Migration {
     public function up(): void
     {
         Schema::table('filesystem_imports', function (Blueprint $table) {
-            $table->string('origin', 16)->nullable()->after('status')->comment('upload, scheduled, api or inline; null on rows older than the column');
+            $table->string('origin', 16)
+                ->nullable()
+                ->after('status')
+                ->comment('upload, scheduled, api or inline; null on rows older than the column');
             $table->unsignedBigInteger('import_sources_id')->nullable()->after('filesystem_mapper_id');
             $table->index('import_sources_id');
         });
@@ -20,7 +23,9 @@ return new class () extends Migration {
             $table->unsignedBigInteger('companies_id');
             $table->unsignedBigInteger('import_sources_id');
             $table->unsignedBigInteger('filesystem_imports_id')->nullable();
-            $table->unsignedBigInteger('users_id')->nullable()->comment('Who pressed Run now; null for a scheduled run');
+            $table->unsignedBigInteger('users_id')
+                ->nullable()
+                ->comment('Who pressed Run now; null for a scheduled run');
             $table->string('trigger', 16);
             $table->string('status', 16);
             $table->text('message')->nullable();
