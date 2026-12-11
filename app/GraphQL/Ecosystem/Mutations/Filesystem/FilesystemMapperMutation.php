@@ -21,7 +21,7 @@ use Kanvas\Filesystem\Models\FilesystemMapper as ModelsFilesystemMapper;
 use Kanvas\Filesystem\Services\CsvReaderService;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Regions\Models\Regions;
-use Kanvas\SystemModules\Models\SystemModules;
+use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\SystemModules\Services\SystemModulesServices;
 
 class FilesystemMapperMutation
@@ -32,7 +32,7 @@ class FilesystemMapperMutation
         $app = app(Apps::class);
         $user = auth()->user();
         $branch = $user->getCurrentBranch();
-        $systemModule = SystemModules::getById($req['system_module_id'], $app);
+        $systemModule = SystemModulesRepository::getImportable($req['system_module_id'], $app);
 
         $mapperDto = FilesystemMapper::viaRequest(
             $app,
@@ -51,9 +51,7 @@ class FilesystemMapperMutation
         $app = app(Apps::class);
         $user = auth()->user();
         $branch = $user->getCurrentBranch();
-        $systemModule = SystemModules::where('id', $req['system_module_id'])
-                                        ->notDeleted()
-                                        ->firstOrFail();
+        $systemModule = SystemModulesRepository::getImportable($req['system_module_id'], $app);
 
         SystemModulesServices::validateFields($systemModule, $req['mapping']);
 
