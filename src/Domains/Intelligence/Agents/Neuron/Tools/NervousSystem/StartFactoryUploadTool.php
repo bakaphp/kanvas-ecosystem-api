@@ -28,6 +28,7 @@ use Override;
  * stores, so it starts only on the person's own answers to "dev or prod?" and "iOS, Android or both?",
  * read off what they typed while asking for it. Those answers are the go-ahead: a model left to fill
  * them in would send a build to a store nobody chose, and the chat's earlier environment is not an answer.
+ * Asked again while the same upload is blocked, those answers send it back to the builder.
  */
 #[AgentTool(name: 'Start Factory Upload', category: 'nervous_system')]
 class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
@@ -148,6 +149,7 @@ class StartFactoryUploadTool extends Tool implements RequiresSystemAgent
                 $saidPlatform
             ),
             $saidEnvironment,
+            askedAgain: implode("\n", array_reverse($answered)),
         );
     }
 }

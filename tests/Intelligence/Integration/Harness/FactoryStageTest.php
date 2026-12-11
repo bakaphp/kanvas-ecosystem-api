@@ -18,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PointArgentAtProjectAppJob;
@@ -1115,6 +1116,61 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString('`.kanvas/ship app prod --platform android`', $text);
     }
 
+    /** A blocker fixed on the Mac (a checkout SSH could not read) must not keep every later ask stopped. */
+    public function testABlockedUploadAskedAgainGoesBackToTheBuilder(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $first = $this->upload($this->chatWhereThePersonSaid('Upload the app to EAS', 'prod', 'ios'))(
+            project_id: $project->getId(),
+            repository: 'example-app',
+        );
+        [$step] = $this->stepsOf((int) $first['plan_id']);
+        new UpdateTaskStatusAction(
+            task: $step,
+            newStatus: TaskStatusEnum::BLOCKED,
+            blockedReason: 'The factory machine has no checkout by that name.',
+        )->execute();
+
+        $again = $this->upload($this->chatOf([
+            ['user', 'Now upload the app to EAS and the app store'],
+            ['assistant', 'iOS, Android or both?'],
+            ['user', 'ios'],
+            ['assistant', 'Dev or prod?'],
+            ['user', 'prod'],
+        ]))(project_id: $project->getId());
+
+        $this->assertTrue($again['success']);
+        $this->assertTrue($again['sent_back']);
+        $this->assertSame($first['plan_id'], $again['plan_id']);
+        $this->assertSame(TaskStatusEnum::PENDING->value, $step->refresh()->status);
+        $this->assertStringContainsString(
+            "The person asked again, in their words:\nNow upload the app to EAS and the app store\nios\nprod",
+            $step->fullText()
+        );
+        $this->assertSame(1, $this->uploadsOf($project));
+    }
+
+    public function testAnUploadAskedAgainWhileItRunsIsLeftAlone(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $ask = fn (): array => $this->upload($this->chatWhereThePersonSaid('Upload it to EAS', 'prod', 'ios'))(
+            project_id: $project->getId(),
+            repository: 'example-app',
+        );
+        $first = $ask();
+        [$step] = $this->stepsOf((int) $first['plan_id']);
+        $before = $step->fullText();
+
+        $again = $ask();
+
+        $this->assertTrue($again['reused']);
+        $this->assertArrayNotHasKey('sent_back', $again);
+        $this->assertSame($before, $step->refresh()->fullText());
+        $this->assertSame(1, $this->uploadsOf($project));
+    }
+
     /**
      * A wake runs on the plan's board, whose prompts are Kanvas's own: the person's words are read from the
      * conversation the plan was asked in, and a prompt quoting the questions answers nothing.
@@ -1225,6 +1281,12 @@ final class FactoryStageTest extends TestCase
                 'example-app',
                 'Take screenshots of home.',
                 FactoryEnvironmentEnum::DEV
+            ),
+            FactoryStage::upload(
+                $project,
+                'example-app',
+                FactoryEnvironmentEnum::PROD,
+                FactoryUploadPlatformEnum::IOS
             ),
         ];
 

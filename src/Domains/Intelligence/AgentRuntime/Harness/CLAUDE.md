@@ -381,7 +381,7 @@ Things that bite:
   and lists them; the orchestrator then passes `continues_plan_id` (the same change asked again, in any
   words) or `new_change: true` (a different one). Continuing leaves a fix at work alone and sends a blocked
   one back to the builder on its own plan and branch, the person's new words added and its environment
-  line set to the one named now (`ContinueFactoryFixAction`). Matching by title alone failed: the model
+  line set to the one named now (`ContinueFactoryStageAction`). Matching by title alone failed: the model
   names each attempt differently, and a blocked fix only ever came back as "already on the board", so it
   opened another one to get the work done; one rename left three fixes, two blocked for good.
 - **"Upload it" is a builder step too** (`start_factory_upload`, `FactoryStage::upload()`). It runs the
@@ -391,21 +391,29 @@ Things that bite:
   orchestrator's last reply that was not those questions (`StartsFactoryStage::answersSinceAsked()`, at most
   three messages; `FactoryUploadPlatformEnum::namedIn()`, `FactoryEnvironmentEnum::lastDevOrProdIn()`, which
   skips a negated "not prod"), never off an earlier exchange or the model's arguments, which are refused when
-  they disagree; those answers are the go-ahead, so there is no second yes. No person's chat, no upload. On the Mac, `.kanvas/ship app <env>
+  they disagree; those answers are the go-ahead, so there is no second yes. No person's chat, no upload.
+  The same upload asked again while it is blocked goes back to the builder with those answers added
+  (`StartFactoryStageAction` → `ContinueFactoryStageAction`); answered with the plan alone, a blocker that
+  was since fixed on the Mac (a checkout macOS hid from SSH) kept every retry stopped. On the Mac, `.kanvas/ship app <env>
   --platform ios|android|all` (opencode-factory `scripts/ship.sh` + `scripts/eas_submit.py`) checks every
-  platform's script and its eas.json submit profile (iOS: the App Store Connect key **and** `ascAppId`;
-  Android: `serviceAccountKeyPath`) before starting any, then runs `yarn <script> --non-interactive
-  --no-wait --json` with the key exported. The agent never runs `eas` or sees a credential. Per app, a
-  person still creates the store entries, the Google Play service account and the **first iOS build by
-  hand** (EAS creates signing credentials only interactively); after that EAS holds them, so several Apple
-  teams work through one Expo login. **A finished release uploads the app by itself**
+  platform's script and its eas.json submit profile (iOS: the App Store Connect key; Android:
+  `serviceAccountKeyPath`) before starting any, then runs `yarn <script> --non-interactive --no-wait
+  --json` with the key exported. An unattended `--auto-submit` refuses to run without the submit profile's
+  `ascAppId` (only an interactive run finds the app itself), so a missing one is looked up by bundle id
+  with that key (`scripts/asc_app_id.mjs`) and committed alone to `eas.json` on the checkout's branch. The
+  agent never runs `eas` or sees a credential. Per app, a person still does the **first iOS upload by
+  hand** (only an Apple ID login creates the App Store Connect app and the signing credentials) and the
+  Google Play service account; after that EAS holds the credentials, so several Apple teams work through
+  one Expo login. **A finished release uploads the app by itself**
   (`StartAppUploadAfterReleaseAction`, from `WakeProjectManagerOnPlanOutcomeListener` when every step of a
   `Release:` plan is DONE): iOS and Android, on the release task's own `Environment:` line, reported to the
   conversation the release came from. A blocked release uploads nothing; a local one asks the person instead.
 - **Every step that works on an app reads its rules first** (`FactoryStage::READ_FIRST`: `CLAUDE.md`,
-  `specs/README.md` and the specs the work touches), on tickets, fixes and one-off runs; kickoff, design and
-  release name their own reading. A run starts with no memory of the app, and the factory's own rules are
-  easy to skim past.
+  `specs/README.md` and the specs the work touches), on tickets, fixes, one-off runs and uploads; kickoff,
+  design and release name their own reading. A run starts with no memory of the app, and the factory's own
+  rules are easy to skim past. On an upload the app's EAS specs decide the checks before a build and which
+  steps are the person's (given back as the exact command to run), but `eas` still runs only through
+  `.kanvas/ship`, and the person's answers stay the only go-ahead.
 - **The factory's orchestrator is its own agent type** (`FactoryOrchestratorAgent`, "Factory Orchestrator", a
   `ProjectManagerAgent` subclass). Every conversation is about the factory, each project is one app, and its
   own stored manual (role `background` + `steps`) is in its prompt, which a plain PM leaves out. It keeps the

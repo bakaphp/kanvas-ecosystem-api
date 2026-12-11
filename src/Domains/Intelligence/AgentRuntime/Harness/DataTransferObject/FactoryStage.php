@@ -569,17 +569,24 @@ final readonly class FactoryStage
             '',
             'Steps:',
             '1. ' . self::INTEGRATION_UP_TO_DATE,
-            '2. Run `.kanvas/ship app ' . $environment->value . ' --platform ' . $platform->value . '`. It checks '
+            '2. ' . self::READ_FIRST . ' Where they cover EAS (what each script does, the checks before a build, '
+                . 'the steps only a person can do), follow them, with one exception: here `eas` runs only through '
+                . '`.kanvas/ship`. The person\'s answers above are their go-ahead for this run: ask for nothing more.',
+            '3. Run the checks the app asks for before a build that need no Expo or store account (a type check, '
+                . 'lint, a committed lockfile). One that fails stops here: reply BLOCKED with its output.',
+            '4. Run `.kanvas/ship app ' . $environment->value . ' --platform ' . $platform->value . '`. It checks '
                 . 'that the app can upload, then runs those scripts without a prompt. If it says NOT ready or a '
                 . 'script did not start, stop: change no code and reply BLOCKED with its lines word for word. A '
                 . 'setting in the app (a missing script, eas.json) is a fix for the orchestrator to start; a '
-                . 'credential, a store account or the app\'s first build by hand is the person\'s.',
-            '3. Never run `eas` or `yarn eas:*` yourself, and never print, copy or commit a credential. Change no '
+                . 'credential, a store account or the app\'s first build by hand is the person\'s: give them the '
+                . 'exact command to run in their own terminal, or the page to open, as the app\'s specs name it.',
+            '5. Never run `eas` or `yarn eas:*` yourself, and never print, copy or commit a credential. Change no '
                 . 'code, commit nothing, push nothing.',
-            '4. Wait for each build it started with `.kanvas/ship wait <build-id>`; each call waits up to 9 minutes, '
+            '6. Wait for each build it started with `.kanvas/ship wait <build-id>`; each call waits up to 9 minutes, '
                 . 'so run it again until the build is finished, errored or canceled.',
-            '5. Reply with each build\'s link and how it ended, and that EAS sends a finished build to '
-                . $platform->stores() . '. A build that errored is BLOCKED: give EAS\'s error word for word.',
+            '7. Reply with each build\'s link and how it ended, and that EAS sends a finished build to '
+                . $platform->stores() . ', which is not a public release. A build that errored is BLOCKED: give '
+                . 'EAS\'s error word for word.',
         ]);
 
         return new self(

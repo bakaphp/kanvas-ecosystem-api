@@ -36,7 +36,8 @@ trait StartsFactoryStage
 
     /**
      * `$repository` may be left out once the project knows its app's repository: the first stage that names
-     * one records it, so the orchestrator never has to retype the folder name right.
+     * one records it, so the orchestrator never has to retype the folder name right. `$askedAgain` is what
+     * the person typed for a stage they may ask for again: an open one that is blocked goes back to the builder.
      *
      * @param Closure(Project, string): FactoryStage $build
      *
@@ -46,7 +47,8 @@ trait StartsFactoryStage
         int $projectId,
         ?string $repository,
         Closure $build,
-        FactoryEnvironmentEnum $environment
+        FactoryEnvironmentEnum $environment,
+        ?string $askedAgain = null
     ): array {
         $project = $this->resolveProjectOrError($projectId);
 
@@ -71,7 +73,12 @@ trait StartsFactoryStage
         }
 
         try {
-            $action = new StartFactoryStageAction($build($project, $repository), $orchestrator, $this->session);
+            $action = new StartFactoryStageAction(
+                $build($project, $repository),
+                $orchestrator,
+                $this->session,
+                $askedAgain
+            );
             $plan = $action->execute();
         } catch (ValidationException $e) {
             return $this->invalidArgs($e->getMessage(), guidance: 'Nothing was started. Fix that and call it again.');
@@ -92,24 +99,29 @@ trait StartsFactoryStage
             ])
             ->all();
 
-        $payload = [
+        $payload = array_filter([
             'plan_id' => $plan->getId(),
             'title' => $plan->title,
             'reused' => $action->reused(),
+            'sent_back' => $action->sentBack() ?: null,
             'steps' => $steps,
-        ];
+        ], fn (mixed $value): bool => $value !== null);
 
         return $this->ok(
             $payload + ['environment' => $environment->value],
-            $action->reused()
-                ? 'This stage is already on the board as plan ' . $plan->getId() . '. Nothing new was started: tell '
-                    . 'the person where it stands.'
-                : 'Started. The steps run on the factory machine in this order, already assigned: create, assign or '
-                    . 'edit nothing more for them. You are woken when the last step finishes. A kickoff or a ticket '
-                    . 'lands on the integration branch: start the next ticket of the approved plan without asking, '
-                    . 'or start_factory_release after the last one. A fix lands there too and starts no ticket: '
-                    . 'tell the person what changed. A release ends with a pull request into develop: '
-                    . 'give the person its link, the one thing they review and merge.'
+            match (true) {
+                $action->sentBack() => 'This stage was blocked on the board as plan ' . $plan->getId() . ' and went '
+                    . 'back to the builder, with the person\'s words added; nothing new was opened. Tell them in one '
+                    . 'line that it is running again. You are woken when it finishes.',
+                $action->reused() => 'This stage is already on the board as plan ' . $plan->getId() . '. Nothing new '
+                    . 'was started: tell the person where it stands.',
+                default => 'Started. The steps run on the factory machine in this order, already assigned: create, '
+                    . 'assign or edit nothing more for them. You are woken when the last step finishes. A kickoff or '
+                    . 'a ticket lands on the integration branch: start the next ticket of the approved plan without '
+                    . 'asking, or start_factory_release after the last one. A fix lands there too and starts no '
+                    . 'ticket: tell the person what changed. A release ends with a pull request into develop: give '
+                    . 'the person its link, the one thing they review and merge.',
+            }
         );
     }
 

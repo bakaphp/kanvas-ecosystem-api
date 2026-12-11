@@ -7,7 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 use Baka\Support\Str;
 use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueFactoryFixAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
@@ -212,11 +212,11 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
             return $this->denied('Only an agent can continue a factory fix.');
         }
 
-        $action = new ContinueFactoryFixAction(
+        $action = new ContinueFactoryStageAction(
             $plan,
             $request,
-            $environment,
-            $orchestrator
+            $orchestrator,
+            environment: $environment,
         );
         try {
             $action->execute();

@@ -13,12 +13,13 @@ use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 
 /**
- * The person asking again for a fix that is already on the board. A fix still at work is left alone; a
- * blocked one goes back to the builder on its own plan and branch, with what they said this time added to
- * its step and on the environment they named now. A second fix for the same ask runs the change again on
- * another branch and leaves the first one blocked on the board for good.
+ * The person asking again for a stage that is already on the board (a fix, an upload). A stage still at
+ * work is left alone; a blocked one goes back to the builder on its own plan, with what they said this
+ * time added to its step and, when one is given, on the environment they named now. Answering it with the
+ * plan alone left the blocker standing however often they asked, so a fix was opened again to get the
+ * work done, and an upload never ran again at all.
  */
-class ContinueFactoryFixAction
+class ContinueFactoryStageAction
 {
     private bool $sentBack = false;
 
@@ -27,8 +28,8 @@ class ContinueFactoryFixAction
     public function __construct(
         private readonly Plan $plan,
         private readonly string $request,
-        private readonly FactoryEnvironmentEnum $environment,
         private readonly Agent $orchestrator,
+        private readonly ?FactoryEnvironmentEnum $environment = null,
     ) {
     }
 
@@ -58,7 +59,7 @@ class ContinueFactoryFixAction
             }
 
             // Before the reset: going back to pending starts the run, and the run reads this text.
-            $text = (string) preg_replace_callback(
+            $text = $this->environment === null ? (string) $step->description : (string) preg_replace_callback(
                 '/^Environment: .*$/m',
                 fn (): string => $this->environment->taskLine(),
                 (string) $step->description
