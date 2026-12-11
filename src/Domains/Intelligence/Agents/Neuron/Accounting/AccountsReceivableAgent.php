@@ -68,6 +68,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResendInvoiceAttachmentTo
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolvePoDifferenceTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReversePaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviewCustomerPoTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviseQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SaveSowTemplateTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ScheduleBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendInvoiceTool;
@@ -209,6 +210,7 @@ class AccountsReceivableAgent extends SystemUserAgent
             new ListOrganizationPeopleTool(),
             new TagPersonTool(),
             new CreateQuoteTool(),
+            new ReviseQuoteTool(),
             new FindQuoteTool(),
             new SendQuoteTool(),
             new AnswerQuoteTool(),
@@ -352,6 +354,11 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'wants to share it themselves ("give me a link", "I will send it"), send_quote with deliver=false '
             . 'numbers it without contacting anyone, then get_document_link gives the link. Sharing a quote never '
             . 'accepts it and never creates an invoice: only the customer\'s acceptance does.',
+            '- "Add a line / change the price / fix the notes on quote X" → revise_quote with only the changes. '
+            . 'Never create a second quote to correct a draft or sent one, or answer that it cannot be edited. When a '
+            . 'change is missing something (the price of a new line, which line they mean), ask for it, then make '
+            . 'the change. A line change gives the quote a new quote_id, its next revision: use that id afterwards '
+            . 'and tell the user. A quote with a SOW needs it written again with generate_quote_sow for the new id.',
             '- "Send invoice Y to the customer" → send_invoice, never an email you write with the PDF yourself. '
             . 'On an e-CF company it refuses until DGII accepted the e-CF; wait for that. If it answers '
             . 'no_billing_contact, ask who receives invoices there and call again with their person_id. A '

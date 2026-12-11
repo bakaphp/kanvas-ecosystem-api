@@ -311,6 +311,8 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   keeping their share, the history in `metadata.line_changes`. What is done with the result stays per document:
   `AdjustQuoteLinesAction` never rewrites a quote, it builds the next revision (`CreateQuoteRevisionAction`,
   `QuoteData::forRevision()`); `AdjustInvoiceLinesAction` rewrites a draft in place (`InvoiceData::forUpdate()`).
+  The AR agent's `revise_quote` runs the same two quote actions (lines, then notes) and reports what the SOW the
+  revision carried over no longer covers (`SowConsistencyService`), since nothing checks it again before a send.
   A customer PO's lines follow other rules (the price list decides) and keep `AdjustCustomerPoLinesAction`. A draft's
   notes are set alone with `UpdateQuoteNotesAction` / `UpdateInvoiceNotesAction` (`Concerns\SetsDocumentNotes`): the
   invoice one rewrites no line and leaves a pending approval alone, since a note is not what an approver signs off. A tax rate is read as it is stored: 18 and 0.18 both mean 18%.

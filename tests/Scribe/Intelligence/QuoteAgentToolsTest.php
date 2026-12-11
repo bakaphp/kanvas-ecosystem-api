@@ -16,6 +16,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateInvoicePdfTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateQuotePdfTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateQuoteSowTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviseQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendQuoteTool;
 use Kanvas\Scribe\Documents\Services\DocumentPdfService;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
@@ -510,6 +511,80 @@ class QuoteAgentToolsTest extends ScribeTestCase
         $this->assertFalse($nothing['found']);
     }
 
+    public function test_revise_quote_changes_a_draft_as_its_next_revision(): void
+    {
+        $this->seedTestOrganization('Revised SA');
+        $created = $this->createQuote('Revised SA', [['description' => 'Implementation', 'unit_price' => 1000.0]]);
+        $lineId = (int) Quote::getById($created['quote_id'])->lines->first()->getKey();
+
+        $revised = $this->reviseTool()->__invoke(
+            quote_id: $created['quote_id'],
+            changes: [
+                ['op' => 'update', 'quote_line_id' => $lineId, 'unit_price' => 1200],
+                ['op' => 'add', 'description' => 'Monthly fee', 'unit_price' => '150'],
+            ],
+            notes: 'Stage 1 only.',
+            reason: 'Monthly fee as its own line',
+        );
+
+        $this->assertTrue($revised['success'], json_encode($revised));
+        $this->assertNotSame($created['quote_id'], $revised['quote_id']);
+        $this->assertSame($created['quote_id'], $revised['replaces_quote_id']);
+        $this->assertSame(QuoteStatusEnum::DRAFT->value, $revised['status']);
+        $this->assertEqualsWithDelta(1350.0, (float) $revised['total'], 0.001);
+        $this->assertSame(['Implementation', 'Monthly fee'], array_column($revised['lines'], 'description'));
+        $this->assertNotContains($lineId, array_column($revised['lines'], 'quote_line_id'));
+        $this->assertSame('Stage 1 only.', $revised['notes']);
+        $this->assertFalse($revised['has_sow']);
+        $this->assertSame(QuoteStatusEnum::SUPERSEDED, Quote::getById($created['quote_id'])->status);
+    }
+
+    public function test_revise_quote_replaces_only_the_notes_of_a_draft_without_a_revision(): void
+    {
+        $this->seedTestOrganization('Notes Only SA');
+        $created = $this->createQuote('Notes Only SA', [['description' => 'Work', 'unit_price' => 300.0]]);
+
+        $revised = $this->reviseTool()->__invoke(quote_id: $created['quote_id'], notes: 'Valid for 15 days.');
+
+        $this->assertTrue($revised['success']);
+        $this->assertSame($created['quote_id'], $revised['quote_id']);
+        $this->assertNull($revised['replaces_quote_id']);
+        $this->assertSame('Valid for 15 days.', Quote::getById($created['quote_id'])->notes);
+        $this->assertSame(0, Quote::getById($created['quote_id'])->revisions()->count());
+
+        $sent = $this->markSent($created['quote_id']);
+        $refused = $this->reviseTool()->__invoke(quote_id: $sent->getId(), notes: 'Changed after sending.');
+
+        $this->assertFalse($refused['success']);
+        $this->assertSame('Valid for 15 days.', $sent->refresh()->notes);
+    }
+
+    public function test_revise_quote_changes_nothing_when_a_change_cannot_be_made(): void
+    {
+        $this->seedTestOrganization('Unchanged SA');
+        $created = $this->createQuote('Unchanged SA', [['description' => 'Work', 'unit_price' => 300.0]]);
+        $tool = $this->reviseTool();
+
+        $noPrice = $tool->__invoke(
+            quote_id: $created['quote_id'],
+            changes: [['op' => 'add', 'description' => 'Monthly fee']],
+            notes: 'Must not be saved.',
+        );
+        $unknownOperation = $tool->__invoke(quote_id: $created['quote_id'], changes: [['op' => 'rename']]);
+        $nothingAsked = $tool->__invoke(quote_id: $created['quote_id']);
+        $unknownQuote = $tool->__invoke(quote_id: 0, notes: 'x');
+
+        foreach ([$noPrice, $unknownOperation, $nothingAsked] as $refused) {
+            $this->assertFalse($refused['success'], json_encode($refused));
+        }
+        $this->assertSame('quote_not_found', $unknownQuote['reason']);
+
+        $quote = Quote::getById($created['quote_id']);
+        $this->assertSame(QuoteStatusEnum::DRAFT, $quote->status);
+        $this->assertNull($quote->notes);
+        $this->assertSame(0, $quote->revisions()->count());
+    }
+
     public function test_quote_and_invoice_pdf_tools_attach_the_file(): void
     {
         $this->requirePdfBinary();
@@ -560,6 +635,11 @@ class QuoteAgentToolsTest extends ScribeTestCase
 
         $this->assertFalse($result['generated']);
         $this->assertSame('identifier_required', $result['reason']);
+    }
+
+    private function reviseTool(): ReviseQuoteTool
+    {
+        return new ReviseQuoteTool()->withContext($this->kanvasApp, $this->company, static::$cachedUser);
     }
 
     /**
