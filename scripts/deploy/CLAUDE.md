@@ -27,6 +27,27 @@ containers whose image changed. Nothing changed means nothing restarts.
   newer engine, and leaves the old container stopped and renamed.
 - A config reload is not an upgrade: nginx keeps the old binary until its container is replaced.
 
+## Replacing the workers on a deploy — `recreate-workers.sh`
+
+```bash
+COMPOSE="docker-compose -f docker-compose.1.x.yml" sh scripts/deploy/recreate-workers.sh
+```
+
+Called by the 1.x deploys of the main and secondary hosts for every `queue` and `scheduler` service.
+Run it by hand on a host whose workers are missing.
+
+- **Remove then create, for the same reason as above.** With `up --force-recreate` the failed
+  recreate left workers stopped and others renamed `<id>_<name>`, each later deploy failed on the
+  leftovers, and the hosts ran a handful of workers on days-old classes (`Call to undefined method
+  AgentTaskSession::isAttended()`, 2026-12-10) while every run reported green.
+- **It removes a service's containers by compose label after `rm`**, so a renamed leftover goes too.
+  Workers only: a renamed `php` or `nginx` container is never touched.
+- **It exits 1 when a worker service has no running container**, naming them. The workflow raises that
+  at its end, after `octane:reload`, so a worker problem fails the run without skipping the API reload.
+- **One container per service on docker-compose 1.29**, which ignores `deploy.replicas` without
+  `--compatibility`. The script does not change that.
+- The queues host still uses `docker restart` (`queues-ec2-deploy.yaml`), which never recreates.
+
 ## `prune-stopped-containers.sh`
 
 Called by every deploy. Removes this compose project's stopped containers and dangling images;

@@ -86,8 +86,11 @@ class EngagementRepository
         string $stage,
         string $order = 'DESC'
     ): Builder {
+        $action = Action::getBySlug($actionSlug, $lead->company)
+            ?? throw new ModelNotFoundException("Action '{$actionSlug}' not found");
+
         $companyAction = CompanyAction::getByAction(
-            Action::getBySlug($actionSlug, $lead->company),
+            $action,
             $lead->company,
             $lead->app
         );

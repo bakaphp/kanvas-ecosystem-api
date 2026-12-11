@@ -10,6 +10,11 @@ enum CustomFieldEnum: string
     case USER = 'VIN_SOLUTION_USER';
     case LEADS = 'VIN_SOLUTION_LEADS';
     case CONTACT = 'VIN_SOLUTION_CONTACT';
+    /**
+     * The lead manager's name from the customer's dealer team. The key is the one the legacy app wrote,
+     * so the names it already saved stay readable.
+     */
+    case LEAD_MANAGER = 'VIN_LEAD_MANAGER_TEMP';
     case LEADS_SOURCE_ID = 'VIN_SOLUTION_LEADS_SOURCE_ID';
     case LEADS_PAGINATION = 'VIN_SOLUTION_LEADS_PAGINATION';
     case OVERDUE_KEYWORD = 'overdue';

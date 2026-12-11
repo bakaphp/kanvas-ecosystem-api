@@ -333,6 +333,27 @@ class People extends BaseModel implements ExposesTemplateData
                 ->get();
     }
 
+    /**
+     * The person's contact of the first given kind they have one of, highest `weight` first. For a
+     * reader that shows one phone or one email and a writer that must correct that same record.
+     */
+    public function getPriorityContact(ContactTypeEnum ...$types): ?Contact
+    {
+        foreach ($types as $type) {
+            $contact = $this->contacts()
+                ->where('contacts_types_id', $type->value)
+                ->orderByDesc('weight')
+                ->orderBy('id')
+                ->first();
+
+            if ($contact !== null) {
+                return $contact;
+            }
+        }
+
+        return null;
+    }
+
     public function getCellPhones(): Collection
     {
         return $this->contacts()
