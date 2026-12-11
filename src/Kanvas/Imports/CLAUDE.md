@@ -32,6 +32,15 @@ answer is a template option.
 `resources/import-templates/*.json` are the shipped starting points. Applying one **copies** its
 mapping into a company's own `FilesystemMapper` — the template is never live.
 
+## Which system module a template mapper points at
+
+A new template mapper points at the app-wide importable module (`use_import = 1`, the row the admin's
+mapper screens list), so UI-made and template-made mappers share one entity id. A model with no such
+row keeps the app's own module (`SystemModulesRepository::getForImport`). The reuse lookup matches
+**any** module of the model, so a mapper made on the app's own row before this still gets reused
+instead of duplicated. `kanvas:imports:repoint-template-mappers` (dry run unless `--apply`) moves those
+older mappers onto the app-wide row.
+
 ## Editing a template does not update the mappers already made from it
 
 `CreateMapperFromTemplateAction` reuses an existing mapper by matching
