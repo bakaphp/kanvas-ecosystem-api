@@ -5,11 +5,15 @@ declare(strict_types=1);
 namespace Tests\Ecosystem\Integration\Imports\Concerns;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Filesystem\Enums\FilesystemImportOriginEnum;
 use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Filesystem\Models\FilesystemMapper;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Imports\Actions\CreateImportSourceAction;
 use Kanvas\Imports\Actions\CreateMapperFromTemplateAction;
+use Kanvas\Imports\Actions\RunImportSourceAction;
+use Kanvas\Imports\DataTransferObject\ImportRunResult;
 use Kanvas\Imports\DataTransferObject\ImportSourceData;
 use Kanvas\Imports\DataTransferObject\MapperFromTemplate;
 use Kanvas\Imports\Enums\ImportDriverEnum;
@@ -21,6 +25,8 @@ use Kanvas\Inventory\Regions\Models\Regions;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Users\Models\Users;
 use Mockery;
+use Tests\Ecosystem\Integration\Imports\Fakes\FakeRemoteFileClient;
+use Tests\Ecosystem\Integration\Imports\Fakes\FakeRemoteFileClientFactory;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 
 trait CreatesImportSources
@@ -69,8 +75,11 @@ trait CreatesImportSources
     /**
      * @param list<array{pattern: string, filter?: array|null, required?: bool}> $files
      */
-    protected function makeSource(array $files, bool $unpublishMissing = true, ?ImportConnection $connection = null): ImportSource
-    {
+    protected function makeSource(
+        array $files,
+        bool $unpublishMissing = true,
+        ?ImportConnection $connection = null
+    ): ImportSource {
         $app = app(Apps::class);
         $company = $this->importUser()->getCurrentCompany();
         $this->setupInventory($app, $company, $this->importUser());
@@ -102,7 +111,24 @@ trait CreatesImportSources
         return implode("\n", $lines) . "\n";
     }
 
+    protected function runWith(ImportSource $source, FakeRemoteFileClient $client): ImportRunResult
+    {
+        return new RunImportSourceAction(
+            source: $source,
+            clients: new FakeRemoteFileClientFactory($client),
+            filesystemService: $this->fakeUploads(),
+        )->execute();
+    }
+
     protected function fakeUploads(): FilesystemServices
+    {
+        $service = Mockery::mock(FilesystemServices::class);
+        $service->shouldReceive('upload')->andReturn($this->makeFilesystem());
+
+        return $service;
+    }
+
+    protected function makeFilesystem(): Filesystem
     {
         $user = $this->importUser();
         $filesystem = new Filesystem([
@@ -117,9 +143,29 @@ trait CreatesImportSources
         ]);
         $filesystem->save();
 
-        $service = Mockery::mock(FilesystemServices::class);
-        $service->shouldReceive('upload')->andReturn($filesystem);
+        return $filesystem;
+    }
 
-        return $service;
+    /**
+     * Fake the queue first: creating the row fires the queued observer that starts the importer.
+     */
+    protected function makeImport(array $attributes = []): FilesystemImports
+    {
+        $app = app(Apps::class);
+        $user = $this->importUser();
+        $company = $user->getCurrentCompany();
+        $this->setupInventory($app, $company, $user);
+
+        return FilesystemImports::create(array_merge([
+            'apps_id' => $app->getId(),
+            'users_id' => $user->getId(),
+            'companies_id' => $company->getId(),
+            'companies_branches_id' => $user->getCurrentBranch()->getId(),
+            'regions_id' => Regions::fromApp($app)->fromCompany($company)->firstOrFail()->getId(),
+            'filesystem_id' => $this->makeFilesystem()->getId(),
+            'filesystem_mapper_id' => $this->dealerMapper()->getId(),
+            'status' => 'pending',
+            'origin' => FilesystemImportOriginEnum::UPLOAD,
+        ], $attributes));
     }
 }
