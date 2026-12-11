@@ -10,6 +10,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\CreateQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GenerateQuoteSowTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GetQuoteSowTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviseQuoteTool;
 use Kanvas\Scribe\Quotes\Actions\CreateQuoteRevisionAction;
 use Kanvas\Scribe\Quotes\Actions\SendQuoteAction;
 use Kanvas\Scribe\Quotes\DataTransferObject\Quote as QuoteData;
@@ -282,6 +283,25 @@ class QuoteSowTest extends ScribeTestCase
     }
 
     /** Keeps the sent-quote path honest: SendQuoteAction must not drop the SOW pointer. */
+    public function test_revising_a_quote_reports_what_its_sow_no_longer_covers(): void
+    {
+        $quote = $this->draftQuote('Sow Revised Co');
+        $sow = $this->generate($quote, renderPdf: false);
+
+        $revised = new ReviseQuoteTool()
+            ->withContext($this->kanvasApp, $this->company, static::$cachedUser)
+            ->__invoke(
+                quote_id: $quote->getId(),
+                changes: [['op' => 'add', 'description' => 'Monthly support', 'unit_price' => 150]],
+            );
+
+        $this->assertTrue($revised['success'], json_encode($revised));
+        $this->assertTrue($revised['has_sow']);
+        $this->assertNotEmpty($revised['sow_problems']);
+        $this->assertStringContainsString('generate_quote_sow', $revised['note']);
+        $this->assertSame($sow['sow_message_id'], Quote::getById($revised['quote_id'])->sow_message_id);
+    }
+
     public function test_sending_a_quote_keeps_its_sow(): void
     {
         $quote = $this->draftQuote('Sow Sent Co');

@@ -137,9 +137,20 @@ class ProcessLeadCampaignJobTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function testAnAgentGrantedSigningSignsLeadAndPeopleRecipientsWithTheManagersSignature(): void
+    public function testAnAgentGrantedSigningSignsLeadAndPeopleRecipientsAsTheManagerFromTheCompanysData(): void
     {
         $signatures = $this->runSignatureCampaign(agentSigns: true);
+
+        foreach (['signed-lead@example.com', 'signed-people@example.com'] as $recipient) {
+            $this->assertStringContainsString(e(auth()->user()->fullName()), $signatures[$recipient]);
+            $this->assertStringContainsString('207-555-0100', $signatures[$recipient]);
+            $this->assertStringNotContainsString('Campaign Manager', $signatures[$recipient]);
+        }
+    }
+
+    public function testACompanyWithNothingOfItsOwnSignsRecipientsWithTheSignatureTheManagerSaved(): void
+    {
+        $signatures = $this->runSignatureCampaign(agentSigns: true, companyHasOwnData: false);
 
         $this->assertStringContainsString('Campaign Manager', $signatures['signed-lead@example.com']);
         $this->assertStringContainsString('Campaign Manager', $signatures['signed-people@example.com']);
@@ -157,10 +168,18 @@ class ProcessLeadCampaignJobTest extends TestCase
      *
      * @return array<string, string> recipient => the user_signature its email carried
      */
-    private function runSignatureCampaign(bool $agentSigns): array
+    private function runSignatureCampaign(bool $agentSigns, bool $companyHasOwnData = true): array
     {
         Notification::fake();
-        $company = Companies::factory()->create();
+        $company = Companies::factory()->create($companyHasOwnData ? ['phone' => '207-555-0100'] : [
+            'address' => null,
+            'address_2' => null,
+            'city' => null,
+            'state' => null,
+            'zip' => null,
+            'phone' => null,
+            'website' => null,
+        ]);
         $manager = auth()->user();
         $manager->set(UserEmailSignature::companySettingKey($company), [
             'append' => true,

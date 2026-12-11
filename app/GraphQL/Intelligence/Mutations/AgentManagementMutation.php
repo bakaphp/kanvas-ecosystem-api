@@ -46,7 +46,10 @@ class AgentManagementMutation
 
         $input = $this->mapRoleToFields($input);
 
-        $voiceConfig = $this->normalizeConfigPhone($input['voice_config'] ?? null);
+        $voiceConfig = $this->keepAdminOnlyVoiceFlags(
+            $this->normalizeConfigPhone($input['voice_config'] ?? null),
+            null
+        );
         $smsConfig = $this->normalizeConfigPhone($input['sms_config'] ?? null);
         $whatsappConfig = $this->normalizeConfigPhone($input['whatsapp_config'] ?? null);
         $reachOutConfig = $this->normalizeReachOutConfig($input['reach_out_config'] ?? null);
@@ -147,7 +150,10 @@ class AgentManagementMutation
 
         $input = $this->mapRoleToFields($input);
 
-        $voiceConfig = $this->normalizeConfigPhone($input['voice_config'] ?? null);
+        $voiceConfig = $this->keepAdminOnlyVoiceFlags(
+            $this->normalizeConfigPhone($input['voice_config'] ?? null),
+            $agent
+        );
         $smsConfig = array_key_exists('sms_config', $input)
             ? $this->normalizeConfigPhone($input['sms_config'])
             : $agent->sms_config;
@@ -284,6 +290,30 @@ class AgentManagementMutation
     /**
      * Decode JSON strings as the model cast does so they cannot bypass number validation.
      */
+    /**
+     * The switches in Agent::ADMIN_ONLY_VOICE_FLAGS change only when an admin saves: for anyone else
+     * they keep the agent's stored value (absent on a new agent), whatever the input says.
+     *
+     * @param array<string, mixed>|null $voiceConfig
+     * @return array<string, mixed>|null
+     */
+    private function keepAdminOnlyVoiceFlags(?array $voiceConfig, ?Agent $agent): ?array
+    {
+        if ($voiceConfig === null || auth()->user()->isAdmin()) {
+            return $voiceConfig;
+        }
+
+        $stored = is_array($agent?->voice_config) ? $agent->voice_config : [];
+        foreach (Agent::ADMIN_ONLY_VOICE_FLAGS as $flag) {
+            unset($voiceConfig[$flag]);
+            if (array_key_exists($flag, $stored)) {
+                $voiceConfig[$flag] = $stored[$flag];
+            }
+        }
+
+        return $voiceConfig;
+    }
+
     private function normalizeConfigPhone(mixed $config): ?array
     {
         $decoded = Str::jsonToArray($config);

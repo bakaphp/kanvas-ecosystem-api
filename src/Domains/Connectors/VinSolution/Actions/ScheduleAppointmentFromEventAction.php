@@ -39,22 +39,6 @@ class ScheduleAppointmentFromEventAction
         $company = $this->lead->company;
         $context = AppointmentLeadContext::fromLead($this->lead);
 
-        if ($context->dealerId === null) {
-            throw new ValidationException('Company is not linked to a VinSolutions dealer');
-        }
-
-        if ($context->leadId === null) {
-            throw new ValidationException('Lead does not have a VinSolutions lead id');
-        }
-
-        if ($context->customerId === null) {
-            throw new ValidationException('Lead people is not linked to a VinSolutions contact');
-        }
-
-        if ($context->assignedUserId === null) {
-            throw new ValidationException('Lead has no VinSolutions assigned user');
-        }
-
         $startsAt = $this->event->startsAt()
             ?? throw new ValidationException('Event has no start date to schedule in VinSolutions');
 

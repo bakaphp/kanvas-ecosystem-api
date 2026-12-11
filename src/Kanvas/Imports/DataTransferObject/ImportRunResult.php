@@ -22,6 +22,7 @@ class ImportRunResult extends Data
         public readonly int $skippedRows = 0,
         public readonly array $sample = [],
         public readonly ?FilesystemImports $filesystemImport = null,
+        public readonly ?int $unpublishedCount = null,
     ) {
     }
 }

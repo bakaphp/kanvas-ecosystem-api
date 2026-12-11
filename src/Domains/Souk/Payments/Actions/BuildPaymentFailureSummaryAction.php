@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Payments\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
-use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\DataTransferObject\PaymentFailureClassification;
 use Kanvas\Souk\Payments\DataTransferObject\PaymentFailureSummaryFilter;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
@@ -38,24 +37,7 @@ class BuildPaymentFailureSummaryAction
 
     private function payments(): Builder
     {
-        $query = Payments::query()
-            ->fromApp($this->filter->app)
-            ->fromCompany($this->filter->company)
-            ->notDeleted()
-            ->whereBetween('created_at', [$this->filter->from, $this->filter->to]);
-
-        if ($this->filter->processor !== null) {
-            $query->where('processor', $this->filter->processor);
-        }
-
-        if ($this->filter->orderType !== null) {
-            $query->where('payable_type', Order::class)->whereIn(
-                'payable_id',
-                Order::query()->where('order_types_id', $this->filter->orderType->getId())->select('id')
-            );
-        }
-
-        return $query;
+        return $this->filter->apply(Payments::query());
     }
 
     private function failedPayments(): Builder
@@ -93,19 +75,32 @@ class BuildPaymentFailureSummaryAction
             fn (Builder $logs) => $logs->classified()
         );
 
-        $authorizedLast = (clone $withoutClassifiedLog)->whereIn(
-            'id',
-            PaymentLogs::query()
-                ->latestOfPayment()
-                ->where('event_type', PaymentFailureClassification::AUTHORIZED_EVENT)
-                ->select('payments_id')
-        )->count();
-        $unknown = $withoutClassifiedLog->count() - $authorizedLast;
+        $authorizedLast = $this->countWithLastEvent(
+            $withoutClassifiedLog,
+            PaymentFailureClassification::AUTHORIZED_EVENT
+        );
+        $initiatedLast = $this->countWithLastEvent(
+            $withoutClassifiedLog,
+            PaymentFailureClassification::INITIATED_EVENT
+        );
+        $unknown = $withoutClassifiedLog->count() - $authorizedLast - $initiatedLast;
 
         return array_values(array_filter([
             $this->row(PaymentFailureClassification::postAuthorization(), $authorizedLast),
+            $this->row(PaymentFailureClassification::setupNotRecorded(), $initiatedLast),
             $this->row(PaymentFailureClassification::unclassified(), $unknown),
         ], fn (array $row) => $row['total'] > 0));
+    }
+
+    private function countWithLastEvent(Builder $payments, string $eventType): int
+    {
+        return (clone $payments)->whereIn(
+            'id',
+            PaymentLogs::query()
+                ->latestOfPayment()
+                ->where('event_type', $eventType)
+                ->select('payments_id')
+        )->count();
     }
 
     private function row(PaymentFailureClassification $classification, int $total): array

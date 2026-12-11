@@ -33,7 +33,7 @@ trait LogsEchoPayFailures
             return $e->toPaymentFailure();
         }
 
-        return new PaymentFailure(code: class_basename($e), message: $message ?? $e->getMessage());
+        return PaymentFailure::fromThrowable($e, $message);
     }
 
     protected function resolveErrorMessage(Throwable $e): string

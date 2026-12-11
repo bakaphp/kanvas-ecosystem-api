@@ -19,4 +19,5 @@ enum CustomFieldEnum: string
     case INTRAS_USER_ID = 'INTRAS_USER_ID';
     case INTRAS_SYNCED_AT = 'INTRAS_SYNCED_AT';
     case INTRAS_PHOTO_URL = 'INTRAS_PHOTO_URL';
+    case COLOR = 'color';
 }

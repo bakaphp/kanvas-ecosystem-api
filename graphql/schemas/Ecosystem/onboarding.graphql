@@ -55,7 +55,7 @@ type CompanyOnboarding {
     "The catalog with `selected` set from this company's picks."
     areas: [OnboardingArea!]!
     first_area: String
-    "What the selected areas provision, with per-item progress."
+    "What the selected areas provision, with per-item progress; Ginny first."
     items: [OnboardingItem!]!
     "Every slot the selected items need, company-level: a shared slot appears once."
     requirements: [OnboardingRequirement!]!
@@ -117,7 +117,8 @@ type OnboardingItemTemplate {
 
 type OnboardingItem {
     template: OnboardingItemTemplate!
-    area: String!
+    "The area that brings it; null for Ginny, the company's assistant, who comes with every onboarding."
+    area: String
     agent: AgentAi
     status: ProvisionStatus!
     "Provisioned and every required slot answered."

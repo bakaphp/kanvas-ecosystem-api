@@ -24,11 +24,6 @@ class ProcessMessageTaskUpdatesAction
     use ExtractsSubmittedDocumentTypes;
     use IdentifiesCoBuyerTaskItems;
 
-    /** Verbs whose task items split into main-buyer vs co-buyer; add new ones here. */
-    protected const COBUYER_AWARE_VERBS = [
-        ActionEnum::ID_VERIFICATION->value,
-    ];
-
     public function __construct(
         protected Message $message,
         protected Lead $lead,

@@ -11,8 +11,10 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadConversationTranscriptService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
+use Kanvas\Users\Models\Users;
 use Throwable;
 
 use function Sentry\captureException;
@@ -21,6 +23,13 @@ use function Sentry\captureException;
  * Who is behind a phone number and what we know about them, as a compact context the voice agent
  * opens the call with: the lead (or the bare contact) plus the shared contact history, so the
  * agent knows how and when we last talked, on any channel.
+ *
+ * A staff member calling in (VoiceCallerLookupService::staffCaller(): an agent that recognizes
+ * staff by phone, an inbound call) gets a colleague's context instead (`is_staff`), and no lead or
+ * contact data, even when their number is also on a contact or lead.
+ *
+ * A call placed on request (`$requestRef`) also gets that request's `call_brief` and
+ * `call_context` (placeholder values), when this agent is the one placing it.
  *
  * Best-effort: returns null rather than throwing, so a call is never blocked by a lookup miss.
  * The `summary` is a short, bounded block to hand the LLM as call context.
@@ -37,6 +46,8 @@ class BuildVoiceAgentLeadContextAction
         private readonly Agent $agent,
         private readonly string $phone,
         private readonly ?int $peopleId = null,
+        private readonly ?string $requestRef = null,
+        private readonly ?string $direction = null,
     ) {
     }
 
@@ -46,6 +57,11 @@ class BuildVoiceAgentLeadContextAction
     public function execute(): ?array
     {
         try {
+            $staff = VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone);
+            if ($staff !== null) {
+                return $this->staffContext($staff);
+            }
+
             [$person, $lead] = $this->resolve();
             if ($person === null) {
                 return null; // truly unknown number — nothing to recognize
@@ -54,14 +70,66 @@ class BuildVoiceAgentLeadContextAction
             // Known lead -> full context. Known contact with no lead -> a lighter
             // "returning caller" context (recognition without pretending we have a
             // lead). Both set is_returning so callers can tailor the greeting.
-            return $lead !== null
+            $context = $lead !== null
                 ? $this->leadContext($lead)
                 : $this->contactContext($person);
+
+            return [...$context, ...$this->requestedCall($person)];
         } catch (Throwable $e) {
             captureException($e);
 
             return null; // never block the call over a context miss
         }
+    }
+
+    /**
+     * A colleague calling in: who they are, and that they are not a customer, so the agent helps
+     * them instead of selling to them. Tools act as them (RunVoiceAgentToolAction), and their own
+     * permissions decide what those tools may do.
+     *
+     * @return array<string, mixed>
+     */
+    private function staffContext(Users $staff): array
+    {
+        $name = trim(($staff->firstname ?? '') . ' ' . ($staff->lastname ?? ''));
+        $name = $name !== '' ? $name : Str::trimToNull((string) $staff->displayname);
+        $team = Str::trimToNull((string) $this->agent->company?->name);
+        $who = $name ?? 'a staff member';
+        $of = $team !== null ? "the {$team} team" : 'the company team';
+
+        return [
+            'lead_id' => null,
+            'name' => $name,
+            'status' => null,
+            'stage' => null,
+            'owner' => null,
+            'vehicle_interest' => null,
+            'context_info' => null,
+            'is_returning' => true,
+            'is_staff' => true,
+            'summary' => implode("\n", [
+                "You're speaking with {$who}, a member of {$of}, not a customer.",
+                "Help them as a colleague: don't sell to them, qualify them or book them as a lead.",
+                'When they ask you to do something your tools can do (call someone, look something up), use the tool: '
+                . 'it acts as them, and their permissions decide what it may do. If a tool refuses, say why.',
+            ]),
+        ];
+    }
+
+    /**
+     * @return array{call_brief?: string, call_context?: array<string, string>}
+     */
+    private function requestedCall(People $person): array
+    {
+        $request = $this->requestRef !== null ? new CallRequestLog($person)->find($this->requestRef) : null;
+        if ($request === null || (int) ($request['agent_id'] ?? 0) !== $this->agent->getId()) {
+            return [];
+        }
+
+        return array_filter([
+            'call_brief' => $request['call_brief'] ?? null,
+            'call_context' => $request['call_context'] ?? null,
+        ]);
     }
 
     /**

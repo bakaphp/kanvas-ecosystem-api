@@ -650,7 +650,12 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   so a foreign id resolves to nothing rather than another tenant's row (`FindsTenantRecordForTool`,
   `ReadUserActivityTool`).
 - Mutating tools gate on the **requesting human** via `GuardsAdminForTool::requireAdminOrError()` (the
-  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user.
+  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user. A surface that knows nobody
+  identified is asking calls `forUnidentifiedRequester()`, and the guard then denies instead of falling
+  back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
+  Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
+  context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
+  as a contact or lead.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
@@ -740,6 +745,16 @@ agent's mailbox, Reply-To included, and only otherwise the company SMTP sender
 (`SmtpRuntimeConfiguration::getFromEmail()`). That sender is one identity for the whole company — a
 company whose `from_email_name` is its outreach agent put Sofia's teammate email in the inbox as "Sally
 Castro" (2026-10-28) — so a new send path takes the mailbox branch first, never the SMTP sender alone.
+
+**Attaching a file** is `attachment_filesystem_ids` on `send_email_to_user`, `send_lead_email` and
+`send_person_email` (`Neuron/Tools/Concerns/AttachesFilesToEmail`): ids from the attachment markers,
+resolved inside the tool's app and company, at most 10 files and 18 MB together. One id that does not
+resolve refuses the whole send, because an email that says "attached" and carries nothing is the
+failure it exists for (Sofia mailed two teammates a tender with no PDFs, 2026-12-10). On
+`send_lead_email` the input is declared and honoured only for an agent known not to be customer-facing
+(`mayAttachFiles()`): any file of the company resolves by id, so on a customer surface it would mail
+one prospect another's document. The files are also saved on the message that records the send. A new
+email tool takes files through this trait, never through a URL the model writes.
 
 Every send writes its history through `PersistOutboundMessageAction` (Lead or People) or, for a teammate,
 into their chat with the agent — an email that leaves no record is invisible to the activity timeline and to

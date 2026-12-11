@@ -33,7 +33,7 @@ class SendEmailToPeopleAction
     }
 
     /**
-     * @param  list<string>  $attachmentUrls
+     * @param  list<Attachment|string>  $attachmentUrls  a bare URL is named after the URL itself
      * @param  list<string>  $cc  already filtered by the caller; this action sends to whatever it is given
      * @param  array<string, mixed>  $variables  Extra template context laid over `content` and `people`;
      *     the company and the signature keys stay the sender's own.

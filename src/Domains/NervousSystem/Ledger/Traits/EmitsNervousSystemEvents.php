@@ -86,6 +86,15 @@ trait EmitsNervousSystemEvents
     }
 
     /**
+     * The model whose app and company the event is filed under. A row with no `apps_id` of its own
+     * (a person's contact) returns its parent; without one the event has no tenant and is dropped.
+     */
+    public function nervousSystemTenantOwner(): ?Model
+    {
+        return $this;
+    }
+
+    /**
      * Fraction of events to actually emit (0.0–1.0). Defaults to 1.0
      * (every event). Override to throttle high-volume models — e.g. set
      * 0.1 to keep ~10% of `updated` events for noisy entities. The

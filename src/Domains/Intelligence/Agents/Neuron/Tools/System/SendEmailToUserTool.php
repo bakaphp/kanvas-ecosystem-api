@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\System;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Mail;
 use Kanvas\Apps\Support\SmtpRuntimeConfiguration;
 use Kanvas\Connectors\Mailgun\Actions\SendAsAgentMailboxAction;
 use Kanvas\Connectors\Mailgun\Services\AgentMailboxService;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Filesystem\Models\Filesystem;
+use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTeammates;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksAskToTask;
@@ -33,6 +38,7 @@ use Throwable;
 #[AgentTool(name: 'Email Teammate', category: 'ecosystem')]
 class SendEmailToUserTool extends Tool implements RequiresSystemAgent
 {
+    use AttachesFilesToEmail;
     use FindsTeammates;
     use HasKanvasContext;
     use LinksAskToTask;
@@ -42,8 +48,8 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
     protected ?string $description = 'Send an email to an internal teammate — a Kanvas user in this company — identified by '
         . 'their email address. Use it when someone asks you to email a colleague / staff member. The '
         . 'recipient must be a member of this company; you cannot email arbitrary outside addresses. Only '
-        . 'have a name? find_teammate first. This is NOT for emailing a prospect/customer on a lead (use '
-        . 'send_lead_email for that).';
+        . 'have a name? find_teammate first. To send them a file, pass its id in attachment_filesystem_ids. '
+        . 'This is NOT for emailing a prospect/customer on a lead (use send_lead_email for that).';
 
     public const string LEDGER_EVENT = 'agent.email.sent_to_user';
 
@@ -105,10 +111,13 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
                     . 'the company\'s local time. Empty means tomorrow at 09:00.',
                 required: false,
             ),
+            $this->emailAttachmentsProperty(),
         ];
     }
 
     /**
+     * @param array<int, mixed>|int|string|null $attachment_filesystem_ids
+     *
      * @return array<string, mixed>
      */
     public function __invoke(
@@ -118,6 +127,7 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
         ?int $task_id = null,
         ?string $waiting_for = null,
         ?string $until = null,
+        array|int|string|null $attachment_filesystem_ids = null,
     ): array {
         if ($this->agent === null) {
             return ['status' => 'error', 'message' => 'No agent is in scope, so I cannot send an email.'];
@@ -141,22 +151,33 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
         }
 
         try {
-            $from = $this->send($recipient, $subject, $body);
+            $attachments = $this->resolveEmailAttachments(
+                $attachment_filesystem_ids,
+                $this->agent->app,
+                $this->agent->company
+            );
+        } catch (ValidationException $e) {
+            return ['status' => 'error', 'message' => $e->getMessage()];
+        }
+
+        try {
+            $from = $this->send($recipient, $subject, $body, $attachments);
         } catch (Throwable $e) {
             report($e);
 
             return ['status' => 'error', 'message' => 'The email could not be sent right now. Tell the user you will follow up.'];
         }
 
-        $this->recordInLedger($recipient, $subject, $body);
-        $channelId = $this->recordInAgentChat($recipient, $subject, $body);
+        $this->recordInLedger($recipient, $subject, $body, $attachments);
+        $channelId = $this->recordInAgentChat($recipient, $subject, $body . $this->emailAttachmentsLine($attachments));
 
         return [
             'status' => 'success',
             'to' => $recipient->email,
             'from' => $from,
             'subject' => $subject,
-            'message' => "Email sent to {$recipient->email}.",
+            'attachments' => $this->describeEmailAttachments($attachments),
+            'message' => "Email sent to {$recipient->email}" . $this->attachedSummary($attachments) . '.',
             ...$this->recordAsk(
                 $task_id,
                 $waiting_for,
@@ -174,9 +195,22 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
      * An agent with a mailbox of its own sends from it, so the teammate sees the agent's name and
      * address and a reply lands in the agent's inbox. The company SMTP sender is one identity shared
      * by every agent of the company, which is why it is only the fallback for an agent without one.
+     *
+     * @param Collection<int, Filesystem> $attachments
      */
-    private function send(Users $recipient, string $subject, string $body): string
-    {
+    private function send(
+        Users $recipient,
+        string $subject,
+        string $body,
+        Collection $attachments
+    ): string {
+        $files = $attachments
+            ->map(fn (Filesystem $file): array => [
+                'filename' => $this->emailAttachmentName($file),
+                'contents' => FilesystemServices::readBytes($file),
+            ])
+            ->values()
+            ->all();
         $mailbox = new AgentMailboxService()->addressFor($this->agent);
 
         if ($mailbox !== null) {
@@ -185,6 +219,7 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
                 to: $recipient->email,
                 subject: $subject,
                 markdownBody: $body,
+                attachments: $files,
             )->execute();
 
             return $mailbox;
@@ -192,23 +227,44 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
 
         $smtp = new SmtpRuntimeConfiguration($this->agent->app, $this->agent->company);
         $fromMail = $smtp->getFromEmail();
+        $mail = new KanvasMailable($smtp->loadSmtpSettings(), MarkdownEmailRenderer::toEmailHtml($body))
+            ->from($fromMail['address'], $fromMail['name'])
+            ->to($recipient->email)
+            ->subject($subject);
 
-        Mail::send(
-            new KanvasMailable($smtp->loadSmtpSettings(), MarkdownEmailRenderer::toEmailHtml($body))
-                ->from($fromMail['address'], $fromMail['name'])
-                ->to($recipient->email)
-                ->subject($subject),
-        );
+        foreach ($files as $file) {
+            $mail->attachData(
+                $file['contents'],
+                $file['filename'],
+                ['mime' => FilesystemServices::detectMimeTypeFromBytes($file['contents'])]
+            );
+        }
+
+        Mail::send($mail);
 
         return (string) $fromMail['address'];
     }
 
     /**
+     * @param Collection<int, Filesystem> $attachments
+     */
+    private function attachedSummary(Collection $attachments): string
+    {
+        return $attachments->isEmpty() ? '' : ' with ' . $attachments->count() . ' file(s) attached';
+    }
+
+    /**
      * The ledger is what read_my_ledger shows across every conversation of the agent. Delivery already
      * happened, so a ledger failure never fails the tool.
+     *
+     * @param Collection<int, Filesystem> $attachments
      */
-    private function recordInLedger(Users $recipient, string $subject, string $body): void
-    {
+    private function recordInLedger(
+        Users $recipient,
+        string $subject,
+        string $body,
+        Collection $attachments
+    ): void {
         try {
             new AppendEventAction(new EventData(
                 app: $this->agent->app,
@@ -224,6 +280,7 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
                     'to' => $recipient->email,
                     'subject' => $subject,
                     'body' => $body,
+                    'attachments' => $this->describeEmailAttachments($attachments),
                 ],
             ))->execute();
         } catch (Throwable $e) {

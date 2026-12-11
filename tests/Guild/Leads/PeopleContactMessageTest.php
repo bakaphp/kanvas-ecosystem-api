@@ -85,6 +85,47 @@ final class PeopleContactMessageTest extends TestCase
         $this->assertSame([], $this->transport->sent, 'writing it sends nothing: the rule does');
     }
 
+    public function testAMessageAboutOneLeadHandsAConversationAnotherLeadOpenedToThePerson(): void
+    {
+        $person = $this->personWithCellphone('+18095550821');
+        $earlierLead = $this->leadOf($person);
+        $lead = $this->leadOf($person);
+        $contact = $this->contactOf($person, '+18095550822');
+        $conversation = Channel::create([
+            'apps_id' => $this->currentApp()->getId(),
+            'companies_id' => $this->currentCompany()->getId(),
+            'users_id' => auth()->user()->getId(),
+            'name' => 'Sms ' . $earlierLead->getId(),
+            'description' => 'Conversation with +18095550822',
+            'slug' => 'fake-18095550822',
+            'entity_namespace' => Lead::class,
+            'entity_id' => $earlierLead->getId(),
+        ]);
+        Queue::fake();
+
+        $message = $this->write(
+            $person,
+            $contact,
+            'Hola',
+            $lead
+        );
+
+        $conversation->refresh();
+
+        $this->assertTrue($conversation->is($this->conversationOf($message)));
+        $this->assertSame(People::class, $conversation->entity_namespace);
+        $this->assertSame($person->getId(), (int) $conversation->entity_id);
+        $this->assertTrue($this->channelHas('lead-channel-' . $lead->getId(), $message));
+        $this->assertTrue($this->channelHas('people-channel-' . $person->getId(), $message));
+        $this->assertFalse(
+            Channel::query()
+                ->where('slug', 'lead-channel-' . $earlierLead->getId())
+                ->whereHas('messages', fn ($messages) => $messages->whereKey($message->getId()))
+                ->exists(),
+            'not on the other lead\'s history'
+        );
+    }
+
     public function testTheRuleSendsItToTheContactItNamesNotThePersonsFirst(): void
     {
         $person = $this->personWithCellphone('+18095550804');

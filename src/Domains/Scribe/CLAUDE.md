@@ -91,7 +91,9 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   itself (`view-invoice`, `view-quote`, `sign-sow`; aliases `scribe_invoice` / `scribe_quote`), through
   `SendInvoiceAction` / `SendQuoteAction(deliverTo:)` → `SendDocumentEngagementAction`, whose engagement
   step is `OpenDocumentEngagementAction` — the same one `get_document_link` uses, so a hand-shared link and
-  a later send are one engagement. Recipients come from `BillingContactResolverService` (named person →
+  a later send are one engagement. A draft quote has no engagement and no customer page: `get_document_link`
+  answers one with its quote and SOW PDFs (`DocumentFilesService::forDraftReview`), for the person who approves
+  it before it is sent. Recipients come from `BillingContactResolverService` (named person →
   quote contact → every person linked to the customer with the `billing-contact` people tag → billing
   email); naming a person tags and links them. Never the old `billing_contact_people_id` custom field
   (`scribe:migrate-billing-contacts` moved it once). An agent reaches a customer with an invoice, quote or SOW only
@@ -123,9 +125,16 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   sequence (7 digits by default) and freezes the invoices the payment covered; asking again for the same payment
   returns the same receipt. Only a `cleared` inbound payment applied to invoices gets one. The one-page Spanish
   PDF is the `scribe-payment-receipt` Twig row (packaged fallback `resources/views/pdf/scribe-payment-receipt.twig`),
-  labelled `RD$` / `US$` by currency. Per company: the name under "Recibido por" is the setting
-  `payment-receipt-received-by`; the signature and seal are company files named `payment_receipt_signature` and
-  `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
+  labelled `RD$` / `US$` by currency, and the amount in words names it (`pesos` / `dólares`). The breakdown starts
+  with the receiving bank (`receiving_bank`, required: the input, else the payment's bank account institution,
+  else the issue is refused so the agent asks; BHD is the usual one), then the form of payment, then the number
+  labelled by form (`Número de referencia` for a transfer or card, `Cheque No.` for a cheque, none for cash).
+  A bank transfer (wire or ACH) also needs `transfer_scope` (`national` / `international`, else the issue is
+  refused so the agent asks) and prints as `Transferencia nacional` / `Transferencia internacional`; the date
+  line is always there, the cheque or transfer date when given, else the payment's date.
+  Per company: the name under "Recibido por" is the setting `payment-receipt-received-by`, overridden per receipt
+  by `received_by` (the agent asks who is receiving); the signature and seal are company files named
+  `payment_receipt_signature` and `payment_receipt_seal`; the admin mutation `configureScribePaymentReceipt` sets all three in one call (a field
   left out stays, an empty name clears it) and `scribePaymentReceiptSettings` reads them. The AR agent's `generate_payment_receipt` issues it right after
   `apply_ar_payment`; a person issues it with `issueScribePaymentReceipt(payment_id)`. Both go through
   `CreatePaymentReceiptAction` + `PaymentReceiptPdfService::existingOrGenerate()`, so a second ask returns the same
@@ -224,7 +233,11 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   `ReceivePurchaseOrderAction` records what arrived per order line on a `GR-` receipt (its own `goods_receipt`
   sequence), keeps each line's received and open quantities, and moves a sent order to partially received and then
   received; more than the open quantity is refused, within the company setting
-  `scribe-po-over-receipt-tolerance-percent` when it has one. `PurchaseOrderMatchService` is the three-way match of a
+  `scribe-po-over-receipt-tolerance-percent` when it has one. A receipt also keeps who took the goods in
+  (`received_by`, a name, not a user: `users_id` is whoever recorded it) and, per line, what was open before
+  (`expected_qty`, so `difference_qty` is negative for a short delivery and positive for an over-receipt), how much
+  arrived damaged (`damaged_qty`, never above the quantity) and a note. The signed receipt is a Filesystem file on the
+  receipt, listed by `scribePurchaseOrderReceipts`. `PurchaseOrderMatchService` is the three-way match of a
   vendor bill with the order and what was received: same vendor and currency, every bill line on the order (paired by
   SKU, else description), none billing more than was received, and unit prices within
   `scribe-po-price-tolerance-percent`. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
@@ -302,6 +315,8 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   keeping their share, the history in `metadata.line_changes`. What is done with the result stays per document:
   `AdjustQuoteLinesAction` never rewrites a quote, it builds the next revision (`CreateQuoteRevisionAction`,
   `QuoteData::forRevision()`); `AdjustInvoiceLinesAction` rewrites a draft in place (`InvoiceData::forUpdate()`).
+  The AR agent's `revise_quote` runs the same two quote actions (lines, then notes) and reports what the SOW the
+  revision carried over no longer covers (`SowConsistencyService`), since nothing checks it again before a send.
   A customer PO's lines follow other rules (the price list decides) and keep `AdjustCustomerPoLinesAction`. A draft's
   notes are set alone with `UpdateQuoteNotesAction` / `UpdateInvoiceNotesAction` (`Concerns\SetsDocumentNotes`): the
   invoice one rewrites no line and leaves a pending approval alone, since a note is not what an approver signs off. A tax rate is read as it is stored: 18 and 0.18 both mean 18%.

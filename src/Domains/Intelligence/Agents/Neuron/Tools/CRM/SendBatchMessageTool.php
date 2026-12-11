@@ -39,7 +39,8 @@ class SendBatchMessageTool extends Tool
         . 'the list and the message. Provide schedule_at (a future date-time) to schedule instead of sending '
         . 'now. The tool re-verifies eligibility, so opted-out / do-not-contact / undeliverable / duplicate '
         . 'leads are excluded even if passed. Do NOT call this from the initial request — the manager must '
-        . 'confirm recipients and message first. Admin-only.';
+        . 'confirm recipients and message first. Admin-only, and only for a segment the manager approved: never '
+        . 'use it to send or schedule a message to the one lead a person is working on.';
 
     private const int MAX_LEADS = 5000;
 

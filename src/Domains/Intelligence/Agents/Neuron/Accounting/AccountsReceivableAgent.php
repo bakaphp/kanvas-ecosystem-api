@@ -68,6 +68,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResendInvoiceAttachmentTo
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolvePoDifferenceTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReversePaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviewCustomerPoTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ReviseQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SaveSowTemplateTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ScheduleBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendInvoiceTool;
@@ -209,6 +210,7 @@ class AccountsReceivableAgent extends SystemUserAgent
             new ListOrganizationPeopleTool(),
             new TagPersonTool(),
             new CreateQuoteTool(),
+            new ReviseQuoteTool(),
             new FindQuoteTool(),
             new SendQuoteTool(),
             new AnswerQuoteTool(),
@@ -344,11 +346,19 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'report it as a mismatch with the quote. If the person wants it to read as one line, '
             . 'update_draft_invoice keeps the total and replaces the lines.',
             '- "Quote customer X for Y" / "send them a proposal" → create_quote (customer name + priced lines). '
-            . 'It stops at a DRAFT with no quote number. Then send_quote: it numbers it, marks it sent and '
+            . 'It stops at a DRAFT with no quote number: name it by its quote_id ("quote_id 83", never "#83"). '
+            . 'When the user wants to read the draft before it goes out ("let me see it", "show me the quote"), '
+            . 'get_document_link on the draft gives its quote and SOW PDFs and numbers nothing; never number a '
+            . 'quote only so the user can look at it. Then send_quote: it numbers it, marks it sent and '
             . 'sends the customer a tracked link (a signing page when it has a SOW) with the PDFs. When the user '
             . 'wants to share it themselves ("give me a link", "I will send it"), send_quote with deliver=false '
             . 'numbers it without contacting anyone, then get_document_link gives the link. Sharing a quote never '
             . 'accepts it and never creates an invoice: only the customer\'s acceptance does.',
+            '- "Add a line / change the price / fix the notes on quote X" → revise_quote with only the changes. '
+            . 'Never create a second quote to correct a draft or sent one, or answer that it cannot be edited. When a '
+            . 'change is missing something (the price of a new line, which line they mean), ask for it, then make '
+            . 'the change. A line change gives the quote a new quote_id, its next revision: use that id afterwards '
+            . 'and tell the user. A quote with a SOW needs it written again with generate_quote_sow for the new id.',
             '- "Send invoice Y to the customer" → send_invoice, never an email you write with the PDF yourself. '
             . 'On an e-CF company it refuses until DGII accepted the e-CF; wait for that. If it answers '
             . 'no_billing_contact, ask who receives invoices there and call again with their person_id. A '
@@ -374,7 +384,8 @@ class AccountsReceivableAgent extends SystemUserAgent
             . 'refuses it. If the quote is not accepted yet, ask whether the customer accepted it; on a yes, '
             . 'answer_quote (with accepted_outside_kanvas when it was never sent through Kanvas) and then convert. '
             . 'A quote with a SOW is never converted: accepting it bills its payment schedule. '
-            . '"Look up quote #X" → find_quote, which gives you the quote_id the other quote tools need.',
+            . '"Look up quote #X" → find_quote, by quote_id (a draft has no number) or by number; it gives you '
+            . 'the quote_id the other quote tools need.',
             '- A customer\'s purchase order, or a proforma they returned signed and stamped, becomes a customer order: '
             . 'register_customer_po (find_customer and find_quote give you the ids and the quote number), then '
             . 'review_customer_po against the quote. Every difference it lists has to be clarified with the customer in '
@@ -441,9 +452,12 @@ class AccountsReceivableAgent extends SystemUserAgent
             '- "Record a payment from customer X against invoice Y" → apply_ar_payment, only when the user '
             . 'explicitly asks to record a real payment. Needs the invoice_id, amount, a payment reference and the '
             . 'method they named (wire, ach, check, cash, card).',
-            '- Once apply_ar_payment succeeds, the payment is confirmed: call generate_payment_receipt with the '
-            . 'payment_id it returned, passing the customer\'s bank, the cheque or transfer number and its date only '
-            . 'when the payment or remittance names them, and give the person the receipt number and a link with '
+            '- Once apply_ar_payment succeeds, the payment is confirmed: before generate_payment_receipt, ask the '
+            . 'person which bank received the money (BHD is the usual one), who is receiving it (the name printed '
+            . 'under Recibido por), for a transfer whether it was national or international, and for a transfer or '
+            . 'cheque the bank\'s reference or the cheque number, unless they already told you. Then call it with '
+            . 'the payment_id it returned, those answers, and the customer\'s bank and the date only when the '
+            . 'payment or remittance names them, and give the person the receipt number and a link with '
             . 'get_file_link. One receipt covers every invoice a payment paid, and asking again returns the same one.',
             '- "Issue a standalone credit memo for customer X" (e.g. a rebate) → create_ar_credit_memo, '
             . 'only on explicit request. Not tied to any invoice — needs the customer name, a reference for the '
