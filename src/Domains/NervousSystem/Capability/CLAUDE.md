@@ -7,7 +7,7 @@ Plan and decisions: `docs/nervous-system/agent-skills-plan.md` §15.
 ## Shape and scope
 
 - One `nervous_system_skills` row: `name` (slug), `description` (the directory line),
-  `definition = {instructions, files: {path: content}}`, `frameworks`.
+  `definition = {instructions, files: {path: content}, tools?: [tool name]}`, `frameworks`.
 - **A skill never leaves its app.** `companies_id = 0` is app-wide (every company of the app),
   otherwise it belongs to one company. `Skill::scopeFromCompanyOrGlobal()` is unconditional; the trait's
   version is gated on a Souk flag and must not be used for skills.
@@ -32,8 +32,8 @@ load an app-wide skill, so a company admin writing one would be writing into oth
 
 ## Limits (`Skill::MAX_*`, checked by `SkillData::assertWithinLimits()` for every writer)
 
-Description 120, instructions 6,000, one file 20,000, 10 files, 60,000 for the whole package, relative
-file paths without `..`. One file stays far under `BoundToolResultsMiddleware`'s 150,000 per-result
+Description 120, instructions 6,000, one file 20,000, 10 files, 20 tools, 60,000 for the whole package,
+relative file paths without `..`. One file stays far under `BoundToolResultsMiddleware`'s 150,000 per-result
 cut, so a step is never truncated; the package stays inside the turn's 400,000. Not `validate()`:
 Spatie's Data already declares that static.
 
@@ -54,12 +54,17 @@ Spatie's Data already declares that static.
   works on arrays, so the Neuron tool wraps and unwraps). A new turn reloads: rollup history replays
   text, not tool results, so a skill must be written to be picked up mid-procedure.
 - At most `AgentSkill::MAX_ACTIVE_PER_AGENT` (12) active grants, counted under a row lock on the agent.
+- Granting a skill enables its declared tool names through `SetAgentToolAction`. Tool grants are independent
+  of skill grants, so revoking a skill leaves its tools enabled; there is no safe way to distinguish a
+  tool granted by that skill from one the agent also needs for another reason. Unknown or incompatible
+  tool names are logged and do not prevent the skill grant.
 - No inactivity expiry for hand-granted skills; `expires_at` still works through
   `nervous-system:expire-capabilities`.
 
 ## Released skills
 
-- Folder: `resources/agent-skills/<name>/SKILL.md` (front matter `name` = folder name, `description`;
+- Folder: `resources/agent-skills/<name>/SKILL.md` (front matter `name` = folder name, `description`,
+  optional `tools: [tool name]`;
   body = instructions) plus files. Config `nervous-system.skills.released_path`.
 - `InstallReleasedSkillAction`: folder → app-wide row, **every file copied into the row** (`fromDirectory()`
   keeps none); unchanged content is a no-op, changed content updates and bumps the patch version.
