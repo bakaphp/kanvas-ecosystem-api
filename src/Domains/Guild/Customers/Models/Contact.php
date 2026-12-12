@@ -106,8 +106,10 @@ class Contact extends BaseModel
     }
 
     /**
-     * @param CarbonInterface|null $at when the bounce happened; one older than the address's verification
-     *                        is a stale event and changes nothing
+     * @param CarbonInterface|null $at when the bounce happened. One older than the address's
+     *                                 verification is a stale event and changes nothing, and
+     *                                 `bounced_at` never moves back, so two bounces reported out of
+     *                                 order still outrank a delivery that happened between them.
      *
      * @return bool whether the contact changed
      */
@@ -122,14 +124,14 @@ class Contact extends BaseModel
         $this->validation_status = $permanent
             ? ContactValidationStatusEnum::HARD_BOUNCE
             : ContactValidationStatusEnum::SOFT_BOUNCE;
-        $this->bounced_at = $at;
+        $this->bounced_at = $this->bounced_at?->gt($at) ? $this->bounced_at : $at;
         $this->verified_at = null;
 
         return $this->saveOrFail();
     }
 
     /**
-     * Mail is known to reach the address: it was delivered, opened or clicked, or Mailgun's
+     * Mail is known to reach the address: it was delivered, opened or clicked, or address
      * validation found it deliverable. Only the first proof is stamped, so steady delivery does not
      * rewrite the row (and fire its workflow) on every email; one older than the last bounce is a
      * stale event and changes nothing.

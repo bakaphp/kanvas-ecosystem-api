@@ -10,7 +10,8 @@ use Kanvas\Connectors\Mailgun\Enums\DeliveryStatusEnum;
 use Kanvas\Connectors\Mailgun\Services\MailgunEngagementPayloadService;
 
 /**
- * A Mailgun delivery event (delivered, failed, complained, unsubscribed) for an outbound email.
+ * A Mailgun delivery event (accepted, delivered, failed, complained, unsubscribed, clicked) for an
+ * outbound email.
  *
  * The event is matched by its Message-Id to the delivery filed at send time, and the tenant comes
  * from that delivery, not the receiver: one sending domain can serve several companies, and Mailgun

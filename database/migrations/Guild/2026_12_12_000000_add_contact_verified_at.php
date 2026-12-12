@@ -8,13 +8,14 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * `validation_status` defaults to `valid`, so it cannot tell an address mail has reached from one
- * nobody ever checked. Appended last, without `after()`, so MySQL can add it instantly on a large table.
+ * nobody ever checked. Appended last, without `after()`, so MySQL adds the column instantly; the
+ * index is its own statement and builds online.
  */
 return new class () extends Migration {
     public function up(): void
     {
         Schema::connection('crm')->table('peoples_contacts', function (Blueprint $table) {
-            $table->timestamp('verified_at')->nullable();
+            $table->timestamp('verified_at')->nullable()->index('verified_at');
         });
     }
 

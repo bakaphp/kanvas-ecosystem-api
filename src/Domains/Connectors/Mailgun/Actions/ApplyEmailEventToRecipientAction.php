@@ -48,6 +48,7 @@ final class ApplyEmailEventToRecipientAction
             emails: [$recipient],
         )->get();
         $occurredAt = $this->payload->occurredAt();
+        $lead = $this->event->isStopRequest() ? $this->leadOf() : null;
 
         foreach ($people as $person) {
             /** @var People $person */
@@ -60,15 +61,13 @@ final class ApplyEmailEventToRecipientAction
             $person->markEmailVerified($recipient, $occurredAt);
 
             if ($this->event->isStopRequest()) {
-                $this->stop($person);
+                $this->stop($person, $lead);
             }
         }
     }
 
-    private function stop(People $person): void
+    private function stop(People $person, ?Lead $lead): void
     {
-        $lead = $this->leadOf();
-
         new ApplyDoNotContactAction(
             people: $person,
             sourceChannel: LeadCommunicationChannelEnum::EMAIL->value,
@@ -84,7 +83,9 @@ final class ApplyEmailEventToRecipientAction
      */
     private function leadOf(): ?Lead
     {
-        $message = $this->delivery->message_id !== null ? Message::query()->find($this->delivery->message_id) : null;
+        $message = $this->delivery->message_id !== null
+            ? Message::query()->find($this->delivery->message_id)
+            : null;
 
         $lead = $message?->entity(Lead::class);
 

@@ -234,7 +234,10 @@ final class MailgunDeliveryEventsTest extends TestCase
         $bounced = $this->deliveryFor($this->createMessage());
         $delivered = $this->deliveryFor($this->createMessage());
 
-        $this->deliver($this->event('failed', $bounced->external_id, ['severity' => 'permanent', 'timestamp' => time() - 3600]));
+        $this->deliver($this->event('failed', $bounced->external_id, [
+            'severity' => 'permanent',
+            'timestamp' => time() - 3600,
+        ]));
         $this->deliver($this->event('delivered', $delivered->external_id));
 
         $contact = $this->emailContact($people);
@@ -268,11 +271,33 @@ final class MailgunDeliveryEventsTest extends TestCase
         $older = $this->deliveryFor($this->createMessage());
 
         $this->deliver($this->event('delivered', $newer->external_id));
-        $this->deliver($this->event('failed', $older->external_id, ['severity' => 'permanent', 'timestamp' => time() - 3600]));
+        $this->deliver($this->event('failed', $older->external_id, [
+            'severity' => 'permanent',
+            'timestamp' => time() - 3600,
+        ]));
 
         $contact = $this->emailContact($people);
         $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
         $this->assertNotNull($contact->verified_at);
+    }
+
+    public function testTwoBouncesOutOfOrderStillOutrankADeliveryBetweenThem(): void
+    {
+        $people = $this->seedPeople();
+        $lastBounce = $this->deliveryFor($this->createMessage());
+        $firstBounce = $this->deliveryFor($this->createMessage());
+        $between = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('failed', $lastBounce->external_id, ['severity' => 'permanent']));
+        $this->deliver($this->event('failed', $firstBounce->external_id, [
+            'severity' => 'permanent',
+            'timestamp' => time() - 7200,
+        ]));
+        $this->deliver($this->event('delivered', $between->external_id, ['timestamp' => time() - 3600]));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::HARD_BOUNCE, $contact->validation_status);
+        $this->assertNull($contact->verified_at);
     }
 
     private function event(string $event, string $messageId, array $extra = []): array
