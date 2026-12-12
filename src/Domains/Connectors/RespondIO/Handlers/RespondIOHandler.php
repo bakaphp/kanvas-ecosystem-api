@@ -14,6 +14,7 @@ use Kanvas\Communication\Connections\DataTransferObject\AccountSelection;
 use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Connectors\RespondIO\Client;
 use Kanvas\Connectors\RespondIO\Enums\ConfigurationEnum;
 use Kanvas\Connectors\RespondIO\RespondIOInbound;
@@ -156,6 +157,12 @@ class RespondIOHandler extends BaseIntegration implements CommunicationProvider
             window: CarbonInterval::hours((int) config('communication.retention.respondio', 168)),
             terminalEvents: ['failed', 'read']
         );
+    }
+
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return DeliveryOutcomeEnum::fromStatus(RespondIOInbound::deliveryStatus($providerStatus));
     }
 
     /**

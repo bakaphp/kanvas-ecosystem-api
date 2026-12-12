@@ -12,6 +12,7 @@ use Kanvas\Communication\Connections\DataTransferObject\AccountSelection;
 use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Contracts\BuiltInCarrier;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Companies\Models\Companies;
 use Override;
 
@@ -44,6 +45,15 @@ final class MailCarrier implements BuiltInCarrier
             window: CarbonInterval::hours((int) config('communication.retention.mail', 168)),
             terminalEvents: ['failed']
         );
+    }
+
+    /**
+     * The built-in mailer hears nothing back after the server takes the message.
+     */
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return null;
     }
 
     #[Override]

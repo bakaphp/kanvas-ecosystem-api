@@ -84,6 +84,11 @@ final class RecordSentMessageAction
 
         $lead = $request->people !== null ? $this->leadFor($request->people) : null;
 
+        // A send that named no lead (an agent's text, a reply) is reported under the one it is filed on.
+        if ($lead !== null && $request->leads_id === null) {
+            $request->forceFill(['leads_id' => $lead->getId()])->saveOrFail();
+        }
+
         // The person first, as an inbound message is filed: an unqualified entity() reads the first link.
         if ($request->people !== null) {
             $message->addEntity($request->people);

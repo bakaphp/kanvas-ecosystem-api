@@ -45,6 +45,15 @@ match). It renders the first eligible recipient, sends through `SendEmailToPeopl
 `trackOpens: false` so the teammate's open never lands on the person, creates no campaign and no
 recipient rows, and writes no history on the person. Any other address is `denied`.
 
+## What became of the sends
+
+`sent_count` / `failed_count` / `skipped_count` / `opened_count` are the job's and the Mailgun open's
+counters. Delivered, clicked and bounced are not copied here: `LeadCampaign.delivery_stats` and
+`LeadCampaignRecipient.delivery` read the Communication ledger, which knows the campaign through
+`communication_requests.lead_campaigns_id` (see `src/Domains/Communication/CLAUDE.md`, "Reports").
+A send that should count toward a campaign must reach the ledger with its slot: `SendMessageToLeadAction`
+passes it as `Tracking` on every channel, `SendEmailToPeopleAction` through `EmailOptions`.
+
 ## Don't
 
 - Don't put the matcher in the job: a recipient without its file must be reported before the send,

@@ -18,6 +18,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\RespondIO\Enums\ConfigurationEnum as RespondIOConfigurationEnum;
@@ -483,7 +484,8 @@ class SendMessageToLeadAction
                 $to,
                 $content,
                 Sender::speaking($this->speakingAgent, $this->signatureOwner),
-                $fromAccount
+                $fromAccount,
+                new Tracking(leadId: $this->lead->getId(), campaignRecipientId: $this->campaignRecipient?->getId())
             );
     }
 

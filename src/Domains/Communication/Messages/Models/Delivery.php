@@ -6,6 +6,7 @@ namespace Kanvas\Communication\Messages\Models;
 
 use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,8 +15,10 @@ use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryOnMessageAction;
 use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Models\BaseModel;
+use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
 use Kanvas\Communication\Support\TransportManager;
 
 /**
@@ -41,6 +44,14 @@ use Kanvas\Communication\Support\TransportManager;
  * @property Carbon|null $accepted_at
  * @property Carbon|null $last_event_at
  * @property Carbon|null $events_closed_at
+ * @property Carbon|null $delivered_at
+ * @property Carbon|null $opened_at
+ * @property Carbon|null $clicked_at
+ * @property Carbon|null $bounced_at
+ * @property Carbon|null $complained_at
+ * @property Carbon|null $unsubscribed_at
+ * @property int $open_count
+ * @property int $click_count
  */
 class Delivery extends BaseModel
 {
@@ -66,6 +77,14 @@ class Delivery extends BaseModel
             'accepted_at' => 'datetime',
             'last_event_at' => 'datetime',
             'events_closed_at' => 'datetime',
+            'delivered_at' => 'datetime',
+            'opened_at' => 'datetime',
+            'clicked_at' => 'datetime',
+            'bounced_at' => 'datetime',
+            'complained_at' => 'datetime',
+            'unsubscribed_at' => 'datetime',
+            'open_count' => 'integer',
+            'click_count' => 'integer',
         ];
     }
 
@@ -99,6 +118,41 @@ class Delivery extends BaseModel
     }
 
     /**
+     * Narrowed through its request, inside this database: the request carries the person, lead,
+     * campaign and sender, and the organizations the person belonged to at the send.
+     */
+    public function scopeMatchingReport(Builder $query, ReportFilter $filter): Builder
+    {
+        if ($filter->channel !== null) {
+            $query->where($this->qualifyColumn('channel'), $filter->channel->value);
+        }
+
+        if (! $filter->narrowsRequests()) {
+            return $query;
+        }
+
+        $requests = Request::query()
+            ->select('id')
+            ->when($filter->peopleId !== null, fn (Builder $q) => $q->where('people_id', $filter->peopleId))
+            ->when($filter->leadId !== null, fn (Builder $q) => $q->where('leads_id', $filter->leadId))
+            ->when($filter->campaignId !== null, fn (Builder $q) => $q->where('lead_campaigns_id', $filter->campaignId))
+            ->when($filter->campaignsOnly, fn (Builder $q) => $q->whereNotNull('lead_campaigns_id'))
+            ->when($filter->userId !== null, fn (Builder $q) => $q->where('users_id', $filter->userId))
+            ->when(
+                $filter->organizationId !== null,
+                fn (Builder $q) => $q->whereIn(
+                    'id',
+                    fn ($organizations) => $organizations
+                        ->select('request_id')
+                        ->from('communication_request_organizations')
+                        ->where('organizations_id', $filter->organizationId)
+                )
+            );
+
+        return $query->whereIn($this->qualifyColumn('request_id'), $requests);
+    }
+
+    /**
      * The conversation this delivery belongs to, as its provider names it: the channel its message
      * is filed on, which is the one the answer to it arrives on.
      */
@@ -110,6 +164,34 @@ class Delivery extends BaseModel
         return new TransportManager()
             ->for($connection->provider, $this->channel)
             ->conversation($connection, (string) $this->to_address);
+    }
+
+    /**
+     * The columns one event about this delivery writes: each outcome it proves keeps the earliest
+     * time an event proved it, so events that arrive out of order leave the same row as in order;
+     * every open and click is counted.
+     *
+     * @return array<string, mixed>
+     */
+    public function outcomeChanges(DeliveryOutcomeEnum $outcome, CarbonInterface $at): array
+    {
+        $changes = [];
+
+        foreach ($outcome->withImplied() as $reached) {
+            $known = $this->{$reached->column()};
+
+            if ($known === null || $at->lt($known)) {
+                $changes[$reached->column()] = $at;
+            }
+        }
+
+        $counter = $outcome->counter();
+
+        if ($counter !== null) {
+            $changes[$counter] = (int) $this->{$counter} + 1;
+        }
+
+        return $changes;
     }
 
     /**

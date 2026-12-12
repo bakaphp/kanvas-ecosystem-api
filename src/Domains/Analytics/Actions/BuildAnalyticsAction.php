@@ -38,6 +38,8 @@ class BuildAnalyticsAction
      *                                                   Example: ['by_status' => new AnalyticsGroupBy('leads_status_id', ...)]
      * @param  string|null  $sumColumn  Column to sum for `total_value` and per-period `total`. Null = count-only.
      * @param  Closure|null  $extraScopes  Optional callable(Builder $query): Builder — applied AFTER tenant scope.
+     * @param  array<string, string>  $countColumns  Output key → column counted where not null, in the same
+     *                                               pass: `counts` per period and in total.
      */
     public function __construct(
         protected readonly string $model,
@@ -48,6 +50,7 @@ class BuildAnalyticsAction
         protected readonly ?string $sumColumn = null,
         protected readonly ?Closure $extraScopes = null,
         protected readonly string $createdAtColumn = 'created_at',
+        protected readonly array $countColumns = [],
     ) {
     }
 
@@ -63,6 +66,10 @@ class BuildAnalyticsAction
             'periods' => $periods,
             'total' => $total,
         ];
+
+        if ($this->countColumns !== []) {
+            $result['counts'] = $this->totalCounts();
+        }
 
         if ($this->sumColumn !== null) {
             $result['total_value'] = (float) array_sum(array_map(
@@ -129,8 +136,10 @@ class BuildAnalyticsAction
         $bindings = $formatted['bindings'];
 
         if ($this->sumColumn !== null) {
-            $selects[] = 'COALESCE(SUM(`' . str_replace('`', '', $this->sumColumn) . '`), 0) as aggregate_total';
+            $selects[] = 'COALESCE(SUM(' . self::quote($this->sumColumn) . '), 0) as aggregate_total';
         }
+
+        $selects = [...$selects, ...$this->countSelects($table)];
 
         $rows = $query
             ->selectRaw(implode(', ', $selects), $bindings)
@@ -142,12 +151,60 @@ class BuildAnalyticsAction
             'period' => (string) $row->period,
             'count' => (int) $row->aggregate_count,
             'total' => $this->sumColumn !== null ? (float) $row->aggregate_total : null,
+            ...($this->countColumns !== [] ? ['counts' => $this->countsOf($row)] : []),
         ])->all();
     }
 
     protected function total(): int
     {
         return (int) $this->baseQuery()->count();
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    protected function totalCounts(): array
+    {
+        /** @var Model $instance */
+        $instance = new $this->model();
+
+        return $this->countsOf(
+            $this->baseQuery()->selectRaw(implode(', ', $this->countSelects($instance->getTable())))->first()
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    protected function countSelects(string $table): array
+    {
+        $selects = [];
+
+        foreach ($this->countColumns as $key => $column) {
+            $selects[] = 'COUNT(' . self::quote($table) . '.' . self::quote($column) . ') as '
+                . self::quote('count_' . $key);
+        }
+
+        return $selects;
+    }
+
+    private static function quote(string $identifier): string
+    {
+        return '`' . str_replace('`', '', $identifier) . '`';
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    protected function countsOf(?object $row): array
+    {
+        $counts = [];
+
+        foreach (array_keys($this->countColumns) as $key) {
+            $counts[$key] = (int) ($row?->{'count_' . $key} ?? 0);
+        }
+
+        return $counts;
     }
 
     /**
@@ -159,7 +216,7 @@ class BuildAnalyticsAction
         /** @var Model $instance */
         $instance = new $this->model();
         $table = $instance->getTable();
-        $quotedColumn = '`' . str_replace('`', '', $table) . '`.`' . str_replace('`', '', $groupBy->column) . '`';
+        $quotedColumn = self::quote($table) . '.' . self::quote($groupBy->column);
 
         $sumColumn = $groupBy->sumColumn ?? $this->sumColumn;
 
@@ -169,7 +226,7 @@ class BuildAnalyticsAction
         ];
 
         if ($sumColumn !== null) {
-            $selects[] = 'COALESCE(SUM(`' . str_replace('`', '', $sumColumn) . '`), 0) as aggregate_total';
+            $selects[] = 'COALESCE(SUM(' . self::quote($sumColumn) . '), 0) as aggregate_total';
         }
 
         $rows = $query

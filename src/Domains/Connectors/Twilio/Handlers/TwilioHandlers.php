@@ -14,9 +14,11 @@ use Kanvas\Communication\Connections\DataTransferObject\AccountSelection;
 use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Connectors\Twilio\Client;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\SmsTransport;
+use Kanvas\Connectors\Twilio\StatusMap;
 use Kanvas\Connectors\Twilio\TwilioInbound;
 use Kanvas\Connectors\Twilio\TwilioProvisioner;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -156,6 +158,12 @@ class TwilioHandlers extends BaseIntegration implements CommunicationProvider
             window: CarbonInterval::hours((int) config('communication.retention.twilio', 72)),
             terminalEvents: ['delivered', 'undelivered', 'failed', 'canceled', 'read']
         );
+    }
+
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus($providerStatus));
     }
 
     /**

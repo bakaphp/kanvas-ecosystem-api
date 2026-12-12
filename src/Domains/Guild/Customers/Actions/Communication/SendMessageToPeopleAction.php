@@ -9,6 +9,7 @@ use Exception;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
@@ -272,7 +273,8 @@ final class SendMessageToPeopleAction
         string $to,
         Content|string $content,
         ?Sender $from = null,
-        ?string $fromAccount = null
+        ?string $fromAccount = null,
+        ?Tracking $tracking = null
     ): ?Delivery {
         return Communication::for($this->people->app, $this->people->company)
             ->send(
@@ -283,7 +285,8 @@ final class SendMessageToPeopleAction
                 sync: true,
                 toAddress: $to,
                 fromAccount: $fromAccount,
-                file: false
+                file: false,
+                tracking: $tracking
             )
             ->delivery($channel);
     }

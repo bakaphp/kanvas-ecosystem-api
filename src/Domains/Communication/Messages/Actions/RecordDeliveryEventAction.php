@@ -7,6 +7,8 @@ namespace Kanvas\Communication\Messages\Actions;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Communication\Contracts\CommunicationCarrier;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Messages\Models\DeliveryEvent;
@@ -84,6 +86,11 @@ final class RecordDeliveryEventAction
         }
 
         $changes = ['last_event_at' => now()];
+        $outcome = $this->outcome($delivery);
+
+        if ($outcome !== null) {
+            $changes += $delivery->outcomeChanges($outcome, $this->occurredAt ?? now());
+        }
 
         if ($delivery->status->canAdvanceTo($this->status)) {
             $changes += [
@@ -111,13 +118,29 @@ final class RecordDeliveryEventAction
      */
     private function isTerminal(Delivery $delivery): bool
     {
-        $provider = $delivery->provider !== null ? new ProviderRegistry()->all()[$delivery->provider] ?? null : null;
+        $carrier = $this->carrier($delivery);
 
-        if ($provider === null) {
-            return false;
-        }
+        return $carrier !== null && in_array($this->providerStatus, $carrier::eventRetention()->terminalEvents, true);
+    }
 
-        return in_array($this->providerStatus, $provider::eventRetention()->terminalEvents, true);
+    /**
+     * The provider's word says more than our status: Mailgun's open and click are both `read`.
+     */
+    private function outcome(Delivery $delivery): ?DeliveryOutcomeEnum
+    {
+        $carrier = $this->carrier($delivery);
+
+        return $carrier !== null
+            ? $carrier::outcomeOf($this->providerStatus)
+            : DeliveryOutcomeEnum::fromStatus($this->status);
+    }
+
+    /**
+     * @return class-string<CommunicationCarrier>|null
+     */
+    private function carrier(Delivery $delivery): ?string
+    {
+        return $delivery->provider !== null ? new ProviderRegistry()->all()[$delivery->provider] ?? null : null;
     }
 
     /**

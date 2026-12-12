@@ -28,6 +28,105 @@ type CommunicationDelivery {
     attempts: Int!
     accepted_at: DateTime
     last_event_at: DateTime
+    "When each outcome was first reported. A click also sets opened and delivered; anything after delivery sets delivered."
+    delivered_at: DateTime
+    opened_at: DateTime
+    clicked_at: DateTime
+    "The provider took it and could not hand it over: an email bounce, an SMS the carrier did not deliver."
+    bounced_at: DateTime
+    complained_at: DateTime
+    unsubscribed_at: DateTime
+    open_count: Int!
+    click_count: Int!
+    created_at: DateTime
+    "What was asked: who it was for, the lead and campaign it was about. Filled on communicationDeliveries only."
+    request: CommunicationRequest
+    "Every event the provider reported, oldest first. Filled on communicationDeliveries only."
+    events: [CommunicationDeliveryEvent!]
+}
+
+type CommunicationRequest {
+    id: ID!
+    kind: String!
+    subject: String
+    tag: String
+    channels: [String!]!
+    person: People
+    lead: Lead
+    campaign: LeadCampaign
+    "The teammate who sent it, when a person did."
+    sender: User
+    created_at: DateTime
+}
+
+type CommunicationDeliveryEvent {
+    id: ID!
+    "The provider's own word for it: delivered, opened, clicked, failed, undelivered, read…"
+    provider_status: String!
+    error_code: String
+    error: String
+    occurred_at: DateTime
+    created_at: DateTime
+}
+
+type CommunicationStatsTotals {
+    "Deliveries in the period, whatever became of them. A message sent on two channels counts twice."
+    total: Int!
+    "Taken by the provider."
+    sent: Int!
+    delivered: Int!
+    opened: Int!
+    clicked: Int!
+    bounced: Int!
+    complained: Int!
+    unsubscribed: Int!
+    "Ended failed: never sent (no connection, refused) or bounced."
+    failed: Int!
+    "Not sent on purpose: the person asked not to be contacted."
+    skipped: Int!
+    "Percentages with two decimals; null when nothing could reach them. delivered / sent."
+    delivery_rate: Float
+    "opened / delivered"
+    open_rate: Float
+    "clicked / delivered"
+    click_rate: Float
+    "bounced / sent"
+    bounce_rate: Float
+}
+
+type CommunicationStatsPeriod {
+    "YYYY-MM-DD (DAY), YYYY-Www (WEEK), YYYY-MM (MONTH), in the company's timezone."
+    period: String!
+    total: Int!
+    sent: Int!
+    delivered: Int!
+    opened: Int!
+    clicked: Int!
+    bounced: Int!
+    complained: Int!
+    unsubscribed: Int!
+}
+
+type CommunicationStats {
+    from: Date!
+    to: Date!
+    total: Int!
+    sent: Int!
+    delivered: Int!
+    opened: Int!
+    clicked: Int!
+    bounced: Int!
+    complained: Int!
+    unsubscribed: Int!
+    failed: Int!
+    skipped: Int!
+    delivery_rate: Float
+    open_rate: Float
+    click_rate: Float
+    bounce_rate: Float
+    "The same length of time just before, for the change against the period before."
+    previous: CommunicationStatsTotals
+    periods: [CommunicationStatsPeriod!]!
 }
 
 type CommunicationOperation {
@@ -58,6 +157,42 @@ extend type Query @guard {
         @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationQuery@connections")
     communicationOperation(id: ID!): CommunicationOperation!
         @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationQuery@operation")
+    "Every message sent, newest first, with its outcome and events. Narrow it to a person, an organization (its members at the send), a lead, a campaign or a teammate."
+    communicationDeliveries(
+        people_id: ID
+        organization_id: ID
+        lead_id: ID
+        campaign_id: ID
+        users_id: ID
+        channel: String
+        "sent, delivered, opened, clicked, bounced, complained, unsubscribed, failed or skipped"
+        outcome: String
+        "from and to are whole days on the company's clock, or on this one: the same days communicationStats counts."
+        from: Date
+        to: Date
+        timezone: String
+    ): [CommunicationDelivery!]!
+        @paginate(
+            resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@deliveries"
+            defaultCount: 25
+            maxCount: 100
+        )
+    "How the sends in a period went, against the period before. campaigns_only: true is a campaign dashboard."
+    communicationStats(
+        from: Date
+        to: Date
+        bucket: AnalyticsBucket = DAY
+        timezone: String
+        compare_previous: Boolean = true
+        people_id: ID
+        organization_id: ID
+        lead_id: ID
+        campaign_id: ID
+        users_id: ID
+        channel: String
+        campaigns_only: Boolean = false
+    ): CommunicationStats!
+        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@stats")
 }
 
 extend type Mutation @guard {

@@ -169,6 +169,10 @@ A provider is a connector, never a folder in this domain:
    `use` `Contracts\Concerns\HasInboundDefaults` / `HasProvisionerDefaults` and write only the
    methods where the vendor differs.
 3. Add the handler to `providers` in `config/communication.php`, and its retention.
+4. `outcomeOf($providerStatus)` says what each of its delivery events proves (`DeliveryOutcomeEnum`):
+   delivered, opened, clicked, bounced, complained, unsubscribed, or null. A provider whose words
+   map to our statuses returns `DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus(...))`;
+   the reports and their backfill read it, so a word left out never shows in a report.
 
 The pieces every provider would otherwise write again:
 
@@ -197,6 +201,28 @@ extend the contract, not the core.
 - A vendor with no webhook API returns `onboardable(): false` and registers nothing (`RespondIOProvisioner`).
 - A receiver's configuration can say how the leads it opens are filed: `lead_type`, `receiver_id`
   (the lead receiver whose rotation owns them) and `pipeline_id`. Without them a Warm lead is opened.
+
+## Reports: what became of each send
+
+The ledger is the report. `RecordDeliveryEventAction` writes each outcome a provider event proves
+on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `complained_at`,
+`unsubscribed_at`, the earliest time an event proved it, plus `open_count` / `click_count`) through
+`Delivery::outcomeChanges()`, the one method the backfill (`communication:backfill-reports`) uses too.
+`status` stays what callers see; it holds one value and only moves forward, so it cannot count.
+
+- What a send is reported under is written when it is filed, on `communication_requests`: the person,
+  the sender (`users_id`), the lead (`leads_id`, from `Tracking`, else the email's lead, else the
+  lead the ledger files it on), the campaign (`lead_campaigns_id`, from the campaign slot), and the
+  person's organizations at that moment (`communication_request_organizations`). Leads, campaigns
+  and organizations live on crm: a report never joins there.
+- A caller that knows the lead or the campaign slot passes `tracking: new Tracking(...)` to `send()`.
+  The lead send does, on every channel; an email's `EmailOptions` lead and slot stand in otherwise.
+- `Delivery::scopeMatchingReport(ReportFilter)` is the one filter, for the history list
+  (`communicationDeliveries`), the stats (`communicationStats`, `BuildCommunicationStatsAction` over
+  `BuildAnalyticsAction`'s conditional counts), a campaign's `delivery_stats`, and the agent's
+  `get_message_usage_report`. Campaign counts are read from here, never copied onto the campaign.
+- A contact's email status changing (verified, bounced) is one `guild.people.email_status` ledger entry
+  on the person; the per-email events stay on the delivery.
 
 ## How a message arrives and gets answered
 

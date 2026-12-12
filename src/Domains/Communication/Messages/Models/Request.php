@@ -10,7 +10,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Kanvas\Communication\Messages\Enums\OperationKindEnum;
 use Kanvas\Communication\Models\BaseModel;
+use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Models\Lead;
 
 /**
  * What a caller asked to be said, written before any vendor is called — so a crash between the
@@ -28,6 +30,10 @@ use Kanvas\Guild\Customers\Models\People;
  * @property int|null $reply_to_message_id
  * @property int|null $filed_message_id
  * @property int|null $campaign_recipient_id
+ * @property int|null $leads_id
+ * @property int|null $lead_campaigns_id
+ * @property Lead|null $lead
+ * @property Campaign|null $campaign
  */
 class Request extends BaseModel
 {
@@ -58,5 +64,15 @@ class Request extends BaseModel
     public function people(): BelongsTo
     {
         return $this->belongsTo(People::class, 'people_id');
+    }
+
+    public function lead(): BelongsTo
+    {
+        return $this->belongsTo(Lead::class, 'leads_id');
+    }
+
+    public function campaign(): BelongsTo
+    {
+        return $this->belongsTo(Campaign::class, 'lead_campaigns_id');
     }
 }
