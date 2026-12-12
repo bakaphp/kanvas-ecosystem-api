@@ -22,6 +22,7 @@ use Kanvas\Social\MessagesTypes\Models\MessageType;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
+use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /**
@@ -37,6 +38,7 @@ class GetMessageUsageReportTool extends Tool
 {
     use HasKanvasContext;
     use ResolvesAnalyticsTimeframe;
+    use TrackByInputs;
 
     protected string $name = 'get_message_usage_report';
 

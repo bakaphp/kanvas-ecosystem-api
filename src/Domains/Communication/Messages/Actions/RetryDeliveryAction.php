@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Messages\Actions;
 
+use Illuminate\Support\Facades\DB;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Jobs\DispatchDeliveryJob;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Reports\Models\DailyStat;
 
 final class RetryDeliveryAction
 {
@@ -39,22 +41,33 @@ final class RetryDeliveryAction
         }
 
         // A retry is a decision made now, so it carries the connection's version as it is now.
-        $requeued = Delivery::query()
-            ->whereKey($this->delivery->getKey())
-            ->where('status', DeliveryStatusEnum::FAILED->value)
-            ->update([
-                'status' => DeliveryStatusEnum::PENDING->value,
-                // The id of the attempt that failed: a lost outcome of this one must not be
-                // settled from it.
-                'external_id' => null,
-                'error_code' => null,
-                'error' => null,
-                'events_closed_at' => null,
-                'activation_version' => $connection->activation_version,
-                'last_event_at' => now(),
-            ]);
+        $changes = [
+            'status' => DeliveryStatusEnum::PENDING->value,
+            // The id of the attempt that failed: a lost outcome of this one must not be
+            // settled from it.
+            'external_id' => null,
+            'error_code' => null,
+            'error' => null,
+            'events_closed_at' => null,
+            'activation_version' => $connection->activation_version,
+            'last_event_at' => now(),
+        ];
 
-        if ($requeued !== 1) {
+        $requeued = DB::connection('workflow')->transaction(function () use ($changes): bool {
+            $updated = Delivery::query()
+                ->whereKey($this->delivery->getKey())
+                ->where('status', DeliveryStatusEnum::FAILED->value)
+                ->update($changes) === 1;
+
+            // The conditional update bypasses the model, so the daily totals are moved here.
+            if ($updated) {
+                DailyStat::recordUpdate($this->delivery, $changes);
+            }
+
+            return $updated;
+        });
+
+        if (! $requeued) {
             return false;
         }
 

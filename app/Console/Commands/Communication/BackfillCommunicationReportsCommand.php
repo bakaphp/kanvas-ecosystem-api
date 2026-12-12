@@ -17,9 +17,9 @@ use Kanvas\Communication\Support\ProviderRegistry;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 
 /**
- * Fills what the reports read on sends made before they existed. Outcomes are recomputed from each
- * delivery's stored events, so a second run writes the same thing. Organizations are the person's
- * current ones: what they were at an old send was never recorded.
+ * Fills what the reports read on sends made before they existed, then rebuilds the daily totals.
+ * Outcomes are recomputed from each delivery's stored events, so a second run writes the same thing.
+ * Organizations are the person's current ones: what they were at an old send was never recorded.
  *
  * A row-chunk backfill across every app with no app in scope, so no app service is bound.
  */
@@ -38,7 +38,8 @@ class BackfillCommunicationReportsCommand extends Command
         $this->info('Campaign sends: ' . $this->backfillCampaigns($chunk) . ' updated.');
         $this->info('Organizations: ' . $this->backfillOrganizations($chunk) . ' rows added.');
 
-        return self::SUCCESS;
+        // The outcomes and campaigns above change what the daily totals count.
+        return $this->call('communication:rebuild-daily-stats', ['--chunk' => $chunk]);
     }
 
     private function backfillOutcomes(int $chunk): int
@@ -163,23 +164,21 @@ class BackfillCommunicationReportsCommand extends Command
         return $updated;
     }
 
+    /**
+     * Only sends never snapshotted: one made since the snapshot existed is marked even when the person
+     * was in no organization, and must not pick up one they joined later.
+     */
     private function backfillOrganizations(int $chunk): int
     {
         $added = 0;
 
         Request::query()
-            ->whereNotNull('people_id')
-            ->whereNotIn(
-                'id',
-                fn ($rows) => $rows
-                    ->select('request_id')
-                    ->from('communication_request_organizations')
-            )
+            ->whereNull('organizations_recorded_at')
             ->chunkById($chunk, function (Collection $requests) use (&$added): void {
                 $memberships = DB::connection('crm')
                     ->table('organizations_peoples as op')
                     ->join('organizations as o', 'o.id', '=', 'op.organizations_id')
-                    ->whereIn('op.peoples_id', $requests->pluck('people_id')->unique()->all())
+                    ->whereIn('op.peoples_id', $requests->pluck('people_id')->filter()->unique()->all())
                     ->where('o.is_deleted', 0)
                     ->get(['op.peoples_id', 'op.organizations_id', 'o.apps_id', 'o.companies_id'])
                     ->groupBy('peoples_id');
@@ -205,11 +204,15 @@ class BackfillCommunicationReportsCommand extends Command
                     }
                 }
 
-                if ($rows !== []) {
-                    $added += DB::connection('workflow')
-                        ->table('communication_request_organizations')
-                        ->insertOrIgnore($rows);
-                }
+                DB::connection('workflow')->transaction(function () use ($rows, $requests, $now, &$added): void {
+                    if ($rows !== []) {
+                        $added += DB::connection('workflow')
+                            ->table('communication_request_organizations')
+                            ->insertOrIgnore($rows);
+                    }
+
+                    Request::query()->whereKey($requests->modelKeys())->update(['organizations_recorded_at' => $now]);
+                });
             });
 
         return $added;

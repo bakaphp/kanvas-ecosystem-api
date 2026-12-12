@@ -132,6 +132,9 @@ final class SendMessageAction
             'campaign_recipient_id' => $campaignRecipientId,
             'leads_id' => $this->tracking?->leadId ?? $this->content->email?->leadId,
             'lead_campaigns_id' => $campaignRecipientId !== null ? $this->campaignOf($campaignRecipientId) : null,
+            'entity_type' => $this->tracking?->entity?->getMorphClass(),
+            'entity_id' => $this->tracking?->entity?->getKey(),
+            'organizations_recorded_at' => now(),
         ]);
     }
 
@@ -181,7 +184,7 @@ final class SendMessageAction
     {
         $connection = $route->connection;
 
-        $delivery = Delivery::create([
+        $delivery = new Delivery([
             'apps_id' => $request->apps_id,
             'companies_id' => $request->companies_id,
             'request_id' => $request->getId(),
@@ -196,6 +199,9 @@ final class SendMessageAction
             'activation_version' => $connection?->activation_version ?? 0,
             'last_event_at' => now(),
         ]);
+        // Its save counts it in the daily totals under the request's campaign.
+        $delivery->setRelation('request', $request);
+        $delivery->saveOrFail();
 
         $unavailable = $connection?->unavailableReason();
 

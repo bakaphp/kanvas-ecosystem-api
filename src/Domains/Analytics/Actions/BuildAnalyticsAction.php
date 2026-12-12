@@ -8,9 +8,11 @@ use Baka\Contracts\AppInterface;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Kanvas\Analytics\DataTransferObject\AnalyticsCount;
 use Kanvas\Analytics\DataTransferObject\AnalyticsGroupBy;
 use Kanvas\Analytics\DataTransferObject\AnalyticsRequest;
 use Kanvas\Analytics\Support\PeriodFormatter;
+use Kanvas\Analytics\Support\Sql;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 
@@ -38,8 +40,9 @@ class BuildAnalyticsAction
      *                                                   Example: ['by_status' => new AnalyticsGroupBy('leads_status_id', ...)]
      * @param  string|null  $sumColumn  Column to sum for `total_value` and per-period `total`. Null = count-only.
      * @param  Closure|null  $extraScopes  Optional callable(Builder $query): Builder — applied AFTER tenant scope.
-     * @param  array<string, string>  $countColumns  Output key → column counted where not null, in the same
-     *                                               pass: `counts` per period and in total.
+     * @param  array<string, string|AnalyticsCount>  $countColumns  Output key → a column counted where set,
+     *                                               or a fuller condition; `counts` in total, per period and
+     *                                               per group-by row.
      */
     public function __construct(
         protected readonly string $model,
@@ -136,13 +139,14 @@ class BuildAnalyticsAction
         $bindings = $formatted['bindings'];
 
         if ($this->sumColumn !== null) {
-            $selects[] = 'COALESCE(SUM(' . self::quote($this->sumColumn) . '), 0) as aggregate_total';
+            $selects[] = 'COALESCE(SUM(' . Sql::identifier($this->sumColumn) . '), 0) as aggregate_total';
         }
 
-        $selects = [...$selects, ...$this->countSelects($table)];
+        $counts = $this->countSelects($table);
+        $selects = [...$selects, ...$counts['sql']];
 
         $rows = $query
-            ->selectRaw(implode(', ', $selects), $bindings)
+            ->selectRaw(implode(', ', $selects), [...$bindings, ...$counts['bindings']])
             ->groupBy('period')
             ->orderBy('period', 'asc')
             ->get();
@@ -167,30 +171,28 @@ class BuildAnalyticsAction
     {
         /** @var Model $instance */
         $instance = new $this->model();
+        $counts = $this->countSelects($instance->getTable());
 
         return $this->countsOf(
-            $this->baseQuery()->selectRaw(implode(', ', $this->countSelects($instance->getTable())))->first()
+            $this->baseQuery()->selectRaw(implode(', ', $counts['sql']), $counts['bindings'])->first()
         );
     }
 
     /**
-     * @return list<string>
+     * @return array{sql: list<string>, bindings: list<string>}
      */
     protected function countSelects(string $table): array
     {
         $selects = [];
+        $bindings = [];
 
-        foreach ($this->countColumns as $key => $column) {
-            $selects[] = 'COUNT(' . self::quote($table) . '.' . self::quote($column) . ') as '
-                . self::quote('count_' . $key);
+        foreach ($this->countColumns as $key => $count) {
+            $condition = (is_string($count) ? new AnalyticsCount($count) : $count)->condition($table);
+            $selects[] = 'COUNT(CASE WHEN ' . $condition['sql'] . ' THEN 1 END) as ' . Sql::identifier('count_' . $key);
+            $bindings = [...$bindings, ...$condition['bindings']];
         }
 
-        return $selects;
-    }
-
-    private static function quote(string $identifier): string
-    {
-        return '`' . str_replace('`', '', $identifier) . '`';
+        return ['sql' => $selects, 'bindings' => $bindings];
     }
 
     /**
@@ -216,7 +218,7 @@ class BuildAnalyticsAction
         /** @var Model $instance */
         $instance = new $this->model();
         $table = $instance->getTable();
-        $quotedColumn = self::quote($table) . '.' . self::quote($groupBy->column);
+        $quotedColumn = Sql::identifier($table . '.' . $groupBy->column);
 
         $sumColumn = $groupBy->sumColumn ?? $this->sumColumn;
 
@@ -226,11 +228,13 @@ class BuildAnalyticsAction
         ];
 
         if ($sumColumn !== null) {
-            $selects[] = 'COALESCE(SUM(' . self::quote($sumColumn) . '), 0) as aggregate_total';
+            $selects[] = 'COALESCE(SUM(' . Sql::identifier($sumColumn) . '), 0) as aggregate_total';
         }
 
+        $counts = $this->countSelects($table);
+
         $rows = $query
-            ->selectRaw(implode(', ', $selects))
+            ->selectRaw(implode(', ', [...$selects, ...$counts['sql']]), $counts['bindings'])
             ->groupBy("{$table}.{$groupBy->column}")
             ->orderByDesc('aggregate_count')
             ->get();
@@ -246,6 +250,7 @@ class BuildAnalyticsAction
                 'key' => $keyString,
                 'count' => (int) $row->aggregate_count,
                 'total' => $sumColumn !== null ? (float) $row->aggregate_total : null,
+                ...($this->countColumns !== [] ? ['counts' => $this->countsOf($row)] : []),
             ];
         })->all();
     }

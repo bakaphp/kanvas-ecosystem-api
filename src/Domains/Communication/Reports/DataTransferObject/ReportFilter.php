@@ -13,6 +13,9 @@ use Kanvas\Exceptions\ValidationException;
  */
 final readonly class ReportFilter
 {
+    /**
+     * @param class-string|null $entityType a model from `communication.report_entities`
+     */
     public function __construct(
         public ?int $peopleId = null,
         public ?int $organizationId = null,
@@ -20,7 +23,9 @@ final readonly class ReportFilter
         public ?int $campaignId = null,
         public ?int $userId = null,
         public ?ChannelTypeEnum $channel = null,
-        public bool $campaignsOnly = false
+        public bool $campaignsOnly = false,
+        public ?string $entityType = null,
+        public ?int $entityId = null
     ) {
     }
 
@@ -30,6 +35,11 @@ final readonly class ReportFilter
     public static function fromArgs(array $args): self
     {
         $id = static fn (string $key): ?int => isset($args[$key]) && $args[$key] !== '' ? (int) $args[$key] : null;
+        $entityType = self::entityType($args['entity_type'] ?? null);
+
+        if (($entityType === null) !== ($id('entity_id') === null)) {
+            throw new ValidationException('entity_type and entity_id go together.');
+        }
 
         return new self(
             peopleId: $id('people_id'),
@@ -38,18 +48,71 @@ final readonly class ReportFilter
             campaignId: $id('campaign_id'),
             userId: $id('users_id'),
             channel: self::channel($args['channel'] ?? null),
-            campaignsOnly: (bool) ($args['campaigns_only'] ?? false)
+            campaignsOnly: (bool) ($args['campaigns_only'] ?? false),
+            entityType: $entityType,
+            entityId: $id('entity_id')
+        );
+    }
+
+    /**
+     * Only these sends, whatever teammate the caller asked about.
+     */
+    public function onlySentBy(int $userId): self
+    {
+        return new self(
+            peopleId: $this->peopleId,
+            organizationId: $this->organizationId,
+            leadId: $this->leadId,
+            campaignId: $this->campaignId,
+            userId: $userId,
+            channel: $this->channel,
+            campaignsOnly: $this->campaignsOnly,
+            entityType: $this->entityType,
+            entityId: $this->entityId
         );
     }
 
     public function narrowsRequests(): bool
     {
-        return $this->peopleId !== null
-            || $this->organizationId !== null
-            || $this->leadId !== null
-            || $this->campaignId !== null
-            || $this->userId !== null
-            || $this->campaignsOnly;
+        return ! $this->readsFromTotals() || $this->campaignId !== null || $this->campaignsOnly;
+    }
+
+    /**
+     * The daily totals are kept per channel and campaign only.
+     */
+    public function readsFromTotals(): bool
+    {
+        return $this->peopleId === null
+            && $this->organizationId === null
+            && $this->leadId === null
+            && $this->userId === null
+            && $this->entityId === null;
+    }
+
+    /**
+     * The API names a record by a short key (`invoice`), never by a class a caller could pick freely.
+     *
+     * @return class-string|null
+     */
+    public static function entityType(mixed $key): ?string
+    {
+        if ($key === null || $key === '') {
+            return null;
+        }
+
+        return config('communication.report_entities')[(string) $key]
+            ?? throw new ValidationException('Unknown entity_type ' . $key . '.');
+    }
+
+    public static function entityKey(?string $class): ?string
+    {
+        if ($class === null) {
+            return null;
+        }
+
+        $key = array_search($class, config('communication.report_entities'), true);
+
+        return $key === false ? null : (string) $key;
     }
 
     private static function channel(mixed $channel): ?ChannelTypeEnum

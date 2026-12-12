@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Mailgun\Actions;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
 use Kanvas\Communication\Channels\Email\Mail\MailCarrier;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\Models\Delivery;
@@ -53,6 +54,7 @@ final class RecordEmailEventOnDeliveryAction
             occurredAt: $this->payload->occurredAt(),
             errorCode: $errorCode !== null ? (string) $errorCode : null,
             error: $this->event->isFailure() ? $this->payload->deliveryStatusMessage() : null,
+            eventId: Str::trimToNull($this->payload->eventId()),
         )->execute();
     }
 }

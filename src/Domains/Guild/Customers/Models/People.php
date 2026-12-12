@@ -37,6 +37,7 @@ use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Enums\ContactValidationStatusEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
@@ -644,11 +645,27 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function markEmailBounced(string $email, ?CarbonInterface $at = null): int
     {
-        return $this->recordEmailStatus(
-            'bounced',
-            $this->emailContactsMatching($email)
-                ->filter(fn (Contact $contact): bool => $contact->markBounce(permanent: true, at: $at))
-        );
+        $changed = new Collection();
+        $newlyBounced = new Collection();
+
+        // A second bounce on an address already hard-bounced moves its date only, not its status.
+        foreach ($this->emailContactsMatching($email) as $contact) {
+            $wasBounced = $contact->validation_status === ContactValidationStatusEnum::HARD_BOUNCE;
+
+            if (! $contact->markBounce(permanent: true, at: $at)) {
+                continue;
+            }
+
+            $changed->push($contact);
+
+            if (! $wasBounced) {
+                $newlyBounced->push($contact);
+            }
+        }
+
+        $this->recordEmailStatus('bounced', $newlyBounced);
+
+        return $changed->count();
     }
 
     /**
@@ -656,11 +673,12 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function markEmailVerified(string $email, ?CarbonInterface $at = null): int
     {
-        return $this->recordEmailStatus(
-            'verified',
-            $this->emailContactsMatching($email)
-                ->filter(fn (Contact $contact): bool => $contact->markVerified($at))
-        );
+        $changed = $this->emailContactsMatching($email)
+            ->filter(fn (Contact $contact): bool => $contact->markVerified($at));
+
+        $this->recordEmailStatus('verified', $changed);
+
+        return $changed->count();
     }
 
     protected function sourceDomainForLedger(): string
@@ -672,10 +690,10 @@ class People extends BaseModel implements ExposesTemplateData
      * On the person's ledger only when a contact changed, never per email event: a campaign would
      * otherwise write an entry for every delivery. Best-effort, the contact is already saved.
      */
-    private function recordEmailStatus(string $status, Collection $changed): int
+    private function recordEmailStatus(string $status, Collection $changed): void
     {
         if ($changed->isEmpty()) {
-            return 0;
+            return;
         }
 
         try {
@@ -687,8 +705,6 @@ class People extends BaseModel implements ExposesTemplateData
         } catch (Throwable $e) {
             report($e);
         }
-
-        return $changed->count();
     }
 
     protected function emailContactsMatching(string $email): Collection

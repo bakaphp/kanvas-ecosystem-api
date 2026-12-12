@@ -13,6 +13,7 @@ use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Contracts\BuiltInCarrier;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Companies\Models\Companies;
 use Override;
 
@@ -48,12 +49,15 @@ final class MailCarrier implements BuiltInCarrier
     }
 
     /**
-     * The built-in mailer hears nothing back after the server takes the message.
+     * The mailer itself hears nothing back. Events arrive only when the mail went out through a host
+     * that reports on it (Mailgun relaying the company's mail), in that host's words; read here as our
+     * own outcome words, with a failure after the host took the message counted as a bounce.
      */
     #[Override]
     public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
     {
-        return null;
+        return DeliveryOutcomeEnum::tryFrom($providerStatus)
+            ?? ($providerStatus === DeliveryStatusEnum::FAILED->value ? DeliveryOutcomeEnum::BOUNCED : null);
     }
 
     #[Override]

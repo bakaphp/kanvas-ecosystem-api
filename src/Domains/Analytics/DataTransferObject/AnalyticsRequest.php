@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Analytics\DataTransferObject;
 
+use Baka\Support\DateHelper;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Date;
 use Kanvas\Analytics\Enums\AnalyticsBucketEnum;
@@ -68,8 +69,8 @@ class AnalyticsRequest
 
         // A cross-company window runs on the clock of the agent's own company.
         $ownCompany = $company instanceof CompanyScope ? $company->ownCompany : $company;
-        $companyTimezone = (string) ($ownCompany->timezone ?? '');
 
-        return $companyTimezone !== '' ? $companyTimezone : ((string) (config('app.timezone') ?? 'UTC'));
+        return DateHelper::validTimezone($ownCompany->timezone ?? null)
+            ?? (string) (config('app.timezone') ?? 'UTC');
     }
 }

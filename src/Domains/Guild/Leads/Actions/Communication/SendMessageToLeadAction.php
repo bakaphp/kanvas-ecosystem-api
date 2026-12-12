@@ -485,8 +485,13 @@ class SendMessageToLeadAction
                 $content,
                 Sender::speaking($this->speakingAgent, $this->signatureOwner),
                 $fromAccount,
-                new Tracking(leadId: $this->lead->getId(), campaignRecipientId: $this->campaignRecipient?->getId())
+                $this->tracking()
             );
+    }
+
+    private function tracking(): Tracking
+    {
+        return new Tracking(leadId: $this->lead->getId(), campaignRecipientId: $this->campaignRecipient?->getId());
     }
 
     /**
@@ -546,11 +551,12 @@ class SendMessageToLeadAction
 
         $batches = $this->person()->mediaBatches($mediaUrls);
         $deliveries = $this->person()->deliverText(
-            $cellphone,
-            $fullMessage,
-            $batches,
-            $sender,
-            $connection->account_key
+            to: $cellphone,
+            text: $fullMessage,
+            batches: $batches,
+            from: $sender,
+            fromAccount: $connection->account_key,
+            tracking: $this->tracking()
         );
         $last = $deliveries[array_key_last($deliveries)];
 

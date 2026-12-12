@@ -6,6 +6,7 @@ namespace Kanvas\Scribe\Delivery\Concerns;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Kanvas\Communication\Messages\Concerns\HasCommunicationRequests;
 use Kanvas\Scribe\Delivery\Services\DocumentPageDataService;
 use Kanvas\Scribe\Quotes\Models\Quote;
 
@@ -15,6 +16,8 @@ use Kanvas\Scribe\Quotes\Models\Quote;
  */
 trait IsEngageableDocument
 {
+    use HasCommunicationRequests;
+
     public function getEngagementApp(): AppInterface
     {
         return $this->app;

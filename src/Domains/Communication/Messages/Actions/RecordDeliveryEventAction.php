@@ -23,6 +23,8 @@ final class RecordDeliveryEventAction
 {
     /**
      * @param string $providerStatus the provider's own word for it, kept beside our status
+     * @param string|null $eventId the provider's id for this event, when it gives one: two opens in the
+     *                             same second are two events, a retry of one is the same
      */
     public function __construct(
         private readonly Delivery $delivery,
@@ -31,7 +33,8 @@ final class RecordDeliveryEventAction
         private readonly array $payload = [],
         private readonly ?CarbonInterface $occurredAt = null,
         private readonly ?string $errorCode = null,
-        private readonly ?string $error = null
+        private readonly ?string $error = null,
+        private readonly ?string $eventId = null
     ) {
     }
 
@@ -150,11 +153,12 @@ final class RecordDeliveryEventAction
      */
     private function eventKey(Delivery $delivery): string
     {
-        return hash('sha256', implode('|', [
+        return hash('sha256', implode('|', array_filter([
             $delivery->getKey(),
             $delivery->external_id ?? '',
             $this->providerStatus,
             $this->occurredAt?->getTimestamp() ?? '',
-        ]));
+            $this->eventId,
+        ], static fn (mixed $part): bool => $part !== null)));
     }
 }

@@ -56,6 +56,9 @@ type CommunicationRequest {
     campaign: LeadCampaign
     "The teammate who sent it, when a person did."
     sender: User
+    "The record the message was about, by its report key (invoice, quote), and its id."
+    entity_type: String
+    entity_id: ID
     created_at: DateTime
 }
 
@@ -80,7 +83,7 @@ type CommunicationStatsTotals {
     bounced: Int!
     complained: Int!
     unsubscribed: Int!
-    "Ended failed: never sent (no connection, refused) or bounced."
+    "Never left: no connection, refused by the provider. A failure after the provider took it is a bounce."
     failed: Int!
     "Not sent on purpose: the person asked not to be contacted."
     skipped: Int!
@@ -105,6 +108,26 @@ type CommunicationStatsPeriod {
     bounced: Int!
     complained: Int!
     unsubscribed: Int!
+    failed: Int!
+    skipped: Int!
+}
+
+type CommunicationStatsChannel {
+    channel: String!
+    total: Int!
+    sent: Int!
+    delivered: Int!
+    opened: Int!
+    clicked: Int!
+    bounced: Int!
+    complained: Int!
+    unsubscribed: Int!
+    failed: Int!
+    skipped: Int!
+    delivery_rate: Float
+    open_rate: Float
+    click_rate: Float
+    bounce_rate: Float
 }
 
 type CommunicationStats {
@@ -124,6 +147,8 @@ type CommunicationStats {
     open_rate: Float
     click_rate: Float
     bounce_rate: Float
+    "The same numbers per channel, most used first."
+    by_channel: [CommunicationStatsChannel!]!
     "The same length of time just before, for the change against the period before."
     previous: CommunicationStatsTotals
     periods: [CommunicationStatsPeriod!]!
@@ -157,13 +182,16 @@ extend type Query @guard {
         @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationQuery@connections")
     communicationOperation(id: ID!): CommunicationOperation!
         @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationQuery@operation")
-    "Every message sent, newest first, with its outcome and events. Narrow it to a person, an organization (its members at the send), a lead, a campaign or a teammate."
+    "Every message sent, newest first, with its outcome and events. Narrow it to a person, an organization (its members at the send), a lead, a campaign, a teammate or a record. In an app that shows each user only some leads, a teammate who is not an admin sees only what they sent."
     communicationDeliveries(
         people_id: ID
         organization_id: ID
         lead_id: ID
         campaign_id: ID
         users_id: ID
+        "A record the messages were about: invoice or quote, with entity_id."
+        entity_type: String
+        entity_id: ID
         channel: String
         "sent, delivered, opened, clicked, bounced, complained, unsubscribed, failed or skipped"
         outcome: String
@@ -189,6 +217,8 @@ extend type Query @guard {
         lead_id: ID
         campaign_id: ID
         users_id: ID
+        entity_type: String
+        entity_id: ID
         channel: String
         campaigns_only: Boolean = false
     ): CommunicationStats!

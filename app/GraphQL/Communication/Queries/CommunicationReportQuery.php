@@ -4,22 +4,27 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Communication\Queries;
 
+use App\GraphQL\Communication\Loaders\CampaignRecipientDeliveryLoader;
 use App\GraphQL\Communication\Presenters\CommunicationPresenter;
+use App\GraphQL\Concerns\ActingContext;
 use App\GraphQL\Concerns\ResolvesActingContext;
+use GraphQL\Deferred;
+use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Date;
 use Kanvas\Analytics\DataTransferObject\AnalyticsRequest;
 use Kanvas\Analytics\Enums\AnalyticsBucketEnum;
-use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
-use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
-use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Communication\Reports\Actions\BuildCommunicationStatsAction;
 use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
+use Kanvas\Communication\Reports\Models\DailyStat;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
+use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
+use Nuwave\Lighthouse\Execution\BatchLoader\BatchLoaderRegistry;
+use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class CommunicationReportQuery
 {
@@ -30,11 +35,12 @@ class CommunicationReportQuery
         $ctx = $this->actingContext();
         $timezone = AnalyticsRequest::timezoneFor($args, $ctx->company);
 
+        // Newest first by `created_at`, so the tenant index is read backwards instead of every row sorted.
         $paginator = Delivery::query()
             ->fromApp($ctx->app)
             ->fromCompany($ctx->company)
             ->notDeleted()
-            ->matchingReport(ReportFilter::fromArgs($args))
+            ->matchingReport($this->visibleTo($ctx, ReportFilter::fromArgs($args)))
             ->when(
                 isset($args['outcome']),
                 fn (Builder $query) => $this->withOutcome($query, (string) $args['outcome'])
@@ -57,6 +63,7 @@ class CommunicationReportQuery
                 'request.campaign',
                 'request.user',
             ])
+            ->orderByDesc('created_at')
             ->orderByDesc('id')
             ->paginate(perPage: (int) ($args['first'] ?? 25), page: (int) ($args['page'] ?? 1));
 
@@ -71,7 +78,7 @@ class CommunicationReportQuery
             app: $ctx->app,
             company: $ctx->company,
             request: AnalyticsRequest::fromGraphQL($args, $ctx->company),
-            filter: ReportFilter::fromArgs($args),
+            filter: $this->visibleTo($ctx, ReportFilter::fromArgs($args)),
             comparePrevious: (bool) ($args['compare_previous'] ?? true),
         )->execute();
     }
@@ -96,43 +103,39 @@ class CommunicationReportQuery
         )->execute();
     }
 
-    /**
-     * The latest attempt for the slot: a retried send is a new delivery for the same recipient.
-     */
-    public function campaignRecipientDelivery(CampaignRecipient $recipient): ?array
-    {
-        $delivery = Delivery::query()
-            ->fromApp($recipient->apps_id)
-            ->fromCompany($recipient->companies_id)
-            ->notDeleted()
-            ->whereIn(
-                'request_id',
-                Request::query()
-                    ->select('id')
-                    ->where('campaign_recipient_id', $recipient->getId())
-            )
-            ->with(['connection.channelDefaults', 'events' => fn ($events) => $events->orderBy('id')])
-            ->orderByDesc('id')
-            ->first();
+    public function campaignRecipientDelivery(
+        CampaignRecipient $recipient,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $info
+    ): Deferred {
+        return BatchLoaderRegistry::instance(
+            $info->path,
+            static fn (): CampaignRecipientDeliveryLoader => new CampaignRecipientDeliveryLoader()
+        )->load($recipient);
+    }
 
-        return $delivery !== null ? CommunicationPresenter::delivery($delivery) : null;
+    /**
+     * In an app that shows each user only some leads, a teammate who is not an admin sees only the
+     * messages they sent: the history carries the lead, the address and what the customer did.
+     */
+    private function visibleTo(ActingContext $ctx, ReportFilter $filter): ReportFilter
+    {
+        if ($this->actingThroughAppKeyOnly()
+            || $ctx->user->isAdmin()
+            || ! LeadFilterEnum::narrowsLeadsPerUser($ctx->app)) {
+            return $filter;
+        }
+
+        return $filter->onlySentBy($ctx->user->getId());
     }
 
     private function withOutcome(Builder $query, string $outcome): Builder
     {
-        if ($outcome === 'sent') {
-            return $query->whereNotNull('accepted_at');
-        }
-
-        $status = DeliveryStatusEnum::tryFrom($outcome);
-
-        if (in_array($status, [DeliveryStatusEnum::FAILED, DeliveryStatusEnum::SKIPPED], true)) {
-            return $query->where('status', $status->value);
-        }
-
-        $reached = DeliveryOutcomeEnum::tryFrom($outcome)
+        $count = DailyStat::counts()[$outcome]
             ?? throw new ValidationException('Unknown outcome ' . $outcome . '.');
+        $condition = $count->condition($query->getModel()->getTable());
 
-        return $query->whereNotNull($reached->column());
+        return $query->whereRaw($condition['sql'], $condition['bindings']);
     }
 }

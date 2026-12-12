@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Messages\Actions;
 
+use Illuminate\Database\Eloquent\Model;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -42,6 +44,14 @@ final class RecordSentMessageAction
 
         if ($filedId !== null) {
             $message = $this->stampFiledMessage((int) $filedId, $conversation->thread);
+
+            if ($request->leads_id === null) {
+                $filedOn = $message->entity(Lead::class);
+                $this->stampLead(
+                    $request,
+                    $filedOn ?? ($request->people !== null ? $this->leadFor($request->people) : null)
+                );
+            }
 
             // It may still show the failure this send replaces.
             new RecordDeliveryOnMessageAction($this->delivery)->execute();
@@ -84,9 +94,8 @@ final class RecordSentMessageAction
 
         $lead = $request->people !== null ? $this->leadFor($request->people) : null;
 
-        // A send that named no lead (an agent's text, a reply) is reported under the one it is filed on.
-        if ($lead !== null && $request->leads_id === null) {
-            $request->forceFill(['leads_id' => $lead->getId()])->saveOrFail();
+        if ($request->leads_id === null) {
+            $this->stampLead($request, $lead);
         }
 
         // The person first, as an inbound message is filed: an unqualified entity() reads the first link.
@@ -118,6 +127,16 @@ final class RecordSentMessageAction
      * one the person has. Only a lead of this same person: an id from the caller is not trusted
      * to belong to them.
      */
+    /**
+     * A send that named no lead (an agent's text, a reply) is reported under the one it is filed on.
+     */
+    private function stampLead(Request $request, ?Model $lead): void
+    {
+        if ($lead instanceof Lead) {
+            $request->forceFill(['leads_id' => $lead->getId()])->saveOrFail();
+        }
+    }
+
     private function leadFor(People $people): ?Lead
     {
         $named = $this->content->email?->leadId;

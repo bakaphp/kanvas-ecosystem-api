@@ -212,17 +212,29 @@ on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `compl
 
 - What a send is reported under is written when it is filed, on `communication_requests`: the person,
   the sender (`users_id`), the lead (`leads_id`, from `Tracking`, else the email's lead, else the
-  lead the ledger files it on), the campaign (`lead_campaigns_id`, from the campaign slot), and the
-  person's organizations at that moment (`communication_request_organizations`). Leads, campaigns
-  and organizations live on crm: a report never joins there.
-- A caller that knows the lead or the campaign slot passes `tracking: new Tracking(...)` to `send()`.
-  The lead send does, on every channel; an email's `EmailOptions` lead and slot stand in otherwise.
-- `Delivery::scopeMatchingReport(ReportFilter)` is the one filter, for the history list
-  (`communicationDeliveries`), the stats (`communicationStats`, `BuildCommunicationStatsAction` over
-  `BuildAnalyticsAction`'s conditional counts), a campaign's `delivery_stats`, and the agent's
-  `get_message_usage_report`. Campaign counts are read from here, never copied onto the campaign.
+  lead the message is filed on), the campaign (`lead_campaigns_id`, from the campaign slot), the
+  record it concerns (`entity_type` / `entity_id`, a morph), and the person's organizations at that
+  moment (`communication_request_organizations`, with `organizations_recorded_at` set even when there
+  were none). Leads, campaigns and organizations live on crm: a report never joins there.
+- A caller that knows the lead, the campaign slot or the record passes `tracking: new Tracking(...)`
+  to `send()`. The lead send does on every channel, Scribe's document sender names the invoice or
+  quote; an email's `EmailOptions` lead and slot stand in otherwise. A model that wants its sends uses
+  `Concerns/HasCommunicationRequests`; reports name it by its key in `communication.report_entities`.
+- **Daily totals.** `communication_daily_stats` holds one row per company, day, channel and campaign.
+  `Delivery`'s `saved` hook moves the delivery's share in the same transaction as the write
+  (`DailyStat::recordSave()`); a write that bypasses the model must call `DailyStat::recordUpdate()`
+  (only `RetryDeliveryAction` does). `stats_day` is the company's date at creation, so every later
+  event lands on the same row. `DailyStat::counts()` is the one definition of each counter: the
+  running totals, the live count (`AnalyticsCount` as SQL) and `communication:rebuild-daily-stats` all
+  read it. `failed` is only a send that never left; a failure after the provider took it is a bounce.
+- `BuildCommunicationStatsAction` reads the totals for a company's own report on its own clock;
+  narrowed to a person, organization, lead, teammate or record, it counts the deliveries through
+  `Delivery::scopeMatchingReport(ReportFilter)`, the filter the history list uses too. Campaign
+  counts are read from here, never copied onto the campaign.
+- In an app that shows each user only some leads (`LeadFilterEnum::narrowsLeadsPerUser()`), a teammate
+  who is not an admin sees only the sends they made, in the history and in the stats.
 - A contact's email status changing (verified, bounced) is one `guild.people.email_status` ledger entry
-  on the person; the per-email events stay on the delivery.
+  on the person; a repeat of the same status writes none, and the per-email events stay on the delivery.
 
 ## How a message arrives and gets answered
 

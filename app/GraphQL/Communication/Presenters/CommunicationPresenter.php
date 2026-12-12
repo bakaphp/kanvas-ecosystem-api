@@ -9,6 +9,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Operation;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Messages\Models\DeliveryEvent;
 use Kanvas\Communication\Messages\Models\Request;
+use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
 
 /**
  * Shapes the ledger for the schema: status columns are enums on the models and strings in the API.
@@ -80,6 +81,8 @@ final class CommunicationPresenter
             'lead' => $request->lead,
             'campaign' => $request->campaign,
             'sender' => $request->user,
+            'entity_type' => ReportFilter::entityKey($request->entity_type),
+            'entity_id' => $request->entity_id,
             'created_at' => $request->created_at,
         ];
     }

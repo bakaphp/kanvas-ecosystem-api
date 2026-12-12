@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
+use Kanvas\Communication\Messages\DataTransferObject\Sender;
 use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
@@ -19,7 +20,9 @@ use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Mockery;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
@@ -38,6 +41,7 @@ final class CommunicationReportsTest extends TestCase
             communicationStats(from: $from, to: $to, people_id: $people, organization_id: $organization) {
                 total sent delivered opened clicked bounced failed skipped
                 delivery_rate open_rate click_rate bounce_rate
+                by_channel { channel total sent failed }
                 previous { sent delivered }
                 periods { period sent delivered }
             }
@@ -109,6 +113,10 @@ final class CommunicationReportsTest extends TestCase
 
         $this->sendOn($person, '2031-03-13 12:00:00');
 
+        $neverLeft = $this->sendOn($person, '2031-03-14 12:00:00');
+        $neverLeft->forceFill(['accepted_at' => null])->saveOrFail();
+        $neverLeft->finishWithoutSending(DeliveryStatusEnum::FAILED, 'no_connection');
+
         $earlier = $this->sendOn($person, '2031-02-20 12:00:00');
         $this->report($earlier, DeliveryStatusEnum::DELIVERED, 'delivered');
 
@@ -116,19 +124,27 @@ final class CommunicationReportsTest extends TestCase
             ->assertSuccessful()
             ->json('data.communicationStats');
 
-        $this->assertSame(4, $stats['total']);
+        $this->assertSame(5, $stats['total']);
         $this->assertSame(4, $stats['sent']);
         $this->assertSame(2, $stats['delivered']);
         $this->assertSame(2, $stats['opened']);
         $this->assertSame(1, $stats['clicked']);
         $this->assertSame(1, $stats['bounced']);
-        $this->assertSame(1, $stats['failed']);
+        $this->assertSame(1, $stats['failed'], 'the bounce is not also a failure');
         $this->assertEquals(50.0, $stats['delivery_rate']);
         $this->assertEquals(100.0, $stats['open_rate']);
         $this->assertEquals(50.0, $stats['click_rate']);
         $this->assertEquals(25.0, $stats['bounce_rate']);
+        $this->assertSame([['channel' => 'sms', 'total' => 5, 'sent' => 4, 'failed' => 1]], $stats['by_channel']);
         $this->assertSame(['sent' => 1, 'delivered' => 1], $stats['previous']);
-        $this->assertCount(4, $stats['periods']);
+        $this->assertCount(5, $stats['periods']);
+
+        $range = ['from' => '2031-03-01', 'to' => '2031-03-31'];
+        $live = $this->graphQL(self::STATS, [...$range, 'people' => $person->getId()])
+            ->assertSuccessful()
+            ->json('data.communicationStats');
+
+        $this->assertSame($stats, $live, 'the daily totals and a count of the deliveries agree');
     }
 
     public function testAnOrganizationsStatsCountOnlyTheSendsToItsMembers(): void
@@ -243,6 +259,12 @@ final class CommunicationReportsTest extends TestCase
         $recipient = $this->campaignRecipient($person);
         $delivery = $this->send($person, new Tracking(campaignRecipientId: $recipient->getId()));
         $this->report($delivery, DeliveryStatusEnum::DELIVERED, 'delivered');
+        $notSentYet = CampaignRecipient::pending(
+            $recipient->campaign,
+            leadId: null,
+            peopleId: $this->personWithCellphone('+18095550616')->getId()
+        );
+        $notSentYet->saveOrFail();
 
         $campaign = $this->graphQL('
             query ($id: Mixed) {
@@ -257,7 +279,82 @@ final class CommunicationReportsTest extends TestCase
             ->json('data.leadCampaigns.data.0');
 
         $this->assertSame(['sent' => 1, 'delivered' => 1, 'bounced' => 0], $campaign['delivery_stats']);
-        $this->assertSame('delivered', $campaign['recipients']['data'][0]['delivery']['status']);
+        $byRecipient = array_combine(
+            array_column($campaign['recipients']['data'], 'id'),
+            array_column($campaign['recipients']['data'], 'delivery')
+        );
+        $this->assertSame('delivered', $byRecipient[(string) $recipient->getId()]['status']);
+        $this->assertNull($byRecipient[(string) $notSentYet->getId()], 'one query for the page, each its own');
+    }
+
+    public function testASendWhoseSnapshotWasEmptyKeepsItWhenThePersonJoinsLater(): void
+    {
+        $person = $this->personWithCellphone('+18095550613');
+        $snapshotted = $this->send($person)->request;
+        $old = $this->send($person)->request;
+        $old->forceFill(['organizations_recorded_at' => null])->saveOrFail();
+        $organization = $this->organizationWith($person);
+
+        $this->artisan('communication:backfill-reports')->assertSuccessful();
+
+        $organizations = fn (int $requestId): array => DB::connection('workflow')
+            ->table('communication_request_organizations')
+            ->where('request_id', $requestId)
+            ->pluck('organizations_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $this->assertSame([], $organizations($snapshotted->getId()), 'it was in none when it was sent');
+        $this->assertSame([$organization->getId()], $organizations($old->getId()), 'never snapshotted');
+        $this->assertNotNull($old->refresh()->organizations_recorded_at);
+    }
+
+    public function testSendsAboutARecordAreFoundByIt(): void
+    {
+        config(['communication.report_entities.person' => People::class]);
+        $person = $this->personWithCellphone('+18095550614');
+        $about = $this->send($person, new Tracking(entity: $person));
+        $this->send($person);
+
+        $this->assertTrue($about->request->entity->is($person));
+
+        $found = $this->graphQL('
+            query ($id: ID) {
+                communicationDeliveries(entity_type: "person", entity_id: $id) {
+                    data { id request { entity_type entity_id } }
+                }
+            }', ['id' => $person->getId()])->assertSuccessful()->json('data.communicationDeliveries.data');
+
+        $this->assertSame([(string) $about->getId()], array_column($found, 'id'));
+        $this->assertSame('person', $found[0]['request']['entity_type']);
+
+        $this->graphQL('query { communicationDeliveries(entity_type: "users", entity_id: 1) { data { id } } }')
+            ->assertGraphQLErrorMessage('Unknown entity_type users.');
+    }
+
+    public function testATeammateWhoSeesOnlyTheirLeadsSeesOnlyWhatTheySent(): void
+    {
+        $app = $this->currentApp();
+        $person = $this->personWithCellphone('+18095550615');
+        $mine = $this->communication()
+            ->send($person, 'Mine', channels: ['sms'], from: Sender::user(auth()->user()))
+            ->delivery(ChannelTypeEnum::SMS);
+        $this->send($person);
+
+        $rep = Mockery::mock(auth()->user())->makePartial();
+        $rep->shouldReceive('isAdmin')->andReturn(false);
+        $this->actingAs($rep, 'api');
+        $app->set(LeadFilterEnum::FITTER_BY_USER->value, 1);
+
+        try {
+            $seen = $this->graphQL('
+                query ($people: ID) { communicationDeliveries(people_id: $people) { data { id } } }
+            ', ['people' => $person->getId()])->assertSuccessful()->json('data.communicationDeliveries.data');
+        } finally {
+            $app->del(LeadFilterEnum::FITTER_BY_USER->value);
+        }
+
+        $this->assertSame([(string) $mine->getId()], array_column($seen, 'id'));
     }
 
     public function testTheBackfillRebuildsOutcomesAndCampaignsFromWhatIsStored(): void

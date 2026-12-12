@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Analytics\DataTransferObject\AnalyticsRequest;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryOnMessageAction;
 use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
@@ -19,7 +20,9 @@ use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Models\BaseModel;
 use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
+use Kanvas\Communication\Reports\Models\DailyStat;
 use Kanvas\Communication\Support\TransportManager;
+use Kanvas\Companies\Models\Companies;
 
 /**
  * One channel's attempt at a request. `status` is the outcome callers see; `events_closed_at` is a
@@ -52,6 +55,8 @@ use Kanvas\Communication\Support\TransportManager;
  * @property Carbon|null $unsubscribed_at
  * @property int $open_count
  * @property int $click_count
+ * @property Carbon|null $stats_day the company's own date of `created_at`, the row it counts on in
+ *                                  communication_daily_stats
  */
 class Delivery extends BaseModel
 {
@@ -64,6 +69,18 @@ class Delivery extends BaseModel
     protected $attributes = [
         'is_deleted' => 0,
     ];
+
+    protected static function booted(): void
+    {
+        // The day is fixed when the delivery is made, so every later event counts on the same row.
+        static::saving(static function (Delivery $delivery): void {
+            if ($delivery->stats_day === null || $delivery->isDirty('created_at')) {
+                $delivery->stats_day = $delivery->localDay();
+            }
+        });
+
+        static::saved(static fn (Delivery $delivery) => DailyStat::recordSave($delivery));
+    }
 
     protected function casts(): array
     {
@@ -85,6 +102,7 @@ class Delivery extends BaseModel
             'unsubscribed_at' => 'datetime',
             'open_count' => 'integer',
             'click_count' => 'integer',
+            'stats_day' => 'date',
         ];
     }
 
@@ -119,7 +137,7 @@ class Delivery extends BaseModel
 
     /**
      * Narrowed through its request, inside this database: the request carries the person, lead,
-     * campaign and sender, and the organizations the person belonged to at the send.
+     * campaign, sender and record, and the organizations the person belonged to at the send.
      */
     public function scopeMatchingReport(Builder $query, ReportFilter $filter): Builder
     {
@@ -139,6 +157,10 @@ class Delivery extends BaseModel
             ->when($filter->campaignsOnly, fn (Builder $q) => $q->whereNotNull('lead_campaigns_id'))
             ->when($filter->userId !== null, fn (Builder $q) => $q->where('users_id', $filter->userId))
             ->when(
+                $filter->entityId !== null,
+                fn (Builder $q) => $q->where('entity_type', $filter->entityType)->where('entity_id', $filter->entityId)
+            )
+            ->when(
                 $filter->organizationId !== null,
                 fn (Builder $q) => $q->whereIn(
                     'id',
@@ -150,6 +172,23 @@ class Delivery extends BaseModel
             );
 
         return $query->whereIn($this->qualifyColumn('request_id'), $requests);
+    }
+
+    private function localDay(): string
+    {
+        return self::dayOn($this->created_at ?? Carbon::now(), $this->company);
+    }
+
+    /**
+     * The company's own date of a moment, on the clock its reports read.
+     */
+    public static function dayOn(CarbonInterface $at, ?Companies $company): string
+    {
+        $timezone = $company !== null
+            ? AnalyticsRequest::timezoneFor([], $company)
+            : (string) (config('app.timezone') ?? 'UTC');
+
+        return $at->copy()->setTimezone($timezone)->toDateString();
     }
 
     /**

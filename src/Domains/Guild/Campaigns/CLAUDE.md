@@ -48,9 +48,10 @@ recipient rows, and writes no history on the person. Any other address is `denie
 ## What became of the sends
 
 `sent_count` / `failed_count` / `skipped_count` / `opened_count` are the job's and the Mailgun open's
-counters. Delivered, clicked and bounced are not copied here: `LeadCampaign.delivery_stats` and
-`LeadCampaignRecipient.delivery` read the Communication ledger, which knows the campaign through
-`communication_requests.lead_campaigns_id` (see `src/Domains/Communication/CLAUDE.md`, "Reports").
+counters. Delivered, clicked and bounced are not copied here: `LeadCampaign.delivery_stats` reads
+Communication's daily totals and `LeadCampaignRecipient.delivery` its ledger (one query per page of
+recipients), both knowing the campaign through `communication_requests.lead_campaigns_id` (see
+`src/Domains/Communication/CLAUDE.md`, "Reports").
 A send that should count toward a campaign must reach the ledger with its slot: `SendMessageToLeadAction`
 passes it as `Tracking` on every channel, `SendEmailToPeopleAction` through `EmailOptions`.
 

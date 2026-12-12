@@ -6,8 +6,11 @@ namespace Kanvas\Communication\Messages\Models;
 
 use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Support\Carbon;
 use Kanvas\Communication\Messages\Enums\OperationKindEnum;
 use Kanvas\Communication\Models\BaseModel;
 use Kanvas\Guild\Campaigns\Models\Campaign;
@@ -32,8 +35,12 @@ use Kanvas\Guild\Leads\Models\Lead;
  * @property int|null $campaign_recipient_id
  * @property int|null $leads_id
  * @property int|null $lead_campaigns_id
+ * @property string|null $entity_type
+ * @property int|null $entity_id
+ * @property Carbon|null $organizations_recorded_at set at the send, even when the person was in none
  * @property Lead|null $lead
  * @property Campaign|null $campaign
+ * @property Model|null $entity
  */
 class Request extends BaseModel
 {
@@ -53,6 +60,7 @@ class Request extends BaseModel
             'sender' => Json::class,
             'channels' => Json::class,
             'is_deleted' => 'boolean',
+            'organizations_recorded_at' => 'datetime',
         ];
     }
 
@@ -74,5 +82,13 @@ class Request extends BaseModel
     public function campaign(): BelongsTo
     {
         return $this->belongsTo(Campaign::class, 'lead_campaigns_id');
+    }
+
+    /**
+     * The record the send concerns, on its own database: no foreign key, as with `leads_id`.
+     */
+    public function entity(): MorphTo
+    {
+        return $this->morphTo('entity', 'entity_type', 'entity_id');
     }
 }

@@ -28,6 +28,7 @@ final class PeopleEmailStatusLedgerTest extends TestCase
         $this->assertSame(1, $person->markEmailVerified($email));
         $this->assertSame(0, $person->markEmailVerified($email), 'already verified, nothing changed');
         $this->assertSame(1, $person->markEmailBounced($email));
+        $this->assertSame(1, $person->markEmailBounced($email), 'a second bounce moves the date');
 
         $events = Event::query()
             ->where('source_entity_type', People::class)
@@ -36,7 +37,7 @@ final class PeopleEmailStatusLedgerTest extends TestCase
             ->orderBy('id')
             ->get();
 
-        $this->assertSame(['verified', 'bounced'], $events->pluck('payload.status')->all());
+        $this->assertSame(['verified', 'bounced'], $events->pluck('payload.status')->all(), 'one entry per change');
         $this->assertSame([$contact->getId()], $events->first()->payload['contact_ids']);
     }
 }
