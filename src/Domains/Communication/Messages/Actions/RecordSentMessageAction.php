@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Messages\Actions;
 
-use Illuminate\Database\Eloquent\Model;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\ConversationRef;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
@@ -19,6 +18,7 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\AiChatMessagePayload;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
+use Kanvas\Social\Messages\Models\AppModuleMessage;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Users\Models\Users;
@@ -46,10 +46,13 @@ final class RecordSentMessageAction
             $message = $this->stampFiledMessage((int) $filedId, $conversation->thread);
 
             if ($request->leads_id === null) {
-                $filedOn = $message->entity(Lead::class);
+                // The link's id, not the lead: one deleted since it was filed still names the send.
+                $filedOn = $message->appModuleMessages
+                    ->first(fn (AppModuleMessage $link): bool => $link->hasEntityOfClass(Lead::class))
+                    ?->entity_id;
                 $this->stampLead(
                     $request,
-                    $filedOn ?? ($request->people !== null ? $this->leadFor($request->people) : null)
+                    $filedOn ?? ($request->people !== null ? $this->leadFor($request->people)?->getId() : null)
                 );
             }
 
@@ -95,7 +98,7 @@ final class RecordSentMessageAction
         $lead = $request->people !== null ? $this->leadFor($request->people) : null;
 
         if ($request->leads_id === null) {
-            $this->stampLead($request, $lead);
+            $this->stampLead($request, $lead?->getId());
         }
 
         // The person first, as an inbound message is filed: an unqualified entity() reads the first link.
@@ -130,10 +133,10 @@ final class RecordSentMessageAction
     /**
      * A send that named no lead (an agent's text, a reply) is reported under the one it is filed on.
      */
-    private function stampLead(Request $request, ?Model $lead): void
+    private function stampLead(Request $request, int|string|null $leadId): void
     {
-        if ($lead instanceof Lead) {
-            $request->forceFill(['leads_id' => $lead->getId()])->saveOrFail();
+        if ($leadId !== null) {
+            $request->forceFill(['leads_id' => (int) $leadId])->saveOrFail();
         }
     }
 

@@ -89,6 +89,8 @@ class CommunicationReportQuery
      */
     public function campaign(Campaign $campaign): array
     {
+        $ctx = $this->actingContext();
+
         return new BuildCommunicationStatsAction(
             app: $campaign->app,
             company: $campaign->company,
@@ -98,7 +100,7 @@ class CommunicationReportQuery
                 bucket: AnalyticsBucketEnum::MONTH,
                 timezone: AnalyticsRequest::timezoneFor([], $campaign->company),
             ),
-            filter: new ReportFilter(campaignId: $campaign->getId()),
+            filter: $this->visibleTo($ctx, new ReportFilter(campaignId: $campaign->getId())),
             comparePrevious: false,
         )->execute();
     }
@@ -109,9 +111,11 @@ class CommunicationReportQuery
         GraphQLContext $context,
         ResolveInfo $info
     ): Deferred {
+        $onlySentBy = $this->visibleTo($this->actingContext(), new ReportFilter())->userId;
+
         return BatchLoaderRegistry::instance(
             $info->path,
-            static fn (): CampaignRecipientDeliveryLoader => new CampaignRecipientDeliveryLoader()
+            static fn (): CampaignRecipientDeliveryLoader => new CampaignRecipientDeliveryLoader($onlySentBy)
         )->load($recipient);
     }
 

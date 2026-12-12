@@ -122,11 +122,11 @@ class GetMessageUsageReportTool extends Tool
         ?string $channel = null,
         ?string $from = null,
         ?string $to = null,
+        ?int $tenant_company_id = null,
         ?int $people_id = null,
         ?int $organization_id = null,
         ?int $lead_id = null,
         ?int $campaign_id = null,
-        ?int $tenant_company_id = null,
     ): array {
         if (($refusal = $this->narrowReadScope($tenant_company_id)) !== null) {
             return $refusal;

@@ -221,18 +221,26 @@ on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `compl
   quote; an email's `EmailOptions` lead and slot stand in otherwise. A model that wants its sends uses
   `Concerns/HasCommunicationRequests`; reports name it by its key in `communication.report_entities`.
 - **Daily totals.** `communication_daily_stats` holds one row per company, day, channel and campaign.
-  `Delivery`'s `saved` hook moves the delivery's share in the same transaction as the write
-  (`DailyStat::recordSave()`); a write that bypasses the model must call `DailyStat::recordUpdate()`
-  (only `RetryDeliveryAction` does). `stats_day` is the company's date at creation, so every later
-  event lands on the same row. `DailyStat::counts()` is the one definition of each counter: the
-  running totals, the live count (`AnalyticsCount` as SQL) and `communication:rebuild-daily-stats` all
-  read it. `failed` is only a send that never left; a failure after the provider took it is a bounce.
-- `BuildCommunicationStatsAction` reads the totals for a company's own report on its own clock;
-  narrowed to a person, organization, lead, teammate or record, it counts the deliveries through
-  `Delivery::scopeMatchingReport(ReportFilter)`, the filter the history list uses too. Campaign
-  counts are read from here, never copied onto the campaign.
+  A delivery write never updates those rows: its `created` / `updated` hooks insert the change as a
+  new row in `communication_daily_stat_changes`, in the same transaction (`DailyStat::recordCreated()`
+  / `recordUpdated()`). Every send of a company and day updating one shared row is what deadlocked.
+  `communication:fold-daily-stats` (every minute, one worker) moves the changes in; a report reads
+  both tables, so it is exact between folds. A write that bypasses the model calls
+  `DailyStat::recordUpdate()` (`RetryDeliveryAction`, `SetConnectionEnabledAction::skipPending()`).
+  The rebuild reads deliveries without locking them, so a send being accepted never waits on it.
+- `stats_day` is the company's date at creation, so every later event lands on the same row. A
+  company that changes its timezone keeps old days on the old clock until a rebuild with the days
+  recomputed. `DailyStat::counts()` is the one definition of each counter: the changes, the live count
+  (`AnalyticsCount` as SQL) and the rebuild all read it. `failed` is only a send that never left; a
+  failure after the provider took it is a bounce.
+- `BuildCommunicationStatsAction` reads the totals for a company's own report over whole days on its
+  own clock (or a campaign's lifetime); narrowed to a person, organization, lead, teammate or record,
+  it counts the deliveries through `Delivery::scopeMatchingReport(ReportFilter)`, the filter the
+  history list uses too. The period before is the same number of whole days. Campaign counts are read
+  from here, never copied onto the campaign.
 - In an app that shows each user only some leads (`LeadFilterEnum::narrowsLeadsPerUser()`), a teammate
-  who is not an admin sees only the sends they made, in the history and in the stats.
+  who is not an admin sees only the sends they made: in the history, the stats, a campaign's
+  `delivery_stats` and its recipients' `delivery`.
 - A contact's email status changing (verified, bounced) is one `guild.people.email_status` ledger entry
   on the person; a repeat of the same status writes none, and the per-email events stay on the delivery.
 

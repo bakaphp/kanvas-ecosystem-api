@@ -233,6 +233,21 @@ final class CommunicationReportsTest extends TestCase
         $this->assertSame(1, $stats['total']);
     }
 
+    public function testThePeriodBeforeADayWithAClockChangeIsTheDayBefore(): void
+    {
+        $this->companyOnClock('America/New_York');
+        $person = $this->personWithCellphone('+18095550617');
+        $this->sendOn($person, '2026-10-30 16:00:00');
+        $this->sendOn($person, '2026-10-31 16:00:00');
+
+        // 1 November 2026 is 25 hours long in New York.
+        $stats = $this->graphQL(self::STATS, ['from' => '2026-11-01', 'to' => '2026-11-01'])
+            ->assertSuccessful()
+            ->json('data.communicationStats');
+
+        $this->assertSame(1, $stats['previous']['sent'], 'only 31 October');
+    }
+
     public function testACampaignMadeLateInTheCompanysDayCountsItsFirstSends(): void
     {
         $this->companyOnClock('America/Santo_Domingo');
@@ -341,6 +356,9 @@ final class CommunicationReportsTest extends TestCase
             ->delivery(ChannelTypeEnum::SMS);
         $this->send($person);
 
+        $recipient = $this->campaignRecipient($person);
+        $this->send($person, new Tracking(campaignRecipientId: $recipient->getId()));
+
         $rep = Mockery::mock(auth()->user())->makePartial();
         $rep->shouldReceive('isAdmin')->andReturn(false);
         $this->actingAs($rep, 'api');
@@ -350,11 +368,19 @@ final class CommunicationReportsTest extends TestCase
             $seen = $this->graphQL('
                 query ($people: ID) { communicationDeliveries(people_id: $people) { data { id } } }
             ', ['people' => $person->getId()])->assertSuccessful()->json('data.communicationDeliveries.data');
+            $campaign = $this->graphQL('
+                query ($id: Mixed) {
+                    leadCampaigns(where: { column: ID, operator: EQ, value: $id }) {
+                        data { delivery_stats { total } recipients { data { delivery { status } } } }
+                    }
+                }', ['id' => $recipient->lead_campaigns_id])->assertSuccessful()->json('data.leadCampaigns.data.0');
         } finally {
             $app->del(LeadFilterEnum::FITTER_BY_USER->value);
         }
 
         $this->assertSame([(string) $mine->getId()], array_column($seen, 'id'));
+        $this->assertSame(0, $campaign['delivery_stats']['total'], 'the campaign was sent by someone else');
+        $this->assertNull($campaign['recipients']['data'][0]['delivery']);
     }
 
     public function testTheBackfillRebuildsOutcomesAndCampaignsFromWhatIsStored(): void

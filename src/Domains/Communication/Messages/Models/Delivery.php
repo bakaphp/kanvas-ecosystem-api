@@ -79,7 +79,8 @@ class Delivery extends BaseModel
             }
         });
 
-        static::saved(static fn (Delivery $delivery) => DailyStat::recordSave($delivery));
+        static::created(static fn (Delivery $delivery) => DailyStat::recordCreated($delivery));
+        static::updated(static fn (Delivery $delivery) => DailyStat::recordUpdated($delivery));
     }
 
     protected function casts(): array

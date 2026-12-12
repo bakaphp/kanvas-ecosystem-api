@@ -9,6 +9,7 @@ use Kanvas\Communication\Connections\Jobs\EnsureCommunicationSetupJob;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Reports\Models\DailyStat;
 
 /**
  * The person's On/Off. Off cancels what is queued; On moves the activation version, so anything
@@ -64,13 +65,29 @@ final class SetConnectionEnabledAction
      */
     public static function skipPending(array $connectionIds, string $reason): void
     {
-        Delivery::query()
-            ->whereIn('connection_id', $connectionIds)
-            ->where('status', DeliveryStatusEnum::PENDING->value)
-            ->update([
-                'status' => DeliveryStatusEnum::SKIPPED->value,
-                'error_code' => $reason,
-                'events_closed_at' => now(),
-            ]);
+        $changes = [
+            'status' => DeliveryStatusEnum::SKIPPED->value,
+            'error_code' => $reason,
+            'events_closed_at' => now(),
+        ];
+
+        DB::connection('workflow')->transaction(static function () use ($connectionIds, $changes): void {
+            $pending = Delivery::query()
+                ->whereIn('connection_id', $connectionIds)
+                ->where('status', DeliveryStatusEnum::PENDING->value)
+                ->lockForUpdate()
+                ->get();
+
+            if ($pending->isEmpty()) {
+                return;
+            }
+
+            Delivery::query()->whereKey($pending->modelKeys())->update($changes);
+
+            // The bulk update bypasses the model, so each skip is counted here.
+            foreach ($pending as $delivery) {
+                DailyStat::recordUpdate($delivery, $changes);
+            }
+        });
     }
 }

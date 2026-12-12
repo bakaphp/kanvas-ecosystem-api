@@ -8,16 +8,22 @@ use BackedEnum;
 use Baka\Traits\KanvasModelTrait;
 use Carbon\CarbonInterface;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\DataTransferObject\AnalyticsCount;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
 
 /**
  * How a company's sends went on one of its days, per channel and campaign (`lead_campaigns_id` 0 for
- * a send outside one). Kept up to date in the same transaction as each delivery write, so a report
- * sums a few rows instead of counting every delivery. `communication:rebuild-daily-stats` recounts it.
+ * a send outside one), so a report sums a few rows instead of counting every delivery.
+ *
+ * A delivery write never touches these rows: it inserts its change as a new `DailyStatChange` in its
+ * own transaction, because every send of a company and day would otherwise wait on one row, and two
+ * of them deadlock. `fold()` moves the changes in every minute; a report reads both tables.
  *
  * @property int $apps_id
  * @property int $companies_id
@@ -28,12 +34,6 @@ use Kanvas\Communication\Messages\Models\Delivery;
 class DailyStat extends Model
 {
     use KanvasModelTrait;
-
-    protected $connection = 'workflow';
-
-    protected $table = 'communication_daily_stats';
-
-    public $timestamps = false;
 
     public const array COUNTERS = [
         'total',
@@ -47,6 +47,19 @@ class DailyStat extends Model
         'failed',
         'skipped',
     ];
+
+    /**
+     * Held by the fold and the rebuild, the only two writers of this table.
+     */
+    private const string LOCK = 'communication:daily-stats';
+
+    private const int FOLD_BATCH = 5000;
+
+    public $timestamps = false;
+
+    protected $connection = 'workflow';
+
+    protected $table = 'communication_daily_stats';
 
     /**
      * What each counter counts on a delivery, beside `total`. A failure the provider reported after
@@ -70,46 +83,32 @@ class DailyStat extends Model
     }
 
     /**
-     * Recounts a company's rows from its deliveries, replacing what was there. The same definitions as
-     * the running totals (`counts()`), read as SQL.
+     * The rows of one company's report, in this table or in the changes not folded yet.
      */
-    public static function rebuildCompany(int $companyId): void
-    {
-        $selects = ['COUNT(*)'];
-        $bindings = [];
-
-        foreach (self::counts() as $count) {
-            $condition = $count->condition('d');
-            $selects[] = 'COUNT(CASE WHEN ' . $condition['sql'] . ' THEN 1 END)';
-            $bindings = [...$bindings, ...$condition['bindings']];
-        }
-
-        $campaign = 'COALESCE(r.lead_campaigns_id, 0)';
-
-        DB::connection('workflow')->transaction(function () use ($companyId, $selects, $bindings, $campaign): void {
-            DB::connection('workflow')->table('communication_daily_stats')->where('companies_id', $companyId)->delete();
-
-            DB::connection('workflow')->statement(
-                'INSERT INTO communication_daily_stats (apps_id, companies_id, day, channel, lead_campaigns_id, '
-                . implode(', ', self::COUNTERS) . ', updated_at) '
-                . 'SELECT d.apps_id, d.companies_id, d.stats_day, d.channel, ' . $campaign . ', '
-                . implode(', ', $selects) . ', ? '
-                . 'FROM communication_deliveries d LEFT JOIN communication_requests r ON r.id = d.request_id '
-                . 'WHERE d.companies_id = ? AND d.is_deleted = 0 AND d.stats_day IS NOT NULL '
-                . 'GROUP BY d.apps_id, d.companies_id, d.stats_day, d.channel, ' . $campaign,
-                [...$bindings, now(), $companyId]
-            );
-        });
+    public function scopeInReport(
+        Builder $query,
+        int $appId,
+        int $companyId,
+        ReportFilter $filter
+    ): Builder {
+        return $query
+            ->fromApp($appId)
+            ->fromCompany($companyId)
+            ->when($filter->channel !== null, fn (Builder $q) => $q->where('channel', $filter->channel->value))
+            ->when($filter->campaignId !== null, fn (Builder $q) => $q->where('lead_campaigns_id', $filter->campaignId))
+            ->when($filter->campaignsOnly, fn (Builder $q) => $q->where('lead_campaigns_id', '>', 0));
     }
 
-    /**
-     * Moves the delivery's share from what it was before this save to what it is now.
-     */
-    public static function recordSave(Delivery $delivery): void
+    public static function recordCreated(Delivery $delivery): void
+    {
+        self::move($delivery, null, static fn (string $column): mixed => $delivery->getAttribute($column));
+    }
+
+    public static function recordUpdated(Delivery $delivery): void
     {
         self::move(
             $delivery,
-            $delivery->wasRecentlyCreated ? null : static fn (string $column): mixed => $delivery->getOriginal($column),
+            static fn (string $column): mixed => $delivery->getOriginal($column),
             static fn (string $column): mixed => $delivery->getAttribute($column)
         );
     }
@@ -128,6 +127,120 @@ class DailyStat extends Model
             static fn (string $column): mixed => array_key_exists($column, $changes)
                 ? $changes[$column]
                 : $delivery->getAttribute($column)
+        );
+    }
+
+    /**
+     * Adds the changes written so far into this table, and removes them.
+     *
+     * @return int the changes folded
+     */
+    public static function fold(): int
+    {
+        return (int) Cache::lock(self::LOCK, 600)->block(60, static function (): int {
+            $folded = 0;
+
+            do {
+                $batch = DB::connection('workflow')->transaction(static function (): int {
+                    $ids = DailyStatChange::query()->orderBy('id')->limit(self::FOLD_BATCH)->pluck('id')->all();
+
+                    if ($ids !== []) {
+                        self::addChanges($ids);
+                        DailyStatChange::query()->whereKey($ids)->delete();
+                    }
+
+                    return count($ids);
+                });
+
+                $folded += $batch;
+            } while ($batch === self::FOLD_BATCH);
+
+            return $folded;
+        });
+    }
+
+    /**
+     * Recounts a company's rows from its deliveries. The recount, and the changes it already covers,
+     * are read from one snapshot, without locking a delivery: a send being accepted never waits on it.
+     */
+    public static function rebuildCompany(int $companyId): void
+    {
+        Cache::lock(self::LOCK, 600)->block(60, static function () use ($companyId): void {
+            $db = DB::connection('workflow');
+
+            // One snapshot for both reads. Only settable outside a transaction (a test's own).
+            if ($db->transactionLevel() === 0) {
+                $db->statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            }
+
+            $db->transaction(static function () use ($db, $companyId): void {
+                $covered = DailyStatChange::query()->where('companies_id', $companyId)->pluck('id')->all();
+                $rows = self::recount($companyId);
+
+                self::query()->where('companies_id', $companyId)->delete();
+
+                foreach (array_chunk($covered, self::FOLD_BATCH) as $ids) {
+                    DailyStatChange::query()->whereKey($ids)->delete();
+                }
+
+                foreach (array_chunk($rows, 1000) as $chunk) {
+                    $db->table('communication_daily_stats')->insert($chunk);
+                }
+            });
+        });
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private static function recount(int $companyId): array
+    {
+        $selects = ['COUNT(*) as `total`'];
+        $bindings = [];
+
+        foreach (self::counts() as $key => $count) {
+            $condition = $count->condition('d');
+            $selects[] = 'COUNT(CASE WHEN ' . $condition['sql'] . ' THEN 1 END) as `' . $key . '`';
+            $bindings = [...$bindings, ...$condition['bindings']];
+        }
+
+        $campaign = 'COALESCE(r.lead_campaigns_id, 0)';
+        $now = now();
+
+        $rows = DB::connection('workflow')->select(
+            'SELECT d.apps_id, d.companies_id, d.stats_day as day, d.channel, ' . $campaign . ' as lead_campaigns_id, '
+            . implode(', ', $selects)
+            . ' FROM communication_deliveries d LEFT JOIN communication_requests r ON r.id = d.request_id'
+            . ' WHERE d.companies_id = ? AND d.is_deleted = 0 AND d.stats_day IS NOT NULL'
+            . ' GROUP BY d.apps_id, d.companies_id, d.stats_day, d.channel, ' . $campaign,
+            [...$bindings, $companyId]
+        );
+
+        return array_map(static fn (object $row): array => [...(array) $row, 'updated_at' => $now], $rows);
+    }
+
+    /**
+     * @param list<int> $ids
+     */
+    private static function addChanges(array $ids): void
+    {
+        $columns = implode(', ', self::COUNTERS);
+        $sums = implode(', ', array_map(static fn (string $counter): string => "SUM({$counter})", self::COUNTERS));
+        $increments = implode(', ', array_map(
+            static fn (string $counter): string => "{$counter} = {$counter} + VALUES({$counter})",
+            self::COUNTERS
+        ));
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+
+        // Only the fold writes these rows, under the lock, so nothing else waits on this upsert.
+        DB::connection('workflow')->statement(
+            'INSERT INTO communication_daily_stats (apps_id, companies_id, day, channel, lead_campaigns_id, '
+            . $columns . ', updated_at) '
+            . 'SELECT apps_id, companies_id, day, channel, lead_campaigns_id, ' . $sums . ', ? '
+            . 'FROM communication_daily_stat_changes WHERE id IN (' . $placeholders . ') '
+            . 'GROUP BY apps_id, companies_id, day, channel, lead_campaigns_id '
+            . 'ON DUPLICATE KEY UPDATE ' . $increments . ', updated_at = VALUES(updated_at)',
+            [now(), ...$ids]
         );
     }
 
@@ -165,7 +278,7 @@ class DailyStat extends Model
      *
      * @param Closure(string): mixed $read
      *
-     * @return array{bucket: list<int|string>, counters: list<int>}|null
+     * @return array{bucket: array<string, int|string>, counters: list<int>}|null
      */
     private static function share(Delivery $delivery, Closure $read): ?array
     {
@@ -176,15 +289,14 @@ class DailyStat extends Model
         }
 
         $channel = $read('channel');
-        $channel = $channel instanceof BackedEnum ? $channel->value : (string) $channel;
 
         return [
             'bucket' => [
-                (int) $read('apps_id'),
-                (int) $read('companies_id'),
-                $day instanceof CarbonInterface ? $day->toDateString() : (string) $day,
-                $channel,
-                (int) ($delivery->request?->lead_campaigns_id ?? 0),
+                'apps_id' => (int) $read('apps_id'),
+                'companies_id' => (int) $read('companies_id'),
+                'day' => $day instanceof CarbonInterface ? $day->toDateString() : (string) $day,
+                'channel' => $channel instanceof BackedEnum ? $channel->value : (string) $channel,
+                'lead_campaigns_id' => (int) ($delivery->request?->lead_campaigns_id ?? 0),
             ],
             'counters' => [
                 1,
@@ -197,7 +309,7 @@ class DailyStat extends Model
     }
 
     /**
-     * @param list<int|string> $bucket
+     * @param array<string, int|string> $bucket
      * @param list<int> $counters in COUNTERS order
      */
     private static function add(array $bucket, array $counters): void
@@ -206,18 +318,10 @@ class DailyStat extends Model
             return;
         }
 
-        $columns = implode(', ', self::COUNTERS);
-        $placeholders = implode(', ', array_fill(0, count(self::COUNTERS), '?'));
-        $increments = implode(', ', array_map(
-            static fn (string $counter): string => "{$counter} = {$counter} + VALUES({$counter})",
-            self::COUNTERS
-        ));
-
-        DB::connection('workflow')->statement(
-            'INSERT INTO communication_daily_stats (apps_id, companies_id, day, channel, lead_campaigns_id, '
-            . $columns . ', updated_at) VALUES (?, ?, ?, ?, ?, ' . $placeholders . ', ?) '
-            . 'ON DUPLICATE KEY UPDATE ' . $increments . ', updated_at = VALUES(updated_at)',
-            [...$bucket, ...$counters, now()]
-        );
+        DB::connection('workflow')->table('communication_daily_stat_changes')->insert([
+            ...$bucket,
+            ...array_combine(self::COUNTERS, $counters),
+            'updated_at' => now(),
+        ]);
     }
 }

@@ -7,6 +7,7 @@ namespace Kanvas\Communication\Reports\Actions;
 use Baka\Contracts\AppInterface;
 use Baka\Support\Number;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\Actions\BuildAnalyticsAction;
 use Kanvas\Analytics\DataTransferObject\AnalyticsGroupBy;
 use Kanvas\Analytics\DataTransferObject\AnalyticsRequest;
@@ -15,6 +16,7 @@ use Kanvas\Analytics\Support\Sql;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
 use Kanvas\Communication\Reports\Models\DailyStat;
+use Kanvas\Communication\Reports\Models\DailyStatChange;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 
@@ -22,8 +24,8 @@ use Kanvas\Companies\Support\CompanyScope;
  * How a set of sends went, by the day each was sent: one row per delivery, so a message sent on two
  * channels counts twice. `sent` is what a provider took; every rate is over what it could apply to.
  *
- * A company's own report reads the daily totals; one narrowed to a person, an organization, a lead,
- * a teammate or a record, or read on another clock, counts the deliveries themselves.
+ * A company's own report over whole days reads the daily totals; one narrowed to a person, an
+ * organization, a lead, a teammate or a record, or read on another clock, counts the deliveries.
  */
 final class BuildCommunicationStatsAction
 {
@@ -72,13 +74,22 @@ final class BuildCommunicationStatsAction
     }
 
     /**
-     * The totals hold the company's own days, so another clock or a group of companies counts live.
+     * The totals hold the company's own whole days. Another clock, a group of companies, or a range
+     * that cuts a day counts live; a campaign's lifetime starts mid-day but none of its sends is older.
      */
     private function readsTotals(AnalyticsRequest $request): bool
     {
-        return $this->company instanceof Companies
-            && $this->filter->readsFromTotals()
-            && $request->timezone === AnalyticsRequest::timezoneFor([], $this->company);
+        if (! $this->company instanceof Companies
+            || ! $this->filter->readsFromTotals()
+            || $request->timezone !== AnalyticsRequest::timezoneFor([], $this->company)) {
+            return false;
+        }
+
+        $from = $request->from->copy()->setTimezone($request->timezone);
+        $to = $request->to->copy()->setTimezone($request->timezone);
+
+        return $this->filter->campaignId !== null
+            || ($from->eq($from->copy()->startOfDay()) && $to->format('H:i:s') === '23:59:59');
     }
 
     /**
@@ -105,24 +116,24 @@ final class BuildCommunicationStatsAction
     }
 
     /**
-     * Whole days on the company's clock. A campaign's range starts when it was made, mid-day, which
-     * counts the same: none of its sends is older than the campaign.
+     * The folded totals plus the changes not folded yet, for whole days on the company's clock.
      *
      * @return array{count: int, counts: array<string, int>, periods: list<array>, by_channel: list<array>}
      */
     private function fromTotals(AnalyticsRequest $request): array
     {
-        $filter = $this->filter;
-        $query = DailyStat::query()
-            ->fromApp($this->app->getId())
-            ->fromCompany($this->company->getId())
-            ->whereBetween('day', [
-                $request->from->copy()->setTimezone($request->timezone)->toDateString(),
-                $request->to->copy()->setTimezone($request->timezone)->toDateString(),
-            ])
-            ->when($filter->channel !== null, fn (Builder $q) => $q->where('channel', $filter->channel->value))
-            ->when($filter->campaignId !== null, fn (Builder $q) => $q->where('lead_campaigns_id', $filter->campaignId))
-            ->when($filter->campaignsOnly, fn (Builder $q) => $q->where('lead_campaigns_id', '>', 0));
+        $days = [
+            $request->from->copy()->setTimezone($request->timezone)->toDateString(),
+            $request->to->copy()->setTimezone($request->timezone)->toDateString(),
+        ];
+        $rows = fn (string $model) => $model::query()
+            ->inReport($this->app->getId(), $this->company->getId(), $this->filter)
+            ->whereBetween('day', $days)
+            ->select(['day', 'channel', ...DailyStat::COUNTERS])
+            ->toBase();
+        $source = DB::connection('workflow')
+            ->query()
+            ->fromSub($rows(DailyStat::class)->unionAll($rows(DailyStatChange::class)), 'totals');
 
         $sums = implode(', ', array_map(
             static fn (string $counter): string => 'SUM(' . Sql::identifier($counter) . ') as '
@@ -130,24 +141,21 @@ final class BuildCommunicationStatsAction
             DailyStat::COUNTERS
         ));
         // The day is already the company's date, so it is bucketed as it is.
-        $period = PeriodFormatter::bucketExpression('day', $request->bucket, '+00:00');
+        $period = PeriodFormatter::bucketExpression('totals.day', $request->bucket, '+00:00');
 
-        $periods = (clone $query)
+        $periods = (clone $source)
             ->selectRaw($period['sql'] . ' as period, ' . $sums, $period['bindings'])
             ->groupBy('period')
             ->orderBy('period')
             ->get()
-            ->map(fn (DailyStat $row): array => [
-                'period' => (string) $row->getAttribute('period'),
-                ...$this->totalsOf($row),
-            ])
+            ->map(fn (object $row): array => ['period' => (string) $row->period, ...$this->totalsOf($row)])
             ->all();
 
-        $channels = $query
+        $channels = $source
             ->selectRaw('channel, ' . $sums)
             ->groupBy('channel')
             ->get()
-            ->map(fn (DailyStat $row): array => ['key' => $row->channel, ...$this->totalsOf($row)])
+            ->map(fn (object $row): array => ['key' => (string) $row->channel, ...$this->totalsOf($row)])
             ->sortByDesc('count')
             ->values()
             ->all();
@@ -171,15 +179,15 @@ final class BuildCommunicationStatsAction
     /**
      * @return array{count: int, counts: array<string, int>}
      */
-    private function totalsOf(DailyStat $row): array
+    private function totalsOf(object $row): array
     {
         $counts = [];
 
         foreach (array_keys(DailyStat::counts()) as $key) {
-            $counts[$key] = (int) $row->getAttribute($key);
+            $counts[$key] = (int) $row->{$key};
         }
 
-        return ['count' => (int) $row->getAttribute('total'), 'counts' => $counts];
+        return ['count' => (int) $row->total, 'counts' => $counts];
     }
 
     /**
@@ -202,15 +210,18 @@ final class BuildCommunicationStatsAction
     }
 
     /**
-     * The same length of time, ending where this one starts.
+     * The same number of days, ending the day before this one starts: counted in days, not seconds,
+     * so a day with a clock change does not shift it by an hour.
      */
     private function previousRequest(): AnalyticsRequest
     {
-        $seconds = $this->request->from->diffInSeconds($this->request->to);
+        $from = $this->request->from->copy()->setTimezone($this->request->timezone)->startOfDay();
+        $to = $this->request->to->copy()->setTimezone($this->request->timezone)->startOfDay();
+        $days = (int) $from->diffInDays($to) + 1;
 
         return new AnalyticsRequest(
-            from: $this->request->from->copy()->subSeconds((int) $seconds + 1),
-            to: $this->request->from->copy()->subSecond(),
+            from: $from->copy()->subDays($days),
+            to: $from->copy()->subDay()->endOfDay(),
             bucket: $this->request->bucket,
             timezone: $this->request->timezone,
         );

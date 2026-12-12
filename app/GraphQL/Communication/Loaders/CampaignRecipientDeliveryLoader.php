@@ -26,6 +26,13 @@ final class CampaignRecipientDeliveryLoader
      */
     private array $loaded = [];
 
+    /**
+     * @param int|null $onlySentBy the teammate whose sends alone this user may see
+     */
+    public function __construct(private readonly ?int $onlySentBy = null)
+    {
+    }
+
     public function load(CampaignRecipient $recipient): Deferred
     {
         $this->pending[$recipient->getId()] = $recipient;
@@ -49,6 +56,10 @@ final class CampaignRecipientDeliveryLoader
             ->join('communication_requests', 'communication_requests.id', '=', 'communication_deliveries.request_id')
             ->whereIn('communication_requests.campaign_recipient_id', array_keys($recipients))
             ->where('communication_deliveries.is_deleted', 0)
+            ->when(
+                $this->onlySentBy !== null,
+                fn ($query) => $query->where('communication_requests.users_id', $this->onlySentBy)
+            )
             ->orderByDesc('communication_deliveries.id')
             ->get();
 

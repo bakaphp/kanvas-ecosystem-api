@@ -6,12 +6,14 @@ namespace Tests\Communication\Reports;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Kanvas\Communication\Connections\Actions\SetConnectionEnabledAction;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\Actions\RetryDeliveryAction;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Reports\Models\DailyStat;
+use Kanvas\Communication\Reports\Models\DailyStatChange;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
@@ -64,6 +66,46 @@ final class DailyTotalsTest extends TestCase
         $this->assertSame(1, array_sum(array_column($running, 'skipped')));
     }
 
+    public function testASendThatNeverLeftIsCountedOnce(): void
+    {
+        $delivery = $this->communication()
+            ->send($this->personWithCellphone('+18095550708'), 'Hello', channels: ['whatsapp'])
+            ->delivery(ChannelTypeEnum::WHATSAPP);
+
+        $this->assertSame(DeliveryStatusEnum::FAILED, $delivery->status);
+        $this->assertSame([1, 1], [
+            array_sum(array_column($this->rows(), 'total')),
+            array_sum(array_column($this->rows(), 'failed')),
+        ]);
+    }
+
+    public function testTurningAConnectionOffCountsTheSendsItSkips(): void
+    {
+        $delivery = $this->send('+18095550709');
+        $delivery->forceFill(['status' => DeliveryStatusEnum::PENDING, 'accepted_at' => null])->saveOrFail();
+
+        SetConnectionEnabledAction::skipPending([(int) $delivery->connection_id], 'connection_disabled');
+
+        $running = $this->rows();
+        DailyStat::rebuildCompany($this->currentCompany()->getId());
+
+        $this->assertSame($running, $this->rows());
+        $this->assertSame(1, array_sum(array_column($running, 'skipped')));
+    }
+
+    public function testFoldingMovesTheChangesIntoTheTotals(): void
+    {
+        $this->send('+18095550710');
+        $companyId = $this->currentCompany()->getId();
+
+        $this->assertTrue(DailyStatChange::query()->where('companies_id', $companyId)->exists());
+
+        DailyStat::fold();
+
+        $this->assertFalse(DailyStatChange::query()->where('companies_id', $companyId)->exists());
+        $this->assertSame(1, array_sum(array_column($this->rows(), 'total')));
+    }
+
     public function testASoftDeletedDeliveryLeavesTheTotals(): void
     {
         $delivery = $this->send('+18095550706');
@@ -112,6 +154,8 @@ final class DailyTotalsTest extends TestCase
      */
     private function rows(): array
     {
+        DailyStat::fold();
+
         return DailyStat::query()
             ->where('companies_id', $this->currentCompany()->getId())
             ->orderBy('day')
