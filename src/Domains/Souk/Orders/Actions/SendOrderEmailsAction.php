@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Connectors\Tookan\Enums\ConfigurationEnum as TookanConfigEnum;
 use Kanvas\Notifications\Models\NotificationTypes;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Notifications\OrderNotification;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
@@ -39,6 +40,12 @@ class SendOrderEmailsAction
         $recipientData = $this->getRecipientData();
 
         if (! $recipientData || ! $recipientData['email']) {
+            return;
+        }
+
+        // provider-/owner- templates go to a company owner's own address, which skips the user check.
+        $staffRecipient = str_starts_with($this->emailTemplate, 'user-') ? null : $this->getNotifiableUser();
+        if ($staffRecipient !== null && ! NotificationRecipients::canReceive($staffRecipient, $this->order->app)) {
             return;
         }
 

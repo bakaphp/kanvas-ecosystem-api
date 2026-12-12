@@ -13,6 +13,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Connectors\Movipass\Notifications\OrdersExportNotification;
 use Kanvas\Filesystem\Services\PdfService;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Souk\Orders\Models\Order;
 
 class GeneratePdfJob implements ShouldQueue
@@ -35,6 +36,10 @@ class GeneratePdfJob implements ShouldQueue
 
     public function handle(): void
     {
+        if (! NotificationRecipients::canReceive($this->user, $this->entity->app)) {
+            return;
+        }
+
         $pdfFile = PdfService::generatePdfFromTemplate(
             $this->entity->app,
             $this->user,

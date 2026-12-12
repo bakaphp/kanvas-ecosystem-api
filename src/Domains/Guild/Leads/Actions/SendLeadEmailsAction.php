@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Notifications\NewLeadNotification;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Notifications\Models\NotificationTypes;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Users\Models\Users;
 
@@ -40,6 +41,10 @@ class SendLeadEmailsAction
 
         if ($notificationMode->shouldNotifyAgents()) {
             foreach ($users as $user) {
+                if (! NotificationRecipients::canReceive($user, $this->lead->app)) {
+                    continue;
+                }
+
                 $this->safeSend(
                     $user,
                     $userTemplate,

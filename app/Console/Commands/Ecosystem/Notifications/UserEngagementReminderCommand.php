@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\UsersAssociatedApps;
 
@@ -48,6 +49,10 @@ class UserEngagementReminderCommand extends Command
             ->chunk(100, function ($users) use ($app) {
                 $users = UsersAssociatedApps::hydrate($users->toArray());
                 foreach ($users as $user) {
+                    if ($user->user === null || ! NotificationRecipients::canReceive($user->user, $app)) {
+                        continue;
+                    }
+
                     $this->sendEmail($user, $app);
                 }
             });

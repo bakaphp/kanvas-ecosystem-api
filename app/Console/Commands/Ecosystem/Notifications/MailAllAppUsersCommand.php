@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\Users;
 
@@ -154,12 +155,13 @@ class MailAllAppUsersCommand extends Command
                 foreach ($users as $user) {
                     try {
                         $userModelEntity = Users::getByEmail($user->email);
-                        $this->sendEmailToUser($userModelEntity, $emailTemplateName, $emailSubject);
-                        $successCount++;
+                        if (NotificationRecipients::canReceive($userModelEntity, $app)) {
+                            $this->sendEmailToUser($userModelEntity, $emailTemplateName, $emailSubject);
+                            $successCount++;
 
-                        // Only log detailed success if verbose
-                        if ($this->getOutput()->isVerbose()) {
-                            $this->info('Email successfully sent to: ' . $user->users_id . ' on app: ' . $app->getId());
+                            if ($this->getOutput()->isVerbose()) {
+                                $this->info('Email successfully sent to: ' . $user->users_id . ' on app: ' . $app->getId());
+                            }
                         }
                     } catch (Exception $e) {
                         $failCount++;
