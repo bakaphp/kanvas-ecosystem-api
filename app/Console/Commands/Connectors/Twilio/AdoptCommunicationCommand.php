@@ -6,14 +6,17 @@ namespace App\Console\Commands\Connectors\Twilio;
 
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Connections\Actions\EnsureProviderIntegrationAction;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Models\CompaniesSettings;
 use Kanvas\Connectors\Twilio\Client;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 
 /**
  * One-off for the cutover: a company whose Twilio credentials and sending number were saved as
@@ -85,6 +88,21 @@ class AdoptCommunicationCommand extends Command
             return 'skipped (no Twilio credentials of its own)';
         }
 
+        $sharedWith = $this->companiesSharingMessagingService($company);
+
+        // A service's inbound URL is one for every number in it: setting this company up would take
+        // the other companies' texts.
+        if ($sharedWith !== []) {
+            return sprintf(
+                'skipped (Messaging Service shared with company %s; decide by hand)',
+                implode(', ', $sharedWith)
+            );
+        }
+
+        if ($this->wasDisconnected($app, $company)) {
+            return 'skipped (Twilio was disconnected for this company)';
+        }
+
         if ($this->option('dry-run')) {
             return 'would adopt';
         }
@@ -99,5 +117,40 @@ class AdoptCommunicationCommand extends Command
         return $row === null
             ? 'skipped (no Twilio integration in the catalog, or no region)'
             : 'integration=' . $row->getId();
+    }
+
+    /**
+     * @return list<int>
+     */
+    private function companiesSharingMessagingService(Companies $company): array
+    {
+        $serviceSid = trim((string) $company->get(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value));
+
+        if ($serviceSid === '') {
+            return [];
+        }
+
+        return CompaniesSettings::query()
+            ->where('name', ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value)
+            ->where('value', $serviceSid)
+            ->where('companies_id', '!=', $company->getId())
+            ->pluck('companies_id')
+            ->map(fn (mixed $id): int => (int) $id)
+            ->all();
+    }
+
+    /**
+     * Someone removed the integration on purpose. Its row is still there, deleted, and creating one
+     * would hand that row back untouched, which setup never reads.
+     */
+    private function wasDisconnected(Apps $app, Companies $company): bool
+    {
+        $rows = IntegrationsCompany::query()
+            ->fromApp($app)
+            ->fromCompany($company->getId())
+            ->whereHas('integration', fn (Builder $query) => $query->where('handler', TwilioHandlers::class))
+            ->get(['is_deleted']);
+
+        return $rows->isNotEmpty() && $rows->every(fn (IntegrationsCompany $row): bool => (bool) $row->is_deleted);
     }
 }

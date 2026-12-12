@@ -53,7 +53,7 @@ final class AdoptCommunicationCommandTest extends TestCase
             ->fromApp($this->originalApp)
             ->fromCompany($this->company->getId())
             ->where('integrations_id', $this->twilio->getId())
-            ->update(['is_deleted' => 1]);
+            ->delete();
 
         $this->company->set(ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER->value, self::OUR_NUMBER);
     }
@@ -66,6 +66,7 @@ final class AdoptCommunicationCommandTest extends TestCase
             ConfigurationEnum::TWILIO_ACCOUNT_SID,
             ConfigurationEnum::TWILIO_AUTH_TOKEN,
             ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER,
+            ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID,
         ] as $key) {
             $this->company->del($key->value);
         }
@@ -102,6 +103,46 @@ final class AdoptCommunicationCommandTest extends TestCase
         $this->adopt()->expectsOutputToContain('skipped (no Twilio credentials of its own)')->assertSuccessful();
 
         $this->assertSame(0, $this->twilioRows());
+    }
+
+    public function testACompanySharingItsMessagingServiceIsLeftForAPersonToDecide(): void
+    {
+        $this->withOwnAccount();
+        $serviceSid = 'MG' . bin2hex(random_bytes(16));
+        $other = Companies::factory()->create();
+        $this->company->set(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value, $serviceSid);
+        $other->set(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value, $serviceSid);
+
+        try {
+            $this->adopt()
+                ->expectsOutputToContain('Messaging Service shared with company ' . $other->getId())
+                ->assertSuccessful();
+        } finally {
+            $other->del(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value);
+        }
+
+        $this->assertSame(0, $this->twilioRows());
+    }
+
+    public function testACompanyThatDisconnectedTwilioIsNotReportedAsAdopted(): void
+    {
+        $this->withOwnAccount();
+        $this->adopt()->assertSuccessful();
+        IntegrationsCompany::query()
+            ->fromApp($this->originalApp)
+            ->fromCompany($this->company->getId())
+            ->where('integrations_id', $this->twilio->getId())
+            ->update(['is_deleted' => 1]);
+
+        $this->adopt()->expectsOutputToContain('skipped (Twilio was disconnected for this company)')->assertSuccessful();
+
+        $this->assertSame(0, $this->twilioRows());
+    }
+
+    private function withOwnAccount(): void
+    {
+        $this->company->set(ConfigurationEnum::TWILIO_ACCOUNT_SID->value, 'ACtest0000000000000000000000000000');
+        $this->company->set(ConfigurationEnum::TWILIO_AUTH_TOKEN->value, 'twilio-test-token');
     }
 
     private function adopt(array $options = [])

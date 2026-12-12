@@ -39,7 +39,7 @@ final class SmsTransportWithoutPersonTest extends TestCase
     use DatabaseTransactions;
     use FakesTwilioSmsTransport;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social'];
 
     private const string OUR_NUMBER = '+18095550100';
 
@@ -394,7 +394,10 @@ final class SmsTransportWithoutPersonTest extends TestCase
         $this->assertFalse($customer->fresh()->isPhoneUndeliverable($this->to));
     }
 
-    public function testARetriedTextToNoPersonIsStillFiledInNoConversation(): void
+    /**
+     * A retry goes to the number saved at the first attempt, which may since be someone else's.
+     */
+    public function testAFailedTextToNoPersonIsNotRetried(): void
     {
         $this->messages->shouldReceive('create')
             ->once()
@@ -402,13 +405,27 @@ final class SmsTransportWithoutPersonTest extends TestCase
         $failed = $this->text();
         $this->assertSame(DeliveryStatusEnum::FAILED, $failed->status);
 
+        $this->assertFalse(new RetryDeliveryAction($failed)->execute());
+        $this->assertSame(DeliveryStatusEnum::FAILED, $failed->fresh()->status);
+    }
+
+    /**
+     * A delivery queued again by any other path is still filed in no conversation.
+     */
+    public function testATextToNoPersonDispatchedAgainIsFiledInNoConversation(): void
+    {
+        $this->messages->shouldReceive('create')
+            ->once()
+            ->andThrow(new RestException('Service unavailable', 20500, 400));
+        $failed = $this->text();
+
         $this->accepts(1);
-        $this->assertTrue(new RetryDeliveryAction($failed)->execute());
+        $failed->forceFill(['status' => DeliveryStatusEnum::PENDING, 'error_code' => null])->saveOrFail();
         new DispatchDeliveryAction($failed->fresh())->execute();
 
-        $retried = $failed->fresh();
-        $this->assertSame(DeliveryStatusEnum::ACCEPTED, $retried->status);
-        $this->assertNull($retried->message_id, 'a retry files nothing the first attempt would not have');
+        $sent = $failed->fresh();
+        $this->assertSame(DeliveryStatusEnum::ACCEPTED, $sent->status);
+        $this->assertNull($sent->message_id);
     }
 
     public function testARecipientTwilioUnsubscribedIsKeptOutAfterTheRefusal(): void
