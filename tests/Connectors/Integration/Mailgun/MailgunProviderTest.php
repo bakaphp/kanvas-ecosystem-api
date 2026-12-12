@@ -398,7 +398,59 @@ final class MailgunProviderTest extends TestCase
         $this->assertSame(self::OURS, $registration->owned[0]->expectedValue);
         $this->assertSame('forward("' . self::OURS . '")', $vendor->routes['r-1']['actions'][0]);
         $this->assertSame(self::OURS, $registration->shared?->registered_value);
-        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, self::OURS), $vendor->webhooks);
+        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $this->named(self::OURS)), $vendor->webhooks);
+    }
+
+    public function testTheRouteAndTheWebhooksNameTheAppTheyServe(): void
+    {
+        $vendor = $this->fakeMailgun();
+        $connection = $this->connection('mailgun', self::OUR_ADDRESS, ['config' => ['domain' => self::DOMAIN]]);
+
+        new MailgunProvisioner()->registerInbound($connection, self::OURS);
+
+        $this->assertSame(
+            'Kanvas ' . $this->currentApp()->name . ' inbound for ' . self::OUR_ADDRESS,
+            $vendor->routes['r-1']['description']
+        );
+        $this->assertSame(
+            self::OURS . '?app=' . Str::slug($this->currentApp()->name),
+            $vendor->webhooks['delivered']
+        );
+    }
+
+    /**
+     * A route and webhooks set up before they carried the app's name get it on the next setup pass,
+     * still pointing at the same receiver.
+     */
+    public function testWhatWasSetUpWithoutTheAppNameGetsIt(): void
+    {
+        $vendor = $this->fakeMailgun();
+        $receiver = $this->receiver();
+        $connection = $this->connection('mailgun', self::OUR_ADDRESS, ['config' => ['domain' => self::DOMAIN]]);
+        $provisioner = new MailgunProvisioner();
+
+        $provisioner->registerInbound($connection, $receiver->getUrl());
+        $vendor->routes['r-1']['description'] = 'Kanvas communication inbound for ' . self::OUR_ADDRESS;
+        $vendor->webhooks = array_fill_keys(MailgunProvisioner::EVENTS, $receiver->getUrl());
+
+        $registration = $provisioner->registerInbound($connection, $receiver->getUrl());
+
+        $this->assertStringContainsString((string) $this->currentApp()->name, $vendor->routes['r-1']['description']);
+        $this->assertSame('forward("' . $receiver->getUrl() . '")', $vendor->routes['r-1']['actions'][0]);
+        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $this->named($receiver->getUrl())), $vendor->webhooks);
+        $this->assertSame($receiver->getUrl(), $registration->shared?->registered_value);
+    }
+
+    public function testReleasingTheDomainRemovesTheWebhooksThatNameTheApp(): void
+    {
+        $vendor = $this->fakeMailgun();
+        $registration = new MailgunProvisioner()->registerInbound(
+            $this->connection('mailgun', self::OUR_ADDRESS, ['config' => ['domain' => self::DOMAIN]]),
+            self::OURS
+        )->shared;
+
+        $this->assertSame(CleanupTaskStatusEnum::DONE, new MailgunProvisioner()->releaseShared($registration));
+        $this->assertSame([], $vendor->webhooks);
     }
 
     /**
@@ -423,7 +475,7 @@ final class MailgunProviderTest extends TestCase
 
         $this->assertSame($second->getUrl(), $registration->owned[0]->expectedValue);
         $this->assertSame($first->getUrl(), $registration->shared?->registered_value);
-        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $first->getUrl()), $vendor->webhooks);
+        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $this->named($first->getUrl())), $vendor->webhooks);
         $this->assertSame(2, $registration->shared->liveDependents()->count());
     }
 
@@ -445,7 +497,7 @@ final class MailgunProviderTest extends TestCase
         $registration = $provisioner->registerInbound($remaining, $second->getUrl());
 
         $this->assertSame($second->getUrl(), $registration->shared?->registered_value);
-        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $second->getUrl()), $vendor->webhooks);
+        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $this->named($second->getUrl())), $vendor->webhooks);
     }
 
     public function testACompanyStillOnTheDomainTakesTheEventsOverAsSoonAsTheirReceiverGoesOff(): void
@@ -611,6 +663,11 @@ final class MailgunProviderTest extends TestCase
         return $people;
     }
 
+    private function named(string $receiverUrl): string
+    {
+        return $receiverUrl . '?app=' . Str::slug($this->currentApp()->name);
+    }
+
     private function receiver(): ReceiverWebhook
     {
         return new CommunicationReceivers()->ensure($this->currentApp(), $this->currentCompany(), 'mailgun');
@@ -749,6 +806,12 @@ final class MailgunProviderTest extends TestCase
                     $vendor->webhooks[$event] = $this->part($request, 'url');
                 }
 
+                if ($method === 'DELETE' && isset($vendor->webhooks[$event])) {
+                    unset($vendor->webhooks[$event]);
+
+                    return Http::response(['message' => 'Webhook has been deleted']);
+                }
+
                 return isset($vendor->webhooks[$event])
                     ? Http::response(['webhook' => ['urls' => [$vendor->webhooks[$event]]]])
                     : Http::response([], 404);
@@ -776,7 +839,11 @@ final class MailgunProviderTest extends TestCase
             }
         }
 
-        return ['expression' => $this->part($request, 'expression'), 'actions' => $actions];
+        return [
+            'expression' => $this->part($request, 'expression'),
+            'description' => $this->part($request, 'description'),
+            'actions' => $actions,
+        ];
     }
 
     private function part(HttpRequest $request, string $name): string
