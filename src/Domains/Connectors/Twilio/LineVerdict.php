@@ -29,6 +29,8 @@ final readonly class LineVerdict
 
     private const string LANDLINE_LINE_TYPE = 'landline';
 
+    private const string UNKNOWN_LINE_TYPE = 'unknown';
+
     private const string NONFIXED_VOIP_LINE_TYPE = 'nonfixedvoip';
 
     private const array VOIP_LINE_TYPES = ['fixedvoip', self::NONFIXED_VOIP_LINE_TYPE];
@@ -160,7 +162,7 @@ final readonly class LineVerdict
     {
         return match ($this->code) {
             'invalid_number', 'voip_without_sms', self::NON_FIXED_VOIP_CODE => true,
-            'not_mobile' => $this->lineType !== '',
+            'not_mobile' => ! in_array($this->lineType, ['', self::UNKNOWN_LINE_TYPE], true),
             default => false,
         };
     }

@@ -8,6 +8,8 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Communication\Connections\Services\CommunicationReceivers;
+use Kanvas\Communication\Messages\Actions\DispatchDeliveryAction;
+use Kanvas\Communication\Messages\Actions\RetryDeliveryAction;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
@@ -374,6 +376,39 @@ final class SmsTransportWithoutPersonTest extends TestCase
         $this->assertSame(DeliveryStatusEnum::FAILED, $delivery->fresh()->status);
         $this->assertTrue($person->fresh()->isPhoneUndeliverable($this->to));
         $this->assertFalse(LineMemoryService::isBlocked($this->currentCompany(), $this->to));
+    }
+
+    /**
+     * A colleague's number can also be a customer's. The receipt is about the colleague's text, so
+     * the customer keeps a number their own texts still reach.
+     */
+    public function testACarrierFailureOnAColleaguesTextLeavesACustomerWithTheSameNumberAlone(): void
+    {
+        $customer = $this->personWithCellphone($this->to);
+        $this->accepts(1);
+        $sent = $this->text();
+
+        $this->receipt(['MessageSid' => $sent->external_id, 'ErrorCode' => '30005', 'To' => $this->to]);
+
+        $this->assertTrue(LineMemoryService::isBlocked($this->currentCompany(), $this->to));
+        $this->assertFalse($customer->fresh()->isPhoneUndeliverable($this->to));
+    }
+
+    public function testARetriedTextToNoPersonIsStillFiledInNoConversation(): void
+    {
+        $this->messages->shouldReceive('create')
+            ->once()
+            ->andThrow(new RestException('Service unavailable', 20500, 400));
+        $failed = $this->text();
+        $this->assertSame(DeliveryStatusEnum::FAILED, $failed->status);
+
+        $this->accepts(1);
+        $this->assertTrue(new RetryDeliveryAction($failed)->execute());
+        new DispatchDeliveryAction($failed->fresh())->execute();
+
+        $retried = $failed->fresh();
+        $this->assertSame(DeliveryStatusEnum::ACCEPTED, $retried->status);
+        $this->assertNull($retried->message_id, 'a retry files nothing the first attempt would not have');
     }
 
     public function testARecipientTwilioUnsubscribedIsKeptOutAfterTheRefusal(): void

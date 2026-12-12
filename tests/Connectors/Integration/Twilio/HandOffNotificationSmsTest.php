@@ -32,7 +32,7 @@ final class HandOffNotificationSmsTest extends TestCase
     use DatabaseTransactions;
     use FakesTwilioSmsTransport;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social'];
 
     private const string OUR_NUMBER = '+18095550100';
 

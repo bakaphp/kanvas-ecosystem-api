@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Companies\Models\Companies;
+use Throwable;
 
 /**
  * A notification's text. It leaves through the company's SMS connection like every other text, so
@@ -40,20 +41,27 @@ class SmsChannel
             return;
         }
 
-        $delivery = $communication
-            ->sendToAddress(
-                (string) $message['phone'],
-                (string) $message['content'],
-                ChannelTypeEnum::SMS,
-                self::TAG
-            )
-            ->delivery(ChannelTypeEnum::SMS);
+        // Never thrown: the notification's other channels still have to go out, and a queued
+        // notification retried after a send the provider took would text the same thing twice.
+        try {
+            $delivery = $communication
+                ->sendToAddress(
+                    (string) $message['phone'],
+                    (string) $message['content'],
+                    ChannelTypeEnum::SMS,
+                    self::TAG
+                )
+                ->delivery(ChannelTypeEnum::SMS);
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return;
+        }
 
         if ($delivery === null || $delivery->status->mayHaveReachedTheProvider()) {
             return;
         }
 
-        // Logged, never thrown: the notification's other channels still have to go out.
         Log::channel('single')->warning('SMS notification not sent', [
             'companies_id' => $company->getId(),
             'notification' => $notification::class,

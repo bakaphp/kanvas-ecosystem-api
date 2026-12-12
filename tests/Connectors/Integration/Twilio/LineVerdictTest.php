@@ -154,6 +154,7 @@ final class LineVerdictTest extends TestCaseUnit
             'VoIP without texting' => [self::line(['type' => 'fixedVoip', 'carrier_name' => 'Some VoIP Co']), true],
             'non fixed VoIP without texting' => [self::line(['type' => 'nonFixedVoip']), true],
             'no line type named' => [self::line([]), false],
+            'a type Twilio could not tell' => [self::line(['type' => 'unknown']), false],
             'lookup error inside the answer' => [self::line(['error_code' => 60601]), false],
             'inactive' => [self::line(['type' => 'mobile'], 'inactive'), false],
             'unreachable' => [self::line(['type' => 'mobile'], 'unreachable'), false],

@@ -67,16 +67,17 @@ final class RecordStatusCallbackAction
         if ($recorded) {
             $destination = (string) ($this->payload['To'] ?? $delivery->to_address ?? '');
 
-            new ApplyDestinationRemediationAction(
-                $this->receiver->app,
-                $this->receiver->company,
-                $destination,
-                (string) $errorCode
-            )->execute();
-
-            // A text to no person leaves no contact to mark: the number is remembered instead.
+            // A text to no person leaves no contact to mark: the number is remembered instead. A
+            // colleague's number can also be on a customer's record, which this receipt says nothing about.
             if ($delivery->request?->people_id === null) {
                 LineMemoryService::blockOnCarrierFailure($this->receiver->company, $destination, (string) $errorCode);
+            } else {
+                new ApplyDestinationRemediationAction(
+                    $this->receiver->app,
+                    $this->receiver->company,
+                    $destination,
+                    (string) $errorCode
+                )->execute();
             }
         }
 
