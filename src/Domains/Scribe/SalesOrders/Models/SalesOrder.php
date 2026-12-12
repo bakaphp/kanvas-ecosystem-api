@@ -19,6 +19,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Models\BaseModel;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Scribe\SalesOrders\Enums\PoSourceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
@@ -167,6 +168,11 @@ class SalesOrder extends BaseModel
     public function customer(): BelongsTo
     {
         return $this->belongsTo(Organization::class, 'customer_organization_id', 'id');
+    }
+
+    public function purchaseOrders(): HasMany
+    {
+        return $this->hasMany(PurchaseOrder::class, 'sales_order_id', 'id');
     }
 
     public function quote(): BelongsTo

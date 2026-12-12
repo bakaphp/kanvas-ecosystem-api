@@ -230,6 +230,8 @@ type ScribeSalesOrder {
     company: Company! @belongsTo(relation: "company")
     lines: [ScribeSalesOrderLine!]! @hasMany(relation: "lines")
     lines_count: Int! @count(relation: "lines")
+    "The purchase orders issued to buy for this sale."
+    purchase_orders: [ScribePurchaseOrder!]! @hasMany(relation: "purchaseOrders")
     "The first 3 lines by line number, for a list row: one query for the whole page, where lines loads every line."
     first_lines: [ScribeSalesOrderLine!]! @hasMany(relation: "firstLines")
     "The PO as the customer sent it, when it came as a file."

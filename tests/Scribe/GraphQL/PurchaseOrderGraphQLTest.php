@@ -15,11 +15,13 @@ use Tests\Scribe\Approvals\Concerns\SeedsBillApprovals;
 use Tests\Scribe\ScribeTestCase;
 use Tests\Traits\CreatesTestBill;
 use Tests\Traits\CreatesTestPurchaseOrder;
+use Tests\Traits\CreatesTestSalesOrder;
 
 class PurchaseOrderGraphQLTest extends ScribeTestCase
 {
     use CreatesTestBill;
     use CreatesTestPurchaseOrder;
+    use CreatesTestSalesOrder;
     use SeedsBillApprovals;
 
     private const string CREATE = '
@@ -83,6 +85,41 @@ class PurchaseOrderGraphQLTest extends ScribeTestCase
             }', ['number' => $created['order_number']])
             ->assertSuccessful()
             ->assertJsonFragment(['id' => $created['id']]);
+    }
+
+    public function test_an_order_bought_for_a_sale_is_read_back_from_both_sides(): void
+    {
+        $sale = $this->createAcceptedSalesOrder($this->seedTestOrganization('Graph Sale Customer'))->load('lines');
+        $saleLine = $sale->lines->first();
+
+        $created = $this->graphQL(self::CREATE, ['input' => [
+            'vendor_id' => $this->seedTestOrganization('Graph Sale Vendor')->getId(),
+            'sales_order_id' => $sale->id,
+            'currency' => 'USD',
+            'lines' => [[
+                'description' => 'Pallet of rice',
+                'quantity' => 2,
+                'unit_cost' => 15,
+                'sales_order_line_id' => $saleLine->id,
+            ]],
+        ]])->assertSuccessful()->json('data.createScribePurchaseOrder');
+
+        $this->graphQL('
+            query ($number: Mixed) {
+                scribePurchaseOrders(where: { column: ORDER_NUMBER, value: $number }) {
+                    data { sales_order { id } lines { sales_order_line { id } } }
+                }
+            }', ['number' => $created['order_number']])
+            ->assertJsonPath('data.scribePurchaseOrders.data.0.sales_order.id', (string) $sale->id)
+            ->assertJsonPath('data.scribePurchaseOrders.data.0.lines.0.sales_order_line.id', (string) $saleLine->id);
+
+        $this->graphQL('
+            query ($number: Mixed) {
+                scribeSalesOrders(where: { column: ORDER_NUMBER, value: $number }) {
+                    data { purchase_orders { id } }
+                }
+            }', ['number' => $sale->order_number])
+            ->assertJsonPath('data.scribeSalesOrders.data.0.purchase_orders.0.id', $created['id']);
     }
 
     public function test_a_receipt_carries_its_receiver_its_damage_and_the_signed_receipt_through_the_api(): void
