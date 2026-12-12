@@ -47,6 +47,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Locations\Models\Countries;
+use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Social\Interactions\Traits\LikableTrait;
 use Kanvas\Social\Interactions\Traits\SocialInteractionsTrait;
@@ -57,6 +58,7 @@ use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use Throwable;
 
 /**
  * Class People.
@@ -91,6 +93,7 @@ class People extends BaseModel implements ExposesTemplateData
     use DynamicSearchableTrait {
         search as public traitSearch;
     }
+    use EmitsLedgerEventsForEntity;
     use HasEventResources;
     use HasLightHouseCache;
     use HasNotesChannel;
@@ -641,9 +644,11 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function markEmailBounced(string $email, ?CarbonInterface $at = null): int
     {
-        return $this->emailContactsMatching($email)
-            ->filter(fn (Contact $contact): bool => $contact->markBounce(permanent: true, at: $at))
-            ->count();
+        return $this->recordEmailStatus(
+            'bounced',
+            $this->emailContactsMatching($email)
+                ->filter(fn (Contact $contact): bool => $contact->markBounce(permanent: true, at: $at))
+        );
     }
 
     /**
@@ -651,9 +656,39 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function markEmailVerified(string $email, ?CarbonInterface $at = null): int
     {
-        return $this->emailContactsMatching($email)
-            ->filter(fn (Contact $contact): bool => $contact->markVerified($at))
-            ->count();
+        return $this->recordEmailStatus(
+            'verified',
+            $this->emailContactsMatching($email)
+                ->filter(fn (Contact $contact): bool => $contact->markVerified($at))
+        );
+    }
+
+    protected function sourceDomainForLedger(): string
+    {
+        return 'Guild';
+    }
+
+    /**
+     * On the person's ledger only when a contact changed, never per email event: a campaign would
+     * otherwise write an entry for every delivery. Best-effort, the contact is already saved.
+     */
+    private function recordEmailStatus(string $status, Collection $changed): int
+    {
+        if ($changed->isEmpty()) {
+            return 0;
+        }
+
+        try {
+            $this->emitLedgerEvent(
+                'guild.people.email_status',
+                payload: ['status' => $status, 'contact_ids' => $changed->modelKeys()],
+                actorType: 'System',
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        return $changed->count();
     }
 
     protected function emailContactsMatching(string $email): Collection
