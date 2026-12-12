@@ -17,6 +17,9 @@ type LeadCampaign {
     failed_count: Int!
     skipped_count: Int!
     opened_count: Int!
+    "Delivered, opened, clicked and bounced across the campaign's sends, from the delivery ledger and on every channel."
+    delivery_stats: CommunicationStats!
+        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaign")
     recipients(
         where: _
             @whereConditions(
@@ -48,6 +51,9 @@ type LeadCampaignRecipient {
     sent_at: DateTime
     opened_at: DateTime
     open_count: Int!
+    "The send to this person and what became of it: delivered, opened, clicked, bounced, with every provider event."
+    delivery: CommunicationDelivery
+        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaignRecipientDelivery")
     created_at: DateTime
     updated_at: DateTime
 }

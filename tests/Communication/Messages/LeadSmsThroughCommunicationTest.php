@@ -76,6 +76,7 @@ final class LeadSmsThroughCommunicationTest extends TestCase
         $this->assertSame('FAKE-1', $result['messages'][0]['sid']);
         $this->assertSame($delivery->request_id, $result['operation_id']);
         $this->assertNull($delivery->message_id, 'the caller files the message');
+        $this->assertSame($lead->getId(), (int) $delivery->request->leads_id, 'reported under its lead');
     }
 
     public function testTheCallersMessageIsLinkedToTheDelivery(): void

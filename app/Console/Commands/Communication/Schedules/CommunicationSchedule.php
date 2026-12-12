@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Console\Commands\Communication\Schedules;
 
 use App\Console\Commands\Communication\CommunicationSetupCommand;
+use App\Console\Commands\Communication\FoldCommunicationDailyStatsCommand;
 use Illuminate\Console\Scheduling\Schedule;
 
 /**
@@ -17,6 +18,10 @@ use Illuminate\Console\Scheduling\Schedule;
  *                   Once a day: it rewrites every app's routes and webhooks at the vendor, so
  *                   it should not do so every few minutes. Anything that cannot wait is run by
  *                   hand with `--app=`.
+ *
+ *   every minute  communication:fold-daily-stats
+ *                 — moves the delivery writes' changes into the daily totals; reports read both,
+ *                   so a late fold slows a report, it never makes it wrong.
  */
 final class CommunicationSchedule
 {
@@ -25,6 +30,11 @@ final class CommunicationSchedule
         $schedule->command(CommunicationSetupCommand::class, ['--all-apps'])
             ->dailyAt('04:00')
             ->withoutOverlapping(120)
+            ->onOneServer();
+
+        $schedule->command(FoldCommunicationDailyStatsCommand::class)
+            ->everyMinute()
+            ->withoutOverlapping(10)
             ->onOneServer();
     }
 }
