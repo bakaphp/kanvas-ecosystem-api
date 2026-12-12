@@ -11,6 +11,7 @@ use Baka\Traits\SoftDeletesTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Collection;
@@ -635,10 +636,23 @@ class People extends BaseModel implements ExposesTemplateData
         );
     }
 
-    public function markEmailBounced(string $email): int
+    /**
+     * @return int the contacts that changed
+     */
+    public function markEmailBounced(string $email, ?CarbonInterface $at = null): int
     {
         return $this->emailContactsMatching($email)
-            ->each(fn (Contact $contact): bool => $contact->markBounce(permanent: true))
+            ->filter(fn (Contact $contact): bool => $contact->markBounce(permanent: true, at: $at))
+            ->count();
+    }
+
+    /**
+     * @return int the contacts that changed
+     */
+    public function markEmailVerified(string $email, ?CarbonInterface $at = null): int
+    {
+        return $this->emailContactsMatching($email)
+            ->filter(fn (Contact $contact): bool => $contact->markVerified($at))
             ->count();
     }
 

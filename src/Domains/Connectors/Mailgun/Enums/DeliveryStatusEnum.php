@@ -20,6 +20,7 @@ enum DeliveryStatusEnum: string
     case COMPLAINED = 'complained';
     case UNSUBSCRIBED = 'unsubscribed';
     case OPENED = 'opened';
+    case CLICKED = 'clicked';
 
     public static function fromEvent(string $event, string $severity): ?self
     {
@@ -30,14 +31,16 @@ enum DeliveryStatusEnum: string
             'complained' => self::COMPLAINED,
             'unsubscribed' => self::UNSUBSCRIBED,
             'opened' => self::OPENED,
+            'clicked' => self::CLICKED,
             default => null,
         };
     }
 
     /**
      * A temporary failure is Mailgun still trying, so it stays `accepted`. A complaint or an unsubscribe
-     * can only come from someone who received the email, so it reads as `delivered`; an open is the
-     * email's `read`. The delivery only moves forward, so none of them undoes a later outcome.
+     * can only come from someone who received the email, so it reads as `delivered`; an open, and a
+     * click (which only an opened email can have), is the email's `read`. The delivery only moves
+     * forward, so none of them undoes a later outcome.
      */
     public function toDeliveryStatus(): CommunicationDeliveryStatusEnum
     {
@@ -45,13 +48,28 @@ enum DeliveryStatusEnum: string
             self::ACCEPTED, self::TEMPORARY_FAILURE => CommunicationDeliveryStatusEnum::ACCEPTED,
             self::DELIVERED, self::COMPLAINED, self::UNSUBSCRIBED => CommunicationDeliveryStatusEnum::DELIVERED,
             self::FAILED => CommunicationDeliveryStatusEnum::FAILED,
-            self::OPENED => CommunicationDeliveryStatusEnum::READ,
+            self::OPENED, self::CLICKED => CommunicationDeliveryStatusEnum::READ,
         };
     }
 
     public function isFailure(): bool
     {
         return in_array($this, [self::TEMPORARY_FAILURE, self::FAILED], true);
+    }
+
+    /**
+     * Only a mailbox that received the email can deliver it, open it, click in it, complain about it
+     * or unsubscribe from it.
+     */
+    public function provesAddress(): bool
+    {
+        return in_array($this, [
+            self::DELIVERED,
+            self::OPENED,
+            self::CLICKED,
+            self::COMPLAINED,
+            self::UNSUBSCRIBED,
+        ], true);
     }
 
     /**

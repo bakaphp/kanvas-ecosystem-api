@@ -188,6 +188,118 @@ final class MailgunDeliveryEventsTest extends TestCase
         $this->assertSame('read', $message->fresh()->getMessage()['delivery']['status']);
     }
 
+    public function testADeliveredEmailVerifiesTheAddressOnce(): void
+    {
+        $people = $this->seedPeople();
+        $first = $this->deliveryFor($this->createMessage());
+        $second = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('delivered', $first->external_id, ['timestamp' => time() - 60]));
+        $verifiedAt = $this->emailContact($people)->verified_at;
+        $this->deliver($this->event('delivered', $second->external_id));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
+        $this->assertNotNull($verifiedAt);
+        $this->assertTrue($verifiedAt->equalTo($contact->verified_at), 'a later delivery does not rewrite the row');
+    }
+
+    public function testAnOpenVerifiesTheAddress(): void
+    {
+        $people = $this->seedPeople();
+        $delivery = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('opened', $delivery->external_id));
+
+        $this->assertNotNull($this->emailContact($people)->verified_at);
+    }
+
+    public function testAPermanentFailureClearsTheVerification(): void
+    {
+        $people = $this->seedPeople();
+        $delivered = $this->deliveryFor($this->createMessage());
+        $bounced = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('delivered', $delivered->external_id, ['timestamp' => time() - 3600]));
+        $this->deliver($this->event('failed', $bounced->external_id, ['severity' => 'permanent']));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::HARD_BOUNCE, $contact->validation_status);
+        $this->assertNull($contact->verified_at);
+    }
+
+    public function testADeliveryAfterABounceVerifiesTheAddressAgain(): void
+    {
+        $people = $this->seedPeople();
+        $bounced = $this->deliveryFor($this->createMessage());
+        $delivered = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('failed', $bounced->external_id, [
+            'severity' => 'permanent',
+            'timestamp' => time() - 3600,
+        ]));
+        $this->deliver($this->event('delivered', $delivered->external_id));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
+        $this->assertNull($contact->bounced_at);
+        $this->assertNotNull($contact->verified_at);
+    }
+
+    /**
+     * Mailgun does not promise order: an event that arrives late carries its own time, and an older
+     * one never undoes a newer outcome.
+     */
+    public function testALateDeliveredDoesNotUndoANewerBounce(): void
+    {
+        $people = $this->seedPeople();
+        $older = $this->deliveryFor($this->createMessage());
+        $newer = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('failed', $newer->external_id, ['severity' => 'permanent']));
+        $this->deliver($this->event('delivered', $older->external_id, ['timestamp' => time() - 3600]));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::HARD_BOUNCE, $contact->validation_status);
+        $this->assertNull($contact->verified_at);
+    }
+
+    public function testALateBounceDoesNotUndoANewerVerification(): void
+    {
+        $people = $this->seedPeople();
+        $newer = $this->deliveryFor($this->createMessage());
+        $older = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('delivered', $newer->external_id));
+        $this->deliver($this->event('failed', $older->external_id, [
+            'severity' => 'permanent',
+            'timestamp' => time() - 3600,
+        ]));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
+        $this->assertNotNull($contact->verified_at);
+    }
+
+    public function testTwoBouncesOutOfOrderStillOutrankADeliveryBetweenThem(): void
+    {
+        $people = $this->seedPeople();
+        $lastBounce = $this->deliveryFor($this->createMessage());
+        $firstBounce = $this->deliveryFor($this->createMessage());
+        $between = $this->deliveryFor($this->createMessage());
+
+        $this->deliver($this->event('failed', $lastBounce->external_id, ['severity' => 'permanent']));
+        $this->deliver($this->event('failed', $firstBounce->external_id, [
+            'severity' => 'permanent',
+            'timestamp' => time() - 7200,
+        ]));
+        $this->deliver($this->event('delivered', $between->external_id, ['timestamp' => time() - 3600]));
+
+        $contact = $this->emailContact($people);
+        $this->assertSame(ContactValidationStatusEnum::HARD_BOUNCE, $contact->validation_status);
+        $this->assertNull($contact->verified_at);
+    }
+
     private function event(string $event, string $messageId, array $extra = []): array
     {
         return [

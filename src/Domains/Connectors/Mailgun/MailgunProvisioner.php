@@ -38,7 +38,16 @@ class MailgunProvisioner implements Provisioner
     /**
      * Every domain event the communication receiver records on a delivery.
      */
-    public const array EVENTS = ['delivered', 'permanent_fail', 'temporary_fail', 'complained', 'unsubscribed', 'opened'];
+    public const array EVENTS = [
+        'accepted',
+        'delivered',
+        'permanent_fail',
+        'temporary_fail',
+        'complained',
+        'unsubscribed',
+        'opened',
+        'clicked',
+    ];
 
     public function __construct(protected SharedRegistry $sharedRegistry = new SharedRegistry())
     {
@@ -258,6 +267,18 @@ class MailgunProvisioner implements Provisioner
 
     /**
      * What is stored and compared is the receiver's own URL, without the app name on it.
+     *
+     * @param list<string> $urls
+     *
+     * @return list<string>
+     */
+    private static function receiverUrls(array $urls): array
+    {
+        return array_map(fn (string $url): string => Str::before($url, '?'), $urls);
+    }
+
+    /**
+     * A query string on a webhook (an earlier `?app=` label) still names the same receiver.
      *
      * @param list<string> $urls
      *
