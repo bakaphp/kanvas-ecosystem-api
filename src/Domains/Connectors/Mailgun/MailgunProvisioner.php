@@ -85,11 +85,11 @@ class MailgunProvisioner implements Provisioner
 
         SharedRegistry::assertSettable($current, $inboundUrl, 'Mailgun route for ' . $address);
 
-        $description = 'Kanvas communication inbound for ' . $address;
+        $description = 'Kanvas ' . $connection->app->name . ' inbound for ' . $address;
 
         if ($route === null) {
             $route = $client->createRoute($address, $inboundUrl, $description);
-        } elseif ($current !== $inboundUrl) {
+        } elseif ($current !== $inboundUrl || ($route['description'] ?? null) !== $description) {
             $route = $client->updateRoute(
                 (string) $route['id'],
                 $address,
@@ -156,7 +156,7 @@ class MailgunProvisioner implements Provisioner
         $released = false;
 
         foreach (self::EVENTS as $event) {
-            $urls = $client->webhookUrls($domain, $event);
+            $urls = self::receiverUrls($client->webhookUrls($domain, $event));
 
             if ($urls === [$registration->registered_value]) {
                 if (! $client->deleteWebhook($domain, $event)) {
@@ -192,25 +192,27 @@ class MailgunProvisioner implements Provisioner
             $domain,
             self::DOMAIN_EVENTS,
             $domain,
-            function (?SharedRegistration $active) use ($client, $domain, $inboundUrl): string {
+            function (?SharedRegistration $active) use ($client, $connection, $domain, $inboundUrl): string {
                 $webhooks = [];
 
                 foreach (self::EVENTS as $event) {
                     $webhooks[$event] = $client->webhookUrls($domain, $event);
                 }
 
-                $eventsUrl = $this->receiverStillServing($active, $webhooks) ?? $inboundUrl;
+                $serving = $this->receiverStillServing($active, $webhooks);
+                $eventsUrl = $serving?->getUrl() ?? $inboundUrl;
+                $namedUrl = self::namedForApp($eventsUrl, $serving?->app ?? $connection->app);
 
                 foreach ($webhooks as $event => $current) {
                     foreach ($current as $url) {
                         SharedRegistry::assertSettable($url, $eventsUrl, 'Mailgun ' . $event . ' webhook for ' . $domain);
                     }
 
-                    if ($current !== [$eventsUrl]) {
-                        $client->createOrUpdateWebhook($domain, $event, $eventsUrl);
+                    if ($current !== [$namedUrl]) {
+                        $client->createOrUpdateWebhook($domain, $event, $namedUrl);
                     }
 
-                    if ($client->webhookUrls($domain, $event) !== [$eventsUrl]) {
+                    if ($client->webhookUrls($domain, $event) !== [$namedUrl]) {
                         throw new RuntimeException('Mailgun did not keep the ' . $event . ' webhook on ' . $domain);
                     }
                 }
@@ -228,20 +230,41 @@ class MailgunProvisioner implements Provisioner
      *
      * @param array<string, list<string>> $webhooks
      */
-    private function receiverStillServing(?SharedRegistration $active, array $webhooks): ?string
+    private function receiverStillServing(?SharedRegistration $active, array $webhooks): ?ReceiverWebhook
     {
         $registered = Str::trimToNull($active?->registered_value);
 
-        if ($registered === null || ! in_array($registered, array_merge(...array_values($webhooks)), true)) {
+        $current = self::receiverUrls(array_merge(...array_values($webhooks)));
+
+        if ($registered === null || ! in_array($registered, $current, true)) {
             return null;
         }
 
-        $isOn = ReceiverWebhook::query()
+        return ReceiverWebhook::query()
             ->where('uuid', Str::afterLast($registered, '/'))
             ->where('is_active', true)
             ->notDeleted()
-            ->exists();
+            ->first();
+    }
 
-        return $isOn ? $registered : null;
+    /**
+     * A Mailgun webhook has no name or description, so the app it serves rides on its URL, where
+     * someone reading the domain's webhooks in Mailgun can see it. The receiver ignores the query.
+     */
+    private static function namedForApp(string $receiverUrl, AppInterface $app): string
+    {
+        return $receiverUrl . '?app=' . Str::slug((string) $app->name);
+    }
+
+    /**
+     * What is stored and compared is the receiver's own URL, without the app name on it.
+     *
+     * @param list<string> $urls
+     *
+     * @return list<string>
+     */
+    private static function receiverUrls(array $urls): array
+    {
+        return array_map(fn (string $url): string => Str::before($url, '?'), $urls);
     }
 }
