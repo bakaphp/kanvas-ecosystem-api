@@ -23,6 +23,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
@@ -347,6 +348,10 @@ final class CommunicationReportsTest extends TestCase
             ->assertGraphQLErrorMessage('Unknown entity_type users.');
     }
 
+    /**
+     * Serial: the app setting is shared by every test process.
+     */
+    #[Group('serial')]
     public function testATeammateWhoSeesOnlyTheirLeadsSeesOnlyWhatTheySent(): void
     {
         $app = $this->currentApp();

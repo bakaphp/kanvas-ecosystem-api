@@ -72,9 +72,11 @@ class Delivery extends BaseModel
 
     protected static function booted(): void
     {
-        // The day is fixed when the delivery is made, so every later event counts on the same row.
+        // The day is fixed when the delivery is made, so every later event counts on the same row. A
+        // delivery older than the totals is dated by the rebuild alone: a copy loaded before the rebuild
+        // dated it would otherwise count it a second time on its next save.
         static::saving(static function (Delivery $delivery): void {
-            if ($delivery->stats_day === null || $delivery->isDirty('created_at')) {
+            if (! $delivery->exists || $delivery->isDirty('created_at')) {
                 $delivery->stats_day = $delivery->localDay();
             }
         });

@@ -227,9 +227,12 @@ on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `compl
   `communication:fold-daily-stats` (every minute, one worker) moves the changes in; a report reads
   both tables, so it is exact between folds. A write that bypasses the model calls
   `DailyStat::recordUpdate()` (`RetryDeliveryAction`, `SetConnectionEnabledAction::skipPending()`).
-  The rebuild reads deliveries without locking them, so a send being accepted never waits on it.
-- `stats_day` is the company's date at creation, so every later event lands on the same row. A
-  company that changes its timezone keeps old days on the old clock until a rebuild with the days
+  The rebuild reads deliveries without locking them, so a send being accepted never waits on it. The
+  fold and the rebuild take the MySQL named lock `communication_daily_stats` (`GET_LOCK`), which does
+  not expire mid-rebuild the way a cache lock would.
+- `stats_day` is the company's date at creation, so every later event lands on the same row. Only a
+  new delivery is dated on save; one older than the totals is dated by the rebuild alone, so a copy
+  loaded before the rebuild cannot count it twice. A company that changes its timezone keeps old days on the old clock until a rebuild with the days
   recomputed. `DailyStat::counts()` is the one definition of each counter: the changes, the live count
   (`AnalyticsCount` as SQL) and the rebuild all read it. `failed` is only a send that never left; a
   failure after the provider took it is a bounce.

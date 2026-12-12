@@ -10,12 +10,12 @@ use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\DataTransferObject\AnalyticsCount;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
+use RuntimeException;
 
 /**
  * How a company's sends went on one of its days, per channel and campaign (`lead_campaigns_id` 0 for
@@ -49,9 +49,10 @@ class DailyStat extends Model
     ];
 
     /**
-     * Held by the fold and the rebuild, the only two writers of this table.
+     * A MySQL named lock, held by the fold and the rebuild, the only two writers of this table. A cache
+     * lock expires on its own; this one is held until released, however long a rebuild takes.
      */
-    private const string LOCK = 'communication:daily-stats';
+    private const string LOCK = 'communication_daily_stats';
 
     private const int FOLD_BATCH = 5000;
 
@@ -137,7 +138,7 @@ class DailyStat extends Model
      */
     public static function fold(): int
     {
-        return (int) Cache::lock(self::LOCK, 600)->block(60, static function (): int {
+        return (int) self::exclusively(static function (): int {
             $folded = 0;
 
             do {
@@ -165,7 +166,7 @@ class DailyStat extends Model
      */
     public static function rebuildCompany(int $companyId): void
     {
-        Cache::lock(self::LOCK, 600)->block(60, static function () use ($companyId): void {
+        self::exclusively(static function () use ($companyId): void {
             $db = DB::connection('workflow');
 
             // One snapshot for both reads. Only settable outside a transaction (a test's own).
@@ -188,6 +189,24 @@ class DailyStat extends Model
                 }
             });
         });
+    }
+
+    /**
+     * On the write connection: a named lock belongs to one MySQL session.
+     */
+    private static function exclusively(Closure $work): mixed
+    {
+        $db = DB::connection('workflow');
+
+        if ((int) $db->selectOne('SELECT GET_LOCK(?, 60) AS acquired', [self::LOCK], false)->acquired !== 1) {
+            throw new RuntimeException('The daily totals are being folded or rebuilt; try again.');
+        }
+
+        try {
+            return $work();
+        } finally {
+            $db->selectOne('SELECT RELEASE_LOCK(?)', [self::LOCK], false);
+        }
     }
 
     /**

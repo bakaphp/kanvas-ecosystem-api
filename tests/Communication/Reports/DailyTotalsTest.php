@@ -114,6 +114,19 @@ final class DailyTotalsTest extends TestCase
         $this->assertSame(0, array_sum(array_column($this->rows(), 'total')));
     }
 
+    public function testADeliveryOlderThanTheTotalsIsLeftToTheRebuild(): void
+    {
+        $delivery = $this->send('+18095550711');
+        Delivery::query()->whereKey($delivery->getKey())->toBase()->update(['stats_day' => null]);
+        DailyStat::fold();
+        $before = $this->rows();
+
+        $this->report($delivery->refresh(), DeliveryStatusEnum::DELIVERED, 'delivered', '2026-12-01 10:00:00');
+
+        $this->assertNull($delivery->refresh()->stats_day);
+        $this->assertSame($before, $this->rows(), 'a save does not date it, so it is never counted twice');
+    }
+
     public function testTheRebuildDatesDeliveriesOlderThanTheTotalsAndCanRunTwice(): void
     {
         $delivery = $this->send('+18095550707');

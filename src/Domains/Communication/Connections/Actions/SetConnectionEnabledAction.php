@@ -75,6 +75,7 @@ final class SetConnectionEnabledAction
             $pending = Delivery::query()
                 ->whereIn('connection_id', $connectionIds)
                 ->where('status', DeliveryStatusEnum::PENDING->value)
+                ->with('request:id,lead_campaigns_id')
                 ->lockForUpdate()
                 ->get();
 

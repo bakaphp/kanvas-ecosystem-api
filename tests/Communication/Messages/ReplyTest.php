@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Enums\OperationKindEnum;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
@@ -123,7 +124,8 @@ final class ReplyTest extends TestCase
             ->withCompanyId($this->currentCompany()->getId())
             ->create(['users_id' => auth()->user()->getId(), 'message' => ['content' => 'Thanks!', 'from_me' => true]]);
         $filed->addEntity($lead);
-        $lead->softDelete();
+        // Straight to the row: the lead observer's cascade is not what this tests.
+        Lead::query()->whereKey($lead->getKey())->toBase()->update(['is_deleted' => 1]);
 
         $delivery = $this->communication()
             ->reply($conversation, 'Thanks!', sync: true, filedAs: $filed)
