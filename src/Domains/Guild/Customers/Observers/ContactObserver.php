@@ -19,6 +19,11 @@ class ContactObserver
     public function updating(Contact $contact): void
     {
         $this->cleanValue($contact);
+
+        // A verification belongs to the address it proved, not to the row.
+        if ($contact->isDirty('value') && ! $contact->isDirty('verified_at')) {
+            $contact->verified_at = null;
+        }
     }
 
     public function created(Contact $contact): void
