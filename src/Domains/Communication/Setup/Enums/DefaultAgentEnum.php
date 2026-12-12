@@ -28,6 +28,21 @@ enum DefaultAgentEnum: string
     }
 
     /**
+     * An app with no template for any of them, whose company has none of its own either (an ERP, a
+     * storefront), does not talk to people through agents: its channels only carry the mail and texts
+     * it sends, so setup gives the company no agents, lead types, follow-up, AI switches or rules.
+     */
+    public static function inUseBy(Apps $app, Companies $company): bool
+    {
+        return Agent::query()
+            ->fromApp($app)
+            ->whereIn('companies_id', [0, $company->getId()])
+            ->whereIn('name', array_column(self::cases(), 'value'))
+            ->notDeleted()
+            ->exists();
+    }
+
+    /**
      * The company's own agent of that name, never the app's template.
      */
     public static function named(Apps $app, Companies $company, string $name): ?Agent
