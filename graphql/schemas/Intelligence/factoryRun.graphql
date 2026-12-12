@@ -1,0 +1,68 @@
+"""
+An agent's working session on the factory Mac for one task: it opens the app's folder, starts opencode,
+does the work, tests it and closes. A process, not work anyone picks up, so a board shows it apart from
+the task cards. A task can have several runs over time, never two at once for one agent.
+"""
+type FactoryRun {
+    id: ID!
+    uuid: String!
+    "The runtime status: starting, running, awaiting_answer, idle, completed, failed, cancelled, ..."
+    status: String!
+    is_live: Boolean!
+    "Parked on a question or a permission a person has to answer."
+    waiting_on_answer: Boolean!
+    "Where the session is: waiting, opening_folder, starting_opencode, working, testing, closed."
+    phase: String!
+    phase_label: String!
+    phases: [FactoryRunPhase!]!
+    "Whole minutes since the agent's last step, while it runs on the Mac."
+    minutes_quiet: Int
+    "False once the agent has taken no step for three minutes."
+    is_moving: Boolean!
+    started_at: DateTime
+    completed_at: DateTime
+    "Why a finished run ended (a failure, or who stopped it). Null while it runs or when it simply finished."
+    ended_because: String
+    "The app's folder on the Mac the session works in."
+    repository: String
+    branch: String
+    "Which run of its task this is: a retry or a send-back starts a new one, one at a time."
+    attempt: Int!
+    agent: AgentAi
+    "The task the run works."
+    task: NervousSystemTask
+    "The task's plan: the card the run belongs to."
+    ticket: NervousSystemPlan
+    "The run's latest steps, oldest first."
+    steps: [FactoryRunStep!]!
+}
+
+type FactoryRunPhase {
+    key: String!
+    label: String!
+    "done, current, todo, or stopped (where a run that did not finish ended)."
+    state: String!
+}
+
+type FactoryRunStep {
+    at: DateTime!
+    text: String!
+}
+
+type ProjectFactoryRuns {
+    "An app's project, or one the factory has worked on. False means the board has no factory runs to show."
+    is_factory: Boolean!
+    live: [FactoryRun!]!
+    finished_today: [FactoryRun!]!
+}
+
+extend type Query @guard {
+    projectFactoryRuns(project_id: ID!): ProjectFactoryRuns!
+        @field(resolver: "App\\GraphQL\\Intelligence\\Queries\\AgentRuntime\\ProjectFactoryRunsQuery")
+}
+
+extend type Mutation @guard {
+    "Stops a live factory run. What it already changed stays on its branch; its task is blocked with who stopped it."
+    stopFactoryRun(id: ID!): FactoryRun!
+        @field(resolver: "App\\GraphQL\\Intelligence\\Mutations\\AgentRuntime\\FactoryRunMutation@stop")
+}

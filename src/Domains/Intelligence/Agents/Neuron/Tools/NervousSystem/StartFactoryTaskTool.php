@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -34,10 +36,12 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
         . 'outside the plan\'s tickets: run the app on iOS and Android, show or check a screen, take screenshots, '
         . 'look at an error on a device. This is how you run an app: never answer that no tool can run it. It starts '
         . 'from the app\'s newest work, changes no code and lands nothing; its reply (with screenshots) is the '
-        . 'answer, and you are woken with it. Start it right away without asking, and tell the person in one line '
-        . 'that it is starting. Changing code is start_factory_fix, or start_factory_ticket for a ticket of the '
-        . 'plan, never this. "Launch" '
-        . 'can also mean publishing to the stores, which is the person\'s release; when it is not clear, ask in one '
+        . 'answer, and you are woken with it. It runs against the dev or prod the person last named in this chat, '
+        . 'until they name another, or local only when they say local. When they never named one, ask "dev or '
+        . 'prod?" in one line and start it with their answer; otherwise start it right away, and tell the person '
+        . 'in one line that it is starting and on which. Changing code is start_factory_fix, or '
+        . 'start_factory_ticket for a ticket of the plan, never this. "Launch" '
+        . 'can also mean publishing to the stores, which is start_factory_upload; when it is not clear, ask in one '
         . 'line.';
 
     public function __construct(
@@ -61,8 +65,8 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
-                description: 'The app\'s repository name on the factory Mac, e.g. example-app.',
-                required: true,
+                description: FactoryProjectSettingEnum::REPOSITORY_ARGUMENT,
+                required: false,
             ),
             new ToolProperty(
                 name: 'request',
@@ -70,6 +74,12 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
                 description: 'What the person asked, in their words, plus any detail they gave (platform, screen, '
                     . 'account).',
                 required: true,
+            ),
+            new ToolProperty(
+                name: 'environment',
+                type: PropertyType::STRING,
+                description: FactoryEnvironmentEnum::TOOL_ARGUMENT,
+                required: false,
             ),
             new ToolProperty(
                 name: 'branch',
@@ -85,18 +95,28 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
      */
     public function __invoke(
         int $project_id,
-        string $repository,
         string $request,
-        ?string $branch = null
+        ?string $environment = null,
+        ?string $branch = null,
+        ?string $repository = null
     ): array {
+        $environment = $this->environmentOrError($environment);
+
+        if (is_array($environment)) {
+            return $environment;
+        }
+
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::task(
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::task(
                 $project,
                 $repository,
                 $request,
+                $environment,
                 $branch
             ),
+            $environment,
         );
     }
 }

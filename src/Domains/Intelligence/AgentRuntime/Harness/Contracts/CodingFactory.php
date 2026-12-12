@@ -16,7 +16,8 @@ interface CodingFactory
     /**
      * `$name` and `$persona` replace the factory's own agent name and persona for this checkout.
      * `$taskRun` is a workflow task: it works in the same checkout a person or chat would, switched to
-     * `$branch`, or to the app's working branch when it names none.
+     * `$branch`, or to the app's working branch when it names none. `$agentFolder` names the folder of its
+     * own a coding agent beside the app's builder works in, so both can work the app at once.
      *
      * @return array{repo: string, directory: string, branch: string, port: int, password: string, provider: string, model: string}
      */
@@ -26,7 +27,8 @@ interface CodingFactory
         ?string $name = null,
         ?string $persona = null,
         bool $taskRun = false,
-        ?string $branch = null
+        ?string $branch = null,
+        ?string $agentFolder = null
     ): array;
 
     /**
@@ -48,4 +50,11 @@ interface CodingFactory
      * The machine as a whole: crashes are reported since `$since`, on the machine's own clock.
      */
     public function health(int $since): FactoryHealth;
+
+    /**
+     * Argent is one per machine and types the test login of the app it was started from, so it follows the
+     * app a person switched their chat to. Refused with `CheckoutInUseException` while someone works in the
+     * app Argent serves now: pulled from under a run, it would type the wrong app's login there.
+     */
+    public function pointArgentAt(string $repo): void;
 }

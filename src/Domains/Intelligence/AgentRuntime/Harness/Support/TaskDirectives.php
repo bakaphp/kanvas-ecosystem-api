@@ -111,14 +111,14 @@ final class TaskDirectives
     }
 
     /**
-     * Text quoted into a task (a ticket, a brief) may name a repository or branch of its own — a query
-     * clause reads "Repository: kanvas-ecosystem-api" — and would then contradict the task's real lines.
+     * Text quoted into a task (a ticket, a brief) may name a repository, branch or environment of its own — a
+     * query clause reads "Repository: kanvas-ecosystem-api" — and would then contradict the task's real lines.
      */
     public static function neutralize(string $text): string
     {
         $text = (string) preg_replace('/\b(Repo(?:sitory)?)(\**[ \t]*:)/i', '$1 (quoted)$2', $text);
 
-        return (string) preg_replace('/^([ \t>*-]*Branch)(\**[ \t]*:)/im', '$1 (quoted)$2', $text);
+        return (string) preg_replace('/^([ \t>*-]*(?:Branch|Environment))(\**[ \t]*:)/im', '$1 (quoted)$2', $text);
     }
 
     /**

@@ -72,11 +72,25 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **A hung step is caught by the agent's silence, not the heartbeat.** The heartbeat is Kanvas polling,
   so it stays fresh while a step never returns (a wait inside `execute`, which has no timer, or a device
   call that hangs). `RecoverSilentHarnessRunAction`, on every RUNNING tick: no new message from the agent
-  for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (15) cuts the step and tells the agent why, with
-  `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. Silent
-  that long again after being told (`silence_nudged_at` on the run), a task run fails and its task's
-  owner retries; a chat only has its turn stopped. Fifteen is above `.kanvas/device`'s ten-minute call
-  timeout, so a long build is never cut.
+  for `SessionPostMortemService::WEDGED_AFTER_MINUTES` (12) cuts the step and tells the agent why, with
+  `turn_offset` moved past the cut turn *before* the interrupt so no tick reads it as a failure. No answer
+  within `ANSWER_AFTER_NUDGE_MINUTES` (5) of being told (`silence_nudged_at` on the run), a task run fails
+  and its task's owner retries; a chat only has its turn stopped. An `execute` call still running after
+  `HUNG_EXECUTE_MINUTES` (3) is cut the same way without waiting for the twelve (`HarnessTick::runningTool`,
+  from the tool part's `time.ran`): a device call returns in seconds, and agents write
+  `await new Promise(() => {})` there despite their rules. Shell commands are never cut early. Twelve is just above `.kanvas/device`'s
+  ten-minute call timeout, so a long build is never cut, and no higher: a dead run is reported in about 17
+  minutes. The chat hears it sooner: `PostStillWorkingUpdateJob` reads the run's own last step, never the
+  task row, and from three quiet minutes says the run is not moving and what the guard did or will do
+  (2026-12-07: a hung Argent `execute` sat 15 minutes under "⏳ Still working", the Mac answering every poll).
+- **A machine out of reach is not a dead run.** The transport throws `MachineUnreachableException` when
+  the command never reached the machine (SSH refused or timed out, a tunnel that did not resolve, curl that
+  never ran on a host), and the poller keeps the heartbeat fresh on it: the run may be working the whole
+  time, and Kanvas only cannot see it. Without that, a ten-minute network outage let the sweeper cancel a
+  live run (local, 2026-12-03: Docker lost DNS, the ngrok tunnel to the Mac stopped resolving). The
+  poller's own attempt cap still fails a run whose machine never comes back. A runtime that answers with
+  nothing on its port (`RuntimeNotListeningException`) or a container that refused the exec is the run
+  itself gone, and the heartbeat is left to go stale.
 - **Hitting a limit is a question when the tenant has a `coding_extension` policy.**
   `RequestSessionExtensionAction` parks the session as `awaiting_extension` *before* interrupting
   opencode, opens the approval with a post-mortem (`SessionPostMortemService`: stuck-vs-busy, files,
@@ -231,8 +245,16 @@ posts through the plan's origin channel. A **task run** is the same row whose ta
 workflow handed the agent a task (`RunTaskWorkerJob`, `WakeAgentForTaskJob`), the run is that task's
 child, and its first turn closes it — the reply becomes `worker_summary`, the child's outcome resumes the
 worker, which closes the task from that answer instead of running the factory again. Paths that do not
-go through those two (plan-owner wakes, `VerifyPlanAction`, receivers, "run agent on record") are not
-factory-aware, and **@mentions never reach the factory**: `RespondToMentionJob` calls Neuron directly.
+go through those two (`VerifyPlanAction`, receivers, "run agent on record") are not factory-aware.
+
+**What a factory agent is told on a plan goes into its run** (`DeliverMentionToFactoryRunJob`): an
+@mention (`Plan::handleAgentMention()`) and a person's plain comment on a plan it owns
+(`WakePlanAgentOnChannelCommentListener`) are steered into its live run on that plan
+(`AgentTaskSession::liveRunOn()`: the run's own plan or the plan of the step it works), or held for one
+still opening (`HeldChatMessages::holdUnlessStarted()`, shared with the coding chat). With nothing
+running it answers on the thread in one line, `NOT_RUNNING`, and no model turn: its Kanvas chat has no
+model, and a mention answered there said so while the instruction never reached the work.
+`RespondToMentionJob` still calls Neuron directly for every agent that is not a factory agent.
 
 Things that bite:
 - **The domain reaches the factory through `Contracts\CodingFactory`**, built by `HarnessFactory`
@@ -266,10 +288,29 @@ Things that bite:
   someone left uncommitted is stashed under a name that says why, at open and at a task run's release,
   never carried onto the next ticket's branch. A checkout someone holds is waited for (`waiting_for_factory`,
   the holder named to the orchestrator), and a finished run still holding it is released first.
-  `--worktree <branch>` from older Kanvas releases is read as `--task --branch <branch>`. Task runs take
-  turns per Mac (`CODING_CHAT_MAX_TASK_RUNS`, default 1, first come first served) because the
-  simulator, emulator and Metro's port are machine-wide; a run whose turn has not come waits in
-  `waiting_for_factory` and re-checks every minute — never a failure.
+  `--worktree <branch>` from older Kanvas releases is read as `--task --branch <branch>`.
+- **An agent works one task run at a time; different agents work side by side.** A run waits only for its
+  own agent's other runs (`CODING_CHAT_MAX_TASK_RUNS`, default 1, per agent), in the order of its step's plan
+  `priority`, higher first, then the oldest (`AgentTaskSession::goesBefore()`); it waits in
+  `waiting_for_factory`, re-checking every minute, never a failure. While it waits its plans' cards sit in the
+  board's to-do column (`TaskRunBoard`, through `board_column_key`: the plans stay `active`, so the PM, the
+  pollers and the still-working update are unchanged) and move to in-progress when it starts.
+  **Each coding agent has its own folder for an app, except the builder:** the app's own folder
+  (`~/Documents/Projects/<App>`) is the project's builder's, the one on screen; any other coding agent on a
+  task opens `<App>@<agent-slug>` beside it (`open --copy`, an APFS clone made in seconds that costs disk only
+  for what it changes). The factory locks per folder, `release` finds a run's folder by its lock owner, and a
+  copy idle for 7 days with nothing of its own (no change, commit or stash the app's folder lacks) is pruned
+  at each release. Chats stay in the app's folder. Two agents still share one simulator, emulator and Metro:
+  `.kanvas/device` refuses to take Metro from a folder whose run is live and tells the agent to come back.
+- **A task run may ask a teammate on its app; everything else it asks is the person's.** The brief names the
+  project's builder and designer (`FactoryColleagues::howToAsk()`), and a question that starts `@Name`
+  (single field) goes to that agent (`AskFactoryColleagueJob`), not the chat. The teammate's own run is
+  paused (interrupt, with `turn_offset` moved past the cut first, as the silence nudge does), answers in the
+  same session (it may read the asker's folder, never change it), and `DeliverColleagueAnswerAction` puts that
+  reply into the asker's form and tells the teammate to carry on. The ask in flight is the `colleague_question`
+  custom field on the answering run; turns spent answering (`colleague_turns`) are off its own
+  `MAX_TASK_RUN_TURNS`. A teammate with no run going, or waiting on an answer itself, leaves the question to
+  the person; one already answering someone else is asked again each minute, up to 15 times.
 - **A task says where it works with a `Repo: <folder>` line** (`CodingChatCheckouts::forTask()`). The line
   wins over any other checkout the text names, is looked up past the five-minute list cache, and a
   declared folder the Mac does not have blocks the task instead of falling back to
@@ -336,6 +377,88 @@ Things that bite:
   The PM's instructions carry the rule only where the company has a factory
   (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
   `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
+- **The same ask is never a second fix.** While an app has fixes open, `start_factory_fix` opens nothing
+  and lists them; the orchestrator then passes `continues_plan_id` (the same change asked again, in any
+  words) or `new_change: true` (a different one). Continuing leaves a fix at work alone and sends a blocked
+  one back to the builder on its own plan and branch, the person's new words added and its environment
+  line set to the one named now (`ContinueFactoryStageAction`). Matching by title alone failed: the model
+  names each attempt differently, and a blocked fix only ever came back as "already on the board", so it
+  opened another one to get the work done; one rename left three fixes, two blocked for good.
+- **"Upload it" is a builder step too** (`start_factory_upload`, `FactoryStage::upload()`). It runs the
+  app's own `eas:ship:<env>:<platform>` script from its `package.json` (build on EAS + `--auto-submit` to
+  TestFlight / the Play Store) on what `factory/integration` holds, and changes no code. Dev or prod and
+  iOS, Android or both are **asked on every upload** and read off what the person typed since the
+  orchestrator's last reply that was not those questions (`StartsFactoryStage::answersSinceAsked()`, at most
+  three messages; `FactoryUploadPlatformEnum::namedIn()`, `FactoryEnvironmentEnum::lastDevOrProdIn()`, which
+  skips a negated "not prod"), never off an earlier exchange or the model's arguments, which are refused when
+  they disagree; those answers are the go-ahead, so there is no second yes. No person's chat, no upload.
+  The same upload asked again while it is blocked goes back to the builder with those answers added
+  (`StartFactoryStageAction` → `ContinueFactoryStageAction`); answered with the plan alone, a blocker that
+  was since fixed on the Mac (a checkout macOS hid from SSH) kept every retry stopped. On the Mac, `.kanvas/ship app <env>
+  --platform ios|android|all` (opencode-factory `scripts/ship.sh` + `scripts/eas_submit.py`) checks every
+  platform's script and its eas.json submit profile (iOS: the App Store Connect key; Android:
+  `serviceAccountKeyPath`) before starting any, then runs `yarn <script> --non-interactive --no-wait
+  --json` with the key exported. An unattended `--auto-submit` refuses to run without the submit profile's
+  `ascAppId` (only an interactive run finds the app itself), so a missing one is looked up by bundle id
+  with that key (`scripts/asc_app_id.mjs`) and committed alone to `eas.json` on the checkout's branch. The
+  agent never runs `eas` or sees a credential. Per app, a person still does the **first iOS upload by
+  hand** (only an Apple ID login creates the App Store Connect app and the signing credentials) and the
+  Google Play service account; after that EAS holds the credentials, so several Apple teams work through
+  one Expo login. **A finished release uploads the app by itself**
+  (`StartAppUploadAfterReleaseAction`, from `WakeProjectManagerOnPlanOutcomeListener` when every step of a
+  `Release:` plan is DONE): iOS and Android, on the release task's own `Environment:` line, reported to the
+  conversation the release came from. A blocked release uploads nothing; a local one asks the person instead.
+- **Every step that works on an app reads its rules first** (`FactoryStage::READ_FIRST`: `CLAUDE.md`,
+  `specs/README.md` and the specs the work touches), on tickets, fixes, one-off runs and uploads; kickoff,
+  design and release name their own reading. A run starts with no memory of the app, and the factory's own
+  rules are easy to skim past. On an upload the app's EAS specs decide the checks before a build and which
+  steps are the person's (given back as the exact command to run), but `eas` still runs only through
+  `.kanvas/ship`, and the person's answers stay the only go-ahead.
+- **The factory's orchestrator is its own agent type** (`FactoryOrchestratorAgent`, "Factory Orchestrator", a
+  `ProjectManagerAgent` subclass). Every conversation is about the factory, each project is one app, and its
+  own stored manual (role `background` + `steps`) is in its prompt, which a plain PM leaves out. It keeps the
+  PM's board playbook (split into overridable sections; the PM's own prompt is unchanged) but swaps the
+  blocked-plan and staffing rules for factory ones and drops `NOT_FOR_THE_FACTORY` (hiring, granting,
+  `capability_lookup`, `list_agents`, workflows, organization tools): offered, they sent "code it" looking for
+  a coding tool. `FactoryOrchestratorAgentTest` fails when its prompt or a kept tool's description names a
+  dropped tool. A deployment moves its orchestrator by setting the agent's type after
+  `kanvas:intelligence:sync-agent-types`.
+- **`/project <name>` in its chat switches the app the conversation is on, with no model call**
+  (`ProjectChatCommand`, through the kernel's `AnswersChatCommands` hook, which only a typed turn reaches). It
+  matches like `switch_project` (`ConversationProject::matching()`); a name nothing matches is offered as
+  "<Name> App" and created through `create_nervous_system_project` only when the next message is a yes, and any
+  other answer drops the offer. `/project` alone shows the current project and the list. The exchange is
+  logged to the transcript, so the model reads it next turn.
+- **Every factory task names the Kanvas the app runs against** (`FactoryEnvironmentEnum`, an `Environment:`
+  line), and it is the person's, never the model's: every stage tool runs on the dev or prod the person
+  last named anywhere in that chat (`StartsFactoryStage::environmentThePersonNamed()`, their typed messages
+  newest first), refuses an argument that disagrees with it, and with nothing named refuses so the
+  orchestrator asks "dev or prod?". There is no dev default: one ran a fix of a conversation about
+  production on dev. **A wake is not the person**: it runs on a board session whose user turns are Kanvas's
+  own prompts, so `StartsFactoryStage::personsChat()` reads the conversation the plan was asked in (following
+  a plan's origin up to five hops), and on the project's own board, with no person's chat, the argument is
+  trusted; the kickoff is dev. **Local is never the
+  model's choice**: every stage tool refuses `local` unless one of the person's last three typed messages in
+  that chat says "local" or "localhost" (`StartsFactoryStage::personSaidLocal()`, read off the transcript
+  through `AgentConversation::ofSession()`, never off the tool's arguments; `.env.local` does not count),
+  and `.kanvas/device` never carries local over to a command that left `--env` out. On the Mac,
+  `.kanvas/device … --env dev|prod|local` loads that environment's values into Metro itself with
+  `EXPO_NO_DOTENV=1` (opencode-factory `scripts/dotenv.py`), so the agent never reads an env file and a
+  checkout's `.env.local` (`localhost:8090` on the local factory) only counts on `local`. The QA text tells the
+  builder to start the app that way, never with `yarn ios` / `yarn android`. A `prod` line also says to look
+  and read only. `TaskDirectives::neutralize()` quotes an `Environment:` line in the person's words.
+- **Argent follows the app the chat is on.** Argent is one tool server per Mac and types the test login of the
+  app it was started from (`.argent/secrets.env` in that folder, before `~/.argent/secrets.env`), so a person
+  testing by hand after another app's run signed in with that app's account. `ConversationProject::focus()`
+  queues `PointArgentAtProjectAppJob` for a project with a `factory_app_repo`, which calls `serve.sh argent
+  <App>` on the builder's machine (`CodingFactory::pointArgentAt()`); `serve.sh open` does the same for every
+  run that claims a checkout. The Mac refuses while the app Argent serves is locked (a run testing it), and the
+  job logs that and gives up: the next run there moves it. A project that is not one app (a general factory
+  board) must not carry `factory_app_repo`, or opening it moves Argent to whatever app its first stage named.
+- **A project remembers its app's repository** (`FactoryProjectSettingEnum::APP_REPO`, `factory_app_repo`): the
+  first stage that names one records it, and every stage tool but the kickoff takes `repository` as
+  optional after that (`StartsFactoryStage::startStage()`), so a mistyped folder name cannot send a step to
+  the wrong checkout. A stage that names another repository runs there and changes nothing on the project.
 - **A PM conversation works on one project at a time** (`ConversationProject`, a custom field on the
   session). "Check X" calls `switch_project`, and opening a project from the chat switches to it, so every
   later turn grounds on that project's board instead of "you manage several projects, ask which one".
@@ -351,7 +474,9 @@ Things that bite:
 - **Mixed plans: a Kanvas step waits for the factory step ahead of it** (`Task::waitsOnEarlierFactoryWork()`),
   and the factory worker that finishes starts it. A reopened task on a factory-owned plan, or one that runs
   on the Mac, is woken as a task; its blocked plan unblocks itself (`Plan::resumeIfNothingBlocks()`), only
-  for factory work. Plans with no factory work behave as before.
+  for factory work. The other way too: a factory step that blocks, with no other step left to move, blocks
+  its plan (`Plan::blockIfNothingCanMove()`), because a step's block wakes only the plan's own agent and the
+  person who asked would hear nothing. Plans with no factory work behave as before.
 - **The orchestrator hears every step of a task it handed over, not only the end.** With the app's
   `agent_task_progress_updates_enabled`, `ReportTaskProgressJob` posts a line, as the orchestrator, in the
   conversation the plan was asked in: started (`RunTaskWorkerJob`, any worker), running on the Mac,

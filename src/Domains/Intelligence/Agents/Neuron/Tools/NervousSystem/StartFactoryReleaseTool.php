@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -56,10 +58,16 @@ class StartFactoryReleaseTool extends Tool implements RequiresSystemAgent
                 required: true,
             ),
             new ToolProperty(
+                name: 'environment',
+                type: PropertyType::STRING,
+                description: FactoryEnvironmentEnum::TOOL_ARGUMENT,
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
-                description: 'The app\'s repository name, e.g. example-app.',
-                required: true,
+                description: FactoryProjectSettingEnum::REPOSITORY_ARGUMENT,
+                required: false,
             ),
             new ToolProperty(
                 name: 'notes',
@@ -74,11 +82,28 @@ class StartFactoryReleaseTool extends Tool implements RequiresSystemAgent
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $project_id, string $repository, ?string $notes = null): array
-    {
+    public function __invoke(
+        int $project_id,
+        ?string $notes = null,
+        ?string $environment = null,
+        ?string $repository = null
+    ): array {
+        $environment = $this->environmentOrError($environment);
+
+        if (is_array($environment)) {
+            return $environment;
+        }
+
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::release($project, $repository, $notes),
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::release(
+                $project,
+                $repository,
+                $notes,
+                $environment
+            ),
+            $environment,
         );
     }
 }

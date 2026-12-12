@@ -21,6 +21,7 @@ use Kanvas\Intelligence\Models\BaseModel;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Project\Models\Project;
 use Override;
 
 /**
@@ -163,6 +164,26 @@ class AgentTaskSession extends BaseModel
         return $this->isChat() && $this->task?->parent_task_id !== null;
     }
 
+    /** A task run's place in its agent's queue: the priority of the plan whose step it works, higher first. */
+    public function queuePriority(): int
+    {
+        return (int) ($this->task?->parent?->plan?->priority ?? $this->task?->plan?->priority ?? 0);
+    }
+
+    /** The app's project: a task run's step is on the project's plan, its own run plan is not. */
+    public function project(): ?Project
+    {
+        return $this->task?->parent?->plan?->project ?? $this->task?->plan?->project;
+    }
+
+    /** Whether this run goes before `$other` in their agent's queue: higher priority, then the older run. */
+    public function goesBefore(self $other): bool
+    {
+        return $this->queuePriority() !== $other->queuePriority()
+            ? $this->queuePriority() > $other->queuePriority()
+            : $this->getId() < $other->getId();
+    }
+
     /**
      * The branch the task names, when its ticket's tasks share one (design, then logic). Otherwise one
      * branch per task, under the agent that works it and named for the task, so a person can tell from
@@ -186,6 +207,30 @@ class AgentTaskSession extends BaseModel
         $slug = TaskDirectives::branchSlug((string) $ticket->title);
 
         return ($owner !== '' ? $owner : 'agent') . '/task-' . $ticket->getId() . ($slug !== '' ? '-' . $slug : '');
+    }
+
+    /**
+     * The agent's run going on a plan, for a message to reach it: on the run's own plan, or on the plan of
+     * the step it works (a factory step's run sits on a plan of its own, under that step).
+     */
+    public static function liveRunOn(Plan $plan, Agent $agent): ?self
+    {
+        /** @var self|null $run */
+        $run = self::query()
+            ->fromApp($plan->app)
+            ->fromCompany($plan->company)
+            ->where('agent_id', $agent->getId())
+            ->live()
+            ->where(
+                fn (Builder $onThePlan): Builder => $onThePlan
+                    ->where('plan_id', $plan->getId())
+                    ->orWhereHas('task', fn (Builder $task): Builder => $task->where('plan_id', $plan->getId()))
+                    ->orWhereHas('task.parent', fn (Builder $step): Builder => $step->where('plan_id', $plan->getId()))
+            )
+            ->latest('id')
+            ->first();
+
+        return $run;
     }
 
     public static function findInApp(int $id, Apps $app): ?self

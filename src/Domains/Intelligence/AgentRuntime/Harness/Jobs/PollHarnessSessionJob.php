@@ -26,10 +26,12 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RecoverSilentHarnessRunActi
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RequestSessionExtensionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\MachineUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningStep;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Throwable;
 
@@ -90,6 +92,7 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         new AbsorbHarnessTickAction($session, $tick)->execute();
+        RunningStep::record($session, $tick);
         RunningTurnStatus::remember($session, $tick);
 
         // After the tick, never before it: an unreachable machine returned above, so the extra SSH login
@@ -332,6 +335,14 @@ class PollHarnessSessionJob implements ShouldQueue
     private function handleUnreachable(AgentTaskSession $session, Throwable $e): void
     {
         $session->error_message = $e->getMessage();
+
+        // The machine out of reach says nothing about the run, and this poller is still watching it: a
+        // stale heartbeat would let the sweep cancel, ten minutes into a network outage, a run that was
+        // working the whole time. The attempt cap below still ends one whose machine never comes back.
+        if ($e instanceof MachineUnreachableException) {
+            $session->touchHeartbeat();
+        }
+
         $session->saveOrFail();
 
         if ($this->attempt >= $this->maxAttempts($session, new SessionCostService()->maxActiveMinutesFor($session))) {

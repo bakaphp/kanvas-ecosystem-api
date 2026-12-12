@@ -16,7 +16,9 @@ use Kanvas\Intelligence\Agents\Exceptions\AgentProviderException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Contracts\AnswersChatCommands;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
+use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Actions\PersistChatTurnToSocialAction;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
@@ -304,6 +306,12 @@ class AgentChatKernel
             $handler->setRendersArtifacts($this->rendersArtifacts);
         }
 
+        $commandReply = $this->answerTypedCommand($handler);
+
+        if ($commandReply !== null) {
+            return $commandReply;
+        }
+
         if ($this->additionalTools !== [] && $handler instanceof BehavesAsKanvasAgent) {
             $handler->addTool($this->additionalTools);
         }
@@ -320,6 +328,37 @@ class AgentChatKernel
         );
 
         return $this->neuronRun->execute();
+    }
+
+    /**
+     * Only a turn a person typed: a wake or a private turn carries the system's words, not a command. The
+     * turn goes into the transcript the chat reloads from, which is also the history the model reads next.
+     */
+    protected function answerTypedCommand(object $handler): ?string
+    {
+        $typed = ! $this->privateUserTurn && ! $this->unattended && $this->session !== null;
+
+        if (! $typed || ! $handler instanceof AnswersChatCommands) {
+            return null;
+        }
+
+        $reply = $handler->answerChatCommand($this->message);
+
+        if ($reply === null) {
+            return null;
+        }
+
+        new KanvasConversationStore()->logTurn(
+            userId: $this->user->getId(),
+            sessionId: (string) $this->session->uuid,
+            agentClass: $handler::class,
+            userMessage: $this->message,
+            assistantResponse: $reply,
+            agentId: $this->agent->getId(),
+            participant: KanvasConversationStore::participantFor($this->session, $this->user, $this->agent),
+        );
+
+        return $reply;
     }
 
     /**

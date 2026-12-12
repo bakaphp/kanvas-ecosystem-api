@@ -104,10 +104,10 @@ class HarnessFactory
      * The diff, or null when it could not be read. The distinction is the whole point for a caller
      * deciding whether a run delivered anything: "no changes" is an answer, "could not ask" is not.
      */
-    public static function diffOrNull(AgentTaskSession $session): ?HarnessDiff
+    public static function diffOrNull(AgentTaskSession $session, ?HarnessTransport $transport = null): ?HarnessDiff
     {
         try {
-            $harness = self::forSession($session);
+            $harness = self::forSession($session, $transport);
 
             return $harness instanceof CodingHarness ? $harness->diff($session) : new HarnessDiff();
         } catch (Throwable $e) {

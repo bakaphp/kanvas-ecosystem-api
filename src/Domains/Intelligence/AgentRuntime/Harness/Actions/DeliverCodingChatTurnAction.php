@@ -12,6 +12,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\WatchCodingChatJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Throwable;
 
@@ -44,7 +45,16 @@ class DeliverCodingChatTurnAction
     public function execute(): void
     {
         if ($this->session->isTaskRun()) {
-            $this->closeTheRun();
+            $answered = new DeliverColleagueAnswerAction(
+                run: $this->session,
+                tick: $this->tick,
+                transport: $this->transport,
+                attempt: $this->attempt,
+            )->execute();
+
+            if (! $answered) {
+                $this->closeTheRun();
+            }
 
             return;
         }
@@ -75,13 +85,15 @@ class DeliverCodingChatTurnAction
         $reply = Str::trimToNull($this->tick->turnReply);
 
         if (! $failed && ! $this->saysItIsFinished($reply)) {
-            if ($this->tick->closedTurns < self::MAX_TASK_RUN_TURNS && $this->carryOn()) {
+            $ownTurns = $this->tick->closedTurns - FactoryColleagues::turnsSpent($this->session);
+
+            if ($ownTurns < self::MAX_TASK_RUN_TURNS && $this->carryOn()) {
                 return;
             }
 
             $reason = $this->nudgeFailure !== null
                 ? 'The factory run stopped before it finished and could not be told to carry on: ' . $this->nudgeFailure . '.'
-                : 'The factory run stopped before it finished, ' . $this->tick->closedTurns . ' times.';
+                : 'The factory run stopped before it finished, ' . $ownTurns . ' times.';
 
             $this->close(
                 HarnessStatusEnum::FAILED,
@@ -162,7 +174,7 @@ class DeliverCodingChatTurnAction
 
         $said = $reply !== null ? "\n\n" . $reply : '';
 
-        if (str_contains((string) $this->tick->error, '"interrupted"')) {
+        if ($this->tick->wasInterrupted()) {
             return '⏹ Turn stopped.' . $said;
         }
 

@@ -274,16 +274,7 @@ class RunCodingChatAction
      */
     private function holdUntilStarted(AgentTaskSession $live, string $text): string
     {
-        $handedBack = HeldChatMessages::handOver(
-            $live,
-            static function () use ($live, $text): ?array {
-                HeldChatMessages::hold($live, $text);
-                $live->refresh();
-                $started = $live->harnessStatus() !== HarnessStatusEnum::STARTING && $live->isProvisioned();
-
-                return ! $live->isLive() || $started ? HeldChatMessages::take($live) : null;
-            }
-        );
+        $handedBack = HeldChatMessages::holdUnlessStarted($live, $text);
 
         if (! $live->isLive()) {
             return '**' . $live->repo_slug . '** could not be opened; the message above says why.';

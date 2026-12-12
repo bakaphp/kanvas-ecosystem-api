@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -57,10 +59,16 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
                 required: true,
             ),
             new ToolProperty(
+                name: 'environment',
+                type: PropertyType::STRING,
+                description: FactoryEnvironmentEnum::TOOL_ARGUMENT,
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'repository',
                 type: PropertyType::STRING,
-                description: 'The app\'s repository name, e.g. example-app.',
-                required: true,
+                description: FactoryProjectSettingEnum::REPOSITORY_ARGUMENT,
+                required: false,
             ),
             new ToolProperty(
                 name: 'ticket_number',
@@ -96,22 +104,32 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
      */
     public function __invoke(
         int $project_id,
-        string $repository,
         int $ticket_number,
         string $short_name,
         string $ticket,
-        ?bool $has_screens = null
+        ?bool $has_screens = null,
+        ?string $environment = null,
+        ?string $repository = null
     ): array {
+        $environment = $this->environmentOrError($environment);
+
+        if (is_array($environment)) {
+            return $environment;
+        }
+
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::ticket(
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::ticket(
                 $project,
                 $repository,
                 $ticket_number,
                 $short_name,
                 $ticket,
-                $has_screens ?? true
+                $has_screens ?? true,
+                $environment
             ),
+            $environment,
         );
     }
 }

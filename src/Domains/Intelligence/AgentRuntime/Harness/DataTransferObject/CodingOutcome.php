@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
+use Baka\Support\Str;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingOutcomeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -116,9 +117,18 @@ final readonly class CodingOutcome
         return new self(CodingOutcomeEnum::FAILED, $diff, reason: $reason);
     }
 
+    /**
+     * The reason is also the run's answer: a cancelled task is SKIPPED, which carries no blocked reason, and
+     * the task waiting on the run must hear who stopped it and why, or it reads as a run to start again.
+     */
     public static function cancelled(?HarnessDiff $diff, string $reason): self
     {
-        return new self(CodingOutcomeEnum::CANCELLED, $diff, reason: $reason);
+        return new self(
+            CodingOutcomeEnum::CANCELLED,
+            $diff,
+            reason: $reason,
+            reply: Str::trimToNull($reason),
+        );
     }
 
     /**

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -125,7 +126,8 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
 
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::kickoff(
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::kickoff(
                 $project,
                 $repository,
                 $display_name,
@@ -135,6 +137,8 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
                 planUrl: $plan_url,
                 designFiles: $designFiles,
             ),
+            // A new app has no production yet: its first build runs on dev.
+            FactoryEnvironmentEnum::DEV,
         );
     }
 }
