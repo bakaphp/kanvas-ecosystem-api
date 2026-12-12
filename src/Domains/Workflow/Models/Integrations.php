@@ -9,8 +9,10 @@ use Baka\Traits\DatabaseSearchableTrait;
 use Baka\Traits\PublicAppScopeTrait;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\NervousSystem\Capability\Models\ToolCategory;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Integrations\Models\EntityIntegrationHistory;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
@@ -33,6 +35,7 @@ class Integrations extends BaseModel
         'metadata',
         'handler',
         'type',
+        'tool_category_id',
     ];
 
     protected $casts = [
@@ -44,6 +47,11 @@ class Integrations extends BaseModel
     public function integrationCompany(): HasMany
     {
         return $this->hasMany(IntegrationsCompany::class, 'integrations_id');
+    }
+
+    public function toolCategory(): BelongsTo
+    {
+        return $this->belongsTo(ToolCategory::class, 'tool_category_id');
     }
 
     public function integrationsHistory(): HasMany
