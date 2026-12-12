@@ -11,8 +11,9 @@ use Kanvas\Users\Models\RequestDeletedAccount;
 use Kanvas\Users\Models\Users;
 
 /**
- * A deleted, inactive or banned user, or one who asked to delete their account, gets nothing, on any channel, whether the send goes to the user
- * record or to the user's email address through Notification::route('mail', ...).
+ * A deleted, inactive or banned user, or one who asked to delete their account, gets nothing, on any
+ * channel, whether the send goes to the user record or to the user's email address through
+ * Notification::route('mail', ...).
  */
 class NotificationRecipients
 {

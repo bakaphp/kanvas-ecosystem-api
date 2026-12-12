@@ -160,7 +160,9 @@ class MailAllAppUsersCommand extends Command
                             $successCount++;
 
                             if ($this->getOutput()->isVerbose()) {
-                                $this->info('Email successfully sent to: ' . $user->users_id . ' on app: ' . $app->getId());
+                                $this->info(
+                                    'Email successfully sent to: ' . $user->users_id . ' on app: ' . $app->getId()
+                                );
                             }
                         }
                     } catch (Exception $e) {

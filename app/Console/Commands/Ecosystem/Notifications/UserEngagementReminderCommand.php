@@ -49,10 +49,6 @@ class UserEngagementReminderCommand extends Command
             ->chunk(100, function ($users) use ($app) {
                 $users = UsersAssociatedApps::hydrate($users->toArray());
                 foreach ($users as $user) {
-                    if ($user->user === null || ! NotificationRecipients::canReceive($user->user, $app)) {
-                        continue;
-                    }
-
                     $this->sendEmail($user, $app);
                 }
             });
@@ -85,6 +81,11 @@ class UserEngagementReminderCommand extends Command
         if (! isset($emailTemplate['template'])) {
             $this->info('No email template found for ' . $lastVisitInDays . ' days');
 
+            return;
+        }
+
+        // Checked last: it costs queries, and most users leave above with no template for their day count.
+        if ($user->user === null || ! NotificationRecipients::canReceive($user->user, $app)) {
             return;
         }
 

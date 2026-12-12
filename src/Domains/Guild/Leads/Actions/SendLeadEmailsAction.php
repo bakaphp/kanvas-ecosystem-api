@@ -63,7 +63,12 @@ class SendLeadEmailsAction
             );
         }
 
-        foreach ($this->parseExtraEmails($payload['extraEmails'] ?? null) as $email) {
+        $extraEmails = NotificationRecipients::filterEmails(
+            $this->parseExtraEmails($payload['extraEmails'] ?? null),
+            $this->lead->app
+        );
+
+        foreach ($extraEmails as $email) {
             $this->safeSend(
                 $this->lead,
                 $userTemplate,
