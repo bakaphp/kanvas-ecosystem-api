@@ -38,6 +38,10 @@ final class SetupCompanyDefaultsAction
      */
     public function execute(): array
     {
+        if (! DefaultAgentEnum::inUseBy($this->app, $this->company)) {
+            return ['agents' => [], 'lead_types_configured' => 0, 'follow_up_pipeline' => null];
+        }
+
         // Every copy is owned by the company's owner, so without one nothing may be created at all.
         if ($this->company->user === null) {
             throw new SetupBlockedException(
