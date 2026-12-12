@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Actions;
 
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
@@ -21,6 +22,8 @@ use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Intelligence\Actions\HandOffAction;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Notifications\HandOffNotification;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
 use Spatie\LaravelData\DataCollection;
 use Tests\TestCase;
@@ -544,6 +547,109 @@ class HandOffActionTest extends TestCase
         } finally {
             $company->del('ai_handoff_max_notifications');
         }
+    }
+
+    public function testAHandOffLeavesAPrivateNoteOnTheLeadNamingWhoWasNotified(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $owner = $lead->owner ?? $lead->user;
+
+        new HandOffAction($lead, app(Apps::class), [
+            'handoff_type' => 'human',
+            'conversation_summary' => 'Customer wants financing options.',
+        ])->execute();
+
+        $notes = $this->handOffNotes($lead);
+        $this->assertCount(1, $notes);
+
+        $note = $notes->first();
+        $this->assertFalse($note->isPublic(), 'A private note is what keeps it out of the CRM note pushes.');
+        $this->assertSame('system', $note->messageType->verb);
+        $this->assertSame(
+            "Handoff (human)\nNotified: {$owner->displayname}\nSummary: Customer wants financing options.",
+            $note->message['content']
+        );
+    }
+
+    public function testAHandOffWithNoSummaryStillLeavesItsNote(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $owner = $lead->owner ?? $lead->user;
+
+        new HandOffAction($lead, app(Apps::class), ['handoff_type' => 'compliance_internal'])->execute();
+
+        $this->assertSame(
+            ["Handoff (compliance internal)\nNotified: {$owner->displayname}"],
+            $this->handOffNotes($lead)->map(fn (Message $note): string => $note->message['content'])->all()
+        );
+    }
+
+    public function testAHandOffThatNotifiesNobodyLeavesNoNote(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+
+        new HandOffAction($lead, $app, [
+            'handoff_type' => 'human',
+            'conversation_summary' => 'She will sign for $33,000.',
+        ])->execute();
+
+        $this->assertCount(1, $this->handOffNotes($lead));
+    }
+
+    public function testAResendLeavesItsOwnNoteWithTheNewRequest(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        $owner = $lead->owner ?? $lead->user;
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+
+        new HandOffAction(
+            lead: $lead,
+            app: $app,
+            params: ['handoff_type' => 'human', 'conversation_summary' => 'She will sign for $33,000.'],
+            resend: true,
+        )->execute();
+
+        $notes = $this->handOffNotes($lead);
+        $this->assertCount(2, $notes);
+        $this->assertSame(
+            "Handoff update (human)\nNotified: {$owner->displayname}\nSummary: She will sign for \$33,000.",
+            $notes->last()->message['content']
+        );
+        $this->assertFalse($notes->last()->isPublic());
+    }
+
+    public function testTheNoteDoesNotNameAnOwnerWhoCannotBeNotified(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $lead->leads_owner_id = Users::factory()->create(['user_active' => 0])->getId();
+        $lead->saveOrFail();
+
+        new HandOffAction($lead->refresh(), app(Apps::class), ['handoff_type' => 'human'])->execute();
+
+        $this->assertSame(
+            ["Handoff (human)\nNotified: nobody"],
+            $this->handOffNotes($lead)->map(fn (Message $note): string => $note->message['content'])->all()
+        );
+    }
+
+    /**
+     * @return Collection<int, Message>
+     */
+    private function handOffNotes(Lead $lead): Collection
+    {
+        return $lead->systemNotes()->firstOrFail()->messages()
+            ->orderBy('messages.id')
+            ->get()
+            ->filter(fn (Message $message): bool => $message->hasTag([HandOffAction::NOTE_TAG]))
+            ->values();
     }
 
     private function createTestLead(): Lead

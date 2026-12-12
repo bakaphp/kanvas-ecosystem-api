@@ -919,6 +919,11 @@ new request in `conversation_summary`. A resend only notifies the lead's owner: 
 lead type and handoff fields belong to the first call. It is not capped yet (Max, 2026-12-01); each
 one writes its `lead_handoff_notifications` row, and `ai_handoff_max_notifications = 0` still refuses it.
 
+Every handoff that notifies someone, the first and each resend, also leaves a private `system` note on
+the lead, tagged `handoff`: the type, who was notified and the `conversation_summary`. It is the only
+record of the recipients, since the owner can change right after. Private is what keeps it in Kanvas:
+every CRM note push skips a message that is not public. A call that notifies nobody leaves no note.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
