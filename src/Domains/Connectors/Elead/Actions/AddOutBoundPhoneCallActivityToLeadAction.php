@@ -14,7 +14,7 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Tools\CompanyWorkHoursTool;
 use Kanvas\Notifications\Channels\OneSignalNotificationChannel;
-use Kanvas\Notifications\Channels\TwilioSmsChannel;
+use Kanvas\Notifications\Channels\SmsChannel;
 use Kanvas\Notifications\Templates\EngagementNotification;
 use Kanvas\Social\Messages\Models\Message;
 use NotificationChannels\Expo\ExpoChannel;
@@ -101,7 +101,7 @@ class AddOutBoundPhoneCallActivityToLeadAction
         $onlyPush = (bool) $this->lead->company->get('ai_stop_clock_notification_only_push');
 
         if ($onlySms) {
-            $notification->channels = [TwilioSmsChannel::class];
+            $notification->channels = [SmsChannel::class];
         } elseif ($onlyMail) {
             $notification->channels = ['mail'];
         } elseif ($onlyPush) {

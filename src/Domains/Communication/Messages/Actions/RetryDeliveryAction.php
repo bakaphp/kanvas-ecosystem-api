@@ -16,11 +16,16 @@ final class RetryDeliveryAction
 
     /**
      * @return bool whether the delivery was queued again. Only a failed delivery is: accepted would
-     *              be a second message, and unknown may already have been one.
+     *              be a second message, and unknown may already have been one. Never a send to an
+     *              address: it goes to the number saved then, which may no longer be that person's.
      */
     public function execute(): bool
     {
         if ($this->delivery->status !== DeliveryStatusEnum::FAILED || $this->delivery->to_address === null) {
+            return false;
+        }
+
+        if ($this->delivery->request?->isToAddress()) {
             return false;
         }
 

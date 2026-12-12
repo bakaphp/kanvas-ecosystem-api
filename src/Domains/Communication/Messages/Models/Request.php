@@ -59,4 +59,13 @@ class Request extends BaseModel
     {
         return $this->belongsTo(People::class, 'people_id');
     }
+
+    /**
+     * A send to an address that is no person's (a colleague's notification, a teammate's email).
+     * There is no conversation to file it in, on the first attempt or on a retry.
+     */
+    public function isToAddress(): bool
+    {
+        return $this->kind === OperationKindEnum::SEND && $this->people_id === null;
+    }
 }

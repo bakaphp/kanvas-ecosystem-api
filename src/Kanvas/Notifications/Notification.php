@@ -148,7 +148,7 @@ class Notification extends LaravelNotification implements EmailInterfaces, Shoul
      * Resolves slug-based channels (e.g. 'sms', 'push') to their class implementations,
      * then filters out any channels the user has disabled in their notification settings.
      *
-     * @return array<array-key, mixed> Resolved channel class names (e.g. TwilioSmsChannel::class)
+     * @return array<array-key, mixed> Resolved channel class names (e.g. SmsChannel::class)
      */
     public function via(object $notifiable): array
     {

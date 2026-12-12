@@ -153,6 +153,7 @@ class MyNotification extends Notification
 **Key points:**
 - `Kanvas\Notifications\Notification` implements `ShouldQueue`, includes SMTP config, OneSignal, Expo, SMS, and storage traits
 - Set `$this->channels` with slug strings (`'mail'`, `'sms'`, `'push'`, `'expo'`, `'database'`) — the base `via()` maps them to channel classes automatically via `Kanvas\Notifications\Enums\NotificationChannelEnum::getNotificationChannelBySlug()`
+- `'sms'` is `Channels\SmsChannel`: the text leaves through the company's default SMS connection (`Communication::sendToAddress()`), so it names no vendor and a company with no SMS connection is not texted. The recipient is the user's `cell_phone_number`, then their two-step number, never the office `phone_number`. A new channel never imports a connector either
 - An app pushes through **one** provider: the `push_provider` app setting (`onesignal` | `expo`, default `onesignal`). The `'push'` and `'expo'` slugs both resolve to it (`PushProviderEnum`), so new notifications just list `'push'`
 - Override `toMail()` and/or `toOneSignal()` only when you need notification-specific content that differs from the template-based defaults
 - Never use `\Illuminate\Notifications\Notification` directly

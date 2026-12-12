@@ -17,6 +17,7 @@ use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Enums\MessageTypeEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
+use Kanvas\Connectors\Twilio\Services\LineMemoryService;
 use Kanvas\Connectors\Twilio\Services\MessageErrorClassifierService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
@@ -37,34 +38,6 @@ class SmsTransport implements Transport
     public const int MAX_MEDIA = 10;
 
     public const string MESSAGE_VERB = MessageTypeEnum::SMS->value;
-
-    private const string VOIP_WITHOUT_SMS = 'VOIP without SMS';
-
-    private const string NON_FIXED_VOIP = 'Non Fixed Voip';
-
-    private const string MOBILE_LINE_TYPE = 'mobile';
-
-    private const string NONFIXED_VOIP_LINE_TYPE = 'nonfixedvoip';
-
-    private const array VOIP_LINE_TYPES = ['fixedvoip', self::NONFIXED_VOIP_LINE_TYPE];
-
-    /**
-     * Lookup classifies a VoIP line but cannot say whether texting is enabled on it; the carrier
-     * behind the number is the only hint it gives. These are the wholesale networks behind the VoIP
-     * numbers people really text from (Google Voice, TextNow...), plus the "SVR" marker of a
-     * messaging-enabled line.
-     */
-    private const array VOIP_CARRIER_KEYWORDS = [
-        'svr',
-        'bandwidth',
-        'onvoy',
-        'sinch',
-        'twilio',
-        'telnyx',
-        'peerless',
-        'level 3',
-        'enflick',
-    ];
 
     #[Override]
     public function send(Delivery $delivery, Content $content): TransportResult
@@ -117,10 +90,17 @@ class SmsTransport implements Transport
 
             // `opted_out` is Twilio's 21610: the recipient texted STOP to Twilio, which unsubscribed
             // them itself and refuses the send.
+            $optedOut = $classification === 'opted_out';
+
+            // With a person the ledger opts their phone out; with none the number is only remembered.
+            if ($optedOut && $delivery->request?->people_id === null) {
+                LineMemoryService::blockOnCarrierFailure($company, $to, (string) $exception->getCode());
+            }
+
             return TransportResult::failed(
                 (string) $exception->getCode(),
                 $classification . ': ' . $exception->getMessage(),
-                $classification === 'opted_out'
+                $optedOut
             );
         }
 
@@ -179,80 +159,76 @@ class SmsTransport implements Transport
     }
 
     /**
-     * Texts only go to mobile numbers and to VoIP numbers on a carrier known to carry texts. An
-     * allow-list on purpose: a line type Twilio adds later, or a number it could not classify, must
-     * not slip through. What is already known about the number is asked first — a contact marked
-     * invalid, a line an earlier lookup called a landline or a nonFixedVoip without texting (kept on
-     * the person) — so none of them pays for another lookup.
+     * The rule itself is `LineVerdict`. What is already known about the number is asked first — a
+     * contact marked invalid, a line an earlier lookup called a landline or a nonFixedVoip without
+     * texting (kept on the person) — so none of them pays for another lookup.
      */
     private function refusalForLine(Delivery $delivery, string $to): ?TransportResult
     {
         $people = $delivery->request?->people;
 
-        if ($people?->isPhoneUndeliverable($to) === true) {
+        if ($people === null) {
+            return $this->refusalWithoutPerson($delivery, $to);
+        }
+
+        if ($people->isPhoneUndeliverable($to)) {
             return TransportResult::failed(
                 'undeliverable_number',
                 $to . ' is marked invalid; no further texts are sent to it.'
             );
         }
 
-        if ($people?->isPhoneNonFixedVoip($to) === true) {
-            return TransportResult::failed('non_fixed_voip', self::NON_FIXED_VOIP);
+        if ($people->isPhoneNonFixedVoip($to)) {
+            return self::refused(LineVerdict::nonFixedVoip());
         }
 
-        if ($people?->isPhoneLandline($to) === true) {
+        if ($people->isPhoneLandline($to)) {
             return TransportResult::failed(
                 'not_mobile',
                 $to . ' is a landline; texts only go to mobile and VoIP numbers.'
             );
         }
 
-        $line = $this->lineOf($delivery, $to);
+        $verdict = LineVerdict::fromLookup($this->lineOf($delivery, $to), $to);
 
-        if (! $line->valid) {
-            return TransportResult::failed('invalid_number', $to . ' is not a valid phone number.');
+        if ($verdict->lineType !== '') {
+            $people->setPhoneLandline($to, $verdict->isLandline());
         }
 
-        $received = trim((string) ($line->lineTypeIntelligence['type'] ?? ''));
-        $lineType = strtolower($received);
-
-        if ($lineType !== '') {
-            $people?->setPhoneLandline($to, $lineType === 'landline');
+        if ($verdict->code === LineVerdict::NON_FIXED_VOIP_CODE) {
+            $people->markPhoneNonFixedVoip($to);
         }
 
-        $isVoip = in_array($lineType, self::VOIP_LINE_TYPES, true);
+        return self::refused($verdict);
+    }
 
-        if ($lineType !== self::MOBILE_LINE_TYPE && ! $isVoip) {
-            $lookupError = $line->lineTypeIntelligence['error_code'] ?? null;
-
-            return TransportResult::failed('not_mobile', sprintf(
-                '%s has line type %s; texts only go to mobile and VoIP numbers.',
-                $to,
-                match (true) {
-                    $lineType !== '' => $received,
-                    $lookupError !== null => sprintf('unknown (Twilio lookup error %s)', $lookupError),
-                    default => 'unknown (Twilio returned no line type)',
-                }
-            ));
+    /**
+     * A number on no person's contacts, such as the colleague's phone a notification texts, has no
+     * contact to keep a mark on: what is known about it is in `LineMemoryService`.
+     */
+    private function refusalWithoutPerson(Delivery $delivery, string $to): ?TransportResult
+    {
+        if (LineMemoryService::isBlocked($delivery->company, $to)) {
+            return TransportResult::failed(
+                LineMemoryService::BLOCKED_NUMBER,
+                $to . ' failed at the carrier or unsubscribed; no further texts are sent to it for now.'
+            );
         }
 
-        $carrier = strtolower((string) ($line->lineTypeIntelligence['carrier_name'] ?? ''));
+        $verdict = LineMemoryService::verdictOf($to);
 
-        // The person who wrote the text reads this reason as is, so it names no number or carrier.
-        if ($isVoip && ! Str::contains($carrier, self::VOIP_CARRIER_KEYWORDS)) {
-            if ($lineType === self::NONFIXED_VOIP_LINE_TYPE) {
-                $people?->markPhoneNonFixedVoip($to);
-
-                return TransportResult::failed('non_fixed_voip', self::NON_FIXED_VOIP);
-            }
-
-            return TransportResult::failed('voip_without_sms', self::VOIP_WITHOUT_SMS);
+        if ($verdict === null) {
+            $verdict = LineVerdict::fromLookup($this->lineOf($delivery, $to), $to);
+            LineMemoryService::remember($to, $verdict);
         }
 
-        $lineStatus = strtolower((string) ($line->lineStatus['status'] ?? 'unknown'));
+        return self::refused($verdict);
+    }
 
-        return in_array($lineStatus, ['inactive', 'unreachable'], true)
-            ? TransportResult::failed('line_' . $lineStatus, $to . ' is ' . $lineStatus . ' and cannot receive texts.')
+    private static function refused(LineVerdict $verdict): ?TransportResult
+    {
+        return $verdict->isRefused()
+            ? TransportResult::failed((string) $verdict->code, (string) $verdict->reason)
             : null;
     }
 
@@ -262,7 +238,7 @@ class SmsTransport implements Transport
             ->lookups
             ->v2
             ->phoneNumbers($number)
-            ->fetch(['fields' => 'line_type_intelligence,line_status']);
+            ->fetch(['fields' => LineVerdict::LOOKUP_FIELDS]);
     }
 
     protected function client(Delivery $delivery): TwilioClient
