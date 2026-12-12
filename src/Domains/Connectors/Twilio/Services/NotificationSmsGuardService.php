@@ -63,8 +63,7 @@ class NotificationSmsGuardService
         $verdictKey = 'twilio:sms-line-verdict:' . $number;
         $known = Cache::get($verdictKey);
 
-        // Anything else under the key is not a verdict, and is asked again.
-        if (is_array($known) && array_key_exists('code', $known) && ($known['code'] === null || is_string($known['code']))) {
+        if (self::isVerdict($known)) {
             return $known['code'];
         }
 
@@ -110,7 +109,17 @@ class NotificationSmsGuardService
             ->lookups
             ->v2
             ->phoneNumbers($number)
-            ->fetch(['fields' => 'line_type_intelligence,line_status']);
+            ->fetch(['fields' => LineVerdict::LOOKUP_FIELDS]);
+    }
+
+    /**
+     * Anything else under the key is not a verdict, and is asked again.
+     */
+    private static function isVerdict(mixed $cached): bool
+    {
+        return is_array($cached)
+            && array_key_exists('code', $cached)
+            && ($cached['code'] === null || is_string($cached['code']));
     }
 
     private static function blockedKey(Companies $company, string $number): string

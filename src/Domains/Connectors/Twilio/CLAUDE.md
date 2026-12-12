@@ -67,12 +67,12 @@ and stakeholder texts to users), described last.
   user's phone, so there is no contact to mark: `NotificationSmsGuardService` keeps what it learns in
   cache instead. The `LineVerdict` of a number is cached by E.164 number — it is a fact about the
   number, not the company — 30 days when refused for what the line is, 7 when it passed; a refusal
-  that may not last (line off or unreachable, no line type named) is asked again on the next text. The text carries the company's
-  receiver as `statusCallback`; a receipt whose SID is not in the ledger is a notification's, and
-  `30003` / `30005` / `30006` / `21610` on it (or a `21610` refusal at send) block the number for that
-  company for 30 days. A Lookup that fails means no text (it fails closed, and is not cached). A
-  skipped text is logged and never throws: the notification's mail, push and database channels still
-  go out.
+  that may not last (line off or unreachable, no line type named) is asked again on the next text.
+  The text carries the company's receiver as `statusCallback`; a receipt whose SID is not in the
+  ledger is a notification's, and `30003` / `30005` / `30006` / `21610` on it (or a `21610` refusal at
+  send) block the number for that company for 30 days. A Lookup that fails means no text (it fails
+  closed, and is not cached). A skipped text is logged and never throws: the notification's mail,
+  push and database channels still go out.
 
 ## Inbound
 

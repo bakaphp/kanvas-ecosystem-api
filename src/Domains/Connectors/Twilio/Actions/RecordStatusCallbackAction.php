@@ -14,8 +14,8 @@ use Kanvas\Connectors\Twilio\StatusMap;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 
 /**
- * A Twilio delivery receipt on the communication webhook: every text goes through the ledger, and
- * its `statusCallback` names this receiver.
+ * A Twilio delivery receipt on the communication webhook: a text sent through the ledger and a
+ * notification text both name this receiver as their `statusCallback`.
  */
 final class RecordStatusCallbackAction
 {

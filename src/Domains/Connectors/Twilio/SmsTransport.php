@@ -220,7 +220,7 @@ class SmsTransport implements Transport
             ->lookups
             ->v2
             ->phoneNumbers($number)
-            ->fetch(['fields' => 'line_type_intelligence,line_status']);
+            ->fetch(['fields' => LineVerdict::LOOKUP_FIELDS]);
     }
 
     protected function client(Delivery $delivery): TwilioClient

@@ -16,6 +16,11 @@ final readonly class LineVerdict
 {
     public const string NON_FIXED_VOIP_CODE = 'non_fixed_voip';
 
+    /**
+     * The Lookup v2 `fields` every caller must fetch: `fromLookup()` reads both packages.
+     */
+    public const string LOOKUP_FIELDS = 'line_type_intelligence,line_status';
+
     private const string VOIP_WITHOUT_SMS = 'VOIP without SMS';
 
     private const string NON_FIXED_VOIP = 'Non Fixed Voip';
@@ -57,7 +62,7 @@ final readonly class LineVerdict
     }
 
     /**
-     * @param object $line a Lookup v2 answer fetched with `line_type_intelligence,line_status`
+     * @param object $line a Lookup v2 answer fetched with `LOOKUP_FIELDS`
      */
     public static function fromLookup(object $line, string $number): self
     {

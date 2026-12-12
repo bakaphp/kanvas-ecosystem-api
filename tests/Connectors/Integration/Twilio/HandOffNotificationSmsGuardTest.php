@@ -7,10 +7,8 @@ namespace Tests\Connectors\Integration\Twilio;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Mail;
-use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
-use Kanvas\Connectors\Twilio\Services\NotificationSmsGuardService;
 use Kanvas\Enums\StateEnums;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\HandOffTemplateEnum;
@@ -25,8 +23,8 @@ use Laravel\Ai\Embeddings;
 use Mockery;
 use Mockery\MockInterface;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Connectors\Integration\Twilio\Concerns\FakesNotificationSms;
 use Tests\TestCase;
-use Twilio\Rest\Client as TwilioClient;
 
 /**
  * The hand-off as its recipients get it: the real notification through the real channel class, with
@@ -36,6 +34,7 @@ final class HandOffNotificationSmsGuardTest extends TestCase
 {
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
+    use FakesNotificationSms;
 
     protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
 
@@ -48,7 +47,7 @@ final class HandOffNotificationSmsGuardTest extends TestCase
     private MockInterface $messages;
 
     /** @var array<int, string> */
-    public array $lookedUp = [];
+    private array $lookedUp = [];
 
     protected function setUp(): void
     {
@@ -72,51 +71,18 @@ final class HandOffNotificationSmsGuardTest extends TestCase
             ]))->execute();
         }
 
-        $client = Mockery::mock(TwilioClient::class);
-        $client->messages = $this->messages;
-        $guard = new class ($client, $this) extends NotificationSmsGuardService {
-            public function __construct(
-                TwilioClient $client,
-                private readonly HandOffNotificationSmsGuardTest $test
-            ) {
-                parent::__construct($client);
-            }
+        $guard = $this->fakeSmsGuard(function (string $number): object {
+            $this->lookedUp[] = $number;
 
-            protected function lineOf(string $number): object
-            {
-                $this->test->lookedUp[] = $number;
+            return self::line(['type' => $number === self::OWNER_LANDLINE ? 'landline' : 'mobile']);
+        });
 
-                return (object) [
-                    'valid' => true,
-                    'lineTypeIntelligence' => ['type' => $number === '+18295550111' ? 'landline' : 'mobile'],
-                    'lineStatus' => ['status' => 'active'],
-                ];
-            }
-        };
+        $channel = $this->fakeSmsChannel($this->messages, $guard);
 
         // The notification is queued and resolves its channel through the manager, where the seam goes.
         $channels = app(ChannelManager::class);
         $channels->forgetDrivers();
-        $channels->extend(
-            TwilioSmsChannel::class,
-            fn () => new class ($client, $guard) extends TwilioSmsChannel {
-                public function __construct(
-                    private readonly TwilioClient $twilio,
-                    private readonly NotificationSmsGuardService $fakeGuard
-                ) {
-                }
-
-                protected function client(Companies $company): TwilioClient
-                {
-                    return $this->twilio;
-                }
-
-                protected function guard(TwilioClient $client): NotificationSmsGuardService
-                {
-                    return $this->fakeGuard;
-                }
-            }
-        );
+        $channels->extend(TwilioSmsChannel::class, static fn (): TwilioSmsChannel => $channel);
     }
 
     protected function tearDown(): void
@@ -171,7 +137,10 @@ final class HandOffNotificationSmsGuardTest extends TestCase
         $this->assertSame([self::OWNER_LANDLINE], $this->lookedUp);
         $this->assertNotContains($owner->email, $this->mailedTo());
         $this->assertFalse(
-            Notifications::query()->where('users_id', $owner->getId())->where('entity_id', $lead->getId())->exists()
+            Notifications::query()
+                ->where('users_id', $owner->getId())
+                ->where('entity_id', $lead->getId())
+                ->exists()
         );
     }
 
@@ -231,6 +200,7 @@ final class HandOffNotificationSmsGuardTest extends TestCase
 
     /**
      * `Mail::fake()` does not see a mailable a notification sends, so the array transport is read.
+     * Only the hand-off counts: registering a user can mail them too.
      *
      * @return array<int, string>
      */
@@ -239,6 +209,10 @@ final class HandOffNotificationSmsGuardTest extends TestCase
         $addresses = [];
 
         foreach (Mail::mailer()->getSymfonyTransport()->messages() as $sent) {
+            if (! str_contains((string) $sent->getOriginalMessage()->getHtmlBody(), 'Hand-off of')) {
+                continue;
+            }
+
             foreach ($sent->getOriginalMessage()->getTo() as $address) {
                 $addresses[] = $address->getAddress();
             }

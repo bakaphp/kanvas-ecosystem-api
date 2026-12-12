@@ -6,23 +6,21 @@ namespace Tests\Connectors\Integration\Twilio;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\AnonymousNotifiable;
-use Illuminate\Notifications\Notification;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Communication\Connections\Services\CommunicationReceivers;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
-use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Twilio\Actions\RecordStatusCallbackAction;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Connectors\Twilio\Services\NotificationSmsGuardService;
-use Kanvas\Notifications\Channels\TwilioSmsChannel;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Mockery;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Connectors\Integration\Twilio\Concerns\FakesNotificationSms;
 use Tests\TestCase;
 use Twilio\Exceptions\RestException;
 use Twilio\Exceptions\TwilioException;
@@ -36,6 +34,7 @@ final class TwilioSmsChannelTest extends TestCase
 {
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
+    use FakesNotificationSms;
 
     protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
 
@@ -330,15 +329,6 @@ final class TwilioSmsChannelTest extends TestCase
         $this->assertNull($refusal);
     }
 
-    private static function line(array $intelligence, string $status = 'active'): object
-    {
-        return (object) [
-            'valid' => true,
-            'lineTypeIntelligence' => $intelligence,
-            'lineStatus' => ['status' => $status],
-        ];
-    }
-
     private function receiver(): ReceiverWebhook
     {
         return new CommunicationReceivers()->ensure($this->currentApp(), $this->currentCompany(), 'twilio');
@@ -346,67 +336,27 @@ final class TwilioSmsChannelTest extends TestCase
 
     private function notify(?string $to = null): void
     {
-        $client = Mockery::mock(TwilioClient::class);
-        $client->messages = $this->messages;
-
-        $channel = new class ($client, $this->guard()) extends TwilioSmsChannel {
-            public function __construct(
-                private readonly TwilioClient $twilio,
-                private readonly NotificationSmsGuardService $fakeGuard
-            ) {
-            }
-
-            protected function client(Companies $company): TwilioClient
-            {
-                return $this->twilio;
-            }
-
-            protected function guard(TwilioClient $client): NotificationSmsGuardService
-            {
-                return $this->fakeGuard;
-            }
-        };
-
-        $channel->send(new AnonymousNotifiable(), new class ([
-            'user_id' => null,
-            'phone' => $to ?? $this->to,
-            'content' => 'A lead needs you',
-            'app' => $this->currentApp(),
-            'company' => $this->currentCompany(),
-        ]) extends Notification {
-            public function __construct(
-                private readonly array $sms
-            ) {
-            }
-
-            public function toSms(object $notifiable): array
-            {
-                return $this->sms;
-            }
-        });
+        $this->fakeSmsChannel($this->messages, $this->guard())->send(
+            new AnonymousNotifiable(),
+            self::smsNotification([
+                'user_id' => null,
+                'phone' => $to ?? $this->to,
+                'content' => 'A lead needs you',
+                'app' => $this->currentApp(),
+                'company' => $this->currentCompany(),
+            ])
+        );
     }
 
     private function guard(): NotificationSmsGuardService
     {
-        return new class (Mockery::mock(TwilioClient::class), $this) extends NotificationSmsGuardService {
-            public function __construct(
-                TwilioClient $client,
-                private readonly TwilioSmsChannelTest $test
-            ) {
-                parent::__construct($client);
-            }
-
-            protected function lineOf(string $number): object
-            {
-                return $this->test->lookedUp();
-            }
-        };
+        return $this->fakeSmsGuard(fn (): object => $this->lookedUp());
     }
 
     /**
      * What the faked Lookup answers, counted so a test can tell a cached verdict from a new one.
      */
-    public function lookedUp(): object
+    private function lookedUp(): object
     {
         $this->lookups++;
 

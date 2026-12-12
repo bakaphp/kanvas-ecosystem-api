@@ -7,12 +7,11 @@ namespace Tests\Connectors\Integration\Twilio;
 use Baka\Support\Str;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\AnonymousNotifiable;
-use Illuminate\Notifications\Notification;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Communication\Connections\Services\CommunicationReceivers;
-use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Twilio\Actions\RecordStatusCallbackAction;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
@@ -25,9 +24,9 @@ use Mockery\MockInterface;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Psr\Log\LoggerInterface;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Connectors\Integration\Twilio\Concerns\FakesNotificationSms;
 use Tests\TestCase;
 use Twilio\Exceptions\RestException;
-use Twilio\Rest\Client as TwilioClient;
 
 /**
  * Edge cases of the notification text guards: what the Lookup rule answers for odd Lookup payloads,
@@ -37,6 +36,7 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
 {
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
+    use FakesNotificationSms;
 
     protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
 
@@ -126,54 +126,51 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
             'absent', null, '', 'Some VoIP Co', 'Bandwidth.com CLEC, LLC - IL', 'BANDWIDTH', 'Level 3 Comm',
             'T-Mobile USA SVR', 'Enflick',
         ];
-        $statuses = ['absent', null, [], ['status' => null], 'active', 'INACTIVE', 'inactive', 'Unreachable', 'reachable', 'unknown'];
+        $statuses = [
+            'absent', null, [], ['status' => null], 'active', 'INACTIVE', 'inactive', 'Unreachable', 'reachable',
+            'unknown',
+        ];
         $errors = ['absent', null, 60600, '60601'];
-        $compared = 0;
+        $lookups = Arr::crossJoin([true, false], $types, $carriers, $statuses, $errors);
 
-        foreach ([true, false] as $valid) {
-            foreach ($types as $type) {
-                foreach ($carriers as $carrier) {
-                    foreach ($statuses as $status) {
-                        foreach ($errors as $error) {
-                            $intelligence = [];
-                            $type === 'absent' || $intelligence['type'] = $type;
-                            $carrier === 'absent' || $intelligence['carrier_name'] = $carrier;
-                            $error === 'absent' || $intelligence['error_code'] = $error;
+        foreach ($lookups as [$valid, $type, $carrier, $status, $error]) {
+            $line = (object) [
+                'valid' => $valid,
+                'lineTypeIntelligence' => array_filter(
+                    ['type' => $type, 'carrier_name' => $carrier, 'error_code' => $error],
+                    fn (mixed $value): bool => $value !== 'absent'
+                ),
+                'lineStatus' => match (true) {
+                    $status === 'absent' => null,
+                    is_string($status) => ['status' => $status],
+                    default => $status,
+                },
+            ];
 
-                            $line = (object) ['valid' => $valid, 'lineTypeIntelligence' => $intelligence];
+            $verdict = LineVerdict::fromLookup($line, self::TO);
 
-                            if ($status !== 'absent') {
-                                $line->lineStatus = is_string($status) ? ['status' => $status] : $status;
-                            } else {
-                                $line->lineStatus = null;
-                            }
-
-                            $verdict = LineVerdict::fromLookup($line, self::TO);
-
-                            $this->assertSame(
-                                self::ruleBeforeExtraction($line, self::TO),
-                                [$verdict->code, $verdict->reason, $verdict->lineType],
-                                json_encode($line)
-                            );
-                            $this->assertSame($verdict->code !== null, $verdict->isRefused());
-                            $this->assertSame($verdict->lineType === 'landline', $verdict->isLandline());
-                            $compared++;
-                        }
-                    }
-                }
-            }
+            $this->assertSame(
+                self::ruleBeforeExtraction($line, self::TO),
+                [$verdict->code, $verdict->reason, $verdict->lineType],
+                json_encode($line)
+            );
+            $this->assertSame($verdict->code !== null, $verdict->isRefused());
+            $this->assertSame($verdict->lineType === 'landline', $verdict->isLandline());
         }
 
         // No `line_type_intelligence` at all: what Twilio answers when the package is not on the account.
         $bare = (object) ['valid' => true, 'lineTypeIntelligence' => null, 'lineStatus' => null];
         $verdict = LineVerdict::fromLookup($bare, self::TO);
-        $this->assertSame(self::ruleBeforeExtraction($bare, self::TO), [$verdict->code, $verdict->reason, $verdict->lineType]);
+        $this->assertSame(
+            self::ruleBeforeExtraction($bare, self::TO),
+            [$verdict->code, $verdict->reason, $verdict->lineType]
+        );
         $this->assertSame('not_mobile', $verdict->code);
 
-        $this->assertGreaterThan(10000, $compared);
+        $this->assertGreaterThan(10000, count($lookups));
     }
 
-    public function testTheMarkOfAnAlreadyKnownNonFixedVoipReadsAsOn1x(): void
+    public function testTheMarkOfAnAlreadyKnownNonFixedVoipIsRefusedWithItsOwnCodeAndReason(): void
     {
         $marked = LineVerdict::nonFixedVoip();
 
@@ -259,7 +256,9 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
         $this->messages->shouldReceive('create')->once();
         $this->notify();
 
-        $this->assertTrue(NotificationSmsGuardService::blockOnCarrierFailure($this->currentCompany(), '(829) 555-0142', '30003'));
+        $this->assertTrue(
+            NotificationSmsGuardService::blockOnCarrierFailure($this->currentCompany(), '(829) 555-0142', '30003')
+        );
 
         $this->notify();
         $this->notify('829-555-0142');
@@ -269,16 +268,6 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
             NotificationSmsGuardService::BLOCKED_NUMBER,
             $this->guard()->refusalFor($this->currentCompany(), self::OUR_NUMBER, self::TO)
         );
-    }
-
-    public function testACachedValueThatIsNotAVerdictIsLookedUpAgain(): void
-    {
-        Cache::put('twilio:sms-line-verdict:' . self::TO, 'mobile', 60);
-        $this->messages->shouldReceive('create')->once();
-
-        $this->notify();
-
-        $this->assertSame([self::TO], $this->lookedUp);
     }
 
     public function testNoStatusCallbackIsSentWhenTheNotificationCarriesNoApp(): void
@@ -323,7 +312,7 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
     {
         $this->messages->shouldNotReceive('create');
 
-        $this->channel()->send(new AnonymousNotifiable(), self::notification([]));
+        $this->channel()->send(new AnonymousNotifiable(), self::smsNotification([]));
 
         $this->assertSame([], $this->lookedUp);
     }
@@ -336,7 +325,7 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
 
         try {
             $this->notify();
-            $this->fail('a refusal that is not a 400 is thrown, as on 1.x');
+            $this->fail('a refusal that is not a 400 is thrown');
         } catch (RestException $exception) {
             $this->assertSame(21610, $exception->getCode());
         }
@@ -397,7 +386,13 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
 
     public static function carrierFailureCodes(): array
     {
-        return ['30003' => ['30003'], '30005' => ['30005'], '30006' => ['30006'], '21610' => ['21610'], 'padded' => [' 30006 ']];
+        return [
+            '30003' => ['30003'],
+            '30005' => ['30005'],
+            '30006' => ['30006'],
+            '21610' => ['21610'],
+            'padded' => [' 30006 '],
+        ];
     }
 
     /**
@@ -426,9 +421,10 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
         ];
     }
 
-    public function testAReceiptWithoutSidOrStatusIsRefusedAsOn1xAndBlocksNothing(): void
+    public function testAReceiptWithoutSidOrStatusIsRefusedAndBlocksNothing(): void
     {
-        $result = new RecordStatusCallbackAction($this->receiver(), ['ErrorCode' => '30006', 'To' => self::TO])->execute();
+        $result = new RecordStatusCallbackAction($this->receiver(), ['ErrorCode' => '30006', 'To' => self::TO])
+            ->execute();
 
         $this->assertSame(['status' => 422, 'message' => 'MessageSid and MessageStatus are required'], $result);
         $this->assertNull($this->guard()->refusalFor($this->currentCompany(), self::OUR_NUMBER, self::TO));
@@ -448,15 +444,6 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
         ])->execute();
     }
 
-    private static function line(array $intelligence, string $status = 'active'): object
-    {
-        return (object) [
-            'valid' => true,
-            'lineTypeIntelligence' => $intelligence,
-            'lineStatus' => ['status' => $status],
-        ];
-    }
-
     private function receiver(): ReceiverWebhook
     {
         return new CommunicationReceivers()->ensure($this->currentApp(), $this->currentCompany(), 'twilio');
@@ -467,7 +454,7 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
      */
     private function notify(?string $to = null, array $sms = []): void
     {
-        $this->channel()->send(new AnonymousNotifiable(), self::notification([
+        $this->channel()->send(new AnonymousNotifiable(), self::smsNotification([
             'user_id' => null,
             'phone' => $to ?? self::TO,
             'content' => 'A lead needs you',
@@ -477,66 +464,17 @@ final class TwilioSmsChannelEdgeCasesTest extends TestCase
         ]));
     }
 
-    private static function notification(array $sms): Notification
-    {
-        return new class ($sms) extends Notification {
-            public function __construct(
-                private readonly array $sms
-            ) {
-            }
-
-            public function toSms(object $notifiable): array
-            {
-                return $this->sms;
-            }
-        };
-    }
-
     private function channel(): TwilioSmsChannel
     {
-        $client = Mockery::mock(TwilioClient::class);
-        $client->messages = $this->messages;
-
-        return new class ($client, $this->guard()) extends TwilioSmsChannel {
-            public function __construct(
-                private readonly TwilioClient $twilio,
-                private readonly NotificationSmsGuardService $fakeGuard
-            ) {
-            }
-
-            protected function client(Companies $company): TwilioClient
-            {
-                return $this->twilio;
-            }
-
-            protected function guard(TwilioClient $client): NotificationSmsGuardService
-            {
-                return $this->fakeGuard;
-            }
-        };
+        return $this->fakeSmsChannel($this->messages, $this->guard());
     }
 
     private function guard(): NotificationSmsGuardService
     {
-        return new class (Mockery::mock(TwilioClient::class), $this) extends NotificationSmsGuardService {
-            public function __construct(
-                TwilioClient $client,
-                private readonly TwilioSmsChannelEdgeCasesTest $test
-            ) {
-                parent::__construct($client);
-            }
+        return $this->fakeSmsGuard(function (string $number): object {
+            $this->lookedUp[] = $number;
 
-            protected function lineOf(string $number): object
-            {
-                return $this->test->lookedUp($number);
-            }
-        };
-    }
-
-    public function lookedUp(string $number): object
-    {
-        $this->lookedUp[] = $number;
-
-        return $this->line;
+            return $this->line;
+        });
     }
 }
