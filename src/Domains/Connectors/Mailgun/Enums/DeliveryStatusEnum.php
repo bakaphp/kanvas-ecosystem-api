@@ -58,6 +58,21 @@ enum DeliveryStatusEnum: string
     }
 
     /**
+     * Only a mailbox that received the email can deliver it, open it, click in it, complain about it
+     * or unsubscribe from it.
+     */
+    public function provesAddress(): bool
+    {
+        return in_array($this, [
+            self::DELIVERED,
+            self::OPENED,
+            self::CLICKED,
+            self::COMPLAINED,
+            self::UNSUBSCRIBED,
+        ], true);
+    }
+
+    /**
      * A spam complaint or an unsubscribe is the person asking us to stop.
      */
     public function isStopRequest(): bool

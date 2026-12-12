@@ -15,7 +15,8 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 
 /**
  * A Mailgun `opened` event: the email's `read` on its delivery, which is the status its message
- * shows, and the campaign slot opened. The conversation gets no line of its own for an open.
+ * shows, the recipient's address verified, and the campaign slot opened. The conversation gets no
+ * line of its own for an open.
  */
 final class RecordMailgunOpenAction
 {
@@ -78,6 +79,8 @@ final class RecordMailgunOpenAction
         }
 
         new RecordEmailEventOnDeliveryAction($delivery, DeliveryStatusEnum::OPENED, $this->payload)
+            ->execute();
+        new ApplyEmailEventToRecipientAction($delivery, DeliveryStatusEnum::OPENED, $this->payload)
             ->execute();
 
         return ['delivery_id' => $delivery->getId(), 'delivery_status' => $delivery->status->value];
