@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Messages\Models\DeliveryEvent;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
@@ -115,6 +116,24 @@ final class DeliveryOutcomesTest extends TestCase
         $this->report($delivery, DeliveryStatusEnum::READ, 'read', $at, eventId: 'evt-2');
 
         $this->assertSame(2, $delivery->refresh()->open_count, 'a retry of evt-2 is still one open');
+    }
+
+    public function testAnEventStoredBeforeItsIdWasKeyedIsNotAppliedAgainWhenRetried(): void
+    {
+        $delivery = $this->acceptedDelivery();
+        $at = Carbon::parse('2026-12-01 10:05:00');
+        $this->report($delivery, DeliveryStatusEnum::READ, 'unsubscribed', $at);
+
+        $retried = new RecordDeliveryEventAction(
+            delivery: $delivery->refresh(),
+            status: DeliveryStatusEnum::READ,
+            providerStatus: 'unsubscribed',
+            occurredAt: $at,
+            eventId: 'evt-from-before'
+        )->execute();
+
+        $this->assertFalse($retried, 'already recorded under the key without the id');
+        $this->assertSame(1, DeliveryEvent::query()->where('delivery_id', $delivery->getId())->count());
     }
 
     public function testMailTheBuiltInMailerSentCountsTheEventsOfTheHostThatRelayedIt(): void

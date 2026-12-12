@@ -6,6 +6,8 @@ namespace Tests\Communication\Reports;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Kanvas\Communication\Connections\Actions\SetConnectionEnabledAction;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\Actions\RetryDeliveryAction;
@@ -14,6 +16,7 @@ use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Reports\Models\DailyStat;
 use Kanvas\Communication\Reports\Models\DailyStatChange;
+use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
@@ -104,6 +107,27 @@ final class DailyTotalsTest extends TestCase
 
         $this->assertFalse(DailyStatChange::query()->where('companies_id', $companyId)->exists());
         $this->assertSame(1, array_sum(array_column($this->rows(), 'total')));
+    }
+
+    public function testAFailedTotalsWriteNeverUndoesTheEventThatCausedIt(): void
+    {
+        Exceptions::fake();
+        $delivery = $this->send('+18095550712');
+        $failing = true;
+        DB::connection('workflow')->beforeExecuting(function (string $query) use (&$failing): void {
+            if ($failing && str_contains($query, 'insert into `communication_daily_stat_changes`')) {
+                throw new RuntimeException('totals unavailable');
+            }
+        });
+
+        try {
+            $this->report($delivery, DeliveryStatusEnum::READ, 'unsubscribed', '2026-12-01 10:00:00');
+        } finally {
+            $failing = false;
+        }
+
+        $this->assertNotNull($delivery->refresh()->unsubscribed_at, 'the unsubscribe is recorded');
+        Exceptions::assertReported(RuntimeException::class);
     }
 
     public function testASoftDeletedDeliveryLeavesTheTotals(): void

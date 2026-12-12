@@ -16,6 +16,7 @@ use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
 use RuntimeException;
+use Throwable;
 
 /**
  * How a company's sends went on one of its days, per channel and campaign (`lead_campaigns_id` 0 for
@@ -328,6 +329,10 @@ class DailyStat extends Model
     }
 
     /**
+     * Best effort, in a savepoint of the delivery's own transaction: a report must never undo the send
+     * or the provider event that wrote it, and with it what follows (an unsubscribe reaching the
+     * person, an opt-out saved on the phone). A lost change is repaired by the rebuild.
+     *
      * @param array<string, int|string> $bucket
      * @param list<int> $counters in COUNTERS order
      */
@@ -337,10 +342,16 @@ class DailyStat extends Model
             return;
         }
 
-        DB::connection('workflow')->table('communication_daily_stat_changes')->insert([
-            ...$bucket,
-            ...array_combine(self::COUNTERS, $counters),
-            'updated_at' => now(),
-        ]);
+        try {
+            DB::connection('workflow')->transaction(static fn () => DB::connection('workflow')
+                ->table('communication_daily_stat_changes')
+                ->insert([
+                    ...$bucket,
+                    ...array_combine(self::COUNTERS, $counters),
+                    'updated_at' => now(),
+                ]));
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 }

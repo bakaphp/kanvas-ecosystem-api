@@ -225,7 +225,9 @@ on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `compl
   new row in `communication_daily_stat_changes`, in the same transaction (`DailyStat::recordCreated()`
   / `recordUpdated()`). Every send of a company and day updating one shared row is what deadlocked.
   `communication:fold-daily-stats` (every minute, one worker) moves the changes in; a report reads
-  both tables, so it is exact between folds. A write that bypasses the model calls
+  both tables, so it is exact between folds. The insert is best effort, in a savepoint: a failed
+  totals write is reported and never rolls back the send or event that made it (an unsubscribe must
+  still reach the person); the rebuild repairs the totals. A write that bypasses the model calls
   `DailyStat::recordUpdate()` (`RetryDeliveryAction`, `SetConnectionEnabledAction::skipPending()`).
   The rebuild reads deliveries without locking them, so a send being accepted never waits on it. The
   fold and the rebuild take the MySQL named lock `communication_daily_stats` (`GET_LOCK`), which does

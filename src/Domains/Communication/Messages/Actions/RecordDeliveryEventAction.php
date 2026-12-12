@@ -70,6 +70,13 @@ final class RecordDeliveryEventAction
             return false;
         }
 
+        // Stored before the event id was part of the key: a provider retrying it must still find it,
+        // or an old unsubscribe would be applied again to a person who has since opted back in.
+        if ($this->eventId !== null
+            && DeliveryEvent::query()->where('event_key', $this->eventKey($delivery, withEventId: false))->exists()) {
+            return false;
+        }
+
         $event = DeliveryEvent::firstOrCreate(
             ['event_key' => $this->eventKey($delivery)],
             [
@@ -151,14 +158,14 @@ final class RecordDeliveryEventAction
      * one: without it the second attempt's `failed` reads as the first one's, repeated, and the
      * delivery stays accepted. Twilio and WaSender send no event time to tell them apart.
      */
-    private function eventKey(Delivery $delivery): string
+    private function eventKey(Delivery $delivery, bool $withEventId = true): string
     {
         return hash('sha256', implode('|', array_filter([
             $delivery->getKey(),
             $delivery->external_id ?? '',
             $this->providerStatus,
             $this->occurredAt?->getTimestamp() ?? '',
-            $this->eventId,
+            $withEventId ? $this->eventId : null,
         ], static fn (mixed $part): bool => $part !== null)));
     }
 }
