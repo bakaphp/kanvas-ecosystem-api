@@ -138,6 +138,18 @@ final class AdoptCommunicationCommandTest extends TestCase
         $this->assertSame(0, $this->twilioRows());
     }
 
+    public function testANumberSavedWithoutItsPlusOneIsStillCheckedForA2p(): void
+    {
+        $this->withOwnAccount();
+        $this->company->set(ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER->value, '8095550100');
+        $this->company->set(ConfigurationEnum::TWILIO_ENFORCE_A2P_REGISTRATION->value, 1);
+        $this->company->set(ConfigurationEnum::TWILIO_A2P_REGISTRATION_STATUS->value, 'pending');
+
+        $this->adopt()->expectsOutputToContain('skipped (A2P registration pending)')->assertSuccessful();
+
+        $this->assertSame(0, $this->twilioRows());
+    }
+
     public function testACompanyThatDisconnectedTwilioIsNotReportedAsAdopted(): void
     {
         $this->withOwnAccount();

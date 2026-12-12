@@ -102,10 +102,11 @@ class AdoptCommunicationCommand extends Command
         }
 
         // Setup points the number's inbound texts here before it checks registration, so a company
-        // it would block loses its current receiver and still gets no connection to text on.
+        // it would block loses its current receiver and still gets no connection to text on. The
+        // number in E.164, as setup reads it: the check only applies to +1.
         $a2pStatus = A2pRegistrationService::blockingStatus(
             $company,
-            $serviceSid === '' ? trim((string) $company->get(ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER->value)) : null
+            $serviceSid === '' ? TwilioHandlers::sendingNumber($company) : null
         );
 
         if ($a2pStatus !== null) {
