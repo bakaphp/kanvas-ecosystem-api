@@ -11,7 +11,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\DocumentSequences\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\DocumentSequences\Services\DocumentNumberAllocatorService;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
-use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderConfigurationEnum;
+use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderPolicy;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Exceptions\InvalidPurchaseOrderTransitionException;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
@@ -127,9 +127,7 @@ class ReceivePurchaseOrderAction
             throw new ValidationException('A receipt needs at least one line.');
         }
 
-        $tolerance = (float) $this->order->company->get(
-            PurchaseOrderConfigurationEnum::OVER_RECEIPT_TOLERANCE_PERCENT->value
-        );
+        $tolerance = PurchaseOrderPolicy::forCompany($this->order->company)->overReceiptTolerancePercent;
         $orderLines = $this->order->lines->keyBy('line_number');
         $entries = [];
 
