@@ -116,6 +116,36 @@ final readonly class LineVerdict
         return new self(self::NON_FIXED_VOIP_CODE, self::NON_FIXED_VOIP, self::NONFIXED_VOIP_LINE_TYPE);
     }
 
+    /**
+     * A verdict as `toArray()` kept it. Null for anything else, so a value that is not a verdict is
+     * looked up again instead of trusted.
+     */
+    public static function fromArray(mixed $kept): ?self
+    {
+        if (! is_array($kept) || ! is_string($kept['line_type'] ?? null)) {
+            return null;
+        }
+
+        $code = $kept['code'] ?? null;
+        $reason = $kept['reason'] ?? null;
+        $isPass = $code === null && $reason === null;
+        $isRefusal = is_string($code) && is_string($reason);
+
+        return $isPass || $isRefusal ? new self($code, $reason, $kept['line_type']) : null;
+    }
+
+    /**
+     * @return array{code: ?string, reason: ?string, line_type: string}
+     */
+    public function toArray(): array
+    {
+        return [
+            'code' => $this->code,
+            'reason' => $this->reason,
+            'line_type' => $this->lineType,
+        ];
+    }
+
     public function isRefused(): bool
     {
         return $this->code !== null;

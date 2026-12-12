@@ -30,9 +30,9 @@ shared resource; a plain number on its own `smsUrl`.
 
 ## Sending
 
-Every text goes through `Communication::send()` / `reply()` and `SmsTransport`. The one other caller
-of the Messages API is the notification channel (`Notifications\Channels\TwilioSmsChannel`: hand-off
-and stakeholder texts to users), described last.
+Every text goes through `Communication::send()` / `reply()` and `SmsTransport`. Nothing else calls
+the Messages API: a notification's text (`Notifications\Channels\SmsChannel`: hand-off and
+stakeholder texts to users) is a `Communication::sendToAddress()`, described last.
 
 - **Only `mobile` numbers, and `fixedVoip` / `nonFixedVoip` on a carrier known to carry texts, are
   texted.** `LineVerdict::fromLookup()` is the rule, an allow-list on the Lookup line type, and
@@ -63,16 +63,15 @@ and stakeholder texts to users), described last.
   (`ResendFailedMessageAction`), which retries the same delivery: every send guard still applies.
 - **MMS**: at most 10 media per message is Twilio's cap. The lead send batches below that
   (`twilio-mms-batch-size`, default 8, because 21623 fires on some carriers before 10).
-- **A notification text is held to the same rule, and marks nothing on `People`.** It goes to a
-  user's phone, so there is no contact to mark: `NotificationSmsGuardService` keeps what it learns in
-  cache instead. The `LineVerdict` of a number is cached by E.164 number — it is a fact about the
-  number, not the company — 30 days when refused for what the line is, 7 when it passed; a refusal
-  that may not last (line off or unreachable, no line type named) is asked again on the next text.
-  The text carries the company's receiver as `statusCallback`; a receipt whose SID is not in the
-  ledger is a notification's, and `30003` / `30005` / `30006` / `21610` on it (or a `21610` refusal at
-  send) block the number for that company for 30 days. A Lookup that fails means no text (it fails
-  closed, and is not cached). A skipped text is logged and never throws: the notification's mail,
-  push and database channels still go out.
+- **A text to no person is held to the same rule, and marks nothing on `People`.** A notification
+  texts a user's phone, so the delivery's request has no person and there is no contact to mark:
+  `refusalWithoutPerson()` keeps what it learns in cache through `LineMemoryService`. The
+  `LineVerdict` of a number is kept by E.164 number — it is a fact about the number, not the
+  company — 30 days when refused for what the line is, 7 when it passed; a refusal that may not last
+  (line off or unreachable, no line type named) is asked again on the next text. `30003` / `30005` /
+  `30006` / `21610` on the delivery's receipt, or a `21610` refusal at send, keep the number out for
+  that company for 30 days (`blocked_number`), released only when the key expires or is deleted. A
+  Lookup that fails means no text (`lookup_failed`), and is not remembered.
 
 ## Inbound
 

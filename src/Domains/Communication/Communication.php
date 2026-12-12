@@ -89,6 +89,31 @@ final class Communication
     }
 
     /**
+     * A message to an address that is no person's, which is what a notification to a colleague is.
+     * There is no conversation to file it in, so it leaves inline and stays on the ledger only.
+     */
+    public function sendToAddress(
+        string $address,
+        Content|string $content,
+        ChannelTypeEnum $channel,
+        ?string $tag = null
+    ): Operation {
+        $recipient = Recipient::atAddress($channel->normalizeAddress($address));
+
+        return new SendMessageAction(
+            app: $this->app,
+            company: $this->company,
+            recipient: $recipient,
+            content: $this->content($content),
+            routes: $this->router()->forChannels($recipient, [$channel->value]),
+            sender: Sender::system(),
+            tag: $tag,
+            sync: true,
+            fileMessage: false
+        )->execute();
+    }
+
+    /**
      * The one message a person who just asked not to be contacted still gets: that they were
      * unsubscribed. Every other send to them is refused, which is why this is its own door and not
      * a flag on `send()`. Tagged on the request, so each use can be found.

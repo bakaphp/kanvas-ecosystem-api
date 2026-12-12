@@ -29,6 +29,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 ```
 
 - The recipient is a `People`; the address comes from their contacts. A `Lead` sends to `$lead->people`.
+- **A colleague is not a `People`.** A notification's text to a user's own phone goes through
+  `sendToAddress($phone, $text, ChannelTypeEnum::SMS, tag: ...)` (`Notifications\Channels\SmsChannel`
+  is its caller): a request with no person, so no consent record is read, sent inline and filed in
+  no conversation. It is still a delivery on the ledger, on the company's default connection for
+  the channel, so the vendor's own send rules and receipts apply. What a transport would keep on
+  the person's contact it has to keep somewhere else for these (Twilio: `LineMemoryService`). Never
+  use it to reach a customer: that skips their consent.
 - A domain that writes to a customer and needs "sent or not" as its answer does not call the facade
   itself: a person with no lead goes through `Guild\Customers\Actions\Communication\SendMessageToPeopleAction` (any
   channel; an email is composed by `SendEmailToPeopleAction`, which sends through it), a lead through

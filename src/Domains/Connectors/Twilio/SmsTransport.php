@@ -18,6 +18,7 @@ use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Enums\MessageTypeEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
+use Kanvas\Connectors\Twilio\Services\LineMemoryService;
 use Kanvas\Connectors\Twilio\Services\MessageErrorClassifierService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
@@ -107,10 +108,17 @@ class SmsTransport implements Transport
 
             // `opted_out` is Twilio's 21610: the recipient texted STOP to Twilio, which unsubscribed
             // them itself and refuses the send.
+            $optedOut = $classification === 'opted_out';
+
+            // With a person the ledger opts their phone out; with none the number is only remembered.
+            if ($optedOut && $delivery->request?->people_id === null) {
+                LineMemoryService::blockOnCarrierFailure($company, $to, (string) $exception->getCode());
+            }
+
             return TransportResult::failed(
                 (string) $exception->getCode(),
                 $classification . ': ' . $exception->getMessage(),
-                $classification === 'opted_out'
+                $optedOut
             );
         }
 
@@ -177,20 +185,22 @@ class SmsTransport implements Transport
     {
         $people = $delivery->request?->people;
 
-        if ($people?->isPhoneUndeliverable($to) === true) {
+        if ($people === null) {
+            return $this->refusalWithoutPerson($delivery, $to);
+        }
+
+        if ($people->isPhoneUndeliverable($to)) {
             return TransportResult::failed(
                 'undeliverable_number',
                 $to . ' is marked invalid; no further texts are sent to it.'
             );
         }
 
-        if ($people?->isPhoneNonFixedVoip($to) === true) {
-            $marked = LineVerdict::nonFixedVoip();
-
-            return TransportResult::failed((string) $marked->code, (string) $marked->reason);
+        if ($people->isPhoneNonFixedVoip($to)) {
+            return self::refused(LineVerdict::nonFixedVoip());
         }
 
-        if ($people?->isPhoneLandline($to) === true) {
+        if ($people->isPhoneLandline($to)) {
             return TransportResult::failed(
                 'not_mobile',
                 $to . ' is a landline; texts only go to mobile and VoIP numbers.'
@@ -200,18 +210,44 @@ class SmsTransport implements Transport
         $verdict = LineVerdict::fromLookup($this->lineOf($delivery, $to), $to);
 
         if ($verdict->lineType !== '') {
-            $people?->setPhoneLandline($to, $verdict->isLandline());
-        }
-
-        if (! $verdict->isRefused()) {
-            return null;
+            $people->setPhoneLandline($to, $verdict->isLandline());
         }
 
         if ($verdict->code === LineVerdict::NON_FIXED_VOIP_CODE) {
-            $people?->markPhoneNonFixedVoip($to);
+            $people->markPhoneNonFixedVoip($to);
         }
 
-        return TransportResult::failed((string) $verdict->code, (string) $verdict->reason);
+        return self::refused($verdict);
+    }
+
+    /**
+     * A number on no person's contacts, such as the colleague's phone a notification texts, has no
+     * contact to keep a mark on: what is known about it is in `LineMemoryService`.
+     */
+    private function refusalWithoutPerson(Delivery $delivery, string $to): ?TransportResult
+    {
+        if (LineMemoryService::isBlocked($delivery->company, $to)) {
+            return TransportResult::failed(
+                LineMemoryService::BLOCKED_NUMBER,
+                $to . ' failed at the carrier or unsubscribed; no further texts are sent to it for now.'
+            );
+        }
+
+        $verdict = LineMemoryService::verdictOf($to);
+
+        if ($verdict === null) {
+            $verdict = LineVerdict::fromLookup($this->lineOf($delivery, $to), $to);
+            LineMemoryService::remember($to, $verdict);
+        }
+
+        return self::refused($verdict);
+    }
+
+    private static function refused(LineVerdict $verdict): ?TransportResult
+    {
+        return $verdict->isRefused()
+            ? TransportResult::failed((string) $verdict->code, (string) $verdict->reason)
+            : null;
     }
 
     protected function lineOf(Delivery $delivery, string $number): object

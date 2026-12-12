@@ -5,15 +5,11 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\Twilio;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Mail;
-use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
-use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Enums\StateEnums;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\HandOffTemplateEnum;
 use Kanvas\Intelligence\Notifications\HandOffNotification;
-use Kanvas\Notifications\Channels\TwilioSmsChannel;
 use Kanvas\Notifications\Models\Notifications;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
 use Kanvas\Templates\Actions\CreateTemplateAction;
@@ -23,18 +19,18 @@ use Laravel\Ai\Embeddings;
 use Mockery;
 use Mockery\MockInterface;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
-use Tests\Connectors\Integration\Twilio\Concerns\FakesNotificationSms;
+use Tests\Connectors\Integration\Twilio\Concerns\FakesTwilioSmsTransport;
 use Tests\TestCase;
 
 /**
- * The hand-off as its recipients get it: the real notification through the real channel class, with
- * only the Twilio client and the Lookup faked.
+ * The hand-off as its recipients get it: the real notification through the real channel and the
+ * company's Twilio connection, with only the Twilio client and the Lookup faked.
  */
-final class HandOffNotificationSmsGuardTest extends TestCase
+final class HandOffNotificationSmsTest extends TestCase
 {
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
-    use FakesNotificationSms;
+    use FakesTwilioSmsTransport;
 
     protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
 
@@ -54,10 +50,9 @@ final class HandOffNotificationSmsGuardTest extends TestCase
         parent::setUp();
 
         Embeddings::fake();
-        config(['communication.providers' => [TwilioHandlers::class]]);
 
         $this->messages = Mockery::mock();
-        $this->currentCompany()->set(ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER->value, self::OUR_NUMBER);
+        $this->defaultSmsConnection('twilio', self::OUR_NUMBER);
 
         foreach ([
             HandOffTemplateEnum::EMAIL->value => '<p>Hand-off of {{ lead_name }}</p>',
@@ -71,25 +66,11 @@ final class HandOffNotificationSmsGuardTest extends TestCase
             ]))->execute();
         }
 
-        $guard = $this->fakeSmsGuard(function (string $number): object {
+        $this->fakeTwilioSmsTransport($this->messages, function (string $number): object {
             $this->lookedUp[] = $number;
 
             return self::line(['type' => $number === self::OWNER_LANDLINE ? 'landline' : 'mobile']);
         });
-
-        $channel = $this->fakeSmsChannel($this->messages, $guard);
-
-        // The notification is queued and resolves its channel through the manager, where the seam goes.
-        $channels = app(ChannelManager::class);
-        $channels->forgetDrivers();
-        $channels->extend(TwilioSmsChannel::class, static fn (): TwilioSmsChannel => $channel);
-    }
-
-    protected function tearDown(): void
-    {
-        $this->currentCompany()->del(ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER->value);
-
-        parent::tearDown();
     }
 
     public function testAnOwnerOnALandlineStillGetsMailAndDatabaseWhileOnlyTheManagerOnAMobileIsTexted(): void
@@ -104,7 +85,8 @@ final class HandOffNotificationSmsGuardTest extends TestCase
             ->with(self::MANAGER_MOBILE, Mockery::on(
                 fn (array $options): bool => $options['from'] === self::OUR_NUMBER
                     && str_contains($options['body'], 'Hand-off of')
-            ));
+            ))
+            ->andReturn((object) ['sid' => 'SM-manager']);
 
         $this->handOff($lead, [$owner, $manager, $silent], ['mail', 'sms', 'database']);
 
@@ -166,7 +148,10 @@ final class HandOffNotificationSmsGuardTest extends TestCase
         $profile->two_step_phone_number = '+18295550133';
         $profile->saveOrFail();
         $lead = $this->leadOf($this->personWithCellphone());
-        $this->messages->shouldReceive('create')->once()->with(self::MANAGER_MOBILE, Mockery::any());
+        $this->messages->shouldReceive('create')
+            ->once()
+            ->with(self::MANAGER_MOBILE, Mockery::any())
+            ->andReturn((object) ['sid' => 'SM-owner']);
 
         $this->handOff($lead, [$owner], ['sms']);
 
