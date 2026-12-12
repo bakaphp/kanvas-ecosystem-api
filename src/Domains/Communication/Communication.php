@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\Operation;
 use Kanvas\Communication\Messages\DataTransferObject\Recipient;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Communication\Support\Router;
@@ -65,7 +66,8 @@ final class Communication
         bool $sync = false,
         ?string $toAddress = null,
         ?string $fromAccount = null,
-        bool $file = true
+        bool $file = true,
+        ?Tracking $tracking = null
     ): Operation {
         $recipient = $this->recipient($to, $toAddress);
 
@@ -84,7 +86,8 @@ final class Communication
             idempotencyKey: $idempotencyKey,
             tag: $tag,
             sync: $sync,
-            fileMessage: $file
+            fileMessage: $file,
+            tracking: $tracking
         )->execute();
     }
 

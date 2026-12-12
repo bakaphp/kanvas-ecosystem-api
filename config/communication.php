@@ -10,6 +10,8 @@ use Kanvas\Connectors\RespondIO\Handlers\RespondIOHandler;
 use Kanvas\Connectors\Telnyx\Handlers\TelnyxHandler;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Connectors\WaSender\Handlers\WaSenderHandler;
+use Kanvas\Scribe\Invoices\Models\Invoice;
+use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Social\Messages\Workflows\Activities\PrivatizeConversationMessageActivity;
 
 return [
@@ -36,6 +38,15 @@ return [
      * answered it before. A provider added mid-rollout goes here until its cutover is planned.
      */
     'opt_in' => [],
+
+    /*
+     * Records a send can be about (`Tracking::$entity`), by the key reports name them with. A report
+     * filters by one of these keys, never by a class a caller names.
+     */
+    'report_entities' => [
+        'invoice' => Invoice::class,
+        'quote' => Quote::class,
+    ],
 
     /*
      * Hours a provider can keep reporting on a message after its last event. Widening one on an

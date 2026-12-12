@@ -18,11 +18,13 @@ use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Connections\Services\CommunicationReceivers;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Webhooks\ProcessCommunicationWebhookJob;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\WaSender\Client;
 use Kanvas\Connectors\WaSender\Enums\ConfigurationEnum;
 use Kanvas\Connectors\WaSender\Enums\ConnectionFieldEnum;
+use Kanvas\Connectors\WaSender\StatusMap;
 use Kanvas\Connectors\WaSender\WaSenderInbound;
 use Kanvas\Connectors\WaSender\WaSenderProvisioner;
 use Kanvas\Connectors\WaSender\WhatsAppTransport;
@@ -258,6 +260,12 @@ class WaSenderHandler extends BaseIntegration implements CommunicationProvider
             window: CarbonInterval::hours((int) config('communication.retention.wasender', 72)),
             terminalEvents: ['failed', 'read']
         );
+    }
+
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus($providerStatus));
     }
 
     /**

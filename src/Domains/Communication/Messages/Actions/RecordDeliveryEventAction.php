@@ -7,6 +7,8 @@ namespace Kanvas\Communication\Messages\Actions;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Communication\Contracts\CommunicationCarrier;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Communication\Messages\Models\DeliveryEvent;
@@ -21,6 +23,8 @@ final class RecordDeliveryEventAction
 {
     /**
      * @param string $providerStatus the provider's own word for it, kept beside our status
+     * @param string|null $eventId the provider's id for this event, when it gives one: two opens in the
+     *                             same second are two events, a retry of one is the same
      */
     public function __construct(
         private readonly Delivery $delivery,
@@ -29,7 +33,8 @@ final class RecordDeliveryEventAction
         private readonly array $payload = [],
         private readonly ?CarbonInterface $occurredAt = null,
         private readonly ?string $errorCode = null,
-        private readonly ?string $error = null
+        private readonly ?string $error = null,
+        private readonly ?string $eventId = null
     ) {
     }
 
@@ -84,6 +89,11 @@ final class RecordDeliveryEventAction
         }
 
         $changes = ['last_event_at' => now()];
+        $outcome = $this->outcome($delivery);
+
+        if ($outcome !== null) {
+            $changes += $delivery->outcomeChanges($outcome, $this->occurredAt ?? now());
+        }
 
         if ($delivery->status->canAdvanceTo($this->status)) {
             $changes += [
@@ -111,13 +121,29 @@ final class RecordDeliveryEventAction
      */
     private function isTerminal(Delivery $delivery): bool
     {
-        $provider = $delivery->provider !== null ? new ProviderRegistry()->all()[$delivery->provider] ?? null : null;
+        $carrier = $this->carrier($delivery);
 
-        if ($provider === null) {
-            return false;
-        }
+        return $carrier !== null && in_array($this->providerStatus, $carrier::eventRetention()->terminalEvents, true);
+    }
 
-        return in_array($this->providerStatus, $provider::eventRetention()->terminalEvents, true);
+    /**
+     * The provider's word says more than our status: Mailgun's open and click are both `read`.
+     */
+    private function outcome(Delivery $delivery): ?DeliveryOutcomeEnum
+    {
+        $carrier = $this->carrier($delivery);
+
+        return $carrier !== null
+            ? $carrier::outcomeOf($this->providerStatus)
+            : DeliveryOutcomeEnum::fromStatus($this->status);
+    }
+
+    /**
+     * @return class-string<CommunicationCarrier>|null
+     */
+    private function carrier(Delivery $delivery): ?string
+    {
+        return $delivery->provider !== null ? new ProviderRegistry()->all()[$delivery->provider] ?? null : null;
     }
 
     /**
@@ -127,11 +153,12 @@ final class RecordDeliveryEventAction
      */
     private function eventKey(Delivery $delivery): string
     {
-        return hash('sha256', implode('|', [
+        return hash('sha256', implode('|', array_filter([
             $delivery->getKey(),
             $delivery->external_id ?? '',
             $this->providerStatus,
             $this->occurredAt?->getTimestamp() ?? '',
-        ]));
+            $this->eventId,
+        ], static fn (mixed $part): bool => $part !== null)));
     }
 }

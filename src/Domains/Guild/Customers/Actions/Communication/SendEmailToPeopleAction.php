@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
@@ -55,6 +56,7 @@ class SendEmailToPeopleAction
         array $variables = [],
         bool $trackOpens = true,
         bool $agentSignature = false,
+        ?Tracking $tracking = null,
     ): array {
         $content = $this->compose(
             message: $message,
@@ -75,10 +77,11 @@ class SendEmailToPeopleAction
         );
 
         $sent = new SendMessageToPeopleAction($this->people)->send(
-            ChannelTypeEnum::EMAIL,
-            $to,
-            $content,
-            Sender::speaking($fromAgent, $signatureOwner)
+            channel: ChannelTypeEnum::EMAIL,
+            to: $to,
+            content: $content,
+            from: Sender::speaking($fromAgent, $signatureOwner),
+            tracking: $tracking
         );
 
         return ['template' => $content->email->template ?? 'agent-mailbox'] + $sent;

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Analytics\DataTransferObject;
 
+use Baka\Support\DateHelper;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Date;
 use Kanvas\Analytics\Enums\AnalyticsBucketEnum;
@@ -34,13 +35,7 @@ class AnalyticsRequest
      */
     public static function fromGraphQL(array $args, Companies|CompanyScope $company): self
     {
-        $timezone = (string) ($args['timezone'] ?? '');
-        if ($timezone === '') {
-            // A cross-company window runs on the clock of the agent's own company.
-            $ownCompany = $company instanceof CompanyScope ? $company->ownCompany : $company;
-            $companyTimezone = (string) ($ownCompany->timezone ?? '');
-            $timezone = $companyTimezone !== '' ? $companyTimezone : ((string) (config('app.timezone') ?? 'UTC'));
-        }
+        $timezone = self::timezoneFor($args, $company);
 
         $to = isset($args['to'])
             ? Date::parse((string) $args['to'], $timezone)->endOfDay()
@@ -60,5 +55,22 @@ class AnalyticsRequest
             bucket: $bucket,
             timezone: $timezone,
         );
+    }
+
+    /**
+     * @param  array<string, mixed>  $args
+     */
+    public static function timezoneFor(array $args, Companies|CompanyScope $company): string
+    {
+        $timezone = (string) ($args['timezone'] ?? '');
+        if ($timezone !== '') {
+            return $timezone;
+        }
+
+        // A cross-company window runs on the clock of the agent's own company.
+        $ownCompany = $company instanceof CompanyScope ? $company->ownCompany : $company;
+
+        return DateHelper::validTimezone($ownCompany->timezone ?? null)
+            ?? (string) (config('app.timezone') ?? 'UTC');
     }
 }

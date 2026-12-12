@@ -169,6 +169,10 @@ A provider is a connector, never a folder in this domain:
    `use` `Contracts\Concerns\HasInboundDefaults` / `HasProvisionerDefaults` and write only the
    methods where the vendor differs.
 3. Add the handler to `providers` in `config/communication.php`, and its retention.
+4. `outcomeOf($providerStatus)` says what each of its delivery events proves (`DeliveryOutcomeEnum`):
+   delivered, opened, clicked, bounced, complained, unsubscribed, or null. A provider whose words
+   map to our statuses returns `DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus(...))`;
+   the reports and their backfill read it, so a word left out never shows in a report.
 
 The pieces every provider would otherwise write again:
 
@@ -197,6 +201,51 @@ extend the contract, not the core.
 - A vendor with no webhook API returns `onboardable(): false` and registers nothing (`RespondIOProvisioner`).
 - A receiver's configuration can say how the leads it opens are filed: `lead_type`, `receiver_id`
   (the lead receiver whose rotation owns them) and `pipeline_id`. Without them a Warm lead is opened.
+
+## Reports: what became of each send
+
+The ledger is the report. `RecordDeliveryEventAction` writes each outcome a provider event proves
+on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `complained_at`,
+`unsubscribed_at`, the earliest time an event proved it, plus `open_count` / `click_count`) through
+`Delivery::outcomeChanges()`, the one method the backfill (`communication:backfill-reports`) uses too.
+`status` stays what callers see; it holds one value and only moves forward, so it cannot count.
+
+- What a send is reported under is written when it is filed, on `communication_requests`: the person,
+  the sender (`users_id`), the lead (`leads_id`, from `Tracking`, else the email's lead, else the
+  lead the message is filed on), the campaign (`lead_campaigns_id`, from the campaign slot), the
+  record it concerns (`entity_type` / `entity_id`, a morph), and the person's organizations at that
+  moment (`communication_request_organizations`, with `organizations_recorded_at` set even when there
+  were none). Leads, campaigns and organizations live on crm: a report never joins there.
+- A caller that knows the lead, the campaign slot or the record passes `tracking: new Tracking(...)`
+  to `send()`. The lead send does on every channel, Scribe's document sender names the invoice or
+  quote; an email's `EmailOptions` lead and slot stand in otherwise. A model that wants its sends uses
+  `Concerns/HasCommunicationRequests`; reports name it by its key in `communication.report_entities`.
+- **Daily totals.** `communication_daily_stats` holds one row per company, day, channel and campaign.
+  A delivery write never updates those rows: its `created` / `updated` hooks insert the change as a
+  new row in `communication_daily_stat_changes`, in the same transaction (`DailyStat::recordCreated()`
+  / `recordUpdated()`). Every send of a company and day updating one shared row is what deadlocked.
+  `communication:fold-daily-stats` (every minute, one worker) moves the changes in; a report reads
+  both tables, so it is exact between folds. A write that bypasses the model calls
+  `DailyStat::recordUpdate()` (`RetryDeliveryAction`, `SetConnectionEnabledAction::skipPending()`).
+  The rebuild reads deliveries without locking them, so a send being accepted never waits on it. The
+  fold and the rebuild take the MySQL named lock `communication_daily_stats` (`GET_LOCK`), which does
+  not expire mid-rebuild the way a cache lock would.
+- `stats_day` is the company's date at creation, so every later event lands on the same row. Only a
+  new delivery is dated on save; one older than the totals is dated by the rebuild alone, so a copy
+  loaded before the rebuild cannot count it twice. A company that changes its timezone keeps old days on the old clock until a rebuild with the days
+  recomputed. `DailyStat::counts()` is the one definition of each counter: the changes, the live count
+  (`AnalyticsCount` as SQL) and the rebuild all read it. `failed` is only a send that never left; a
+  failure after the provider took it is a bounce.
+- `BuildCommunicationStatsAction` reads the totals for a company's own report over whole days on its
+  own clock (or a campaign's lifetime); narrowed to a person, organization, lead, teammate or record,
+  it counts the deliveries through `Delivery::scopeMatchingReport(ReportFilter)`, the filter the
+  history list uses too. The period before is the same number of whole days. Campaign counts are read
+  from here, never copied onto the campaign.
+- In an app that shows each user only some leads (`LeadFilterEnum::narrowsLeadsPerUser()`), a teammate
+  who is not an admin sees only the sends they made: in the history, the stats, a campaign's
+  `delivery_stats` and its recipients' `delivery`.
+- A contact's email status changing (verified, bounced) is one `guild.people.email_status` ledger entry
+  on the person; a repeat of the same status writes none, and the per-email events stay on the delivery.
 
 ## How a message arrives and gets answered
 
