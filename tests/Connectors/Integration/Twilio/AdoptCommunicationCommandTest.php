@@ -67,6 +67,8 @@ final class AdoptCommunicationCommandTest extends TestCase
             ConfigurationEnum::TWILIO_AUTH_TOKEN,
             ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER,
             ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID,
+            ConfigurationEnum::TWILIO_ENFORCE_A2P_REGISTRATION,
+            ConfigurationEnum::TWILIO_A2P_REGISTRATION_STATUS,
         ] as $key) {
             $this->company->del($key->value);
         }
@@ -111,7 +113,8 @@ final class AdoptCommunicationCommandTest extends TestCase
         $serviceSid = 'MG' . bin2hex(random_bytes(16));
         $other = Companies::factory()->create();
         $this->company->set(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value, $serviceSid);
-        $other->set(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value, $serviceSid);
+        // Stored as someone pasted it: the handler trims it, so it is the same service.
+        $other->set(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value, ' ' . $serviceSid . ' ');
 
         try {
             $this->adopt()
@@ -120,6 +123,17 @@ final class AdoptCommunicationCommandTest extends TestCase
         } finally {
             $other->del(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value);
         }
+
+        $this->assertSame(0, $this->twilioRows());
+    }
+
+    public function testACompanyWhoseA2pRegistrationWouldBlockSetupKeepsItsCurrentReceiver(): void
+    {
+        $this->withOwnAccount();
+        $this->company->set(ConfigurationEnum::TWILIO_ENFORCE_A2P_REGISTRATION->value, 1);
+        $this->company->set(ConfigurationEnum::TWILIO_A2P_REGISTRATION_STATUS->value, 'pending');
+
+        $this->adopt()->expectsOutputToContain('skipped (A2P registration pending)')->assertSuccessful();
 
         $this->assertSame(0, $this->twilioRows());
     }

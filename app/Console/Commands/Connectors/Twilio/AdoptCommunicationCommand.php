@@ -15,6 +15,7 @@ use Kanvas\Companies\Models\CompaniesSettings;
 use Kanvas\Connectors\Twilio\Client;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
+use Kanvas\Connectors\Twilio\Services\A2pRegistrationService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 
@@ -88,7 +89,8 @@ class AdoptCommunicationCommand extends Command
             return 'skipped (no Twilio credentials of its own)';
         }
 
-        $sharedWith = $this->companiesSharingMessagingService($company);
+        $serviceSid = trim((string) $company->get(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value));
+        $sharedWith = $this->companiesSharingMessagingService($company, $serviceSid);
 
         // A service's inbound URL is one for every number in it: setting this company up would take
         // the other companies' texts.
@@ -97,6 +99,17 @@ class AdoptCommunicationCommand extends Command
                 'skipped (Messaging Service shared with company %s; decide by hand)',
                 implode(', ', $sharedWith)
             );
+        }
+
+        // Setup points the number's inbound texts here before it checks registration, so a company
+        // it would block loses its current receiver and still gets no connection to text on.
+        $a2pStatus = A2pRegistrationService::blockingStatus(
+            $company,
+            $serviceSid === '' ? trim((string) $company->get(ConfigurationEnum::TWILIO_FROM_PHONE_NUMBER->value)) : null
+        );
+
+        if ($a2pStatus !== null) {
+            return sprintf('skipped (A2P registration %s)', $a2pStatus);
         }
 
         if ($this->wasDisconnected($app, $company)) {
@@ -122,17 +135,16 @@ class AdoptCommunicationCommand extends Command
     /**
      * @return list<int>
      */
-    private function companiesSharingMessagingService(Companies $company): array
+    private function companiesSharingMessagingService(Companies $company, string $serviceSid): array
     {
-        $serviceSid = trim((string) $company->get(ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value));
-
         if ($serviceSid === '') {
             return [];
         }
 
         return CompaniesSettings::query()
             ->where('name', ConfigurationEnum::TWILIO_MESSAGING_SERVICE_SID->value)
-            ->where('value', $serviceSid)
+            // Trimmed on both sides, as the handler reads it.
+            ->whereRaw('TRIM(value) = ?', [$serviceSid])
             ->where('companies_id', '!=', $company->getId())
             ->pluck('companies_id')
             ->map(fn (mixed $id): int => (int) $id)
