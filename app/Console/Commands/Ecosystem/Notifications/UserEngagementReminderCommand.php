@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\UsersAssociatedApps;
 
@@ -80,6 +81,11 @@ class UserEngagementReminderCommand extends Command
         if (! isset($emailTemplate['template'])) {
             $this->info('No email template found for ' . $lastVisitInDays . ' days');
 
+            return;
+        }
+
+        // Checked last: it costs queries, and most users leave above with no template for their day count.
+        if ($user->user === null || ! NotificationRecipients::canReceive($user->user, $app)) {
             return;
         }
 

@@ -14,10 +14,12 @@ use Kanvas\Notifications\DataTransferObject\NotificationType;
 use Kanvas\Notifications\Enums\NotificationChannelEnum;
 use Kanvas\Notifications\Models\NotificationChannel;
 use Kanvas\Notifications\Models\Notifications;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Notifications\Templates\DynamicKanvasNotification;
 use Kanvas\Templates\Actions\CreateTemplateAction;
 use Kanvas\Templates\DataTransferObject\TemplateInput;
+use Kanvas\Users\Models\RequestDeletedAccount;
 use Kanvas\Users\Models\UsersAssociatedApps;
 use Tests\TestCase;
 
@@ -375,6 +377,86 @@ final class DynamicNotificationTest extends TestCase
             $this->assertEmpty($this->makeGateNotification()->via($user));
         } finally {
             $user->is_deleted = $original;
+        }
+    }
+
+    /** Account-wide inactive wins over an active membership in this app. */
+    public function testAccountInactiveUserResolvesNoChannels(): void
+    {
+        $user = auth()->user();
+        $original = $user->user_active;
+
+        try {
+            $user->user_active = 0;
+            $this->assertEmpty($this->makeGateNotification()->via($user));
+        } finally {
+            $user->user_active = $original;
+        }
+    }
+
+    public function testUserBannedInAppResolvesNoChannels(): void
+    {
+        $membership = $this->appMembership();
+        $original = $membership->only(['is_active', 'is_deleted', 'banned']);
+
+        try {
+            $membership->forceFill(['is_active' => 1, 'is_deleted' => 0, 'banned' => 1])->saveOrFail();
+            $this->assertEmpty($this->makeGateNotification()->via(auth()->user()));
+        } finally {
+            $membership->forceFill($original)->saveOrFail();
+        }
+    }
+
+    public function testPendingAccountDeletionResolvesNoChannelsUntilCancelled(): void
+    {
+        $membership = $this->appMembership();
+        $original = $membership->only(['is_active', 'is_deleted']);
+        $user = auth()->user();
+        $request = null;
+
+        try {
+            $membership->forceFill(['is_active' => 1, 'is_deleted' => 0])->saveOrFail();
+            $request = RequestDeletedAccount::create([
+                'apps_id' => app(Apps::class)->getId(),
+                'users_id' => $user->getId(),
+                'email' => $user->email,
+                'request_date' => now(),
+            ]);
+
+            $this->assertEmpty($this->makeGateNotification()->via($user));
+
+            $request->delete();
+            $request = null;
+
+            $this->assertContains(KanvasDatabase::class, $this->makeGateNotification()->via($user));
+        } finally {
+            $request?->delete();
+            $membership->forceFill($original)->saveOrFail();
+        }
+    }
+
+    public function testEmailFilterDropsOnlyUsersWhoCannotReceive(): void
+    {
+        $membership = $this->appMembership();
+        $original = $membership->only(['is_active', 'is_deleted']);
+        $app = app(Apps::class);
+        $userEmail = auth()->user()->email;
+        $outsider = 'not-a-user-' . uniqid() . '@example.com';
+
+        try {
+            $membership->forceFill(['is_active' => 1, 'is_deleted' => 0])->saveOrFail();
+            $this->assertSame(
+                [$userEmail, $outsider],
+                NotificationRecipients::filterEmails([$userEmail, $outsider], $app)
+            );
+
+            $membership->forceFill(['is_active' => 0])->saveOrFail();
+            $this->assertSame(
+                [$outsider],
+                NotificationRecipients::filterEmails([strtoupper($userEmail), $outsider], $app)
+            );
+        } finally {
+            $membership->forceFill($original)->saveOrFail();
         }
     }
 }
