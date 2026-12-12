@@ -20,6 +20,7 @@ enum DeliveryStatusEnum: string
     case COMPLAINED = 'complained';
     case UNSUBSCRIBED = 'unsubscribed';
     case OPENED = 'opened';
+    case CLICKED = 'clicked';
 
     public static function fromEvent(string $event, string $severity): ?self
     {
@@ -30,14 +31,16 @@ enum DeliveryStatusEnum: string
             'complained' => self::COMPLAINED,
             'unsubscribed' => self::UNSUBSCRIBED,
             'opened' => self::OPENED,
+            'clicked' => self::CLICKED,
             default => null,
         };
     }
 
     /**
      * A temporary failure is Mailgun still trying, so it stays `accepted`. A complaint or an unsubscribe
-     * can only come from someone who received the email, so it reads as `delivered`; an open is the
-     * email's `read`. The delivery only moves forward, so none of them undoes a later outcome.
+     * can only come from someone who received the email, so it reads as `delivered`; an open, and a
+     * click (which only an opened email can have), is the email's `read`. The delivery only moves
+     * forward, so none of them undoes a later outcome.
      */
     public function toDeliveryStatus(): CommunicationDeliveryStatusEnum
     {
@@ -45,7 +48,7 @@ enum DeliveryStatusEnum: string
             self::ACCEPTED, self::TEMPORARY_FAILURE => CommunicationDeliveryStatusEnum::ACCEPTED,
             self::DELIVERED, self::COMPLAINED, self::UNSUBSCRIBED => CommunicationDeliveryStatusEnum::DELIVERED,
             self::FAILED => CommunicationDeliveryStatusEnum::FAILED,
-            self::OPENED => CommunicationDeliveryStatusEnum::READ,
+            self::OPENED, self::CLICKED => CommunicationDeliveryStatusEnum::READ,
         };
     }
 
