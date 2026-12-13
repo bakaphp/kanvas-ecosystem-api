@@ -73,7 +73,7 @@ class LeadMessageMutation
         $channel = Channel::query()
             ->whereKey($channelId)
             ->fromApp($app)
-            ->fromCompany($lead->company)
+            ->fromCompany($lead->companies_id)
             ->notDeleted()
             ->firstOrFail();
 
