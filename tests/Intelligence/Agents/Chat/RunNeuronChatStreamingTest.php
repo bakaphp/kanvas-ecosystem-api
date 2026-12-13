@@ -29,7 +29,7 @@ final class RunNeuronChatStreamingTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'intelligence'];
+    protected $connectionsToTransact = [null, 'intelligence', 'ecosystem'];
 
     private Agent $agent;
 

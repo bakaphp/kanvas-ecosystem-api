@@ -78,6 +78,8 @@ class MailTransport implements Transport
             'Connection could not be established',
             'Unable to connect with STARTTLS',
             'Failed to authenticate',
+            'Failed to find an authenticator supported by the SMTP server',
+            'TLS required but neither TLS or STARTTLS are in use',
         ]);
     }
 

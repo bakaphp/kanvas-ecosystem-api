@@ -38,6 +38,14 @@ final class MailTransportOutcomeTest extends TestCase
             new TransportException('Failed to authenticate on SMTP server with username "x" using the following authenticators: "LOGIN".'),
             true,
         ];
+        yield 'the server offers no login we support' => [
+            new TransportException('Failed to find an authenticator supported by the SMTP server, which currently supports: "XOAUTH2".', 504),
+            true,
+        ];
+        yield 'the server will not do TLS' => [
+            new TransportException('TLS required but neither TLS or STARTTLS are in use.'),
+            true,
+        ];
         yield 'the API refused the message' => [
             new HttpTransportException('Unable to send an email: forbidden.', self::response(403)),
             true,
