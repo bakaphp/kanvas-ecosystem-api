@@ -138,7 +138,7 @@ Downstream consumers (CRM push, frontend, checklist) read these:
 - **Lead only:** `file-count` — jitsubai's per-lead counter (`LeadFileCountService::FILE_COUNT_FIELD`), `[{name, count}]`, one entry per file-name base. Kanvas bases: `id-verification-report`, `drivers-license-front`, `drivers-license-back`, `drivers-license-combined`
 - **Company:** `company_manager`, `disable_id_verification_email`, `default_checklist_id`
 - **Filesystem:** `id_verify`, `id_expired`, `id_verification_status`, `id_verification_msg`
-- **Message:** `engagement_status`, `hashtagVisited`, `text`, `source`
+- **Message:** `engagement_status`, `hashtagVisited`, `text`, `source`, `contact_uuid` — the checklist reads a submitted `id-verification` message with no `contact_uuid` as the main buyer's, so every path that writes one (the showroom scan included) names the verified person
 - **`field_name`:** `drivers_license_front`, `drivers_license_back`, `drivers_license_combined`, `face_image`, `id-verification`
 
 `intellicheck_workflow_response` diverges between the legacy (raw report value) and `VerifyPeopleIdAction` (`'passed'` where the status is `'green'`). Confirm with consumers before changing either.

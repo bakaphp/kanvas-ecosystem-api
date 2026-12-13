@@ -19,8 +19,8 @@ use Tests\Connectors\Integration\Intellicheck\Concerns\BuildsIdVerificationLead;
 use Tests\TestCase;
 
 /**
- * Regression: a main buyer's licence scanned in the showroom completed "Verify Cobuyer DL" too,
- * because the scan completed every id-verification item under the company action.
+ * Main-buyer and co-buyer items share one company action, so the action alone cannot say whose item
+ * a scan completes.
  */
 final class ShowroomIdScanChecklistBuyerTest extends TestCase
 {
@@ -34,7 +34,11 @@ final class ShowroomIdScanChecklistBuyerTest extends TestCase
         $this->scan($lead, $lead->people);
 
         $this->assertSame('completed', $this->statusOf($mainBuyerItem, $lead));
-        $this->assertSame('completed', $this->statusOf($plainItem, $lead), 'an item with no steps is a main-buyer item');
+        $this->assertSame(
+            'completed',
+            $this->statusOf($plainItem, $lead),
+            'an item with no steps is a main-buyer item'
+        );
         $this->assertNull($this->statusOf($coBuyerItem, $lead));
     }
 
