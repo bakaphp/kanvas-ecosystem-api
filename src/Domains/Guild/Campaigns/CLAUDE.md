@@ -58,7 +58,7 @@ row and re-read it: the job claims only from `scheduled` or `sending` (a cancel 
 a job for a finished campaign does nothing), and an append re-checks `canAddTo()` under the same lock. Two
 jobs on one campaign never run together (`WithoutOverlapping`): the later one is released and runs
 after, never dropped, or a retry committed while the first was finishing would lose its rows; it waits by
-`retryUntil()`, not by a try count. A launch whose job never reached the queue is filed `failed` with
+`retryUntil()`, not by a try count, counted from the send time (Laravel checks it before the first run). A launch whose job never reached the queue is filed `failed` with
 recipients `not_queued` (unless a cancel committed first), which a retry sends.
 
 A lead send the ledger filed as failed returns `success: false` instead of throwing

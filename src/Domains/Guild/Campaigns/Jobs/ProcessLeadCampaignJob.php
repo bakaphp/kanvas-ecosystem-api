@@ -111,10 +111,17 @@ class ProcessLeadCampaignJob implements ShouldQueue
     /**
      * Waiting on the overlap lock counts as an attempt; a deadline instead of a count lets a job wait out
      * a whole run (and a lock left by a dead worker, held up to the timeout) without failing.
+     *
+     * Laravel stores this deadline in the payload when the job is queued and checks it before the first
+     * run too, so it counts from the scheduled send time: counted from now, a campaign scheduled for
+     * tomorrow would fail before sending anything.
      */
     public function retryUntil(): DateTimeInterface
     {
-        return now()->addSeconds($this->timeout * 2);
+        $scheduledAt = $this->campaign->scheduled_at;
+        $startsAt = $scheduledAt !== null && $scheduledAt->isFuture() ? $scheduledAt->copy() : now();
+
+        return $startsAt->addSeconds($this->timeout * 2);
     }
 
     /**

@@ -25,7 +25,7 @@ class CreateBatchCampaignActionTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'social'];
 
     private function person(Companies $company): People
     {
@@ -147,5 +147,28 @@ class CreateBatchCampaignActionTest extends TestCase
 
         $campaign = Campaign::query()->where('companies_id', $company->getId())->latest('id')->firstOrFail();
         $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->status);
+    }
+
+    public function testAScheduledCampaignsRetryDeadlineCountsFromItsSendTime(): void
+    {
+        Queue::fake();
+        $company = Companies::factory()->create();
+        $sendAt = now()->addDays(3);
+
+        new CreateBatchCampaignAction(
+            app: app(Apps::class),
+            company: $company,
+            user: auth()->user(),
+            channel: 'email',
+            message: 'Hello',
+            subject: 'Subject',
+            eligibleRecipients: [['people_id' => $this->person($company)->getId()]],
+            scheduledAt: $sendAt,
+        )->execute();
+
+        Queue::assertPushed(
+            ProcessLeadCampaignJob::class,
+            fn (ProcessLeadCampaignJob $job): bool => $job->retryUntil() > $sendAt->copy()->addHour(),
+        );
     }
 }
