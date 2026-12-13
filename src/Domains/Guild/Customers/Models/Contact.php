@@ -47,6 +47,12 @@ class Contact extends BaseModel
 
     public const DELETED_AT = 'is_deleted';
 
+    /**
+     * The address stays on the stored ledger row (the audit names what was removed) but never reaches
+     * the public ledger channels.
+     */
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['value'];
+
     public const PHONE_TYPES = [
         ContactTypeEnum::PHONE->value,
         ContactTypeEnum::CELLPHONE->value,
