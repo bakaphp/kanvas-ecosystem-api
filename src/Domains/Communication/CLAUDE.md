@@ -68,6 +68,9 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - `reply()` never falls back to the company default: an answer from another number is a new
   conversation to whoever receives it.
 - A delivery whose outcome was lost is `unknown` and is never retried automatically.
+  Built-in mail files a send failed only when the refusal is certain (`MailTransport::certainlyNotSent()`:
+  an error answer, or no connection or login); a timeout or a dropped connection may come after the
+  server took the message, so it is `unknown`, and a campaign retry leaves it alone.
 - Which connection: `fromAccount` when the caller names the number or mailbox, else the one the
   speaking agent owns (`from: Sender::agent($agent)`), else the channel's default. A named account
   the company does not have is no connection, never a fallback to another number.

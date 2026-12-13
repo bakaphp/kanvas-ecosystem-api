@@ -76,8 +76,16 @@ class KanvasGemini extends Gemini
      */
     private function streamChecked(array $messages): Generator
     {
-        /** @var ProviderResponse $response */
-        $response = yield from parent::stream(...$messages);
+        $client = $this->httpClient;
+        $this->httpClient = new GeminiUsageHttpClient($client);
+
+        try {
+            /** @var ProviderResponse $response */
+            $response = yield from parent::stream(...$messages);
+        } finally {
+            $this->httpClient = $client;
+        }
+
         $message = $response->message();
         $stopReason = (string) $message->getMetadata('stop_reason');
         $promptTokens = $message->getUsage()?->inputTokens ?? 'unknown';
@@ -138,18 +146,33 @@ class KanvasGemini extends Gemini
      */
     private function withPromptTokenCount(array $result): array
     {
-        $usage = $result['usageMetadata'] ?? null;
-
-        if ($usage === null || isset($usage['promptTokenCount'])) {
-            return $result;
+        if (is_array($result['usageMetadata'] ?? null)) {
+            $result['usageMetadata'] = self::usageWithPromptTokenCount($result['usageMetadata']);
         }
 
-        $result['usageMetadata']['promptTokenCount'] = max(
+        return $result;
+    }
+
+    /**
+     * The streamed path also needs `candidatesTokenCount`: Neuron records a streamed event's usage only
+     * when both counts are present.
+     *
+     * @param array<string, mixed> $usage
+     * @return array<string, mixed>
+     */
+    public static function usageWithPromptTokenCount(array $usage): array
+    {
+        if (isset($usage['promptTokenCount'])) {
+            return $usage;
+        }
+
+        $usage['promptTokenCount'] = max(
             0,
             ($usage['totalTokenCount'] ?? 0) - ($usage['candidatesTokenCount'] ?? 0) - ($usage['thoughtsTokenCount'] ?? 0),
         );
+        $usage['candidatesTokenCount'] ??= 0;
 
-        return $result;
+        return $usage;
     }
 
     /**

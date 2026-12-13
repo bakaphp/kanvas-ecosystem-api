@@ -999,8 +999,10 @@ with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_
 - **Opt-in per request, `userChat` only.** Pusher bills every event to every subscriber, so a client
   that did not ask must not receive them. Channel responders, mentions and the sync path never stream.
 - **A stream that cannot be given is answered as if never asked.** `Agent::streamsReplies()` (an
-  in-process Neuron agent; a runtime or laravel/ai agent answers whole) and a Pusher-shaped
-  broadcaster (`pusher`, `reverb`) both have to hold before the mutation queues anything. Queued on
+  in-process Neuron agent that is not in coding-chat mode; a runtime or laravel/ai agent answers whole),
+  a Pusher-shaped broadcaster (`pusher`, `reverb`) and a queue that is not `sync` (a sync queue runs the
+  job inside the request, so the stream ends before the client knows the channel) all have to hold
+  before the mutation queues anything. Queued on
   `stream` alone, a server with no broadcaster leaves the client waiting for a reply that never comes.
 - **The stream is a draft; `agent.chat.response` is the reply.** The cut-off check, artifact rendering,
   `extractTextFromResponse()` and the failure fallback act on the finished reply, and the router can
@@ -1017,8 +1019,9 @@ with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_
 - **A provider's checks on `chat()` do not run on `stream()`.** `KanvasGemini::stream()` repeats the
   malformed-call retry and the safety-block check on the finished message, because the stream never
   reaches `processChatResult()`; without them both end the turn as an empty reply. A new check added
-  to a provider's buffered path needs its streamed twin. Still open: a streamed Gemini step whose
-  `usageMetadata` omits `promptTokenCount` records no usage (the buffered path derives it).
+  to a provider's buffered path needs its streamed twin. A missing `promptTokenCount` is derived on
+  both paths; streamed, `GeminiUsageHttpClient` fills it on each SSE line, since Neuron reads streamed
+  usage inline and records none without it.
 
 Frontend contract: `docs/intelligence/agent-chat-streaming-frontend.md`. Coverage:
 `RunNeuronChatStreamingTest`, `UserAgentChatAsyncTest`, `AgentChatBroadcastChannelTest`,

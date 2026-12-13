@@ -76,6 +76,11 @@ class Campaign extends BaseModel
      */
     public static function ofCompany(mixed $id, Companies $company, Apps $app): ?self
     {
+        // A cast would read "12abc" as campaign 12.
+        if (! is_int($id) && ! (is_string($id) && ctype_digit($id))) {
+            return null;
+        }
+
         return self::query()
             ->whereKey((int) $id)
             ->fromApp($app)
