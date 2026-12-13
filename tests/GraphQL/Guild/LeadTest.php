@@ -19,6 +19,7 @@ use Kanvas\Locations\Models\Cities;
 use Kanvas\Locations\Models\Countries;
 use Kanvas\Locations\Models\States;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Tests\TestCase;
 
@@ -1383,6 +1384,11 @@ class LeadTest extends TestCase
         $messageId = (int) $send($persons)->assertSuccessful()->json('data.addMessageToLeadChannel.id');
         $this->assertTrue($persons->messages()->where('messages.id', $messageId)->exists());
         $this->assertFalse($sameSlug->messages()->where('messages.id', $messageId)->exists());
+        // Delivery reads the lead off the message: the channel is the person's.
+        $this->assertSame(
+            $leadModel->getId(),
+            Message::getById($messageId)->preferredEntity(Lead::class)?->getId()
+        );
 
         $otherCompanys = $conversation((int) $leadModel->people_id);
         $otherCompanys->companies_id = Companies::factory()->create()->getId();

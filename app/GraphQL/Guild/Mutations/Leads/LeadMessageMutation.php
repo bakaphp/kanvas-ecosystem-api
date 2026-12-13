@@ -62,6 +62,8 @@ class LeadMessageMutation
                 // and an app-wide channel lookup does not pin the company.
                 channel_uuid: $channel?->uuid,
             ),
+            // The person's conversation does not name the lead, and the reply is delivered as the lead's.
+            linkedEntity: $channel !== null && $this->isPersonsConversation($channel, $lead) ? $lead : null,
         )->execute();
     }
 

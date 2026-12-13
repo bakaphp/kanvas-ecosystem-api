@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Social\Messages\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Kanvas\Exceptions\ValidationException;
@@ -30,6 +31,8 @@ class CreateMessageAction
         public MessageInput $messageInput,
         public ?SystemModules $systemModule = null,
         public mixed $entityId = null,
+        // Linked like $systemModule/$entityId, but without narrowing which channel the message joins.
+        public ?Model $linkedEntity = null,
     ) {
     }
 
@@ -91,6 +94,10 @@ class CreateMessageAction
                     $this->entityId
                 );
                 $associateMessage->execute();
+            }
+
+            if ($this->linkedEntity !== null) {
+                $message->addEntity($this->linkedEntity);
             }
 
             // Upload files before adding to channel so workflow can access them
