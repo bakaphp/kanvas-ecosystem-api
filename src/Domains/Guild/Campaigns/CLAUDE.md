@@ -31,8 +31,9 @@ email; ids that are not this company's come back excluded as `not_found`.
 - **Attachment URLs are http(s) only** (`CampaignDraft::urls()`). The mailer attaches any other string
   as a path on the server, so `/etc/passwd` would be emailed out; a web URL goes through the SSRF guard
   when fetched.
-- **Adding people to a campaign that paired files to people** (`criteria.attachment_match_field`):
-  each must bring their own `attachment_urls`, or they are excluded `missing_attachment`, like at launch.
+- **Adding people to a campaign that paired files to people** (`criteria.attachment_match_field`, written
+  only when files were paired): each must bring their own `attachment_urls` (the tool's `recipients`), or
+  they are excluded `missing_attachment`, like at launch.
 
 ## Lifecycle
 
@@ -51,6 +52,12 @@ reached the provider (`DeliveryStatusEnum::mayHaveReachedTheProvider()`, or stil
 failed and returned, since a second send would be a second email. Who is safe to resend is read under
 the campaign's row lock, and a job that never reached the queue puts the recipients (reasons included)
 and the campaign's status back, so a campaign is never left `sending` with nothing to send it.
+
+**One row lock decides who has the campaign.** Cancel, append and the job's start each lock the campaign
+row and re-read it: the job claims only from `scheduled` or `sending` (a cancel that committed first wins,
+a job for a finished campaign does nothing), and an append re-checks `canAddTo()` under the same lock. Two
+jobs on one campaign never run together (`WithoutOverlapping`, the later dropped). A launch whose job
+never reached the queue is filed `failed` with recipients `not_queued`, which a retry sends.
 
 A lead send the ledger filed as failed returns `success: false` instead of throwing
 (`SendMessageToLeadAction`); the job marks that recipient `failed`, never `sent`, or retry would never

@@ -35,7 +35,7 @@ class LaunchCampaignAction
                 'people_ids' => $draft->isForLeads() ? null : array_keys($draft->people),
                 'channel' => $draft->channel,
                 'agents_id' => $draft->agent?->getId(),
-                'attachment_match_field' => $draft->matchField,
+                'attachment_match_field' => $draft->fileIds !== [] ? $draft->matchField : null,
             ], static fn (mixed $value): bool => $value !== null),
             attachmentUrls: $draft->attachmentUrls,
             templateName: $draft->templateName,

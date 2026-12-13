@@ -16,6 +16,7 @@ use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\ToolPropertyInterface;
+use NeuronAI\Tools\TrackByInputs;
 use Override;
 use Throwable;
 
@@ -25,6 +26,7 @@ class RetryLeadCampaignTool extends Tool
     use GuardsAdminForTool;
     use HasKanvasContext;
     use ReportsToolOutcome;
+    use TrackByInputs;
 
     protected string $name = 'retry_lead_campaign';
 

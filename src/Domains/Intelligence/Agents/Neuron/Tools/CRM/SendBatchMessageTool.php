@@ -11,6 +11,7 @@ use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -30,6 +31,7 @@ class SendBatchMessageTool extends Tool
 {
     use GuardsAdminForTool;
     use HasKanvasContext;
+    use ReportsToolOutcome;
 
     protected string $name = 'send_batch_message';
 
@@ -67,12 +69,14 @@ class SendBatchMessageTool extends Tool
         ?string $schedule_at = null,
     ): array {
         if ($denied = $this->requireAdminOrError()) {
-            return ['status' => 'error', 'message' => $denied['message']];
+            return $this->denied($denied['message'], ['status' => 'error', 'message' => $denied['message']]);
         }
 
         $ids = CampaignDraft::ids(explode(',', $lead_ids));
         if ($ids === []) {
-            return ['status' => 'error', 'message' => 'Provide at least one valid lead id.'];
+            $error = 'Provide at least one valid lead id.';
+
+            return $this->invalidArgs($error, ['status' => 'error', 'message' => $error]);
         }
 
         try {
@@ -88,31 +92,36 @@ class SendBatchMessageTool extends Tool
                 leadIds: $ids,
             ))->execute();
         } catch (ValidationException $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            return $this->invalidArgs($e->getMessage(), ['status' => 'error', 'message' => $e->getMessage()]);
         }
 
         $campaign = $launch->campaign;
         if ($campaign === null) {
-            return [
-                'status' => 'error',
-                'message' => 'None of the given leads are eligible to contact on this channel — nothing was sent.',
-                'excluded' => $launch->audience->excluded,
-            ];
+            return $this->noop(
+                [
+                    'status' => 'error',
+                    'message' => 'None of the given leads are eligible to contact on this channel — nothing was sent.',
+                    'excluded' => $launch->audience->excluded,
+                ],
+                'No campaign was created. Tell the manager which leads and why (see excluded[].compliance_status).',
+            );
         }
 
-        return [
-            'status' => 'success',
-            'campaign_id' => $campaign->getId(),
-            'campaign_uuid' => $campaign->uuid,
-            'campaign_status' => $campaign->status,
-            'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
-            'recipients_queued' => count($launch->audience->eligible),
-            'excluded_count' => count($launch->audience->excluded),
-            'note' => $campaign->scheduled_at !== null
+        return $this->ok(
+            [
+                'status' => 'success',
+                'campaign_id' => $campaign->getId(),
+                'campaign_uuid' => $campaign->uuid,
+                'campaign_status' => $campaign->status,
+                'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
+                'recipients_queued' => count($launch->audience->eligible),
+                'excluded_count' => count($launch->audience->excluded),
+            ],
+            $campaign->scheduled_at !== null
                 ? 'Campaign scheduled. Tell the manager it will send at the scheduled time to the queued recipients; '
                     . 'excluded leads were not included. They can review results later with get_batch_history.'
                 : 'Campaign queued and sending now to the eligible recipients; excluded leads were skipped. '
                     . 'Results (sent/failed/skipped) become available via get_batch_history.',
-        ];
+        );
     }
 }

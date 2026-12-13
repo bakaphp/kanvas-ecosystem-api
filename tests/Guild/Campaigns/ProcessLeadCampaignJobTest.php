@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Guild\Campaigns;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -529,5 +530,33 @@ class ProcessLeadCampaignJobTest extends TestCase
         $this->assertSame(1, $campaign->failed_count);
         $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
         Notification::assertNothingSent();
+    }
+
+    public function testAJobForAFinishedCampaignDoesNothing(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $recipient = CampaignRecipient::pending($campaign, leadId: null, peopleId: null);
+        $recipient->saveOrFail();
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::SENT->value]);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(CampaignStatusEnum::SENT->value, $campaign->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $recipient->refresh()->status);
+    }
+
+    public function testTwoJobsOnOneCampaignNeverRunTogether(): void
+    {
+        $campaign = $this->campaignFor(Companies::factory()->create(), 'email');
+
+        $middleware = new ProcessLeadCampaignJob(app(Apps::class), $campaign)->middleware();
+
+        $this->assertCount(1, $middleware);
+        $this->assertInstanceOf(WithoutOverlapping::class, $middleware[0]);
+        $this->assertSame('lead-campaign-' . $campaign->getId(), $middleware[0]->key);
+        $this->assertNull($middleware[0]->releaseAfter);
+        $this->assertSame(3600, $middleware[0]->expiresAfter);
     }
 }

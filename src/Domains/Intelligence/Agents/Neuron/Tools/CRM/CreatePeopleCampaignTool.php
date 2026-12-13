@@ -13,12 +13,12 @@ use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\Exceptions\CampaignTemplateNotFoundException;
 use Kanvas\Guild\Campaigns\Exceptions\CampaignTestNotSentException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\TakesCampaignRecipients;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesCompanyUserForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\ArrayProperty;
-use NeuronAI\Tools\ObjectProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -33,6 +33,7 @@ class CreatePeopleCampaignTool extends Tool
     use HasKanvasContext;
     use ReportsToolOutcome;
     use ResolvesCompanyUserForTool;
+    use TakesCampaignRecipients;
 
     protected string $name = 'create_people_campaign';
 
@@ -59,34 +60,9 @@ class CreatePeopleCampaignTool extends Tool
     protected function properties(): array
     {
         return [
-            new ArrayProperty(
-                name: 'recipients',
-                description: 'One entry per person. At least one is required, max ' . ResolveCampaignAudienceAction::MAX_RECIPIENTS . '.',
+            $this->recipientsProperty(
+                'One entry per person. At least one is required, max ' . ResolveCampaignAudienceAction::MAX_RECIPIENTS . '.',
                 required: true,
-                items: new ObjectProperty(
-                    name: 'recipient',
-                    description: 'A person and what is specific to their email.',
-                    properties: [
-                        new ToolProperty(
-                            name: 'person_id',
-                            type: PropertyType::INTEGER,
-                            description: 'The person id (required).',
-                            required: true,
-                        ),
-                        new ToolProperty(
-                            name: 'variables',
-                            type: PropertyType::STRING,
-                            description: 'Optional JSON object of template values for this person, e.g. {"Saludo":"Hola","IDParticipante":"40876"}.',
-                            required: false,
-                        ),
-                        new ToolProperty(
-                            name: 'attachment_urls',
-                            type: PropertyType::STRING,
-                            description: 'Optional comma-separated file URLs for this person only.',
-                            required: false,
-                        ),
-                    ],
-                ),
             ),
             new ToolProperty(
                 name: 'message',
@@ -169,10 +145,7 @@ class CreatePeopleCampaignTool extends Tool
         }
 
         try {
-            $people = CampaignDraft::peopleFromInput(['people' => array_map(
-                static fn (mixed $row): array => is_array($row) ? ['people_id' => $row['person_id'] ?? 0, ...$row] : [],
-                $recipients,
-            )]);
+            $people = $this->campaignPeople($recipients);
             if ($people === []) {
                 return $this->invalidArgs('Provide at least one recipient with a valid person_id.');
             }

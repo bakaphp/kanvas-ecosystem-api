@@ -9,8 +9,10 @@ use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
@@ -51,8 +53,7 @@ class ProcessLeadCampaignJob implements ShouldQueue
     {
         $this->overwriteAppService($this->app);
 
-        $this->campaign->refresh();
-        if ($this->campaign->status === CampaignStatusEnum::CANCELLED->value) {
+        if (! $this->claim()) {
             return;
         }
 
@@ -60,9 +61,6 @@ class ProcessLeadCampaignJob implements ShouldQueue
         $channel = $this->campaign->channel;
         $manager = Users::getById($this->campaign->users_id, $this->app);
         $agent = $this->resolveSendingAgent();
-
-        $this->campaign->status = CampaignStatusEnum::SENDING->value;
-        $this->campaign->saveOrFail();
 
         $recipients = $this->campaign->recipients()
             ->where('status', CampaignRecipientStatusEnum::PENDING->value)
@@ -87,6 +85,45 @@ class ProcessLeadCampaignJob implements ShouldQueue
             ? CampaignStatusEnum::FAILED->value
             : CampaignStatusEnum::SENT->value;
         $this->campaign->saveOrFail();
+    }
+
+    /**
+     * Two jobs on one campaign (a delayed one that outlived its run, and a retry's) would each read the
+     * pending rows and send them twice. The later one is dropped: whichever runs reads every pending row.
+     *
+     * @return list<object>
+     */
+    public function middleware(): array
+    {
+        return [
+            new WithoutOverlapping('lead-campaign-' . $this->campaign->getId())
+                ->dontRelease()
+                ->expireAfter($this->timeout),
+        ];
+    }
+
+    /**
+     * Takes the campaign under the row lock cancel and append use, and only from a state that is waiting
+     * to send: a cancel that commits first wins, and a job for a finished campaign does nothing.
+     */
+    private function claim(): bool
+    {
+        $claimed = DB::connection('crm')->transaction(function (): bool {
+            /** @var Campaign $campaign */
+            $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
+            $waiting = [CampaignStatusEnum::SCHEDULED->value, CampaignStatusEnum::SENDING->value];
+            if (! in_array($campaign->status, $waiting, true)) {
+                return false;
+            }
+
+            $campaign->status = CampaignStatusEnum::SENDING->value;
+            $campaign->saveOrFail();
+
+            return true;
+        });
+        $this->campaign->refresh();
+
+        return $claimed;
     }
 
     private function sendToLead(

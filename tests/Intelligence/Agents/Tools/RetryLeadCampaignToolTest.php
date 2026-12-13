@@ -16,12 +16,14 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RetryLeadCampaignTool;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
+use Tests\Traits\AssertsToolRunKeys;
 
 final class RetryLeadCampaignToolTest extends TestCase
 {
+    use AssertsToolRunKeys;
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'workflow', 'ecosystem'];
 
     private function tool(Companies $company, ?Users $user = null): RetryLeadCampaignTool
     {
@@ -93,5 +95,10 @@ final class RetryLeadCampaignToolTest extends TestCase
 
         $this->assertSame('denied', $result['outcome']);
         $this->assertFalse($result['success']);
+    }
+
+    public function testEachCampaignHasItsOwnRunBudget(): void
+    {
+        $this->assertRunKeyFollowsInputs($this->tool(Companies::factory()->create()));
     }
 }

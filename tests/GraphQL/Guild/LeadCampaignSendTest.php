@@ -383,4 +383,25 @@ class LeadCampaignSendTest extends TestCase
         $this->assertStringContainsString('No campaign', $this->errorOf($response));
         $this->assertSame(CampaignStatusEnum::SCHEDULED->value, $campaign->refresh()->status);
     }
+
+    public function testAMatchFieldWithNoFilesDoesNotMakeLaterPeopleBringFiles(): void
+    {
+        Queue::fake();
+        $company = $this->company();
+        $first = $this->person($company, 'first-' . uniqid() . '@example.com');
+        $later = $this->person($company, 'later-' . uniqid() . '@example.com');
+
+        $created = $this->data($this->graphQL(self::CREATE, ['input' => [
+            'people_ids' => [$first->getId()],
+            'message' => 'Hello',
+            'attachment_match_field' => 'account_number',
+            'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+        ]]), 'createLeadCampaign');
+
+        $added = $this->data($this->graphQL('
+            mutation($id: ID!, $people_ids: [ID!]) { addPeopleToLeadCampaign(id: $id, people_ids: $people_ids) { added } }
+        ', ['id' => $created['campaign']['id'], 'people_ids' => [$later->getId()]]), 'addPeopleToLeadCampaign');
+
+        $this->assertSame(1, $added['added']);
+    }
 }
