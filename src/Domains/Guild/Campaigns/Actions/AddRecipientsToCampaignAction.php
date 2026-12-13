@@ -58,6 +58,7 @@ class AddRecipientsToCampaignAction
                 ->map(static fn (mixed $id): int => (int) $id)
                 ->all();
 
+            $newRows = [];
             foreach ($eligibleRecipients as $row) {
                 $peopleId = (int) ($row['people_id'] ?? 0);
 
@@ -71,22 +72,34 @@ class AddRecipientsToCampaignAction
                     continue;
                 }
 
-                CampaignRecipient::pending(
-                    $campaign,
-                    null,
-                    $peopleId,
-                    $row['attachment_urls'] ?? [],
-                    $row['variables'] ?? [],
-                )->saveOrFail();
-
                 $existingPeopleIds[] = $peopleId;
-                $added++;
+                $newRows[$peopleId] = $row;
             }
 
-            if ($added > 0) {
-                $campaign->total_recipients += $added;
-                $campaign->saveOrFail();
+            if ($newRows === []) {
+                return;
             }
+
+            if ($campaign->total_recipients + count($newRows) > ResolveCampaignAudienceAction::MAX_RECIPIENTS) {
+                throw new ValidationException(
+                    'This campaign would go over ' . ResolveCampaignAudienceAction::MAX_RECIPIENTS
+                    . ' recipients. Create a new campaign for these people instead.'
+                );
+            }
+
+            foreach ($newRows as $peopleId => $row) {
+                CampaignRecipient::pending(
+                    campaign: $campaign,
+                    leadId: null,
+                    peopleId: $peopleId,
+                    attachmentUrls: $row['attachment_urls'] ?? [],
+                    variables: $row['variables'] ?? [],
+                )->saveOrFail();
+            }
+
+            $added = count($newRows);
+            $campaign->total_recipients += $added;
+            $campaign->saveOrFail();
         });
         $this->campaign->refresh();
 

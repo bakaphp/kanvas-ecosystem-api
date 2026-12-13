@@ -368,6 +368,19 @@ class LeadCampaignSendTest extends TestCase
         );
     }
 
+    public function testAnIdWithTrailingCharactersReachesNoCampaign(): void
+    {
+        $campaign = $this->campaignRow($this->company(), CampaignStatusEnum::SCHEDULED);
+
+        $response = $this->graphQL(
+            'mutation($id: ID!) { cancelLeadCampaign(id: $id) { status } }',
+            ['id' => $campaign->getId() . 'abc'],
+        );
+
+        $this->assertStringContainsString('No campaign', $this->errorOf($response));
+        $this->assertSame(CampaignStatusEnum::SCHEDULED->value, $campaign->refresh()->status);
+    }
+
     public function testAnAppKeyCannotReachAnotherCompanysCampaign(): void
     {
         $other = Companies::factory()->create();
