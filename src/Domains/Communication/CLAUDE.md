@@ -147,6 +147,15 @@ when the company has no default connection for email — a connected provider al
   the map, else the one built from the company's own address, phone and website, and only for a
   company with neither, the one the person saved for themselves (`UserEmailSignature`). The
   SalesAssist clients preview the built signature, so the cascade must not drift from theirs.
+- The two template names every email falls back to (`EmailComposer::DEFAULT_TEMPLATE`,
+  `REPLY_TEMPLATE`) also exist as global rows (apps_id 0, `EmailComposer::GLOBAL_TEMPLATES`,
+  `views/emails/communication/message.twig`), so an app or company with none of its own sends instead of
+  failing with "Template not found". `communication:setup` ensures them on every run
+  (`EnsureGlobalTemplatesAction`), and `CommunicationEmailTemplateSeeder` on a fresh database. An app's
+  or a company's own row of the same name still wins.
+- A template that cannot be found or rendered is a failed send (`email_not_composed`), never an unknown
+  one: `EmailComposer::html()` / `renderedNotification()` render before anything reaches a mailer and
+  throw `EmailNotComposedException`, which `DispatchDeliveryAction` files as failed, so a retry is allowed.
 - `MailTransport` sends in the delivery's own process (`notifyNow`), so the outcome on the ledger is
   the server's answer. It fixes the Message-ID itself: that is what a host's later events carry.
 - `'all'` channels reads chosen defaults only, so it never starts emailing through the built-in.

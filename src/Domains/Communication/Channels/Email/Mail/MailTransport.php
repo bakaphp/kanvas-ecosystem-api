@@ -30,7 +30,7 @@ class MailTransport implements Transport
     #[Override]
     public function send(Delivery $delivery, Content $content): TransportResult
     {
-        $notification = new EmailComposer($delivery, $content)->notification();
+        $notification = new EmailComposer($delivery, $content)->renderedNotification();
 
         // Fixed here, not left to the mailer: it is the only thing a later event from the host
         // (delivered, opened, bounced) carries back to this delivery.

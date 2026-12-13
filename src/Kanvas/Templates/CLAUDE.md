@@ -28,7 +28,9 @@ write them.
 ## Writing a twig template
 
 Repo templates live in `resources/views/{emails,push}/*.twig`; `SyncEmailTemplateAction`,
-`TemplateSeeder` and `CustomerUpdateEmailTemplateSeeder` store them. `RepoTemplatesRenderTest` renders
+`TemplateSeeder` and `CustomerUpdateEmailTemplateSeeder` store them; global rows (apps_id 0, every app's
+fallback) go through `EnsureGlobalTemplatesAction`, which the `GlobalEmailTemplateSeeder` seeders and any
+setup that must not wait for a seed run call. `RepoTemplatesRenderTest` renders
 each one from the data its notification passes.
 
 - The sandbox allows `if`, `for`, `set`, a short filter list (`TemplateSandbox::FILTERS`, plus `raw`

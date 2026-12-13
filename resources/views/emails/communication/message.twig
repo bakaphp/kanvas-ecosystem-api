@@ -1,0 +1,8 @@
+{# Global fallback for EmailComposer::DEFAULT_TEMPLATE and REPLY_TEMPLATE when a company has no template of
+   its own. No greeting: the text is written in the company's language and carries its own. #}
+<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#111111;">
+{{ content|raw }}
+{% if signature is defined and signature and company.name is defined and company.name %}
+<p style="margin-top:20px;">{{ company.name }}</p>
+{% endif %}
+</div>
