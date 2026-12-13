@@ -199,9 +199,20 @@ independent. This veto does not override the engine's open-leads-only restrictio
 ## A person's own plan on one lead (`follow_up_plan`)
 
 A rep can ask an internal agent "text this lead daily for 7 days until they answer". That is not a
-scheduled agent task: it is the follow-up engine with a per-lead config and a fixed body. Same fan-out,
-same `LeadFollowUpJob`, same `FollowUpLeadAction` send path (opt-out clause on the first SMS, filed on
-the channel it went through, `after-follow-up` workflow, `lead.follow_up.*` ledger).
+scheduled agent task: it is the follow-up engine with a per-lead config and the person's prompt. Same
+fan-out, same `LeadFollowUpJob`, same `FollowUpLeadAction` send path (opt-out clause on the first SMS,
+filed on the channel it went through, `after-follow-up` workflow, `lead.follow_up.*` ledger).
+
+- **What it says: a `prompt`, not a text.** `set_lead_follow_up_plan` stores the person's instructions
+  in `prompt` and the plan goes through `sendStageTouch()` like a stage: the follow-up agent writes each
+  message from the conversation, with its own system prompt and the channel's template rules (WhatsApp
+  24h window included). `withPlanPrompt()` appends the person's prompt **after** the per-touch prompt
+  (`follow_up_prompt_template` of the company, or the default one), never through `prompt_template`,
+  which replaces that prompt and would drop the company's rules and the output contract. It is appended
+  after rendering, so a person's text is never evaluated as a template. `body` is the fixed text of
+  plans stored before 2026-12-09: `sendPlanTouch()` still sends those as is, without the agent, and no
+  new plan carries one. For a prompt plan `advance_stage` is ignored, an agent that declines does not use
+  up an attempt (the next pass asks again), and a refused send does not either.
 
 - **Data.** `ManualFollowUpPlan` (generic DTO) in two lead custom fields, read and written only through
   `Concerns/HasManualFollowUpPlan`: `follow_up_plan` is the running one and is **deleted** when it ends,
@@ -232,7 +243,28 @@ the channel it went through, `after-follow-up` workflow, `lead.follow_up.*` ledg
   touch has answered; from the gate and from the inbound hook in `BaseAgentChannelReplyAction`),
   `exhausted` (the last attempt ends it on the spot and notifies the person who set it,
   `LeadFollowUpPlanEndedNotification`), `cancelled`, `replaced` (a new plan on the same lead),
-  `handed_off`. A plan never advances the stage.
+  `handed_off`.
+- **A plan that sent all its messages asks before the stage follow-up takes over.** On `exhausted`,
+  `EndLeadFollowUpPlanAction` switches the lead's follow-up off (`FOLLOW_UP_OFF` through
+  `ApplyAiModeAction`, the same switch as the lead view) and the notification asks the person who set
+  the plan whether the regular follow-up should continue. Switching it back on is the approval: the
+  toggle, or `set_lead_follow_up_enabled`, which `get_lead_follow_up_plan` points the agent to while
+  `awaits_stage_follow_up_approval` is true (last plan exhausted and follow-up still off). No answer
+  means no follow-up. The other endings leave the toggle alone and the stage follow-up applies again.
+- **The pipeline keeps walking while a plan runs.** The plan flags `started_stage_id` and keeps
+  `stage_clock_at`, when the lead's current stage started waiting (the stage's `stage_entered_at` when
+  the plan was set, then every stage change, written by `LeadObserver`). After each plan touch,
+  `advancePlanStageWhenDue()` moves the lead to the next stage when the current stage had waited its
+  own `interval_minutes` (minus one dispatch pass of slack): the touch stood for that stage's own. One
+  stage per touch, only on a stage that is enabled, time-based and `exhausted_action: advance` (a drip
+  day), never on a funnel stage. So a plan set on Day 5 and run daily to day 9 leaves the lead on
+  Day 10, not on Day 5 with the whole sequence still ahead. The agent's `advance_stage` is ignored for
+  a plan.
+- **Known lag when a plan ends (accepted for now, 2026-12-09).** The lead is on the right stage, but
+  the stage interval restarts from the person's last message (`followUpSilenceMinutesSince`), and that
+  is the plan's last touch: a plan ending on day 9 with the lead waiting for Day 10 sends Day 10 on
+  day 12. To close it, the stage has to count from the plan's `stage_clock_at` and ignore the plan's
+  own messages. Marked on `EndLeadFollowUpPlanAction`.
 - **Tools** (internal agents only, `RequiresSystemAgent`): `set_lead_follow_up_plan`,
   `get_lead_follow_up_plan`, `cancel_lead_follow_up_plan`, `set_lead_follow_up_enabled` (the UI toggle;
   pauses, never cancels). Baseline on `SalesManagerAgent` only (`leadFollowUpPlanTools()`): a drip on a
@@ -248,7 +280,8 @@ the channel it went through, `after-follow-up` workflow, `lead.follow_up.*` ledg
   `mark_person_do_not_contact`, which opts the person out of every channel and cannot be undone from
   a chat. A hand-picked mode pauses the stage follow-up (`ai_mode_manual`), `full_on` included, so
   the tool returns `follow_up_paused_reason` for the agent to report.
-- **UI.** `Lead.followUpPlan` (read only, `LeadFollowUpPlanService::status()`): channel, text, cadence,
+- **UI.** `Lead.followUpPlan` (read only, `LeadFollowUpPlanService::status()`): channel, `prompt` (or
+  `message` on an older fixed-text plan; exactly one is set), cadence,
   attempts sent / max, next due, `paused_reason`, `done_reason`. No mutation yet; the toggle and the chat
   are the controls.
 

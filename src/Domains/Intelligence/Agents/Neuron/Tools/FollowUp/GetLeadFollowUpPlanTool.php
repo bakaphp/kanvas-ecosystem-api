@@ -24,7 +24,7 @@ class GetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
 
     protected string $name = 'get_lead_follow_up_plan';
 
-    protected ?string $description = 'Read the follow-up plan a person set on a lead: channel, text, cadence, attempts sent so '
+    protected ?string $description = 'Read the follow-up plan a person set on a lead: channel, prompt, cadence, attempts sent so '
         . 'far, when the next message is due, and whether it is paused (follow-up switched off, AI off) or already '
         . 'ended and why. Use it before changing a plan or when asked "is the follow-up running on this lead".';
 
@@ -64,6 +64,7 @@ class GetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         }
 
         $guidance = match (true) {
+            $status['awaits_stage_follow_up_approval'] => sprintf('The plan sent its %d messages and ended, and follow-up is off for this lead since then. Ask the person whether the regular follow-up should continue; if they agree, call set_lead_follow_up_enabled with enabled=true.', $status['attempts_sent']),
             ! $status['is_active'] => sprintf('The last plan ended (%s) after %d of %d messages.', $status['done_reason'], $status['attempts_sent'], $status['max_attempts']),
             $status['paused_reason'] !== null => sprintf('The plan is paused (%s): %d of %d sent. It resumes when that is switched back on.', $status['paused_reason'], $status['attempts_sent'], $status['max_attempts']),
             default => sprintf('The plan is running: %d of %d sent, next one due %s.', $status['attempts_sent'], $status['max_attempts'], $status['next_due_at']),

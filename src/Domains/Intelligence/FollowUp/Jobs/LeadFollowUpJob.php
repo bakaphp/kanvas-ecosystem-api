@@ -93,7 +93,7 @@ final class LeadFollowUpJob implements ShouldQueue
     }
 
     /**
-     * A person's plan sends a fixed body, but the touch is still filed and sent as the follow-up
+     * A person's plan carries its own prompt, but the touch is still filed and sent as the follow-up
      * agent, so the stage's agent (or the default) runs it too.
      */
     public static function agentNameFor(Lead $lead): string
