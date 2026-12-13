@@ -4,16 +4,42 @@ Loads when work touches `src/Domains/Guild/Campaigns/`. One `lead_campaigns` row
 `lead_campaign_recipients` row per slot, `ProcessLeadCampaignJob` fans out and records the result per
 slot. `tests/Guild/Campaigns/` covers the job and the actions.
 
-## Three tool fronts, one action
+## Every front goes through one path
 
-| Tool | Takes | When |
+| Front | Takes | When |
 |---|---|---|
-| `create_lead_campaign` | people ids, one message, shared attachments | the same email to a list |
-| `create_people_campaign` | rows of `{person_id, variables, attachment_urls}`, plus a file matcher and `test_to` | each person gets something of their own |
-| `add_people_to_campaign` | people ids | append to a campaign still scheduled for the future |
+| `create_lead_campaign` (tool) | people ids, one message, shared attachments | the same email to a list |
+| `create_people_campaign` (tool) | rows of `{person_id, variables, attachment_urls}`, plus a file matcher and `test_to` | each person gets something of their own |
+| `send_batch_message` (tool) | lead ids, email or SMS | a segment of leads |
+| `add_people_to_campaign` (tool) | people ids | append to a campaign still scheduled for the future |
+| GraphQL `leadCampaignAudience` / `createLeadCampaign` / `sendLeadCampaignTest` / `addPeopleToLeadCampaign` / `cancelLeadCampaign` | `LeadCampaignInput`: lead ids, or people ids and people rows, everything the tools take | the UI, admin only like the tools |
 
-All three run `CreateBatchCampaignAction` / `AddRecipientsToCampaignAction`, which accept per-row
-`attachment_urls` and `variables` whether or not the front exposes them.
+Each front builds a `CampaignDraft` and hands it to `ResolveCampaignAudienceAction` (every check, and who
+gets it: eligible, excluded with a reason, unmatched files; writes nothing), `LaunchCampaignAction`
+(resolve, then `CreateBatchCampaignAction`), `SendCampaignTestAction` or `AddPeopleToCampaignAction`. A
+new check goes in `ResolveCampaignAudienceAction`, never in a front. A template that does not exist
+throws `CampaignTemplateNotFoundException`, so the tools can add "call create_template" for the model.
+
+Rules the resolver holds: leads or people, never both; people are email only, leads email or SMS;
+attachments, files and per-person values are for people only (the lead path sends through
+`SendMessageToLeadAction`, which takes the campaign's template but not its URLs); a template is for
+email; ids that are not this company's come back excluded as `not_found`.
+
+## Lifecycle
+
+`sending` → `sent` / `failed`, or `scheduled` → (`cancelled`) → `sending`. A delayed job cannot be pulled
+off the queue, so `CancelCampaignAction` sets `cancelled` (only while scheduled for the future, under a row
+lock), marks the pending recipients `skipped` with reason `cancelled`, and `ProcessLeadCampaignJob` re-reads
+the campaign and exits on it. The job saves its counts every 50 recipients, so a progress bar on
+`sent_count + failed_count + skipped_count` over `total_recipients` moves while it sends.
+
+The counts come from the recipient rows (`Campaign::syncCounts()`), never from one run of the job: a
+retry or an append runs the job over part of the list. `RetryCampaignAction` (GraphQL
+`retryLeadCampaign`, tool `retry_lead_campaign`) takes a finished campaign (`sent` / `failed`) back to
+`sending` and puts back to pending only the failed recipients whose send certainly never left: no
+delivery in the ledger, or deliveries that all failed or were skipped. One whose delivery may have
+reached the provider (`DeliveryStatusEnum::mayHaveReachedTheProvider()`, or still pending) is left
+failed and returned, since a second send would be a second email.
 
 ## What a recipient row can carry
 
@@ -28,22 +54,23 @@ All three run `CreateBatchCampaignAction` / `AddRecipientsToCampaignAction`, whi
 firstname, lastname, dob, email, phone and `custom_fields`, and nothing else from the row. The `Blank`
 notification also hands the notifiable People in as `user`, so that key is allow-listed the same way.
 
-## File-to-person matching happens in the tool, not the job
+## File-to-person matching happens before the send, not in the job
 
 `CampaignAttachmentMatcherService::match()` pairs uploaded `Filesystem` rows with people: the file name
 without its extension, trimmed and case-folded, equals the person's custom field named by
 `attachment_match_field`. Several files may land on one person. A person with no file is **excluded**
-with `compliance_status: missing_attachment`, the same channel as do-not-contact, so the agent reports
-them; files that match nobody come back as `unmatched_files`. There is no recipient status for it and
+with `compliance_status: missing_attachment`, the same channel as do-not-contact, so the agent or the UI
+reports them; files that match nobody come back as `unmatched_files`. There is no recipient status for it and
 the job never sees an unmatched person. Files are loaded `fromApp` + `fromCompany`, so an id from another
 tenant matches nothing.
 
-## `test_to` is a closed set
+## A test send goes to a closed set
 
-A test send goes only to a user of the current company (`ResolvesCompanyUserForTool`, exact email
-match). It renders the first eligible recipient, sends through `SendEmailToPeopleAction` with
+A test send goes only to a user of the current company: the tool's `test_to` must be a member's exact
+email (`ResolvesCompanyUserForTool`), and `sendLeadCampaignTest` always sends to the person asking. It renders the first eligible recipient, sends through `SendEmailToPeopleAction` with
 `trackOpens: false` so the teammate's open never lands on the person, creates no campaign and no
-recipient rows, and writes no history on the person. Any other address is `denied`.
+recipient rows, and writes no history on the person (`SendCampaignTestAction`). Any other address is
+`denied`.
 
 ## What became of the sends
 

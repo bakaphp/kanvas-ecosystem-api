@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Guild\Campaigns\Actions\AddRecipientsToCampaignAction;
+use Kanvas\Guild\Campaigns\Actions\AddPeopleToCampaignAction;
+use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\Models\Campaign;
-use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Services\BatchRecipientResolverService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -78,36 +77,13 @@ class AddPeopleToCampaignTool extends Tool
             return ['status' => 'error', 'message' => "No campaign found with id {$campaign_id} for this company."];
         }
 
-        if ($campaign->channel !== 'email') {
-            return ['status' => 'error', 'message' => 'Only email campaigns support people-only recipients in this version.'];
-        }
-
-        $ids = array_values(array_unique(array_filter(
-            array_map('intval', $people_ids),
-            static fn (int $id): bool => $id > 0,
-        )));
-        if ($ids === []) {
+        $people = CampaignDraft::peopleFromInput(['people_ids' => $people_ids]);
+        if ($people === []) {
             return ['status' => 'error', 'message' => 'Provide at least one valid person id.'];
         }
 
-        $people = People::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereIn('id', $ids)
-            ->get();
-
-        $resolved = new BatchRecipientResolverService()->resolvePeople($people, 'email');
-        if ($resolved['eligible'] === []) {
-            return [
-                'status' => 'error',
-                'message' => 'None of the given people are eligible to add to this campaign.',
-                'excluded' => $resolved['excluded'],
-            ];
-        }
-
         try {
-            $result = new AddRecipientsToCampaignAction($campaign)->execute($resolved['eligible']);
+            $result = new AddPeopleToCampaignAction($campaign, $people)->execute();
         } catch (ValidationException $e) {
             return ['status' => 'error', 'message' => $e->getMessage()];
         } catch (Throwable $e) {
@@ -116,13 +92,22 @@ class AddPeopleToCampaignTool extends Tool
             return ['status' => 'error', 'message' => 'Could not add people to the campaign: ' . $e->getMessage()];
         }
 
+        $excluded = $result['audience']->excluded;
+        if ($result['audience']->isEmpty()) {
+            return [
+                'status' => 'error',
+                'message' => 'None of the given people are eligible to add to this campaign.',
+                'excluded' => $excluded,
+            ];
+        }
+
         return [
             'status' => 'success',
             'campaign_id' => $campaign->getId(),
             'added' => $result['added'],
             'already_in_campaign' => $result['already_in_campaign'],
-            'excluded' => $resolved['excluded'],
-            'note' => $this->buildNote($result['added'], $result['already_in_campaign'], $resolved['excluded']),
+            'excluded' => $excluded,
+            'note' => $this->buildNote($result['added'], $result['already_in_campaign'], $excluded),
         ];
     }
 

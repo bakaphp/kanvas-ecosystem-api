@@ -4,22 +4,20 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
-use Illuminate\Support\Carbon;
-use Kanvas\Exceptions\ModelNotFoundException;
-use Kanvas\Guild\Campaigns\Actions\CreateBatchCampaignAction;
-use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Services\BatchRecipientResolverService;
+use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Campaigns\Actions\LaunchCampaignAction;
+use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
+use Kanvas\Guild\Campaigns\Exceptions\CampaignTemplateNotFoundException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
-use Kanvas\Templates\Repositories\TemplatesRepository;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\ToolPropertyInterface;
 use Override;
-use Throwable;
 
 /**
  * Sends (or schedules) an email campaign to a set of standalone people (no lead attached) — the
@@ -49,8 +47,6 @@ class CreateLeadCampaignTool extends Tool
         . 'its name as template_name. Set important to true ONLY when the user explicitly asks for the email to '
         . 'be flagged important/urgent in the recipient\'s mail client — it defaults to false, and routine '
         . 'outreach must never be marked important. Admin-only.';
-
-    private const int MAX_RECIPIENTS = 5000;
 
     /**
      * @return array<int, ToolPropertyInterface>
@@ -110,82 +106,42 @@ class CreateLeadCampaignTool extends Tool
             return ['status' => 'error', 'message' => $denied['message']];
         }
 
-        $message = trim($message);
-        if ($message === '') {
-            return ['status' => 'error', 'message' => 'A message body is required.'];
-        }
-
-        $ids = array_values(array_unique(array_filter(
-            array_map('intval', $people_ids),
-            static fn (int $id): bool => $id > 0,
-        )));
-        if ($ids === []) {
+        $people = CampaignDraft::peopleFromInput(['people_ids' => $people_ids]);
+        if ($people === []) {
             return ['status' => 'error', 'message' => 'Provide at least one valid person id.'];
         }
-        if (count($ids) > self::MAX_RECIPIENTS) {
-            return ['status' => 'error', 'message' => 'Too many people in one batch (max ' . self::MAX_RECIPIENTS . '). Narrow the list.'];
+
+        try {
+            $launch = new LaunchCampaignAction(new CampaignDraft(
+                app: $this->app,
+                company: $this->company,
+                user: $this->user,
+                message: trim($message),
+                subject: Str::trimToNull($subject),
+                templateName: Str::trimToNull($template_name),
+                attachmentUrls: CampaignDraft::urls($attachment_urls ?? []),
+                important: $important ?? false,
+                scheduledAt: CampaignDraft::scheduledAt($schedule_at),
+                agent: $this->contextAgent(),
+                people: $people,
+            ))->execute();
+        } catch (CampaignTemplateNotFoundException $e) {
+            return [
+                'status' => 'error',
+                'message' => $e->getMessage() . ' Call create_template to make it, or list_templates to see what already exists.',
+            ];
+        } catch (ValidationException $e) {
+            return ['status' => 'error', 'message' => $e->getMessage()];
         }
 
-        $scheduledAt = null;
-        if (($schedule_at = trim((string) $schedule_at)) !== '') {
-            try {
-                $scheduledAt = Carbon::parse($schedule_at);
-            } catch (Throwable) {
-                return ['status' => 'error', 'message' => 'Could not understand schedule_at. Use a date-time like "2026-08-10 09:00".'];
-            }
-            if ($scheduledAt->isPast()) {
-                return ['status' => 'error', 'message' => 'schedule_at must be in the future.'];
-            }
-        }
-
-        $templateName = $template_name !== null && trim($template_name) !== '' ? trim($template_name) : null;
-        if ($templateName !== null) {
-            try {
-                TemplatesRepository::getByName($templateName, $this->app, $this->company);
-            } catch (ModelNotFoundException) {
-                return [
-                    'status' => 'error',
-                    'message' => "No template named \"{$templateName}\" exists for this company. Call "
-                        . 'create_template to make it, or list_templates to see what already exists.',
-                ];
-            }
-        }
-
-        $attachmentUrls = array_values(array_filter(
-            $attachment_urls ?? [],
-            static fn (mixed $url): bool => is_string($url) && trim($url) !== '',
-        ));
-
-        $people = People::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereIn('id', $ids)
-            ->get();
-
-        $resolved = new BatchRecipientResolverService()->resolvePeople($people, 'email');
-        if ($resolved['eligible'] === []) {
+        $campaign = $launch->campaign;
+        if ($campaign === null) {
             return [
                 'status' => 'error',
                 'message' => 'None of the given people are eligible to contact by email — nothing was sent.',
-                'excluded' => $resolved['excluded'],
+                'excluded' => $launch->audience->excluded,
             ];
         }
-
-        $campaign = new CreateBatchCampaignAction(
-            app: $this->app,
-            company: $this->company,
-            user: $this->user,
-            channel: 'email',
-            message: $message,
-            subject: $subject !== null && trim($subject) !== '' ? trim($subject) : null,
-            eligibleRecipients: $resolved['eligible'],
-            criteria: ['people_ids' => $ids, 'channel' => 'email', 'agents_id' => $this->contextAgent()?->getId()],
-            attachmentUrls: $attachmentUrls,
-            templateName: $templateName,
-            important: $important ?? false,
-            scheduledAt: $scheduledAt,
-        )->execute();
 
         return [
             'status' => 'success',
@@ -194,9 +150,9 @@ class CreateLeadCampaignTool extends Tool
             'campaign_status' => $campaign->status,
             'important' => $campaign->is_important,
             'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
-            'total_recipients' => $resolved['eligible_count'],
-            'excluded' => $resolved['excluded'],
-            'note' => $this->buildNote($scheduledAt !== null, $resolved['excluded']),
+            'total_recipients' => count($launch->audience->eligible),
+            'excluded' => $launch->audience->excluded,
+            'note' => $this->buildNote($campaign->scheduled_at !== null, $launch->audience->excluded),
         ];
     }
 

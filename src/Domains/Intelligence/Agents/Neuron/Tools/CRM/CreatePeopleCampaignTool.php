@@ -5,22 +5,17 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Baka\Support\Str;
-use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
-use Kanvas\Exceptions\ModelNotFoundException;
-use Kanvas\Filesystem\Models\Filesystem;
-use Kanvas\Guild\Campaigns\Actions\CreateBatchCampaignAction;
-use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
-use Kanvas\Guild\Campaigns\Services\CampaignAttachmentMatcherService;
-use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
-use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Services\BatchRecipientResolverService;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Campaigns\Actions\LaunchCampaignAction;
+use Kanvas\Guild\Campaigns\Actions\ResolveCampaignAudienceAction;
+use Kanvas\Guild\Campaigns\Actions\SendCampaignTestAction;
+use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
+use Kanvas\Guild\Campaigns\Exceptions\CampaignTemplateNotFoundException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesCompanyUserForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
-use Kanvas\Templates\Repositories\TemplatesRepository;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\ObjectProperty;
 use NeuronAI\Tools\PropertyType;
@@ -56,8 +51,6 @@ class CreatePeopleCampaignTool extends Tool
         . 'create_template / list_templates for template_name. Set important only when the user explicitly asks. '
         . 'Admin-only.';
 
-    private const int MAX_RECIPIENTS = 5000;
-
     /**
      * @return array<int, ToolPropertyInterface>
      */
@@ -67,7 +60,7 @@ class CreatePeopleCampaignTool extends Tool
         return [
             new ArrayProperty(
                 name: 'recipients',
-                description: 'One entry per person. At least one is required, max ' . self::MAX_RECIPIENTS . '.',
+                description: 'One entry per person. At least one is required, max ' . ResolveCampaignAudienceAction::MAX_RECIPIENTS . '.',
                 required: true,
                 items: new ObjectProperty(
                     name: 'recipient',
@@ -174,136 +167,55 @@ class CreatePeopleCampaignTool extends Tool
             return $this->denied($denied['message']);
         }
 
-        $message = trim($message);
-        if ($message === '') {
-            return $this->invalidArgs('A message body is required.');
-        }
-        $important ??= false;
-
-        $extras = $this->normalizeRecipients($recipients);
-        if (is_string($extras)) {
-            return $this->invalidArgs($extras);
-        }
-        if ($extras === []) {
-            return $this->invalidArgs('Provide at least one recipient with a valid person_id.');
-        }
-        if (count($extras) > self::MAX_RECIPIENTS) {
-            return $this->invalidArgs('Too many people in one batch (max ' . self::MAX_RECIPIENTS . '). Narrow the list.');
-        }
-
-        $scheduledAt = null;
-        if (($schedule_at = trim((string) $schedule_at)) !== '') {
-            try {
-                $scheduledAt = Carbon::parse($schedule_at);
-            } catch (Throwable) {
-                return $this->invalidArgs('Could not understand schedule_at. Use a date-time like "2026-08-10 09:00".');
+        try {
+            $people = CampaignDraft::peopleFromInput(['people' => array_map(
+                static fn (mixed $row): array => is_array($row) ? ['people_id' => $row['person_id'] ?? 0, ...$row] : [],
+                $recipients,
+            )]);
+            if ($people === []) {
+                return $this->invalidArgs('Provide at least one recipient with a valid person_id.');
             }
-            if ($scheduledAt->isPast()) {
-                return $this->invalidArgs('schedule_at must be in the future.');
-            }
-        }
 
-        $templateName = Str::trimToNull($template_name);
-        if ($templateName !== null) {
-            try {
-                TemplatesRepository::getByName($templateName, $this->app, $this->company);
-            } catch (ModelNotFoundException) {
-                return $this->notFound(
-                    ['template_name' => $templateName],
-                    "No template named \"{$templateName}\" exists for this company. Call create_template to make it, "
-                    . 'or list_templates to see what already exists.',
-                );
-            }
-        }
-
-        $matchField = trim((string) $attachment_match_field);
-        $fileIds = array_values(array_filter(array_map('intval', $attachment_filesystem_ids ?? []), static fn (int $id): bool => $id > 0));
-        if ($fileIds !== [] && $matchField === '') {
-            return $this->invalidArgs('attachment_match_field is required when attachment_filesystem_ids is given: name the person custom field the file names match.');
-        }
-
-        $sharedUrls = $this->urls($attachment_urls ?? []);
-
-        $people = People::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereIn('id', array_keys($extras))
-            ->get();
-
-        $resolved = new BatchRecipientResolverService()->resolvePeople($people, 'email');
-        $eligible = $resolved['eligible'];
-        $excluded = $resolved['excluded'];
-        $unmatchedFiles = [];
-
-        if ($fileIds !== []) {
-            $eligibleIds = array_map(static fn (array $row): int => (int) $row['people_id'], $eligible);
-            $match = new CampaignAttachmentMatcherService()->match(
-                $people->whereIn('id', $eligibleIds)->values(),
-                $this->files($fileIds),
-                $matchField,
+            $draft = new CampaignDraft(
+                app: $this->app,
+                company: $this->company,
+                user: $this->user,
+                message: trim($message),
+                subject: Str::trimToNull($subject),
+                templateName: Str::trimToNull($template_name),
+                attachmentUrls: CampaignDraft::urls($attachment_urls ?? []),
+                important: $important ?? false,
+                scheduledAt: CampaignDraft::scheduledAt($schedule_at),
+                agent: $this->contextAgent(),
+                people: $people,
+                fileIds: CampaignDraft::ids($attachment_filesystem_ids ?? []),
+                matchField: Str::trimToNull($attachment_match_field),
             );
-            $unmatchedFiles = $match['unmatched_files'];
 
-            foreach ($eligible as $index => $row) {
-                $peopleId = (int) $row['people_id'];
-                if (isset($match['matched'][$peopleId])) {
-                    $extras[$peopleId]['attachment_urls'] = [...$extras[$peopleId]['attachment_urls'], ...$match['matched'][$peopleId]];
-
-                    continue;
-                }
-                $excluded[] = [...$row, 'compliance_status' => 'missing_attachment'];
-                unset($eligible[$index]);
+            $testTo = Str::trimToNull($test_to);
+            if ($testTo !== null) {
+                return $this->sendTest($draft, $testTo);
             }
-            $eligible = array_values($eligible);
+
+            $launch = new LaunchCampaignAction($draft)->execute();
+        } catch (CampaignTemplateNotFoundException $e) {
+            return $this->notFound(
+                ['template_name' => $template_name],
+                $e->getMessage() . ' Call create_template to make it, or list_templates to see what already exists.',
+            );
+        } catch (ValidationException $e) {
+            return $this->invalidArgs($e->getMessage());
         }
 
-        if ($eligible === []) {
+        $audience = $launch->audience;
+        if ($launch->campaign === null) {
             return $this->noop(
-                ['excluded' => $excluded, 'unmatched_files' => $unmatchedFiles],
+                ['excluded' => $audience->excluded, 'unmatched_files' => $audience->unmatchedFiles],
                 'None of the given people are eligible to contact by email; nothing was sent. Tell the user which ones and why (see excluded[].compliance_status).',
             );
         }
 
-        foreach ($eligible as $index => $row) {
-            $eligible[$index] = [...$row, ...$extras[(int) $row['people_id']]];
-        }
-
-        $testTo = Str::trimToNull($test_to);
-        if ($testTo !== null) {
-            return $this->sendTest(
-                $testTo,
-                $eligible[0],
-                $people,
-                $message,
-                $subject,
-                $sharedUrls,
-                $templateName,
-                $important,
-                $excluded,
-                $unmatchedFiles,
-            );
-        }
-
-        $campaign = new CreateBatchCampaignAction(
-            app: $this->app,
-            company: $this->company,
-            user: $this->user,
-            channel: 'email',
-            message: $message,
-            subject: Str::trimToNull($subject),
-            eligibleRecipients: $eligible,
-            criteria: [
-                'people_ids' => array_keys($extras),
-                'channel' => 'email',
-                'agents_id' => $this->contextAgent()?->getId(),
-                'attachment_match_field' => $matchField !== '' ? $matchField : null,
-            ],
-            attachmentUrls: $sharedUrls,
-            templateName: $templateName,
-            important: $important,
-            scheduledAt: $scheduledAt,
-        )->execute();
+        $campaign = $launch->campaign;
 
         return $this->ok(
             [
@@ -312,112 +224,19 @@ class CreatePeopleCampaignTool extends Tool
                 'campaign_status' => $campaign->status,
                 'important' => $campaign->is_important,
                 'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
-                'total_recipients' => count($eligible),
-                'excluded' => $excluded,
-                'unmatched_files' => $unmatchedFiles,
+                'total_recipients' => count($audience->eligible),
+                'excluded' => $audience->excluded,
+                'unmatched_files' => $audience->unmatchedFiles,
             ],
-            $this->buildNote($scheduledAt !== null, $excluded, $unmatchedFiles),
+            $this->buildNote($campaign->scheduled_at !== null, $audience->excluded, $audience->unmatchedFiles),
         );
     }
 
     /**
-     * @param  list<array<string, mixed>>  $recipients
-     * @return array<int, array{attachment_urls: list<string>, variables: array<string, mixed>}>|string  keyed by person id; a string is the error
-     */
-    private function normalizeRecipients(array $recipients): array|string
-    {
-        $extras = [];
-        foreach ($recipients as $recipient) {
-            if (! is_array($recipient)) {
-                continue;
-            }
-            $peopleId = (int) ($recipient['person_id'] ?? 0);
-            if ($peopleId <= 0) {
-                continue;
-            }
-
-            $variables = $this->decodeVariables($recipient['variables'] ?? null);
-            if ($variables === null) {
-                return "variables for person_id {$peopleId} must be a JSON object such as {\"Saludo\":\"Hola\"}; fix it and call again, nothing was sent.";
-            }
-
-            $urls = $recipient['attachment_urls'] ?? [];
-            $extras[$peopleId] = [
-                'attachment_urls' => $this->urls(is_string($urls) ? explode(',', $urls) : (array) $urls),
-                'variables' => $variables,
-            ];
-        }
-
-        return $extras;
-    }
-
-    /**
-     * @return array<string, mixed>|null  null when the value is not a JSON object
-     */
-    private function decodeVariables(mixed $raw): ?array
-    {
-        if ($raw === null || (is_string($raw) && trim($raw) === '')) {
-            return [];
-        }
-
-        $decoded = is_string($raw) ? json_decode($raw, true) : $raw;
-        if (! is_array($decoded) || ($decoded !== [] && array_is_list($decoded))) {
-            return null;
-        }
-
-        return $decoded;
-    }
-
-    /**
-     * @param  array<int, mixed>  $urls
-     * @return list<string>
-     */
-    private function urls(array $urls): array
-    {
-        $clean = [];
-        foreach ($urls as $url) {
-            if (is_string($url) && trim($url) !== '') {
-                $clean[] = trim($url);
-            }
-        }
-
-        return array_values(array_unique($clean));
-    }
-
-    /**
-     * @param  list<int>  $ids
-     * @return Collection<int, Filesystem>
-     */
-    private function files(array $ids): Collection
-    {
-        return Filesystem::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereIn('id', $ids)
-            ->get();
-    }
-
-    /**
-     * @param  array<string, mixed>  $row  the first eligible recipient, extras merged in
-     * @param  Collection<int, People>  $people
-     * @param  list<string>  $sharedUrls
-     * @param  array<int, array<string, mixed>>  $excluded
-     * @param  list<string>  $unmatchedFiles
      * @return array<string, mixed>
      */
-    private function sendTest(
-        string $testTo,
-        array $row,
-        Collection $people,
-        string $message,
-        ?string $subject,
-        array $sharedUrls,
-        ?string $templateName,
-        bool $important,
-        array $excluded,
-        array $unmatchedFiles,
-    ): array {
+    private function sendTest(CampaignDraft $draft, string $testTo): array
+    {
         $member = $this->resolveCompanyUserByEmail($testTo);
         if ($member === null) {
             return $this->denied(
@@ -426,22 +245,10 @@ class CreatePeopleCampaignTool extends Tool
             );
         }
 
-        /** @var People $person */
-        $person = $people->firstWhere('id', (int) $row['people_id']);
-
         try {
-            new SendEmailToPeopleAction($person)->execute(
-                to: $member->email,
-                message: $message,
-                subject: Str::trimToNull($subject),
-                attachmentUrls: CampaignRecipient::mergeAttachmentUrls($sharedUrls, $row['attachment_urls']),
-                templateName: $templateName,
-                important: $important,
-                fromAgent: $this->contextAgent(),
-                signatureOwner: $this->user,
-                variables: $row['variables'],
-                trackOpens: false,
-            );
+            $test = new SendCampaignTestAction($draft, $member)->execute();
+        } catch (ValidationException $e) {
+            throw $e;
         } catch (Throwable $e) {
             report($e);
 
@@ -451,14 +258,16 @@ class CreatePeopleCampaignTool extends Tool
             );
         }
 
+        $audience = $test['audience'];
+
         return $this->ok(
             [
                 'test_sent_to' => $member->email,
-                'rendered_for_person_id' => $person->getId(),
-                'rendered_for_name' => $person->getName(),
-                'would_send_to' => count($excluded) > 0 ? 'the eligible people only' : 'everyone given',
-                'excluded' => $excluded,
-                'unmatched_files' => $unmatchedFiles,
+                'rendered_for_person_id' => $test['person']->getId(),
+                'rendered_for_name' => $test['person']->getName(),
+                'would_send_to' => count($audience->excluded) > 0 ? 'the eligible people only' : 'everyone given',
+                'excluded' => $audience->excluded,
+                'unmatched_files' => $audience->unmatchedFiles,
             ],
             'A single test email went to that teammate and NO campaign was created. Ask them to check it, then '
             . 'call again without test_to to send the real campaign.',

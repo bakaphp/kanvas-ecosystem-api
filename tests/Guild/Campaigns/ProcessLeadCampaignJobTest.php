@@ -17,6 +17,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Templates\CreateTemplateTool;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Notifications\Support\UserEmailSignature;
 use Kanvas\Notifications\Templates\Blank;
@@ -415,6 +416,86 @@ class ProcessLeadCampaignJobTest extends TestCase
             Blank::class,
             fn (Blank $notification, array $channels, object $notifiable): bool => $notification->pathAttachment === ['https://example.test/shared.pdf']
                 && $notifiable->routes['mail'] === 'shared-only@example.com'
+        );
+    }
+
+    public function testACancelledCampaignSendsNothing(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $person = People::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $person->addEmail('cancelled-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $recipient = $this->addPeopleRecipient($campaign, $person);
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $recipient->refresh()->status);
+        Notification::assertNothingSent();
+    }
+
+    public function testTheCountsAreSavedEveryFiftyRecipientsWhileSending(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->campaignFor($company, 'email');
+        for ($i = 0; $i < 50; $i++) {
+            CampaignRecipient::pending($campaign, leadId: null, peopleId: null)->saveOrFail();
+        }
+
+        $saves = [];
+        Campaign::saved(function (Campaign $saved) use ($campaign, &$saves): void {
+            if ($saved->getId() === $campaign->getId()) {
+                $saves[] = [$saved->status, $saved->skipped_count];
+            }
+        });
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(
+            [
+                [CampaignStatusEnum::SENDING->value, 0],
+                [CampaignStatusEnum::SENDING->value, 50],
+                [CampaignStatusEnum::SENT->value, 50],
+            ],
+            $saves,
+        );
+    }
+
+    public function testALeadEmailIsRenderedInTheCampaignsTemplate(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $templateName = 'tpl-' . uniqid();
+        $created = new CreateTemplateTool()
+            ->withContext(app(Apps::class), $company, auth()->user())
+            ->__invoke(name: $templateName, html: '<p>{{ content }}</p>');
+        $this->assertTrue($created['success']);
+
+        $lead = Lead::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $lead->people->contacts()->delete();
+        $lead->people->addEmail('templated-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $campaign->template_name = $templateName;
+        $campaign->saveOrFail();
+        $this->addRecipient($campaign, $lead);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        Notification::assertSentOnDemand(
+            Blank::class,
+            fn (Blank $notification): bool => $notification->getTemplateName() === $templateName,
         );
     }
 }

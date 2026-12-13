@@ -58,6 +58,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         'send_batch_message',
         'create_lead_campaign',
         'add_people_to_campaign',
+        'retry_lead_campaign',
         'send_email_to_user',
         'send_slack_direct_message',
         'request_call',

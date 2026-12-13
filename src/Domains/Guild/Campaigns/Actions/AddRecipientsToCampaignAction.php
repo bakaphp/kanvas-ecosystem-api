@@ -18,6 +18,9 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
  */
 class AddRecipientsToCampaignAction
 {
+    public const string NOT_SCHEDULED = 'This campaign is no longer scheduled (it is already sending, sent, failed or '
+        . 'cancelled), so recipients can no longer be added to it. Create a new campaign for these people instead.';
+
     public function __construct(
         private readonly Campaign $campaign,
     ) {
@@ -38,10 +41,7 @@ class AddRecipientsToCampaignAction
     public function execute(array $eligibleRecipients): array
     {
         if (! self::canAddTo($this->campaign)) {
-            throw new ValidationException(
-                'This campaign is no longer scheduled (it is already sending, sent, or failed), so recipients '
-                . 'can no longer be added to it. Create a new campaign for these people instead.'
-            );
+            throw new ValidationException(self::NOT_SCHEDULED);
         }
 
         $existingPeopleIds = $this->campaign->recipients()

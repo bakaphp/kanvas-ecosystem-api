@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
-use Illuminate\Support\Carbon;
-use Kanvas\Guild\Campaigns\Actions\CreateBatchCampaignAction;
-use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\BatchRecipientResolverService;
+use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Campaigns\Actions\LaunchCampaignAction;
+use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -15,7 +15,6 @@ use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
-use Throwable;
 
 /**
  * Sends (or schedules) a batch SMS/email to a set of leads — the CONFIRMED send step of the manager
@@ -41,13 +40,6 @@ class SendBatchMessageTool extends Tool
         . 'leads are excluded even if passed. Do NOT call this from the initial request — the manager must '
         . 'confirm recipients and message first. Admin-only, and only for a segment the manager approved: never '
         . 'use it to send or schedule a message to the one lead a person is working on.';
-
-    private const int MAX_LEADS = 5000;
-
-    public function __construct(
-        private readonly BatchRecipientResolverService $resolver = new BatchRecipientResolverService(),
-    ) {
-    }
 
     /**
      * @return array<int, ToolProperty>
@@ -78,67 +70,35 @@ class SendBatchMessageTool extends Tool
             return ['status' => 'error', 'message' => $denied['message']];
         }
 
-        $channel = strtolower(trim($channel));
-        if (! in_array($channel, ['sms', 'email'], true)) {
-            return ['status' => 'error', 'message' => 'Invalid channel. Use "sms" or "email".'];
-        }
-
-        $message = trim($message);
-        if ($message === '') {
-            return ['status' => 'error', 'message' => 'A message body is required.'];
-        }
-
-        $ids = array_values(array_unique(array_filter(
-            array_map('intval', explode(',', $lead_ids)),
-            static fn (int $id): bool => $id > 0,
-        )));
+        $ids = CampaignDraft::ids(explode(',', $lead_ids));
         if ($ids === []) {
             return ['status' => 'error', 'message' => 'Provide at least one valid lead id.'];
         }
-        if (count($ids) > self::MAX_LEADS) {
-            return ['status' => 'error', 'message' => 'Too many leads in one batch (max ' . self::MAX_LEADS . '). Narrow the segment.'];
+
+        try {
+            $launch = new LaunchCampaignAction(new CampaignDraft(
+                app: $this->app,
+                company: $this->company,
+                user: $this->user,
+                message: trim($message),
+                channel: strtolower(trim($channel)),
+                subject: Str::trimToNull($subject),
+                scheduledAt: CampaignDraft::scheduledAt($schedule_at),
+                agent: $this->contextAgent(),
+                leadIds: $ids,
+            ))->execute();
+        } catch (ValidationException $e) {
+            return ['status' => 'error', 'message' => $e->getMessage()];
         }
 
-        $scheduledAt = null;
-        if (($schedule_at = trim((string) $schedule_at)) !== '') {
-            try {
-                $scheduledAt = Carbon::parse($schedule_at);
-            } catch (Throwable) {
-                return ['status' => 'error', 'message' => 'Could not understand schedule_at. Use a date-time like "2026-08-10 09:00".'];
-            }
-            if ($scheduledAt->isPast()) {
-                return ['status' => 'error', 'message' => 'schedule_at must be in the future.'];
-            }
-        }
-
-        $leads = Lead::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereIn('id', $ids)
-            ->with(['people', 'owner', 'stage'])
-            ->get();
-
-        $resolved = $this->resolver->resolve($leads, $channel);
-        if ($resolved['eligible'] === []) {
+        $campaign = $launch->campaign;
+        if ($campaign === null) {
             return [
                 'status' => 'error',
                 'message' => 'None of the given leads are eligible to contact on this channel — nothing was sent.',
-                'excluded' => $resolved['excluded'],
+                'excluded' => $launch->audience->excluded,
             ];
         }
-
-        $campaign = new CreateBatchCampaignAction(
-            app: $this->app,
-            company: $this->company,
-            user: $this->user,
-            channel: $channel,
-            message: $message,
-            subject: $subject !== null && trim($subject) !== '' ? trim($subject) : null,
-            eligibleRecipients: $resolved['eligible'],
-            criteria: ['lead_ids' => $ids, 'channel' => $channel, 'agents_id' => $this->contextAgent()?->getId()],
-            scheduledAt: $scheduledAt,
-        )->execute();
 
         return [
             'status' => 'success',
@@ -146,9 +106,9 @@ class SendBatchMessageTool extends Tool
             'campaign_uuid' => $campaign->uuid,
             'campaign_status' => $campaign->status,
             'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
-            'recipients_queued' => $resolved['eligible_count'],
-            'excluded_count' => $resolved['excluded_count'],
-            'note' => $scheduledAt !== null
+            'recipients_queued' => count($launch->audience->eligible),
+            'excluded_count' => count($launch->audience->excluded),
+            'note' => $campaign->scheduled_at !== null
                 ? 'Campaign scheduled. Tell the manager it will send at the scheduled time to the queued recipients; '
                     . 'excluded leads were not included. They can review results later with get_batch_history.'
                 : 'Campaign queued and sending now to the eligible recipients; excluded leads were skipped. '

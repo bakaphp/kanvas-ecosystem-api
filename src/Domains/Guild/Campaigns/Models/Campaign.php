@@ -8,6 +8,7 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Models\BaseModel;
 use Override;
 
@@ -64,5 +65,24 @@ class Campaign extends BaseModel
     public function recipients(): HasMany
     {
         return $this->hasMany(CampaignRecipient::class, 'lead_campaigns_id');
+    }
+
+    /**
+     * The counts from the recipient rows, not from one run of the job: a retry or an append sends to
+     * part of the list, and a count kept by that run alone would forget the rest.
+     */
+    public function syncCounts(): void
+    {
+        $byStatus = $this->recipients()
+            ->where('is_deleted', 0)
+            ->toBase()
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $this->sent_count = (int) ($byStatus[CampaignRecipientStatusEnum::SENT->value] ?? 0)
+            + (int) ($byStatus[CampaignRecipientStatusEnum::OPENED->value] ?? 0);
+        $this->failed_count = (int) ($byStatus[CampaignRecipientStatusEnum::FAILED->value] ?? 0);
+        $this->skipped_count = (int) ($byStatus[CampaignRecipientStatusEnum::SKIPPED->value] ?? 0);
     }
 }
