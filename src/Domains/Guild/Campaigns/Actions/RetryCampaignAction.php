@@ -14,6 +14,7 @@ use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
+use Throwable;
 
 /**
  * Sends a finished campaign again to the recipients whose send certainly never left: failed with no
@@ -35,44 +36,83 @@ class RetryCampaignAction
      */
     public function execute(): array
     {
-        if (! in_array($this->campaign->status, self::FINISHED, true)) {
-            throw new ValidationException('Only a campaign that has finished sending can be retried.');
-        }
-
-        $failed = $this->campaign->recipients()
-            ->where('status', CampaignRecipientStatusEnum::FAILED->value)
-            ->where('is_deleted', 0)
-            ->with('people')
-            ->get();
-        $mayHaveLeft = $this->mayHaveLeft($failed->modelKeys());
-        [$leftAlone, $retry] = $failed->partition(
-            static fn (CampaignRecipient $recipient): bool => in_array($recipient->getId(), $mayHaveLeft, true)
-        );
-
-        if ($retry->isEmpty()) {
-            return ['retried' => 0, 'left_alone' => $leftAlone->values()];
-        }
-
-        DB::connection('crm')->transaction(function () use ($retry): void {
+        // Who is safe to resend is read under the lock: read before it, a second retry could act on a
+        // ledger the first one's sends have since changed.
+        [$retry, $leftAlone, $previousStatus] = DB::connection('crm')->transaction(function (): array {
             /** @var Campaign $campaign */
             $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
             if (! in_array($campaign->status, self::FINISHED, true)) {
                 throw new ValidationException('Only a campaign that has finished sending can be retried.');
             }
 
-            CampaignRecipient::query()
-                ->whereKey($retry->modelKeys())
+            $failed = $campaign->recipients()
                 ->where('status', CampaignRecipientStatusEnum::FAILED->value)
-                ->update(['status' => CampaignRecipientStatusEnum::PENDING->value, 'reason' => null]);
+                ->where('is_deleted', 0)
+                ->with('people')
+                ->get();
+            $mayHaveLeft = $this->mayHaveLeft($failed->modelKeys());
+            [$leftAlone, $retry] = $failed->partition(
+                static fn (CampaignRecipient $recipient): bool => in_array($recipient->getId(), $mayHaveLeft, true)
+            );
 
-            $campaign->syncCounts();
-            $campaign->status = CampaignStatusEnum::SENDING->value;
-            $campaign->saveOrFail();
+            $previousStatus = $campaign->status;
+            if ($retry->isNotEmpty()) {
+                CampaignRecipient::query()
+                    ->whereKey($retry->modelKeys())
+                    ->update(['status' => CampaignRecipientStatusEnum::PENDING->value, 'reason' => null]);
+
+                $campaign->syncCounts();
+                $campaign->status = CampaignStatusEnum::SENDING->value;
+                $campaign->saveOrFail();
+            }
+
+            return [$retry, $leftAlone, $previousStatus];
         });
 
-        ProcessLeadCampaignJob::dispatch($this->campaign->app, $this->campaign->refresh());
+        if ($retry->isEmpty()) {
+            return ['retried' => 0, 'left_alone' => $leftAlone->values()];
+        }
+
+        try {
+            ProcessLeadCampaignJob::dispatch($this->campaign->app, $this->campaign->refresh());
+        } catch (Throwable $e) {
+            $this->putBack($retry, $previousStatus);
+
+            throw $e;
+        }
 
         return ['retried' => $retry->count(), 'left_alone' => $leftAlone->values()];
+    }
+
+    /**
+     * The job never reached the queue: nothing will send the pending rows, and a campaign left
+     * `sending` could not be retried again. Back to how it was, reasons included.
+     *
+     * @param Collection<int, CampaignRecipient> $retry
+     */
+    private function putBack(Collection $retry, string $previousStatus): void
+    {
+        DB::connection('crm')->transaction(function () use ($retry, $previousStatus): void {
+            /** @var Campaign $campaign */
+            $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
+
+            $byReason = $retry->groupBy(
+                static fn (CampaignRecipient $recipient): string => (string) $recipient->reason
+            );
+            foreach ($byReason as $reason => $rows) {
+                CampaignRecipient::query()
+                    ->whereKey($rows->modelKeys())
+                    ->where('status', CampaignRecipientStatusEnum::PENDING->value)
+                    ->update([
+                        'status' => CampaignRecipientStatusEnum::FAILED->value,
+                        'reason' => $reason !== '' ? $reason : null,
+                    ]);
+            }
+
+            $campaign->syncCounts();
+            $campaign->status = $previousStatus;
+            $campaign->saveOrFail();
+        });
     }
 
     /**

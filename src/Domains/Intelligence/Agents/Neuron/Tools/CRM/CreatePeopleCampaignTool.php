@@ -11,6 +11,7 @@ use Kanvas\Guild\Campaigns\Actions\ResolveCampaignAudienceAction;
 use Kanvas\Guild\Campaigns\Actions\SendCampaignTestAction;
 use Kanvas\Guild\Campaigns\DataTransferObject\CampaignDraft;
 use Kanvas\Guild\Campaigns\Exceptions\CampaignTemplateNotFoundException;
+use Kanvas\Guild\Campaigns\Exceptions\CampaignTestNotSentException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -247,6 +248,8 @@ class CreatePeopleCampaignTool extends Tool
 
         try {
             $test = new SendCampaignTestAction($draft, $member)->execute();
+        } catch (CampaignTestNotSentException $e) {
+            return $this->failed($e->getMessage(), guidance: 'Do not create the campaign until a test send succeeds.');
         } catch (ValidationException $e) {
             throw $e;
         } catch (Throwable $e) {
@@ -259,6 +262,13 @@ class CreatePeopleCampaignTool extends Tool
         }
 
         $audience = $test['audience'];
+        if ($test['person'] === null) {
+            return $this->noop(
+                ['excluded' => $audience->excluded, 'unmatched_files' => $audience->unmatchedFiles],
+                'None of the given people can be emailed, so no test was sent and no campaign was created. '
+                . 'Tell the user which ones and why (see excluded[].compliance_status).',
+            );
+        }
 
         return $this->ok(
             [

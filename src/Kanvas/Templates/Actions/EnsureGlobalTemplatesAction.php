@@ -6,7 +6,9 @@ namespace Kanvas\Templates\Actions;
 
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Kanvas\Enums\AppEnums;
+use Kanvas\Templates\Enums\TemplateEngineEnum;
 use Kanvas\Templates\Models\Templates;
 
 /**
@@ -38,8 +40,18 @@ final class EnsureGlobalTemplatesAction
 
         foreach ($this->templates as $name => $relativePath) {
             $path = resource_path($relativePath);
-            $existing = $this->globalTemplate($name)->first(['id', 'is_deleted']);
+            $existing = $this->globalTemplate($name)->first(['id', 'is_deleted', 'engine']);
             if (! File::exists($path) || ($existing !== null && ! $existing->is_deleted)) {
+                continue;
+            }
+            // A hand-made blade row is never written by code: Twig source under a blade engine would
+            // render as Blade. It stays deleted until someone migrates it by hand.
+            if ($existing !== null && $existing->engine === TemplateEngineEnum::BLADE->value) {
+                Log::warning(
+                    'Global template left deleted: it is a blade row and code never rewrites one.',
+                    ['name' => $name],
+                );
+
                 continue;
             }
 

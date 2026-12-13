@@ -11,6 +11,7 @@ use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -30,6 +31,7 @@ class AddPeopleToCampaignTool extends Tool
 {
     use GuardsAdminForTool;
     use HasKanvasContext;
+    use ReportsToolOutcome;
 
     protected string $name = 'add_people_to_campaign';
 
@@ -69,46 +71,56 @@ class AddPeopleToCampaignTool extends Tool
     public function __invoke(int $campaign_id, array $people_ids): array
     {
         if ($denied = $this->requireAdminOrError()) {
-            return ['status' => 'error', 'message' => $denied['message']];
+            return $this->denied($denied['message'], ['status' => 'error', 'message' => $denied['message']]);
         }
 
-        $campaign = Campaign::query()->where('id', $campaign_id)->fromApp($this->app)->fromCompany($this->company)->first();
+        $campaign = Campaign::ofCompany($campaign_id, $this->company, $this->app);
         if ($campaign === null) {
-            return ['status' => 'error', 'message' => "No campaign found with id {$campaign_id} for this company."];
+            $message = "No campaign found with id {$campaign_id} for this company.";
+
+            return $this->notFound(['status' => 'error', 'message' => $message], $message);
         }
 
         $people = CampaignDraft::peopleFromInput(['people_ids' => $people_ids]);
         if ($people === []) {
-            return ['status' => 'error', 'message' => 'Provide at least one valid person id.'];
+            $message = 'Provide at least one valid person id.';
+
+            return $this->invalidArgs($message, ['status' => 'error', 'message' => $message]);
         }
 
         try {
             $result = new AddPeopleToCampaignAction($campaign, $people)->execute();
         } catch (ValidationException $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            return $this->invalidArgs($e->getMessage(), ['status' => 'error', 'message' => $e->getMessage()]);
         } catch (Throwable $e) {
             report($e);
+            $message = 'Could not add people to the campaign: ' . $e->getMessage();
 
-            return ['status' => 'error', 'message' => 'Could not add people to the campaign: ' . $e->getMessage()];
+            return $this->failed($message, ['status' => 'error', 'message' => $message]);
         }
 
         $excluded = $result['audience']->excluded;
         if ($result['audience']->isEmpty()) {
-            return [
-                'status' => 'error',
-                'message' => 'None of the given people are eligible to add to this campaign.',
-                'excluded' => $excluded,
-            ];
+            return $this->noop(
+                [
+                    'status' => 'error',
+                    'message' => 'None of the given people are eligible to add to this campaign.',
+                    'excluded' => $excluded,
+                ],
+                'Nobody was added. Tell the user which people and why (see excluded[].compliance_status).',
+            );
         }
 
-        return [
-            'status' => 'success',
-            'campaign_id' => $campaign->getId(),
-            'added' => $result['added'],
-            'already_in_campaign' => $result['already_in_campaign'],
-            'excluded' => $excluded,
-            'note' => $this->buildNote($result['added'], $result['already_in_campaign'], $excluded),
-        ];
+        return $this->ok(
+            [
+                'status' => 'success',
+                'campaign_id' => $campaign->getId(),
+                'added' => $result['added'],
+                'already_in_campaign' => $result['already_in_campaign'],
+                'excluded' => $excluded,
+            ],
+            $this->buildNote($result['added'], $result['already_in_campaign'], $excluded),
+        );
     }
 
     /**

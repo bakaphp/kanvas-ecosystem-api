@@ -13,8 +13,10 @@ use Kanvas\Templates\Actions\EnsureGlobalTemplatesAction;
 use Kanvas\Templates\Models\Templates;
 use Kanvas\Templates\Repositories\TemplatesRepository;
 use Kanvas\Templates\Support\TemplateSandbox;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
+#[Group('serial')]
 final class GlobalEmailTemplatesTest extends TestCase
 {
     use DatabaseTransactions;
@@ -98,6 +100,31 @@ final class GlobalEmailTemplatesTest extends TestCase
 
         $this->assertSame([EmailComposer::DEFAULT_TEMPLATE], $restored);
         $this->assertSame(2, $this->globalRows());
+    }
+
+    public function testADeletedBladeGlobalRowIsLeftAsItIs(): void
+    {
+        $name = 'hand-made-' . uniqid();
+        Templates::query()->toBase()->insert([
+            'apps_id' => AppEnums::LEGACY_APP_ID->getValue(),
+            'companies_id' => AppEnums::GLOBAL_COMPANY_ID->getValue(),
+            'users_id' => 1,
+            'name' => $name,
+            'template' => '{{ $legacy }}',
+            'engine' => 'blade',
+            'created_at' => now(),
+            'is_deleted' => 1,
+        ]);
+
+        $written = new EnsureGlobalTemplatesAction([$name => 'views/emails/communication/message.twig'])->execute();
+
+        $this->assertSame([], $written);
+        $row = Templates::query()->toBase()
+            ->where('name', $name)
+            ->where('apps_id', AppEnums::LEGACY_APP_ID->getValue())
+            ->first(['template', 'is_deleted']);
+        $this->assertSame('{{ $legacy }}', $row->template);
+        $this->assertSame(1, (int) $row->is_deleted);
     }
 
     public function testCommunicationSetupEnsuresThemEvenWhenThereIsNothingElseToDo(): void

@@ -25,6 +25,15 @@ attachments, files and per-person values are for people only (the lead path send
 `SendMessageToLeadAction`, which takes the campaign's template but not its URLs); a template is for
 email; ids that are not this company's come back excluded as `not_found`.
 
+- **Lookups pin the company by id** (`fromCompany($company->getId())`, `Campaign::ofCompany()`): with an
+  app key bound and no branch, `fromCompany()` on a model widens to every company of the app, and
+  `getByIdFromCompanyApp()` with it. A sending agent must be the draft company's own.
+- **Attachment URLs are http(s) only** (`CampaignDraft::urls()`). The mailer attaches any other string
+  as a path on the server, so `/etc/passwd` would be emailed out; a web URL goes through the SSRF guard
+  when fetched.
+- **Adding people to a campaign that paired files to people** (`criteria.attachment_match_field`):
+  each must bring their own `attachment_urls`, or they are excluded `missing_attachment`, like at launch.
+
 ## Lifecycle
 
 `sending` → `sent` / `failed`, or `scheduled` → (`cancelled`) → `sending`. A delayed job cannot be pulled
@@ -39,7 +48,13 @@ retry or an append runs the job over part of the list. `RetryCampaignAction` (Gr
 `sending` and puts back to pending only the failed recipients whose send certainly never left: no
 delivery in the ledger, or deliveries that all failed or were skipped. One whose delivery may have
 reached the provider (`DeliveryStatusEnum::mayHaveReachedTheProvider()`, or still pending) is left
-failed and returned, since a second send would be a second email.
+failed and returned, since a second send would be a second email. Who is safe to resend is read under
+the campaign's row lock, and a job that never reached the queue puts the recipients (reasons included)
+and the campaign's status back, so a campaign is never left `sending` with nothing to send it.
+
+A lead send the ledger filed as failed returns `success: false` instead of throwing
+(`SendMessageToLeadAction`); the job marks that recipient `failed`, never `sent`, or retry would never
+offer it again.
 
 ## What a recipient row can carry
 
@@ -67,10 +82,13 @@ tenant matches nothing.
 ## A test send goes to a closed set
 
 A test send goes only to a user of the current company: the tool's `test_to` must be a member's exact
-email (`ResolvesCompanyUserForTool`), and `sendLeadCampaignTest` always sends to the person asking. It renders the first eligible recipient, sends through `SendEmailToPeopleAction` with
-`trackOpens: false` so the teammate's open never lands on the person, creates no campaign and no
-recipient rows, and writes no history on the person (`SendCampaignTestAction`). Any other address is
-`denied`.
+email (`ResolvesCompanyUserForTool`), and `sendLeadCampaignTest` always sends to the person asking. It
+renders the first eligible recipient (a lead campaign's with that lead as `lead`), sends through
+`SendEmailToPeopleAction` with `trackOpens: false` so the teammate's open never lands on the person,
+creates no campaign and no recipient rows, and writes no history on the person (`SendCampaignTestAction`).
+Any other address is `denied`. Nobody eligible returns no person and sends nothing (the tool answers
+`noop` with the exclusions); a send that did not go throws `CampaignTestNotSentException`, which the
+tool reports as `failed`, not as a bad argument.
 
 ## What became of the sends
 

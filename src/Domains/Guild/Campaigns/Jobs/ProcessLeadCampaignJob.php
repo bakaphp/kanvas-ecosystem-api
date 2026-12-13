@@ -126,6 +126,17 @@ class ProcessLeadCampaignJob implements ShouldQueue
                 fromAgent: $agent,
             );
             $recipient->destination = $to;
+            // A delivery the ledger filed as failed (no connection, a template that would not render)
+            // returns rather than throws; counted as sent, retry would never offer it again.
+            if (($sent['success'] ?? true) === false) {
+                $this->markRecipient(
+                    $recipient,
+                    CampaignRecipientStatusEnum::FAILED,
+                    (string) ($sent['error'] ?? 'send_failed'),
+                );
+
+                return;
+            }
             $recipient->sent_at = Carbon::now();
             $this->markRecipient($recipient, CampaignRecipientStatusEnum::SENT);
             $this->recordOutboundMessage(

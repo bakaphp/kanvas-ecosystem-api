@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Guild\Mutations\Campaigns;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Actions\AddPeopleToCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
@@ -57,6 +58,12 @@ class LeadCampaignMutation
             CampaignDraft::from($ctx->app, $ctx->user, $ctx->company, $request['input']),
             $ctx->user,
         )->execute();
+        if ($test['person'] === null) {
+            throw new ValidationException(
+                'Nobody in this audience can be emailed, so there is nothing to test. Nothing was sent. '
+                . 'Check leadCampaignAudience for who was left out and why.'
+            );
+        }
 
         return [
             'sent_to' => $ctx->user->email,
@@ -116,9 +123,7 @@ class LeadCampaignMutation
     {
         $ctx = $this->actingContext();
 
-        /** @var Campaign $campaign */
-        $campaign = Campaign::getByIdFromCompanyApp((int) $id, $ctx->company, $ctx->app);
-
-        return $campaign;
+        return Campaign::ofCompany($id, $ctx->company, $ctx->app)
+            ?? throw new ModelNotFoundException("No campaign {$id} in this company.");
     }
 }

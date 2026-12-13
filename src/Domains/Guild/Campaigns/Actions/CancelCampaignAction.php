@@ -32,15 +32,16 @@ class CancelCampaignAction
                 throw new ValidationException('Only a scheduled campaign that has not started sending can be cancelled.');
             }
 
-            $campaign->status = CampaignStatusEnum::CANCELLED->value;
-            $campaign->saveOrFail();
-
             $campaign->recipients()
                 ->where('status', CampaignRecipientStatusEnum::PENDING->value)
                 ->update([
                     'status' => CampaignRecipientStatusEnum::SKIPPED->value,
                     'reason' => 'cancelled',
                 ]);
+
+            $campaign->syncCounts();
+            $campaign->status = CampaignStatusEnum::CANCELLED->value;
+            $campaign->saveOrFail();
         });
 
         return $this->campaign->refresh();

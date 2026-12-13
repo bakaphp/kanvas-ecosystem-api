@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Guild\Campaigns\Actions;
 
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Communication\Messages\DataTransferObject\Tracking;
@@ -16,6 +17,8 @@ use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
+use Mockery;
+use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
 
@@ -121,5 +124,37 @@ final class RetryCampaignActionTest extends TestCase
         $this->assertSame(1, $campaign->sent_count);
         $this->assertSame(1, $campaign->skipped_count);
         $this->assertSame(0, $campaign->failed_count);
+    }
+
+    public function testACampaignWhoseJobNeverReachedTheQueueIsPutBackAsItWas(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'email_not_composed';
+        $recipient->saveOrFail();
+        $campaign->syncCounts();
+        $campaign->saveOrFail();
+        // Only the campaign job fails to queue; anything an observer dispatches on the way still runs.
+        $real = app(Dispatcher::class);
+        $dispatcher = Mockery::mock($real);
+        $dispatcher->shouldReceive('dispatch')
+            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->andThrow(new RuntimeException('queue down'));
+        $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        try {
+            new RetryCampaignAction($campaign)->execute();
+            $this->fail('The dispatch failure should reach the caller.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('queue down', $e->getMessage());
+        }
+
+        $recipient->refresh();
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $recipient->status);
+        $this->assertSame('email_not_composed', $recipient->reason);
+        $campaign->refresh();
+        $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
+        $this->assertSame(1, $campaign->failed_count);
     }
 }

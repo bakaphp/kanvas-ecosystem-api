@@ -11,6 +11,7 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -23,6 +24,7 @@ class RetryLeadCampaignTool extends Tool
 {
     use GuardsAdminForTool;
     use HasKanvasContext;
+    use ReportsToolOutcome;
 
     protected string $name = 'retry_lead_campaign';
 
@@ -54,26 +56,25 @@ class RetryLeadCampaignTool extends Tool
     public function __invoke(int $campaign_id): array
     {
         if ($denied = $this->requireAdminOrError()) {
-            return ['status' => 'error', 'message' => $denied['message']];
+            return $this->denied($denied['message'], ['status' => 'error', 'message' => $denied['message']]);
         }
 
-        $campaign = Campaign::query()
-            ->where('id', $campaign_id)
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->first();
+        $campaign = Campaign::ofCompany($campaign_id, $this->company, $this->app);
         if ($campaign === null) {
-            return ['status' => 'error', 'message' => "No campaign found with id {$campaign_id} for this company."];
+            $message = "No campaign found with id {$campaign_id} for this company.";
+
+            return $this->notFound(['status' => 'error', 'message' => $message], $message);
         }
 
         try {
             $result = new RetryCampaignAction($campaign)->execute();
         } catch (ValidationException $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            return $this->invalidArgs($e->getMessage(), ['status' => 'error', 'message' => $e->getMessage()]);
         } catch (Throwable $e) {
             report($e);
+            $message = 'Could not retry the campaign: ' . $e->getMessage();
 
-            return ['status' => 'error', 'message' => 'Could not retry the campaign: ' . $e->getMessage()];
+            return $this->failed($message, ['status' => 'error', 'message' => $message]);
         }
 
         $leftAlone = $result['left_alone']->map(static fn (CampaignRecipient $recipient): array => [
@@ -82,14 +83,17 @@ class RetryLeadCampaignTool extends Tool
             'name' => $recipient->people?->getName(),
         ])->all();
 
-        return [
-            'status' => $result['retried'] > 0 ? 'success' : 'error',
-            'campaign_id' => $campaign->getId(),
-            'retried' => $result['retried'],
-            'left_alone' => $leftAlone,
-            'note' => $result['retried'] > 0
-                ? "{$result['retried']} recipient(s) queued to be sent again."
-                : 'Nothing was sent again: the campaign has no failed recipient that is safe to resend.',
-        ];
+        $payload = ['campaign_id' => $campaign->getId(), 'retried' => $result['retried'], 'left_alone' => $leftAlone];
+        if ($result['retried'] === 0) {
+            return $this->noop(
+                ['status' => 'error', ...$payload],
+                'Nothing was sent again: the campaign has no failed recipient that is safe to resend.',
+            );
+        }
+
+        return $this->ok(
+            ['status' => 'success', ...$payload],
+            "{$result['retried']} recipient(s) queued to be sent again.",
+        );
     }
 }

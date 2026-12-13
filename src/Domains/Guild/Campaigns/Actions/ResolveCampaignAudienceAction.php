@@ -22,6 +22,9 @@ use Kanvas\Templates\Repositories\TemplatesRepository;
  * tools, the GraphQL preview, test send and launch) goes through here, so an id list from a stale UI
  * or a model is never trusted: opted-out, do-not-contact, undeliverable and duplicate recipients are
  * dropped whatever was passed.
+ *
+ * Lookups pass the company id, not the model: with an app key bound and no branch, fromCompany() on a
+ * model widens to every company of the app.
  */
 class ResolveCampaignAudienceAction
 {
@@ -91,7 +94,7 @@ class ResolveCampaignAudienceAction
     {
         $leads = Lead::query()
             ->fromApp($this->draft->app)
-            ->fromCompany($this->draft->company)
+            ->fromCompany($this->draft->company->getId())
             ->notDeleted()
             ->whereIn('id', $this->draft->leadIds)
             ->with(['people', 'owner', 'stage'])
@@ -116,7 +119,7 @@ class ResolveCampaignAudienceAction
         $peopleIds = array_keys($this->draft->people);
         $people = People::query()
             ->fromApp($this->draft->app)
-            ->fromCompany($this->draft->company)
+            ->fromCompany($this->draft->company->getId())
             ->notDeleted()
             ->whereIn('id', $peopleIds)
             ->get()
@@ -149,6 +152,19 @@ class ResolveCampaignAudienceAction
                     ...$extras[$peopleId]['attachment_urls'],
                     ...$match['matched'][$peopleId],
                 ];
+                $kept[] = $row;
+            }
+            $eligible = $kept;
+        }
+
+        if ($this->draft->requiresOwnFiles) {
+            $kept = [];
+            foreach ($eligible as $row) {
+                if ($extras[(int) $row['people_id']]['attachment_urls'] === []) {
+                    $excluded[] = [...$row, 'compliance_status' => 'missing_attachment'];
+
+                    continue;
+                }
                 $kept[] = $row;
             }
             $eligible = $kept;
@@ -193,7 +209,7 @@ class ResolveCampaignAudienceAction
     {
         return Filesystem::query()
             ->fromApp($this->draft->app)
-            ->fromCompany($this->draft->company)
+            ->fromCompany($this->draft->company->getId())
             ->notDeleted()
             ->whereIn('id', $this->draft->fileIds)
             ->get();

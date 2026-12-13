@@ -118,6 +118,7 @@ class AddPeopleToCampaignToolTest extends TestCase
         $result = $this->tool($company)->__invoke(campaign_id: $campaign->getId(), people_ids: [$person->getId()]);
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('not_found', $result['outcome']);
     }
 
     public function testNonAdminIsRejected(): void
@@ -130,6 +131,7 @@ class AddPeopleToCampaignToolTest extends TestCase
         $result = $this->tool($company, $nonAdmin)->__invoke(campaign_id: $campaign->getId(), people_ids: [1]);
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('denied', $result['outcome']);
         $this->assertStringContainsString('administrator', $result['message']);
     }
 }

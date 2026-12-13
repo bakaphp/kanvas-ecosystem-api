@@ -17,12 +17,14 @@ use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Templates\Actions\EnsureGlobalTemplatesAction;
 use Kanvas\Templates\Models\Templates;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 /**
  * A template that cannot be found or rendered means nothing reached a mailer, so the send is failed
  * (retryable), never unknown (which no retry may touch).
  */
+#[Group('serial')]
 final class EmailNotComposedTest extends TestCase
 {
     use DatabaseTransactions;

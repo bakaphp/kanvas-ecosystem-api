@@ -27,6 +27,7 @@ class CampaignDraft extends Data
      * @param array<int, array{attachment_urls: list<string>, variables: array<string, mixed>}> $people  keyed by people id
      * @param list<string> $attachmentUrls  shared by every recipient
      * @param list<int> $fileIds  uploaded files paired to people by $matchField
+     * @param bool $requiresOwnFiles  people added to a campaign that paired files to people bring their own
      */
     public function __construct(
         public readonly Apps $app,
@@ -44,6 +45,7 @@ class CampaignDraft extends Data
         public readonly array $people = [],
         public readonly array $fileIds = [],
         public readonly ?string $matchField = null,
+        public readonly bool $requiresOwnFiles = false,
     ) {
     }
 
@@ -65,6 +67,10 @@ class CampaignDraft extends Data
         $agent = isset($input['agent_id'])
             ? Agent::getByIdFromCompanyApp((int) $input['agent_id'], $company, $app)
             : null;
+        // A bound app key widens fromCompany() to the whole app; a campaign never speaks as another company's agent.
+        if ($agent !== null && $agent->companies_id !== $company->getId()) {
+            throw new ValidationException('That agent does not belong to this company.');
+        }
 
         return new self(
             app: $app,
@@ -102,6 +108,7 @@ class CampaignDraft extends Data
             subject: $campaign->subject,
             templateName: $campaign->template_name,
             people: $people,
+            requiresOwnFiles: ($campaign->criteria['attachment_match_field'] ?? null) !== null,
         );
     }
 
@@ -145,16 +152,25 @@ class CampaignDraft extends Data
     }
 
     /**
-     * @param array<int, mixed> $urls
+     * Web addresses only. The mailer attaches any other string as a path on this server, so a
+     * `/etc/passwd` here would be emailed out; an http(s) URL goes through the SSRF guard when fetched.
+     *
+     * @param array<array-key, mixed> $urls
      * @return list<string>
      */
     public static function urls(array $urls): array
     {
         $clean = [];
         foreach ($urls as $url) {
-            if (is_string($url) && trim($url) !== '') {
-                $clean[] = trim($url);
+            $url = Str::trimmedStringOrNull($url);
+            if ($url === null) {
+                continue;
             }
+            $scheme = strtolower((string) parse_url($url, PHP_URL_SCHEME));
+            if (! in_array($scheme, ['http', 'https'], true) || parse_url($url, PHP_URL_HOST) === null) {
+                throw new ValidationException("Attachments must be http(s) links; \"{$url}\" is not one. Nothing was sent.");
+            }
+            $clean[] = $url;
         }
 
         return array_values(array_unique($clean));
@@ -164,11 +180,18 @@ class CampaignDraft extends Data
      * One person's own template values and files. Variables arrive as a JSON object string from the
      * agent and as an object from GraphQL; a list is refused because its keys can't be template names.
      *
-     * @param string|array<int, mixed> $attachmentUrls  a comma-separated string from the agent
+     * @param mixed $attachmentUrls  a list, or a comma-separated string from the agent
      * @return array{attachment_urls: list<string>, variables: array<string, mixed>}
      */
-    public static function recipient(int $peopleId, mixed $variables = null, string|array $attachmentUrls = []): array
+    public static function recipient(int $peopleId, mixed $variables = null, mixed $attachmentUrls = []): array
     {
+        $attachmentUrls ??= [];
+        if (! is_string($attachmentUrls) && ! is_array($attachmentUrls)) {
+            throw new ValidationException(
+                "attachment_urls for person {$peopleId} must be a list of links or a comma-separated string. Nothing was sent."
+            );
+        }
+
         $blank = $variables === null || (is_string($variables) && trim($variables) === '');
         $decoded = $blank ? [] : Str::jsonToArray($variables);
         if (! is_array($decoded) || ($decoded !== [] && array_is_list($decoded))) {

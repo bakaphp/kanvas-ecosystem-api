@@ -12,6 +12,7 @@ use Kanvas\Guild\Campaigns\Exceptions\CampaignTemplateNotFoundException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -34,6 +35,7 @@ class CreateLeadCampaignTool extends Tool
 {
     use GuardsAdminForTool;
     use HasKanvasContext;
+    use ReportsToolOutcome;
 
     protected string $name = 'create_lead_campaign';
 
@@ -103,12 +105,14 @@ class CreateLeadCampaignTool extends Tool
         ?bool $important = null,
     ): array {
         if ($denied = $this->requireAdminOrError()) {
-            return ['status' => 'error', 'message' => $denied['message']];
+            return $this->denied($denied['message'], ['status' => 'error', 'message' => $denied['message']]);
         }
 
         $people = CampaignDraft::peopleFromInput(['people_ids' => $people_ids]);
         if ($people === []) {
-            return ['status' => 'error', 'message' => 'Provide at least one valid person id.'];
+            $message = 'Provide at least one valid person id.';
+
+            return $this->invalidArgs($message, ['status' => 'error', 'message' => $message]);
         }
 
         try {
@@ -126,34 +130,41 @@ class CreateLeadCampaignTool extends Tool
                 people: $people,
             ))->execute();
         } catch (CampaignTemplateNotFoundException $e) {
-            return [
-                'status' => 'error',
-                'message' => $e->getMessage() . ' Call create_template to make it, or list_templates to see what already exists.',
-            ];
+            $message = $e->getMessage() . ' Call create_template to make it, or list_templates to see what already exists.';
+
+            return $this->notFound(
+                ['status' => 'error', 'message' => $message, 'template_name' => $template_name],
+                $message,
+            );
         } catch (ValidationException $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            return $this->invalidArgs($e->getMessage(), ['status' => 'error', 'message' => $e->getMessage()]);
         }
 
         $campaign = $launch->campaign;
         if ($campaign === null) {
-            return [
-                'status' => 'error',
-                'message' => 'None of the given people are eligible to contact by email — nothing was sent.',
-                'excluded' => $launch->audience->excluded,
-            ];
+            return $this->noop(
+                [
+                    'status' => 'error',
+                    'message' => 'None of the given people are eligible to contact by email — nothing was sent.',
+                    'excluded' => $launch->audience->excluded,
+                ],
+                'No campaign was created. Tell the user which people and why (see excluded[].compliance_status).',
+            );
         }
 
-        return [
-            'status' => 'success',
-            'campaign_id' => $campaign->getId(),
-            'campaign_uuid' => $campaign->uuid,
-            'campaign_status' => $campaign->status,
-            'important' => $campaign->is_important,
-            'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
-            'total_recipients' => count($launch->audience->eligible),
-            'excluded' => $launch->audience->excluded,
-            'note' => $this->buildNote($campaign->scheduled_at !== null, $launch->audience->excluded),
-        ];
+        return $this->ok(
+            [
+                'status' => 'success',
+                'campaign_id' => $campaign->getId(),
+                'campaign_uuid' => $campaign->uuid,
+                'campaign_status' => $campaign->status,
+                'important' => $campaign->is_important,
+                'scheduled_at' => $campaign->scheduled_at?->toIso8601String(),
+                'total_recipients' => count($launch->audience->eligible),
+                'excluded' => $launch->audience->excluded,
+            ],
+            $this->buildNote($campaign->scheduled_at !== null, $launch->audience->excluded),
+        );
     }
 
     /**

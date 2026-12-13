@@ -25,10 +25,12 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\TestCase;
 use Tests\Traits\MakesAgents;
+use Tests\Traits\MakesTemplates;
 
 class ProcessLeadCampaignJobTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesTemplates;
     use MakesAgents;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'social', 'ecosystem', 'intelligence', 'workflow'];
@@ -497,5 +499,35 @@ class ProcessLeadCampaignJobTest extends TestCase
             Blank::class,
             fn (Blank $notification): bool => $notification->getTemplateName() === $templateName,
         );
+    }
+
+    public function testALeadEmailTheLedgerFiledAsFailedIsAFailedRecipientNotASentOne(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $templateName = $this->makeUnrenderableTemplate($company)->name;
+
+        $lead = Lead::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $lead->people->contacts()->delete();
+        $lead->people->addEmail('unsent-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $campaign->template_name = $templateName;
+        $campaign->saveOrFail();
+        $recipient = $this->addRecipient($campaign, $lead);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $recipient->refresh()->status);
+        $this->assertNull($recipient->sent_at);
+        $campaign->refresh();
+        $this->assertSame(0, $campaign->sent_count);
+        $this->assertSame(1, $campaign->failed_count);
+        $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
+        Notification::assertNothingSent();
     }
 }
