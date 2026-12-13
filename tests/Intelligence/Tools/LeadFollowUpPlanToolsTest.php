@@ -315,6 +315,20 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->assertStringContainsString('do not promise a message', $yes['note']);
     }
 
+    public function testTheAskedMarkOnlyLandsOnThePlanThatWasAskedAbout(): void
+    {
+        $lead = $this->seedExhaustedLead();
+        $plans = new LeadFollowUpPlanService();
+        $ended = $lead->getLastFollowUpPlan();
+        $earlier = new ManualFollowUpPlan(...[...get_object_vars($ended), 'setAt' => $ended->setAt->copy()->subDay()]);
+
+        $this->assertFalse($plans->markStageFollowUpAsked($lead, $earlier, 1));
+        $this->assertNull($lead->refresh()->getLastFollowUpPlan()->approvalAskedAt);
+
+        $this->assertTrue($plans->markStageFollowUpAsked($lead, $ended, 2));
+        $this->assertSame(2, $lead->refresh()->getLastFollowUpPlan()->approvalMessageId);
+    }
+
     public function testGetWithoutAnyPlanIsNotFound(): void
     {
         $this->assertSame('not_found', $this->getTool()->__invoke(lead_id: $this->seedLead()->getId())['outcome']);

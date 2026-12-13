@@ -120,9 +120,10 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
         ]);
 
         if ($awaitedApproval) {
-            // On is not the same as sending: a plan can run on a stage with no follow-up of its own.
+            // On is not the same as sending: a plan can run on a stage with no follow-up of its own,
+            // and switching follow-up on does not lift manual mode.
             $lead->refresh();
-            $blockedBy = $eligibility->skipReason($lead, $eligibility->configFor($lead));
+            $blockedBy = $eligibility->skipReason($lead, $eligibility->configFor($lead)) ?? $eligibility->pausedReason($lead);
 
             return $this->ok(
                 [

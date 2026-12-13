@@ -9,6 +9,7 @@ use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Notifications\LeadFollowUpPlanEndedNotification;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Users\Models\Users;
@@ -42,7 +43,7 @@ final class EndLeadFollowUpPlanAction
     public function execute(): ?ManualFollowUpPlan
     {
         $attemptsSent = $this->lead->getFollowUpStateCount();
-        $plan = $this->lead->endFollowUpPlan($this->reason, $attemptsSent);
+        $plan = new LeadFollowUpPlanService()->end($this->lead, $this->reason, $attemptsSent);
         if ($plan === null) {
             return null;
         }

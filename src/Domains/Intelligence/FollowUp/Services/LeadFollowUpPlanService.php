@@ -122,12 +122,26 @@ final class LeadFollowUpPlanService
         return $approved;
     }
 
-    public function markStageFollowUpAsked(Lead $lead, int $messageId): bool
+    /**
+     * Only on the plan the question was about: posting it takes a while, and by then the lead may
+     * carry another plan, or another ended one.
+     */
+    public function markStageFollowUpAsked(Lead $lead, ManualFollowUpPlan $asked, int $messageId): bool
     {
         return $this->updateEndedPlan(
             $lead,
-            fn (ManualFollowUpPlan $plan): ManualFollowUpPlan => $plan->withApprovalAsked(Carbon::now(), $messageId)
+            fn (ManualFollowUpPlan $plan): ?ManualFollowUpPlan => $plan->isSamePlanAs($asked)
+                ? $plan->withApprovalAsked(Carbon::now(), $messageId)
+                : null
         );
+    }
+
+    /**
+     * Ending a plan replaces the ended one, so it waits its turn with the writers of the answer.
+     */
+    public function end(Lead $lead, string $reason, int $attemptsSent): ?ManualFollowUpPlan
+    {
+        return $this->locked($lead, fn (): ?ManualFollowUpPlan => $lead->endFollowUpPlan($reason, $attemptsSent));
     }
 
     /**
@@ -139,8 +153,8 @@ final class LeadFollowUpPlanService
      */
     private function updateEndedPlan(Lead $lead, callable $change): bool
     {
-        return (bool) Cache::lock('lead-follow-up-plan-ended:' . $lead->getId(), 10)->block(
-            5,
+        return (bool) $this->locked(
+            $lead,
             function () use ($lead, $change): bool {
                 $plan = $lead->getFollowUpPlan() === null ? $lead->getLastFollowUpPlan() : null;
                 $changed = $plan !== null ? $change($plan) : null;
@@ -154,6 +168,11 @@ final class LeadFollowUpPlanService
                 return true;
             }
         );
+    }
+
+    private function locked(Lead $lead, callable $write): mixed
+    {
+        return Cache::lock('lead-follow-up-plan-ended:' . $lead->getId(), 10)->block(5, $write);
     }
 
     /**
