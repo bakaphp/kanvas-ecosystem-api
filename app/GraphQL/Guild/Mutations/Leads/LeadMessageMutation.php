@@ -7,6 +7,7 @@ namespace App\GraphQL\Guild\Mutations\Leads;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -15,6 +16,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Actions\CreateMessageTypeAction;
 use Kanvas\Social\MessagesTypes\DataTransferObject\MessageTypeInput;
 use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
+use Kanvas\SystemModules\Models\SystemModules;
 
 class LeadMessageMutation
 {
@@ -65,10 +67,25 @@ class LeadMessageMutation
         /** @var Channel $channel */
         $channel = Channel::getByIdFromCompanyApp($channelId, $lead->company, $app);
 
-        if ((int) $channel->entity_id !== $lead->getId()) {
+        if ((int) $channel->entity_id !== $lead->getId() && ! $this->isPersonsConversation($channel, $lead)) {
             throw new ValidationException('The channel does not belong to this lead');
         }
 
         return $channel;
+    }
+
+    /**
+     * A conversation another of the person's leads started is handed to the person
+     * (HandConversationToPersonAction), so it stays this lead's to reply on.
+     */
+    private function isPersonsConversation(Channel $channel, Lead $lead): bool
+    {
+        return $lead->people_id !== null
+            && in_array(
+                $channel->entity_namespace,
+                [People::class, SystemModules::getLegacyNamespace(People::class)],
+                true
+            )
+            && (int) $channel->entity_id === (int) $lead->people_id;
     }
 }

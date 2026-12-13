@@ -16,6 +16,7 @@ use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Locations\Models\Cities;
 use Kanvas\Locations\Models\Countries;
 use Kanvas\Locations\Models\States;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Tests\TestCase;
 
@@ -1344,6 +1345,43 @@ class LeadTest extends TestCase
         $this->assertTrue(
             $channel->messages()->where('messages.id', $messageId)->exists(),
             'Message was not attached to the specified channel',
+        );
+    }
+
+    public function testAddMessageToAConversationHandedToTheLeadsPerson(): void
+    {
+        $lead = $this->createLeadAndGetResponse();
+        $leadModel = Lead::getById((int) $lead['data']['createLead']['id'], app(Apps::class));
+        $conversation = fn (int $peopleId): Channel => Channel::create([
+            'apps_id' => $leadModel->apps_id,
+            'companies_id' => $leadModel->companies_id,
+            'users_id' => auth()->user()->getId(),
+            'name' => 'SMS',
+            'slug' => 'handed-conversation-' . uniqid(),
+            'description' => 'test',
+            'entity_namespace' => People::class,
+            'entity_id' => $peopleId,
+        ]);
+        $send = fn (Channel $channel) => $this->graphQL('
+            mutation($input: LeadMessageInput!) {
+                addMessageToLeadChannel(input: $input) { id }
+            }
+        ', [
+            'input' => [
+                'lead_id' => $leadModel->getId(),
+                'channel_id' => $channel->getId(),
+                'message' => fake()->sentence(),
+            ],
+        ]);
+
+        $persons = $conversation((int) $leadModel->people_id);
+        $messageId = (int) $send($persons)->assertSuccessful()->json('data.addMessageToLeadChannel.id');
+        $this->assertTrue($persons->messages()->where('messages.id', $messageId)->exists());
+
+        $someoneElses = $conversation((int) $leadModel->people_id + 1000000);
+        $this->assertSame(
+            'The channel does not belong to this lead',
+            $send($someoneElses)->json('errors.0.message')
         );
     }
 

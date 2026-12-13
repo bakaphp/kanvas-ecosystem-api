@@ -20,6 +20,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadHandOffNotification;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Intelligence\Actions\HandOffAction;
+use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Notifications\HandOffNotification;
 use Kanvas\Social\Messages\Models\Message;
@@ -565,7 +566,11 @@ class HandOffActionTest extends TestCase
 
         $note = $notes->first();
         $this->assertFalse($note->isPublic(), 'A private note is what keeps it out of the CRM note pushes.');
-        $this->assertSame('system', $note->messageType->verb);
+        $this->assertContains(
+            $note->messageType->verb,
+            EntityRollupMessageStore::INTERNAL_VERBS,
+            'An internal verb keeps the note out of the agent\'s replayed history on a default channel.'
+        );
         $this->assertSame(
             "Handoff (human)\nNotified: {$owner->displayname}\nSummary: Customer wants financing options.",
             $note->message['content']
