@@ -8,6 +8,8 @@ use App\GraphQL\Communication\Queries\CommunicationReportQuery;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Apps\Models\AppKey;
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
 use Kanvas\Communication\Messages\DataTransferObject\Tracking;
@@ -177,6 +179,26 @@ final class CommunicationReportsTest extends TestCase
 
             $this->assertSame(0, $stats['total']);
         }
+    }
+
+    public function testAnAppKeyNeverWidensTheHistoryToAnotherCompany(): void
+    {
+        $person = $this->personWithCellphone('+18095550611');
+        $ours = $this->sendOn($person, '2031-04-10 12:00:00');
+        $theirs = $this->sendOn($person, '2031-04-11 12:00:00');
+        $theirs->forceFill(['companies_id' => $this->otherCompany()->getId()])->saveOrFail();
+
+        app()->instance(AppKey::class, app(Apps::class)->keys()->first());
+
+        try {
+            $history = $this->graphQL('
+                query { communicationDeliveries(from: "2031-04-01", to: "2031-04-30") { data { id } } }
+            ')->assertSuccessful()->json('data.communicationDeliveries.data');
+        } finally {
+            app()->forgetInstance(AppKey::class);
+        }
+
+        $this->assertSame([(string) $ours->getId()], array_column($history, 'id'));
     }
 
     public function testAPersonsHistoryListsEachSendWithItsEvents(): void

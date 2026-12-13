@@ -38,7 +38,8 @@ class CommunicationReportQuery
         // Newest first by `created_at`, so the tenant index is read backwards instead of every row sorted.
         $paginator = Delivery::query()
             ->fromApp($ctx->app)
-            ->fromCompany($ctx->company)
+            // The id, not the model: a model under an app key with no branch widens to every company.
+            ->fromCompany($ctx->company->getId())
             ->notDeleted()
             ->matchingReport($this->visibleTo($ctx, ReportFilter::fromArgs($args)))
             ->when(
