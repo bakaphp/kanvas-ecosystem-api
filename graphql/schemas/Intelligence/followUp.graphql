@@ -110,6 +110,11 @@ type LeadFollowUpPlan {
     done_at: String
     done_reason: String
     awaits_stage_follow_up_approval: Boolean!
+    "none | pending | approved | declined: whether the regular follow-up may take over from a plan that sent all its messages."
+    stage_follow_up_approval: String!
+    stage_follow_up_approval_asked_at: String
+    "The assistant's question on the lead's AI Assist channel, when one was posted."
+    stage_follow_up_approval_message_id: Int
     set_at: String!
     set_by_users_id: Int!
 }

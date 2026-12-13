@@ -23,7 +23,9 @@ use Throwable;
  * A plan that sent all its messages does not hand the lead back to the stage follow-up by itself: it
  * switches the lead's follow-up off and asks the person who set it. Switching it back on (the lead
  * view toggle or `set_lead_follow_up_enabled`) is their approval. Every other ending leaves the
- * toggle alone.
+ * toggle alone. The question is asked by the lead's assistant on its AI Assist channel, with the two
+ * answers as options (`AskStageFollowUpApprovalAction`); the notification goes out either way, and is
+ * all there is for a lead with no AI Assist channel.
  *
  * Known lag, accepted for now (2026-12-09): the plan's touches walked the lead to the stage of the day
  * it is on, but that stage's interval restarts from the person's last message, which is the plan's last
@@ -87,11 +89,29 @@ final class EndLeadFollowUpPlanAction
         try {
             /** @var Users $setter */
             $setter = Users::getById($plan->setByUsersId);
-            $setter->notify(new LeadFollowUpPlanEndedNotification($this->lead, $plan, $attemptsSent));
         } catch (ModelNotFoundException) {
             return;
+        }
+
+        try {
+            $setter->notify(new LeadFollowUpPlanEndedNotification($this->lead, $plan, $attemptsSent));
         } catch (Throwable $e) {
             report($e);
         }
+
+        $question = null;
+
+        try {
+            $question = new AskStageFollowUpApprovalAction($this->lead, $plan, $setter)->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
+
+        $this->lead->emitLedgerEvent('lead.follow_up.approval.requested', payload: [
+            'stage_id' => $this->lead->pipeline_stage_id,
+            'asked_users_id' => $setter->getId(),
+            'message_id' => $question?->getId(),
+            'asked_on' => $question !== null ? 'ai_assist' : 'notification',
+        ]);
     }
 }

@@ -251,6 +251,23 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   toggle, or `set_lead_follow_up_enabled`, which `get_lead_follow_up_plan` points the agent to while
   `awaits_stage_follow_up_approval` is true (last plan exhausted and follow-up still off). No answer
   means no follow-up. The other endings leave the toggle alone and the stage follow-up applies again.
+- **Who asks, and how the answer comes back.** `AskStageFollowUpApprovalAction` has the lead's
+  assistant (the agent of the session on `ai-assist-{lead id}`) post the question on that channel and
+  push it to the person who set the plan (`AskUserForDecisionAction`, generic: any agent asking a
+  person to decide). The two answers ride on the message as `artifacts`, an `actions` block
+  (`ArtifactBlockService`), never as a fence in `content`: SalesAssist draws no artifacts yet and would
+  show the JSON. Picking an option sends its `message` as the person's own chat message, a whole
+  sentence naming the lead, so a button and a typed answer reach the assistant the same way and both
+  end in `set_lead_follow_up_enabled`. A lead with no AI Assist channel gets the database notification
+  only. `lead.follow_up.approval.requested` records which (`asked_on`).
+- **The answer.** `LeadFollowUpPlanService::stageFollowUpApproval()`: `none`, `pending`, `approved`,
+  `declined` (also on `Lead.followUpPlan.stage_follow_up_approval`). Approved is follow-up being on
+  again, whoever switched it and from where. An answer given through the tool is also stored on the
+  ended plan: a "no" (`approval_declined_at`, `declineStageFollowUp()`), because follow-up was already
+  off and the lead would otherwise read as still waiting, and a "yes" (`approval_approved_at`,
+  `approveStageFollowUp()`), so follow-up going off again later (a sold lead, a person's "stop") does
+  not read as an unanswered question. A yes given on the lead view toggle is not stored, so that case
+  still reads pending after a later switch-off. A new plan replaces the ended one and with it the marks.
 - **The pipeline keeps walking while a plan runs.** The plan flags `started_stage_id` and keeps
   `stage_clock_at`, when the lead's current stage started waiting (the stage's `stage_entered_at` when
   the plan was set, then every stage change, written by `LeadObserver`). After each plan touch,
