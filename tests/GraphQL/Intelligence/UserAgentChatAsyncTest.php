@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
@@ -260,6 +261,7 @@ class UserAgentChatAsyncTest extends TestCase
     public function testAskingForAStreamQueuesTheTurnAndStreamsIt(): void
     {
         Queue::fake();
+        config(['queue.default' => 'redis']);
         $this->useBroadcaster('pusher');
         $this->runOnANeuronHandler();
 
@@ -298,6 +300,33 @@ class UserAgentChatAsyncTest extends TestCase
         $this->assertSame('completed', $response->json('data.aiAgentUserChat.status'));
         $this->assertFalse($response->json('data.aiAgentUserChat.streaming'));
         Queue::assertNotPushed(ProcessAgentChatTurnJob::class);
+    }
+
+    /** A sync queue runs the job inside the request: the stream would end before the client knew the channel. */
+    public function testAStreamOnASyncQueueIsAnsweredAsIfNeverAsked(): void
+    {
+        Queue::fake();
+        config(['queue.default' => 'sync']);
+        $this->useBroadcaster('pusher');
+        $this->runOnANeuronHandler();
+
+        $response = $this->chat(['message' => 'Stream this', 'stream' => true, 'async' => false]);
+
+        $response->assertSuccessful();
+        $this->assertSame('completed', $response->json('data.aiAgentUserChat.status'));
+        $this->assertFalse($response->json('data.aiAgentUserChat.streaming'));
+        Queue::assertNotPushed(ProcessAgentChatTurnJob::class);
+    }
+
+    /** Coding chat is answered by the factory, not by the Neuron run that holds the stream. */
+    public function testACodingChatAgentDoesNotStream(): void
+    {
+        $this->runOnANeuronHandler();
+        $this->assertTrue($this->agent->refresh()->streamsReplies());
+
+        $this->agent->set(CodingChatSettingEnum::MODE->value, true);
+
+        $this->assertFalse($this->agent->streamsReplies());
     }
 
     /** A runtime or laravel/ai agent answers whole, so `streaming: true` would promise pieces that never come. */

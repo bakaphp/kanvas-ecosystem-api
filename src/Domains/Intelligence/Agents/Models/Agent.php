@@ -28,6 +28,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithUser;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
@@ -609,6 +610,7 @@ class Agent extends BaseModel
     public function streamsReplies(): bool
     {
         return ! $this->isContainerRuntime()
+            && ! CodingChatSettingEnum::isEnabledFor($this)
             && is_a((string) $this->type?->handler, NeuronAgent::class, true);
     }
 

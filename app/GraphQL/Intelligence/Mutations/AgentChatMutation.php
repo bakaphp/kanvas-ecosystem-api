@@ -173,8 +173,10 @@ class AgentChatMutation
         );
 
         // A request for a stream this agent or this server cannot give is answered as if never asked:
-        // queueing it anyway would leave a client with no broadcaster waiting for a reply forever.
+        // queueing it anyway would leave a client with no broadcaster waiting for a reply forever. A sync
+        // queue runs the job inline, so the stream would be over before the client learns the channel.
         $streaming = ! empty($input['stream'])
+            && config('queue.default') !== 'sync'
             && $agent->streamsReplies()
             && AgentChatBroadcastChannel::streamFor($agent, $session->uuid) !== null;
 

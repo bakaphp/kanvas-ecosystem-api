@@ -84,6 +84,25 @@ final class GeminiStreamSafeguardsTest extends TestCase
         }
     }
 
+    /** The streamed twin of KANVAS-ECOSYSTEM-6HD: Neuron records no usage at all without `promptTokenCount`. */
+    public function testAStreamedAnswerWithNoPromptTokenCountStillRecordsItsUsage(): void
+    {
+        $mock = new MockHandler([
+            $this->sse([
+                'candidates' => [
+                    ['content' => ['role' => 'model', 'parts' => [['text' => 'Done.']]], 'finishReason' => 'STOP'],
+                ],
+                'usageMetadata' => ['totalTokenCount' => 1279, 'candidatesTokenCount' => 34, 'thoughtsTokenCount' => 96],
+            ]),
+        ]);
+
+        [, $response] = $this->drain($this->provider($mock)->stream(new UserMessage('Hello')));
+
+        $usage = $response->message()->getUsage();
+        $this->assertSame(1149, $usage?->inputTokens);
+        $this->assertSame(34, $usage?->outputTokens);
+    }
+
     /**
      * @return array{list<string>, ProviderResponse}
      */
