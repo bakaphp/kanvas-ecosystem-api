@@ -41,6 +41,8 @@ final class HubSpotInboundTest extends TestCase
 
     private const string ENDPOINT = 'http://localhost/v1/receiver/hubspot';
 
+    private const string SIGNED_ENDPOINT = 'https://localhost/v1/receiver/hubspot';
+
     private const int SIGNED_AT_MS = 1_765_000_000_000;
 
     protected $connectionsToTransact = [null, 'workflow', 'inventory', 'crm', 'social'];
@@ -333,19 +335,47 @@ final class HubSpotInboundTest extends TestCase
         $this->fakeHubSpot($routes);
     }
 
-    /**
-     * @param list<array<string, mixed>> $events
-     */
-    private function deliver(array $events, string $secret = 'kanvas-secret')
+    public function test_a_delivery_the_load_balancer_forwards_as_http_on_443_is_checked_against_the_https_url(): void
     {
+        Queue::fake([SyncHubSpotObjectJob::class]);
+        $events = [['portalId' => self::HUB, 'subscriptionType' => 'contact.creation', 'objectId' => 77]];
+
+        $this->deliver($events, headers: [
+            'HTTP_X_FORWARDED_PROTO' => 'http',
+            'HTTP_X_FORWARDED_PORT' => '443',
+        ])->assertOk();
+
+        Queue::assertPushed(SyncHubSpotObjectJob::class, 1);
+    }
+
+    public function test_a_delivery_signed_over_http_is_refused(): void
+    {
+        $events = [['portalId' => self::HUB, 'subscriptionType' => 'contact.creation', 'objectId' => 77]];
+
+        $this->deliver($events, signedUrl: self::ENDPOINT)->assertStatus(401);
+    }
+
+    /**
+     * Sent over http, as the load balancer forwards it, and signed over the https URL HubSpot targets.
+     *
+     * @param list<array<string, mixed>> $events
+     * @param array<string, string> $headers
+     */
+    private function deliver(
+        array $events,
+        string $secret = 'kanvas-secret',
+        string $signedUrl = self::SIGNED_ENDPOINT,
+        array $headers = []
+    ) {
         $body = json_encode($events);
         $timestamp = (string) (int) floor(microtime(true) * 1000);
-        $signature = base64_encode(hash_hmac('sha256', 'POST' . self::ENDPOINT . $body . $timestamp, $secret, true));
+        $signature = base64_encode(hash_hmac('sha256', 'POST' . $signedUrl . $body . $timestamp, $secret, true));
 
         return $this->call('POST', self::ENDPOINT, [], [], [], [
             'CONTENT_TYPE' => 'application/json',
             'HTTP_X_HUBSPOT_SIGNATURE_V3' => $signature,
             'HTTP_X_HUBSPOT_REQUEST_TIMESTAMP' => $timestamp,
+            ...$headers,
         ], $body);
     }
 }
