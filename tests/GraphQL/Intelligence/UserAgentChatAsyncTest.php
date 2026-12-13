@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Intelligence\Agents\Events\AgentChatFailedEvent;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Jobs\ProcessAgentChatTurnJob;
@@ -20,7 +21,11 @@ use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionClass;
+use ReflectionProperty;
+use Tests\Intelligence\Agents\Concerns\SwitchesBroadcaster;
 use Tests\Stubs\Intelligence\FakeAgentHandler;
+use Tests\Stubs\Intelligence\StreamingNeuronAgentStub;
 use Tests\TestCase;
 
 /**
@@ -34,6 +39,7 @@ use Tests\TestCase;
 class UserAgentChatAsyncTest extends TestCase
 {
     use DatabaseTransactions;
+    use SwitchesBroadcaster;
 
     protected Agent $agent;
     protected Apps $currentApp;
@@ -251,6 +257,86 @@ class UserAgentChatAsyncTest extends TestCase
         $this->assertSame(4242, $payload['message_id'], 'The recovery handle must survive the cap');
     }
 
+    public function testAskingForAStreamQueuesTheTurnAndStreamsIt(): void
+    {
+        Queue::fake();
+        $this->useBroadcaster('pusher');
+        $this->runOnANeuronHandler();
+
+        $response = $this->chat(['message' => 'Stream this', 'stream' => true, 'async' => false]);
+
+        $response->assertSuccessful();
+        $this->assertArrayNotHasKey('errors', $response->json(), 'GraphQL errors: ' . $response->getContent());
+        $this->assertSame('pending', $response->json('data.aiAgentUserChat.status'), 'The worker writes a stream');
+        $this->assertTrue($response->json('data.aiAgentUserChat.streaming'));
+        Queue::assertPushed(ProcessAgentChatTurnJob::class, fn (ProcessAgentChatTurnJob $job): bool => $job->streams);
+    }
+
+    public function testATurnNobodyAskedToStreamIsNotStreamed(): void
+    {
+        Queue::fake();
+        $this->useBroadcaster('pusher');
+        $this->runOnANeuronHandler();
+
+        $response = $this->chat(['message' => 'Just the answer', 'async' => true]);
+
+        $response->assertSuccessful();
+        $this->assertFalse($response->json('data.aiAgentUserChat.streaming'));
+        Queue::assertPushed(ProcessAgentChatTurnJob::class, fn (ProcessAgentChatTurnJob $job): bool => ! $job->streams);
+    }
+
+    /** Queued with no broadcaster, the reply would never reach the client that asked. */
+    public function testAStreamTheServerCannotGiveIsAnsweredAsIfNeverAsked(): void
+    {
+        Queue::fake();
+        $this->useBroadcaster('log');
+        $this->runOnANeuronHandler();
+
+        $response = $this->chat(['message' => 'Stream this', 'stream' => true]);
+
+        $response->assertSuccessful();
+        $this->assertSame('completed', $response->json('data.aiAgentUserChat.status'));
+        $this->assertFalse($response->json('data.aiAgentUserChat.streaming'));
+        Queue::assertNotPushed(ProcessAgentChatTurnJob::class);
+    }
+
+    /** A runtime or laravel/ai agent answers whole, so `streaming: true` would promise pieces that never come. */
+    public function testAStreamTheAgentCannotGiveIsAnsweredAsIfNeverAsked(): void
+    {
+        Queue::fake();
+        $this->useBroadcaster('pusher');
+
+        $response = $this->chat(['message' => 'Stream this', 'stream' => true]);
+
+        $response->assertSuccessful();
+        $this->assertSame('completed', $response->json('data.aiAgentUserChat.status'));
+        $this->assertFalse($response->json('data.aiAgentUserChat.streaming'));
+        Queue::assertNotPushed(ProcessAgentChatTurnJob::class);
+    }
+
+    /** A turn queued by the release before `streams` existed has no such property when the worker loads it. */
+    public function testATurnQueuedBeforeStreamingExistedStillRuns(): void
+    {
+        $seed = $this->chat(['message' => 'Turn one, inline']);
+        $session = Session::where('uuid', $seed->json('data.aiAgentUserChat.session_id'))->firstOrFail();
+        Event::fake([AgentChatResponseEvent::class, AgentChatFailedEvent::class]);
+
+        $job = new ReflectionClass(ProcessAgentChatTurnJob::class)->newInstanceWithoutConstructor();
+        foreach (['app' => $this->currentApp, 'agent' => $this->agent, 'session' => $session, 'user' => auth()->user()] as $name => $value) {
+            new ReflectionProperty($job, $name)->setValue($job, $value);
+        }
+        new ReflectionProperty($job, 'message')->setValue($job, 'Turn two, queued by the old release');
+        foreach (['images', 'documents', 'attachmentIds'] as $name) {
+            new ReflectionProperty($job, $name)->setValue($job, []);
+        }
+        new ReflectionProperty($job, 'currentLeadId')->setValue($job, null);
+
+        $job->handle();
+
+        Event::assertDispatched(AgentChatResponseEvent::class);
+        Event::assertNotDispatched(AgentChatFailedEvent::class);
+    }
+
     public function testQueuedJobIsNeverRetried(): void
     {
         $session = Session::query()->firstOrNew(['uuid' => 'unused']);
@@ -270,6 +356,15 @@ class UserAgentChatAsyncTest extends TestCase
         );
     }
 
+    private function runOnANeuronHandler(): void
+    {
+        $type = AgentType::factory()
+            ->withAppId($this->currentApp->getId())
+            ->create(['provider' => 'neuron', 'handler' => StreamingNeuronAgentStub::class]);
+
+        $this->agent->update(['agent_type_id' => $type->getId()]);
+    }
+
     /**
      * @param array<string, mixed> $input
      */
@@ -282,6 +377,7 @@ class UserAgentChatAsyncTest extends TestCase
                     session_id
                     status
                     broadcast_channel
+                    streaming
                     message { id }
                     channel { id }
                 }

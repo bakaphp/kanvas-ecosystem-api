@@ -6,10 +6,15 @@ namespace Tests\Intelligence\Agents;
 
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use NeuronAI\Workflow\Streaming\Channel\PusherChannel;
+use ReflectionProperty;
+use Tests\Intelligence\Agents\Concerns\SwitchesBroadcaster;
 use Tests\TestCase;
 
 final class AgentChatBroadcastChannelTest extends TestCase
 {
+    use SwitchesBroadcaster;
+
     /** Pusher's allow-list — anything outside it throws `Invalid channel name` at broadcast time. */
     private const string PUSHER_SAFE = '/\A[-a-zA-Z0-9_=@,.;]+\z/';
 
@@ -31,6 +36,34 @@ final class AgentChatBroadcastChannelTest extends TestCase
         $name = AgentChatBroadcastChannel::nameFor($this->makeAgent(), 'wa-chat-18095551234-31-9659');
 
         $this->assertSame('agent-chat-31-9659-wa-chat-18095551234-31-9659', $name);
+    }
+
+    public function testAStreamGoesOnTheSessionChannelOneEventAtATime(): void
+    {
+        $this->useBroadcaster('pusher');
+
+        $factory = AgentChatBroadcastChannel::streamFor($this->makeAgent(), 'session-1');
+
+        $this->assertNotNull($factory);
+        $channel = $factory();
+        $this->assertInstanceOf(PusherChannel::class, $channel);
+        $this->assertSame(
+            'agent-chat-31-9659-session-1',
+            new ReflectionProperty($channel, 'channel')->getValue($channel),
+        );
+        $this->assertSame(
+            1,
+            new ReflectionProperty($channel, 'batchSize')->getValue($channel),
+            'A batch waits for the next event, so a tool call would show only after the tool ran',
+        );
+        $this->assertNotSame($factory(), $channel, 'Every segment gets a channel of its own');
+    }
+
+    public function testABroadcasterThatIsNotPusherShapedStreamsNothing(): void
+    {
+        $this->useBroadcaster('log');
+
+        $this->assertNull(AgentChatBroadcastChannel::streamFor($this->makeAgent(), 'session-1'));
     }
 
     private function makeAgent(): Agent
