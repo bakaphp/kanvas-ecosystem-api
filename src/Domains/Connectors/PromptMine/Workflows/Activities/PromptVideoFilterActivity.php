@@ -51,6 +51,12 @@ class PromptVideoFilterActivity extends KanvasActivity
                     $processVideoAction = new ProcessVideoRequestAction($entity, $app, $params);
                     $result = $processVideoAction->execute();
 
+                    if (! ($result['result'] ?? false)) {
+                        new MessageOrderFulfillmentAction($entity)->execute('video', true);
+
+                        return $this->failWorkflow($result);
+                    }
+
                     $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
                     $params['videoKey'] = $result['videoKey'] ?? null;
 
@@ -67,7 +73,7 @@ class PromptVideoFilterActivity extends KanvasActivity
 
                     $result['orderCredit'] = $orderCredit;
 
-                    return isset($result['result']) && $result['result'] === true ? $result : $this->failWorkflow($result);
+                    return $result;
                 } catch (Exception $e) {
                     //report($e);
 

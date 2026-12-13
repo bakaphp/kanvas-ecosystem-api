@@ -4,91 +4,78 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SightEngine\Services;
 
+use Illuminate\Support\Facades\Http;
+
 class ContentModerationService
 {
     // Models for image and text moderation
     private const IMAGE_MODERATION_MODELS = 'nudity-2.1,weapon,offensive-2.0,face-attributes,gore-2.0,violence';
     private const TEXT_MODERATION_MODELS = 'general,self-harm';
 
-    // Image Moderation Thresholds
-    private const NUDITY_THRESHOLD = 1;
-    private const WEAPON_THRESHOLD = 1;
-    private const GORE_THRESHOLD = 1;
-    private const VIOLENCE_THRESHOLD = 1;
+    // SightEngine scores are probabilities in [0, 1]; a threshold of 1 only ever matched a perfect score.
+    private const NUDITY_THRESHOLD = 0.5;
+    private const NUDITY_CLASSES = ['sexual_activity', 'sexual_display', 'erotica'];
+    private const WEAPON_THRESHOLD = 0.5;
+    private const GORE_THRESHOLD = 0.5;
+    private const VIOLENCE_THRESHOLD = 0.5;
 
-    // Text Moderation Thresholds
-    private const SEXUAL_THRESHOLD = 1;
-    private const DISCRIMINATORY_THRESHOLD = 1;
-    private const VIOLENT_THRESHOLD = 1;
-    private const INSULTING_THRESHOLD = 1;
+    private const SEXUAL_THRESHOLD = 0.5;
+    private const DISCRIMINATORY_THRESHOLD = 0.5;
+    private const VIOLENT_THRESHOLD = 0.5;
+    private const INSULTING_THRESHOLD = 0.5;
 
     public function scanImage(string $imageUrl): array
     {
-        $params = [
+        $response = Http::get(config('services.sightengine.image_moderation.api_url'), [
             'url' => $imageUrl,
             'models' => self::IMAGE_MODERATION_MODELS,
             'api_user' => config('services.sightengine.api_user'),
             'api_secret' => config('services.sightengine.api_secret'),
-        ];
+        ]);
 
-        $ch = curl_init(config('services.sightengine.image_moderation.api_url') . http_build_query($params));
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        $response = curl_exec($ch);
-        curl_close($ch);
-
-        return $this->formatImageModerationResults(json_decode($response, true));
+        return $this->formatImageModerationResults($response->json() ?? []);
     }
 
     public function scanText(string $text): array
     {
-        $params = [
+        $response = Http::asForm()->post(config('services.sightengine.text_moderation.api_url'), [
             'text' => $text,
             'lang' => 'en',
             'models' => self::TEXT_MODERATION_MODELS,
             'mode' => 'ml',
             'api_user' => config('services.sightengine.api_user'),
             'api_secret' => config('services.sightengine.api_secret'),
-        ];
+        ]);
 
-        $ch = curl_init(config('services.sightengine.text_moderation.api_url'));
-        curl_setopt($ch, CURLOPT_POST, true);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-        curl_setopt($ch, CURLOPT_POSTFIELDS, $params);
-        $response = curl_exec($ch);
-        curl_close($ch);
-
-        return $this->formatTextModerationResults(json_decode($response, true));
+        return $this->formatTextModerationResults($response->json() ?? []);
     }
 
     private function formatImageModerationResults(array $results): array
     {
-        $nudityResults = $results['nudity']['sexual_activity'] >= self::NUDITY_THRESHOLD || $results['nudity']['sexual_display'] >= self::NUDITY_THRESHOLD;
-        $weaponResults = $results['weapon']['classes']['firearm'] >= self::WEAPON_THRESHOLD;
-        $goreResults = $results['gore']['prob'] >= self::GORE_THRESHOLD;
-        $violenceResults = $results['violence']['prob'] >= self::VIOLENCE_THRESHOLD;
+        $nudityResults = false;
+        foreach (self::NUDITY_CLASSES as $class) {
+            $nudityResults = $nudityResults || ($results['nudity'][$class] ?? 0) >= self::NUDITY_THRESHOLD;
+        }
 
         return [
-            'scan_status' => $results['status'],
+            'scan_status' => $results['status'] ?? null,
             'nudity_results' => $nudityResults,
-            'weapon_results' => $weaponResults,
-            'gore_results' => $goreResults,
-            'violence_results' => $violenceResults,
+            'weapon_results' => ($results['weapon']['classes']['firearm'] ?? 0) >= self::WEAPON_THRESHOLD,
+            'gore_results' => ($results['gore']['prob'] ?? 0) >= self::GORE_THRESHOLD,
+            'violence_results' => ($results['violence']['prob'] ?? 0) >= self::VIOLENCE_THRESHOLD,
         ];
     }
 
     private function formatTextModerationResults(array $results): array
     {
-        $sexualResults = $results['moderation_classes']['sexual'] >= self::SEXUAL_THRESHOLD ? true : false;
-        $discriminatoryResults = $results['moderation_classes']['discriminatory'] >= self::DISCRIMINATORY_THRESHOLD;
-        $violentResults = $results['moderation_classes']['violent'] >= self::VIOLENT_THRESHOLD;
-        $insultingResults = $results['moderation_classes']['insulting'] >= self::INSULTING_THRESHOLD;
+        $classes = $results['moderation_classes'] ?? [];
 
         return [
-            'scan_status' => $results['status'],
-            'sexual_results' => $sexualResults,
-            'discriminatory_results' => $discriminatoryResults,
-            'violent_results' => $violentResults,
-            'insulting_results' => $insultingResults,
+            'scan_status' => $results['status'] ?? null,
+            'sexual_results' => ($classes['sexual'] ?? 0) >= self::SEXUAL_THRESHOLD,
+            'discriminatory_results' => ($classes['discriminatory'] ?? 0) >= self::DISCRIMINATORY_THRESHOLD,
+            'violent_results' => ($classes['violent'] ?? 0) >= self::VIOLENT_THRESHOLD,
+            'insulting_results' => ($classes['insulting'] ?? 0) >= self::INSULTING_THRESHOLD,
         ];
     }
 }

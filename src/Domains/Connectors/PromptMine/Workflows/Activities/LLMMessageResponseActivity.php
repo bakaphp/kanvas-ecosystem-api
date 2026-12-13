@@ -15,7 +15,9 @@ use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
 use Kanvas\Connectors\PromptMine\Client as PromptClient;
 use Kanvas\Connectors\PromptMine\Enums\MessageTypeEnum;
+use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
+use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
 use Kanvas\Connectors\PromptMine\Services\ImageFilterService;
 use Kanvas\Connectors\PromptMine\Services\VideoCreationService;
 use Kanvas\Enums\AppSettingsEnums;
@@ -69,10 +71,25 @@ class LLMMessageResponseActivity extends KanvasActivity
                 $promptChannel = $message->channels->first();
                 $totalMessagesInChannel = $promptChannel ? $promptChannel->messages()->count() : 0;
                 $isNotSafeForWork = false;
+                $moderation = new GeneratedContentModerationService($app);
+                $isBlockedBeforeGeneration = $moderation->checkText($prompt)->isBlocked();
 
-                if (! $isTypeImage && ! $isTypeVideo) {
+                if ($isBlockedBeforeGeneration) {
+                    $messageTypeKey = match (true) {
+                        $isTypeImage => 'image',
+                        $isTypeVideo => 'video',
+                        default => 'nugget',
+                    };
+                    $result = $this->blockedPromptResult($message, $messageTypeKey);
+                    $response = $result['response'];
+                    $chatHistory = $result['chat_history'];
+                    $isNotSafeForWork = true;
+                } elseif (! $isTypeImage && ! $isTypeVideo) {
                     // Use the new chat functionality for text responses
-                    $result = $this->generateChatResponse($message);
+                    $result = $this->moderateTextResponse(
+                        $this->generateChatResponse($message),
+                        $moderation
+                    );
                     $response = $result['response'];
                     $chatHistory = $result['chat_history'];
                     $messageTypeKey = 'nugget';
@@ -93,17 +110,25 @@ class LLMMessageResponseActivity extends KanvasActivity
                     $response = $result['response'];
                     $chatHistory = $result['chat_history'];
                     $messageTypeKey = 'video';
+                    $isNotSafeForWork = $result['nsfw_flag'] ?? false;
                 } else {
-                    $result = $this->generateImageResponse($message);
+                    $result = $this->moderateImageResponse(
+                        $this->generateImageResponse($message),
+                        $moderation,
+                        $message
+                    );
                     $response = $result['response'];
                     $chatHistory = $result['chat_history'];
                     $messageTypeKey = 'image';
                     $isNotSafeForWork = $result['nsfw_flag'] ?? false;
                 }
 
+                $isBlockedBeforeGeneration = $isBlockedBeforeGeneration || ($result['blocked_before_generation'] ?? false);
                 $error = false;
                 $errorReason = null;
-                if (empty($response)) {
+                // A submitted video has no URL yet; VideoProcessingService fills it in when the job finishes.
+                $isVideoProcessing = $result['is_processing'] ?? false;
+                if (empty($response) && ! $isVideoProcessing) {
                     /* return [
                         'result' => false,
                         'error' => 'Response is empty',
@@ -118,7 +143,7 @@ class LLMMessageResponseActivity extends KanvasActivity
 
                 $messageInput = [
                     'message' => [
-                        'title' => $this->generateTitleByPrompt($message->message['prompt']),
+                        'title' => $isBlockedBeforeGeneration ? 'Content Warning' : $this->generateTitleByPrompt($message->message['prompt']),
                         $messageTypeKey => $response,
                         'type' => $isTypeImage ? MessageTypeEnum::IMAGE_FORMAT->value : MessageTypeEnum::TEXT_FORMAT->value,
                         'chat_history' => $chatHistory, // Include chat history
@@ -162,14 +187,20 @@ class LLMMessageResponseActivity extends KanvasActivity
                     $promptChannel->update();
                 }
 
-                $message->is_public = 1;
+                $hasError = $isNotSafeForWork || $error || $errorReason !== null;
+
+                // A video only goes public once VideoProcessingService has moderated the finished file.
+                $message->is_public = $hasError || $isTypeVideo ? 0 : 1;
+                if ($isNotSafeForWork) {
+                    $message->message = [...$message->message, 'nsfw_flag' => true];
+                }
                 $message->save();
 
                 UpdateUserProfileEvent::dispatch($createMessage->user);
 
-                $hasError = $isNotSafeForWork || $error || $errorReason !== null;
-
-                if ($hasError && $totalMessagesInChannel <= 1) {
+                // Nothing to refund when the prompt was never charged or the video service already refunded it.
+                $isCreditSettled = $isBlockedBeforeGeneration || ($result['credit_refunded'] ?? false);
+                if ($hasError && $totalMessagesInChannel <= 1 && ! $isCreditSettled) {
                     new MessageOrderFulfillmentAction($message)->execute($messageTypeKey, true);
                 }
 
@@ -348,6 +379,7 @@ class LLMMessageResponseActivity extends KanvasActivity
                 'message' => 'You have reached your daily image generation limit.',
                 'nsfw_flag' => $isNotSafeForWork,
                 'error' => ! $isNotSafeForWork,
+                'blocked_before_generation' => $imageFilterResult['blocked_before_generation'] ?? false,
             ];
         }
 
@@ -381,8 +413,24 @@ class LLMMessageResponseActivity extends KanvasActivity
 
         $result = $videoCreationService->execute();
 
-        if (isset($result['result']) && $result['result'] === false) {
-            throw new Exception('Video creation failed: ' . ($result['message'] ?? 'Unknown error'));
+        if ($result['nsfw_flag'] ?? false) {
+            return [
+                'response' => '',
+                'chat_history' => [],
+                'message' => $result['message'] ?? 'Content flagged as NSFW',
+                'nsfw_flag' => true,
+                'blocked_before_generation' => true,
+            ];
+        }
+
+        // Answer with an error instead of throwing, so the chat always gets a response.
+        if (! ($result['result'] ?? false)) {
+            return [
+                'response' => '',
+                'chat_history' => [],
+                'message' => $result['message'] ?? 'Video creation failed',
+                'credit_refunded' => true,
+            ];
         }
 
         // Get existing chat history from parent message or create new conversation
@@ -398,10 +446,66 @@ class LLMMessageResponseActivity extends KanvasActivity
         $promptClient = new PromptClient($message->app);
         $fullConversation = $promptClient->getFullConversation($messages, $result);
 
+        $videoUrl = $result['vide_url'] ?? $result['video_url'] ?? '';
+
         return [
-            'response' => $result['vide_url'] ?? $result['video_url'] ?? '',
+            'response' => $videoUrl,
             'chat_history' => $fullConversation,
+            'is_processing' => empty($videoUrl) && ! empty($result['request_id']),
         ];
+    }
+
+    private function blockedPromptResult(Message $message, string $messageTypeKey): array
+    {
+        return [
+            'response' => match ($messageTypeKey) {
+                'image' => (string) $message->app->get('NSFW_IMAGE_URL'),
+                'video' => '',
+                default => 'Your prompt was flagged as not safe for work and could not be processed.',
+            },
+            'chat_history' => [],
+            'message' => 'Prompt flagged as NSFW by content moderation',
+            'nsfw_flag' => true,
+        ];
+    }
+
+    private function moderateTextResponse(array $result, GeneratedContentModerationService $moderation): array
+    {
+        if (($result['nsfw_flag'] ?? false) || ! $moderation->checkText($result['response'])->isBlocked()) {
+            return $result;
+        }
+
+        return [
+            ...$result,
+            'response' => 'Your prompt was flagged as not safe for work and could not be processed.',
+            'message' => 'Response flagged as NSFW by content moderation',
+            'nsfw_flag' => true,
+        ];
+    }
+
+    private function moderateImageResponse(
+        array $result,
+        GeneratedContentModerationService $moderation,
+        Message $message
+    ): array {
+        if (($result['nsfw_flag'] ?? false) || empty($result['response'])) {
+            return $result;
+        }
+
+        return match ($moderation->checkImageUrl($result['response'])) {
+            ModerationVerdictEnum::ALLOWED => $result,
+            ModerationVerdictEnum::BLOCKED => [
+                ...$result,
+                'response' => (string) $message->app->get('NSFW_IMAGE_URL'),
+                'message' => 'Generated image flagged as NSFW by content moderation',
+                'nsfw_flag' => true,
+            ],
+            ModerationVerdictEnum::UNAVAILABLE => [
+                ...$result,
+                'response' => '',
+                'message' => 'Content moderation is unavailable, the image was not published',
+            ],
+        };
     }
 
     private function getChatHistory(Message $message): array
@@ -497,10 +601,8 @@ class LLMMessageResponseActivity extends KanvasActivity
         $chatHistory = $this->getChatHistory($message);
 
         if ($message->message['type'] === MessageTypeEnum::IMAGE_FORMAT->value) {
-            if (isset($message->message['platform']) && $message->message['platform'] === 'android') {
-                $params['safety_tolerance'] = 1;
-                $params['enable_safety_checker'] = true;
-            }
+            $params['safety_tolerance'] = 1;
+            $params['enable_safety_checker'] = true;
 
             $channel = $message->channels?->first();
             $initialPreviousResponse = $channel !== null ? $channel->getPreviousMessage($message) : null;
