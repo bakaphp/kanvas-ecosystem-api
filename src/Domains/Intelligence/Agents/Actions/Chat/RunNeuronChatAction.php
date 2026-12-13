@@ -27,6 +27,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
 use Kanvas\Intelligence\Agents\Neuron\Streaming\AgentChatStreamAdapter;
 use Kanvas\Intelligence\Agents\Services\AgentTurnCancellationService;
 use Kanvas\Intelligence\Agents\Services\AgentTurnTimingService;
@@ -345,6 +346,10 @@ class RunNeuronChatAction
         }
 
         $content = $this->flagUnverified($content, $unbacked, $stateClaim);
+
+        if ($selfRecords && $content !== (string) $responseMessage->getContent()) {
+            ConversationMessageStore::replaceReplyContent($responseMessage, $content);
+        }
 
         if (! $selfRecords) {
             // Record the model the agent resolved to so the daily rollup can price the

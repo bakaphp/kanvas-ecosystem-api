@@ -80,11 +80,13 @@ class ArtifactBlockService
         . 'turn, so nothing on it was done in Kanvas._';
 
     /**
-     * Keep only the blocks a tool returned in this turn. A card is how the admin chat shows a record, and a model
-     * writing one by hand can show a record that does not exist: an "AR Invoice Created" card for an invoice id no
-     * tool ever returned, in a turn that called no tool, and the person then asked for its PDF. `render_artifact`
-     * returns the exact block it validated, so any other block is the model's own. When one is removed the reply
-     * says so, so the prose around it is not read as done.
+     * Keep a card that points at a record (`ArtifactComponentEnum::pointsAtRecords()`) only when a tool returned it
+     * this turn. A model writing one by hand can show a record that does not exist: an "AR Invoice Created" card for
+     * an invoice id no tool ever returned, in a turn that called no tool, and the person then asked for its PDF.
+     * `render_artifact` returns the exact block it validated, so any other block is the model's own. When one is
+     * removed the reply says so, so the prose around it is not read as done. A display card the model typed (a table
+     * of the products a tool just listed) stays: removing it cost the reader the data while the same figures in prose
+     * would have passed.
      *
      * Compared as decoded JSON, so a block pasted with different whitespace still counts as the tool's.
      *
@@ -104,8 +106,12 @@ class ArtifactBlockService
             $this->blockPattern(),
             function (array $match) use ($issued, &$removed): string {
                 $block = json_decode(trim($match[1]), true);
+                $component = is_array($block)
+                    ? ArtifactComponentEnum::tryFrom((string) ($block['component'] ?? ''))
+                    : null;
+                $isDisplayCard = $component?->pointsAtRecords() === false;
 
-                if (is_array($block) && in_array($block, $issued, false)) {
+                if ($isDisplayCard || (is_array($block) && in_array($block, $issued, false))) {
                     return $match[0];
                 }
 

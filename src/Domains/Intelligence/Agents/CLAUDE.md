@@ -1024,6 +1024,23 @@ Frontend contract: `docs/intelligence/agent-chat-streaming-frontend.md`. Coverag
 `RunNeuronChatStreamingTest`, `UserAgentChatAsyncTest`, `AgentChatBroadcastChannelTest`,
 `GeminiStreamSafeguardsTest`.
 
+## Cards the model typed, and the saved reply
+
+`RunNeuronChatAction` checks the finished reply before anyone reads it: malformed cards are removed
+(`stripInvalidBlocks`), a card that points at a record (`ArtifactComponentEnum::pointsAtRecords()`:
+`entity`, `approvals`, `actions`) is kept only when `render_artifact` returned it this turn
+(`stripUnissuedBlocks`, the fake "AR Invoice Created" card), and unbacked claims get a warning. A
+display card the model typed (`table`, `chart`, `stats`, …) stays; an id written in it is checked like
+one in prose.
+
+- **What was shown is what is saved.** On `ConversationMessageStore` the reply row is written before the
+  checks run, so `ConversationMessageStore::replaceReplyContent()` writes the checked text over it.
+  Without it a reload showed the card the checks had removed.
+- **The model replays its own words** (`meta.model_content`), never the notice or a warning: a model
+  writes its next reply in the shape of its past ones. Cards in them still replay as markers.
+
+Coverage: `CheckedReplyIsWhatIsSavedTest`, `RenderArtifactToolTest`.
+
 ## Don't break
 
 - **Agent types are the platform catalog.** There is no GraphQL write for them; `kanvas:intelligence:sync-agent-types` or the database writes `agent_types`. A handler is built through `AgentType::handlerClass()`, which only returns a class implementing `AgentTypeHandler` — a new runtime implements it, a raw `new $type->handler()` is never added.

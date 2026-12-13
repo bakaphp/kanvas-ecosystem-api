@@ -176,6 +176,20 @@ enum ArtifactComponentEnum: string
     }
 
     /**
+     * A card that opens a record by id or sends a message for the person. Only these must come from
+     * render_artifact: one the model typed can point at a record that does not exist, or put a button in
+     * front of an action it cannot do. A table or a chart it typed shows data, and an id written in it is
+     * checked like one written in prose.
+     */
+    public function pointsAtRecords(): bool
+    {
+        return match ($this) {
+            self::ENTITY, self::APPROVALS, self::ACTIONS => true,
+            default => false,
+        };
+    }
+
+    /**
      * One line per component for the tool description — what it is for and its props, in the words the
      * model has to reproduce.
      */

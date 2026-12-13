@@ -415,6 +415,28 @@ final class RenderArtifactToolTest extends TestCase
         $this->assertStringEndsWith(ArtifactBlockService::UNISSUED_NOTICE, $stripped);
     }
 
+    /** A button sends a message for the person, so a typed one can offer an action no tool backs. */
+    public function testAHandWrittenButtonCardIsRemovedButAHandWrittenTableIsKept(): void
+    {
+        $buttons = json_encode([
+            'version' => 1,
+            'component' => 'actions',
+            'props' => ['items' => [['label' => 'Send invoice', 'message' => 'Send invoice 23026']]],
+        ]);
+        $table = json_encode([
+            'version' => 1,
+            'component' => 'table',
+            'props' => ['columns' => [['key' => 'name', 'label' => 'Product']], 'rows' => [['name' => 'Tucson']]],
+        ]);
+        $service = new ArtifactBlockService();
+
+        $stripped = $service->stripUnissuedBlocks("```kanvas-artifact\n{$buttons}\n```", []);
+        $this->assertStringNotContainsString('Send invoice', $stripped);
+
+        $reply = "```kanvas-artifact\n{$table}\n```";
+        $this->assertSame($reply, $service->stripUnissuedBlocks($reply, []));
+    }
+
     public function testAReplyWithoutCardsIsUntouched(): void
     {
         $reply = 'Quote 3569 is still a draft. Did the customer accept it?';

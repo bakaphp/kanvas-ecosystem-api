@@ -44,6 +44,7 @@ class ConversationMessageStore extends KanvasMessageStore
     private const string CONNECTION = 'intelligence';
     private const string TABLE_CONVERSATIONS = 'agent_conversations';
     private const string TABLE_MESSAGES = 'agent_conversation_messages';
+    private const string MODEL_CONTENT = 'model_content';
 
     /**
      * A memory backstop, not a context limit: the trimmer cuts to the token window, and this only
@@ -137,7 +138,7 @@ class ConversationMessageStore extends KanvasMessageStore
                     return $interrupted[$row->id];
                 }
 
-                $content = (string) ($row->content ?? '');
+                $content = self::modelContent($row) ?? (string) ($row->content ?? '');
                 $marker = self::attachmentMarker($this->decodeJsonArray($row->attachments ?? null) ?? []);
 
                 if ($content === '' && $marker === '') {
@@ -158,6 +159,14 @@ class ConversationMessageStore extends KanvasMessageStore
             ->filter()
             ->values()
             ->all();
+    }
+
+    private static function modelContent(object $row): ?string
+    {
+        $meta = is_string($row->meta ?? null) ? json_decode($row->meta, true) : null;
+        $content = is_array($meta) ? ($meta[self::MODEL_CONTENT] ?? null) : null;
+
+        return is_string($content) ? $content : null;
     }
 
     private static function asStoredRow(Message $message, object $row): Message
@@ -376,6 +385,28 @@ class ConversationMessageStore extends KanvasMessageStore
                 array_values($turnMedia),
             );
         }
+    }
+
+    /**
+     * The reply is stored as the model wrote it, before the turn's checks remove a card or add a warning; the
+     * person is shown the checked text. Saved over the row, a reload shows what was shown live, and a card the
+     * checks removed does not come back with it. The model keeps reading its own words (`model_content`): a
+     * notice or warning replayed as its past reply is a shape it would copy into the next one.
+     */
+    public static function replaceReplyContent(Message $reply, string $content): void
+    {
+        DB::connection(self::CONNECTION)
+            ->table(self::TABLE_MESSAGES)
+            ->where('id', self::bareId($reply->getId()))
+            ->where('role', MessageRole::ASSISTANT->value)
+            ->update([
+                'content' => $content,
+                'steps' => json_encode(
+                    ConversationStepsHelper::forRow(MessageRole::ASSISTANT->value, $content, [], [])
+                ),
+                'meta->' . self::MODEL_CONTENT => (string) $reply->getContent(),
+                'updated_at' => now(),
+            ]);
     }
 
     /**

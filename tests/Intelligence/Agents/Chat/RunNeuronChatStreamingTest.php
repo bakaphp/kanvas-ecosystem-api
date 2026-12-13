@@ -9,6 +9,8 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Actions\Chat\RunNeuronChatAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Common\RenderArtifactTool;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\ToolCallMessage;
 use NeuronAI\Testing\FakeAIProvider;
@@ -103,7 +105,10 @@ final class RunNeuronChatStreamingTest extends TestCase
         $this->assertStringNotContainsString('ana@example.com', $wire);
     }
 
-    /** The fallback reply follows on `agent.chat.response`; an `error` frame ahead of it would call an answered turn failed. */
+    /**
+     * The fallback reply follows on `agent.chat.response`; an `error` frame ahead of it would call an
+     * answered turn failed.
+     */
     public function testAFailedTurnEndsTheStreamWithoutAnErrorFrame(): void
     {
         $channel = new FakeChannel();
@@ -113,6 +118,29 @@ final class RunNeuronChatStreamingTest extends TestCase
         $this->assertNotSame('', $reply, 'The person still gets the fallback reply');
         $channel->assertNothingSent();
         $channel->assertFailed();
+    }
+
+    /** The check that removes hand-written cards reads the turn's tool results; a streamed turn must carry them. */
+    public function testACardRenderArtifactReturnedSurvivesAStreamedTurn(): void
+    {
+        $props = json_encode(['items' => [['label' => 'Published', 'value' => 17]]]);
+        $block = new RenderArtifactTool()(component: 'stats', props: $props)['block'];
+        $call = new ToolCall(
+            name: 'render_artifact',
+            callId: 'call_1',
+            inputs: ['component' => 'stats', 'props' => $props],
+        );
+        $handler = $this->handler(new FakeAIProvider(
+            new ToolCallMessage(tools: [$call]),
+            new AssistantMessage("Inventory:\n\n" . $block),
+        ));
+        $handler->addTool(new RenderArtifactTool());
+        $handler->setRendersArtifacts(true);
+
+        $reply = $this->runTurn($handler, static fn (): FakeChannel => new FakeChannel());
+
+        $this->assertStringContainsString($block, $reply);
+        $this->assertStringNotContainsString(ArtifactBlockService::UNISSUED_NOTICE, $reply);
     }
 
     public function testWithoutAChannelTheTurnIsNotStreamed(): void
