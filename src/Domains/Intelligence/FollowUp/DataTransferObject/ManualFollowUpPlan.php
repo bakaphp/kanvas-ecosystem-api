@@ -20,6 +20,12 @@ use Illuminate\Support\Carbon;
  * `startedStageId` is the stage the entity was on when the plan was set, and `stageClockAt` is when
  * its current stage started waiting: a plan's touch stands for the stage's own once that stage was
  * due, so the pipeline keeps its place in the calendar while the plan runs.
+ *
+ * `approvalAskedAt` / `approvalDeclinedAt` belong to the ended plan only: when it sent all its messages
+ * the person who set it is asked whether the regular follow-up continues, and a "no" is kept here so
+ * they are not asked again. Follow-up being on again is a "yes" whoever switched it; `approvalApprovedAt`
+ * keeps one given through the assistant, so a later switch-off for another reason does not read as
+ * an unanswered question.
  */
 final readonly class ManualFollowUpPlan
 {
@@ -51,6 +57,10 @@ final readonly class ManualFollowUpPlan
         public ?string $prompt = null,
         public ?int $startedStageId = null,
         public ?Carbon $stageClockAt = null,
+        public ?Carbon $approvalAskedAt = null,
+        public ?int $approvalMessageId = null,
+        public ?Carbon $approvalDeclinedAt = null,
+        public ?Carbon $approvalApprovedAt = null,
     ) {
     }
 
@@ -84,6 +94,10 @@ final readonly class ManualFollowUpPlan
             prompt: $prompt,
             startedStageId: isset($raw['started_stage_id']) ? (int) $raw['started_stage_id'] : null,
             stageClockAt: DateHelper::tryParseCarbon($raw['stage_clock_at'] ?? null),
+            approvalAskedAt: DateHelper::tryParseCarbon($raw['approval_asked_at'] ?? null),
+            approvalMessageId: isset($raw['approval_message_id']) ? (int) $raw['approval_message_id'] : null,
+            approvalDeclinedAt: DateHelper::tryParseCarbon($raw['approval_declined_at'] ?? null),
+            approvalApprovedAt: DateHelper::tryParseCarbon($raw['approval_approved_at'] ?? null),
         );
     }
 
@@ -108,6 +122,10 @@ final readonly class ManualFollowUpPlan
             'prompt' => $this->prompt,
             'started_stage_id' => $this->startedStageId,
             'stage_clock_at' => $this->stageClockAt?->toIso8601String(),
+            'approval_asked_at' => $this->approvalAskedAt?->toIso8601String(),
+            'approval_message_id' => $this->approvalMessageId,
+            'approval_declined_at' => $this->approvalDeclinedAt?->toIso8601String(),
+            'approval_approved_at' => $this->approvalApprovedAt?->toIso8601String(),
         ];
     }
 
@@ -140,6 +158,21 @@ final readonly class ManualFollowUpPlan
     public function withStageClock(Carbon $stageClockAt): self
     {
         return new self(...[...get_object_vars($this), 'stageClockAt' => $stageClockAt]);
+    }
+
+    public function withApprovalAsked(Carbon $askedAt, ?int $messageId): self
+    {
+        return new self(...[...get_object_vars($this), 'approvalAskedAt' => $askedAt, 'approvalMessageId' => $messageId]);
+    }
+
+    public function withApprovalDeclined(Carbon $declinedAt): self
+    {
+        return new self(...[...get_object_vars($this), 'approvalDeclinedAt' => $declinedAt, 'approvalApprovedAt' => null]);
+    }
+
+    public function withApprovalApproved(Carbon $approvedAt): self
+    {
+        return new self(...[...get_object_vars($this), 'approvalApprovedAt' => $approvedAt, 'approvalDeclinedAt' => null]);
     }
 
     /**

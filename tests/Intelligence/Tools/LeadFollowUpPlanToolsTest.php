@@ -18,9 +18,11 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp\SetLeadFollowUpPlanTool;
 use Kanvas\Intelligence\Enums\AgentEnum;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\FollowUp\Actions\EndLeadFollowUpPlanAction;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpTypeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Users\Models\Users;
 use Tests\Stubs\FollowUp\FollowUpAgentStub;
@@ -242,6 +244,48 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $this->assertNull($this->getTool()->__invoke(lead_id: $lead->getId())['paused_reason']);
     }
 
+    public function testAnsweringNoToTheApprovalIsRecordedAndNotAskedAgain(): void
+    {
+        $lead = $this->seedExhaustedLead();
+        $this->assertStringContainsString('Ask the person', $this->getTool()->__invoke(lead_id: $lead->getId())['note']);
+
+        $no = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false);
+
+        $this->assertSame('ok', $no['outcome']);
+        $this->assertSame(LeadFollowUpPlanService::APPROVAL_DECLINED, $no['stage_follow_up_approval']);
+        $this->assertFalse($lead->refresh()->isAiFollowUpEnabled());
+
+        $status = $this->getTool()->__invoke(lead_id: $lead->getId());
+        $this->assertFalse($status['awaits_stage_follow_up_approval']);
+        $this->assertStringContainsString('Do not ask again', $status['note']);
+        $this->assertSame('noop', $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false)['outcome']);
+
+        $changedMind = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: true);
+        $this->assertSame(LeadFollowUpPlanService::APPROVAL_APPROVED, $changedMind['stage_follow_up_approval']);
+        $this->assertTrue($this->ledger($lead, 'lead.follow_up.toggled')->payload['approved_stage_follow_up']);
+    }
+
+    public function testAnsweringYesToTheApprovalSwitchesFollowUpBackOn(): void
+    {
+        $lead = $this->seedExhaustedLead();
+
+        $yes = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: true);
+
+        $this->assertSame('ok', $yes['outcome']);
+        $this->assertSame(LeadFollowUpPlanService::APPROVAL_APPROVED, $yes['stage_follow_up_approval']);
+        $this->assertTrue($lead->refresh()->isAiFollowUpEnabled());
+        $this->assertTrue($this->ledger($lead, 'lead.follow_up.toggled')->payload['approved_stage_follow_up']);
+        $this->assertSame(
+            LeadFollowUpPlanService::APPROVAL_APPROVED,
+            $this->getTool()->__invoke(lead_id: $lead->getId())['stage_follow_up_approval']
+        );
+
+        $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false);
+        $later = $this->getTool()->__invoke(lead_id: $lead->getId());
+        $this->assertSame(LeadFollowUpPlanService::APPROVAL_APPROVED, $later['stage_follow_up_approval'], 'A later stop is not an unanswered question.');
+        $this->assertFalse($later['awaits_stage_follow_up_approval']);
+    }
+
     public function testGetWithoutAnyPlanIsNotFound(): void
     {
         $this->assertSame('not_found', $this->getTool()->__invoke(lead_id: $this->seedLead()->getId())['outcome']);
@@ -281,6 +325,15 @@ final class LeadFollowUpPlanToolsTest extends TestCase
             $this->leadNotesWithContent($lead->fresh(), 'Follow-up enabled'),
             'A call that changes nothing must not leave a second note.',
         );
+    }
+
+    private function seedExhaustedLead(): Lead
+    {
+        $lead = $this->seedLead();
+        $this->setTool($this->user())->__invoke(lead_id: $lead->getId(), channel: 'sms', prompt: self::BODY);
+        new EndLeadFollowUpPlanAction($lead->refresh(), ManualFollowUpPlan::REASON_EXHAUSTED)->execute();
+
+        return $lead->refresh();
     }
 
     private function setTool(Users $actor): SetLeadFollowUpPlanTool

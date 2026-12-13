@@ -64,7 +64,9 @@ class GetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         }
 
         $guidance = match (true) {
-            $status['awaits_stage_follow_up_approval'] => sprintf('The plan sent its %d messages and ended, and follow-up is off for this lead since then. Ask the person whether the regular follow-up should continue; if they agree, call set_lead_follow_up_enabled with enabled=true.', $status['attempts_sent']),
+            $status['awaits_stage_follow_up_approval'] && $status['stage_follow_up_approval_asked_at'] === null => sprintf('The plan sent its %d messages and ended, and follow-up is off for this lead since then. Ask the person whether the regular follow-up should continue, then call set_lead_follow_up_enabled: enabled=true if they want it to continue, enabled=false if they want it to stay off.', $status['attempts_sent']),
+            $status['awaits_stage_follow_up_approval'] => sprintf('The plan sent its %d messages and ended, and follow-up is off for this lead since then. The person was asked whether the regular follow-up should continue and has not answered. When they answer, call set_lead_follow_up_enabled: enabled=true if they want it to continue, enabled=false if they want it to stay off.', $status['attempts_sent']),
+            $status['stage_follow_up_approval'] === LeadFollowUpPlanService::APPROVAL_DECLINED => sprintf('The plan sent its %d messages and ended, and the person chose to keep follow-up off for this lead. Do not ask again; set_lead_follow_up_enabled with enabled=true switches it back on if they change their mind.', $status['attempts_sent']),
             ! $status['is_active'] => sprintf('The last plan ended (%s) after %d of %d messages.', $status['done_reason'], $status['attempts_sent'], $status['max_attempts']),
             $status['paused_reason'] !== null => sprintf('The plan is paused (%s): %d of %d sent. It resumes when that is switched back on.', $status['paused_reason'], $status['attempts_sent'], $status['max_attempts']),
             default => sprintf('The plan is running: %d of %d sent, next one due %s.', $status['attempts_sent'], $status['max_attempts'], $status['next_due_at']),
