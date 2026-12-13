@@ -4,22 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Stubs\Intelligence;
 
-use NeuronAI\Chat\Messages\AssistantMessage;
-use NeuronAI\Providers\AIProviderInterface;
-use NeuronAI\Testing\FakeAIProvider;
-use Override;
+use Tests\Stubs\Intelligence\Concerns\RunsOffline;
 
 /**
  * Neuron's own fake provider streams its queued replies in chunks, tool calls included, which the
- * Kanvas fakes do not.
+ * Kanvas fakes do not. History stays in memory.
  */
-class StreamingNeuronAgentStub extends CapturingNeuronAgentStub
+class StreamingNeuronAgentStub extends TranscriptNeuronAgentStub
 {
-    public ?FakeAIProvider $streamingProvider = null;
-
-    #[Override]
-    protected function provider(): AIProviderInterface
-    {
-        return $this->streamingProvider ??= new FakeAIProvider(new AssistantMessage('ok'));
-    }
+    use RunsOffline;
 }

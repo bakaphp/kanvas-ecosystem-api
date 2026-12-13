@@ -163,18 +163,26 @@ class ConversationMessageStore extends KanvasMessageStore
 
     private static function modelContent(object $row): ?string
     {
-        $meta = is_string($row->meta ?? null) ? json_decode($row->meta, true) : null;
-        $content = is_array($meta) ? ($meta[self::MODEL_CONTENT] ?? null) : null;
+        $content = self::meta($row)[self::MODEL_CONTENT] ?? null;
 
         return is_string($content) ? $content : null;
     }
 
-    private static function asStoredRow(Message $message, object $row): Message
+    /**
+     * Not decodeJsonArray(): that helper re-indexes to a list, and meta is keyed.
+     *
+     * @return array<string, mixed>
+     */
+    private static function meta(object $row): array
     {
-        // Decoded here, not through decodeJsonArray(): that helper re-indexes to a list and the flags are keyed.
         $meta = is_string($row->meta ?? null) ? json_decode($row->meta, true) : null;
 
-        foreach ((array) ($meta['__meta'] ?? []) as $key => $value) {
+        return is_array($meta) ? $meta : [];
+    }
+
+    private static function asStoredRow(Message $message, object $row): Message
+    {
+        foreach ((array) (self::meta($row)['__meta'] ?? []) as $key => $value) {
             $message->addMetadata((string) $key, $value);
         }
 
@@ -395,18 +403,29 @@ class ConversationMessageStore extends KanvasMessageStore
      */
     public static function replaceReplyContent(Message $reply, string $content): void
     {
-        DB::connection(self::CONNECTION)
+        self::assistantRow($reply)->update([
+            'content' => $content,
+            'steps' => json_encode(ConversationStepsHelper::forRow(MessageRole::ASSISTANT->value, $content, [], [])),
+            'meta->' . self::MODEL_CONTENT => (string) $reply->getContent(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    /**
+     * A draft the turn's correction replaced was never shown, so it is kept private like the correction itself.
+     * The model still reads both: the corrected reply only makes sense after them.
+     */
+    public static function hideReply(Message $reply): void
+    {
+        self::assistantRow($reply)->update(['is_public' => 0, 'updated_at' => now()]);
+    }
+
+    private static function assistantRow(Message $reply): Builder
+    {
+        return DB::connection(self::CONNECTION)
             ->table(self::TABLE_MESSAGES)
             ->where('id', self::bareId($reply->getId()))
-            ->where('role', MessageRole::ASSISTANT->value)
-            ->update([
-                'content' => $content,
-                'steps' => json_encode(
-                    ConversationStepsHelper::forRow(MessageRole::ASSISTANT->value, $content, [], [])
-                ),
-                'meta->' . self::MODEL_CONTENT => (string) $reply->getContent(),
-                'updated_at' => now(),
-            ]);
+            ->where('role', MessageRole::ASSISTANT->value);
     }
 
     /**

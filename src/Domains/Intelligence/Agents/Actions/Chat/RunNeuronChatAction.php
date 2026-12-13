@@ -325,6 +325,10 @@ class RunNeuronChatAction
             $retried = $this->retryWithCorrection($correction);
 
             if ($retried !== null) {
+                if ($selfRecords) {
+                    ConversationMessageStore::hideReply($responseMessage);
+                }
+
                 $responseMessage = $retried->getMessage() ?? new AssistantMessage('');
                 [$retryCalls, $retryResults, $retryUsage] = $this->extractTurnTelemetry($retried, $responseMessage);
                 $toolCalls = [...$toolCalls, ...$retryCalls];

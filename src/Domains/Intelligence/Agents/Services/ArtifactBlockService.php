@@ -84,9 +84,8 @@ class ArtifactBlockService
      * this turn. A model writing one by hand can show a record that does not exist: an "AR Invoice Created" card for
      * an invoice id no tool ever returned, in a turn that called no tool, and the person then asked for its PDF.
      * `render_artifact` returns the exact block it validated, so any other block is the model's own. When one is
-     * removed the reply says so, so the prose around it is not read as done. A display card the model typed (a table
-     * of the products a tool just listed) stays: removing it cost the reader the data while the same figures in prose
-     * would have passed.
+     * removed the reply says so, so the prose around it is not read as done. A display card the model typed stays:
+     * removing it costs the reader the data, and the same figures written as prose pass.
      *
      * Compared as decoded JSON, so a block pasted with different whitespace still counts as the tool's.
      *

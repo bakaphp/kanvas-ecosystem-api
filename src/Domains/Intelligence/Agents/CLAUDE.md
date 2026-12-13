@@ -1035,7 +1035,9 @@ one in prose.
 
 - **What was shown is what is saved.** On `ConversationMessageStore` the reply row is written before the
   checks run, so `ConversationMessageStore::replaceReplyContent()` writes the checked text over it.
-  Without it a reload showed the card the checks had removed.
+  Without it a reload showed the card the checks had removed. A draft the correction retry replaced is
+  set `is_public = 0` (`hideReply()`), like the correction turn itself: it was never shown, and it
+  names the record the correction was about.
 - **The model replays its own words** (`meta.model_content`), never the notice or a warning: a model
   writes its next reply in the shape of its past ones. Cards in them still replay as markers.
 

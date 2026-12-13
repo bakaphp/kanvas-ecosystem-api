@@ -165,7 +165,7 @@ final class RunNeuronChatStreamingTest extends TestCase
     private function handler(FakeAIProvider $provider): StreamingNeuronAgentStub
     {
         $handler = new StreamingNeuronAgentStub();
-        $handler->streamingProvider = $provider;
+        $handler->fakeProvider = $provider;
         $handler->setConfiguration(agent: $this->agent, user: auth()->user());
 
         return $handler;

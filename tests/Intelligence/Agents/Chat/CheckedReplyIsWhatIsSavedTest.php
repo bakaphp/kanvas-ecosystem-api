@@ -16,18 +16,21 @@ use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Testing\FakeAIProvider;
+use Tests\Stubs\Intelligence\FabricatingNeuronAgentStub;
 use Tests\Stubs\Intelligence\TranscriptNeuronAgentStub;
 use Tests\TestCase;
 
 /**
- * The chat shows the checked reply live and reloads the saved row. The row used to keep the model's own text,
- * so a card the checks removed came back on refresh, the fake-invoice card included.
+ * The chat shows the checked reply live and reloads the saved row; when they differ, a card or a draft the
+ * checks removed comes back on refresh.
  */
 final class CheckedReplyIsWhatIsSavedTest extends TestCase
 {
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [null, 'intelligence'];
+
+    private Agent $agent;
 
     private const string INVOICE_CARD = '{"version":1,"component":"entity","title":"AR Invoice Created",'
         . '"props":{"id":23026,"type":"deal","title":"Invoice #23026","fields":[{"key":"Status","value":"Draft"}]}}';
@@ -77,9 +80,33 @@ final class CheckedReplyIsWhatIsSavedTest extends TestCase
         $this->assertContains("Here it is.\n\n[card shown: AR Invoice Created #23026]", $replayed);
     }
 
-    private Agent $agent;
+    /** The person was shown only the corrected reply; the rejected draft named an invoice that never existed. */
+    public function testADraftTheCorrectionReplacedIsNotShownAfterAReload(): void
+    {
+        $threadId = (string) Str::uuid();
 
-    private function runTurn(string $modelReply, string $threadId): string
+        $live = $this->runTurn(
+            [FabricatingNeuronAgentStub::REPLY, FabricatingNeuronAgentStub::CORRECTED],
+            $threadId,
+        );
+
+        $this->assertSame(FabricatingNeuronAgentStub::CORRECTED, $live);
+
+        $shown = DB::connection('intelligence')
+            ->table('agent_conversation_messages')
+            ->where('conversation_id', $this->store()->conversationId($threadId))
+            ->where('role', 'assistant')
+            ->where('is_public', 1)
+            ->pluck('content')
+            ->all();
+
+        $this->assertSame([FabricatingNeuronAgentStub::CORRECTED], $shown);
+    }
+
+    /**
+     * @param string|list<string> $modelReplies
+     */
+    private function runTurn(string|array $modelReplies, string $threadId): string
     {
         $app = app(Apps::class);
         $user = auth()->user();
@@ -96,7 +123,10 @@ final class CheckedReplyIsWhatIsSavedTest extends TestCase
             ]);
 
         $handler = new TranscriptNeuronAgentStub();
-        $handler->fakeProvider = new FakeAIProvider(new AssistantMessage($modelReply));
+        $handler->fakeProvider = new FakeAIProvider(...array_map(
+            static fn (string $reply): AssistantMessage => new AssistantMessage($reply),
+            (array) $modelReplies,
+        ));
         $handler->setConfiguration(agent: $this->agent, user: $user);
         $handler->setThreadId($threadId);
 

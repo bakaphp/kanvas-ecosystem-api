@@ -176,10 +176,8 @@ enum ArtifactComponentEnum: string
     }
 
     /**
-     * A card that opens a record by id or sends a message for the person. Only these must come from
-     * render_artifact: one the model typed can point at a record that does not exist, or put a button in
-     * front of an action it cannot do. A table or a chart it typed shows data, and an id written in it is
-     * checked like one written in prose.
+     * Opens a record by id or sends a message for the person, so a typed one can point at a record that does
+     * not exist (ArtifactBlockService::stripUnissuedBlocks()).
      */
     public function pointsAtRecords(): bool
     {
