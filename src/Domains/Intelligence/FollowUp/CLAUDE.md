@@ -270,7 +270,8 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   not read as an unanswered question. A yes given only on the lead view toggle is not stored, so that case
   still reads pending after a later switch-off. The three writers of the ended plan (asked, yes, no)
   go through `updateEndedPlan()`: a fresh read under one lock per lead, since the field is rewritten
-  whole. The agent that asks is `Session::answeringOn($channel)`, the same pick as the activity that
+  whole. Ending a plan takes the same lock (`LeadFollowUpPlanService::end()`), and the asked mark
+  only lands on the plan the question was about (`isSamePlanAs()`). The agent that asks is `Session::answeringOn($channel)`, the same pick as the activity that
   answers on the channel; it still needs the follow-up tools to act on the answer, and a "yes" on a
   stage with no follow-up of its own is reported with `regular_follow_up_blocked_by`. A new plan replaces the ended one and with it the marks.
 - **The pipeline keeps walking while a plan runs.** The plan flags `started_stage_id` and keeps

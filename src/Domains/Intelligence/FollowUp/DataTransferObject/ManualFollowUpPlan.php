@@ -160,6 +160,21 @@ final readonly class ManualFollowUpPlan
         return new self(...[...get_object_vars($this), 'stageClockAt' => $stageClockAt]);
     }
 
+    /**
+     * A lead keeps one ended plan at a time, with no id of its own: who set it, when, and when it
+     * ended tell one plan from the next.
+     */
+    public function isSamePlanAs(self $other): bool
+    {
+        $identity = fn (self $plan): array => [
+            $plan->setByUsersId,
+            $plan->setAt->toIso8601String(),
+            $plan->doneAt?->toIso8601String(),
+        ];
+
+        return $identity($this) === $identity($other);
+    }
+
     public function withApprovalAsked(Carbon $askedAt, ?int $messageId): self
     {
         return new self(...[...get_object_vars($this), 'approvalAskedAt' => $askedAt, 'approvalMessageId' => $messageId]);

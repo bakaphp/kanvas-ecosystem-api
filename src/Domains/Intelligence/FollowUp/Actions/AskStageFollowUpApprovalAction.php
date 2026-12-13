@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use Throwable;
 
 /**
  * A plan that sent all its messages: the lead's assistant asks the person who set it, on the lead's
@@ -84,7 +85,12 @@ final class AskStageFollowUpApprovalAction
         // On the person too: their history and an agent's rollup are read by person, not by lead.
         $message->addLeadAndPerson($this->lead);
 
-        new LeadFollowUpPlanService()->markStageFollowUpAsked($this->lead, $message->getId());
+        // The question is out either way: a mark that fails must not hide it from the caller.
+        try {
+            new LeadFollowUpPlanService()->markStageFollowUpAsked($this->lead, $this->plan, $message->getId());
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         return $message;
     }
