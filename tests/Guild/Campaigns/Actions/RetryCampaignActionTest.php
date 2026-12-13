@@ -44,8 +44,11 @@ final class RetryCampaignActionTest extends TestCase
         return $campaign;
     }
 
-    private function recipient(Campaign $campaign, CampaignRecipientStatusEnum $status, ?int $peopleId = null): CampaignRecipient
-    {
+    private function recipient(
+        Campaign $campaign,
+        CampaignRecipientStatusEnum $status,
+        ?int $peopleId = null
+    ): CampaignRecipient {
         $recipient = CampaignRecipient::pending($campaign, leadId: null, peopleId: $peopleId);
         $recipient->status = $status->value;
         $recipient->saveOrFail();
@@ -56,8 +59,11 @@ final class RetryCampaignActionTest extends TestCase
     /**
      * A failed recipient whose send reached the ledger, with the delivery left in the given state.
      */
-    private function failedWithDelivery(Campaign $campaign, DeliveryStatusEnum $deliveryStatus, string $number): CampaignRecipient
-    {
+    private function failedWithDelivery(
+        Campaign $campaign,
+        DeliveryStatusEnum $deliveryStatus,
+        string $number
+    ): CampaignRecipient {
         $person = $this->personWithCellphone($number);
         $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED, $person->getId());
 
@@ -156,5 +162,25 @@ final class RetryCampaignActionTest extends TestCase
         $campaign->refresh();
         $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
         $this->assertSame(1, $campaign->failed_count);
+    }
+
+    public function testAScheduledLaunchThatNeverQueuedKeepsItsSendTime(): void
+    {
+        Queue::fake();
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $campaign->scheduled_at = now()->addDay();
+        $campaign->saveOrFail();
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'not_queued';
+        $recipient->saveOrFail();
+
+        new RetryCampaignAction($campaign)->execute();
+
+        $this->assertSame(CampaignStatusEnum::SCHEDULED->value, $campaign->refresh()->status);
+        Queue::assertPushed(
+            ProcessLeadCampaignJob::class,
+            fn (ProcessLeadCampaignJob $job): bool => $job->delay !== null
+                && $campaign->scheduled_at->equalTo($job->delay)
+        );
     }
 }

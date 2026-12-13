@@ -59,7 +59,7 @@ trait TakesCampaignRecipients
         return CampaignDraft::peopleFromInput([
             'people_ids' => $peopleIds,
             'people' => array_map(
-                static fn (mixed $row): array => is_array($row) ? ['people_id' => $row['person_id'] ?? 0, ...$row] : [],
+                static fn (mixed $row): array => is_array($row) ? [...$row, 'people_id' => $row['person_id'] ?? 0] : [],
                 $recipients,
             ),
         ]);

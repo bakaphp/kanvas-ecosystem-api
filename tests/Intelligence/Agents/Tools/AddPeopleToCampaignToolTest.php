@@ -159,4 +159,28 @@ class AddPeopleToCampaignToolTest extends TestCase
         $this->assertSame($withFile->getId(), (int) $row->peoples_id);
         $this->assertSame(['https://x.test/PA1.pdf'], $row->attachment_urls);
     }
+
+    public function testARowsDeclaredPersonWinsOverAStrayPeopleId(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->scheduledCampaign($company);
+        $declared = $this->freshPerson($company);
+        $declared->addEmail('declared-' . uniqid() . '@example.com');
+        $stray = $this->freshPerson($company);
+        $stray->addEmail('stray-' . uniqid() . '@example.com');
+
+        $result = $this->tool($company)->__invoke(
+            campaign_id: $campaign->getId(),
+            recipients: [[
+                'person_id' => $declared->getId(),
+                'people_id' => $stray->getId(),
+                'attachment_urls' => 'https://x.test/declared.pdf',
+            ]],
+        );
+
+        $this->assertSame(1, $result['added']);
+        $row = $campaign->recipients()->firstOrFail();
+        $this->assertSame($declared->getId(), (int) $row->peoples_id);
+        $this->assertSame(['https://x.test/declared.pdf'], $row->attachment_urls);
+    }
 }

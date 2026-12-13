@@ -59,7 +59,10 @@ a job for a finished campaign does nothing), and an append re-checks `canAddTo()
 jobs on one campaign never run together (`WithoutOverlapping`): the later one is released and runs
 after, never dropped, or a retry committed while the first was finishing would lose its rows; it waits by
 `retryUntil()`, not by a try count, counted from the send time (Laravel checks it before the first run). A launch whose job never reached the queue is filed `failed` with
-recipients `not_queued` (unless a cancel committed first), which a retry sends.
+recipients `not_queued` (unless a cancel committed first), which a retry sends. A job that dies for good
+(past `retryUntil()` before it ever ran, or out of exceptions) does the same from its `failed()` hook,
+reason `job_failed`; both go through `Campaign::failPendingRecipients()`. A retry of a campaign whose
+`scheduled_at` is still ahead goes back to `scheduled`, its job delayed to that time.
 
 A lead send the ledger filed as failed returns `success: false` instead of throwing
 (`SendMessageToLeadAction`); the job marks that recipient `failed`, never `sent`, or retry would never

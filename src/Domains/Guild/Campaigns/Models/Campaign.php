@@ -11,6 +11,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
+use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Models\BaseModel;
 use Override;
 
@@ -106,5 +107,32 @@ class Campaign extends BaseModel
             + (int) ($byStatus[CampaignRecipientStatusEnum::OPENED->value] ?? 0);
         $this->failed_count = (int) ($byStatus[CampaignRecipientStatusEnum::FAILED->value] ?? 0);
         $this->skipped_count = (int) ($byStatus[CampaignRecipientStatusEnum::SKIPPED->value] ?? 0);
+    }
+
+    /**
+     * Nothing is left to send the pending recipients (the job never reached the queue, or died before
+     * it could run). Filed failed with the reason, the campaign is one a retry can take; left
+     * `scheduled` or `sending` it would wait forever. Only from those states, under the row lock: a
+     * cancel or a finished run that committed first already settled the recipients.
+     */
+    public function failPendingRecipients(string $reason): void
+    {
+        $this->getConnection()->transaction(function () use ($reason): void {
+            /** @var self $locked */
+            $locked = self::query()->whereKey($this->getId())->lockForUpdate()->firstOrFail();
+            $waiting = [CampaignStatusEnum::SCHEDULED->value, CampaignStatusEnum::SENDING->value];
+            if (! in_array($locked->status, $waiting, true)) {
+                return;
+            }
+
+            $locked->recipients()
+                ->where('status', CampaignRecipientStatusEnum::PENDING->value)
+                ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => $reason]);
+
+            $locked->syncCounts();
+            $locked->status = CampaignStatusEnum::FAILED->value;
+            $locked->saveOrFail();
+        });
+        $this->refresh();
     }
 }
