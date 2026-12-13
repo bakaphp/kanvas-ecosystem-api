@@ -164,6 +164,9 @@ class FollowUpLeadPlanActionTest extends TestCase
         $this->assertTrue($payload['from_ia']);
         $this->assertSame($assistant->getId(), $payload['agent_id']);
         $this->assertNotEmpty($payload['session_id']);
+        $linked = $question->entities()->map(fn ($entity): string => $entity::class . ':' . $entity->getId())->all();
+        $this->assertContains(Lead::class . ':' . $lead->getId(), $linked);
+        $this->assertContains(People::class . ':' . $lead->people_id, $linked, 'The question is on the person as well as the lead.');
         $this->assertStringContainsString('Should the regular follow-up continue', $payload['content']);
         $this->assertStringNotContainsString('kanvas-artifact', $payload['content'], 'A client that draws no artifacts must not show JSON.');
 

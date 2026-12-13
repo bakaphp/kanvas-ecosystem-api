@@ -81,9 +81,11 @@ final class AskStageFollowUpApprovalAction
             ],
             verb: LeadMessageTypeEnum::AI_ASSIST->value,
             title: 'Continue the regular follow-up?',
-            entity: $this->lead,
             sessionId: $session->uuid,
         )->execute();
+
+        // On the person too: their history and an agent's rollup are read by person, not by lead.
+        $message->addLeadAndPerson($this->lead);
 
         $this->lead->setLastFollowUpPlan($this->plan->withApprovalAsked(Carbon::now(), $message->getId()));
 
