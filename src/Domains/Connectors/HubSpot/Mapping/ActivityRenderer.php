@@ -79,6 +79,23 @@ final class ActivityRenderer
         return $body === '' ? $headline : $headline . "\n\n" . $body;
     }
 
+    /**
+     * When the activity happened in HubSpot (`hs_timestamp`), which HubSpot sends as an ISO date or as
+     * epoch milliseconds depending on the API.
+     *
+     * @param array<string, mixed> $properties
+     */
+    public static function occurredAt(array $properties): ?Carbon
+    {
+        $value = trim((string) ($properties['hs_timestamp'] ?? ''));
+
+        if ($value === '') {
+            return null;
+        }
+
+        return ctype_digit($value) ? Carbon::createFromTimestampMs((int) $value) : Carbon::parse($value);
+    }
+
     private static function duration(string $milliseconds): string
     {
         if (! is_numeric($milliseconds) || (int) $milliseconds <= 0) {

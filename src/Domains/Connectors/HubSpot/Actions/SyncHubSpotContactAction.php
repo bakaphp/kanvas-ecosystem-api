@@ -6,8 +6,10 @@ namespace Kanvas\Connectors\HubSpot\Actions;
 
 use Baka\Support\Str;
 use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
+use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 use Kanvas\Connectors\HubSpot\Exceptions\HubSpotApiException;
 use Kanvas\Connectors\HubSpot\Mapping\ContactProperties;
+use Kanvas\Connectors\HubSpot\Support\HubSpotAssociations;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnection;
 use Kanvas\Connectors\HubSpot\Support\HubSpotEvents;
 use Kanvas\Connectors\HubSpot\Support\HubSpotLink;
@@ -22,6 +24,7 @@ use Kanvas\Guild\Customers\Models\Address as AddressModel;
 use Kanvas\Guild\Customers\Models\Contact as ContactModel;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
+use Kanvas\Guild\Organizations\Models\Organization;
 use Spatie\LaravelData\DataCollection;
 
 /**
@@ -62,7 +65,12 @@ final class SyncHubSpotContactAction
             return null;
         }
 
-        $people = $this->repointMerged() ?? $people;
+        $people = $this->connection->links()->repointMerged(
+            People::class,
+            CustomFieldEnum::CONTACT_ID,
+            $this->events,
+            $this->contactId
+        );
 
         try {
             $contact = $this->connection->client->get('/crm/v3/objects/contacts/' . rawurlencode($this->contactId), [
@@ -97,38 +105,48 @@ final class SyncHubSpotContactAction
 
         $this->connection->links()->set($people, CustomFieldEnum::CONTACT_ID, $this->contactId);
         HubSpotPushedState::write($people, CustomFieldEnum::CONTACT_PUSHED, $properties);
+        $this->joinOrganizations($people);
 
         return $people;
+    }
+
+    /**
+     * The person joins the organization of each company the contact is on, syncing a company that has
+     * none yet. Only ever added: leaving a company in HubSpot doesn't take the person out.
+     */
+    private function joinOrganizations(People $people): void
+    {
+        if (! $this->connection->readsCompanies()) {
+            return;
+        }
+
+        try {
+            $companyIds = HubSpotAssociations::ids(
+                $this->connection->client,
+                ObjectTypeEnum::CONTACT,
+                $this->contactId,
+                ObjectTypeEnum::COMPANY
+            );
+
+            foreach ($companyIds as $companyId) {
+                $organization = $this->connection->links()
+                    ->find(Organization::class, CustomFieldEnum::COMPANY_ID, $companyId)
+                    ?? new SyncHubSpotCompanyAction($this->connection, $companyId)->execute();
+
+                if (HubSpotLink::isLive($organization)) {
+                    $organization->addPeople($people);
+                }
+            }
+        } catch (HubSpotApiException $e) {
+            if ($e->status !== 403) {
+                throw $e;
+            }
+        }
     }
 
     private function linked(string $contactId): ?People
     {
         return $this->connection->links()->find(People::class, CustomFieldEnum::CONTACT_ID, $contactId);
-    }
-
-    /**
-     * A merge leaves one contact: the person linked to a merged-away contact moves to the survivor.
-     */
-    private function repointMerged(): ?People
-    {
-        $merge = HubSpotEvents::first($this->events, 'merge');
-
-        if ($merge === null) {
-            return null;
-        }
-
-        $survivor = null;
-
-        foreach ((array) ($merge['mergedObjectIds'] ?? []) as $mergedId) {
-            $people = $this->linked((string) $mergedId);
-
-            if ($people instanceof People && $survivor === null) {
-                $this->connection->links()->set($people, CustomFieldEnum::CONTACT_ID, $this->contactId);
-                $survivor = $people;
-            }
-        }
-
-        return $survivor;
     }
 
     /**

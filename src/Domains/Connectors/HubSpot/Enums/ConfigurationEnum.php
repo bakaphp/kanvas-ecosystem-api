@@ -40,6 +40,7 @@ enum ConfigurationEnum: string
     case CLIENT_ID = 'hubspot_client_id';
     case CLIENT_SECRET = 'hubspot_client_secret';
     case APP_SCOPES = 'hubspot_app_scopes';
+    case APP_OPTIONAL_SCOPES = 'hubspot_app_optional_scopes';
 
     /**
      * Everything a connection writes on the company, which a disconnect removes.
@@ -68,6 +69,7 @@ enum ConfigurationEnum: string
             self::CLIENT_ID => 'client_id',
             self::CLIENT_SECRET => 'client_secret',
             self::APP_SCOPES => 'scopes',
+            self::APP_OPTIONAL_SCOPES => 'optional_scopes',
             default => throw new LogicException($this->value . ' has no server default.'),
         };
     }

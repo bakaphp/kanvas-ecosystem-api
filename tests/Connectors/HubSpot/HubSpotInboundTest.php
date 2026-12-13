@@ -143,6 +143,43 @@ final class HubSpotInboundTest extends TestCase
         $this->assertSame(['2', '3'], array_column($objects, 'id'));
     }
 
+    public function test_a_merge_moves_the_merged_contacts_person_onto_an_unlinked_survivor(): void
+    {
+        $merged = $this->linkedPerson('3');
+        $this->fakeContact(['email' => 'rosa-' . uniqid() . '@example.test']);
+
+        $person = new SyncHubSpotContactAction($this->hubSpotConnection(), '8', [$this->contactMerge()])->execute();
+
+        $this->assertSame($merged->getId(), $person->getId());
+        $this->assertSame('8', $this->links()->objectId($merged->refresh(), CustomFieldEnum::CONTACT_ID));
+    }
+
+    public function test_a_merge_into_a_contact_already_linked_keeps_its_person_and_links_no_second_one(): void
+    {
+        $survivor = $this->linkedPerson('8');
+        $merged = $this->linkedPerson('3');
+        $this->fakeContact(['email' => 'rosa-' . uniqid() . '@example.test']);
+
+        $person = new SyncHubSpotContactAction($this->hubSpotConnection(), '8', [$this->contactMerge()])->execute();
+
+        $this->assertSame($survivor->getId(), $person->getId());
+        $this->assertSame('3', $this->links()->objectId($merged->refresh(), CustomFieldEnum::CONTACT_ID));
+    }
+
+    public function test_an_association_change_syncs_the_record_the_association_starts_from(): void
+    {
+        $objects = HubSpotEvents::byObject([
+            ['subscriptionType' => 'deal.associationChange', 'associationType' => 'DEAL_TO_CONTACT', 'fromObjectId' => 901, 'toObjectId' => 8],
+            ['subscriptionType' => 'company.associationChange', 'associationType' => 'COMPANY_TO_CONTACT', 'fromObjectId' => 31, 'toObjectId' => 8],
+            ['subscriptionType' => 'deal.associationChange', 'associationType' => 'CONTACT_TO_DEAL', 'fromObjectId' => 8, 'toObjectId' => 901],
+        ], '777');
+
+        $this->assertSame(
+            [[ObjectTypeEnum::DEAL, '901'], [ObjectTypeEnum::COMPANY, '31']],
+            array_map(fn (array $object): array => [$object['type'], $object['id']], $objects)
+        );
+    }
+
     public function test_a_deal_becomes_a_lead_whose_person_is_the_lowest_contact_and_the_rest_participants(): void
     {
         $this->fakeDeal(stage: 'closedwon', contacts: ['12', '7'], closeDate: '2026-11-30T10:00:00Z');
@@ -291,6 +328,25 @@ final class HubSpotInboundTest extends TestCase
         $this->fakeHubSpot([]);
         $this->assertSame('8', new PushContactAction($person, $this->hubSpotConnection()->client)->execute());
         Http::assertNothingSent();
+    }
+
+    private function linkedPerson(string $contactId): People
+    {
+        $person = People::factory()
+            ->withAppId($this->kanvasApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create();
+        $this->links()->set($person, CustomFieldEnum::CONTACT_ID, $contactId);
+
+        return $person;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function contactMerge(): array
+    {
+        return ['subscriptionType' => 'contact.merge', 'objectId' => 8, 'primaryObjectId' => 8, 'mergedObjectIds' => [3]];
     }
 
     /**

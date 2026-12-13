@@ -6,10 +6,10 @@ namespace Kanvas\Connectors\HubSpot\Importers;
 
 use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotDealAction;
 use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
+use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnection;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
-use Kanvas\Workflow\Integrations\Imports\Importers\ChunkedImporter;
 use Kanvas\Workflow\Integrations\Imports\Models\IntegrationImport;
 use Override;
 
@@ -18,24 +18,19 @@ use Override;
  * isn't in HubSpot yet (counted as updated) instead of creating a second one, so a lead the customer
  * already had in both systems ends up linked, not duplicated.
  */
-final class HubSpotDealsImporter extends ChunkedImporter
+final class HubSpotDealsImporter extends HubSpotObjectsImporter
 {
     #[Override]
-    public function list(array $options): array
+    protected function objectType(): ObjectTypeEnum
     {
-        $deals = HubSpotConnection::of($this->integrationCompany)
-            ->client
-            ->all('/crm/v3/objects/deals', ['properties' => 'hs_object_id']);
-
-        return array_map(fn (array $deal): string => (string) $deal['id'], $deals);
+        return ObjectTypeEnum::DEAL;
     }
 
     #[Override]
-    public function importOne(mixed $item, array $options): ImportOutcomeEnum
+    protected function importObject(HubSpotConnection $connection, string $objectId): ImportOutcomeEnum
     {
-        $connection = HubSpotConnection::of($this->integrationCompany);
-        $known = $connection->links()->find(Lead::class, CustomFieldEnum::DEAL_ID, (string) $item);
-        $lead = new SyncHubSpotDealAction($connection, (string) $item, matchExisting: true)->execute();
+        $known = $connection->links()->find(Lead::class, CustomFieldEnum::DEAL_ID, $objectId);
+        $lead = new SyncHubSpotDealAction($connection, $objectId, matchExisting: true)->execute();
 
         return match (true) {
             $lead === null => ImportOutcomeEnum::SKIPPED,

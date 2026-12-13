@@ -30,7 +30,7 @@ final class HubSpotEvents
 
         foreach ($events as $event) {
             $type = ObjectTypeEnum::fromEvent($event);
-            $id = (string) ($event['primaryObjectId'] ?? $event['objectId'] ?? '');
+            $id = self::objectId($event);
 
             if ($type === null || $id === '' || self::isOwnWrite($event, $appId)) {
                 continue;
@@ -92,6 +92,26 @@ final class HubSpotEvents
         }
 
         return null;
+    }
+
+    /**
+     * An association change names no `objectId`: the record it belongs to is `fromObjectId`, when the
+     * association starts from the subscription's object (`DEAL_TO_CONTACT` on `deal.associationChange`).
+     *
+     * @param array<string, mixed> $event
+     */
+    private static function objectId(array $event): string
+    {
+        if (! isset($event['fromObjectId'])) {
+            return (string) ($event['primaryObjectId'] ?? $event['objectId'] ?? '');
+        }
+
+        $object = strtoupper((string) strstr((string) ($event['subscriptionType'] ?? ''), '.', true));
+        $association = strtoupper((string) ($event['associationType'] ?? ''));
+
+        $startsFromObject = $object !== '' && str_starts_with($association, $object . '_TO_');
+
+        return $startsFromObject ? (string) $event['fromObjectId'] : '';
     }
 
     /**

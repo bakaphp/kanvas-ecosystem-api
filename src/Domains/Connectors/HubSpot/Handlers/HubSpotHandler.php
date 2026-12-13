@@ -15,6 +15,7 @@ use Kanvas\Connectors\HubSpot\Activities\PushNoteActivity;
 use Kanvas\Connectors\HubSpot\Enums\ConfigurationEnum;
 use Kanvas\Connectors\HubSpot\Enums\ConnectionConfigEnum;
 use Kanvas\Connectors\HubSpot\Enums\SyncStateEnum;
+use Kanvas\Connectors\HubSpot\Importers\HubSpotCompaniesImporter;
 use Kanvas\Connectors\HubSpot\Importers\HubSpotContactsImporter;
 use Kanvas\Connectors\HubSpot\Importers\HubSpotDealsImporter;
 use Kanvas\Connectors\HubSpot\OAuth\HubSpotOAuthProvider;
@@ -182,6 +183,11 @@ class HubSpotHandler extends BaseIntegration
                 entity: 'contacts',
                 label: 'Contacts',
                 importer: HubSpotContactsImporter::class,
+            ),
+            new Importable(
+                entity: 'companies',
+                label: 'Companies',
+                importer: HubSpotCompaniesImporter::class,
             ),
         ];
     }
