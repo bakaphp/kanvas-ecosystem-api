@@ -258,7 +258,8 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   (`ArtifactBlockService`), never as a fence in `content`: SalesAssist draws no artifacts yet and would
   show the JSON. Picking an option sends its `message` as the person's own chat message, a whole
   sentence naming the lead, so a button and a typed answer reach the assistant the same way and both
-  end in `set_lead_follow_up_enabled`. A lead with no AI Assist channel gets the database notification
+  end in `set_lead_follow_up_enabled`. The question is linked to the lead and to its person
+  (`Message::addLeadAndPerson()`). A lead with no AI Assist channel gets the database notification
   only. `lead.follow_up.approval.requested` records which (`asked_on`).
 - **The answer.** `LeadFollowUpPlanService::stageFollowUpApproval()`: `none`, `pending`, `approved`,
   `declined` (also on `Lead.followUpPlan.stage_follow_up_approval`). Approved is follow-up being on
