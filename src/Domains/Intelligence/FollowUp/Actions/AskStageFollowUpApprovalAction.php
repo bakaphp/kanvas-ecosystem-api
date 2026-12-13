@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\FollowUp\Actions;
 
-use Illuminate\Support\Carbon;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\AskUserForDecisionAction;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
+use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Models\Channel;
@@ -42,18 +42,15 @@ final class AskStageFollowUpApprovalAction
             ->where('slug', SessionChannelService::createChannelSlug('ai-assist', (string) $this->lead->getId()))
             ->first();
 
-        $session = $channel === null ? null : Session::query()
-            ->where('channel_id', $channel->getId())
-            ->orderByDesc('id')
-            ->first();
+        // The same pick as the activity that answers on the channel: whoever asks is who reads the answer.
+        $session = $channel === null ? null : Session::query()->answeringOn($channel)->first();
         $agent = $session?->agent;
 
         if ($channel === null || $agent === null) {
             return null;
         }
 
-        // The question is rendered as markdown, which lets raw HTML through.
-        $name = e(trim((string) $this->lead->title) ?: 'lead ' . $this->lead->getId());
+        $name = trim((string) $this->lead->title) ?: 'lead ' . $this->lead->getId();
         $leadId = $this->lead->getId();
 
         $message = new AskUserForDecisionAction(
@@ -87,7 +84,7 @@ final class AskStageFollowUpApprovalAction
         // On the person too: their history and an agent's rollup are read by person, not by lead.
         $message->addLeadAndPerson($this->lead);
 
-        $this->lead->setLastFollowUpPlan($this->plan->withApprovalAsked(Carbon::now(), $message->getId()));
+        new LeadFollowUpPlanService()->markStageFollowUpAsked($this->lead, $message->getId());
 
         return $message;
     }

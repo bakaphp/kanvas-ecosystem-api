@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Auth\Actions\RegisterUsersAppAction;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
@@ -149,7 +150,14 @@ class FollowUpLeadPlanActionTest extends TestCase
         $lead = $this->seedLead(stageConfig: null);
         $this->setPlan($lead, maxAttempts: 1);
         $this->seedSession($lead);
+        $lead->title = 'Ana [Open](javascript:alert(1)) <b>Perez</b>';
+        $lead->saveOrFail();
         $assistant = $this->seedFollowUpAgent();
+        $assistantUser = Users::factory()->create();
+        new RegisterUsersAppAction($assistantUser, $this->testApp)->execute((string) $assistantUser->password);
+        $assistant->user_id = $assistantUser->getId();
+        $assistant->saveOrFail();
+        $this->seedAiAssistChannel($lead, $this->seedFollowUpAgent());
         $aiAssist = $this->seedAiAssistChannel($lead, $assistant);
 
         $this->followUp($lead);
@@ -163,6 +171,9 @@ class FollowUpLeadPlanActionTest extends TestCase
         $this->assertTrue($aiAssist->messages()->where('messages.id', $question->getId())->exists());
         $this->assertTrue($payload['from_ia']);
         $this->assertSame($assistant->getId(), $payload['agent_id']);
+        $this->assertSame($assistantUser->getId(), (int) $question->users_id, 'Written as the agent, not as the company AI user.');
+        $this->assertStringNotContainsString('javascript:', $payload['content']);
+        $this->assertStringNotContainsString('<b>', $payload['content']);
         $this->assertNotEmpty($payload['session_id']);
         $linked = $question->entities()->map(fn ($entity): string => $entity::class . ':' . $entity->getId())->all();
         $this->assertContains(Lead::class . ':' . $lead->getId(), $linked);

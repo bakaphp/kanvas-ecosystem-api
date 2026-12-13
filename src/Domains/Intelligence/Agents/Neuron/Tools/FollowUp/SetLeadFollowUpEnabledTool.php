@@ -98,12 +98,18 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        $currentlyEnabled = ! new LeadFollowUpEligibilityService()->aiFollowUpDisabled($lead);
+        $eligibility = new LeadFollowUpEligibilityService();
+        $awaitedApproval = $enabled && $plans->approveStageFollowUp($lead, $actorId);
+
+        $currentlyEnabled = ! $eligibility->aiFollowUpDisabled($lead);
         if ($currentlyEnabled === $enabled) {
-            return $this->noop($payload, guidance: $enabled ? 'Follow-up was already on for this lead.' : 'Follow-up was already off for this lead.');
+            return $this->noop($payload, guidance: match (true) {
+                $awaitedApproval => 'Follow-up was already on for this lead; the person\'s yes is recorded.',
+                $enabled => 'Follow-up was already on for this lead.',
+                default => 'Follow-up was already off for this lead.',
+            });
         }
 
-        $awaitedApproval = $enabled && $plans->approveStageFollowUp($lead, $actorId);
         $trigger = $enabled ? TriggersEnum::FOLLOW_UP_ON : TriggersEnum::FOLLOW_UP_OFF;
         new ApplyAiModeAction($lead, $trigger->value)->execute();
         $lead->emitLedgerEvent('lead.follow_up.toggled', payload: [
@@ -114,9 +120,23 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
         ]);
 
         if ($awaitedApproval) {
+            // On is not the same as sending: a plan can run on a stage with no follow-up of its own.
+            $lead->refresh();
+            $blockedBy = $eligibility->skipReason($lead, $eligibility->configFor($lead));
+
             return $this->ok(
-                [...$payload, 'stage_follow_up_approval' => LeadFollowUpPlanService::APPROVAL_APPROVED],
-                guidance: 'Approved: the regular follow-up continues for this lead from its current stage at the next hourly pass.'
+                [
+                    ...$payload,
+                    'stage_follow_up_approval' => LeadFollowUpPlanService::APPROVAL_APPROVED,
+                    'regular_follow_up_blocked_by' => $blockedBy,
+                ],
+                guidance: $blockedBy === null
+                    ? 'Approved: follow-up is on again and the regular follow-up applies to this lead from its current stage.'
+                    : sprintf(
+                        'Approved and follow-up is on again, but the regular follow-up will not send for this lead yet (%s). '
+                        . 'Tell the person that, do not promise a message.',
+                        $blockedBy
+                    )
             );
         }
 

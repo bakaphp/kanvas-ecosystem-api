@@ -267,8 +267,12 @@ filed on the channel it went through, `after-follow-up` workflow, `lead.follow_u
   ended plan: a "no" (`approval_declined_at`, `declineStageFollowUp()`), because follow-up was already
   off and the lead would otherwise read as still waiting, and a "yes" (`approval_approved_at`,
   `approveStageFollowUp()`), so follow-up going off again later (a sold lead, a person's "stop") does
-  not read as an unanswered question. A yes given on the lead view toggle is not stored, so that case
-  still reads pending after a later switch-off. A new plan replaces the ended one and with it the marks.
+  not read as an unanswered question. A yes given only on the lead view toggle is not stored, so that case
+  still reads pending after a later switch-off. The three writers of the ended plan (asked, yes, no)
+  go through `updateEndedPlan()`: a fresh read under one lock per lead, since the field is rewritten
+  whole. The agent that asks is `Session::answeringOn($channel)`, the same pick as the activity that
+  answers on the channel; it still needs the follow-up tools to act on the answer, and a "yes" on a
+  stage with no follow-up of its own is reported with `regular_follow_up_blocked_by`. A new plan replaces the ended one and with it the marks.
 - **The pipeline keeps walking while a plan runs.** The plan flags `started_stage_id` and keeps
   `stage_clock_at`, when the lead's current stage started waiting (the stage's `stage_entered_at` when
   the plan was set, then every stage change, written by `LeadObserver`). After each plan touch,
