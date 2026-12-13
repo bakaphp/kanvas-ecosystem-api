@@ -106,4 +106,21 @@ class AddRecipientsToCampaignActionTest extends TestCase
             ['people_id' => $this->person($company)->getId()],
         ]);
     }
+
+    public function testAnAppendReadsTheCampaignAsStoredNotAsTheCallerHeldIt(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->scheduledCampaign($company);
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
+
+        try {
+            new AddRecipientsToCampaignAction($campaign)->execute([
+                ['people_id' => $this->person($company)->getId()],
+            ]);
+            $this->fail('A campaign cancelled since it was read must refuse the append.');
+        } catch (ValidationException) {
+        }
+
+        $this->assertSame(0, $campaign->recipients()->count());
+    }
 }

@@ -19,14 +19,18 @@ type LeadCampaign {
     opened_count: Int!
     "Delivered, opened, clicked and bounced across the campaign's sends, from the delivery ledger and on every channel."
     delivery_stats: CommunicationStats!
-        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaign")
+        @field(
+            resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaign"
+        )
     recipients(
         where: _
             @whereConditions(
                 columns: ["status", "destination", "sent_at", "opened_at"]
             )
         orderBy: _
-            @orderBy(columns: ["id", "status", "sent_at", "opened_at", "open_count"])
+            @orderBy(
+                columns: ["id", "status", "sent_at", "opened_at", "open_count"]
+            )
     ): [LeadCampaignRecipient!]!
         @hasMany(
             relation: "recipients"
@@ -53,7 +57,9 @@ type LeadCampaignRecipient {
     open_count: Int!
     "The send to this person and what became of it: delivered, opened, clicked, bounced, with every provider event."
     delivery: CommunicationDelivery
-        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaignRecipientDelivery")
+        @field(
+            resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaignRecipientDelivery"
+        )
     created_at: DateTime
     updated_at: DateTime
 }
@@ -87,5 +93,125 @@ extend type Query @guard {
             model: "Kanvas\\Guild\\Campaigns\\Models\\Campaign"
             scopes: ["fromApp", "fromCompany", "notDeleted"]
             defaultCount: 25
+        )
+}
+
+input LeadCampaignPersonInput {
+    people_id: ID!
+    "Template values for this person only; each key becomes a template variable."
+    variables: Mixed
+    "Files for this person only, sent after the campaign's shared files."
+    attachment_urls: [String!]
+}
+
+input LeadCampaignInput {
+    "Leads to message, by email or SMS. Use this or people_ids / people, not both."
+    lead_ids: [ID!]
+    "People to message, everyone the same email."
+    people_ids: [ID!]
+    "People with their own template values or files. Can be combined with people_ids."
+    people: [LeadCampaignPersonInput!]
+    "email (default) or sms. SMS goes to leads only."
+    channel: String
+    subject: String
+    message: String!
+    "A templates row name; omit for the default look. Email only."
+    template_name: String
+    "Files every recipient gets. Campaigns to people only."
+    attachment_urls: [String!]
+    "Uploaded files paired to people by name: a file goes to the person whose attachment_match_field custom field equals the file name without its extension. A person with no file is left out and listed as missing_attachment."
+    attachment_filesystem_ids: [ID!]
+    attachment_match_field: String
+    "Marks the email high priority in the recipient's mail client."
+    important: Boolean
+    "Sends from this agent's mailbox and number instead of the company's."
+    agent_id: ID
+    "A future time to send at; omit to send now."
+    scheduled_at: DateTime
+}
+
+type LeadCampaignExcluded {
+    lead_id: ID
+    people_id: ID
+    name: String
+    "not_found, duplicate, do_not_contact, opted_out_or_undeliverable, no_contact_info or missing_attachment"
+    reason: String!
+}
+
+type LeadCampaignAudience {
+    "How many would get it."
+    eligible_count: Int!
+    "Who would not, and why."
+    excluded: [LeadCampaignExcluded!]!
+    "Uploaded files that matched nobody."
+    unmatched_files: [String!]!
+}
+
+type LeadCampaignResult {
+    campaign: LeadCampaign!
+    audience: LeadCampaignAudience!
+}
+
+type LeadCampaignTest {
+    "The teammate the test went to: always the person asking."
+    sent_to: String!
+    "Whose data the test was rendered with: the first person who would get it."
+    rendered_for: People!
+    audience: LeadCampaignAudience!
+}
+
+type LeadCampaignAddResult {
+    campaign: LeadCampaign!
+    added: Int!
+    "People already in the campaign, left as they were."
+    already_in_campaign: [ID!]!
+    audience: LeadCampaignAudience!
+}
+
+type LeadCampaignRetryResult {
+    campaign: LeadCampaign!
+    "Failed recipients queued to be sent again."
+    retried: Int!
+    "Failed recipients not sent again because their email may already have reached them (reason may_have_been_sent)."
+    left_alone: [LeadCampaignExcluded!]!
+}
+
+extend type Query @guardByAdmin {
+    "Who a campaign would reach and who it would not, and why. Writes nothing."
+    leadCampaignAudience(input: LeadCampaignInput!): LeadCampaignAudience!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignAudienceQuery@audience"
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    "Sends now, or at scheduled_at. Refused when nobody in the audience can be reached."
+    createLeadCampaign(input: LeadCampaignInput!): LeadCampaignResult!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@create"
+        )
+    "Emails the campaign, rendered for its first recipient, to the person asking. Creates nothing."
+    sendLeadCampaignTest(input: LeadCampaignInput!): LeadCampaignTest!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@test"
+        )
+    "Adds people to an email campaign that is still waiting for its scheduled time."
+    addPeopleToLeadCampaign(
+        id: ID!
+        people_ids: [ID!]
+        people: [LeadCampaignPersonInput!]
+    ): LeadCampaignAddResult!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@addPeople"
+        )
+    "Sends a finished campaign again to the recipients whose send certainly never left. Refused while it is scheduled or sending."
+    retryLeadCampaign(id: ID!): LeadCampaignRetryResult!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@retry"
+        )
+    "Stops a scheduled campaign before it sends. Its recipients are marked skipped, reason cancelled."
+    cancelLeadCampaign(id: ID!): LeadCampaign!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@cancel"
         )
 }

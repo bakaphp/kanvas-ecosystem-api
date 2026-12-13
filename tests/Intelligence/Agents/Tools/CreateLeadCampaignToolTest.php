@@ -101,6 +101,7 @@ class CreateLeadCampaignToolTest extends TestCase
         );
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('not_found', $result['outcome']);
         $this->assertStringContainsString('create_template', $result['message']);
         $this->assertSame(0, Campaign::query()->where('companies_id', $company->getId())->count());
         Queue::assertNotPushed(ProcessLeadCampaignJob::class);

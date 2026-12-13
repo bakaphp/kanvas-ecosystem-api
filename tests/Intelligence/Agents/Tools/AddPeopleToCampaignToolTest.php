@@ -18,7 +18,7 @@ class AddPeopleToCampaignToolTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'social'];
 
     private function scheduledCampaign(Companies $company): Campaign
     {
@@ -118,6 +118,7 @@ class AddPeopleToCampaignToolTest extends TestCase
         $result = $this->tool($company)->__invoke(campaign_id: $campaign->getId(), people_ids: [$person->getId()]);
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('not_found', $result['outcome']);
     }
 
     public function testNonAdminIsRejected(): void
@@ -130,6 +131,32 @@ class AddPeopleToCampaignToolTest extends TestCase
         $result = $this->tool($company, $nonAdmin)->__invoke(campaign_id: $campaign->getId(), people_ids: [1]);
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('denied', $result['outcome']);
         $this->assertStringContainsString('administrator', $result['message']);
+    }
+
+    public function testAPersonWithTheirOwnFileCanJoinACampaignThatPairedFiles(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->scheduledCampaign($company);
+        $campaign->criteria = ['attachment_match_field' => 'participant_id'];
+        $campaign->saveOrFail();
+        $withFile = $this->freshPerson($company);
+        $withFile->addEmail('with-file-' . uniqid() . '@example.com');
+        $withoutFile = $this->freshPerson($company);
+        $withoutFile->addEmail('without-file-' . uniqid() . '@example.com');
+
+        $result = $this->tool($company)->__invoke(
+            campaign_id: $campaign->getId(),
+            people_ids: [$withoutFile->getId()],
+            recipients: [['person_id' => $withFile->getId(), 'attachment_urls' => 'https://x.test/PA1.pdf']],
+        );
+
+        $this->assertSame('ok', $result['outcome']);
+        $this->assertSame(1, $result['added']);
+        $this->assertSame(['missing_attachment'], array_column($result['excluded'], 'compliance_status'));
+        $row = $campaign->recipients()->firstOrFail();
+        $this->assertSame($withFile->getId(), (int) $row->peoples_id);
+        $this->assertSame(['https://x.test/PA1.pdf'], $row->attachment_urls);
     }
 }

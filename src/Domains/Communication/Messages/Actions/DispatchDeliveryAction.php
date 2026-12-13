@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Communication\Messages\Actions;
 
+use Kanvas\Communication\Channels\Email\EmailNotComposedException;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\Recipient;
 use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
@@ -72,6 +73,8 @@ final class DispatchDeliveryAction
             $result = new TransportManager()
                 ->for($connection->provider, $this->delivery->channel)
                 ->send($this->delivery, $content);
+        } catch (EmailNotComposedException $exception) {
+            $result = TransportResult::failed('email_not_composed', $exception->getMessage());
         } catch (Throwable $exception) {
             report($exception);
 
