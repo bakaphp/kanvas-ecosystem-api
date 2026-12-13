@@ -93,9 +93,12 @@ final class EndLeadFollowUpPlanAction
             return;
         }
 
+        $notified = true;
+
         try {
             $setter->notify(new LeadFollowUpPlanEndedNotification($this->lead, $plan, $attemptsSent));
         } catch (Throwable $e) {
+            $notified = false;
             report($e);
         }
 
@@ -107,11 +110,20 @@ final class EndLeadFollowUpPlanAction
             report($e);
         }
 
-        $this->lead->emitLedgerEvent('lead.follow_up.approval.requested', payload: [
-            'stage_id' => $this->lead->pipeline_stage_id,
-            'asked_users_id' => $setter->getId(),
-            'message_id' => $question?->getId(),
-            'asked_on' => $question !== null ? 'ai_assist' : 'notification',
-        ]);
+        $reached = $question !== null || $notified;
+
+        $this->lead->emitLedgerEvent(
+            $reached ? 'lead.follow_up.approval.requested' : 'lead.follow_up.approval.request_failed',
+            payload: [
+                'stage_id' => $this->lead->pipeline_stage_id,
+                'asked_users_id' => $setter->getId(),
+                'message_id' => $question?->getId(),
+                'asked_on' => match (true) {
+                    $question !== null => 'ai_assist',
+                    $notified => 'notification',
+                    default => null,
+                },
+            ]
+        );
     }
 }

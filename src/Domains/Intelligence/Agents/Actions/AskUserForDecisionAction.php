@@ -59,7 +59,8 @@ final class AskUserForDecisionAction
         }
 
         $payload = AiChatMessagePayload::from([
-            'content' => Str::markdown($this->question),
+            // Whatever a caller interpolates (a lead's title) must not become markup or a script link.
+            'content' => Str::markdown($this->question, ['html_input' => 'escape', 'allow_unsafe_links' => false]),
             'from_me' => true,
             'from_ia' => true,
             'session_id' => $this->sessionId,
@@ -69,7 +70,7 @@ final class AskUserForDecisionAction
 
         $message = new PostChannelMessageAction(
             channel: $this->channel,
-            author: $this->channel->company->getAiAgentUser() ?? $this->agent->user,
+            author: $this->agent->user ?? $this->channel->company->getAiAgentUserOrFail(),
             verb: $this->verb,
             content: $payload['content'],
             extraPayload: [

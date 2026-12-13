@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\FollowUp\Services;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 
@@ -80,36 +81,79 @@ final class LeadFollowUpPlanService
 
     public function declineStageFollowUp(Lead $lead, int $byUsersId): bool
     {
-        if ($this->stageFollowUpApproval($lead) !== self::APPROVAL_PENDING) {
-            return false;
+        $declined = $this->updateEndedPlan(
+            $lead,
+            fn (ManualFollowUpPlan $plan): ?ManualFollowUpPlan => $this->stageFollowUpApproval($lead) === self::APPROVAL_PENDING
+                ? $plan->withApprovalDeclined(Carbon::now())
+                : null
+        );
+
+        if ($declined) {
+            $lead->emitLedgerEvent('lead.follow_up.approval.declined', payload: [
+                'stage_id' => $lead->pipeline_stage_id,
+                'by_users_id' => $byUsersId,
+            ]);
         }
 
-        $lead->setLastFollowUpPlan($lead->getLastFollowUpPlan()->withApprovalDeclined(Carbon::now()));
-        $lead->emitLedgerEvent('lead.follow_up.approval.declined', payload: [
-            'stage_id' => $lead->pipeline_stage_id,
-            'by_users_id' => $byUsersId,
-        ]);
-
-        return true;
+        return $declined;
     }
 
     /**
-     * Call it before switching follow-up back on: once it is on the status already reads approved.
+     * Records a person's "yes", also when follow-up is already on (they switched it in the lead view
+     * and then answered): only the stored answer survives a later switch-off.
      */
     public function approveStageFollowUp(Lead $lead, int $byUsersId): bool
     {
-        $approval = $this->stageFollowUpApproval($lead);
-        if ($approval !== self::APPROVAL_PENDING && $approval !== self::APPROVAL_DECLINED) {
-            return false;
+        $approved = $this->updateEndedPlan(
+            $lead,
+            fn (ManualFollowUpPlan $plan): ?ManualFollowUpPlan => $plan->doneReason === ManualFollowUpPlan::REASON_EXHAUSTED
+                && $plan->approvalApprovedAt === null
+                    ? $plan->withApprovalApproved(Carbon::now())
+                    : null
+        );
+
+        if ($approved) {
+            $lead->emitLedgerEvent('lead.follow_up.approval.approved', payload: [
+                'stage_id' => $lead->pipeline_stage_id,
+                'by_users_id' => $byUsersId,
+            ]);
         }
 
-        $lead->setLastFollowUpPlan($lead->getLastFollowUpPlan()->withApprovalApproved(Carbon::now()));
-        $lead->emitLedgerEvent('lead.follow_up.approval.approved', payload: [
-            'stage_id' => $lead->pipeline_stage_id,
-            'by_users_id' => $byUsersId,
-        ]);
+        return $approved;
+    }
 
-        return true;
+    public function markStageFollowUpAsked(Lead $lead, int $messageId): bool
+    {
+        return $this->updateEndedPlan(
+            $lead,
+            fn (ManualFollowUpPlan $plan): ManualFollowUpPlan => $plan->withApprovalAsked(Carbon::now(), $messageId)
+        );
+    }
+
+    /**
+     * The ended plan is one custom field rewritten whole, and the question, a "yes" and a "no" can
+     * land at once (the question is posted while the person may already be answering): each change
+     * is made on a fresh read, under one lock per lead, or the last writer drops the others' marks.
+     *
+     * @param callable(ManualFollowUpPlan): ?ManualFollowUpPlan $change null leaves the plan as it is
+     */
+    private function updateEndedPlan(Lead $lead, callable $change): bool
+    {
+        return (bool) Cache::lock('lead-follow-up-plan-ended:' . $lead->getId(), 10)->block(
+            5,
+            function () use ($lead, $change): bool {
+                $plan = $lead->getFollowUpPlan() === null ? $lead->getLastFollowUpPlan() : null;
+                $changed = $plan !== null ? $change($plan) : null;
+
+                if ($changed === null) {
+                    return false;
+                }
+
+                $lead->setLastFollowUpPlan($changed);
+
+                return true;
+            }
+        );
     }
 
     /**

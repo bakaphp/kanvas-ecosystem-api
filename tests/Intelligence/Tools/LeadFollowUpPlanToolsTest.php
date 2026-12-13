@@ -23,6 +23,8 @@ use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpTypeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
+use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
+use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Users\Models\Users;
 use Tests\Stubs\FollowUp\FollowUpAgentStub;
@@ -284,6 +286,33 @@ final class LeadFollowUpPlanToolsTest extends TestCase
         $later = $this->getTool()->__invoke(lead_id: $lead->getId());
         $this->assertSame(LeadFollowUpPlanService::APPROVAL_APPROVED, $later['stage_follow_up_approval'], 'A later stop is not an unanswered question.');
         $this->assertFalse($later['awaits_stage_follow_up_approval']);
+    }
+
+    public function testAYesAfterTheLeadViewToggleIsStillRecorded(): void
+    {
+        $lead = $this->seedExhaustedLead();
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_ON->value)->execute();
+
+        $yes = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: true);
+
+        $this->assertSame('noop', $yes['outcome']);
+        $this->assertNotNull($lead->refresh()->getLastFollowUpPlan()->approvalApprovedAt);
+
+        $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: false);
+        $this->assertSame(
+            LeadFollowUpPlanService::APPROVAL_APPROVED,
+            $this->getTool()->__invoke(lead_id: $lead->getId())['stage_follow_up_approval']
+        );
+    }
+
+    public function testAnApprovalOnAStageWithoutFollowUpDoesNotPromiseAMessage(): void
+    {
+        $lead = $this->seedExhaustedLead();
+
+        $yes = $this->enabledTool($this->user())->__invoke(lead_id: $lead->getId(), enabled: true);
+
+        $this->assertSame('follow_up_disabled', $yes['regular_follow_up_blocked_by']);
+        $this->assertStringContainsString('do not promise a message', $yes['note']);
     }
 
     public function testGetWithoutAnyPlanIsNotFound(): void
