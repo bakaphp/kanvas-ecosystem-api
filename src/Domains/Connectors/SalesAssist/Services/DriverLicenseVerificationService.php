@@ -16,6 +16,7 @@ use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\ActionEngine\Tasks\Actions\ChangeTaskEngagementItemStatusAction;
 use Kanvas\ActionEngine\Tasks\Enums\TaskStatusEnum;
 use Kanvas\ActionEngine\Tasks\Models\TaskListItem;
+use Kanvas\ActionEngine\Tasks\Traits\IdentifiesCoBuyerTaskItems;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
@@ -42,6 +43,8 @@ use Throwable;
 
 class DriverLicenseVerificationService
 {
+    use IdentifiesCoBuyerTaskItems;
+
     protected ?array $idVerificationReport = null;
 
     public function __construct(
@@ -240,6 +243,8 @@ class DriverLicenseVerificationService
                 'source' => 'workflow',
                 'status' => 'submitted',
                 'verb' => ConfigurationEnum::ID_VERIFICATION->value,
+                // ProcessMessageTaskUpdatesAction reads a message with no contact_uuid as the main buyer's.
+                'contact_uuid' => $people->uuid,
             ]
         );
 
@@ -269,22 +274,24 @@ class DriverLicenseVerificationService
             'pipelines_stages_id' => $stage->getId(),
         ]);
 
-        $companyTaskList = TaskListItem::query()
-            ->where('companies_action_id', $companyAction->getId())
-            ->where('is_deleted', 0);
+        $isCoBuyer = (int) $people->getId() !== (int) $lead->people_id;
 
-        if ($companyTaskList->exists()) {
-            foreach ($companyTaskList->get() as $taskItem) {
-                new ChangeTaskEngagementItemStatusAction(
-                    taskListItem: $taskItem,
-                    lead: $lead,
-                    status: TaskStatusEnum::COMPLETED->value,
-                    user: $this->user,
-                    app: $this->app,
-                    company: $this->company,
-                    message: $message
-                )->execute();
-            }
+        $taskItems = TaskListItem::query()
+            ->where('companies_action_id', $companyAction->getId())
+            ->where('is_deleted', 0)
+            ->whereRaw($this->coBuyerConfigPredicate('config', $isCoBuyer))
+            ->get();
+
+        foreach ($taskItems as $taskItem) {
+            new ChangeTaskEngagementItemStatusAction(
+                taskListItem: $taskItem,
+                lead: $lead,
+                status: TaskStatusEnum::COMPLETED->value,
+                user: $this->user,
+                app: $this->app,
+                company: $this->company,
+                message: $message
+            )->execute();
         }
 
         return $engagement;
