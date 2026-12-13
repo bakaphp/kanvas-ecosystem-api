@@ -7,8 +7,6 @@ namespace Tests\Communication\Messages;
 use Kanvas\Communication\Channels\Email\Mail\MailTransport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Symfony\Component\HttpClient\MockHttpClient;
-use Symfony\Component\HttpClient\Response\MockResponse;
 use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
@@ -70,8 +68,46 @@ final class MailTransportOutcomeTest extends TestCase
         $this->assertSame($certain, MailTransport::certainlyNotSent($exception));
     }
 
+    /**
+     * A stub, not a MockResponse: a Symfony response with an unchecked error status throws when it is
+     * destroyed, and paratest builds data providers in its own process, which that throw kills.
+     */
     private static function response(int $status): ResponseInterface
     {
-        return new MockHttpClient(new MockResponse('', ['http_code' => $status]))->request('POST', 'https://api.example.com/messages');
+        return new class ($status) implements ResponseInterface {
+            public function __construct(
+                private readonly int $status,
+            ) {
+            }
+
+            public function getStatusCode(): int
+            {
+                return $this->status;
+            }
+
+            public function getHeaders(bool $throw = true): array
+            {
+                return [];
+            }
+
+            public function getContent(bool $throw = true): string
+            {
+                return '';
+            }
+
+            public function toArray(bool $throw = true): array
+            {
+                return [];
+            }
+
+            public function cancel(): void
+            {
+            }
+
+            public function getInfo(?string $type = null): mixed
+            {
+                return null;
+            }
+        };
     }
 }
