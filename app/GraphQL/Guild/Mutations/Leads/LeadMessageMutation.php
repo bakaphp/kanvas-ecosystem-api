@@ -67,8 +67,15 @@ class LeadMessageMutation
 
     private function resolveLeadChannel(Lead $lead, int $channelId, Apps $app): Channel
     {
+        // The company id, not the model: a model under an app key with no branch widens to every
+        // company, and a person reference on a channel does not prove whose company it is.
         /** @var Channel $channel */
-        $channel = Channel::getByIdFromCompanyApp($channelId, $lead->company, $app);
+        $channel = Channel::query()
+            ->whereKey($channelId)
+            ->fromApp($app)
+            ->fromCompany($lead->company)
+            ->notDeleted()
+            ->firstOrFail();
 
         if ((int) $channel->entity_id !== $lead->getId() && ! $this->isPersonsConversation($channel, $lead)) {
             throw new ValidationException('The channel does not belong to this lead');

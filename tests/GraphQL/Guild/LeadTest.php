@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Guild;
 
 use Illuminate\Http\UploadedFile;
+use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Enums\FlagEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -1381,6 +1383,18 @@ class LeadTest extends TestCase
         $messageId = (int) $send($persons)->assertSuccessful()->json('data.addMessageToLeadChannel.id');
         $this->assertTrue($persons->messages()->where('messages.id', $messageId)->exists());
         $this->assertFalse($sameSlug->messages()->where('messages.id', $messageId)->exists());
+
+        $otherCompanys = $conversation((int) $leadModel->people_id);
+        $otherCompanys->companies_id = Companies::factory()->create()->getId();
+        $otherCompanys->saveOrFail();
+        app()->instance(AppKey::class, app(Apps::class)->keys()->first());
+
+        try {
+            $this->assertNotEmpty($send($otherCompanys)->json('errors'));
+            $this->assertFalse($otherCompanys->messages()->exists());
+        } finally {
+            app()->forgetInstance(AppKey::class);
+        }
 
         $someoneElses = $conversation((int) $leadModel->people_id + 1000000);
         $this->assertSame(
