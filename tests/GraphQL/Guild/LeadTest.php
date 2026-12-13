@@ -1352,12 +1352,13 @@ class LeadTest extends TestCase
     {
         $lead = $this->createLeadAndGetResponse();
         $leadModel = Lead::getById((int) $lead['data']['createLead']['id'], app(Apps::class));
+        $slug = 'handed-conversation-' . uniqid();
         $conversation = fn (int $peopleId): Channel => Channel::create([
             'apps_id' => $leadModel->apps_id,
             'companies_id' => $leadModel->companies_id,
             'users_id' => auth()->user()->getId(),
             'name' => 'SMS',
-            'slug' => 'handed-conversation-' . uniqid(),
+            'slug' => $slug,
             'description' => 'test',
             'entity_namespace' => People::class,
             'entity_id' => $peopleId,
@@ -1374,9 +1375,12 @@ class LeadTest extends TestCase
             ],
         ]);
 
+        // An older channel with the same slug: a slug-only lookup lands the message there.
+        $sameSlug = $conversation((int) $leadModel->people_id + 2000000);
         $persons = $conversation((int) $leadModel->people_id);
         $messageId = (int) $send($persons)->assertSuccessful()->json('data.addMessageToLeadChannel.id');
         $this->assertTrue($persons->messages()->where('messages.id', $messageId)->exists());
+        $this->assertFalse($sameSlug->messages()->where('messages.id', $messageId)->exists());
 
         $someoneElses = $conversation((int) $leadModel->people_id + 1000000);
         $this->assertSame(

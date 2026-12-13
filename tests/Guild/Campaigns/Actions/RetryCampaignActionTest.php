@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
@@ -182,5 +183,38 @@ final class RetryCampaignActionTest extends TestCase
             fn (ProcessLeadCampaignJob $job): bool => $job->delay !== null
                 && $campaign->scheduled_at->equalTo($job->delay)
         );
+    }
+
+    public function testACancelThatLandsBeforeAFailedDispatchStands(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $campaign->scheduled_at = now()->addDay();
+        $campaign->saveOrFail();
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'not_queued';
+        $recipient->saveOrFail();
+        $real = app(Dispatcher::class);
+        $dispatcher = Mockery::mock($real);
+        $dispatcher->shouldReceive('dispatch')
+            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->andReturnUsing(function () use ($campaign): never {
+                new CancelCampaignAction($campaign)->execute();
+
+                throw new RuntimeException('queue down');
+            });
+        $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        try {
+            new RetryCampaignAction($campaign)->execute();
+            $this->fail('The dispatch failure should reach the caller.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('queue down', $e->getMessage());
+        }
+
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->refresh()->status);
+        $recipient->refresh();
+        $this->assertSame(CampaignRecipientStatusEnum::SKIPPED->value, $recipient->status);
+        $this->assertSame('cancelled', $recipient->reason);
     }
 }

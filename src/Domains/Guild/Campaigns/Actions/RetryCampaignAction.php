@@ -112,6 +112,11 @@ class RetryCampaignAction
             /** @var Campaign $campaign */
             $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
 
+            // A retry back to `scheduled` can be cancelled before the dispatch fails; the cancel stands.
+            if ($campaign->status === CampaignStatusEnum::CANCELLED->value) {
+                return;
+            }
+
             $byReason = $retry->groupBy(
                 static fn (CampaignRecipient $recipient): string => (string) $recipient->reason
             );

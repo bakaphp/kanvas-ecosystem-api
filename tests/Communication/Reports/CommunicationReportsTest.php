@@ -37,7 +37,7 @@ final class CommunicationReportsTest extends TestCase
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'ecosystem'];
 
     private const string STATS = '
         query ($from: Date, $to: Date, $people: ID, $organization: ID) {

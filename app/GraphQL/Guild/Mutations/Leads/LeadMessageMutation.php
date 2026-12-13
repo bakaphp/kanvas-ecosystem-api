@@ -32,9 +32,9 @@ class LeadMessageMutation
             : Lead::getByIdFromBranch((int) $input['lead_id'], $branch, $app);
 
         // No channel_id → the lead's default channel (its slug === lead uuid, see LeadObserver).
-        $channelSlug = isset($input['channel_id'])
-            ? $this->resolveLeadChannel($lead, (int) $input['channel_id'], $app)->slug
-            : (string) $lead->uuid;
+        $channel = isset($input['channel_id'])
+            ? $this->resolveLeadChannel($lead, (int) $input['channel_id'], $app)
+            : null;
 
         $verb = $input['message_verb'] ?? 'comment';
 
@@ -57,7 +57,10 @@ class LeadMessageMutation
                 user: $user,
                 type: $messageType,
                 message: $input['message'],
-                channel_slug: (string) $channelSlug,
+                channel_slug: $channel?->slug ?? (string) $lead->uuid,
+                // The uuid, not the slug: a person's conversation slug can repeat in another company,
+                // and an app-wide channel lookup does not pin the company.
+                channel_uuid: $channel?->uuid,
             ),
         )->execute();
     }
