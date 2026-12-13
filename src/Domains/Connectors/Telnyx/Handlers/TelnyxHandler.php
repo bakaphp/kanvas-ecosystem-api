@@ -13,9 +13,11 @@ use Kanvas\Communication\Connections\DataTransferObject\AccountSelection;
 use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Connectors\Telnyx\Client;
 use Kanvas\Connectors\Telnyx\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Telnyx\SmsTransport;
+use Kanvas\Connectors\Telnyx\StatusMap;
 use Kanvas\Connectors\Telnyx\TelnyxInbound;
 use Kanvas\Connectors\Telnyx\TelnyxProvisioner;
 use Kanvas\Exceptions\ValidationException;
@@ -153,6 +155,12 @@ class TelnyxHandler extends BaseIntegration implements CommunicationProvider
             window: CarbonInterval::hours((int) config('communication.retention.telnyx', 72)),
             terminalEvents: ['delivered', 'delivery_failed', 'sending_failed', 'expired', 'read']
         );
+    }
+
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus($providerStatus));
     }
 
     /**

@@ -25,6 +25,7 @@ class PurchaseOrderReceiptMutation
             lines: $request['lines'],
             reference: $request['reference'] ?? null,
             notes: $request['notes'] ?? null,
+            receivedBy: $request['received_by'] ?? null,
         )->execute();
     }
 

@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Log;
 use Kanvas\ActionEngine\Tasks\Models\TaskList;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Connectors\SalesAssist\Actions\SyncSignDocsVehicleAction;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadTradeIn;
 use Kanvas\Connectors\SalesAssist\DataTransferObject\LeadVehicleOfInterest;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
@@ -363,6 +364,8 @@ class PullLeadAction
                     'activeTaskListId' => $activeTaskListId,
                 ]);
             }
+
+            new SyncSignDocsVehicleAction($lead)->execute();
         } catch (Throwable $e) {
             $this->reportUnlessVinSolutionIsDown(
                 $e,

@@ -23,7 +23,7 @@ class LedgerEventDispatcher
     public static function recordCreated(Model $model): void
     {
         self::dispatchIfEnabled($model, 'created', payload: [
-            'attributes' => self::scrub($model, $model->getAttributes()),
+            'attributes' => $model->getAttributes(),
         ]);
     }
 
@@ -41,15 +41,37 @@ class LedgerEventDispatcher
         }
 
         self::dispatchIfEnabled($model, 'updated', payload: [
-            'diff' => self::scrubDiff($model, $diff),
+            'diff' => $diff,
         ]);
     }
 
     public static function recordDeleted(Model $model): void
     {
         self::dispatchIfEnabled($model, 'deleted', payload: [
-            'attributes' => self::scrub($model, $model->getAttributes()),
+            'attributes' => $model->getAttributes(),
         ]);
+    }
+
+    /**
+     * Blanks the given fields in a lifecycle payload: its `attributes` (created, deleted) and its
+     * `diff` (updated, both sides).
+     *
+     * @param array<string, mixed> $payload
+     * @param list<string> $fields
+     * @return array<string, mixed>
+     */
+    public static function redact(array $payload, array $fields): array
+    {
+        foreach ($fields as $field) {
+            if (is_array($payload['attributes'] ?? null) && array_key_exists($field, $payload['attributes'])) {
+                $payload['attributes'][$field] = '[redacted]';
+            }
+            if (is_array($payload['diff'] ?? null) && array_key_exists($field, $payload['diff'])) {
+                $payload['diff'][$field] = ['[redacted]', '[redacted]'];
+            }
+        }
+
+        return $payload;
     }
 
     private static function dispatchIfEnabled(Model $model, string $eventType, array $payload): void
@@ -62,15 +84,21 @@ class LedgerEventDispatcher
             return;
         }
 
-        if ((int) ($model->apps_id ?? 0) === 0) {
+        $owner = $model->nervousSystemTenantOwner();
+
+        if ((int) ($owner?->apps_id ?? 0) === 0) {
             return;
         }
 
-        $app = $model->app ?? null;
-        $company = $model->company ?? null;
+        $app = $owner->app ?? null;
+        $company = $owner->company ?? null;
 
         if ($app === null || $company === null) {
             return;
+        }
+
+        if (method_exists($model, 'nervousSystemHiddenFields')) {
+            $payload = self::redact($payload, $model->nervousSystemHiddenFields());
         }
 
         if (self::shouldSkipForSampling($model)) {
@@ -100,36 +128,6 @@ class LedgerEventDispatcher
             causationId: self::causationId(),
             occurredAt: Carbon::now()->toIso8601String(),
         );
-    }
-
-    private static function scrub(Model $model, array $attributes): array
-    {
-        if (! method_exists($model, 'nervousSystemHiddenFields')) {
-            return $attributes;
-        }
-
-        foreach ($model->nervousSystemHiddenFields() as $field) {
-            if (array_key_exists($field, $attributes)) {
-                $attributes[$field] = '[redacted]';
-            }
-        }
-
-        return $attributes;
-    }
-
-    private static function scrubDiff(Model $model, array $diff): array
-    {
-        if (! method_exists($model, 'nervousSystemHiddenFields')) {
-            return $diff;
-        }
-
-        foreach ($model->nervousSystemHiddenFields() as $field) {
-            if (array_key_exists($field, $diff)) {
-                $diff[$field] = ['[redacted]', '[redacted]'];
-            }
-        }
-
-        return $diff;
     }
 
     private static function actorType(): string

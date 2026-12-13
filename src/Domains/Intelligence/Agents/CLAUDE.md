@@ -650,7 +650,12 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   so a foreign id resolves to nothing rather than another tenant's row (`FindsTenantRecordForTool`,
   `ReadUserActivityTool`).
 - Mutating tools gate on the **requesting human** via `GuardsAdminForTool::requireAdminOrError()` (the
-  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user.
+  tool-layer mirror of `@guardByAdmin`) — not on the agent's own user. A surface that knows nobody
+  identified is asking calls `forUnidentifiedRequester()`, and the guard then denies instead of falling
+  back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
+  Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
+  context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
+  as a contact or lead.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
@@ -728,6 +733,7 @@ There is no approved path for a free-text external recipient.
 | `create_lead_campaign` / `add_people_to_campaign` | People by id, no lead needed, admin-only, via `ProcessLeadCampaignJob` | message on the person's (or lead's) email channel + note |
 | `create_people_campaign` | People by id with per-person `variables` + `attachment_urls`, files paired by name to a custom field, admin-only, same job. `test_to` goes only to a user of the company and creates nothing (`Guild/Campaigns/CLAUDE.md`) | message on the person's email channel + note; a test send leaves none |
 | `send_batch_message` | Leads by id, admin-only, same job | message on the lead's channel + lead note |
+| `retry_lead_campaign` | The failed recipients of a finished campaign whose send certainly never left, admin-only, same job | as the campaign's own sends |
 | `send_lead_sms` | **Leads only** — the lead's on-file phone | message on the lead's SMS channel + lead note |
 | `send_email_to_user` | A Kanvas user in the company (internal) | assistant turn in the recipient's own chat with the agent (Social channel **and** `agent_conversation_messages`) + `agent.email.sent_to_user` ledger event |
 | `gmail_reply_to_thread` | The bill/invoice approver, inside an existing Gmail thread | the Gmail thread itself |
@@ -914,6 +920,11 @@ new request in `conversation_summary`. A resend only notifies the lead's owner: 
 lead type and handoff fields belong to the first call. It is not capped yet (Max, 2026-12-01); each
 one writes its `lead_handoff_notifications` row, and `ai_handoff_max_notifications = 0` still refuses it.
 
+Every handoff that notifies someone, the first and each resend, also leaves a private `system` note on
+the lead, tagged `handoff`: the type, who was notified and the `conversation_summary`. It is the only
+record of the recipients, since the owner can change right after. Private is what keeps it in Kanvas:
+every CRM note push skips a message that is not public. A call that notifies nobody leaves no note.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
@@ -977,6 +988,63 @@ validation error. The flag is cleared in `finally` on every exit, so a stop that
 reply cannot cancel the resend. The key is the thread, and userChat threads by session uuid, which
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
+
+## Streaming a turn
+
+`userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;
+`ProcessAgentChatTurnJob` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
+channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
+with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
+
+- **Opt-in per request, `userChat` only.** Pusher bills every event to every subscriber, so a client
+  that did not ask must not receive them. Channel responders, mentions and the sync path never stream.
+- **A stream that cannot be given is answered as if never asked.** `Agent::streamsReplies()` (an
+  in-process Neuron agent that is not in coding-chat mode; a runtime or laravel/ai agent answers whole),
+  a Pusher-shaped broadcaster (`pusher`, `reverb`) and a queue that is not `sync` (a sync queue runs the
+  job inside the request, so the stream ends before the client knows the channel) all have to hold
+  before the mutation queues anything. Queued on
+  `stream` alone, a server with no broadcaster leaves the client waiting for a reply that never comes.
+- **The stream is a draft; `agent.chat.response` is the reply.** The cut-off check, artifact rendering,
+  `extractTextFromResponse()` and the failure fallback act on the finished reply, and the router can
+  fail over only before the first chunk. An agent that answers in a JSON envelope streams the envelope.
+  Never move work onto the stream that the persisted reply does not also carry.
+- **How a turn ended is told once**, by `agent.chat.response` / `.failed` / `.cancelled`. The adapter
+  sends no `error` frame: a failed turn is usually still answered with the fallback reply, and a
+  stopped turn is not a failure.
+- **Tool inputs and outputs never go on the wire.** The channel is public, so the adapter sends a
+  tool's name and call id only, and drops argument pieces. Keep it that way until the channel is
+  `private-encrypted-*`.
+- **`batchSize: 1`.** A partial batch waits for the next event, so a tool call would appear only after
+  the tool ran. Batching saves requests, not Pusher messages.
+- **A provider's checks on `chat()` do not run on `stream()`.** `KanvasGemini::stream()` repeats the
+  malformed-call retry and the safety-block check on the finished message, because the stream never
+  reaches `processChatResult()`; without them both end the turn as an empty reply. A new check added
+  to a provider's buffered path needs its streamed twin. A missing `promptTokenCount` is derived on
+  both paths; streamed, `GeminiUsageHttpClient` fills it on each SSE line, since Neuron reads streamed
+  usage inline and records none without it.
+
+Frontend contract: `docs/intelligence/agent-chat-streaming-frontend.md`. Coverage:
+`RunNeuronChatStreamingTest`, `UserAgentChatAsyncTest`, `AgentChatBroadcastChannelTest`,
+`GeminiStreamSafeguardsTest`.
+
+## Cards the model typed, and the saved reply
+
+`RunNeuronChatAction` checks the finished reply before anyone reads it: malformed cards are removed
+(`stripInvalidBlocks`), a card that points at a record (`ArtifactComponentEnum::pointsAtRecords()`:
+`entity`, `approvals`, `actions`) is kept only when `render_artifact` returned it this turn
+(`stripUnissuedBlocks`, the fake "AR Invoice Created" card), and unbacked claims get a warning. A
+display card the model typed (`table`, `chart`, `stats`, …) stays; an id written in it is checked like
+one in prose.
+
+- **What was shown is what is saved.** On `ConversationMessageStore` the reply row is written before the
+  checks run, so `ConversationMessageStore::replaceReplyContent()` writes the checked text over it.
+  Without it a reload showed the card the checks had removed. A draft the correction retry replaced is
+  set `is_public = 0` (`hideReply()`), like the correction turn itself: it was never shown, and it
+  names the record the correction was about.
+- **The model replays its own words** (`meta.model_content`), never the notice or a warning: a model
+  writes its next reply in the shape of its past ones. Cards in them still replay as markers.
+
+Coverage: `CheckedReplyIsWhatIsSavedTest`, `RenderArtifactToolTest`.
 
 ## Don't break
 

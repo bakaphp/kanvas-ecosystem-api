@@ -18,6 +18,7 @@ use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Notifications\Interfaces\EmailInterfaces;
 use Kanvas\Notifications\Models\NotificationTypes;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Notifications\Traits\NotificationChannelResolutionTrait;
 use Kanvas\Notifications\Traits\NotificationExpoTrait;
 use Kanvas\Notifications\Traits\NotificationMailTrait;
@@ -182,21 +183,8 @@ class Notification extends LaravelNotification implements EmailInterfaces, Shoul
 
     private function isNotifiableReceivable(object $notifiable): bool
     {
-        if (! $notifiable instanceof UserInterface) {
-            return true;
-        }
-
-        // Globally removed users never receive anything for any app.
-        if ($notifiable instanceof Users && $notifiable->is_deleted) {
-            return false;
-        }
-
-        try {
-            return $notifiable->getAppProfile($this->app)->isActive();
-        } catch (ModelNotFoundException) {
-            // No membership row for this app — fall back to the global flags.
-            return $notifiable->isActive() && ! $notifiable->isBanned();
-        }
+        return ! $notifiable instanceof UserInterface
+            || NotificationRecipients::canReceive($notifiable, $this->app);
     }
 
     /**

@@ -92,7 +92,12 @@ final class CreatePeopleConversationMessageAction
 
         // Posted: this is the event the delivery rule runs on.
         new FindOrCreateConversationChannelAction($this->app, $company, $conversation->channelSlug)
-            ->forOutbound($conversation->thread, $this->user, (int) $this->people->getId())
+            ->forOutbound(
+                $conversation->thread,
+                $this->user,
+                (int) $this->people->getId(),
+                $lead
+            )
             ->addMessage($message, $this->user);
 
         $message->fireWorkflow(WorkflowEnum::CREATED->value, true, ['app' => $this->app]);

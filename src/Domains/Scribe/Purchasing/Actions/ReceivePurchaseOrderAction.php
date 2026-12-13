@@ -33,7 +33,7 @@ class ReceivePurchaseOrderAction
     public const string NUMBER_PREFIX = 'GR-';
 
     /**
-     * @param list<array{line_number: int, quantity: float|int}> $lines
+     * @param list<array{line_number: int, quantity: float|int, damaged_quantity?: float|int|null, notes?: string|null}> $lines
      */
     public function __construct(
         protected readonly PurchaseOrder $order,
@@ -42,6 +42,7 @@ class ReceivePurchaseOrderAction
         protected readonly array $lines,
         protected readonly ?string $reference = null,
         protected readonly ?string $notes = null,
+        protected readonly ?string $receivedBy = null,
         protected readonly DocumentNumberAllocatorService $allocator = new DocumentNumberAllocatorService(),
         protected readonly PurchaseOrderStateMachineService $stateMachine = new PurchaseOrderStateMachineService(),
     ) {
@@ -52,7 +53,7 @@ class ReceivePurchaseOrderAction
         // Two receipts of one order take turns: each is checked against what the one before left open.
         return $this->withRowLocked($this->order, function (): PurchaseOrderReceipt {
             $this->assertReceivable();
-            $quantities = $this->quantitiesByLine();
+            $entries = $this->entriesByLine();
 
             $receipt = new PurchaseOrderReceipt();
             $receipt->apps_id = $this->order->apps_id;
@@ -66,20 +67,26 @@ class ReceivePurchaseOrderAction
             );
             $receipt->received_on = $this->receivedOn;
             $receipt->reference = Str::trimToNull($this->reference);
+            $receipt->received_by = Str::trimToNull($this->receivedBy);
             $receipt->notes = Str::trimToNull($this->notes);
             $receipt->users_id = $this->user->getId();
             $receipt->saveOrFail();
 
             foreach ($this->order->lines as $line) {
-                $quantity = $quantities[$line->line_number] ?? null;
+                $entry = $entries[$line->line_number] ?? null;
 
-                if ($quantity === null) {
+                if ($entry === null) {
                     continue;
                 }
+
+                $quantity = $entry['quantity'];
 
                 $receipt->lines()->create([
                     'purchase_order_line_id' => $line->id,
                     'quantity' => $quantity,
+                    'expected_qty' => $line->open_qty,
+                    'damaged_qty' => $entry['damaged'],
+                    'notes' => $entry['notes'],
                 ]);
 
                 $line->received_qty = (float) $line->received_qty + $quantity;
@@ -110,11 +117,11 @@ class ReceivePurchaseOrderAction
     }
 
     /**
-     * The quantity received per order line, validated against what is still open.
+     * What was received per order line, validated against what is still open.
      *
-     * @return array<int, float>
+     * @return array<int, array{quantity: float, damaged: float, notes: string|null}>
      */
-    private function quantitiesByLine(): array
+    private function entriesByLine(): array
     {
         if ($this->lines === []) {
             throw new ValidationException('A receipt needs at least one line.');
@@ -124,7 +131,7 @@ class ReceivePurchaseOrderAction
             PurchaseOrderConfigurationEnum::OVER_RECEIPT_TOLERANCE_PERCENT->value
         );
         $orderLines = $this->order->lines->keyBy('line_number');
-        $quantities = [];
+        $entries = [];
 
         foreach ($this->lines as $entry) {
             $number = (int) $entry['line_number'];
@@ -136,7 +143,7 @@ class ReceivePurchaseOrderAction
                 throw new ValidationException("Purchase order {$this->order->order_number} has no line {$number}.");
             }
 
-            if ($quantity <= 0 || isset($quantities[$number])) {
+            if ($quantity <= 0 || isset($entries[$number])) {
                 throw new ValidationException("Line {$number} needs one quantity above zero.");
             }
 
@@ -151,10 +158,20 @@ class ReceivePurchaseOrderAction
                 ));
             }
 
-            $quantities[$number] = $quantity;
+            $damaged = (float) ($entry['damaged_quantity'] ?? 0);
+
+            if ($damaged < 0 || $damaged > $quantity) {
+                throw new ValidationException("Line {$number}: the damaged quantity must be from zero to what arrived.");
+            }
+
+            $entries[$number] = [
+                'quantity' => $quantity,
+                'damaged' => $damaged,
+                'notes' => Str::trimToNull($entry['notes'] ?? null),
+            ];
         }
 
-        return $quantities;
+        return $entries;
     }
 
     private function moveOrder(): void

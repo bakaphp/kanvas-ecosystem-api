@@ -18,6 +18,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Attachment;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\EmailOptions;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\RespondIO\Enums\ConfigurationEnum as RespondIOConfigurationEnum;
@@ -64,6 +65,7 @@ class SendMessageToLeadAction
     protected bool $agentSignature = false;
     protected ?CampaignRecipient $campaignRecipient = null;
     protected string $emailTemplate = EmailComposer::DEFAULT_TEMPLATE;
+    protected bool $important = false;
     protected ?Agent $speakingAgent = null;
     protected ?Connection $conversationConnection = null;
     private ?SendMessageToPeopleAction $person = null;
@@ -113,6 +115,13 @@ class SendMessageToLeadAction
     public function withEmailTemplate(string $template): self
     {
         $this->emailTemplate = $template;
+
+        return $this;
+    }
+
+    public function markedImportant(bool $important = true): self
+    {
+        $this->important = $important;
 
         return $this;
     }
@@ -483,8 +492,14 @@ class SendMessageToLeadAction
                 $to,
                 $content,
                 Sender::speaking($this->speakingAgent, $this->signatureOwner),
-                $fromAccount
+                $fromAccount,
+                $this->tracking()
             );
+    }
+
+    private function tracking(): Tracking
+    {
+        return new Tracking(leadId: $this->lead->getId(), campaignRecipientId: $this->campaignRecipient?->getId());
     }
 
     /**
@@ -544,11 +559,12 @@ class SendMessageToLeadAction
 
         $batches = $this->person()->mediaBatches($mediaUrls);
         $deliveries = $this->person()->deliverText(
-            $cellphone,
-            $fullMessage,
-            $batches,
-            $sender,
-            $connection->account_key
+            to: $cellphone,
+            text: $fullMessage,
+            batches: $batches,
+            from: $sender,
+            fromAccount: $connection->account_key,
+            tracking: $this->tracking()
         );
         $last = $deliveries[array_key_last($deliveries)];
 
@@ -749,7 +765,8 @@ class SendMessageToLeadAction
                 companySignature: $signature,
                 leadId: $this->lead->getId(),
                 campaignRecipientId: $this->campaignRecipient?->getId(),
-                trackOpens: true
+                trackOpens: true,
+                important: $this->important
             ),
             fromAgent: $this->speakingAgent,
             signatureOwner: $this->signatureOwner,

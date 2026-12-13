@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RecordCallOutcomeAction;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -40,11 +41,14 @@ use function Sentry\captureException;
  *
  * Runs after capture, so the caller usually has a person already. When they don't (capture failed
  * or never ran), one is created from the number, so the call is never lost; only a withheld number,
- * which names nobody, is skipped. When Kanvas placed the call for a named person (`$peopleId`), the
- * call goes on that person, see VoiceCallerLookupService::resolve(). The slug is the call's CallSid,
- * so a re-sent call saves nothing twice (and uploads no second file). A file the storage refuses is
- * reported and left out: the message still saves. No Message workflow fires: these are records of a
- * call that already happened, not messages to answer.
+ * which names nobody, is skipped, and so is a staff member calling in (VoiceCallerLookupService::
+ * staffCaller()): their call is not a customer conversation, and filing it would create a contact
+ * from their number. When Kanvas placed the call for a named person (`$peopleId`), the
+ * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
+ * request (`$requestRef`) also tells them how it went. The slug is the call's CallSid, so a re-sent
+ * call saves nothing twice (and uploads no second file). A file the storage refuses is reported and
+ * left out: the message still saves. No Message workflow fires: these are records of a call that
+ * already happened, not messages to answer.
  * Best-effort: returns a structured result; never throws.
  */
 class RecordVoiceTranscriptAction
@@ -75,6 +79,8 @@ class RecordVoiceTranscriptAction
         private readonly array $keyQuestions = [],
         private readonly array $topics = [],
         private readonly ?int $peopleId = null,
+        private readonly ?string $requestRef = null,
+        private readonly ?string $outcome = null,
     ) {
     }
 
@@ -119,6 +125,10 @@ class RecordVoiceTranscriptAction
             return ['status' => 'skipped', 'reason' => 'no_caller_number', 'saved' => 0];
         }
 
+        if (VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone) !== null) {
+            return ['status' => 'skipped', 'reason' => 'staff_caller', 'saved' => 0];
+        }
+
         $user = $company->getAiAgentUser() ?? $this->agent->user;
         $people = VoiceCallerLookupService::resolve(
             $this->agent->app,
@@ -157,12 +167,35 @@ class RecordVoiceTranscriptAction
             );
         }
 
+        // A call someone requested: they hear how it went (RecordCallOutcomeAction announces it once).
+        if ($this->requestRef !== null) {
+            new RecordCallOutcomeAction(
+                people: $people,
+                requestRef: $this->requestRef,
+                outcome: $this->callOutcome($summary),
+                summary: $summary,
+            )->execute();
+        }
+
         return [
             'status' => 'success',
             'people_id' => $people->getId(),
             'lead_id' => $lead?->getId(),
             'saved' => $saved ? 0 : 1,
         ];
+    }
+
+    /**
+     * Voicemail or answered: from the runtime's `outcome` when it sends one, else from the summary
+     * header, which ends with it (`[voice outbound <time> UTC, voicemail]`).
+     */
+    private function callOutcome(?string $summary): string
+    {
+        $voicemail = $this->outcome !== null
+            ? $this->outcome === 'voicemail'
+            : $summary !== null && str_contains($summary, ', voicemail]');
+
+        return $voicemail ? RecordCallOutcomeAction::VOICEMAIL : RecordCallOutcomeAction::ANSWERED;
     }
 
     /**

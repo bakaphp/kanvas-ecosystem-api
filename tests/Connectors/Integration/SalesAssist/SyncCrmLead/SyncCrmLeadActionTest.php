@@ -189,6 +189,115 @@ final class SyncCrmLeadActionTest extends TestCase
         $this->assertNotSame($other->getId(), $result->lead->getId());
     }
 
+    public function testAnOldClosedProspectWithNoLeadCreatesNoLead(): void
+    {
+        $email = $this->uniqueEmail();
+        $people = $this->createPeople('Ana', 'Perez', $email);
+
+        $result = $this->sync($this->payload([
+            'customer' => ['emails' => [$email]],
+            'lead' => ['status' => 'Closed', 'created_at' => '2023-05-18T01:33:40.577'],
+        ]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::PEOPLE_ONLY, $result->outcome);
+        $this->assertNull($result->lead);
+        $this->assertSame($people->getId(), $result->people->getId());
+        $this->assertSame(0, Lead::query()->where('people_id', $people->getId())->count());
+    }
+
+    public function testAnOldClosedProspectOfANewCustomerCreatesOnlyThePeople(): void
+    {
+        $result = $this->sync($this->payload([
+            'lead' => ['status' => 'Sold', 'created_at' => '2023-05-18T01:33:40.577'],
+        ]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::PEOPLE_ONLY, $result->outcome);
+        $this->assertTrue($result->peopleCreated);
+        $this->assertFalse($result->leadCreated);
+    }
+
+    public function testARecentClosedProspectStillCreatesItsLead(): void
+    {
+        $result = $this->sync($this->payload([
+            'lead' => ['status' => 'Closed', 'created_at' => now('UTC')->subDays(5)->format('Y-m-d\TH:i:s.v')],
+        ]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::CREATED_ALL, $result->outcome);
+        $this->assertTrue($result->leadCreated);
+    }
+
+    public function testAnOldOpenProspectStillCreatesItsLead(): void
+    {
+        $result = $this->sync($this->payload(['lead' => ['created_at' => '2023-05-18T01:33:40.577']]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::CREATED_ALL, $result->outcome);
+    }
+
+    /**
+     * A migrated deal: the 2023 lead is active in Kanvas and dead in Focus. Closing it would
+     * bury whatever conversation it holds, so it stays as it is.
+     */
+    public function testAnOldClosedProspectLeavesTheActiveLeadOfItsDealAlone(): void
+    {
+        $email = $this->uniqueEmail();
+        $people = $this->createPeople('Ana', 'Perez', $email);
+        $lead = $this->createLeadCreatedAt($people, '2023-05-18 19:46:30');
+
+        $result = $this->sync($this->payload([
+            'customer' => ['emails' => [$email]],
+            'lead' => ['status' => 'Closed', 'created_at' => '2023-05-18T01:33:40.577'],
+        ]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::PEOPLE_ONLY, $result->outcome);
+        $this->assertEmpty($lead->refresh()->get(CustomFieldEnum::PROSPECT_ID->value));
+    }
+
+    public function testAnOpenProspectAdoptsTheLeadCreatedNearIt(): void
+    {
+        $email = $this->uniqueEmail();
+        $people = $this->createPeople('Ana', 'Perez', $email);
+        $lead = $this->createLeadCreatedAt($people, '2023-05-18 19:46:30');
+
+        $result = $this->sync($this->payload([
+            'customer' => ['emails' => [$email]],
+            'lead' => ['created_at' => '2023-05-18T01:33:40.577'],
+        ]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::ADOPTED, $result->outcome);
+        $this->assertSame($lead->getId(), $result->lead->getId());
+    }
+
+    /**
+     * The customer comes back years later: today's prospect gets its own lead, the old deal keeps its.
+     */
+    public function testAProspectFarFromTheLeadDoesNotTakeItOver(): void
+    {
+        $email = $this->uniqueEmail();
+        $people = $this->createPeople('Ana', 'Perez', $email);
+        $old = $this->createLeadCreatedAt($people, '2023-05-18 19:46:30');
+
+        $result = $this->sync($this->payload([
+            'customer' => ['emails' => [$email]],
+            'lead' => ['created_at' => now('UTC')->format('Y-m-d\TH:i:s.v')],
+        ]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::CREATED_LEAD, $result->outcome);
+        $this->assertNotSame($old->getId(), $result->lead->getId());
+        $this->assertEmpty($old->refresh()->get(CustomFieldEnum::PROSPECT_ID->value));
+    }
+
+    public function testWithoutTheCrmDateAnOldLeadIsAdoptedAsBefore(): void
+    {
+        $email = $this->uniqueEmail();
+        $people = $this->createPeople('Ana', 'Perez', $email);
+        $old = $this->createLeadCreatedAt($people, '2023-05-18 19:46:30');
+
+        $result = $this->sync($this->payload(['customer' => ['emails' => [$email]]]));
+
+        $this->assertSame(CrmLeadSyncOutcomeEnum::ADOPTED, $result->outcome);
+        $this->assertSame($old->getId(), $result->lead->getId());
+    }
+
     public function testTheMostRecentlyUpdatedActiveLeadIsTheOneAdopted(): void
     {
         $email = $this->uniqueEmail();
@@ -1061,6 +1170,14 @@ final class SyncCrmLeadActionTest extends TestCase
             ->withCompanyId($company->getId())
             ->withPeopleId($people->getId())
             ->create(['leads_status_id' => $statusId]);
+    }
+
+    private function createLeadCreatedAt(People $people, string $createdAt): Lead
+    {
+        $lead = $this->createLead($people, 'Active');
+        DB::connection('crm')->table('leads')->where('id', $lead->getId())->update(['created_at' => $createdAt]);
+
+        return $lead->refresh();
     }
 
     private function createRelationship(): PeopleRelationship

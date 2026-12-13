@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Mailgun\Enums;
 
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum as CommunicationDeliveryStatusEnum;
 
 /**
@@ -49,6 +50,22 @@ enum DeliveryStatusEnum: string
             self::DELIVERED, self::COMPLAINED, self::UNSUBSCRIBED => CommunicationDeliveryStatusEnum::DELIVERED,
             self::FAILED => CommunicationDeliveryStatusEnum::FAILED,
             self::OPENED, self::CLICKED => CommunicationDeliveryStatusEnum::READ,
+        };
+    }
+
+    /**
+     * A temporary failure is Mailgun still trying, so it proves nothing yet.
+     */
+    public function toOutcome(): ?DeliveryOutcomeEnum
+    {
+        return match ($this) {
+            self::ACCEPTED, self::TEMPORARY_FAILURE => null,
+            self::DELIVERED => DeliveryOutcomeEnum::DELIVERED,
+            self::FAILED => DeliveryOutcomeEnum::BOUNCED,
+            self::COMPLAINED => DeliveryOutcomeEnum::COMPLAINED,
+            self::UNSUBSCRIBED => DeliveryOutcomeEnum::UNSUBSCRIBED,
+            self::OPENED => DeliveryOutcomeEnum::OPENED,
+            self::CLICKED => DeliveryOutcomeEnum::CLICKED,
         };
     }
 

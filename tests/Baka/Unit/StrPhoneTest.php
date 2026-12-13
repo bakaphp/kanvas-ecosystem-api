@@ -20,6 +20,17 @@ final class StrPhoneTest extends TestCaseUnit
         $this->assertFalse(Str::isPhoneLike(null));
     }
 
+    public function testIsE164AcceptsOnlyStrictNumbers(): void
+    {
+        $this->assertTrue(Str::isE164('+18095550100'));
+        $this->assertTrue(Str::isE164('+4420794600'));
+        $this->assertFalse(Str::isE164('8095550100'));
+        $this->assertFalse(Str::isE164('+1 809 555 0100'));
+        $this->assertFalse(Str::isE164('+0123456789'));
+        $this->assertFalse(Str::isE164('+123'));
+        $this->assertFalse(Str::isE164(null));
+    }
+
     public function testToE164PrependsPlusOneFor10DigitUsNumber(): void
     {
         $this->assertSame('+14047907130', Str::toE164('4047907130'));

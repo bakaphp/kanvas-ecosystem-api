@@ -11,6 +11,7 @@ use Baka\Traits\SoftDeletesTrait;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
@@ -45,6 +46,12 @@ class Contact extends BaseModel
     use SoftDeletesTrait;
 
     public const DELETED_AT = 'is_deleted';
+
+    /**
+     * The address stays on the stored ledger row (the audit names what was removed) but never reaches
+     * the public ledger channels.
+     */
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['value'];
 
     public const PHONE_TYPES = [
         ContactTypeEnum::PHONE->value,
@@ -206,6 +213,12 @@ class Contact extends BaseModel
             'peoples_id',
             'id'
         );
+    }
+
+    #[Override]
+    public function nervousSystemTenantOwner(): ?Model
+    {
+        return $this->people;
     }
 
     public function type(): BelongsTo

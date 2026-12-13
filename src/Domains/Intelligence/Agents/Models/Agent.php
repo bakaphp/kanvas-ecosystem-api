@@ -28,6 +28,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithUser;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
@@ -44,6 +45,7 @@ use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
+use NeuronAI\Agent\Agent as NeuronAgent;
 use Nevadskiy\Tree\AsTree;
 use Override;
 
@@ -384,6 +386,15 @@ class Agent extends BaseModel
         return Str::trimToNull((string) ($this->{$channel->configColumn()}['phone_number'] ?? ''));
     }
 
+    /**
+     * Whether the company lets this voice agent place calls someone requested (request_call):
+     * the "Can place requested calls" switch on its voice settings.
+     */
+    public function placesRequestedCalls(): bool
+    {
+        return ($this->voice_config['requested_calls'] ?? false) === true;
+    }
+
     public function smsPhoneNumber(): ?string
     {
         return $this->phoneNumber(AgentPhoneChannelEnum::SMS);
@@ -593,6 +604,17 @@ class Agent extends BaseModel
     }
 
     /**
+     * Only an in-process Neuron agent can push its reply piece by piece; a runtime or laravel/ai agent
+     * hands the kernel a finished answer. Mirrors the kernel's own routing.
+     */
+    public function streamsReplies(): bool
+    {
+        return ! $this->isContainerRuntime()
+            && ! CodingChatSettingEnum::isEnabledFor($this)
+            && is_a((string) $this->type?->handler, NeuronAgent::class, true);
+    }
+
+    /**
      * Vendor-hosted runtime — the loop and sandbox live on the vendor's infrastructure, so there is
      * no deployment row to consult; the agent type's provider is the whole answer.
      */
@@ -660,6 +682,22 @@ class Agent extends BaseModel
             $coalesce($this->instructions, $type?->instructions),
             $coalesce($this->output_format, $type?->output_format),
         ]));
+    }
+
+    /**
+     * voice_config switches that widen what a caller can do. Only an admin sets or clears them; the
+     * agent mutations keep the stored value for anyone else.
+     */
+    public const array ADMIN_ONLY_VOICE_FLAGS = ['recognize_staff_by_phone'];
+
+    /**
+     * Whether an inbound caller from the phone on a staff member's profile is taken to be that staff
+     * member (their tools and permissions). Off unless an admin turns on
+     * `voice_config.recognize_staff_by_phone`: caller ID can be faked.
+     */
+    public function recognizesStaffByPhone(): bool
+    {
+        return ($this->voice_config['recognize_staff_by_phone'] ?? false) === true;
     }
 
     /**

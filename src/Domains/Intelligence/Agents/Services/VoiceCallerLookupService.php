@@ -10,6 +10,9 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 
 /**
  * The person behind a caller's phone number. Every voice read and write resolves the caller here,
@@ -17,6 +20,48 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
  */
 class VoiceCallerLookupService
 {
+    /**
+     * The company user calling in from `$phone`: the one active member of the company in the app
+     * with that phone on their profile. Two members sharing the number name nobody, and neither
+     * does an unknown number. Only for inbound calls: on an outbound call the person on the line
+     * is the one being called, whoever's number it is.
+     */
+    public static function companyUser(AppInterface $app, Companies $company, string $phone): ?Users
+    {
+        $numbers = Str::phoneSearchTerms($phone);
+        if ($numbers === []) {
+            return null;
+        }
+
+        $users = UsersRepository::getActiveCompanyAppUsersByPhone($company, $app, $numbers)
+            ->limit(2)
+            ->get();
+
+        return $users->count() === 1 ? $users->first() : null;
+    }
+
+    /**
+     * The staff member calling in, decided once per call the same way everywhere: the context the
+     * call opens with, the tools it runs and the records it leaves. Only on an agent that recognizes
+     * staff by phone (an admin's opt-in: caller ID can be faked) and only on an inbound call. A staff
+     * member is talked to as a colleague and never filed as a contact or lead, even when their number
+     * is also on one. Null for everyone else, who is handled as a customer.
+     */
+    public static function staffCaller(Agent $agent, ?string $direction, ?string $phone): ?Users
+    {
+        $company = $agent->company;
+        if (
+            $company === null
+            || $direction !== 'inbound'
+            || $phone === null
+            || ! $agent->recognizesStaffByPhone()
+        ) {
+            return null;
+        }
+
+        return self::companyUser($agent->app, $company, $phone);
+    }
+
     /**
      * The person a call is for. Kanvas names them when it placed the call for someone
      * (`$peopleId`); that person is used when they belong to the agent's app and company and have

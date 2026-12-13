@@ -11,6 +11,7 @@ use Baka\Traits\MorphEntityDataTrait;
 use Baka\Traits\SlugTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
@@ -39,6 +40,7 @@ use Kanvas\Workflow\Traits\CanUseWorkflow;
  *  @property int|null $entity_id
  *  @property string|null $entity_namespace
  *  @property array|null $metadata
+ *  @property bool $is_public
  */
 class Channel extends BaseModel
 {
@@ -68,6 +70,15 @@ class Channel extends BaseModel
     protected $casts = [
         'metadata' => Json::class,
     ];
+
+    /**
+     * Hidden channels keep their history; clients leave them out of the places a message is sent
+     * from. A row built in memory has not read the column's default yet, and it is visible.
+     */
+    protected function isPublic(): Attribute
+    {
+        return Attribute::get(fn (mixed $value): bool => $value === null || (bool) $value);
+    }
 
     public function users(): BelongsToMany
     {

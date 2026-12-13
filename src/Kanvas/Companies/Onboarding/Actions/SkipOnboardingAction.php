@@ -41,6 +41,10 @@ final class SkipOnboardingAction
             );
         }
 
+        // Leaving the wizard still leaves the company its assistant. A failure stays on her card; the
+        // person is never kept from their workspace by it.
+        new EnsureSetupAgentAction($this->row, $this->user)->execute();
+
         $this->flipWelcome($this->user, $app);
 
         return $this->row->refresh();
