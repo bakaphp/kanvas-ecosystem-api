@@ -12,6 +12,7 @@ use Kanvas\Companies\Services\CompanyManagerService;
 use Kanvas\Guild\Leads\Actions\CreateLeadTypeAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadType as LeadTypeDto;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadHandOffNotification;
 use Kanvas\Guild\Leads\Models\LeadRotation;
@@ -212,6 +213,9 @@ class HandOffAction
             body: implode("\n", $lines),
             tag: self::NOTE_TAG,
             isPublic: false,
+            // Without a notes channel the note lands on the lead's default channel, where only an
+            // internal verb keeps the rollup from replaying it to the agent as its own reply.
+            messageTypeVerb: LeadMessageTypeEnum::INTERNAL->value,
         );
     }
 

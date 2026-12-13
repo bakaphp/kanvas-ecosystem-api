@@ -6,11 +6,13 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
 use Kanvas\NervousSystem\Ledger\Events\LedgerEventBroadcast;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Tests\TestCase;
 
 class LedgerBroadcastTest extends TestCase
@@ -277,5 +279,34 @@ class LedgerBroadcastTest extends TestCase
         foreach ($names as $name) {
             $this->assertStringNotContainsString('-agent-', $name);
         }
+    }
+
+    public function testAContactsAddressIsRedactedFromTheBroadcastButNotFromTheRow(): void
+    {
+        $event = new LedgerEvent();
+        $event->forceFill([
+            'apps_id' => 1,
+            'companies_id' => 1,
+            'source_domain' => 'Guild',
+            'source_entity_type' => Contact::class,
+            'source_entity_id' => 1,
+            'event_type' => 'deleted',
+            'status' => EventStatusEnum::INFO->value,
+            'payload' => ['attributes' => ['value' => 'someone@example.com', 'peoples_id' => 7]],
+            'occurred_at' => now(),
+        ]);
+
+        $broadcast = new LedgerEventBroadcast($event)->broadcastWith();
+
+        $this->assertSame('[redacted]', $broadcast['payload']['attributes']['value']);
+        $this->assertSame(7, $broadcast['payload']['attributes']['peoples_id']);
+        $this->assertSame('someone@example.com', $event->payload['attributes']['value']);
+
+        $event->payload = ['diff' => ['value' => ['old@example.com', 'new@example.com']]];
+
+        $this->assertSame(
+            ['[redacted]', '[redacted]'],
+            new LedgerEventBroadcast($event)->broadcastWith()['payload']['diff']['value']
+        );
     }
 }

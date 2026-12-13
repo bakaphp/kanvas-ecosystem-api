@@ -65,6 +65,7 @@ class SendMessageToLeadAction
     protected bool $agentSignature = false;
     protected ?CampaignRecipient $campaignRecipient = null;
     protected string $emailTemplate = EmailComposer::DEFAULT_TEMPLATE;
+    protected bool $important = false;
     protected ?Agent $speakingAgent = null;
     protected ?Connection $conversationConnection = null;
     private ?SendMessageToPeopleAction $person = null;
@@ -114,6 +115,13 @@ class SendMessageToLeadAction
     public function withEmailTemplate(string $template): self
     {
         $this->emailTemplate = $template;
+
+        return $this;
+    }
+
+    public function markedImportant(bool $important = true): self
+    {
+        $this->important = $important;
 
         return $this;
     }
@@ -757,7 +765,8 @@ class SendMessageToLeadAction
                 companySignature: $signature,
                 leadId: $this->lead->getId(),
                 campaignRecipientId: $this->campaignRecipient?->getId(),
-                trackOpens: true
+                trackOpens: true,
+                important: $this->important
             ),
             fromAgent: $this->speakingAgent,
             signatureOwner: $this->signatureOwner,

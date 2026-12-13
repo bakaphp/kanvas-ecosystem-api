@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
@@ -44,8 +45,11 @@ final class RetryCampaignActionTest extends TestCase
         return $campaign;
     }
 
-    private function recipient(Campaign $campaign, CampaignRecipientStatusEnum $status, ?int $peopleId = null): CampaignRecipient
-    {
+    private function recipient(
+        Campaign $campaign,
+        CampaignRecipientStatusEnum $status,
+        ?int $peopleId = null
+    ): CampaignRecipient {
         $recipient = CampaignRecipient::pending($campaign, leadId: null, peopleId: $peopleId);
         $recipient->status = $status->value;
         $recipient->saveOrFail();
@@ -56,8 +60,11 @@ final class RetryCampaignActionTest extends TestCase
     /**
      * A failed recipient whose send reached the ledger, with the delivery left in the given state.
      */
-    private function failedWithDelivery(Campaign $campaign, DeliveryStatusEnum $deliveryStatus, string $number): CampaignRecipient
-    {
+    private function failedWithDelivery(
+        Campaign $campaign,
+        DeliveryStatusEnum $deliveryStatus,
+        string $number
+    ): CampaignRecipient {
         $person = $this->personWithCellphone($number);
         $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED, $person->getId());
 
@@ -156,5 +163,94 @@ final class RetryCampaignActionTest extends TestCase
         $campaign->refresh();
         $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
         $this->assertSame(1, $campaign->failed_count);
+    }
+
+    public function testAScheduledLaunchThatNeverQueuedKeepsItsSendTime(): void
+    {
+        Queue::fake();
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $campaign->scheduled_at = now()->addDay();
+        $campaign->saveOrFail();
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'not_queued';
+        $recipient->saveOrFail();
+
+        new RetryCampaignAction($campaign)->execute();
+
+        $this->assertSame(CampaignStatusEnum::SCHEDULED->value, $campaign->refresh()->status);
+        Queue::assertPushed(
+            ProcessLeadCampaignJob::class,
+            fn (ProcessLeadCampaignJob $job): bool => $job->delay !== null
+                && $campaign->scheduled_at->equalTo($job->delay)
+        );
+    }
+
+    public function testACancelThatLandsBeforeAFailedDispatchStands(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $campaign->scheduled_at = now()->addDay();
+        $campaign->saveOrFail();
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'not_queued';
+        $recipient->saveOrFail();
+        $real = app(Dispatcher::class);
+        $dispatcher = Mockery::mock($real);
+        $dispatcher->shouldReceive('dispatch')
+            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->andReturnUsing(function () use ($campaign): never {
+                new CancelCampaignAction($campaign)->execute();
+
+                throw new RuntimeException('queue down');
+            });
+        $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        try {
+            new RetryCampaignAction($campaign)->execute();
+            $this->fail('The dispatch failure should reach the caller.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('queue down', $e->getMessage());
+        }
+
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->refresh()->status);
+        $recipient->refresh();
+        $this->assertSame(CampaignRecipientStatusEnum::SKIPPED->value, $recipient->status);
+        $this->assertSame('cancelled', $recipient->reason);
+    }
+
+    public function testSomeoneAddedBeforeAFailedDispatchIsFiledForTheNextRetry(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $campaign->scheduled_at = now()->addDay();
+        $campaign->saveOrFail();
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'not_queued';
+        $recipient->saveOrFail();
+        $added = null;
+        $real = app(Dispatcher::class);
+        $dispatcher = Mockery::mock($real);
+        $dispatcher->shouldReceive('dispatch')
+            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->andReturnUsing(function () use ($campaign, &$added): never {
+                $added = $this->recipient($campaign, CampaignRecipientStatusEnum::PENDING);
+
+                throw new RuntimeException('queue down');
+            });
+        $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        try {
+            new RetryCampaignAction($campaign)->execute();
+            $this->fail('The dispatch failure should reach the caller.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('queue down', $e->getMessage());
+        }
+
+        $added->refresh();
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $added->status);
+        $this->assertSame('not_queued', $added->reason);
+        $campaign->refresh();
+        $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
+        $this->assertSame(2, $campaign->failed_count);
     }
 }

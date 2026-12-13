@@ -93,6 +93,16 @@ class ProcessLeadCampaignJob implements ShouldQueue
     }
 
     /**
+     * The job is dead for good: past retryUntil() before it ever ran (a backlog when a scheduled send
+     * came due), or out of exceptions. Its pending recipients go back to failed so a retry can send
+     * them; a retry reads the ledger, so a send that may already have left is not sent twice.
+     */
+    public function failed(Throwable $exception): void
+    {
+        $this->campaign->failPendingRecipients('job_failed');
+    }
+
+    /**
      * Two jobs on one campaign (a delayed one that outlived its run, and a retry's) would each read the
      * pending rows and send them twice, so they never run together. The later one waits and runs after:
      * dropped, a retry committed while the first was finishing would leave its rows with no job.
@@ -173,6 +183,7 @@ class ProcessLeadCampaignJob implements ShouldQueue
         try {
             $action = new SendMessageToLeadAction($lead)
                 ->withSignatureOwner($manager)
+                ->markedImportant((bool) $this->campaign->is_important)
                 ->forCampaignRecipient($recipient);
             if ($this->campaign->template_name !== null) {
                 $action->withEmailTemplate($this->campaign->template_name);

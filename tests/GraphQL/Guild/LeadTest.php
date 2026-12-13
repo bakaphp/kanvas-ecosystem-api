@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Guild;
 
 use Illuminate\Http\UploadedFile;
+use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Enums\FlagEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -16,6 +18,8 @@ use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Locations\Models\Cities;
 use Kanvas\Locations\Models\Countries;
 use Kanvas\Locations\Models\States;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Tests\TestCase;
 
@@ -1344,6 +1348,64 @@ class LeadTest extends TestCase
         $this->assertTrue(
             $channel->messages()->where('messages.id', $messageId)->exists(),
             'Message was not attached to the specified channel',
+        );
+    }
+
+    public function testAddMessageToAConversationHandedToTheLeadsPerson(): void
+    {
+        $lead = $this->createLeadAndGetResponse();
+        $leadModel = Lead::getById((int) $lead['data']['createLead']['id'], app(Apps::class));
+        $slug = 'handed-conversation-' . uniqid();
+        $conversation = fn (int $peopleId): Channel => Channel::create([
+            'apps_id' => $leadModel->apps_id,
+            'companies_id' => $leadModel->companies_id,
+            'users_id' => auth()->user()->getId(),
+            'name' => 'SMS',
+            'slug' => $slug,
+            'description' => 'test',
+            'entity_namespace' => People::class,
+            'entity_id' => $peopleId,
+        ]);
+        $send = fn (Channel $channel) => $this->graphQL('
+            mutation($input: LeadMessageInput!) {
+                addMessageToLeadChannel(input: $input) { id }
+            }
+        ', [
+            'input' => [
+                'lead_id' => $leadModel->getId(),
+                'channel_id' => $channel->getId(),
+                'message' => fake()->sentence(),
+            ],
+        ]);
+
+        // An older channel with the same slug: a slug-only lookup lands the message there.
+        $sameSlug = $conversation((int) $leadModel->people_id + 2000000);
+        $persons = $conversation((int) $leadModel->people_id);
+        $messageId = (int) $send($persons)->assertSuccessful()->json('data.addMessageToLeadChannel.id');
+        $this->assertTrue($persons->messages()->where('messages.id', $messageId)->exists());
+        $this->assertFalse($sameSlug->messages()->where('messages.id', $messageId)->exists());
+        // Delivery reads the lead off the message: the channel is the person's.
+        $this->assertSame(
+            $leadModel->getId(),
+            Message::getById($messageId)->preferredEntity(Lead::class)?->getId()
+        );
+
+        $otherCompanys = $conversation((int) $leadModel->people_id);
+        $otherCompanys->companies_id = Companies::factory()->create()->getId();
+        $otherCompanys->saveOrFail();
+        app()->instance(AppKey::class, app(Apps::class)->keys()->first());
+
+        try {
+            $this->assertNotEmpty($send($otherCompanys)->json('errors'));
+            $this->assertFalse($otherCompanys->messages()->exists());
+        } finally {
+            app()->forgetInstance(AppKey::class);
+        }
+
+        $someoneElses = $conversation((int) $leadModel->people_id + 1000000);
+        $this->assertSame(
+            'The channel does not belong to this lead',
+            $send($someoneElses)->json('errors.0.message')
         );
     }
 

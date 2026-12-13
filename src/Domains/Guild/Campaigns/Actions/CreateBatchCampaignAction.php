@@ -9,7 +9,6 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
@@ -94,35 +93,11 @@ class CreateBatchCampaignAction
         try {
             Bus::dispatch($job);
         } catch (Throwable $e) {
-            $this->fileAsNotQueued($campaign);
+            $campaign->failPendingRecipients('not_queued');
 
             throw $e;
         }
 
         return $campaign;
-    }
-
-    /**
-     * Nothing will send a campaign whose job never reached the queue. Filed as failed, with no delivery
-     * behind any recipient, it is one a retry sends safely; left `sending` it would wait forever.
-     */
-    private function fileAsNotQueued(Campaign $campaign): void
-    {
-        DB::connection('crm')->transaction(function () use ($campaign): void {
-            // A cancel can commit while the push is failing; it already settled the recipients.
-            $locked = Campaign::query()->whereKey($campaign->getId())->lockForUpdate()->firstOrFail();
-            if ($locked->status === CampaignStatusEnum::CANCELLED->value) {
-                return;
-            }
-
-            $locked->recipients()
-                ->where('status', CampaignRecipientStatusEnum::PENDING->value)
-                ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => 'not_queued']);
-
-            $locked->syncCounts();
-            $locked->status = CampaignStatusEnum::FAILED->value;
-            $locked->saveOrFail();
-        });
-        $campaign->refresh();
     }
 }

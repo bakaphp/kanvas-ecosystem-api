@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Campaigns\Actions;
 
+use Illuminate\Contracts\Bus\Dispatcher;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
@@ -62,7 +63,11 @@ class RetryCampaignAction
                     ->update(['status' => CampaignRecipientStatusEnum::PENDING->value, 'reason' => null]);
 
                 $campaign->syncCounts();
-                $campaign->status = CampaignStatusEnum::SENDING->value;
+                // A scheduled launch whose job never reached the queue keeps its send time, and stays
+                // cancellable until then.
+                $campaign->status = $this->sendsLater($campaign)
+                    ? CampaignStatusEnum::SCHEDULED->value
+                    : CampaignStatusEnum::SENDING->value;
                 $campaign->saveOrFail();
             }
 
@@ -74,7 +79,13 @@ class RetryCampaignAction
         }
 
         try {
-            ProcessLeadCampaignJob::dispatch($this->campaign->app, $this->campaign->refresh());
+            $campaign = $this->campaign->refresh();
+            $job = new ProcessLeadCampaignJob($campaign->app, $campaign);
+            if ($this->sendsLater($campaign)) {
+                $job->delay($campaign->scheduled_at);
+            }
+
+            app(Dispatcher::class)->dispatch($job);
         } catch (Throwable $e) {
             $this->putBack($retry, $previousStatus);
 
@@ -82,6 +93,11 @@ class RetryCampaignAction
         }
 
         return ['retried' => $retry->count(), 'left_alone' => $leftAlone->values()];
+    }
+
+    private function sendsLater(Campaign $campaign): bool
+    {
+        return $campaign->scheduled_at !== null && $campaign->scheduled_at->isFuture();
     }
 
     /**
@@ -96,6 +112,11 @@ class RetryCampaignAction
             /** @var Campaign $campaign */
             $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
 
+            // A retry back to `scheduled` can be cancelled before the dispatch fails; the cancel stands.
+            if ($campaign->status === CampaignStatusEnum::CANCELLED->value) {
+                return;
+            }
+
             $byReason = $retry->groupBy(
                 static fn (CampaignRecipient $recipient): string => (string) $recipient->reason
             );
@@ -108,6 +129,11 @@ class RetryCampaignAction
                         'reason' => $reason !== '' ? $reason : null,
                     ]);
             }
+
+            // People appended while the campaign was back to `scheduled` have no job either.
+            $campaign->recipients()
+                ->where('status', CampaignRecipientStatusEnum::PENDING->value)
+                ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => 'not_queued']);
 
             $campaign->syncCounts();
             $campaign->status = $previousStatus;
