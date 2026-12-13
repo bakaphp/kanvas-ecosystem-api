@@ -989,6 +989,60 @@ reply cannot cancel the resend. The key is the thread, and userChat threads by s
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
 
+## Streaming a turn
+
+`userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;
+`ProcessAgentChatTurnJob` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
+channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
+with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
+
+- **Opt-in per request, `userChat` only.** Pusher bills every event to every subscriber, so a client
+  that did not ask must not receive them. Channel responders, mentions and the sync path never stream.
+- **A stream that cannot be given is answered as if never asked.** `Agent::streamsReplies()` (an
+  in-process Neuron agent; a runtime or laravel/ai agent answers whole) and a Pusher-shaped
+  broadcaster (`pusher`, `reverb`) both have to hold before the mutation queues anything. Queued on
+  `stream` alone, a server with no broadcaster leaves the client waiting for a reply that never comes.
+- **The stream is a draft; `agent.chat.response` is the reply.** The cut-off check, artifact rendering,
+  `extractTextFromResponse()` and the failure fallback act on the finished reply, and the router can
+  fail over only before the first chunk. An agent that answers in a JSON envelope streams the envelope.
+  Never move work onto the stream that the persisted reply does not also carry.
+- **How a turn ended is told once**, by `agent.chat.response` / `.failed` / `.cancelled`. The adapter
+  sends no `error` frame: a failed turn is usually still answered with the fallback reply, and a
+  stopped turn is not a failure.
+- **Tool inputs and outputs never go on the wire.** The channel is public, so the adapter sends a
+  tool's name and call id only, and drops argument pieces. Keep it that way until the channel is
+  `private-encrypted-*`.
+- **`batchSize: 1`.** A partial batch waits for the next event, so a tool call would appear only after
+  the tool ran. Batching saves requests, not Pusher messages.
+- **A provider's checks on `chat()` do not run on `stream()`.** `KanvasGemini::stream()` repeats the
+  malformed-call retry and the safety-block check on the finished message, because the stream never
+  reaches `processChatResult()`; without them both end the turn as an empty reply. A new check added
+  to a provider's buffered path needs its streamed twin. Still open: a streamed Gemini step whose
+  `usageMetadata` omits `promptTokenCount` records no usage (the buffered path derives it).
+
+Frontend contract: `docs/intelligence/agent-chat-streaming-frontend.md`. Coverage:
+`RunNeuronChatStreamingTest`, `UserAgentChatAsyncTest`, `AgentChatBroadcastChannelTest`,
+`GeminiStreamSafeguardsTest`.
+
+## Cards the model typed, and the saved reply
+
+`RunNeuronChatAction` checks the finished reply before anyone reads it: malformed cards are removed
+(`stripInvalidBlocks`), a card that points at a record (`ArtifactComponentEnum::pointsAtRecords()`:
+`entity`, `approvals`, `actions`) is kept only when `render_artifact` returned it this turn
+(`stripUnissuedBlocks`, the fake "AR Invoice Created" card), and unbacked claims get a warning. A
+display card the model typed (`table`, `chart`, `stats`, …) stays; an id written in it is checked like
+one in prose.
+
+- **What was shown is what is saved.** On `ConversationMessageStore` the reply row is written before the
+  checks run, so `ConversationMessageStore::replaceReplyContent()` writes the checked text over it.
+  Without it a reload showed the card the checks had removed. A draft the correction retry replaced is
+  set `is_public = 0` (`hideReply()`), like the correction turn itself: it was never shown, and it
+  names the record the correction was about.
+- **The model replays its own words** (`meta.model_content`), never the notice or a warning: a model
+  writes its next reply in the shape of its past ones. Cards in them still replay as markers.
+
+Coverage: `CheckedReplyIsWhatIsSavedTest`, `RenderArtifactToolTest`.
+
 ## Don't break
 
 - **Agent types are the platform catalog.** There is no GraphQL write for them; `kanvas:intelligence:sync-agent-types` or the database writes `agent_types`. A handler is built through `AgentType::handlerClass()`, which only returns a class implementing `AgentTypeHandler` — a new runtime implements it, a raw `new $type->handler()` is never added.
