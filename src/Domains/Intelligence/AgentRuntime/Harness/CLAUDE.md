@@ -400,8 +400,11 @@ Things that bite:
   `serviceAccountKeyPath`) before starting any, then runs `yarn <script> --non-interactive --no-wait
   --json` with the key exported. An unattended `--auto-submit` refuses to run without the submit profile's
   `ascAppId` (only an interactive run finds the app itself), so a missing one is looked up by bundle id
-  with that key (`scripts/asc_app_id.mjs`) and committed alone to `eas.json` on the checkout's branch. The
-  agent never runs `eas` or sees a credential. Per app, a person still does the **first iOS upload by
+  with that key (`scripts/asc_app_id.mjs`) and committed alone to `eas.json` on the checkout's branch.
+  EAS builds from git and an app's `.env` files are git-ignored, so before any build the `EXPO_PUBLIC_*`
+  keys the app's code reads are pushed from the checkout's `.env.<prod|dev>` to the build profile's EAS
+  environment (`eas env:push --force`, only those lines of the file); without it an app's first
+  TestFlight build shipped with every config value empty. The agent never runs `eas` or sees a credential. Per app, a person still does the **first iOS upload by
   hand** (only an Apple ID login creates the App Store Connect app and the signing credentials) and the
   Google Play service account; after that EAS holds the credentials, so several Apple teams work through
   one Expo login. **A finished release uploads the app by itself**
