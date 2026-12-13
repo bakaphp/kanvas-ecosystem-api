@@ -43,6 +43,22 @@ final class HandConversationToPersonAction
             true
         );
 
-        return $isALeads && (int) $this->conversation->entity_id !== (int) $sentFor?->getId();
+        return $isALeads
+            && (int) $this->conversation->entity_id !== (int) $sentFor?->getId()
+            && $this->ownerIsThisPersonsLead();
+    }
+
+    /**
+     * Two people can share an address (a family phone): a conversation another person's lead owns
+     * keeps its owner, or that person's history would move onto this one.
+     */
+    private function ownerIsThisPersonsLead(): bool
+    {
+        $ownerPeopleId = Lead::query()
+            ->whereKey($this->conversation->entity_id)
+            ->where('companies_id', $this->conversation->companies_id)
+            ->value('people_id');
+
+        return $ownerPeopleId !== null && (int) $ownerPeopleId === $this->peopleId;
     }
 }
