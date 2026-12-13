@@ -18,7 +18,7 @@ class AddPeopleToCampaignToolTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'social'];
 
     private function scheduledCampaign(Companies $company): Campaign
     {

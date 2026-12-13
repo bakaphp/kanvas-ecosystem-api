@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Campaigns\Jobs;
 
 use Baka\Traits\KanvasJobsTrait;
+use DateTimeInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -42,6 +43,10 @@ class ProcessLeadCampaignJob implements ShouldQueue
     public int $timeout = 3600;
 
     private const int PROGRESS_EVERY = 50;
+
+    private const int OVERLAP_RELEASE_SECONDS = 60;
+
+    public int $maxExceptions = 3;
 
     public function __construct(
         public readonly Apps $app,
@@ -89,7 +94,8 @@ class ProcessLeadCampaignJob implements ShouldQueue
 
     /**
      * Two jobs on one campaign (a delayed one that outlived its run, and a retry's) would each read the
-     * pending rows and send them twice. The later one is dropped: whichever runs reads every pending row.
+     * pending rows and send them twice, so they never run together. The later one waits and runs after:
+     * dropped, a retry committed while the first was finishing would leave its rows with no job.
      *
      * @return list<object>
      */
@@ -97,9 +103,18 @@ class ProcessLeadCampaignJob implements ShouldQueue
     {
         return [
             new WithoutOverlapping('lead-campaign-' . $this->campaign->getId())
-                ->dontRelease()
+                ->releaseAfter(self::OVERLAP_RELEASE_SECONDS)
                 ->expireAfter($this->timeout),
         ];
+    }
+
+    /**
+     * Waiting on the overlap lock counts as an attempt; a deadline instead of a count lets a job wait out
+     * a whole run (and a lock left by a dead worker, held up to the timeout) without failing.
+     */
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addSeconds($this->timeout * 2);
     }
 
     /**

@@ -547,7 +547,7 @@ class ProcessLeadCampaignJobTest extends TestCase
         $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $recipient->refresh()->status);
     }
 
-    public function testTwoJobsOnOneCampaignNeverRunTogether(): void
+    public function testASecondJobOnOneCampaignWaitsForTheFirstInsteadOfBeingDropped(): void
     {
         $campaign = $this->campaignFor(Companies::factory()->create(), 'email');
 
@@ -556,7 +556,8 @@ class ProcessLeadCampaignJobTest extends TestCase
         $this->assertCount(1, $middleware);
         $this->assertInstanceOf(WithoutOverlapping::class, $middleware[0]);
         $this->assertSame('lead-campaign-' . $campaign->getId(), $middleware[0]->key);
-        $this->assertNull($middleware[0]->releaseAfter);
+        $this->assertSame(60, $middleware[0]->releaseAfter);
         $this->assertSame(3600, $middleware[0]->expiresAfter);
+        $this->assertGreaterThan(now()->addSeconds(3600), new ProcessLeadCampaignJob(app(Apps::class), $campaign)->retryUntil());
     }
 }

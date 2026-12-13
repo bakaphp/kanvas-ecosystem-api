@@ -56,8 +56,10 @@ and the campaign's status back, so a campaign is never left `sending` with nothi
 **One row lock decides who has the campaign.** Cancel, append and the job's start each lock the campaign
 row and re-read it: the job claims only from `scheduled` or `sending` (a cancel that committed first wins,
 a job for a finished campaign does nothing), and an append re-checks `canAddTo()` under the same lock. Two
-jobs on one campaign never run together (`WithoutOverlapping`, the later dropped). A launch whose job
-never reached the queue is filed `failed` with recipients `not_queued`, which a retry sends.
+jobs on one campaign never run together (`WithoutOverlapping`): the later one is released and runs
+after, never dropped, or a retry committed while the first was finishing would lose its rows; it waits by
+`retryUntil()`, not by a try count. A launch whose job never reached the queue is filed `failed` with
+recipients `not_queued` (unless a cancel committed first), which a retry sends.
 
 A lead send the ledger filed as failed returns `success: false` instead of throwing
 (`SendMessageToLeadAction`); the job marks that recipient `failed`, never `sent`, or retry would never

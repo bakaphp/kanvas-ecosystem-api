@@ -19,14 +19,18 @@ type LeadCampaign {
     opened_count: Int!
     "Delivered, opened, clicked and bounced across the campaign's sends, from the delivery ledger and on every channel."
     delivery_stats: CommunicationStats!
-        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaign")
+        @field(
+            resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaign"
+        )
     recipients(
         where: _
             @whereConditions(
                 columns: ["status", "destination", "sent_at", "opened_at"]
             )
         orderBy: _
-            @orderBy(columns: ["id", "status", "sent_at", "opened_at", "open_count"])
+            @orderBy(
+                columns: ["id", "status", "sent_at", "opened_at", "open_count"]
+            )
     ): [LeadCampaignRecipient!]!
         @hasMany(
             relation: "recipients"
@@ -53,7 +57,9 @@ type LeadCampaignRecipient {
     open_count: Int!
     "The send to this person and what became of it: delivered, opened, clicked, bounced, with every provider event."
     delivery: CommunicationDelivery
-        @field(resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaignRecipientDelivery")
+        @field(
+            resolver: "App\\GraphQL\\Communication\\Queries\\CommunicationReportQuery@campaignRecipientDelivery"
+        )
     created_at: DateTime
     updated_at: DateTime
 }
@@ -173,23 +179,39 @@ type LeadCampaignRetryResult {
 extend type Query @guardByAdmin {
     "Who a campaign would reach and who it would not, and why. Writes nothing."
     leadCampaignAudience(input: LeadCampaignInput!): LeadCampaignAudience!
-        @field(resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignAudienceQuery@audience")
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Queries\\Campaigns\\LeadCampaignAudienceQuery@audience"
+        )
 }
 
 extend type Mutation @guardByAdmin {
     "Sends now, or at scheduled_at. Refused when nobody in the audience can be reached."
     createLeadCampaign(input: LeadCampaignInput!): LeadCampaignResult!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@create")
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@create"
+        )
     "Emails the campaign, rendered for its first recipient, to the person asking. Creates nothing."
     sendLeadCampaignTest(input: LeadCampaignInput!): LeadCampaignTest!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@test")
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@test"
+        )
     "Adds people to an email campaign that is still waiting for its scheduled time."
-    addPeopleToLeadCampaign(id: ID!, people_ids: [ID!], people: [LeadCampaignPersonInput!]): LeadCampaignAddResult!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@addPeople")
+    addPeopleToLeadCampaign(
+        id: ID!
+        people_ids: [ID!]
+        people: [LeadCampaignPersonInput!]
+    ): LeadCampaignAddResult!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@addPeople"
+        )
     "Sends a finished campaign again to the recipients whose send certainly never left. Refused while it is scheduled or sending."
     retryLeadCampaign(id: ID!): LeadCampaignRetryResult!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@retry")
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@retry"
+        )
     "Stops a scheduled campaign before it sends. Its recipients are marked skipped, reason cancelled."
     cancelLeadCampaign(id: ID!): LeadCampaign!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@cancel")
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Campaigns\\LeadCampaignMutation@cancel"
+        )
 }

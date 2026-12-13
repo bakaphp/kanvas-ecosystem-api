@@ -109,13 +109,20 @@ class CreateBatchCampaignAction
     private function fileAsNotQueued(Campaign $campaign): void
     {
         DB::connection('crm')->transaction(function () use ($campaign): void {
-            $campaign->recipients()
+            // A cancel can commit while the push is failing; it already settled the recipients.
+            $locked = Campaign::query()->whereKey($campaign->getId())->lockForUpdate()->firstOrFail();
+            if ($locked->status === CampaignStatusEnum::CANCELLED->value) {
+                return;
+            }
+
+            $locked->recipients()
                 ->where('status', CampaignRecipientStatusEnum::PENDING->value)
                 ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => 'not_queued']);
 
-            $campaign->syncCounts();
-            $campaign->status = CampaignStatusEnum::FAILED->value;
-            $campaign->saveOrFail();
+            $locked->syncCounts();
+            $locked->status = CampaignStatusEnum::FAILED->value;
+            $locked->saveOrFail();
         });
+        $campaign->refresh();
     }
 }

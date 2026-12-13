@@ -113,4 +113,39 @@ class CreateBatchCampaignActionTest extends TestCase
         Queue::fake();
         $this->assertSame(1, new RetryCampaignAction($campaign)->execute()['retried']);
     }
+
+    public function testACancelThatCommittedWhileThePushFailedStaysCancelled(): void
+    {
+        $company = Companies::factory()->create();
+        $person = $this->person($company);
+        $real = app(Dispatcher::class);
+        $dispatcher = Mockery::mock($real);
+        $dispatcher->shouldReceive('dispatch')
+            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->andReturnUsing(function (ProcessLeadCampaignJob $job): never {
+                Campaign::query()->whereKey($job->campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
+
+                throw new RuntimeException('queue down');
+            });
+        $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        try {
+            new CreateBatchCampaignAction(
+                app: app(Apps::class),
+                company: $company,
+                user: auth()->user(),
+                channel: 'email',
+                message: 'Hello',
+                subject: 'Subject',
+                eligibleRecipients: [['people_id' => $person->getId()]],
+                scheduledAt: now()->addDay(),
+            )->execute();
+            $this->fail('The dispatch failure should reach the caller.');
+        } catch (RuntimeException) {
+        }
+
+        $campaign = Campaign::query()->where('companies_id', $company->getId())->latest('id')->firstOrFail();
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->status);
+    }
 }
