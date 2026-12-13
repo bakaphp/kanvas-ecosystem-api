@@ -217,4 +217,40 @@ final class RetryCampaignActionTest extends TestCase
         $this->assertSame(CampaignRecipientStatusEnum::SKIPPED->value, $recipient->status);
         $this->assertSame('cancelled', $recipient->reason);
     }
+
+    public function testSomeoneAddedBeforeAFailedDispatchIsFiledForTheNextRetry(): void
+    {
+        $campaign = $this->campaign(CampaignStatusEnum::FAILED);
+        $campaign->scheduled_at = now()->addDay();
+        $campaign->saveOrFail();
+        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
+        $recipient->reason = 'not_queued';
+        $recipient->saveOrFail();
+        $added = null;
+        $real = app(Dispatcher::class);
+        $dispatcher = Mockery::mock($real);
+        $dispatcher->shouldReceive('dispatch')
+            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->andReturnUsing(function () use ($campaign, &$added): never {
+                $added = $this->recipient($campaign, CampaignRecipientStatusEnum::PENDING);
+
+                throw new RuntimeException('queue down');
+            });
+        $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
+        $this->app->instance(Dispatcher::class, $dispatcher);
+
+        try {
+            new RetryCampaignAction($campaign)->execute();
+            $this->fail('The dispatch failure should reach the caller.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('queue down', $e->getMessage());
+        }
+
+        $added->refresh();
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $added->status);
+        $this->assertSame('not_queued', $added->reason);
+        $campaign->refresh();
+        $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
+        $this->assertSame(2, $campaign->failed_count);
+    }
 }

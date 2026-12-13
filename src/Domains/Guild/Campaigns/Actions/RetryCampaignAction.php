@@ -78,13 +78,13 @@ class RetryCampaignAction
             return ['retried' => 0, 'left_alone' => $leftAlone->values()];
         }
 
-        $campaign = $this->campaign->refresh();
-        $job = new ProcessLeadCampaignJob($campaign->app, $campaign);
-        if ($this->sendsLater($campaign)) {
-            $job->delay($campaign->scheduled_at);
-        }
-
         try {
+            $campaign = $this->campaign->refresh();
+            $job = new ProcessLeadCampaignJob($campaign->app, $campaign);
+            if ($this->sendsLater($campaign)) {
+                $job->delay($campaign->scheduled_at);
+            }
+
             app(Dispatcher::class)->dispatch($job);
         } catch (Throwable $e) {
             $this->putBack($retry, $previousStatus);
@@ -129,6 +129,11 @@ class RetryCampaignAction
                         'reason' => $reason !== '' ? $reason : null,
                     ]);
             }
+
+            // People appended while the campaign was back to `scheduled` have no job either.
+            $campaign->recipients()
+                ->where('status', CampaignRecipientStatusEnum::PENDING->value)
+                ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => 'not_queued']);
 
             $campaign->syncCounts();
             $campaign->status = $previousStatus;
