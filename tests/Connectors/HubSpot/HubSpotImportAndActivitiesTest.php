@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\HubSpot;
 
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Connectors\HubSpot\Actions\PushNoteAction;
+use Kanvas\Connectors\HubSpot\Actions\RedateHubSpotNotesAction;
 use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotActivityAction;
 use Kanvas\Connectors\HubSpot\Enums\ConnectionConfigEnum;
 use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
@@ -63,6 +65,16 @@ final class HubSpotImportAndActivitiesTest extends TestCase
 
         $this->assertSame(ImportOutcomeEnum::UPDATED, $outcome);
         $this->assertSame('901', $this->links()->objectId($existing->refresh(), CustomFieldEnum::DEAL_ID));
+    }
+
+    public function test_an_import_skips_ids_listed_from_an_account_the_company_no_longer_holds(): void
+    {
+        $this->fakeHubSpot(['GET /crm/v3/objects/deals' => ['results' => [['id' => '901']]]]);
+        $importer = new HubSpotDealsImporter($this->row, auth()->user());
+
+        $this->assertSame([self::HUB . ':901'], $importer->list([]));
+        $this->assertSame('901', $importer->itemId(self::HUB . ':901'));
+        $this->assertSame(ImportOutcomeEnum::SKIPPED, $importer->importOne('9999:901', []));
     }
 
     public function test_an_imported_deal_whose_person_has_two_open_leads_gets_its_own(): void
@@ -132,6 +144,53 @@ final class HubSpotImportAndActivitiesTest extends TestCase
         $this->assertSame($lead->getId(), $note->entity(Lead::class)?->getId());
         $this->assertSame("HubSpot call · Follow-up · OUTBOUND · 2:05\n\nLeft a voicemail", $note->contentText());
         Http::assertNotSent(fn (HttpRequest $request): bool => $request->method() === 'POST');
+    }
+
+    public function test_a_hubspot_activity_is_dated_when_it_happened_not_when_it_synced(): void
+    {
+        $lead = $this->leadOf($this->person('carla@example.test'));
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $this->fakeHubSpot([
+            'GET /crm/v3/objects/emails/70' => [
+                'id' => '70',
+                'properties' => ['hs_timestamp' => '2026-12-11T16:08:00Z', 'hs_email_subject' => 'Demo'],
+                'associations' => ['deals' => ['results' => [['id' => '901']]]],
+            ],
+            'GET /crm/v3/objects/emails/71' => [
+                'id' => '71',
+                'properties' => ['hs_timestamp' => '1797107400000', 'hs_email_subject' => 'Re: Demo'],
+                'associations' => ['deals' => ['results' => [['id' => '901']]]],
+            ],
+        ]);
+
+        $reply = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::EMAIL, '71')->execute();
+        $sent = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::EMAIL, '70')->execute();
+
+        $this->assertTrue($sent->refresh()->created_at->equalTo(Carbon::parse('2026-12-11T16:08:00Z')));
+        $this->assertTrue($reply->refresh()->created_at->equalTo(Carbon::createFromTimestampMs(1_797_107_400_000)));
+        $this->assertTrue($reply->created_at->greaterThan($sent->created_at));
+    }
+
+    public function test_notes_synced_before_they_were_dated_are_redated_from_hubspot(): void
+    {
+        $lead = $this->leadOf($this->person('carla@example.test'));
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $this->fakeHubSpot([
+            'GET /crm/v3/objects/calls/55' => [
+                'id' => '55',
+                'properties' => ['hs_call_title' => 'Follow-up'],
+                'associations' => ['deals' => ['results' => [['id' => '901']]]],
+            ],
+        ]);
+        $note = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::CALL, '55')->execute();
+
+        $this->fakeHubSpot([
+            'POST /crm/v3/objects/calls/batch/read' => ['results' => [['id' => '55', 'properties' => ['hs_timestamp' => '2026-12-02T12:36:00Z']]]],
+        ]);
+        $checked = new RedateHubSpotNotesAction($this->hubSpotConnection())->execute();
+
+        $this->assertSame(1, $checked);
+        $this->assertTrue($note->refresh()->created_at->equalTo(Carbon::parse('2026-12-02T12:36:00Z')));
     }
 
     public function test_the_reconciler_pulls_what_hubspot_changed_and_holds_the_watermark_while_hubspot_fails(): void

@@ -8,6 +8,7 @@ use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
 use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 use Kanvas\Connectors\HubSpot\Exceptions\HubSpotApiException;
 use Kanvas\Connectors\HubSpot\Mapping\ActivityRenderer;
+use Kanvas\Connectors\HubSpot\Support\HubSpotAssociations;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnection;
 use Kanvas\Connectors\HubSpot\Support\HubSpotLink;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
@@ -55,14 +56,34 @@ final class SyncHubSpotActivityAction
             throw $e;
         }
 
-        $body = ActivityRenderer::render($this->type, (array) ($activity['properties'] ?? []));
+        $properties = (array) ($activity['properties'] ?? []);
+        $body = ActivityRenderer::render($this->type, $properties);
         $note = $this->recordOn($this->leadOf($activity), $this->personOf($activity), $body);
 
         if ($note instanceof Message) {
             $this->connection->links()->set($note, CustomFieldEnum::ENGAGEMENT_ID, $this->linkId());
+            self::dateFromHubSpot($note, $properties);
         }
 
         return $note;
+    }
+
+    /**
+     * The note is dated when the activity happened, not when it was synced: the feed is ordered by
+     * `created_at`, and activities arrive in whatever order the webhooks and the reconciler bring them.
+     *
+     * @param array<string, mixed> $properties
+     */
+    public static function dateFromHubSpot(Message $note, array $properties): void
+    {
+        $occurredAt = ActivityRenderer::occurredAt($properties)?->setTimezone(config('app.timezone'));
+
+        if ($occurredAt === null || $note->created_at?->equalTo($occurredAt)) {
+            return;
+        }
+
+        $note->created_at = $occurredAt;
+        $note->saveQuietly();
     }
 
     /**
@@ -135,13 +156,9 @@ final class SyncHubSpotActivityAction
      */
     private function associated(array $activity, string $objectType): array
     {
-        $ids = array_map(
+        return HubSpotAssociations::sorted(array_map(
             fn (array $association): string => (string) ($association['id'] ?? ''),
             (array) ($activity['associations'][$objectType]['results'] ?? [])
-        );
-        $ids = array_values(array_unique(array_filter($ids)));
-        sort($ids, SORT_NATURAL);
-
-        return $ids;
+        ));
     }
 }

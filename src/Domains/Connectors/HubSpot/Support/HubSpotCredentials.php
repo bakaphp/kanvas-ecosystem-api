@@ -36,6 +36,14 @@ final readonly class HubSpotCredentials
     }
 
     /**
+     * Scopes the consent asks for without requiring them; null when there are none.
+     */
+    public function optionalScopes(): ?string
+    {
+        return $this->value(ConfigurationEnum::APP_OPTIONAL_SCOPES);
+    }
+
+    /**
      * Only used to recognise the events our own writes cause, so it may be missing.
      */
     public function appId(): ?string

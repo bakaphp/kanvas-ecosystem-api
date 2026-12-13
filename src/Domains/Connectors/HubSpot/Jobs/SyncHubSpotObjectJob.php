@@ -13,6 +13,7 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotActivityAction;
+use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotCompanyAction;
 use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotContactAction;
 use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotDealAction;
 use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
@@ -89,6 +90,7 @@ final class SyncHubSpotObjectJob implements ShouldQueue
             ->block(self::LOCK_SECONDS + 5, fn () => match ($type) {
                 ObjectTypeEnum::DEAL => new SyncHubSpotDealAction($connection, $id, $this->events)->execute(),
                 ObjectTypeEnum::CONTACT => new SyncHubSpotContactAction($connection, $id, $this->events)->execute(),
+                ObjectTypeEnum::COMPANY => new SyncHubSpotCompanyAction($connection, $id, $this->events)->execute(),
                 default => new SyncHubSpotActivityAction($connection, $type, $id)->execute(),
             });
     }

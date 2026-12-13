@@ -1,7 +1,8 @@
 # HubSpot — Kanvas Ecosystem API
 
 Loads when work touches `src/Domains/Connectors/HubSpot/`. This is the CRM sync (integration
-`hubspot`): Kanvas Lead ↔ HubSpot deal, People ↔ contact, lead notes ↔ HubSpot activities. It has
+`hubspot`): Kanvas Lead ↔ HubSpot deal, People ↔ contact, lead notes ↔ HubSpot activities, and HubSpot
+company → Organization (inbound only). It has
 nothing to do with `hubspot_mcp`, the agent tool, which is a separate HubSpot app and must never be
 required for the sync.
 
@@ -20,6 +21,11 @@ Kanvas owns one HubSpot OAuth app (`services.hubspot`: `HUBSPOT_APP_ID`, `HUBSPO
 
 - **Scopes:** `HUBSPOT_SCOPES` must equal the scopes the app declares. HubSpot refuses a consent that
   asks for fewer, and the error only shows on HubSpot's screen.
+- **Optional scopes:** `HUBSPOT_OPTIONAL_SCOPES` (default `crm.objects.companies.read`) goes out as
+  `optional_scope` and must be declared optional on the app **before** the server asks for it. Optional,
+  so an account that installed before it existed keeps syncing; it gets organizations after it approves
+  again. `HubSpotConnection::readsCompanies()` checks the granted scopes the token store keeps; an
+  account whose scopes were never recorded is tried, and a 403 skips the companies.
 - **Redirect URI:** the shared `{api}/v1/oauth/callback` (`ReceiverWebhook::sharedOAuthCallbackUrl()`),
   registered once on the app. `HUBSPOT_REDIRECT_URI` overrides it only when the registered URI differs.
 - **Webhooks:** one target URL for every customer, `{api}/v1/receiver/hubspot`, declared in the app's
@@ -30,6 +36,8 @@ Kanvas owns one HubSpot OAuth app (`services.hubspot`: `HUBSPOT_APP_ID`, `HUBSPO
   - `contact.creation`, `contact.propertyChange` (firstname, lastname, email, phone, mobilephone,
     address, city, state, zip), `contact.deletion`, `contact.restore`, `contact.merge`,
     `contact.privacyDeletion`
+  - `company.creation`, `company.propertyChange` (name, domain, phone, address, city, state, zip,
+    country), `company.deletion`, `company.restore`, `company.merge`, `company.associationChange`
   - `object.creation` for notes `0-46`, meetings `0-47`, calls `0-48`, emails `0-49`, tasks `0-27`
 
   Changing them is an app deploy, never a per-customer step.
@@ -161,7 +169,27 @@ refused, and every Kanvas-born lead then stays in Kanvas until the customer acts
   on another account (`HubSpotConnections::stillOn()`). A HubSpot id means nothing in another account:
   a deletion queued for the old one would delete an unrelated record in the new one.
 - **An activity becomes a `notes`-type note** on the lead of its first linked deal, or on the person,
-  created with `runWorkflow: false` so the push rule never sees it.
+  created with `runWorkflow: false` so the push rule never sees it. **It is dated with `hs_timestamp`**,
+  not the sync time: the lead and person feeds sort by `created_at`, and activities arrive in whatever
+  order webhooks and the reconciler bring them. `kanvas:hubspot-redate-notes` re-dates notes synced
+  before this (batch read of `hs_timestamp`).
+- **An association change names no `objectId`.** Its record is `fromObjectId`, taken only when the
+  `associationType` starts from the subscription's object (`DEAL_TO_CONTACT` on `deal.*`); the reverse
+  direction is dropped (`HubSpotEvents::objectId()`).
+
+## Companies → Organizations (inbound only)
+
+`SyncHubSpotCompanyAction`. Kanvas organizations are **not** sent to HubSpot.
+
+- **Matched by name** (`CreateOrganizationAction`'s normalized-name match) before one is created. On
+  that first link HubSpot only fills what the organization is missing; after it, what HubSpot changed
+  since `COMPANY_PUSHED` is written. A name is never cleared.
+- **The address is one line.** An organization has a single `address` column, so HubSpot's address,
+  city, state, zip and country are joined (`CompanyProperties::addressLine()`).
+- **People join, never leave.** A company sync adds its contacts that are already People; a contact sync
+  adds the person to each of its companies' organizations, syncing a company that has none yet.
+  Removing an association in HubSpot takes nobody out.
+- **A company deletion keeps the organization** with a `COMPANY_DELETED_AT` marker; a restore clears it.
 
 ## Reconciler
 
