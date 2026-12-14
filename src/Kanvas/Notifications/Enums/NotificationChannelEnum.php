@@ -8,6 +8,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Notifications\Channels\KanvasDatabase;
 use Kanvas\Notifications\Channels\KanvasSlack;
 use Kanvas\Notifications\Channels\OneSignalNotificationChannel;
+use Kanvas\Notifications\Channels\SmsChannel;
 use Kanvas\Notifications\Channels\TwilioSmsChannel;
 use NotificationChannels\Expo\ExpoChannel;
 
@@ -43,13 +44,13 @@ enum NotificationChannelEnum: int
             'PUSH' => OneSignalNotificationChannel::class,
             'EXPO' => ExpoChannel::class,
             'DATABASE' => KanvasDatabase::class,
-            'SMS' => TwilioSmsChannel::class,
-            'TWILIO' => TwilioSmsChannel::class,
+            'SMS' => SmsChannel::class,
+            'TWILIO' => SmsChannel::class,
             'SLACK' => KanvasSlack::class,
         ];
 
         // Check if it's already a resolved class name
-        if (in_array($slug, $channelMap, true)) {
+        if (in_array($slug, $channelMap, true) || $slug === TwilioSmsChannel::class) {
             return $slug;
         }
 
@@ -85,7 +86,7 @@ enum NotificationChannelEnum: int
             ExpoChannel::class => self::EXPO->value,
             KanvasDatabase::class => self::DATABASE->value,
             'database' => self::DATABASE->value,
-            TwilioSmsChannel::class => self::SMS->value,
+            SmsChannel::class, TwilioSmsChannel::class => self::SMS->value,
             'sms' => self::SMS->value,
             'expo' => self::EXPO->value,
             KanvasSlack::class => self::SLACK->value,

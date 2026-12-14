@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Communication\Messages\Actions\RecordDeliveryEventAction;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
+use Kanvas\Connectors\Twilio\Services\LineMemoryService;
 use Kanvas\Connectors\Twilio\StatusMap;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 
@@ -64,12 +65,20 @@ final class RecordStatusCallbackAction
         )->execute();
 
         if ($recorded) {
-            new ApplyDestinationRemediationAction(
-                $this->receiver->app,
-                $this->receiver->company,
-                (string) ($this->payload['To'] ?? $delivery->to_address ?? ''),
-                (string) $errorCode
-            )->execute();
+            $destination = (string) ($this->payload['To'] ?? $delivery->to_address ?? '');
+
+            // A text to no person leaves no contact to mark: the number is remembered instead. A
+            // colleague's number can also be on a customer's record, which this receipt says nothing about.
+            if ($delivery->request?->people_id === null) {
+                LineMemoryService::blockOnCarrierFailure($this->receiver->company, $destination, (string) $errorCode);
+            } else {
+                new ApplyDestinationRemediationAction(
+                    $this->receiver->app,
+                    $this->receiver->company,
+                    $destination,
+                    (string) $errorCode
+                )->execute();
+            }
         }
 
         return [

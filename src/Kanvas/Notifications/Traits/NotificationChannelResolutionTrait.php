@@ -35,7 +35,7 @@ trait NotificationChannelResolutionTrait
 
     /**
      * Resolve channel slugs ('mail', 'sms', 'push', etc.) to their Laravel channel
-     * class implementations (e.g. TwilioSmsChannel::class). This is the single
+     * class implementations (e.g. SmsChannel::class). This is the single
      * resolution point — subclasses and callers should set $channels with slugs,
      * and this method handles the mapping via NotificationChannelEnum.
      */

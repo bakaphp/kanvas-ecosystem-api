@@ -120,7 +120,7 @@ final class DispatchDeliveryAction
             'last_event_at' => now(),
         ])->saveOrFail();
 
-        if (! $this->fileMessage) {
+        if (! $this->fileMessage || $this->delivery->request->isToAddress()) {
             return;
         }
 
