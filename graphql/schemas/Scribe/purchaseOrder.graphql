@@ -273,3 +273,32 @@ extend type Query @guard {
             defaultCount: 50
         )
 }
+
+"How the company buys: the rules its purchase orders follow."
+type ScribePurchaseOrderPolicy {
+    "How much more than the open quantity may be received, in percent; 0 means none."
+    over_receipt_tolerance_percent: Float!
+    "How far a bill's unit price may differ from the order's before the match flags it, in percent; 0 means none."
+    price_tolerance_percent: Float!
+}
+
+"A field left out keeps its current value."
+input ScribePurchaseOrderPolicyInput {
+    over_receipt_tolerance_percent: Float
+    price_tolerance_percent: Float
+}
+
+extend type Query @guard {
+    scribePurchaseOrderPolicy: ScribePurchaseOrderPolicy!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Queries\\Purchasing\\PurchaseOrderPolicyQuery@current"
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    "Changes the company's purchase order policy."
+    configureScribePurchaseOrderPolicy(input: ScribePurchaseOrderPolicyInput!): ScribePurchaseOrderPolicy!
+        @field(
+            resolver: "App\\GraphQL\\Scribe\\Mutations\\Purchasing\\PurchaseOrderPolicyMutation@configure"
+        )
+}
