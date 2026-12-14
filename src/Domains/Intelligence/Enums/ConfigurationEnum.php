@@ -71,6 +71,8 @@ enum ConfigurationEnum: string
     case VOICE_CALLING_AGENT_ID = 'voice-calling-agent-id';
     case VOICE_COLLECTIONS_AGENT_ID = 'voice-collections-agent-id';
     case VOICE_CALLING_HOURS = 'voice-calling-hours';
+    // How many calls on request may reach one person a day (company date): 1 when unset, 0 for no limit.
+    case VOICE_CALLS_PER_PERSON_PER_DAY = 'voice-calls-per-person-per-day';
     // On a person: the calls requested to them, newest first.
     case VOICE_CALL_REQUESTS = 'voice_call_requests';
     // App setting: the follow-up v2 engine runs for this app's companies.
