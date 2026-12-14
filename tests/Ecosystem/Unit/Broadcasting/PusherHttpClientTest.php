@@ -95,7 +95,8 @@ final class PusherHttpClientTest extends TestCase
     {
         Log::spy();
 
-        app(ExceptionHandler::class)->report(new PusherUnavailableException('Pusher answered 502, also on the retry.'));
+        app(ExceptionHandler::class)
+            ->report(new PusherUnavailableException('Pusher answered 502, also on the retry.'));
 
         Log::shouldHaveReceived('warning')->once()->with('Pusher answered 502, also on the retry.');
         Log::shouldNotHaveReceived('error');

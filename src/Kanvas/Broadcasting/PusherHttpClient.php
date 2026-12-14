@@ -20,7 +20,7 @@ use Psr\Http\Message\ResponseInterface;
  */
 class PusherHttpClient
 {
-    public const int MAX_RETRIES = 1;
+    private const int MAX_RETRIES = 1;
 
     private const int RETRY_DELAY_MS = 300;
 
@@ -45,7 +45,8 @@ class PusherHttpClient
     }
 
     /**
-     * Signature fixed by Guzzle's retry middleware: $request comes before $response even though it is unused.
+     * Signature fixed by Guzzle's retry middleware: $request and $reason are unused because a refused
+     * connection is never retried.
      */
     private static function shouldRetry(
         int $retries,
