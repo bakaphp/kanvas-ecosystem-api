@@ -42,7 +42,8 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
     protected ?string $description = 'Change an app on the factory Mac when no ticket of the approved plan covers '
         . 'it. Say what kind of change it is, which decides who works it: a fix (something broken or wrong), a '
         . 'feature (something new in the app\'s current look), a design change (a new look, redesign or layout of '
-        . 'a screen or the app: the designer designs it, then the builder builds it) or a refactor (the code '
+        . 'a screen or the app: the designer does it alone, and the builder only adds the logic when the design '
+        . 'needs some, which you say with needs_logic) or a refactor (the code '
         . 'reorganized, nothing a person sees changes). It is made on a branch of its own, tested on iOS and '
         . 'Android and landed on the app\'s factory/integration branch; you are woken with its report. This is how '
         . 'code gets written: you never write code yourself, so "code it", "fix it", "change it", "redesign it" or '
@@ -89,6 +90,15 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
                 required: true,
             ),
             new ToolProperty(
+                name: 'needs_logic',
+                type: PropertyType::BOOLEAN,
+                description: 'Only with kind design: true when the new design also needs logic changed (an endpoint, '
+                    . 'a service, data the app does not load yet, a new sign-in method): the designer designs it, then '
+                    . 'the builder adds only that logic. Leave it out for a change of look only, which the designer '
+                    . 'does alone, start to finish.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'short_name',
                 type: PropertyType::STRING,
                 description: 'A few words naming the change, e.g. "reader agent id". It names the branch.',
@@ -130,7 +140,8 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         ?string $environment = null,
         ?string $repository = null,
         ?int $continues_plan_id = null,
-        ?bool $new_change = null
+        ?bool $new_change = null,
+        ?bool $needs_logic = null
     ): array {
         $environment = $this->environmentOrError($environment);
 
@@ -186,7 +197,8 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
                 $short_name,
                 $request,
                 $environment,
-                $changeKind
+                $changeKind,
+                $needs_logic === true
             ),
             $environment,
         );

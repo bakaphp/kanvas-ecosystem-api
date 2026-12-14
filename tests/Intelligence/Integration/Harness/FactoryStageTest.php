@@ -270,7 +270,13 @@ final class FactoryStageTest extends TestCase
             $this->assertSame('ticket/3-record-list-screen', TaskDirectives::branch($step->fullText()));
         }
 
-        $this->assertStringContainsString('Commit only', (string) $design->description);
+        // The designer and the builder work in folders of their own, so the design travels on the ticket branch.
+        $this->assertStringContainsString(
+            'git push origin HEAD:ticket/3-record-list-screen',
+            (string) $design->description
+        );
+        $this->assertFalse(FactoryStage::landsOnIntegration((string) $design->description));
+        $this->assertStringContainsString('git merge origin/ticket/3-record-list-screen', (string) $ship->description);
         // Both steps start from where earlier tickets landed, and the ticket lands there with no one to wait for.
         $this->assertStringContainsString('merge it into this branch', (string) $design->description);
         $this->assertStringContainsString('git push origin HEAD:factory/integration', (string) $ship->description);
@@ -791,11 +797,11 @@ final class FactoryStageTest extends TestCase
         );
     }
 
-    /** A new login look sent as a fix reached the builder with no mockup, and its question fell to the person. */
-    public function testADesignChangeIsDrawnByTheDesignerThenBuiltByTheBuilder(): void
+    /** A new look is the designer's alone: the builder, who does not design, redesigned the login screen. */
+    public function testALookOnlyDesignChangeIsTheDesignersFromStartToFinish(): void
     {
         Queue::fake();
-        [$project, $builder, $designer] = $this->factoryProject();
+        [$project, , $designer] = $this->factoryProject();
 
         $result = $this->fix()(
             project_id: $project->getId(),
@@ -807,27 +813,57 @@ final class FactoryStageTest extends TestCase
         );
 
         $steps = $this->stepsOf((int) $result['plan_id']);
-        [$design, $build] = [$steps[0]->fullText(), $steps[1]->fullText()];
+        $text = $steps[0]->fullText();
 
         $this->assertTrue($result['success']);
-        $this->assertCount(2, $steps);
+        $this->assertCount(1, $steps);
         $this->assertTrue($steps[0]->agent?->is($designer));
-        $this->assertTrue($steps[1]->agent?->is($builder));
-        $this->assertSame('design/login-screen', TaskDirectives::branch($design));
-        $this->assertSame('design/login-screen', TaskDirectives::branch($build));
-        $this->assertSame(FactoryEnvironmentEnum::PROD, FactoryEnvironmentEnum::inTaskText($design));
-        $this->assertStringContainsString('Make a new design for the login screen.', $design);
-        $this->assertStringContainsString('Decide, do not ask', $design);
-        $this->assertStringContainsString('## Change: Login screen', $design);
-        $this->assertStringContainsString('Commit only', $design);
-        $this->assertFalse(FactoryStage::landsOnIntegration($design));
-        $this->assertStringContainsString('The design is already committed on this branch', $build);
-        $this->assertStringContainsString('with its mockups: a difference is a finding', $build);
-        $this->assertTrue(FactoryStage::landsOnIntegration($build));
+        $this->assertSame('design/login-screen', TaskDirectives::branch($text));
+        $this->assertSame(FactoryEnvironmentEnum::PROD, FactoryEnvironmentEnum::inTaskText($text));
+        $this->assertStringContainsString('Make a new design for the login screen.', $text);
+        $this->assertStringContainsString('Decide, do not ask', $text);
+        $this->assertStringContainsString('## Change: Login screen', $text);
+        $this->assertStringContainsString('BOTH the iOS simulator and the Android emulator', $text);
+        $this->assertStringContainsString('with your mockups: a difference is a finding', $text);
+        $this->assertStringNotContainsString('is the builder\'s, not yours', $text);
+        $this->assertTrue(FactoryStage::landsOnIntegration($text));
         $this->assertSame(
             FactoryChangeKindEnum::DESIGN,
             FactoryChangeKindEnum::fromTitle((string) Plan::find($result['plan_id'])?->title)
         );
+    }
+
+    public function testADesignThatNeedsLogicGetsOnlyItsLogicFromTheBuilder(): void
+    {
+        Queue::fake();
+        [$project, $builder, $designer] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            kind: 'design',
+            needs_logic: true,
+            repository: 'example-app',
+            short_name: 'Login screen',
+            request: 'Redesign the login screen and add sign in with a magic link.',
+            environment: 'dev',
+        );
+
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        [$design, $logic] = [$steps[0]->fullText(), $steps[1]->fullText()];
+
+        $this->assertCount(2, $steps);
+        $this->assertTrue($steps[0]->agent?->is($designer));
+        $this->assertTrue($steps[1]->agent?->is($builder));
+        $this->assertSame('design/login-screen', TaskDirectives::branch($design));
+        $this->assertSame('design/login-screen', TaskDirectives::branch($logic));
+        $this->assertStringContainsString('is the builder\'s, not yours', $design);
+        $this->assertStringContainsString('git push origin HEAD:design/login-screen', $design);
+        $this->assertFalse(FactoryStage::landsOnIntegration($design));
+        $this->assertStringContainsString('git merge origin/design/login-screen', $logic);
+        $this->assertStringContainsString('you never design it yourself', $logic);
+        $this->assertStringContainsString('You are not the designer', $logic);
+        $this->assertStringContainsString('with the mockups: a difference is a finding', $logic);
+        $this->assertTrue(FactoryStage::landsOnIntegration($logic));
     }
 
     public function testARefactorIsOneBuilderStepThatChangesNothingVisible(): void

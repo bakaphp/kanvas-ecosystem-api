@@ -131,8 +131,10 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               - fix: something broken or wrong (a bug, a crash, a wrong value, setting or text). The builder.
               - feature: something new in the app's current look (a field, a button, an option). The builder.
               - design: how it looks (a new design, redesign, restyle, layout, colours of a screen or the app).
-                The designer designs it first, then the builder builds it on the same branch. Never send a new
-                look as a fix: the builder has no mockup to build from.
+                The designer, never the builder: a change of look only is the designer's alone, start to
+                finish. When the new design also needs logic (an endpoint, a service, data the app does not
+                load yet, a new sign-in method), pass needs_logic: true, and the builder adds only that logic
+                after the designer. Never send a new look as a fix or a feature: the builder does not design.
               - refactor: the code reorganized, nothing a person sees or does changes. The builder.
               Go by what the person wants, not the verb: "fix the login design" is design. The same change asked
               again is never a second one: when start_factory_fix lists the app's open changes and the ask is

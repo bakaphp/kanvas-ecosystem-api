@@ -375,10 +375,16 @@ Things that bite:
   Kanvas-data rules, and lands on `factory/integration` like a ticket; its landing wake says it starts no
   ticket (`FactoryChangeKindEnum::fromTitle()`). The orchestrator must name its kind (`FactoryChangeKindEnum`),
   because the kind decides who works it: `fix`, `feature` and `refactor` are one builder step with their own
-  brief (find the cause and add a failing test; build in the current look; nothing visible changes),
-  and `design` is the designer first (mockups, then the look in code, decided without asking, commit only)
-  and the builder second on the same branch, checked against those mockups. Sent as a fix, a new look reached
-  the builder with no mockup, and its question to the designer fell to the person.
+  brief (find the cause and add a failing test; build in the current look; nothing visible changes). The
+  builder never designs: a `design` change of look only is one designer step, start to finish (mockups, the
+  look in code, decided without asking, QA against the mockups, landing). With `needs_logic` (an endpoint, a
+  service, a new sign-in method) the designer pushes its branch and the builder merges it and adds only
+  that logic, never touching the design.
+- **A design reaches the builder only through origin.** The designer and the builder work in folders of
+  their own on the Mac, so a design step that only committed left the builder on the same branch with none
+  of it, and the builder designed the screen again. A ticket's or a change's design step ends with
+  `git push origin HEAD:<branch>` (never `factory/integration` or `develop`), and the builder's step opens with
+  `git merge origin/<branch>` and blocks when that branch is missing instead of designing.
   The PM's instructions carry the rule only where the company has a factory
   (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
   `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.

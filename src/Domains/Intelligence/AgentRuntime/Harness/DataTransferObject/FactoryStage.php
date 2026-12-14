@@ -310,12 +310,12 @@ final readonly class FactoryStage
             . 'copy), add nothing it does not show, and lay out every piece of data where the section says it comes '
             . 'from. Put your iOS and Android screenshots next to the mockups and fix every difference; reach a screen '
             . 'behind sign-in ' . self::ARGENT_LOGIN . ', and never ask a person for a login. If the ticket '
-            . 'and its section disagree, the ticket text wins: build it and name the difference in your reply. Commit '
-            . 'only: do not push and do not open a pull request.' . $quoted;
+            . 'and its section disagree, the ticket text wins: build it and name the difference in your reply. '
+            . self::handDesignOver($branch) . $quoted;
 
         $build = self::READ_FIRST . ' ' . self::startFromIntegration() . ' '
             . ($needsDesign
-                ? 'Build the logic of ticket ' . $number . ' on top of the design already committed on this branch: '
+                ? self::takeDesignOver($branch) . ' Build the logic of ticket ' . $number . ' on top of that design: '
                     . 'interfaces, services, hooks, data wiring, and tests for hooks and utils. Do not redo the design. '
                     . 'When the app has ' . $mockups . ', wire each piece of data to the operation and field that '
                     . 'section names for it. Then '
@@ -424,7 +424,8 @@ final readonly class FactoryStage
      * A change to an app that no ticket of its plan covers: a bug the person found, something small to add, a
      * new look for a screen, code to reorganize. It is made on a branch of its own in the app's checkout, with
      * the QA a ticket runs, and lands, so "code it" never needs a ticket the plan does not have. A design change
-     * is drawn by the designer first and built by the builder on the same branch, the way a ticket is.
+     * is the designer's from start to finish; when it also needs logic (an endpoint, a service, a new sign-in
+     * method), the builder adds only that logic on top of the designer's pushed branch. The builder never designs.
      */
     public static function change(
         Project $project,
@@ -432,7 +433,8 @@ final readonly class FactoryStage
         string $shortName,
         string $request,
         FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV,
-        FactoryChangeKindEnum $kind = FactoryChangeKindEnum::FIX
+        FactoryChangeKindEnum $kind = FactoryChangeKindEnum::FIX,
+        bool $withLogic = false
     ): self {
         $repository = self::folder($repository);
         $shortName = self::required($shortName, $kind->noun() . ' short name');
@@ -457,39 +459,46 @@ final readonly class FactoryStage
             '',
         ]);
 
-        $build = $head . "\n" . self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then make the '
-            . $kind->noun() . ' they asked for, and only that: find where it lives in the code, change it, and add '
-            . 'or update the tests that cover it. ' . $kind->builderBrief() . ' If what they asked is not possible '
-            . 'as stated, say why and what you did instead. ' . self::APP_QA . ' Save the test output, and '
-            . 'screenshots of every screen the change touches on both platforms, with the QA report. '
-            . self::landOnIntegration() . ' ' . self::kanvasData('change');
-
-        $steps = [new FactoryStep($title, $build, self::builder($project))];
-
-        if ($kind->needsDesigner()) {
-            array_unshift($steps, new FactoryStep(
-                $title . ': design',
-                $head . "\n" . self::changeDesign($shortName),
-                FactoryProjectSettingEnum::designerFor($project) ?? self::builder($project),
-            ));
-        }
+        $designed = $kind->needsDesigner();
+        $build = $head . "\n" . self::READ_FIRST . ' ' . self::startFromIntegration() . ' '
+            . ($designed
+                ? self::takeDesignOver($branch) . ' Then build the logic of the design change'
+                : 'Then make the ' . $kind->noun())
+            . ' they asked for, and only that: find where it lives in the code, change it, and add or update the '
+            . 'tests that cover it. ' . $kind->builderBrief() . ' If what they asked is not possible as stated, say '
+            . 'why and what you did instead. ' . self::APP_QA . ' Save the test output, and screenshots of every '
+            . 'screen the change touches on both platforms, with the QA report. ' . self::landOnIntegration() . ' '
+            . self::kanvasData('change');
+        $builderStep = new FactoryStep($title . ($designed ? ': logic' : ''), $build, self::builder($project));
+        $designStep = new FactoryStep(
+            $title . ($withLogic ? ': design' : ''),
+            $head . "\n" . self::changeDesign($shortName, $branch, lands: ! $withLogic),
+            FactoryProjectSettingEnum::designerFor($project) ?? self::builder($project),
+        );
 
         return new self(
             $project,
             $title . ' (' . $repository . ')',
-            'A ' . $kind->noun() . ' outside the plan\'s tickets, ' . ($kind->needsDesigner() ? 'designed, then ' : '')
-                . 'made and tested on ' . $branch . ' and landed on `' . self::INTEGRATION_BRANCH . '`.',
-            $steps,
+            'A ' . $kind->noun() . ' outside the plan\'s tickets, ' . match (true) {
+                ! $designed => 'made and tested',
+                ! $withLogic => 'designed, built and tested by the designer',
+                default => 'designed by the designer, its logic built by the builder',
+            } . ' on ' . $branch . ' and landed on `' . self::INTEGRATION_BRANCH . '`.',
+            match (true) {
+                ! $designed => [$builderStep],
+                ! $withLogic => [$designStep],
+                default => [$designStep, $builderStep],
+            },
             $kind->title() . Str::escapeLike($shortName) . ' (' . Str::escapeLike($repository) . ')',
         );
     }
 
     /** The designer decides the direction itself: a question it asked would wait on a person mid-run. */
-    private static function changeDesign(string $shortName): string
+    private static function changeDesign(string $shortName, string $branch, bool $lands): string
     {
         return self::READ_FIRST . ' Also read `specs/design-system.spec.md`, `specs/workflows/foldable.spec.md` and '
             . 'everything in `specs/design/`. ' . self::startFromIntegration() . ' Then design what the person asked '
-            . 'for, before the builder builds it:' . "\n"
+            . 'for and build it:' . "\n"
             . '1. Look at the screens the change touches as they are now, on iOS and Android, ' . self::ARGENT_LOGIN
             . '.' . "\n"
             . '2. Choose the direction yourself from the app\'s brand, its brief and what the person said, and stay '
@@ -506,9 +515,31 @@ final readonly class FactoryStage
             . 'adds some), and its copy in en and es, reusing the app\'s i18n keys where they fit.' . "\n"
             . '5. Build the design in code: screens, components, theme tokens, states, copy and accessibility, to '
             . 'match your mockups, without changing what the screens do. Put iOS and Android screenshots next to '
-            . 'the mockups and fix every difference.' . "\n"
-            . '6. Commit only: do not push and do not open a pull request. The builder finishes, tests and lands it '
-            . 'on this branch.';
+            . 'the mockups and fix every difference.'
+            . ($lands ? '' : ' The logic the request needs (an endpoint, a service, data the app does not load yet, '
+                . 'a new sign-in method) is the builder\'s, not yours: leave it, and list in your reply exactly what '
+                . 'logic your design needs.') . "\n"
+            . '6. ' . ($lands
+                ? self::APP_QA . ' The QA also compares every screen and state the change touches, on both platforms, '
+                    . 'with your mockups: a difference is a finding. Save iOS and Android screenshots with the QA '
+                    . 'report. '
+                    . self::landOnIntegration()
+                : self::handDesignOver($branch) . ' The builder adds the logic, tests it and lands it.');
+    }
+
+    /** Each agent works in a folder of its own on the Mac, so a design reaches the builder only through origin. */
+    private static function handDesignOver(string $branch): string
+    {
+        return 'Commit, then push this branch only, with `git push origin HEAD:' . $branch . '`: the builder works in '
+            . 'another folder and gets your design from there. Never push to `' . self::INTEGRATION_BRANCH . '` or '
+            . '`develop`, and open no pull request.';
+    }
+
+    private static function takeDesignOver(string $branch): string
+    {
+        return 'The designer pushed the design from another folder: run `git fetch origin` and `git merge origin/'
+            . $branch . '` before anything else. If `origin/' . $branch . '` does not exist, reply BLOCKED saying the '
+            . 'design was not handed over: you never design it yourself.';
     }
 
     /** The stage that finishes the app: every ticket landed, the whole app tested, one pull request. */
