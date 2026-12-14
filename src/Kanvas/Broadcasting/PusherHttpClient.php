@@ -13,14 +13,16 @@ use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 
 /**
- * Pusher's API answers 502s in short bursts. Retried here, a blip passes inside the same broadcast; one that
- * outlasts the retries comes out as PusherUnavailableException instead of a reported BroadcastException.
+ * Pusher's API answers 502s in short bursts: one quick retry gets most of them through in the same broadcast.
+ * Kept to one short retry because agent chat broadcasts inline (ShouldBroadcastNow), so every retry is time
+ * the user's turn waits. A 5xx or an unreachable host that remains comes out as PusherUnavailableException
+ * instead of a reported BroadcastException.
  */
 class PusherHttpClient
 {
-    public const int MAX_RETRIES = 2;
+    public const int MAX_RETRIES = 1;
 
-    private const int BASE_DELAY_MS = 500;
+    private const int RETRY_DELAY_MS = 300;
 
     /**
      * @param (callable(RequestInterface, array): PromiseInterface)|null $handler tests pass a MockHandler
@@ -35,7 +37,7 @@ class PusherHttpClient
         /** @var callable(callable): callable $retry */
         $retry = Middleware::retry(
             self::shouldRetry(...),
-            static fn (int $retries): int => self::BASE_DELAY_MS * (4 ** ($retries - 1))
+            static fn (): int => self::RETRY_DELAY_MS
         );
         $stack->push($retry, 'pusher_retry');
 
@@ -51,12 +53,14 @@ class PusherHttpClient
         ?ResponseInterface $response = null,
         mixed $reason = null
     ): bool {
-        return $retries < self::MAX_RETRIES && self::isUnavailable($response, $reason);
+        // Only a 5xx answer: a host that refused the connection will not be back in 300ms, and each
+        // attempt at it costs up to the 10s connect timeout.
+        return $retries < self::MAX_RETRIES && self::isServerError($response);
     }
 
-    private static function isUnavailable(?ResponseInterface $response, mixed $reason): bool
+    private static function isServerError(?ResponseInterface $response): bool
     {
-        return $reason instanceof ConnectException || ($response !== null && $response->getStatusCode() >= 500);
+        return $response !== null && $response->getStatusCode() >= 500;
     }
 
     /**
@@ -70,11 +74,10 @@ class PusherHttpClient
             array $options
         ): PromiseInterface => $handler($request, $options)->then(
             static function (ResponseInterface $response): ResponseInterface {
-                if (self::isUnavailable($response, null)) {
+                if (self::isServerError($response)) {
                     throw new PusherUnavailableException(sprintf(
-                        'Pusher answered %d after %d retries.',
-                        $response->getStatusCode(),
-                        self::MAX_RETRIES
+                        'Pusher answered %d, also on the retry.',
+                        $response->getStatusCode()
                     ));
                 }
 

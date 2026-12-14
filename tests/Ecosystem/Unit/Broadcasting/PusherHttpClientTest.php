@@ -34,22 +34,26 @@ final class PusherHttpClientTest extends TestCase
 
     public function testAnOutageThatOutlastsTheRetriesIsPusherUnavailable(): void
     {
-        $mock = new MockHandler([new Response(502), new Response(502), new Response(502)]);
+        $mock = new MockHandler([new Response(502), new Response(502)]);
 
         $this->expectException(PusherUnavailableException::class);
-        $this->expectExceptionMessage('Pusher answered 502 after 2 retries.');
+        $this->expectExceptionMessage('Pusher answered 502, also on the retry.');
 
         $this->broadcasterOver($mock)->broadcast(['lead-650425'], 'lead.synced', ['id' => 650425]);
     }
 
-    public function testPusherOutOfReachIsPusherUnavailable(): void
+    public function testPusherOutOfReachIsPusherUnavailableWithoutARetry(): void
     {
         $request = new Request('POST', 'https://api.pusherapp.com');
-        $mock = new MockHandler(array_fill(0, 3, new ConnectException('Connection refused', $request)));
+        $mock = new MockHandler([new ConnectException('Connection refused', $request), new Response(200, [], '{}')]);
 
-        $this->expectException(PusherUnavailableException::class);
+        try {
+            $this->broadcasterOver($mock)->broadcast(['lead-650425'], 'lead.synced', ['id' => 650425]);
+            $this->fail('An unreachable Pusher must fail the broadcast.');
+        } catch (PusherUnavailableException) {
+        }
 
-        $this->broadcasterOver($mock)->broadcast(['lead-650425'], 'lead.synced', ['id' => 650425]);
+        $this->assertSame(1, $mock->count(), 'Each attempt at a refused host costs the connect timeout.');
     }
 
     public function testARequestPusherRefusesIsNotRetriedAndStillReported(): void
@@ -91,9 +95,9 @@ final class PusherHttpClientTest extends TestCase
     {
         Log::spy();
 
-        app(ExceptionHandler::class)->report(new PusherUnavailableException('Pusher answered 502 after 2 retries.'));
+        app(ExceptionHandler::class)->report(new PusherUnavailableException('Pusher answered 502, also on the retry.'));
 
-        Log::shouldHaveReceived('warning')->once()->with('Pusher answered 502 after 2 retries.');
+        Log::shouldHaveReceived('warning')->once()->with('Pusher answered 502, also on the retry.');
         Log::shouldNotHaveReceived('error');
     }
 
