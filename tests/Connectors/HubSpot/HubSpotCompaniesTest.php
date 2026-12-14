@@ -76,7 +76,7 @@ final class HubSpotCompaniesTest extends TestCase
         $this->assertSame([$person->getId()], $organization->peoples()->pluck('peoples.id')->all());
     }
 
-    public function test_the_first_link_only_fills_what_the_organization_is_missing_then_hubspot_changes_win(): void
+    public function test_an_organization_of_the_same_name_in_kanvas_is_left_alone_and_hubspot_changes_win_after(): void
     {
         $existing = new CreateOrganizationAction(new OrganizationData(
             company: $this->company,
@@ -90,9 +90,10 @@ final class HubSpotCompaniesTest extends TestCase
         $this->fakeCompany(['name' => $this->name, 'address' => 'HubSpot address', 'phone' => '809-555-0100']);
         $organization = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
 
-        $this->assertSame($existing->getId(), $organization->getId());
-        $this->assertSame('Kanvas address', $organization->address);
-        $this->assertNotNull($organization->phone);
+        $this->assertNotSame($existing->getId(), $organization->getId());
+        $this->assertSame('Kanvas address', $existing->refresh()->address);
+        $this->assertNull($this->links()->objectId($existing, CustomFieldEnum::COMPANY_ID));
+        $this->assertSame('HubSpot address', $organization->address);
 
         $this->fakeCompany(['name' => '', 'address' => 'Moved address', 'phone' => '809-555-0100']);
         new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
@@ -116,6 +117,71 @@ final class HubSpotCompaniesTest extends TestCase
         $this->assertNotSame($first->getId(), $second->getId());
         $this->assertSame('31', $this->links()->objectId($first->refresh(), CustomFieldEnum::COMPANY_ID));
         $this->assertSame('32', $this->links()->objectId($second, CustomFieldEnum::COMPANY_ID));
+    }
+
+    public function test_a_kanvas_merge_moves_the_link_to_the_survivor_and_only_real_changes_are_written(): void
+    {
+        $this->fakeCompany(['name' => $this->name, 'phone' => '809-555-0100']);
+        $merged = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
+        $survivor = new CreateOrganizationAction(new OrganizationData(
+            company: $this->company,
+            user: $this->company->user,
+            app: $this->kanvasApp,
+            name: $this->name . ' Kanvas',
+            runWorkflow: false,
+        ))->execute();
+        $this->mergeInto($merged, $survivor);
+
+        $this->fakeCompany(['name' => $this->name, 'phone' => '809-555-0100', 'address' => 'Calle 2']);
+        $organization = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
+
+        $this->assertSame($survivor->getId(), $organization->getId());
+        $this->assertSame('31', $this->links()->objectId($survivor->refresh(), CustomFieldEnum::COMPANY_ID));
+        $this->assertNull($this->links()->objectId($merged->refresh(), CustomFieldEnum::COMPANY_ID));
+        $this->assertSame($this->name . ' Kanvas', $survivor->name);
+        $this->assertSame('Calle 2', $survivor->address);
+    }
+
+    public function test_a_company_deleted_in_hubspot_after_a_kanvas_merge_keeps_its_link_on_the_survivor(): void
+    {
+        $this->fakeCompany(['name' => $this->name]);
+        $merged = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
+        $survivor = new CreateOrganizationAction(new OrganizationData(
+            company: $this->company,
+            user: $this->company->user,
+            app: $this->kanvasApp,
+            name: $this->name . ' Kanvas',
+            runWorkflow: false,
+        ))->execute();
+        $this->mergeInto($merged, $survivor);
+
+        $this->fakeHubSpot([]);
+        $this->assertNull(new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute());
+
+        $survivor->refresh();
+        $this->assertSame('31', $this->links()->objectId($survivor, CustomFieldEnum::COMPANY_ID));
+        $this->assertTrue(HubSpotLink::isDeleted($survivor, CustomFieldEnum::COMPANY_ID));
+    }
+
+    public function test_a_merge_into_another_hubspot_companys_organization_gives_this_one_its_own_again(): void
+    {
+        $this->fakeCompany(['name' => $this->name]);
+        $first = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
+        $routes = [
+            'GET /crm/v3/objects/companies/32' => ['id' => '32', 'properties' => ['name' => $this->name]],
+            'GET /crm/v4/objects/companies/32/associations/contacts' => ['results' => []],
+        ];
+        $this->fakeHubSpot($routes);
+        $second = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '32')->execute();
+        $this->mergeInto($second, $first);
+
+        $this->fakeHubSpot($routes);
+        $organization = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '32')->execute();
+
+        $this->assertNotContains($organization->getId(), [$first->getId(), $second->getId()]);
+        $this->assertSame('31', $this->links()->objectId($first->refresh(), CustomFieldEnum::COMPANY_ID));
+        $this->assertSame('32', $this->links()->objectId($organization, CustomFieldEnum::COMPANY_ID));
+        $this->assertNull($this->links()->objectId($second->refresh(), CustomFieldEnum::COMPANY_ID));
     }
 
     public function test_a_synced_contact_joins_the_organization_of_its_company(): void
@@ -205,6 +271,16 @@ final class HubSpotCompaniesTest extends TestCase
             SyncHubSpotObjectJob::class,
             fn (SyncHubSpotObjectJob $job): bool => $job->objectTypeId === ObjectTypeEnum::COMPANY->value
         );
+    }
+
+    /**
+     * What a Guild merge leaves behind: the merged-away organization soft-deleted, pointing at the survivor.
+     */
+    private function mergeInto(Organization $merged, Organization $survivor): void
+    {
+        $merged->is_deleted = 1;
+        $merged->merged_into_organization_id = $survivor->getId();
+        $merged->saveOrFail();
     }
 
     private function grantCompanies(): void

@@ -13,8 +13,8 @@ use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
 use Override;
 
 /**
- * HubSpot's companies → Organizations, matched by name to one the company already has, with the
- * company's contacts that are already People added to it.
+ * HubSpot's companies → Organizations, one per company, with the company's contacts that are already
+ * People added to it.
  */
 final class HubSpotCompaniesImporter extends HubSpotObjectsImporter
 {

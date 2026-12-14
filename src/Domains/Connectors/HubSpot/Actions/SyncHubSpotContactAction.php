@@ -130,8 +130,14 @@ final class SyncHubSpotContactAction
 
             foreach ($companyIds as $companyId) {
                 $organization = $this->connection->links()
-                    ->find(Organization::class, CustomFieldEnum::COMPANY_ID, $companyId)
-                    ?? new SyncHubSpotCompanyAction($this->connection, $companyId)->execute();
+                    ->find(Organization::class, CustomFieldEnum::COMPANY_ID, $companyId);
+
+                $mergedAway = $organization?->merged_into_organization_id !== null
+                    && ! HubSpotLink::isLive($organization);
+
+                if ($organization === null || $mergedAway) {
+                    $organization = new SyncHubSpotCompanyAction($this->connection, $companyId)->execute();
+                }
 
                 if (HubSpotLink::isLive($organization)) {
                     $organization->addPeople($people);
