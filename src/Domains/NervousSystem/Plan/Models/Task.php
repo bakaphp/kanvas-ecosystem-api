@@ -8,12 +8,14 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\NervousSystem\Models\BaseModel;
@@ -104,6 +106,20 @@ class Task extends BaseModel
     protected static function approvalUsesLifecycleTriggers(): bool
     {
         return false;
+    }
+
+    /**
+     * A setter, not the observer: the writers that rewrite a task's text save quietly.
+     *
+     * @see TaskDirectives::keepBrief()
+     */
+    protected function description(): Attribute
+    {
+        return Attribute::make(
+            set: fn (?string $value): ?string => $this->exists
+                ? TaskDirectives::keepBrief($this->getOriginal('description'), $value)
+                : $value,
+        );
     }
 
     public function plan(): BelongsTo

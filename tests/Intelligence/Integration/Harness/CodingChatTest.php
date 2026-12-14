@@ -27,6 +27,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
@@ -1510,6 +1511,70 @@ class CodingChatTest extends TestCase
         new RunTaskWorkerJob($task)->handle();
 
         $this->assertSame('Quorum-app', $this->factoryRunOf($task)->repo_slug, 'two checkouts named, one declared');
+    }
+
+    /**
+     * Task 16687: a retry replaced a fix's brief with instructions of its own, and the fix went to the
+     * sandbox with none of the rules it works by.
+     */
+    public function testRewritingAFactoryTaskAddsToItsBriefInsteadOfReplacingIt(): void
+    {
+        $task = $this->factoryTask($this->factoryAgent(), 'Fix: auto-add document values');
+        $task->description = "Repo: SecondLook-app\nBranch: fix/auto-add-values\n"
+            . "Environment: prod (production Kanvas)\n\n"
+            . 'Add the values from the document. Never push to `develop` and never open a pull request.';
+        $task->saveOrFail();
+
+        $task->description = 'Retry now: add the values automatically, with no confirm step.';
+        $task->saveQuietly();
+        $task->refresh();
+
+        $this->assertSame('SecondLook-app', TaskDirectives::repo($task->fullText()));
+        $this->assertSame('fix/auto-add-values', TaskDirectives::branch($task->fullText()));
+        $this->assertSame(FactoryEnvironmentEnum::PROD, FactoryEnvironmentEnum::inTaskText($task->fullText()));
+        $this->assertStringContainsString('Never push to `develop`', (string) $task->description);
+        $this->assertStringEndsWith(
+            TaskDirectives::CORRECTION . "\nRetry now: add the values automatically, with no confirm step.",
+            (string) $task->description
+        );
+    }
+
+    public function testARewriteCannotMoveAFactoryTaskToAnotherCheckout(): void
+    {
+        $task = $this->factoryTask($this->factoryAgent(), 'Fix the spinner');
+        $task->description = "Repo: SecondLook-app\nBranch: fix/spinner\nFix the spinner.";
+        $task->saveOrFail();
+
+        $task->description = "Repo: Quorum-app\nFix the spinner there.";
+        $task->saveOrFail();
+
+        $this->assertSame('SecondLook-app', TaskDirectives::repo($task->fullText()));
+        $this->assertStringContainsString('Repo (quoted): Quorum-app', (string) $task->description);
+    }
+
+    public function testAddingToAFactoryTasksBriefKeepsWhatWasAdded(): void
+    {
+        $task = $this->factoryTask($this->factoryAgent(), 'Fix the spinner');
+        $task->description = "Repo: SecondLook-app\nEnvironment: dev\nFix the spinner.";
+        $task->saveOrFail();
+
+        $task->description = "Repo: SecondLook-app\nEnvironment: prod\nFix the spinner.\n\nThe person asked again.";
+        $task->saveOrFail();
+
+        $this->assertSame(FactoryEnvironmentEnum::PROD, FactoryEnvironmentEnum::inTaskText($task->fullText()));
+        $this->assertStringNotContainsString(TaskDirectives::CORRECTION, (string) $task->description);
+    }
+
+    public function testATaskOnAnAppsProjectThatNamesNoRepoWorksInThatApp(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent(defaultRepo: 'Quorum-app');
+        $task = $this->factoryTask($builder, 'Fix the spinner', inProject: true);
+        $task->plan->project->set(FactoryProjectSettingEnum::APP_REPO->value, 'SecondLook-app');
+
+        new RunTaskWorkerJob($task)->handle();
+
+        $this->assertSame('SecondLook-app', $this->factoryRunOf($task)->repo_slug, 'not the agent\'s default');
     }
 
     public function testATaskDeclaringACheckoutCreatedSinceTheListWasCachedFindsIt(): void

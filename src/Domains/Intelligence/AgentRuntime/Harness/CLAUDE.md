@@ -450,6 +450,15 @@ Things that bite:
   checkout's `.env.local` (`localhost:8090` on the local factory) only counts on `local`. The QA text tells the
   builder to start the app that way, never with `yarn ios` / `yarn android`. A `prod` line also says to look
   and read only. `TaskDirectives::neutralize()` quotes an `Environment:` line in the person's words.
+- **A factory task's text is only ever added to.** Its brief holds the `Repo:` / `Branch:` / `Environment:`
+  lines and the rules the run works by (read the app's rules, test both platforms, land on
+  `factory/integration`, never push to `develop`). `Task`'s `description` setter runs
+  `TaskDirectives::keepBrief()` on every write, quiet saves included: a rewrite of a task whose text has a
+  placement line lands under the brief as a correction with its own placement lines quoted, and an
+  addition (`ContinueFactoryStageAction`'s "asked again", its environment swap) is kept as written. A task
+  with no `Repo:` line works in its project's `factory_app_repo` before the agent's
+  `CODING_CHAT_DEFAULT_REPO`, which is a sandbox: an orchestrator that retried a fix by rewriting its text
+  sent it there with none of its rules.
 - **Argent follows the app the chat is on.** Argent is one tool server per Mac and types the test login of the
   app it was started from (`.argent/secrets.env` in that folder, before `~/.argent/secrets.env`), so a person
   testing by hand after another app's run signed in with that app's account. `ConversationProject::focus()`

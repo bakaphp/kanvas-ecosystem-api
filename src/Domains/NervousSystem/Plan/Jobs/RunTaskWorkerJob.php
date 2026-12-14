@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
@@ -253,6 +254,18 @@ class RunTaskWorkerJob implements ShouldQueue
     }
 
     /**
+     * A task on an app's project that names no checkout is that app's work: the agent's default is a
+     * sandbox, and a fix sent there is done in the wrong app.
+     */
+    private function projectApp(CodingChatCheckouts $checkouts): ?string
+    {
+        $project = $this->task->plan?->project;
+        $app = $project !== null ? FactoryProjectSettingEnum::repositoryFor($project) : null;
+
+        return $app !== null ? $checkouts->forTask('Repo: ' . $app) : null;
+    }
+
+    /**
      * An agent in factory mode has no model of its own here: the opencode agent in the factory checkout
      * does the task. Started, the run becomes this task's child, so the flow below parks the task as
      * waiting on it. Resumed, the run has ended and its answer IS the result — running the factory
@@ -265,7 +278,9 @@ class RunTaskWorkerJob implements ShouldQueue
             return $this->factoryAnswer();
         }
 
-        $repo = new CodingChatCheckouts($agent)->forTask($this->task->fullText())
+        $checkouts = new CodingChatCheckouts($agent);
+        $repo = $checkouts->forTask($this->task->fullText())
+            ?? $this->projectApp($checkouts)
             ?? CodingChatSettingEnum::defaultRepoFor($agent);
 
         // Read before anything opens: a branch the task cannot have blocks it here, with the reason.
