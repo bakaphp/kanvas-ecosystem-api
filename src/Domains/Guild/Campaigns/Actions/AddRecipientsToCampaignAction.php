@@ -7,12 +7,13 @@ namespace Kanvas\Guild\Campaigns\Actions;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 
 /**
  * Appends more people-only recipients to a campaign that hasn't started sending yet. Only safe
- * while the campaign is still SCHEDULED with a future scheduled_at — once ProcessLeadCampaignJob
+ * while the campaign is still SCHEDULED with a future scheduled_at — once ProcessCampaignJob
  * is dispatched (sending/sent/failed) it has already read its one-shot recipient list, so a late
  * insert would sit PENDING forever. The caller creates a new campaign for those people instead.
  */
@@ -28,7 +29,9 @@ class AddRecipientsToCampaignAction
 
     public static function canAddTo(Campaign $campaign): bool
     {
-        return $campaign->status === CampaignStatusEnum::SCHEDULED->value
+        return $campaign->recipient_type !== RecipientTypeEnum::USER
+            && $campaign->approval_request_id === null
+            && $campaign->status === CampaignStatusEnum::SCHEDULED->value
             && $campaign->scheduled_at !== null
             && $campaign->scheduled_at->isFuture();
     }

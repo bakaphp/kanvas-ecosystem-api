@@ -30,6 +30,9 @@ class ApprovalPolicy
         // Anything that leaves the building.
         'send_',
         'create_lead_campaign',
+        'create_user_campaign',
+        'cancel_campaign',
+        'resend_campaign_to_user',
         'add_people_to_campaign',
         'retry_lead_campaign',
         'create_message',

@@ -7,10 +7,9 @@ namespace Kanvas\Connectors\Mailgun\Actions;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\Mailgun\Enums\DeliveryStatusEnum;
 use Kanvas\Connectors\Mailgun\Services\MailgunEngagementPayloadService;
-use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactAction;
+use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactToEmailAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
-use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
 
@@ -48,7 +47,6 @@ final class ApplyEmailEventToRecipientAction
             emails: [$recipient],
         )->get();
         $occurredAt = $this->payload->occurredAt();
-        $lead = $this->event->isStopRequest() ? $this->leadOf() : null;
 
         foreach ($people as $person) {
             /** @var People $person */
@@ -59,23 +57,19 @@ final class ApplyEmailEventToRecipientAction
             }
 
             $person->markEmailVerified($recipient, $occurredAt);
-
-            if ($this->event->isStopRequest()) {
-                $this->stop($person, $lead);
-            }
         }
-    }
 
-    private function stop(People $person, ?Lead $lead): void
-    {
-        new ApplyDoNotContactAction(
-            people: $person,
-            sourceChannel: LeadCommunicationChannelEnum::EMAIL->value,
-            lead: $lead?->peoples_id === $person->getId() ? $lead : null,
-            reason: $this->event === DeliveryStatusEnum::COMPLAINED
-                ? 'Marked our email as spam (Mailgun complaint)'
-                : 'Unsubscribed through Mailgun',
-        )->execute();
+        if ($this->event->isStopRequest()) {
+            new ApplyDoNotContactToEmailAction(
+                app: $this->delivery->app,
+                company: $this->delivery->company,
+                email: $recipient,
+                reason: $this->event === DeliveryStatusEnum::COMPLAINED
+                    ? 'Marked our email as spam (Mailgun complaint)'
+                    : 'Unsubscribed through Mailgun',
+                lead: $this->leadOf(),
+            )->execute();
+        }
     }
 
     /**

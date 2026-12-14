@@ -53,6 +53,7 @@ class KanvasStatusCommand extends Command
         'lead_follow_ups',
         'reporting',
         'souk-tax',
+        'campaigns',
     ];
 
     private const array DATABASE_CONNECTIONS = [

@@ -12,7 +12,7 @@ use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Throwable;
@@ -60,7 +60,11 @@ class RetryCampaignAction
             if ($retry->isNotEmpty()) {
                 CampaignRecipient::query()
                     ->whereKey($retry->modelKeys())
-                    ->update(['status' => CampaignRecipientStatusEnum::PENDING->value, 'reason' => null]);
+                    ->update([
+                        'status' => CampaignRecipientStatusEnum::PENDING->value,
+                        'reason' => null,
+                        'attempted_at' => null,
+                    ]);
 
                 $campaign->syncCounts();
                 // A scheduled launch whose job never reached the queue keeps its send time, and stays
@@ -80,7 +84,7 @@ class RetryCampaignAction
 
         try {
             $campaign = $this->campaign->refresh();
-            $job = new ProcessLeadCampaignJob($campaign->app, $campaign);
+            $job = new ProcessCampaignJob($campaign->app, $campaign);
             if ($this->sendsLater($campaign)) {
                 $job->delay($campaign->scheduled_at);
             }

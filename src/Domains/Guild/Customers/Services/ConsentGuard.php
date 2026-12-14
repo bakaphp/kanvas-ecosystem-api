@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Services;
 
+use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
@@ -66,5 +69,46 @@ final class ConsentGuard
                 (string) $contact->value,
                 (int) $contact->contacts_types_id,
             ) === $normalizedDestination);
+    }
+
+    public static function doNotContactEmails(array $emails, Companies $company, AppInterface $app): array
+    {
+        if ($emails === []) {
+            return [];
+        }
+
+        $contacts = Contact::query()
+            ->join('peoples', 'peoples.id', '=', 'peoples_contacts.peoples_id')
+            ->where('peoples.apps_id', $app->getId())
+            ->where('peoples.companies_id', $company->getId())
+            ->where('peoples.is_deleted', 0)
+            ->whereIn('peoples_contacts.contacts_types_id', Contact::EMAIL_TYPES)
+            ->whereIn('peoples_contacts.value', $emails)
+            ->where('peoples_contacts.is_deleted', 0)
+            ->get(['peoples_contacts.peoples_id', 'peoples_contacts.value', 'peoples_contacts.is_opt_out'])
+            ->groupBy('peoples_id');
+
+        $people = People::query()->whereIn('id', $contacts->keys()->all())->get()->keyBy('id');
+        $blocked = [];
+
+        foreach ($contacts as $peopleId => $personContacts) {
+            $optedOut = $personContacts->filter(fn (Contact $contact): bool => $contact->is_opt_out === 1);
+
+            foreach ($optedOut as $contact) {
+                $blocked[Str::lowerTrim($contact->value)] = true;
+            }
+
+            $person = $people->get($peopleId);
+
+            if ($person === null || ! self::isPersonDoNotContact($person)) {
+                continue;
+            }
+
+            foreach ($personContacts as $contact) {
+                $blocked[Str::lowerTrim($contact->value)] = true;
+            }
+        }
+
+        return $blocked;
     }
 }

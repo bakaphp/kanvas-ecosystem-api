@@ -15,7 +15,7 @@ use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Mockery;
@@ -102,7 +102,7 @@ final class RetryCampaignActionTest extends TestCase
         $this->assertSame(CampaignStatusEnum::SENDING->value, $campaign->status);
         $this->assertSame(1, $campaign->sent_count);
         $this->assertSame(1, $campaign->failed_count);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testACampaignStillSendingIsNotRetried(): void
@@ -124,7 +124,7 @@ final class RetryCampaignActionTest extends TestCase
         $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
 
         new RetryCampaignAction($campaign)->execute();
-        new ProcessLeadCampaignJob($this->currentApp(), $campaign)->handle();
+        new ProcessCampaignJob($this->currentApp(), $campaign)->handle();
 
         $campaign->refresh();
         $this->assertSame(CampaignStatusEnum::SENT->value, $campaign->status);
@@ -145,7 +145,7 @@ final class RetryCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andThrow(new RuntimeException('queue down'));
         $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
         $this->app->instance(Dispatcher::class, $dispatcher);
@@ -179,8 +179,8 @@ final class RetryCampaignActionTest extends TestCase
 
         $this->assertSame(CampaignStatusEnum::SCHEDULED->value, $campaign->refresh()->status);
         Queue::assertPushed(
-            ProcessLeadCampaignJob::class,
-            fn (ProcessLeadCampaignJob $job): bool => $job->delay !== null
+            ProcessCampaignJob::class,
+            fn (ProcessCampaignJob $job): bool => $job->delay !== null
                 && $campaign->scheduled_at->equalTo($job->delay)
         );
     }
@@ -196,7 +196,7 @@ final class RetryCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andReturnUsing(function () use ($campaign): never {
                 new CancelCampaignAction($campaign)->execute();
 
@@ -230,7 +230,7 @@ final class RetryCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andReturnUsing(function () use ($campaign, &$added): never {
                 $added = $this->recipient($campaign, CampaignRecipientStatusEnum::PENDING);
 

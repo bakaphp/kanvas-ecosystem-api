@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Leads\Actions;
 
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
 use Kanvas\Guild\Duplicates\Actions\MarkDuplicateGroupsResolvedAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
@@ -38,7 +39,7 @@ class MergeLeadAction
             ['deals', 'leads_id', []],
             ['leads_attempt', 'leads_id', []],
             ['leads_shared_history', 'leads_id', []],
-            ['lead_campaign_recipients', 'leads_id', []],
+            ['lead_campaign_recipients', 'leads_id', ['lead_campaigns_id', 'recipient_type', 'attempt']],
             ['leads_participants', 'leads_id', ['peoples_id']],
             ['leads_access', 'leads_id', ['users_id']],
             ['leads_linked_sources', 'leads_id', ['source_id', 'source_leads_id']],
@@ -181,11 +182,19 @@ class MergeLeadAction
                 continue;
             }
 
-            $sourceRow->update([$column => $targetId]);
+            $sourceRow->update([$column => $targetId] + $this->mirroredColumns($table, $row, $targetId));
             $rewritten++;
         }
 
         return $rewritten;
+    }
+
+    private function mirroredColumns(string $table, object $row, int $targetId): array
+    {
+        $isLeadRecipient = $table === 'lead_campaign_recipients'
+            && ($row->recipient_type ?? null) === RecipientTypeEnum::LEAD->value;
+
+        return $isLeadRecipient ? ['recipient_id' => $targetId] : [];
     }
 
     /**

@@ -49,7 +49,8 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
         . 'their email address. Use it when someone asks you to email a colleague / staff member. The '
         . 'recipient must be a member of this company; you cannot email arbitrary outside addresses. Only '
         . 'have a name? find_teammate first. To send them a file, pass its id in attachment_filesystem_ids. '
-        . 'This is NOT for emailing a prospect/customer on a lead (use send_lead_email for that).';
+        . 'This is NOT for emailing the app\'s registered users or customers, nor a prospect/customer on a lead '
+        . '(use send_lead_email for that).';
 
     public const string LEDGER_EVENT = 'agent.email.sent_to_user';
 

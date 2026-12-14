@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Users\Models\Users;
@@ -58,6 +59,7 @@ class CreateBatchCampaignAction
             $campaign->companies_id = $this->company->getId();
             $campaign->users_id = $this->user->getId();
             $campaign->channel = $this->channel;
+            $campaign->recipient_type = $this->recipientType();
             $campaign->subject = $this->subject;
             $campaign->message = $this->message;
             $campaign->criteria = $this->criteria;
@@ -85,7 +87,7 @@ class CreateBatchCampaignAction
         });
 
         // Dispatch after commit so the worker never races an uncommitted campaign.
-        $job = new ProcessLeadCampaignJob($this->app, $campaign);
+        $job = new ProcessCampaignJob($this->app, $campaign);
         if ($this->scheduledAt !== null) {
             $job->delay($this->scheduledAt);
         }
@@ -99,5 +101,19 @@ class CreateBatchCampaignAction
         }
 
         return $campaign;
+    }
+
+    private function recipientType(): RecipientTypeEnum
+    {
+        $hasLead = array_filter(
+            $this->eligibleRecipients,
+            static fn (array $row): bool => isset($row['lead_id'])
+        ) !== [];
+
+        if ($hasLead || $this->eligibleRecipients === []) {
+            return RecipientTypeEnum::LEAD;
+        }
+
+        return RecipientTypeEnum::PEOPLE;
     }
 }

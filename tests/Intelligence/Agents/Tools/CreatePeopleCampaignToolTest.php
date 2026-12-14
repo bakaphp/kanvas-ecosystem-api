@@ -10,7 +10,8 @@ use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\StateEnums;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
@@ -81,16 +82,19 @@ class CreatePeopleCampaignToolTest extends TestCase
 
         $campaign = Campaign::findOrFail($result['campaign_id']);
         $this->assertSame(['https://x.test/shared.pdf'], $campaign->attachment_urls);
+        $this->assertSame(RecipientTypeEnum::PEOPLE, $campaign->recipient_type);
 
         $extras = CampaignRecipient::query()->where('lead_campaigns_id', $campaign->getId())->where('peoples_id', $withExtras->getId())->firstOrFail();
         $this->assertSame(['Saludo' => 'Hola'], $extras->variables);
+        $this->assertSame(RecipientTypeEnum::PEOPLE, $extras->recipient_type);
+        $this->assertSame($withExtras->getId(), $extras->recipient_id);
         $this->assertSame(['https://x.test/a.pdf', 'https://x.test/b.pdf'], $extras->attachment_urls);
 
         $bare = CampaignRecipient::query()->where('lead_campaigns_id', $campaign->getId())->where('peoples_id', $plain->getId())->firstOrFail();
         $this->assertNull($bare->variables);
         $this->assertNull($bare->attachment_urls);
 
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testInvalidVariablesJsonIsRefusedBeforeAnyWrite(): void
@@ -108,7 +112,7 @@ class CreatePeopleCampaignToolTest extends TestCase
         $this->assertSame('invalid_args', $result['outcome']);
         $this->assertStringContainsString((string) $person->getId(), $result['error']);
         $this->assertSame(0, $this->campaignCount($company));
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testMatchesUploadedFilesToPeopleByCustomFieldAndExcludesTheUnmatched(): void
@@ -181,7 +185,7 @@ class CreatePeopleCampaignToolTest extends TestCase
         $this->assertSame($person->getId(), $result['rendered_for_person_id']);
         $this->assertArrayNotHasKey('campaign_id', $result);
         $this->assertSame(0, $this->campaignCount($company));
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
 
         Notification::assertSentOnDemand(
             Blank::class,
@@ -213,7 +217,7 @@ class CreatePeopleCampaignToolTest extends TestCase
         $this->assertSame('denied', $result['outcome']);
         $this->assertSame(0, $this->campaignCount($company));
         Notification::assertNothingSent();
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testAMalformedAttachmentListIsRefusedNotAnError(): void

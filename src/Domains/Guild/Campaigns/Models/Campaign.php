@@ -8,10 +8,13 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
+use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
+use Kanvas\Guild\Campaigns\Enums\RecipientTypeEnum;
 use Kanvas\Guild\Models\BaseModel;
 use Override;
 
@@ -41,8 +44,9 @@ use Override;
  * @property Carbon|null $created_at
  * @property Carbon|null $updated_at
  */
-class Campaign extends BaseModel
+class Campaign extends BaseModel implements DescribesApprovalDetailsInterface
 {
+    use HasApprovals;
     use UuidTrait;
 
     protected $table = 'lead_campaigns';
@@ -54,6 +58,8 @@ class Campaign extends BaseModel
         return [
             'criteria' => Json::class,
             'attachment_urls' => Json::class,
+            'settings' => Json::class,
+            'recipient_type' => RecipientTypeEnum::class,
             'is_important' => 'boolean',
             'scheduled_at' => 'datetime',
             'total_recipients' => 'integer',
@@ -96,17 +102,45 @@ class Campaign extends BaseModel
      */
     public function syncCounts(): void
     {
-        $byStatus = $this->recipients()
+        $this->forceFill($this->recipientTotals());
+    }
+
+    public function recipientTotals(): array
+    {
+        if (isset($this->settings['sent_rows_pruned_at'])) {
+            return [
+                'sent_count' => (int) $this->sent_count,
+                'failed_count' => (int) $this->failed_count,
+                'skipped_count' => (int) $this->skipped_count,
+            ];
+        }
+
+        $byStatus = $this->recipientCountsByStatus();
+        $count = fn (CampaignRecipientStatusEnum ...$statuses): int => array_sum(
+            array_map(fn (CampaignRecipientStatusEnum $status): int => $byStatus[$status->value] ?? 0, $statuses)
+        );
+
+        return [
+            'sent_count' => $count(
+                CampaignRecipientStatusEnum::SENT,
+                CampaignRecipientStatusEnum::DELIVERED,
+                CampaignRecipientStatusEnum::OPENED,
+            ),
+            'failed_count' => $count(CampaignRecipientStatusEnum::FAILED),
+            'skipped_count' => $count(CampaignRecipientStatusEnum::SKIPPED),
+        ];
+    }
+
+    public function recipientCountsByStatus(): array
+    {
+        return $this->recipients()
             ->where('is_deleted', 0)
             ->toBase()
             ->selectRaw('status, count(*) as total')
             ->groupBy('status')
-            ->pluck('total', 'status');
-
-        $this->sent_count = (int) ($byStatus[CampaignRecipientStatusEnum::SENT->value] ?? 0)
-            + (int) ($byStatus[CampaignRecipientStatusEnum::OPENED->value] ?? 0);
-        $this->failed_count = (int) ($byStatus[CampaignRecipientStatusEnum::FAILED->value] ?? 0);
-        $this->skipped_count = (int) ($byStatus[CampaignRecipientStatusEnum::SKIPPED->value] ?? 0);
+            ->pluck('total', 'status')
+            ->map(fn (mixed $total): int => (int) $total)
+            ->all();
     }
 
     /**
@@ -129,10 +163,51 @@ class Campaign extends BaseModel
                 ->where('status', CampaignRecipientStatusEnum::PENDING->value)
                 ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => $reason]);
 
+            $locked->recipients()
+                ->where('status', CampaignRecipientStatusEnum::SENDING->value)
+                ->whereNull('attempted_at')
+                ->update([
+                    'status' => CampaignRecipientStatusEnum::FAILED->value,
+                    'reason' => $reason,
+                    'claim_token' => null,
+                    'claimed_at' => null,
+                ]);
+
             $locked->syncCounts();
             $locked->status = CampaignStatusEnum::FAILED->value;
             $locked->saveOrFail();
         });
         $this->refresh();
+    }
+
+    public function recipientTypeValue(): string
+    {
+        return $this->recipient_type->value;
+    }
+
+    public function settingsJson(array $changes = []): string
+    {
+        return json_encode([...($this->settings ?? []), ...$changes]);
+    }
+
+    public function getNameAttribute(): ?string
+    {
+        return $this->subject ?? $this->template_name;
+    }
+
+    public function approvalDetails(): array
+    {
+        return [
+            'party' => number_format($this->total_recipients) . ' recipients'
+                . ($this->template_name !== null ? ' · ' . $this->template_name : ''),
+            'amount' => null,
+            'currency' => null,
+            'due_date' => $this->scheduled_at?->toDateString(),
+        ];
+    }
+
+    protected static function approvalUsesLifecycleTriggers(): bool
+    {
+        return false;
     }
 }

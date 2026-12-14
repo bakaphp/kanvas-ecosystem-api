@@ -192,6 +192,17 @@ class Str extends IlluminateStr
         return $value === '' ? null : $value;
     }
 
+    public static function maskEmail(string $email): string
+    {
+        $parts = explode('@', trim($email), 2);
+
+        if (count($parts) !== 2 || $parts[0] === '') {
+            return '***';
+        }
+
+        return mb_substr($parts[0], 0, 1) . '***@' . $parts[1];
+    }
+
     /**
      * Compares keys however a form spells them: `Do_you_have_a_Co_Applicant_1` and
      * `do-you-have-a-co-applicant1` are the same field.
