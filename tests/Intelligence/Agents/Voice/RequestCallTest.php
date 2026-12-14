@@ -77,6 +77,7 @@ class RequestCallTest extends TestCase
         $this->caller = $this->callingAgent('Calling agent');
         $this->company->set(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value, $this->caller->getId());
         $this->company->del(ConfigurationEnum::VOICE_CALLING_HOURS->value);
+        $this->company->del(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value);
         $this->company->del('work_hours');
         $this->company->del(ConfigurationEnum::AI_AGENT_USER_ID->value);
 
@@ -88,6 +89,7 @@ class RequestCallTest extends TestCase
     {
         // Company settings are cached past the test's transaction: don't leave an odd agent setting behind.
         $this->company->del(ConfigurationEnum::VOICE_CALLING_AGENT_ID->value);
+        $this->company->del(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value);
 
         parent::tearDown();
     }
@@ -153,6 +155,41 @@ class RequestCallTest extends TestCase
         $this->assertSame('refused', $second['status']);
         $this->assertSame('already_called_today', $second['reason']);
         Http::assertSentCount(1);
+    }
+
+    public function testTheCompanyMayAllowMoreCallsADay(): void
+    {
+        $this->company->set(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value, 2);
+        $maria = $this->person('María', '8095550131');
+        $this->request($maria);
+
+        $second = $this->request($maria);
+        $third = $this->request($maria);
+
+        $this->assertSame('placed', $second['status']);
+        $this->assertSame('already_called_today', $third['reason']);
+        $this->assertStringContainsString('2 times today', $third['message']);
+        Http::assertSentCount(2);
+    }
+
+    public function testZeroLiftsTheDailyLimit(): void
+    {
+        $this->company->set(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value, '0');
+        $maria = $this->person('María', '8095550132');
+
+        foreach (range(1, 3) as $_) {
+            $this->assertSame('placed', $this->request($maria)['status']);
+        }
+        Http::assertSentCount(3);
+    }
+
+    public function testAnUnreadableLimitKeepsOneCallADay(): void
+    {
+        $this->company->set(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value, 'many');
+        $maria = $this->person('María', '8095550133');
+        $this->request($maria);
+
+        $this->assertSame('already_called_today', $this->request($maria)['reason']);
     }
 
     public function testAnUnansweredCallCanBeTriedAgainTheSameDay(): void
