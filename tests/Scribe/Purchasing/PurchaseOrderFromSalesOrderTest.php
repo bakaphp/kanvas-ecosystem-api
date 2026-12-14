@@ -15,6 +15,7 @@ use Kanvas\Scribe\SalesOrders\Actions\UpdateSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrder as SalesOrderData;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
 use Tests\Scribe\ScribeTestCase;
 use Tests\Traits\CreatesTestSalesOrder;
 
@@ -352,6 +353,40 @@ class PurchaseOrderFromSalesOrderTest extends ScribeTestCase
         $this->expectExceptionMessage('cancelled');
 
         new UpdatePurchaseOrderAction($order, $data)->execute();
+    }
+
+    public function test_a_notes_edit_that_repeats_the_same_closed_sale_still_saves(): void
+    {
+        $sale = $this->saleWithLines();
+        $order = $this->createFor($sale, [$this->line(null)]);
+        $this->saleWithStatus(SalesOrderStatusEnum::CANCELLED, $sale);
+
+        $edited = $this->update($order, ['sales_order_id' => $sale->id, 'notes' => 'Vendor called']);
+
+        $this->assertSame('Vendor called', $edited->notes);
+    }
+
+    public function test_a_sale_line_removed_after_the_order_was_prepared_is_refused_on_create(): void
+    {
+        $sale = $this->saleWithLines();
+        $lineId = $sale->lines->first()->id;
+        $data = PurchaseOrderData::fromMultiple(
+            $this->kanvasApp,
+            static::$cachedUser,
+            $this->company,
+            [
+                'vendor_id' => $this->seedTestOrganization('Race Vendor Two')->getId(),
+                'sales_order_id' => $sale->id,
+                'currency' => 'USD',
+                'lines' => [$this->line($lineId)],
+            ]
+        );
+        SalesOrderLine::query()->whereKey($lineId)->delete();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('not on the sales order');
+
+        new CreatePurchaseOrderAction($data)->execute();
     }
 
     private function replaceSaleLines(SalesOrder $sale): SalesOrder

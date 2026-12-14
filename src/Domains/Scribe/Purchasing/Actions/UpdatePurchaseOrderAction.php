@@ -44,8 +44,13 @@ class UpdatePurchaseOrderAction
                 );
             }
 
-            if ($this->data->changes('sales_order_id') || $this->data->changes('lines')) {
-                $this->assertSaleStillOpen($this->data->sales_order);
+            $firstAttachment = $this->data->changes('sales_order_id') && $order->sales_order_id === null;
+
+            if ($firstAttachment || $this->data->changes('lines')) {
+                $this->assertSaleStillOpen(
+                    $order->sales_order_id !== null ? (int) $order->sales_order_id : $this->data->sales_order?->getId(),
+                    $this->data->changes('lines') ? $this->data->lines : []
+                );
             }
 
             $order->forceFill($this->data->sent([
