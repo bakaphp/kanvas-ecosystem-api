@@ -8,17 +8,21 @@ use Baka\Casts\Json;
 use Baka\Observers\ClearsLightHouseCacheObserver;
 use Baka\Traits\HasLightHouseCache;
 use Baka\Traits\UuidTrait;
+use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Contracts\ReactsToApprovalExpiryInterface;
+use Kanvas\Approvals\DataTransferObject\ApprovalResult;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Approvals\Traits\HasApprovals;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Concerns\HasInternalNotes;
 use Kanvas\Scribe\Models\BaseModel;
+use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderPolicy;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Override;
 
@@ -57,7 +61,9 @@ use Override;
 #[ObservedBy([ClearsLightHouseCacheObserver::class])]
 class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterface, ReactsToApprovalExpiryInterface
 {
-    use HasApprovals;
+    use HasApprovals {
+        approve as approveThroughEngine;
+    }
     use HasInternalNotes;
     use HasLightHouseCache;
     use UuidTrait;
@@ -130,6 +136,20 @@ class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterfa
     public function vendor(): BelongsTo
     {
         return $this->belongsTo(Organization::class, 'vendor_organization_id', 'id');
+    }
+
+    /** Refuses the order's own creator when the company's policy says nobody approves what they made. */
+    public function approve(UserInterface $approver, ?string $comment = null, ?string $approvalType = null): ApprovalResult
+    {
+        if (
+            $this->users_id !== null
+            && (int) $approver->getId() === (int) $this->users_id
+            && PurchaseOrderPolicy::forCompany($this->company)->creatorCannotApprove
+        ) {
+            throw new ValidationException('The purchase order policy does not let the creator of an order approve it.');
+        }
+
+        return $this->approveThroughEngine($approver, $comment, $approvalType);
     }
 
     #[Override]

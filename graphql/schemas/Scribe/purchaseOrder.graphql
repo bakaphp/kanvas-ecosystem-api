@@ -280,12 +280,34 @@ type ScribePurchaseOrderPolicy {
     over_receipt_tolerance_percent: Float!
     "How far a bill's unit price may differ from the order's before the match flags it, in percent; 0 means none."
     price_tolerance_percent: Float!
+    "When true, nobody approves an order they created themselves."
+    creator_cannot_approve: Boolean!
+    "The currency the approval levels are set in; an order in another currency needs every level."
+    approval_currency: String
+    "Extra approval steps after the vendor's approver, lowest amount first."
+    approval_levels: [ScribePurchaseOrderApprovalLevel!]!
 }
 
-"A field left out keeps its current value."
+"One extra approval step, asked of orders whose total reaches from_amount."
+type ScribePurchaseOrderApprovalLevel {
+    from_amount: Float!
+    "The role that approves; null means the company owner."
+    role: String
+}
+
+input ScribePurchaseOrderApprovalLevelInput {
+    from_amount: Float!
+    "The role that approves; leave out for the company owner."
+    role: String
+}
+
+"A field left out keeps its current value. Sending approval_levels, even empty, replaces the levels."
 input ScribePurchaseOrderPolicyInput {
     over_receipt_tolerance_percent: Float
     price_tolerance_percent: Float
+    creator_cannot_approve: Boolean
+    approval_currency: String
+    approval_levels: [ScribePurchaseOrderApprovalLevelInput!]
 }
 
 extend type Query @guard {

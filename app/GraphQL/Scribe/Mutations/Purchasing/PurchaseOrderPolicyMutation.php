@@ -13,9 +13,12 @@ class PurchaseOrderPolicyMutation
 
     public function configure(mixed $rootValue, array $request): array
     {
+        $ctx = $this->actingContext();
+
         return new ConfigurePurchaseOrderPolicyAction(
-            $this->actingContext()->company,
-            $request['input']
+            $ctx->company,
+            $request['input'],
+            $ctx->user
         )->execute()->toArray();
     }
 }

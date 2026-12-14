@@ -8,6 +8,7 @@ use Baka\Users\Contracts\UserInterface;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
+use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderPolicy;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Exceptions\InvalidPurchaseOrderTransitionException;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
@@ -55,6 +56,10 @@ class SubmitPurchaseOrderForApprovalAction
                     'total_native' => (float) $this->order->order_total,
                     'currency' => $this->order->currency,
                     'vendor_organization_id' => $this->order->vendor_organization_id,
+                    'approval_tier' => PurchaseOrderPolicy::forCompany($this->order->company)->approvalTier(
+                        (float) $this->order->order_total,
+                        (string) $this->order->currency
+                    ),
                 ],
                 requestedBy: $this->user,
             );

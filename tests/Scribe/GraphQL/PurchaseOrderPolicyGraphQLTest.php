@@ -63,6 +63,30 @@ class PurchaseOrderPolicyGraphQLTest extends ScribeTestCase
             ->assertJsonPath('data.configureScribePurchaseOrderPolicy.price_tolerance_percent', 1);
     }
 
+    public function test_the_creator_rule_is_saved_and_read_back_with_the_empty_levels(): void
+    {
+        $this->graphQL(self::CONFIGURE, ['input' => ['creator_cannot_approve' => true]])->assertSuccessful();
+
+        $this->graphQL('
+            query {
+                scribePurchaseOrderPolicy {
+                    creator_cannot_approve
+                    approval_currency
+                    approval_levels { from_amount role }
+                }
+            }')
+            ->assertJsonPath('data.scribePurchaseOrderPolicy.creator_cannot_approve', true)
+            ->assertJsonPath('data.scribePurchaseOrderPolicy.approval_currency', null)
+            ->assertJsonPath('data.scribePurchaseOrderPolicy.approval_levels', []);
+    }
+
+    public function test_levels_without_a_currency_are_refused(): void
+    {
+        $this->graphQL(self::CONFIGURE, [
+            'input' => ['approval_levels' => [['from_amount' => 10000, 'role' => 'Admins']]],
+        ])->assertGraphQLErrorMessage('Approval levels need approval_currency, a 3-letter currency code.');
+    }
+
     public function test_a_percent_above_one_hundred_is_refused(): void
     {
         $this->graphQL(self::CONFIGURE, ['input' => ['price_tolerance_percent' => 101]])

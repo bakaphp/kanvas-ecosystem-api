@@ -4,21 +4,28 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Purchasing\DataTransferObject;
 
+use Baka\Support\Str;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderConfigurationEnum;
 
 /**
  * How a company buys: the rules its purchase orders follow. Stored on the company as `scribe_purchase_order_policy`;
  * a company that never set it runs on the defaults, and a tolerance missing from it falls back to the standalone
- * setting the company used before the policy existed.
+ * setting the company used before the policy existed. Each approval level adds one approval step for orders that reach its amount.
  */
 final class PurchaseOrderPolicy
 {
     public const string SETTING = 'scribe_purchase_order_policy';
 
+    /**
+     * @param list<array{from_amount: float, role: string|null}> $approvalLevels ascending by from_amount
+     */
     public function __construct(
         public readonly float $overReceiptTolerancePercent = 0.0,
         public readonly float $priceTolerancePercent = 0.0,
+        public readonly bool $creatorCannotApprove = false,
+        public readonly ?string $approvalCurrency = null,
+        public readonly array $approvalLevels = [],
     ) {
     }
 
@@ -45,18 +52,41 @@ final class PurchaseOrderPolicy
                 'price_tolerance_percent',
                 $company?->get(PurchaseOrderConfigurationEnum::PRICE_TOLERANCE_PERCENT->value)
             ),
+            creatorCannotApprove: (bool) ($raw['creator_cannot_approve'] ?? false),
+            approvalCurrency: Str::trimToNull(strtoupper((string) ($raw['approval_currency'] ?? ''))),
+            approvalLevels: self::levels((array) ($raw['approval_levels'] ?? [])),
         );
     }
 
     /**
-     * @return array<string, float>
+     * @return array<string, mixed>
      */
     public function toArray(): array
     {
         return [
             'over_receipt_tolerance_percent' => $this->overReceiptTolerancePercent,
             'price_tolerance_percent' => $this->priceTolerancePercent,
+            'creator_cannot_approve' => $this->creatorCannotApprove,
+            'approval_currency' => $this->approvalCurrency,
+            'approval_levels' => $this->approvalLevels,
         ];
+    }
+
+    /** How many approval levels an order needs; another currency than the levels' needs all of them, the strict side. */
+    public function approvalTier(float $total, string $currency): int
+    {
+        if ($this->approvalLevels === []) {
+            return 0;
+        }
+
+        if (strtoupper($currency) !== $this->approvalCurrency) {
+            return count($this->approvalLevels);
+        }
+
+        return count(array_filter(
+            $this->approvalLevels,
+            static fn (array $level): bool => $level['from_amount'] <= $total
+        ));
     }
 
     /**
@@ -67,5 +97,25 @@ final class PurchaseOrderPolicy
         $value = $raw[$key] ?? $legacy;
 
         return is_numeric($value) ? (float) $value : 0.0;
+    }
+
+    /**
+     * @param array<int, mixed> $raw
+     *
+     * @return list<array{from_amount: float, role: string|null}>
+     */
+    private static function levels(array $raw): array
+    {
+        $levels = array_map(
+            static fn (mixed $level): array => [
+                'from_amount' => (float) ($level['from_amount'] ?? 0),
+                'role' => Str::trimToNull((string) ($level['role'] ?? '')),
+            ],
+            array_filter($raw, 'is_array')
+        );
+
+        usort($levels, static fn (array $a, array $b): int => $a['from_amount'] <=> $b['from_amount']);
+
+        return $levels;
     }
 }

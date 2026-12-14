@@ -9,7 +9,6 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Notifications\KanvasMailable;
 use Kanvas\Scribe\Purchasing\Actions\CancelPurchaseOrderAction;
 use Kanvas\Scribe\Purchasing\Actions\SendPurchaseOrderAction;
-use Kanvas\Scribe\Purchasing\Actions\SubmitPurchaseOrderForApprovalAction;
 use Kanvas\Scribe\Purchasing\Approvals\ApprovePurchaseOrderHandler;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Exceptions\InvalidPurchaseOrderTransitionException;
@@ -30,7 +29,7 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
         $order = $this->createPurchaseOrderFor($this->seedTestOrganization('No Policy PO Vendor'));
 
         try {
-            $this->submit($order);
+            $this->submitPurchaseOrder($order);
             $this->fail('Without an approval policy nobody could answer the request.');
         } catch (ValidationException $e) {
             $this->assertStringContainsString('no approval policy for purchase orders', $e->getMessage());
@@ -123,7 +122,7 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
         $this->expectException(InvalidPurchaseOrderTransitionException::class);
         $this->expectExceptionMessage('comes from an external system');
 
-        $this->submit($order);
+        $this->submitPurchaseOrder($order);
     }
 
     public function test_an_approved_order_is_emailed_to_the_vendor_as_a_pdf_and_marked_sent(): void
@@ -189,7 +188,7 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
         $approver = $this->linkApprover($vendor, 'po-approver');
         $this->seedPolicy(PurchaseOrder::class, 'approve_purchase_order', 'vendor', ApprovePurchaseOrderHandler::class);
 
-        return [$this->submit($this->createPurchaseOrderFor($vendor)), $approver];
+        return [$this->submitPurchaseOrder($this->createPurchaseOrderFor($vendor)), $approver];
     }
 
     private function approvedOrder(): PurchaseOrder
@@ -198,11 +197,6 @@ class PurchaseOrderApprovalAndSendTest extends ScribeTestCase
         $order->approve($approver);
 
         return $order->fresh();
-    }
-
-    private function submit(PurchaseOrder $order): PurchaseOrder
-    {
-        return new SubmitPurchaseOrderForApprovalAction($order, static::$cachedUser)->execute();
     }
 
     /**

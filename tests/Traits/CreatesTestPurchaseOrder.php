@@ -6,6 +6,7 @@ namespace Tests\Traits;
 
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Purchasing\Actions\CreatePurchaseOrderAction;
+use Kanvas\Scribe\Purchasing\Actions\SubmitPurchaseOrderForApprovalAction;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrder as PurchaseOrderData;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
 
@@ -32,5 +33,10 @@ trait CreatesTestPurchaseOrder
                 ]
             )
         )->execute();
+    }
+
+    protected function submitPurchaseOrder(PurchaseOrder $order): PurchaseOrder
+    {
+        return new SubmitPurchaseOrderForApprovalAction($order, static::$cachedUser)->execute();
     }
 }

@@ -64,8 +64,16 @@ class PurchaseOrderPolicyTest extends ScribeTestCase
     {
         $this->company->set(PurchaseOrderConfigurationEnum::PRICE_TOLERANCE_PERCENT->value, '2');
 
-        new ConfigurePurchaseOrderPolicyAction($this->company, ['over_receipt_tolerance_percent' => 10])->execute();
-        $policy = new ConfigurePurchaseOrderPolicyAction($this->company, ['price_tolerance_percent' => 4])->execute();
+        new ConfigurePurchaseOrderPolicyAction(
+            $this->company,
+            ['over_receipt_tolerance_percent' => 10],
+            static::$cachedUser
+        )->execute();
+        $policy = new ConfigurePurchaseOrderPolicyAction(
+            $this->company,
+            ['price_tolerance_percent' => 4],
+            static::$cachedUser
+        )->execute();
 
         $this->assertSame(10.0, $policy->overReceiptTolerancePercent);
         $this->assertSame(4.0, $policy->priceTolerancePercent);
@@ -74,12 +82,17 @@ class PurchaseOrderPolicyTest extends ScribeTestCase
 
     public function test_a_percent_outside_zero_to_one_hundred_is_refused_and_nothing_is_saved(): void
     {
-        new ConfigurePurchaseOrderPolicyAction($this->company, ['price_tolerance_percent' => 3])->execute();
+        new ConfigurePurchaseOrderPolicyAction(
+            $this->company,
+            ['price_tolerance_percent' => 3],
+            static::$cachedUser
+        )->execute();
 
         try {
             new ConfigurePurchaseOrderPolicyAction(
                 $this->company,
-                ['over_receipt_tolerance_percent' => 8, 'price_tolerance_percent' => 150]
+                ['over_receipt_tolerance_percent' => 8, 'price_tolerance_percent' => 150],
+                static::$cachedUser
             )->execute();
             $this->fail('A tolerance above 100 percent is not a tolerance.');
         } catch (ValidationException $e) {
