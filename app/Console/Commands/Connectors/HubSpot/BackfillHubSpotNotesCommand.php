@@ -7,18 +7,18 @@ namespace App\Console\Commands\Connectors\HubSpot;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\HubSpot\Actions\RedateHubSpotNotesAction;
+use Kanvas\Connectors\HubSpot\Actions\BackfillHubSpotNotesAction;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnection;
 use Kanvas\Connectors\HubSpot\Support\HubSpotConnections;
 use Throwable;
 
-class RedateHubSpotNotesCommand extends Command
+class BackfillHubSpotNotesCommand extends Command
 {
     use KanvasJobsTrait;
 
-    protected $signature = 'kanvas:hubspot-redate-notes';
+    protected $signature = 'kanvas:hubspot-backfill-notes';
 
-    protected $description = 'Date notes synced from HubSpot activities with when each activity happened';
+    protected $description = 'Date notes synced from HubSpot when they happened and credit them to their owner';
 
     public function handle(): int
     {
@@ -27,7 +27,7 @@ class RedateHubSpotNotesCommand extends Command
             $this->overwriteAppService($app);
 
             try {
-                $checked = new RedateHubSpotNotesAction(HubSpotConnection::of($row))->execute();
+                $checked = new BackfillHubSpotNotesAction(HubSpotConnection::of($row))->execute();
                 $this->info("App {$app->getId()} company {$row->companies_id}: {$checked} notes checked");
             } catch (Throwable $e) {
                 report($e);

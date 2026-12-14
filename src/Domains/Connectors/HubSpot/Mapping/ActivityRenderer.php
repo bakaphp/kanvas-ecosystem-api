@@ -19,6 +19,7 @@ final class ActivityRenderer
     {
         return [
             'hs_timestamp',
+            'hubspot_owner_id',
             ...match ($type) {
                 ObjectTypeEnum::NOTE => ['hs_note_body'],
                 ObjectTypeEnum::CALL => [
