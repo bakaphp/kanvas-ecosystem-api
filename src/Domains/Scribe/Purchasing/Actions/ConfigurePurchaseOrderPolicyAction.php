@@ -30,8 +30,9 @@ class ConfigurePurchaseOrderPolicyAction
         $updated = $this->applyChanges($stored);
         $policy = PurchaseOrderPolicy::fromArray($updated);
 
+        $this->assertLevels($policy);
+
         if (array_key_exists('approval_levels', $this->changes)) {
-            $this->assertLevels($policy);
             new SyncPurchaseOrderApprovalStepsAction($this->company, $policy, $this->actor)->execute();
         }
 

@@ -163,6 +163,23 @@ class PurchaseOrderApprovalLevelsTest extends ScribeTestCase
         $this->assertCount(1, $this->approvalPolicy->fresh()->approvalSteps());
     }
 
+    public function test_clearing_the_currency_while_levels_exist_is_refused(): void
+    {
+        $this->configure(['approval_currency' => 'USD', 'approval_levels' => self::LEVELS]);
+
+        $this->expectException(ValidationException::class);
+
+        $this->configure(['approval_currency' => null]);
+    }
+
+    public function test_a_total_a_hair_under_a_level_does_not_reach_it(): void
+    {
+        $policy = new PurchaseOrderPolicy(approvalCurrency: 'USD', approvalLevels: [['from_amount' => 10000000000000.0, 'role' => null]]);
+
+        $this->assertSame(0, $policy->approvalTier('9999999999999.9999', 'USD'));
+        $this->assertSame(1, $policy->approvalTier('10000000000000.0000', 'USD'));
+    }
+
     public function test_levels_are_refused_when_the_company_has_no_purchase_order_approval_policy(): void
     {
         $this->approvalPolicy->delete();

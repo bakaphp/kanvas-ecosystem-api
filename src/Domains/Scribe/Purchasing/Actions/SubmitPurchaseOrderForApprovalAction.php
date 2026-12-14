@@ -57,7 +57,7 @@ class SubmitPurchaseOrderForApprovalAction
                     'currency' => $this->order->currency,
                     'vendor_organization_id' => $this->order->vendor_organization_id,
                     'approval_tier' => PurchaseOrderPolicy::forCompany($this->order->company)->approvalTier(
-                        (float) $this->order->order_total,
+                        $this->order->order_total,
                         (string) $this->order->currency
                     ),
                 ],

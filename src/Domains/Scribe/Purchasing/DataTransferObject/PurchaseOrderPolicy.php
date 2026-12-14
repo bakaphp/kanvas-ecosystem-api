@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Purchasing\DataTransferObject;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderConfigurationEnum;
@@ -73,7 +74,7 @@ final class PurchaseOrderPolicy
     }
 
     /** How many approval levels an order needs; another currency than the levels' needs all of them, the strict side. */
-    public function approvalTier(float $total, string $currency): int
+    public function approvalTier(string|int|float $total, string $currency): int
     {
         if ($this->approvalLevels === []) {
             return 0;
@@ -85,7 +86,7 @@ final class PurchaseOrderPolicy
 
         return count(array_filter(
             $this->approvalLevels,
-            static fn (array $level): bool => $level['from_amount'] <= $total
+            static fn (array $level): bool => Money::of($level['from_amount'])->isLessThanOrEqualTo(Money::of($total))
         ));
     }
 
