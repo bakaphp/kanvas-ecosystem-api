@@ -46,6 +46,7 @@ class CreatePurchaseOrderAction
                 self::NUMBER_PREFIX,
             );
             $order->vendor_organization_id = $this->data->vendor->getId();
+            $order->sales_order_id = $this->data->sales_order?->getId();
             $order->document_status = PurchaseOrderStatusEnum::DRAFT;
             $order->order_date = $this->data->order_date ?? Carbon::today();
             $order->expected_date = $this->data->expected_date;
