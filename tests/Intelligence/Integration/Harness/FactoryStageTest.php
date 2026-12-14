@@ -277,6 +277,9 @@ final class FactoryStageTest extends TestCase
         );
         $this->assertFalse(FactoryStage::landsOnIntegration((string) $design->description));
         $this->assertStringContainsString('git merge origin/ticket/3-record-list-screen', (string) $ship->description);
+        // Given a whole ticket, the designer wrote its queries, config and agent ids too.
+        $this->assertStringContainsString('You own the look and nothing else', (string) $design->description);
+        $this->assertStringNotContainsString('You own the look and nothing else', (string) $ship->description);
         // Both steps start from where earlier tickets landed, and the ticket lands there with no one to wait for.
         $this->assertStringContainsString('merge it into this branch', (string) $design->description);
         $this->assertStringContainsString('git push origin HEAD:factory/integration', (string) $ship->description);
@@ -354,6 +357,49 @@ final class FactoryStageTest extends TestCase
         $this->assertTrue($again['reused']);
         $this->assertSame($first['plan_id'], $again['plan_id']);
         $this->assertFalse($other['reused']);
+    }
+
+    /** An improvement numbered 1 sent the designer to the mockups of the app's first ticket, the timeline. */
+    public function testANewTicketCannotTakeANumberTheAppAlreadyUsed(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        [$otherBoard] = $this->factoryProject();
+
+        $first = $this->ticket()(
+            project_id: $otherBoard->getId(),
+            repository: 'example-app',
+            ticket_number: 1,
+            short_name: 'timeline',
+            ticket: 'As a user I see my timeline.',
+            environment: 'dev',
+        );
+        Plan::query()->findOrFail((int) $first['plan_id'])->update(['status' => 'done']);
+
+        $clash = $this->ticket()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 1,
+            short_name: 'record opinions',
+            ticket: 'As a user I get five opinions on my record values.',
+            environment: 'dev',
+        );
+        $next = $this->ticket()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 2,
+            short_name: 'record opinions',
+            ticket: 'As a user I get five opinions on my record values.',
+            environment: 'dev',
+        );
+
+        $this->assertFalse($clash['success']);
+        $this->assertStringContainsString(
+            'Ticket 1 of example-app is already "Ticket 1: timeline',
+            (string) $clash['error']
+        );
+        $this->assertStringContainsString('takes the next free number: 2', (string) $clash['error']);
+        $this->assertTrue($next['success']);
     }
 
     /** A release PR means every ticket is done and the board is clean; one went ready with blocked tickets. */
@@ -891,6 +937,28 @@ final class FactoryStageTest extends TestCase
         $this->assertTrue(FactoryStage::landsOnIntegration($text));
     }
 
+    /** A feature sent as a change put the builder on its screens: a feature is a ticket, planned and designed first. */
+    public function testANewFeatureIsNeverStartedAsAChange(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            kind: 'feature',
+            repository: 'example-app',
+            short_name: 'Record value opinions',
+            request: 'After adding a record, five agents give me their opinion of its values.',
+            environment: 'dev',
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('denied', $result['outcome']);
+        $this->assertStringContainsString('Mobile Planning Agent', (string) $result['note']);
+        $this->assertStringContainsString('start_factory_ticket', (string) $result['note']);
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
     /** Which agent works a change depends on its kind, so the orchestrator must say it, not leave it to a default. */
     public function testANewChangeWithoutAKindStartsNothing(): void
     {
@@ -907,7 +975,7 @@ final class FactoryStageTest extends TestCase
 
         $this->assertFalse($result['success']);
         $this->assertStringContainsString(
-            'kind must be one of fix, feature, design or refactor',
+            'kind must be one of fix, design or refactor',
             (string) $result['error']
         );
         $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());

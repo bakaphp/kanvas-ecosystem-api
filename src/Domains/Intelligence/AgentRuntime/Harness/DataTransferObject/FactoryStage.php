@@ -12,7 +12,9 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Models\Project;
 
@@ -38,6 +40,14 @@ final readonly class FactoryStage
     private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
 
     private const string UPLOAD_TITLE = 'Upload: ';
+
+    /**
+     * The designer's line in a step it shares with the builder: given a whole ticket, a designer also wrote its
+     * queries, its config and the agent ids it calls, which is the builder's step after it.
+     */
+    private const string LOOK_ONLY = 'You own the look and nothing else: never services, hooks that load or save '
+        . 'data, queries or mutations, interfaces, config, ids, analytics or their tests. Where a screen needs data '
+        . 'or an action, take it as a prop or a placeholder the builder wires, and list each one in your reply.';
 
     /** A run starts with no memory of the app: its rules and workflows are in these files, never in the task. */
     private const string READ_FIRST = 'First read `CLAUDE.md`, `specs/README.md` and every spec that covers what '
@@ -293,6 +303,8 @@ final readonly class FactoryStage
             throw new ValidationException('The ticket number must be the plan\'s ticket number, 1 or higher.');
         }
 
+        self::assertNumberIsFree($project, $repository, $number, $shortName);
+
         $builder = self::builder($project);
         $designer = FactoryProjectSettingEnum::designerFor($project) ?? $builder;
         $slug = TaskDirectives::branchSlug($shortName);
@@ -305,7 +317,7 @@ final readonly class FactoryStage
         $design = $lines . "\n\n"
             . self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then design ticket ' . $number
             . ' in code: screens, components, theme tokens, the loading/empty/error states, en/es copy and '
-            . 'accessibility. When the app has ' . $mockups . ', that section is the design of '
+            . 'accessibility. ' . self::LOOK_ONLY . ' When the app has ' . $mockups . ', that section is the design of '
             . 'this ticket: build its screens and states to match their mockups (layout, colours, type, spacing, '
             . 'copy), add nothing it does not show, and lay out every piece of data where the section says it comes '
             . 'from. Put your iOS and Android screenshots next to the mockups and fix every difference; reach a screen '
@@ -345,6 +357,47 @@ final readonly class FactoryStage
                 : [$shipStep],
             'Ticket ' . $number . ': %(' . Str::escapeLike($repository) . ')',
         );
+    }
+
+    /**
+     * A ticket's number names its section of the app's design README, so a number another ticket of the app
+     * already has points the designer at that ticket's mockups: an improvement numbered 1 was sent to the
+     * timeline screens of the app's first ticket. The same ticket started again keeps its number.
+     */
+    private static function assertNumberIsFree(
+        Project $project,
+        string $repository,
+        int $number,
+        string $shortName
+    ): void {
+        $tickets = Plan::query()
+            ->fromApp($project->app)
+            ->fromCompany($project->company)
+            ->notDeleted()
+            ->where('status', '!=', PlanStatusEnum::CANCELLED->value)
+            ->where('title', 'like', 'Ticket %: % (' . Str::escapeLike($repository) . ')')
+            ->pluck('title');
+        $numbered = static fn (string $title): ?int => preg_match('/^Ticket (\d+): /', $title, $m) === 1
+            ? (int) $m[1]
+            : null;
+        $taken = $tickets->first(
+            fn (string $title): bool => $numbered($title) === $number
+                && TaskDirectives::branchSlug(Str::between($title, ': ', ' (' . $repository . ')'))
+                    !== TaskDirectives::branchSlug($shortName)
+        );
+
+        if ($taken === null) {
+            return;
+        }
+
+        throw new ValidationException(sprintf(
+            'Ticket %d of %s is already "%s". A new ticket of this app takes the next free number: %d. Nothing was '
+                . 'started: call again with that number.',
+            $number,
+            $repository,
+            $taken,
+            (int) $tickets->map($numbered)->filter()->max() + 1
+        ));
     }
 
     /** Kickoff's design step writes this heading per ticket, in the plan's numbering. */
@@ -518,7 +571,7 @@ final readonly class FactoryStage
             . 'the mockups and fix every difference.'
             . ($lands ? '' : ' The logic the request needs (an endpoint, a service, data the app does not load yet, '
                 . 'a new sign-in method) is the builder\'s, not yours: leave it, and list in your reply exactly what '
-                . 'logic your design needs.') . "\n"
+                . 'logic your design needs. ' . self::LOOK_ONLY) . "\n"
             . '6. ' . ($lands
                 ? self::APP_QA . ' The QA also compares every screen and state the change touches, on both platforms, '
                     . 'with your mockups: a difference is a finding. Save iOS and Android screenshots with the QA '

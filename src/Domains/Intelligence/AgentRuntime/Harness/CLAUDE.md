@@ -374,20 +374,36 @@ Things that bite:
   change no ticket of the plan covers is made on `<kind>/<slug>` in the app's checkout, with the ticket's QA and
   Kanvas-data rules, and lands on `factory/integration` like a ticket; its landing wake says it starts no
   ticket (`FactoryChangeKindEnum::fromTitle()`). The orchestrator must name its kind (`FactoryChangeKindEnum`),
-  because the kind decides who works it: `fix`, `feature` and `refactor` are one builder step with their own
-  brief (find the cause and add a failing test; build in the current look; nothing visible changes). The
+  because the kind decides who works it: `fix` and `refactor` are one builder step with their own brief
+  (find the cause and add a failing test; nothing visible changes), and `feature` is refused (below). The
   builder never designs: a `design` change of look only is one designer step, start to finish (mockups, the
   look in code, decided without asking, QA against the mockups, landing). With `needs_logic` (an endpoint, a
   service, a new sign-in method) the designer pushes its branch and the builder merges it and adds only
   that logic, never touching the design.
+  The PM's instructions carry the rule only where the company has a factory
+  (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
+  `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
 - **A design reaches the builder only through origin.** The designer and the builder work in folders of
   their own on the Mac, so a design step that only committed left the builder on the same branch with none
   of it, and the builder designed the screen again. A ticket's or a change's design step ends with
   `git push origin HEAD:<branch>` (never `factory/integration` or `develop`), and the builder's step opens with
   `git merge origin/<branch>` and blocks when that branch is missing instead of designing.
-  The PM's instructions carry the rule only where the company has a factory
-  (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
-  `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.
+- **The designer owns the look and nothing else** (`FactoryStage::LOOK_ONLY`, on every design step that
+  hands over to the builder): no services, data hooks, queries, interfaces, config or ids. Given a whole
+  ticket, the designer wrote its queries and the agent ids it calls.
+- **A new feature is never a change.** `start_factory_fix` refuses `kind: feature`: something new the app does
+  is an improvement ticket the Mobile Planning Agent writes, the person approves and `start_factory_ticket`
+  runs. The orchestrator's prompt opens by sizing the request against the workflow, because the change path
+  put the builder on a feature's screens.
+- **A ticket number is the app's, once** (`FactoryStage::assertNumberIsFree()`): it names the ticket's section
+  of the design README, so a number another ticket of the same repository has (any project, not cancelled)
+  is refused with the next free one. An improvement numbered 1 was pointed at the first ticket's mockups.
+- **A read-only question reads the newest work and returns the rules** (`AskRepositoryTool`): it merges
+  `origin/factory/integration` locally when it exists, since the base branch lacks everything landed and not
+  released, and its answer opens with the CLAUDE.md rules and specs that apply, because the asker cannot read
+  them. A `Repo:` line on a task for an agent in Kanvas is refused with "drop the line, use
+  `ask_repository`", and the brief guard (`TaskDirectives::keepBrief()`) applies only to a task a factory agent
+  works, so that line can be removed.
 - **The same ask is never a second fix.** While an app has fixes open, `start_factory_fix` opens nothing
   and lists them; the orchestrator then passes `continues_plan_id` (the same change asked again, in any
   words) or `new_change: true` (a different one). Continuing leaves a fix at work alone and sends a blocked

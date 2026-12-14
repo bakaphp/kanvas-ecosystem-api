@@ -78,7 +78,9 @@ final class FactoryOrchestratorAgentTest extends TestCase
 
         $this->assertStringContainsString('YOUR FACTORY MANUAL', $factory);
         $this->assertStringContainsString('Gate 0: the brief scores 70 or more.', $factory);
-        $this->assertStringContainsString('start_factory_fix, with the person\'s exact words', $factory);
+        $this->assertStringContainsString('A change to what exists, in that same turn', $factory);
+        $this->assertStringContainsString('A NEW FEATURE of an app that exists', $factory);
+        $this->assertStringContainsString('never a change and never start_factory_fix', $factory);
         $this->assertStringNotContainsString('STAFF AND AUTOMATE', $factory);
         $this->assertStringNotContainsString('Gate 0: the brief scores 70 or more.', $pm);
         $this->assertStringContainsString('STAFF AND AUTOMATE', $pm, 'every other PM keeps its staffing rules');

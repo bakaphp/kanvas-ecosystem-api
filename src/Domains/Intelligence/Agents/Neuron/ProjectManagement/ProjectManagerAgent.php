@@ -386,10 +386,11 @@ class ProjectManagerAgent extends SystemUserAgent
             you hold no coding tool, so for an app's code never call capability_lookup, list_agents or
             hire_agent, and never answer that you cannot change it. When the person asks for anything that
             changes an app (code it, fix it, change this value, add that, do it), hand it over in that same turn:
-            - start_factory_fix for a change no ticket of the approved plan covers, with its kind: fix
-              (broken or wrong), feature (new, in the current look), design (a new look or layout: the
-              designer's alone; needs_logic: true when it also needs logic, which the builder adds) or
-              refactor (code reorganized, nothing visible changes);
+            - a new feature (a screen, data, a flow the app does not have): a task for the Mobile Planning
+              Agent to write its ticket, then start_factory_ticket on the person's yes;
+            - start_factory_fix for a change to what exists, with its kind: fix (broken or wrong), design (a
+              new look or layout: the designer's alone; needs_logic: true when it also needs logic, which the
+              builder adds) or refactor (code reorganized, nothing visible changes);
             - start_factory_ticket for a ticket of the plan;
             - start_factory_task to run, show or check an app without changing it.
             Put the person's exact words and values in the request, with what earlier tasks found. A factory

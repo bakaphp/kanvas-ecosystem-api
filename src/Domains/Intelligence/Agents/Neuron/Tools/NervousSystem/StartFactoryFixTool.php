@@ -40,8 +40,10 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
     protected string $name = 'start_factory_fix';
 
     protected ?string $description = 'Change an app on the factory Mac when no ticket of the approved plan covers '
-        . 'it. Say what kind of change it is, which decides who works it: a fix (something broken or wrong), a '
-        . 'feature (something new in the app\'s current look), a design change (a new look, redesign or layout of '
+        . 'it and it is not a new feature: a new feature (a screen, data, a flow, an AI behaviour the app does not '
+        . 'have) is never a change, it is an improvement ticket the Mobile Planning Agent writes, the person '
+        . 'approves and start_factory_ticket runs. Say what kind of change it is, which decides who works it: a '
+        . 'fix (something broken or wrong), a design change (a new look, redesign or layout of '
         . 'a screen or the app: the designer does it alone, and the builder only adds the logic when the design '
         . 'needs some, which you say with needs_logic) or a refactor (the code '
         . 'reorganized, nothing a person sees changes). It is made on a branch of its own, tested on iOS and '
@@ -181,9 +183,20 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         // Only a new change needs its kind: a continued one already has its steps.
         $changeKind = FactoryChangeKindEnum::fromAsked($kind);
 
+        if ($changeKind === FactoryChangeKindEnum::FEATURE) {
+            return $this->denied(
+                'A new feature is not a change: nothing was started.',
+                guidance: 'Follow the factory workflow: give the Mobile Planning Agent a task to write it as an '
+                    . 'improvement ticket of this app (its screens and states, the Kanvas data each reads, any AI '
+                    . 'agents it calls, what the backend lacks), with the person\'s exact words and every value they '
+                    . 'gave. Show the person the ticket for their yes, then start it with start_factory_ticket: the '
+                    . 'designer designs it and the builder builds its logic. Tell the person that is what happens now.'
+            );
+        }
+
         if ($changeKind === null) {
             return $this->invalidArgs(
-                'kind must be one of fix, feature, design or refactor.',
+                'kind must be one of fix, design or refactor; a new feature is a ticket, not a change.',
                 guidance: 'Nothing was started. Call again with the kind that matches what the person wants.'
             );
         }

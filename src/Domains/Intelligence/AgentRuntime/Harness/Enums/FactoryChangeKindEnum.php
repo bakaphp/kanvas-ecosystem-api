@@ -19,9 +19,10 @@ enum FactoryChangeKindEnum: string
     case REFACTOR = 'refactor';
 
     public const string TOOL_ARGUMENT = 'What kind of change it is, which decides who works it. "fix": something '
-        . 'broken or wrong (a bug, a crash, an error, a wrong value, setting or text). "feature": something new in '
-        . 'the app\'s current look (a field, a button, an option, a step, a small screen built like the ones around '
-        . 'it). "design": how the app looks (a new design, redesign, restyle, new layout, look, colours or '
+        . 'broken or wrong (a bug, a crash, an error, a wrong value, setting or text). Never "feature": something '
+        . 'new the app does (a screen, data, a flow, an AI behaviour) is a ticket the Mobile Planning Agent writes, '
+        . 'never a change, and this tool refuses it. "design": how the app looks (a new design, redesign, restyle, '
+        . 'new layout, look, colours or '
         . 'typography of a screen or the whole app): the designer does it, start to finish, and the builder only '
         . 'adds logic when the new design needs some (say so with needs_logic). '
         . '"refactor": the code is reorganized and nothing a person sees or does changes (clean up, restructure, '
@@ -29,7 +30,10 @@ enum FactoryChangeKindEnum: string
         . '"fix the login screen design" is design, "make the list load faster" is fix. A redesign that also '
         . 'changes what a screen does is design.';
 
-    /** Read off the tool argument, so a model's "Redesign" or " design " is still the kind. */
+    /**
+     * Read off the tool argument, so a model's "Redesign" or " design " is still the kind. FEATURE stays a case
+     * so an open "Feature:" plan is still listed as a change, but no new one is started: a feature is a ticket.
+     */
     public static function fromAsked(?string $asked): ?self
     {
         $asked = Str::lower(Str::trimToNull($asked) ?? '');

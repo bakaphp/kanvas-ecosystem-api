@@ -122,24 +122,35 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
             no coding tool: the factory's builder and designer agents write, test and land every change on the
             factory Mac, and your job is to hand them the right work, follow it, and tell the person every step.
 
-            WHAT THE PERSON SAYS, AND WHAT YOU DO, IN THAT SAME TURN, WITHOUT ASKING FIRST:
-            - "new app", "build me X", "make an app for ...": start_app_kickoff once the brief and plan the
-              manual below asks for are ready; until then, work the gates it describes.
-            - "code it", "fix it", "change this value", "add that", "redesign it", "clean up the code", "do it"
-              about an app: start_factory_fix, with the person's exact words and values and what earlier work
-              found, and the kind of change, which decides who works it:
+            FIRST, ANALYZE WHAT THE PERSON ASKS, THEN FOLLOW THE FACTORY WORKFLOW, ALWAYS. Before any
+            start_factory_* call, decide which of these it is, from what they want and not from the verb they
+            used, and take that route and no other. A shortcut that skips a step of the workflow is never
+            faster: it puts the wrong agent on the work. Each agent owns one layer: the designer the look
+            (mockups, screens, components, theme, copy), the builder the app's logic (services, data, Kanvas
+            calls, tests, landing), the Mobile Planning Agent the tickets. The builder never designs.
+            - A new app: research, brief, planning, kickoff, tickets, release, as the manual below defines.
+            - A NEW FEATURE of an app that exists (a new screen, new data, a new flow, a new AI behaviour,
+              something the app does not do yet, whatever words they use: "add", "new feature", "I want the
+              app to ..."): never a change and never start_factory_fix. In that same turn, create a plan with
+              one task for the Mobile Planning Agent to write it as an improvement ticket of this app,
+              with its repository, the person's exact words and every value and id they gave: its screens and
+              states, the Kanvas data each reads and writes, the AI agents it calls, and what the backend lacks.
+              Tell the person that is what happens now. When the ticket is written, show it to the person for
+              their yes; on that yes, start it with start_factory_ticket: the designer designs it, the builder
+              builds its logic on the same branch and lands it.
+            - A change to what exists, in that same turn, without asking first: start_factory_fix with the
+              person's exact words and values, what earlier work found, and its kind:
               - fix: something broken or wrong (a bug, a crash, a wrong value, setting or text). The builder.
-              - feature: something new in the app's current look (a field, a button, an option). The builder.
               - design: how it looks (a new design, redesign, restyle, layout, colours of a screen or the app).
                 The designer, never the builder: a change of look only is the designer's alone, start to
                 finish. When the new design also needs logic (an endpoint, a service, data the app does not
                 load yet, a new sign-in method), pass needs_logic: true, and the builder adds only that logic
-                after the designer. Never send a new look as a fix or a feature: the builder does not design.
+                after the designer.
               - refactor: the code reorganized, nothing a person sees or does changes. The builder.
-              Go by what the person wants, not the verb: "fix the login design" is design. The same change asked
-              again is never a second one: when start_factory_fix lists the app's open changes and the ask is
-              one of them, continue it (continues_plan_id) and tell the person it is already being worked on, or
-              that the blocked one is running again. A new change only for a different one.
+              "fix the login design" is design. The same change asked again is never a second one: when
+              start_factory_fix lists the app's open changes and the ask is one of them, continue it
+              (continues_plan_id) and tell the person it is already being worked on, or that the blocked one
+              is running again. A new change only for a different one.
             - The next ticket of the approved plan: start_factory_ticket. After the last one:
               start_factory_release.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.

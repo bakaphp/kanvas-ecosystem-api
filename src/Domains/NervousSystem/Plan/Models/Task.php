@@ -109,17 +109,27 @@ class Task extends BaseModel
     }
 
     /**
-     * A setter, not the observer: the writers that rewrite a task's text save quietly.
+     * A setter, not the observer: the writers that rewrite a task's text save quietly. Only a brief a
+     * factory agent works is kept: a task in nobody's hands, or one for an agent in Kanvas, must be free
+     * to lose a `Repo:` line that was refused, or it could never be handed to that agent.
      *
      * @see TaskDirectives::keepBrief()
      */
     protected function description(): Attribute
     {
         return Attribute::make(
-            set: fn (?string $value): ?string => $this->exists
+            set: fn (?string $value): ?string => $this->worksFactoryBrief()
                 ? TaskDirectives::keepBrief($this->getOriginal('description'), $value)
                 : $value,
         );
+    }
+
+    private function worksFactoryBrief(): bool
+    {
+        $agent = $this->exists ? $this->agent : null;
+
+        return $agent instanceof Agent
+            && CodingChatSettingEnum::runsTaskInFactory($agent, (string) $this->getOriginal('description'));
     }
 
     public function plan(): BelongsTo

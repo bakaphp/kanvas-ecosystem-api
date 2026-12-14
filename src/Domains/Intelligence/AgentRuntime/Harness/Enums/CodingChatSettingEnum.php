@@ -127,9 +127,11 @@ enum CodingChatSettingEnum: string
         }
 
         return sprintf(
-            'It works in the repository "%s", which exists only on the factory machine, and %s runs in Kanvas '
-                . 'where no repository can be read. Give it to a factory agent: %s. An agent in Kanvas that only '
-                . 'needs facts from the repository asks with ask_repository while working its own task.',
+            'Its text has a `Repo: %s` line, which means it runs in that checkout on the factory machine, and %s '
+                . 'runs in Kanvas, where no checkout can be read. If the work is this agent\'s (research, a plan, a '
+                . 'ticket, anything but changing the app), rewrite the task without the `Repo:` line, name the '
+                . 'repository in the text instead, and assign it again: it reads what it needs with '
+                . 'ask_repository. Only work on the app\'s code goes to a factory agent: %s.',
             $repo,
             $agent->name,
             $factoryAgents

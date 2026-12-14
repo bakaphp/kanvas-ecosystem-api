@@ -2008,6 +2008,12 @@ class CodingChatTest extends TestCase
         $this->assertSame($reader->getId(), (int) $question->agent_id);
         $this->assertSame('SecondLook-app', TaskDirectives::repo($question->fullText()));
         $this->assertStringContainsString('Read-only', (string) $question->description);
+        // The base branch is the released app: what landed today is only on the integration branch.
+        $this->assertStringContainsString('if `origin/factory/integration` exists', (string) $question->description);
+        $this->assertStringContainsString('merge it into this branch before you read', (string) $question->description);
+        // The asker cannot read the repository, so the rules it must plan by come back in the answer.
+        $this->assertStringContainsString('Open your answer with those rules', (string) $question->description);
+        $this->assertStringContainsString('specs/README.md', (string) $question->description);
         $this->assertTrue(CodingChatSettingEnum::runsTaskInFactory($reader, $question->fullText()));
         Queue::assertPushed(
             WakeAgentForTaskJob::class,
@@ -2100,6 +2106,36 @@ class CodingChatTest extends TestCase
         $this->assertStringContainsString('NOT assigned', (string) ($refused['error'] ?? ''));
         $this->assertStringContainsString((string) $reader->name, (string) $refused['error']);
         $this->assertArrayNotHasKey('error', $assign(task_id: $task->getId(), agent_id: $reader->getId()));
+    }
+
+    /**
+     * An orchestrator gave its planner a ticket to write with a `Repo:` line, was refused, and blocked the
+     * task: the refusal said "give it to a factory agent" first, and the brief guard would have kept the line.
+     */
+    public function testARefusedPlanningTaskLosesItsRepoLineAndReachesThePlanner(): void
+    {
+        Queue::fake();
+        $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $planner = $this->kanvasAgent();
+        $task = $this->makeTask($this->makePlan(['title' => 'Plan a feature'], $planner), TaskStatusEnum::PENDING);
+        $task->description = "Repo: SecondLook-app\n\nWrite the improvement ticket.";
+        $task->saveOrFail();
+        $assign = new AssignNervousSystemTaskTool()->withContext(
+            app(Apps::class),
+            $this->user()->getCurrentCompany(),
+            $this->user(),
+        );
+
+        $refused = $assign(task_id: $task->getId(), agent_id: $planner->getId());
+
+        $this->assertStringContainsString('rewrite the task without the `Repo:` line', (string) $refused['error']);
+        $this->assertStringContainsString('ask_repository', (string) $refused['error']);
+
+        $task->description = 'Write the improvement ticket for the app in the repository SecondLook-app.';
+        $task->saveOrFail();
+
+        $this->assertNull(TaskDirectives::repo((string) $task->refresh()->description));
+        $this->assertArrayNotHasKey('error', $assign(task_id: $task->getId(), agent_id: $planner->getId()));
     }
 
     /**
