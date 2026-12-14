@@ -14,6 +14,11 @@ use Illuminate\Support\Facades\Storage;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Services\FilesystemServices;
+use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
+use Kanvas\Guild\Customers\DataTransferObject\Address;
+use Kanvas\Guild\Customers\DataTransferObject\Contact;
+use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDto;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Support\Setup;
@@ -21,6 +26,7 @@ use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
 use Kanvas\Intelligence\Agents\Actions\Voice\CaptureVoiceCallerAction;
 use Kanvas\Intelligence\Agents\Actions\Voice\RecordVoiceTranscriptAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
@@ -29,6 +35,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Mockery;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
+use Spatie\LaravelData\DataCollection;
 use Tests\TestCase;
 use Tests\Traits\CreatesBareApps;
 
@@ -338,12 +345,52 @@ final class VoiceTranscriptMessagesTest extends TestCase
         );
     }
 
-    public function testANumberWithNoPersonIsSkipped(): void
+    public function testANumberWithNoPersonGetsOne(): void
     {
-        $result = $this->record($this->createAgent(), $this->uniquePhone(), 'CAnobody');
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+
+        $result = $this->record($agent, $phone, 'CAnobody');
+
+        $this->assertSame('success', $result['status']);
+        $this->assertSame(1, $result['saved']);
+        $this->assertNull($result['lead_id']);
+        $people = People::find($result['people_id']);
+        $this->assertNotNull($people);
+        $this->assertSame($people->getId(), VoiceCallerLookupService::find($agent->app, $agent->company, $phone)?->getId());
+        $this->assertCount(1, $this->messagesOn($people));
+    }
+
+    public function testAWithheldNumberIsSkipped(): void
+    {
+        $result = $this->record($this->createAgent(), 'anonymous', 'CAwithheld');
 
         $this->assertSame('skipped', $result['status']);
-        $this->assertSame('no_contact', $result['reason']);
+        $this->assertSame('no_caller_number', $result['reason']);
+    }
+
+    public function testTheCallGoesOnThePersonItWasPlacedFor(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        // Two people share the number; the lookup by number alone prefers the one with a lead.
+        $withLead = $this->capture($agent, $phone, wantsAppointment: true);
+        $dialed = $this->personSharing($agent, $phone, 'Dialed');
+
+        $result = new RecordVoiceTranscriptAction(
+            agent: $agent,
+            phone: $phone,
+            callSid: 'CAdialed' . $phone,
+            turns: self::TURNS,
+            direction: 'outbound',
+            summary: self::SUMMARY,
+            peopleId: $dialed->getId(),
+        )->execute();
+
+        $this->assertSame($dialed->getId(), $result['people_id']);
+        $this->assertNull($result['lead_id']);
+        $this->assertCount(1, $this->messagesOn($dialed));
+        $this->assertCount(0, $this->messagesOn($withLead));
     }
 
     public function testBlankAndUnknownTurnsAreDropped(): void
@@ -427,6 +474,30 @@ final class VoiceTranscriptMessagesTest extends TestCase
             'call_sid' => 'CAtoken',
             'turns' => self::TURNS,
         ]);
+    }
+
+    public function testTheMutationFilesTheCallOnThePeopleIdItIsGiven(): void
+    {
+        config(['kanvas.voice_runtime.api_token' => 'runtime-token']);
+        request()->headers->set(VoiceAgentTwilioQuery::TOKEN_HEADER, 'runtime-token');
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $other = $this->capture($agent, $phone, wantsAppointment: true);
+        $dialed = $this->personSharing($agent, $phone, 'Dialed');
+
+        $result = new VoiceAgentCallerMutation()->recordTranscript(null, [
+            'agent_uuid' => $agent->uuid,
+            'phone' => $phone,
+            'call_sid' => 'CApeopleid' . $phone,
+            'direction' => 'outbound',
+            'turns' => self::TURNS,
+            'summary' => self::SUMMARY,
+            'people_id' => (string) $dialed->getId(),
+        ]);
+
+        $this->assertSame($dialed->getId(), $result['people_id']);
+        $this->assertCount(1, $this->messagesOn($dialed));
+        $this->assertCount(0, $this->messagesOn($other));
     }
 
     public function testTheMutationRecordsForTheRuntime(): void
@@ -540,6 +611,28 @@ final class VoiceTranscriptMessagesTest extends TestCase
         $ids = AppModuleMessage::query()->forEntity($entity)->pluck('message_id');
 
         return Message::query()->whereIn('id', $ids)->orderBy('id')->get()->toBase();
+    }
+
+    /**
+     * A second person on a number someone already has: the create path would otherwise fold them
+     * into the first one.
+     */
+    private function personSharing(Agent $agent, string $phone, string $name): People
+    {
+        return new CreatePeopleAction(new PeopleDto(
+            app: $agent->app,
+            branch: $agent->company->defaultBranch,
+            user: auth()->user(),
+            firstname: $name,
+            contacts: Contact::collect([[
+                'value' => $phone,
+                'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
+                'weight' => 100,
+            ]], DataCollection::class),
+            address: Address::collect([], DataCollection::class),
+            lastname: '',
+            skipDuplicateContactCheck: true,
+        ))->execute();
     }
 
     private function createAgent(): Agent

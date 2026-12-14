@@ -9,7 +9,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Services\ApprovalOriginService;
-use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\BillingSchedules\Enums\BillingScheduleRunStatusEnum;
 use Kanvas\Scribe\BillingSchedules\Enums\BillingScheduleStatusEnum;
 use Kanvas\Scribe\BillingSchedules\Models\BillingSchedule;
@@ -22,7 +21,6 @@ use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceLine as InvoiceLineData;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
-use Kanvas\Scribe\Ledger\Services\AccountResolverService;
 use Spatie\LaravelData\DataCollection;
 use Throwable;
 
@@ -34,7 +32,9 @@ use Throwable;
  * Idempotent per period. The run row claims the period (unique schedule + period), and the invoice,
  * the run and the schedule's advance commit together. The submission runs after the commit: when it
  * fails the run is left `failed` with a next_retry_at, and the next execution resumes that run's draft
- * before billing anything new, so a draft is never stranded behind a schedule that already moved on.
+ * before billing anything new, so a draft is never stranded behind a schedule that already moved on. After
+ * MAX_ATTEMPTS the run stays `failed` with no retry: a ledger event records it and list_billing_schedules shows
+ * the draft, so a person submits or discards it.
  */
 class RunBillingScheduleAction
 {
@@ -69,29 +69,6 @@ class RunBillingScheduleAction
         $this->submit($run, $invoice);
 
         return $invoice->refresh();
-    }
-
-    /**
-     * A schedule in another currency than the books is invoiced at the rate published for its period. With no rate
-     * the run is refused, and tried again on the next run, instead of booking the invoice at parity.
-     */
-    private function rateToLedger(BillingSchedule $schedule, Carbon $period): float
-    {
-        $ledger = new AccountResolverService()->ledgerCurrency($schedule->app, $schedule->company);
-
-        if ($ledger === null) {
-            return 1.0;
-        }
-
-        return new FxRateService()->conversionRate(
-            $schedule->app,
-            (string) $schedule->currency,
-            $ledger,
-            $period
-        ) ?? throw new ValidationException(
-            "No {$schedule->currency}/{$ledger} exchange rate is published for {$period->toDateString()}, so the "
-            . 'recurring invoice cannot be valued yet.'
-        );
     }
 
     private function runAwaitingSubmission(): ?BillingScheduleRun
@@ -193,7 +170,12 @@ class RunBillingScheduleAction
                 billable: $schedule->customer,
                 lines: new DataCollection(InvoiceLineData::class, $lines),
                 currency: $schedule->currency,
-                fx_rate_to_base: $this->rateToLedger($schedule, $period),
+                fx_rate_to_base: new FxRateService()->rateToLedger(
+                    $schedule->app,
+                    $schedule->company,
+                    (string) $schedule->currency,
+                    $period
+                ),
                 net_terms_days: $netTermsDays,
                 issued_date: $period->copy(),
                 due_date: $period->copy()->addDays($netTermsDays),
@@ -241,6 +223,18 @@ class RunBillingScheduleAction
         }
 
         $run->saveOrFail();
+
+        if ($run->status === BillingScheduleRunStatusEnum::FAILED && $run->next_retry_at === null) {
+            $this->schedule->emitLedgerEvent(
+                eventType: 'scribe.billing_schedule.submission_abandoned',
+                payload: [
+                    'billing_schedule_run_id' => $run->getId(),
+                    'invoice_id' => $invoice->getId(),
+                    'period' => $run->period_start->toDateString(),
+                    'attempts' => $run->attempts,
+                ],
+            );
+        }
     }
 
     private function finish(BillingSchedule $schedule): void

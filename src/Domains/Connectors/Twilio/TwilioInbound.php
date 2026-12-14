@@ -46,16 +46,9 @@ class TwilioInbound implements InboundSource
      */
     private const string LEGACY_BATCH_DELAY = 'twilio_batch_delay_seconds';
 
-    /**
-     * The URL Twilio is told to report an outbound message's fate to: the company's communication
-     * receiver, which takes its texts and its delivery receipts alike. Null while the company has
-     * none, in which case a text goes out without one and is simply not tracked.
-     */
     public static function statusCallbackUrl(AppInterface $app, Companies $company): ?string
     {
-        $receiver = new CommunicationReceivers()->find($app, $company, TwilioHandlers::slug());
-
-        return $receiver?->is_active ? $receiver->getUrl() : null;
+        return new CommunicationReceivers()->activeUrl($app, $company, TwilioHandlers::slug());
     }
 
     #[Override]

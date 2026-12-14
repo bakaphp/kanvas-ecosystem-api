@@ -57,6 +57,7 @@ class ProcessAgentChatTurnJob implements ShouldQueue
         public readonly array $documents = [],
         public readonly array $attachmentIds = [],
         public readonly ?int $currentLeadId = null,
+        public readonly bool $streams = false,
     ) {
         $this->onQueue('agent-chat');
     }
@@ -77,6 +78,9 @@ class ProcessAgentChatTurnJob implements ShouldQueue
                 documents: $this->documents,
                 // Only userChat queues this job, and its reply lands in the admin chat.
                 rendersArtifacts: true,
+                // A turn queued before this property existed unserializes without it, and reading an
+                // uninitialized typed property fails the turn; `??` reads it safely.
+                streams: $this->streams ?? false,
             );
             $reply = $kernel->execute();
         } catch (AgentReplySkippedException) {

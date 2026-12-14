@@ -16,6 +16,8 @@ class SetupRolesCommand extends Command
 {
     use KanvasJobsTrait;
 
+    private const string LEGACY_SPONSOR_ROLE = 'EventViewer';
+
     protected $signature = 'kanvas:movipass-setup-roles {app_id?}';
 
     protected $description = 'Setup roles for movipass orders';
@@ -203,7 +205,7 @@ class SetupRolesCommand extends Command
                 RolesEnums::OWNER,
                 RolesEnums::ADMIN,
                 MovipassRolesEnum::PARKING_MANAGER,
-                MovipassRolesEnum::EVENT_VIEWER,
+                MovipassRolesEnum::SPONSOR,
             ],
             'manage-events' => [
                 RolesEnums::OWNER,
@@ -221,6 +223,8 @@ class SetupRolesCommand extends Command
 
         $scope = RolesEnums::getScope($app);
         Bouncer::scope()->to($scope);
+
+        $this->renameLegacySponsorRole($scope);
 
         foreach (MovipassRolesEnum::cases() as $movipassRole) {
             Bouncer::role()->firstOrCreate(
@@ -243,5 +247,23 @@ class SetupRolesCommand extends Command
         }
 
         Bouncer::refresh();
+    }
+
+    private function renameLegacySponsorRole(string $scope): void
+    {
+        $sponsorExists = Bouncer::role()->where('name', MovipassRolesEnum::SPONSOR->value)
+            ->where('scope', $scope)
+            ->exists();
+
+        if ($sponsorExists) {
+            return;
+        }
+
+        Bouncer::role()->where('name', self::LEGACY_SPONSOR_ROLE)
+            ->where('scope', $scope)
+            ->update([
+                'name' => MovipassRolesEnum::SPONSOR->value,
+                'title' => MovipassRolesEnum::SPONSOR->value,
+            ]);
     }
 }

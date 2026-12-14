@@ -6,6 +6,7 @@ namespace Kanvas\NervousSystem\Plan\Actions;
 
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\ResumeParentTaskJob;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -83,11 +84,17 @@ class RecordChildOutcomeAction
         }
 
         if ($parent->status === TaskStatusEnum::WAITING->value) {
-            new UpdateTaskStatusAction(
-                task: $parent,
-                newStatus: TaskStatusEnum::IN_PROGRESS,
-                fromSync: true,
-            )->execute();
+            try {
+                new UpdateTaskStatusAction(
+                    task: $parent,
+                    newStatus: TaskStatusEnum::IN_PROGRESS,
+                    fromSync: true,
+                    worker: $parent->plan?->createdByAgent,
+                )->execute();
+            } catch (ValidationException) {
+                // A parent nobody can work stays parked; the child's ending must not fail over it, and
+                // the resume reports that it had nobody to hand the answer to.
+            }
         }
 
         ResumeParentTaskJob::dispatch($outcome)->afterCommit();

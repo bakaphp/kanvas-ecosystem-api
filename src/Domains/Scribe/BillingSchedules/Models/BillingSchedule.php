@@ -17,6 +17,7 @@ use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\BillingSchedules\DataTransferObject\BillingScheduleLine as BillingScheduleLineData;
 use Kanvas\Scribe\BillingSchedules\Enums\BillingCadenceEnum;
 use Kanvas\Scribe\BillingSchedules\Enums\BillingScheduleStatusEnum;
+use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Quotes\Models\Quote;
 
@@ -41,6 +42,7 @@ use Kanvas\Scribe\Quotes\Models\Quote;
  * @property int|null $net_terms_days
  * @property string|null $notes
  * @property int|null $source_quote_id
+ * @property int|null $source_invoice_id
  * @property string|null $source_key
  * @property BillingScheduleStatusEnum $status
  * @property Carbon|null $last_run_at
@@ -77,6 +79,11 @@ class BillingSchedule extends BaseModel
     public function sourceQuote(): BelongsTo
     {
         return $this->belongsTo(Quote::class, 'source_quote_id', 'id');
+    }
+
+    public function sourceInvoice(): BelongsTo
+    {
+        return $this->belongsTo(Invoice::class, 'source_invoice_id', 'id');
     }
 
     public function lines(): HasMany

@@ -17,8 +17,8 @@ use RuntimeException;
 use Throwable;
 
 /**
- * One structured multimodal call extracts and classifies a document, on the app's provider
- * (AgentProviderService::llmForApp(): Gemini unless the app is set to another) and then on the app's
+ * One structured multimodal call extracts and classifies a document, on the document reader
+ * (AgentProviderService::documentReadLlm(): Sonnet on Bedrock unless the app names another), then on the app's
  * fallback when that one cannot be reached.
  *
  * The bytes are fetched through SafeUrlFetcher and their type is read from them, never from `file_type`.
@@ -48,7 +48,7 @@ class GeminiPdfClassifierService implements PdfClassifierServiceInterface
         $mimeType = $this->resolveMimeType($bytes);
         $sent = sprintf('%s, %d bytes', $mimeType, strlen($bytes));
         $prompt = self::buildPrompt($hints);
-        $llm = AgentProviderService::llmForApp($pdf->app, $this->modelOverride);
+        $llm = AgentProviderService::documentReadLlm($pdf->app, $this->modelOverride);
 
         try {
             $response = StructuredRead::of(

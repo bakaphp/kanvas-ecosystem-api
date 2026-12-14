@@ -27,11 +27,16 @@ use Throwable;
  */
 class SendAsAgentMailboxAction
 {
+    /**
+     * @param list<array{filename: string, contents: string}> $attachments already-read bytes of files
+     *        the caller resolved for this tenant
+     */
     public function __construct(
         private readonly Agent $agent,
         private readonly string $to,
         private readonly string $subject,
         private readonly string $markdownBody,
+        private readonly array $attachments = [],
     ) {
     }
 
@@ -63,6 +68,7 @@ class SendAsAgentMailboxAction
                 // An answer that lands anywhere but the agent's own inbox never reaches the agent,
                 // which is the entire point of giving it an address.
                 headers: ['Reply-To' => $address],
+                attachments: $this->attachments,
             );
         } catch (ValidationException $exception) {
             // Mailgun answered and refused (Client::assertOk); a connection error is not a verdict on

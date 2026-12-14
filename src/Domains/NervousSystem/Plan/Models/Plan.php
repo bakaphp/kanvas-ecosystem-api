@@ -483,6 +483,15 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
+     * An agent created it from a person's conversation, so that person waits there for how it ends and
+     * the agent answers them there, whoever runs the board it sits on.
+     */
+    public function isAwaitedInAConversation(): bool
+    {
+        return $this->origin_channel_id !== null && $this->created_by_agent_id !== null;
+    }
+
+    /**
      * Put on a board by an agent that does not run it: its outcome is that agent's to report, to the
      * person who asked, and nobody watching the board is that person.
      */

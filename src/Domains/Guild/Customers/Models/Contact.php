@@ -8,8 +8,10 @@ use Baka\Support\Str;
 use Baka\Traits\NoAppRelationshipTrait;
 use Baka\Traits\NoCompanyRelationshipTrait;
 use Baka\Traits\SoftDeletesTrait;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
@@ -33,6 +35,7 @@ use Override;
  * @property ContactValidationStatusEnum  $validation_status
  * @property bool                         $is_nonfixed_voip
  * @property Carbon|null                  $bounced_at
+ * @property Carbon|null                  $verified_at
  */
 #[ObservedBy(ContactObserver::class)]
 class Contact extends BaseModel
@@ -43,6 +46,12 @@ class Contact extends BaseModel
     use SoftDeletesTrait;
 
     public const DELETED_AT = 'is_deleted';
+
+    /**
+     * The address stays on the stored ledger row (the audit names what was removed) but never reaches
+     * the public ledger channels.
+     */
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['value'];
 
     public const PHONE_TYPES = [
         ContactTypeEnum::PHONE->value,
@@ -88,6 +97,7 @@ class Contact extends BaseModel
             'is_deleted' => 'boolean',
             'validation_status' => ContactValidationStatusEnum::class,
             'bounced_at' => 'datetime',
+            'verified_at' => 'datetime',
             'is_nonfixed_voip' => 'boolean',
         ];
     }
@@ -102,12 +112,54 @@ class Contact extends BaseModel
             ]);
     }
 
-    public function markBounce(bool $permanent): bool
+    /**
+     * @param CarbonInterface|null $at when the bounce happened. One older than the address's
+     *                                 verification is a stale event and changes nothing, and
+     *                                 `bounced_at` never moves back, so two bounces reported out of
+     *                                 order still outrank a delivery that happened between them.
+     *
+     * @return bool whether the contact changed
+     */
+    public function markBounce(bool $permanent, ?CarbonInterface $at = null): bool
     {
+        $at ??= Carbon::now();
+
+        if ($this->verified_at !== null && $at->lt($this->verified_at)) {
+            return false;
+        }
+
         $this->validation_status = $permanent
             ? ContactValidationStatusEnum::HARD_BOUNCE
             : ContactValidationStatusEnum::SOFT_BOUNCE;
-        $this->bounced_at = Carbon::now();
+        $this->bounced_at = $this->bounced_at?->gt($at) ? $this->bounced_at : $at;
+        $this->verified_at = null;
+
+        return $this->saveOrFail();
+    }
+
+    /**
+     * Mail is known to reach the address: it was delivered, opened or clicked, or address
+     * validation found it deliverable. Only the first proof is stamped, so steady delivery does not
+     * rewrite the row (and fire its workflow) on every email; one older than the last bounce is a
+     * stale event and changes nothing.
+     *
+     * @return bool whether the contact changed
+     */
+    public function markVerified(?CarbonInterface $at = null): bool
+    {
+        $at ??= Carbon::now();
+
+        if ($this->bounced_at !== null && $at->lt($this->bounced_at)) {
+            return false;
+        }
+
+        if ($this->verified_at !== null && $this->validation_status === ContactValidationStatusEnum::VALID) {
+            return false;
+        }
+
+        $this->validation_status = ContactValidationStatusEnum::VALID;
+        $this->bounced_at = null;
+        $this->verified_at = $at;
 
         return $this->saveOrFail();
     }
@@ -130,6 +182,7 @@ class Contact extends BaseModel
     {
         $this->validation_status = ContactValidationStatusEnum::INVALID;
         $this->bounced_at = Carbon::now();
+        $this->verified_at = null;
 
         return $this->saveOrFail();
     }
@@ -160,6 +213,12 @@ class Contact extends BaseModel
             'peoples_id',
             'id'
         );
+    }
+
+    #[Override]
+    public function nervousSystemTenantOwner(): ?Model
+    {
+        return $this->people;
     }
 
     public function type(): BelongsTo

@@ -62,15 +62,13 @@ class IntegrationsMutation
             integration: $integration
         );
 
-        if ($handlerInstance->setup()) {
-            $status = Status::where('slug', StatusEnum::ACTIVE->value)
-                            ->where('apps_id', 0)
-                            ->first();
-        } else {
-            $status = Status::where('slug', StatusEnum::FAILED->value)
-                            ->where('apps_id', 0)
-                            ->first();
-        }
+        $statusAfterSetup = $handlerInstance->setup()
+            ? $handlerInstance->statusAfterSetup()
+            : StatusEnum::FAILED;
+
+        $status = Status::where('slug', $statusAfterSetup->value)
+                        ->where('apps_id', 0)
+                        ->first();
 
         $integrationDto->persistedConfig = $handlerInstance->persistedConfig();
 

@@ -28,8 +28,8 @@ enum CodingChatSettingEnum: string
     case DEFAULT_REPO = 'CODING_CHAT_DEFAULT_REPO';
 
     /**
-     * Workflow task runs at once on the agent's Mac. Each has its own worktree, but the simulator, the
-     * emulator and Metro's port are one per machine, so one by default; raise it for code-only work.
+     * Workflow task runs at once on the agent's Mac. Each app has one checkout, which a run holds alone,
+     * and the simulator, the emulator and Metro's port are one per machine, so one by default.
      */
     case MAX_TASK_RUNS = 'CODING_CHAT_MAX_TASK_RUNS';
 

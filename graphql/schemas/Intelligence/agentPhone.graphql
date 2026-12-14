@@ -92,6 +92,20 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallMutation@placeTestCall"
         )
+    "Have a voice agent phone a contact (the admin's \"Call with AI agent\"). Needs an admin or the agent-request-voice-calls ability. Without confirmed nothing is dialed: status is preview, refused or choose_person; with it, placed or refused."
+    requestVoiceCall(
+        people_id: ID
+        reason: String!
+        "The calling agent's id or uuid. Leave it out for the company's default calling agent."
+        agent_id: ID
+        "What the call is about, when it is about a record: invoice."
+        subject_type: String
+        subject_id: ID
+        confirmed: Boolean = false
+    ): Mixed
+        @field(
+            resolver: "App\\GraphQL\\Intelligence\\Mutations\\VoiceAgentCallMutation@requestCall"
+        )
 }
 
 extend type Mutation @guardByAdmin {

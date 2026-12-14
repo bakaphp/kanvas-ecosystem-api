@@ -22,7 +22,7 @@ class ApproverResolverRegistryService
     private static array $resolvers = [
         'organization_approver' => OrganizationApproverResolver::class,
         'role' => RoleApproverResolver::class,
-        'explicit_users' => ExplicitUsersResolver::class,
+        ExplicitUsersResolver::KEY => ExplicitUsersResolver::class,
         'custom_field' => CustomFieldApproverResolver::class,
         'company_owner' => CompanyOwnerApproverResolver::class,
     ];

@@ -22,6 +22,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Repositories\TemplatesRepository;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
+use Throwable;
 
 /**
  * Turns a delivery's content into the email itself, the same for every email transport: the subject,
@@ -40,6 +41,15 @@ final class EmailComposer
      * What an agent's answer goes out in when it speaks from the company's address.
      */
     public const string REPLY_TEMPLATE = 'agent-email-response';
+
+    /**
+     * The global rows behind the two names above (apps_id 0), so an app or company without its own
+     * never fails a send with "Template not found". Ensured by `communication:setup` and the seeder.
+     */
+    public const array GLOBAL_TEMPLATES = [
+        self::DEFAULT_TEMPLATE => 'views/emails/communication/message.twig',
+        self::REPLY_TEMPLATE => 'views/emails/communication/message.twig',
+    ];
 
     public readonly EmailOptions $options;
 
@@ -88,8 +98,9 @@ final class EmailComposer
     /**
      * The signature is built from the company's data (CompanyEmailSignature) for the named user, or
      * for the company's agents' signer when the email asks for the company's sign-off. A company that
-     * keeps the lots map signs for the lot the lead's tags name; in any other, a signature the named
-     * user saved for themselves comes before the built one.
+     * keeps the lots map signs for the lot the lead's tags name; one without it signs from its own
+     * address, phone and website. Only a company with neither falls to the signature the named user
+     * saved for themselves, and to the built one again when they saved none.
      */
     public function signature(): ?EmailSignature
     {
@@ -104,7 +115,9 @@ final class EmailComposer
             default => null,
         };
 
-        $saved = $this->options->signatureUserId !== null && ! CompanyEmailSignature::isConfiguredFor($company)
+        $isBuiltFromCompany = CompanyEmailSignature::isConfiguredFor($company)
+            || CompanyEmailSignature::hasOwnDataFor($company);
+        $saved = $this->options->signatureUserId !== null && ! $isBuiltFromCompany
             ? UserEmailSignature::fromUser($signer, $company)
             : null;
         $this->signature = $saved ?? CompanyEmailSignature::for($company, $signer, $this->lotTagSlugs($signer));
@@ -176,6 +189,20 @@ final class EmailComposer
     }
 
     /**
+     * notification() with its body rendered once here, so a missing or broken template throws before
+     * anything is handed to a mailer.
+     *
+     * @throws EmailNotComposedException
+     */
+    public function renderedNotification(): Blank
+    {
+        $notification = $this->notification();
+        self::rendered(static fn (): string => $notification->getEmailContent());
+
+        return $notification;
+    }
+
+    /**
      * The finished HTML, for a transport that posts the body to a send API instead of handing a
      * notification to a mailer. With no template named the mail reads as a person wrote it: the
      * text and the signature, nothing around them.
@@ -186,7 +213,23 @@ final class EmailComposer
             return self::writtenHtml($this->content->text, $this->signature());
         }
 
-        return view('emails.layout', ['html' => $this->notification()->getEmailContent()])->render();
+        return self::rendered(
+            fn (): string => view('emails.layout', ['html' => $this->notification()->getEmailContent()])->render()
+        );
+    }
+
+    /**
+     * @param callable(): string $render
+     *
+     * @throws EmailNotComposedException
+     */
+    private static function rendered(callable $render): string
+    {
+        try {
+            return $render();
+        } catch (Throwable $exception) {
+            throw new EmailNotComposedException($exception->getMessage(), previous: $exception);
+        }
     }
 
     public function plainText(): string

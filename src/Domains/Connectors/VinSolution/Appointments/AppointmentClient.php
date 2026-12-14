@@ -4,22 +4,17 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Appointments;
 
-use GuzzleHttp\Client as GuzzleClient;
+use Kanvas\Connectors\VinSolution\Session\SessionTokenClient;
 use Kanvas\Exceptions\ValidationException;
 
 /**
  * The CarDashboard appointment API. Not the PublicAPI Client: these calls take the session token from
  * SessionTokenService instead of the client_credentials one, and need no cookies.
  */
-class AppointmentClient
+class AppointmentClient extends SessionTokenClient
 {
     private const APPOINTMENT_URL = 'https://sales.vinsolutions.com/vin.api.crm.appointment/Sales';
     private const MEDIA_TYPE = 'application/vnd.coxauto.v2+json';
-
-    public function __construct(
-        protected GuzzleClient $client = new GuzzleClient(['timeout' => 30, 'connect_timeout' => 10]),
-    ) {
-    }
 
     /**
      * dealerId, UserId and CustomerId are all required, and limit is the literal "(page,size)" string.
@@ -39,10 +34,7 @@ class AppointmentClient
         $response = $this->client->get(
             self::APPOINTMENT_URL,
             [
-                'headers' => [
-                    'Authorization' => 'Bearer ' . $accessToken,
-                    'Accept' => self::MEDIA_TYPE,
-                ],
+                'headers' => $this->headers($accessToken, self::MEDIA_TYPE),
                 'query' => [
                     'dealerId' => $dealerId,
                     'UserId' => $userId,
@@ -65,8 +57,7 @@ class AppointmentClient
             self::APPOINTMENT_URL,
             [
                 'headers' => [
-                    'Authorization' => 'Bearer ' . $accessToken,
-                    'Accept' => self::MEDIA_TYPE,
+                    ...$this->headers($accessToken, self::MEDIA_TYPE),
                     'Content-Type' => self::MEDIA_TYPE,
                 ],
                 'body' => json_encode($appointment->toApiPayload()),

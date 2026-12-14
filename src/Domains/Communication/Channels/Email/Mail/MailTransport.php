@@ -17,7 +17,10 @@ use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
+use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
+use Throwable;
 
 /**
  * Hands the composed email to the company's mail server, in this process: the delivery is already a
@@ -30,7 +33,7 @@ class MailTransport implements Transport
     #[Override]
     public function send(Delivery $delivery, Content $content): TransportResult
     {
-        $notification = new EmailComposer($delivery, $content)->notification();
+        $notification = new EmailComposer($delivery, $content)->renderedNotification();
 
         // Fixed here, not left to the mailer: it is the only thing a later event from the host
         // (delivered, opened, bounced) carries back to this delivery.
@@ -41,10 +44,43 @@ class MailTransport implements Transport
         try {
             Notification::route('mail', (string) $delivery->to_address)->notifyNow($notification);
         } catch (TransportExceptionInterface $exception) {
+            // Rethrown, DispatchDeliveryAction files the delivery unknown, which nothing resends.
+            if (! self::certainlyNotSent($exception)) {
+                throw $exception;
+            }
+
             return TransportResult::failed('rejected_by_provider', $exception->getMessage());
         }
 
         return TransportResult::accepted($messageId);
+    }
+
+    /**
+     * A refusal is certain only when the server answered with an error, or before any of the message
+     * was written. A timeout or a dropped connection can come after the server took the message, and a
+     * failed delivery is what a campaign retry sends again.
+     */
+    public static function certainlyNotSent(TransportExceptionInterface $exception): bool
+    {
+        if ($exception instanceof UnexpectedResponseException) {
+            return true;
+        }
+
+        if ($exception instanceof HttpTransportException) {
+            try {
+                return $exception->getResponse()->getStatusCode() >= 400;
+            } catch (Throwable) {
+                return false;
+            }
+        }
+
+        return Str::startsWith($exception->getMessage(), [
+            'Connection could not be established',
+            'Unable to connect with STARTTLS',
+            'Failed to authenticate',
+            'Failed to find an authenticator supported by the SMTP server',
+            'TLS required but neither TLS or STARTTLS are in use',
+        ]);
     }
 
     #[Override]

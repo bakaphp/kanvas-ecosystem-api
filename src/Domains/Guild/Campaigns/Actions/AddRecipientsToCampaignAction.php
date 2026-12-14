@@ -18,6 +18,9 @@ use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
  */
 class AddRecipientsToCampaignAction
 {
+    public const string NOT_SCHEDULED = 'This campaign is no longer scheduled (it is already sending, sent, failed or '
+        . 'cancelled), so recipients can no longer be added to it. Create a new campaign for these people instead.';
+
     public function __construct(
         private readonly Campaign $campaign,
     ) {
@@ -37,23 +40,25 @@ class AddRecipientsToCampaignAction
      */
     public function execute(array $eligibleRecipients): array
     {
-        if (! self::canAddTo($this->campaign)) {
-            throw new ValidationException(
-                'This campaign is no longer scheduled (it is already sending, sent, or failed), so recipients '
-                . 'can no longer be added to it. Create a new campaign for these people instead.'
-            );
-        }
-
-        $existingPeopleIds = $this->campaign->recipients()
-            ->whereNotNull('peoples_id')
-            ->pluck('peoples_id')
-            ->map(static fn (mixed $id): int => (int) $id)
-            ->all();
-
         $added = 0;
         $alreadyInCampaign = [];
 
-        DB::connection('crm')->transaction(function () use ($eligibleRecipients, &$existingPeopleIds, &$added, &$alreadyInCampaign): void {
+        // Under the campaign's row lock, which cancel and the job's start take too: a check made before
+        // it could pass while a cancel or the start commits, leaving pending rows nobody sends.
+        DB::connection('crm')->transaction(function () use ($eligibleRecipients, &$added, &$alreadyInCampaign): void {
+            /** @var Campaign $campaign */
+            $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
+            if (! self::canAddTo($campaign)) {
+                throw new ValidationException(self::NOT_SCHEDULED);
+            }
+
+            $existingPeopleIds = $campaign->recipients()
+                ->whereNotNull('peoples_id')
+                ->pluck('peoples_id')
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->all();
+
+            $newRows = [];
             foreach ($eligibleRecipients as $row) {
                 $peopleId = (int) ($row['people_id'] ?? 0);
 
@@ -67,23 +72,36 @@ class AddRecipientsToCampaignAction
                     continue;
                 }
 
-                CampaignRecipient::pending(
-                    $this->campaign,
-                    null,
-                    $peopleId,
-                    $row['attachment_urls'] ?? [],
-                    $row['variables'] ?? [],
-                )->saveOrFail();
-
                 $existingPeopleIds[] = $peopleId;
-                $added++;
+                $newRows[$peopleId] = $row;
             }
 
-            if ($added > 0) {
-                $this->campaign->total_recipients += $added;
-                $this->campaign->saveOrFail();
+            if ($newRows === []) {
+                return;
             }
+
+            if ($campaign->total_recipients + count($newRows) > ResolveCampaignAudienceAction::MAX_RECIPIENTS) {
+                throw new ValidationException(
+                    'This campaign would go over ' . ResolveCampaignAudienceAction::MAX_RECIPIENTS
+                    . ' recipients. Create a new campaign for these people instead.'
+                );
+            }
+
+            foreach ($newRows as $peopleId => $row) {
+                CampaignRecipient::pending(
+                    campaign: $campaign,
+                    leadId: null,
+                    peopleId: $peopleId,
+                    attachmentUrls: $row['attachment_urls'] ?? [],
+                    variables: $row['variables'] ?? [],
+                )->saveOrFail();
+            }
+
+            $added = count($newRows);
+            $campaign->total_recipients += $added;
+            $campaign->saveOrFail();
         });
+        $this->campaign->refresh();
 
         return [
             'added' => $added,

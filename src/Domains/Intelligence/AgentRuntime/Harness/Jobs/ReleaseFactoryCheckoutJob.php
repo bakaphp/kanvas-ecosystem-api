@@ -16,8 +16,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 
 /**
- * A finished run's checkout, released again once the factory machine answers: until then its worktree
- * holds the branch, and the next run on that branch cannot create its own.
+ * A finished run's checkout, released again once the factory machine answers: until then it holds the
+ * checkout's lock, and the next run on that app waits for it.
  */
 class ReleaseFactoryCheckoutJob implements ShouldQueue
 {

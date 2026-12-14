@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Services;
 
 use Baka\Support\Str;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
@@ -19,7 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 class SessionPostMortemService
 {
     /** Longer than any single tool call we have seen, short of a whole limit block. */
-    private const int WEDGED_AFTER_MINUTES = 15;
+    public const int WEDGED_AFTER_MINUTES = 15;
     private const int MAX_FILES_LISTED = 10;
     private const int MAX_LAST_SAID_CHARS = 600;
 
@@ -29,7 +28,7 @@ class SessionPostMortemService
     public function describe(AgentTaskSession $session, ?HarnessTick $tick, string $limit): array
     {
         $files = HarnessFactory::diffOrEmpty($session)->paths();
-        $silentMinutes = $this->minutesSinceLastMessage($session);
+        $silentMinutes = $session->minutesSinceLastMessage();
 
         $lines = [
             'Coding job ' . $session->task_id . ' hit its ' . $limit . '.',
@@ -80,15 +79,5 @@ class SessionPostMortemService
 
         return $minutes . ' min before the stop'
             . ($minutes >= self::WEDGED_AFTER_MINUTES ? ' ← likely wedged, not slow' : ' (it was still working)');
-    }
-
-    /** `last_message_at` is the runtime's own epoch-milliseconds stamp, not a datetime. */
-    private function minutesSinceLastMessage(AgentTaskSession $session): ?int
-    {
-        if ($session->last_message_at === null) {
-            return null;
-        }
-
-        return max(0, intdiv(Carbon::now()->getTimestampMs() - $session->last_message_at, 60_000));
     }
 }

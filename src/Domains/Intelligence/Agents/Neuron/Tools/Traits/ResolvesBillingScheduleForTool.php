@@ -64,6 +64,7 @@ trait ResolvesBillingScheduleForTool
             'last_run_at' => $schedule->last_run_at?->toDateTimeString(),
             'net_terms_days' => $schedule->net_terms_days,
             'source_quote_id' => $schedule->source_quote_id,
+            'drafts_not_submitted' => $schedule->runs()->abandoned()->pluck('invoice_id')->all(),
         ];
     }
 }

@@ -108,7 +108,7 @@ class ValidatePeopleEmailAction
     private function applyStatus(Contact $contact, ContactValidationStatusEnum $status): void
     {
         match ($status) {
-            ContactValidationStatusEnum::VALID => $contact->markValid(),
+            ContactValidationStatusEnum::VALID => $contact->markVerified(),
             ContactValidationStatusEnum::HARD_BOUNCE => $contact->markBounce(permanent: true),
             ContactValidationStatusEnum::SOFT_BOUNCE => $contact->markBounce(permanent: false),
             ContactValidationStatusEnum::INVALID => $contact->markInvalid(),

@@ -26,13 +26,19 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\NativeChannelDeliveryService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Enums\PlanBlockedNeedsEnum;
+use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Events\PlanBroadcast;
 use Kanvas\NervousSystem\Plan\Jobs\NotifyPlanOwnerOfBlockedPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\NotifyPlanOwnerOfCompletedPlanJob;
 use Kanvas\NervousSystem\Plan\Jobs\PostStillWorkingUpdateJob;
+use Kanvas\NervousSystem\Plan\Jobs\ReportTaskProgressJob;
+use Kanvas\NervousSystem\Plan\Listeners\WakeProjectManagerOnPlanOutcomeListener;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Plan\Services\BlockOutcomeDeliveryService;
 use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
 use Kanvas\NervousSystem\Project\DataTransferObject\Project as ProjectData;
 use Kanvas\NervousSystem\Project\Jobs\NotifyProjectOwnerOfBlockedPlanJob;
@@ -47,6 +53,7 @@ use ReflectionMethod;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
+use Tests\Traits\SwitchesAppSetting;
 
 /**
  * Reporting back where the work was asked for.
@@ -60,6 +67,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
 {
     use DatabaseTransactions;
     use MakesPlans;
+    use SwitchesAppSetting;
 
     protected $connectionsToTransact = ['mysql', 'intelligence', 'social'];
 
@@ -268,10 +276,10 @@ final class PlanReportsBackToTheConversationTest extends TestCase
     }
 
     /**
-     * A missing tool is an operator's problem. Interrupting the person who asked with it pesters
-     * somebody who cannot help — it stays with the project digest.
+     * The person asked for it in this conversation and is waiting there, so a block reaches them whatever
+     * it needs: left on the board, a missing capability was never heard by the one person who could act.
      */
-    public function testACapabilityBlockStaysWithTheProjectDigest(): void
+    public function testACapabilityBlockOnAPlanAskedInAConversationReachesIt(): void
     {
         Bus::fake();
 
@@ -281,22 +289,107 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         $plan->status = PlanStatusEnum::BLOCKED->value;
         $plan->save();
 
+        Bus::assertDispatched(
+            NotifyPlanOwnerOfBlockedPlanJob::class,
+            fn (NotifyPlanOwnerOfBlockedPlanJob $job): bool => $job->blockOutcomeId !== null
+        );
+        Bus::assertNotDispatched(NotifyProjectOwnerOfBlockedPlanJob::class);
+    }
+
+    /**
+     * A missing tool on a plan nobody asked for in a conversation is an operator's problem: it stays with
+     * the project digest.
+     */
+    public function testACapabilityBlockOnABoardPlanStaysWithTheProjectDigest(): void
+    {
+        Bus::fake();
+
+        $plan = $this->plannedOnTheBoard();
+
+        $plan->blocked_needs = PlanBlockedNeedsEnum::CAPABILITY->value;
+        $plan->status = PlanStatusEnum::BLOCKED->value;
+        $plan->save();
+
         Bus::assertDispatched(NotifyProjectOwnerOfBlockedPlanJob::class);
         Bus::assertNotDispatched(NotifyPlanOwnerOfBlockedPlanJob::class);
     }
 
-    /** Unclassified blocks keep the old behaviour rather than newly interrupting anyone. */
-    public function testAnUnclassifiedBlockKeepsTheProjectDigest(): void
+    /** Unclassified blocks on a board plan keep the old behaviour rather than newly interrupting anyone. */
+    public function testAnUnclassifiedBlockOnABoardPlanKeepsTheProjectDigest(): void
     {
         Bus::fake();
 
-        [$plan] = $this->plannedInAConversation();
+        $plan = $this->plannedOnTheBoard();
 
         $plan->status = PlanStatusEnum::BLOCKED->value;
         $plan->save();
 
         Bus::assertDispatched(NotifyProjectOwnerOfBlockedPlanJob::class);
         Bus::assertNotDispatched(NotifyPlanOwnerOfBlockedPlanJob::class);
+    }
+
+    /**
+     * Blocked on the PM's own board: its answer is for the person who asked, who is in the conversation
+     * and not on the board, and the blocked alert stands down for it instead of saying it again.
+     */
+    public function testThePmsAnswerToABlockedPlanOnItsOwnBoardLandsInTheConversationOnce(): void
+    {
+        Notification::fake();
+        Bus::fake([
+            NotifyPlanOwnerOfBlockedPlanJob::class,
+            NotifyProjectOwnerOfBlockedPlanJob::class,
+            WakeAgentForProjectJob::class,
+        ]);
+
+        [$plan, $pm, $session] = $this->plannedInAConversation();
+        $pm->type->update(['handler' => SalesNeuronAgentStub::class]);
+
+        $plan->blocked_needs = PlanBlockedNeedsEnum::CAPABILITY->value;
+        $plan->status = PlanStatusEnum::BLOCKED->value;
+        $plan->save();
+
+        new WakeProjectManagerOnPlanOutcomeListener()->handle(new PlanBroadcast(
+            $plan->refresh(),
+            PlanChangeTypeEnum::UPDATED,
+            previousStatus: PlanStatusEnum::ACTIVE->value,
+        ));
+
+        $cycle = new BlockOutcomeDeliveryService($plan)->currentCycleId();
+        $this->assertNotNull($cycle);
+        Bus::assertDispatched(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => $job->blockOutcomeId === $cycle
+        );
+
+        new WakeAgentForProjectJob(
+            $plan->project,
+            WakeAgentForProjectJob::REASON_PLAN_OUTCOME,
+            'Plan ' . $plan->getId() . ' is now blocked.',
+            wakeAgent: $pm->refresh(),
+            aboutPlan: $plan->fresh(),
+            blockOutcomeId: $cycle,
+        )->handle();
+
+        $posted = $this->lastMessageOn($session->channel_id);
+
+        $this->assertNotNull($posted, 'The person who asked never heard the plan was blocked.');
+        $this->assertSame($session->uuid, $posted->message['session_id'] ?? null);
+        $this->assertSame($pm->user->getId(), (int) $posted->users_id);
+
+        new NotifyPlanOwnerOfBlockedPlanJob($plan->fresh(), $cycle)->handle();
+
+        $this->assertSame($posted->getId(), $this->lastMessageOn($session->channel_id)?->getId());
+    }
+
+    private function plannedOnTheBoard(): Plan
+    {
+        [$plan] = $this->plannedInAConversation();
+        $plan->origin_channel_id = null;
+        $plan->origin_session_id = null;
+        $plan->origin_users_id = null;
+        $plan->saveQuietly();
+
+        return $plan->fresh();
     }
 
     /**
@@ -411,6 +504,76 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         $this->assertStringContainsString('6 min so far', (string) $posted->message['content']);
         $this->assertSame($session->uuid, $posted->message['session_id'] ?? null);
         $this->assertSame($pm->user->getId(), (int) $posted->users_id);
+    }
+
+    /**
+     * The agent that handed the task over is the one the person talks to, so the line is its turn in that
+     * conversation, and its next turn reads it from the transcript.
+     */
+    public function testATaskProgressLineIsATurnFromThePmInTheConversation(): void
+    {
+        [$plan, $pm, $session] = $this->plannedInAConversation();
+        $task = $this->runningTask($plan, startedMinutesAgo: 1);
+        Auth::forgetGuards();
+
+        new ReportTaskProgressJob(
+            $task,
+            TaskProgressEnum::LAUNCHED,
+            '🚀 "Ticket 3 design" is running on the factory Mac.',
+        )->handle();
+
+        $posted = $this->lastMessageOn($session->channel_id);
+
+        $this->assertNotNull($posted, 'the person never heard the run started');
+        $this->assertStringContainsString('is running on the factory Mac', (string) $posted->message['content']);
+        $this->assertSame($session->uuid, $posted->message['session_id'] ?? null);
+        $this->assertSame($pm->user->getId(), (int) $posted->users_id);
+    }
+
+    #[Group('serial')]
+    public function testOnlyATaskAnotherAgentHandedOverFromAConversationIsReported(): void
+    {
+        [$plan, $pm] = $this->plannedInAConversation();
+        $handedOver = $this->runningTask($plan, startedMinutesAgo: 1);
+        $sub = $this->runningTask($plan, startedMinutesAgo: 1);
+        $sub->parent_task_id = $handedOver->getId();
+        $sub->saveOrFail();
+        $pmHolds = $this->runningTask($plan, startedMinutesAgo: 1);
+        $pmHolds->agent_id = $pm->getId();
+        $pmHolds->saveOrFail();
+        $question = $this->runningTask($plan, startedMinutesAgo: 1);
+        $question->parent_task_id = $pmHolds->getId();
+        $question->agent_id = $plan->agent_id;
+        $question->saveOrFail();
+        $ownPlan = $this->makePlan(
+            ['created_by_agent_id' => $pm->getId(), 'origin_session_id' => $plan->origin_session_id],
+            $pm,
+        );
+        $ownTask = $this->runningTask($ownPlan, startedMinutesAgo: 1);
+        $noConversation = $this->runningTask(
+            $this->makePlan(['created_by_agent_id' => $pm->getId()]),
+            startedMinutesAgo: 1,
+        );
+
+        $this->withAppSetting(AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES->value, true, function () use (
+            $handedOver,
+            $sub,
+            $question,
+            $ownTask,
+            $noConversation
+        ): void {
+            $this->assertTrue(ReportTaskProgressJob::isReported($handedOver));
+            $this->assertFalse(ReportTaskProgressJob::isReported($sub), 'a run is said through the task it works');
+            $this->assertTrue(ReportTaskProgressJob::isReported($question), 'another agent answers the PM');
+            $this->assertFalse(ReportTaskProgressJob::isReported($ownTask), 'its own work is not news to it');
+            $this->assertFalse(ReportTaskProgressJob::isReported($noConversation), 'nowhere to say it');
+        });
+
+        $this->withAppSetting(
+            AgentRunConfigurationEnum::TASK_PROGRESS_UPDATES->value,
+            false,
+            fn () => $this->assertFalse(ReportTaskProgressJob::isReported($handedOver), 'the app has not turned it on')
+        );
     }
 
     public function testAChatThatSpokeInTheLastThreeMinutesHearsNothing(): void

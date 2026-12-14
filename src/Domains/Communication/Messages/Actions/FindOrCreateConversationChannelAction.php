@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
 
@@ -17,7 +18,7 @@ use Kanvas\Users\Models\Users;
  * the inbound pipeline or an outbound delivery. The slug alone is the conversation's identity, which
  * is why this is not CreateChannelAction: that one matches on the channel's entity too.
  *
- * An existing channel is returned as found. Which entity it points at is the caller's decision.
+ * execute() returns an existing channel as found. Which entity it points at is the caller's decision.
  */
 final class FindOrCreateConversationChannelAction
 {
@@ -55,18 +56,26 @@ final class FindOrCreateConversationChannelAction
 
     /**
      * The conversation with one address, for a message we sent. A new one belongs to the person it
-     * was sent to; an existing one is used as found, its owner included, because the slug is the
-     * conversation's identity and re-pointing it would move history that is not this message's.
+     * was sent to. An existing one is used as found, unless another lead than the one this message
+     * is about owns it: that one goes to the person (HandConversationToPersonAction).
      */
-    public function forOutbound(string $thread, Users $user, ?int $peopleId): Channel
-    {
-        return $this->execute(array_filter([
+    public function forOutbound(
+        string $thread,
+        Users $user,
+        ?int $peopleId,
+        ?Lead $sentFor
+    ): Channel {
+        $channel = $this->execute(array_filter([
             'users_id' => $user->getId(),
             'name' => $thread,
             'description' => 'Conversation with ' . $thread,
             'entity_namespace' => $peopleId !== null ? People::class : null,
             'entity_id' => $peopleId,
         ]));
+
+        return $peopleId !== null
+            ? new HandConversationToPersonAction($channel, $peopleId)->execute($sentFor)
+            : $channel;
     }
 
     private function find(): ?Channel

@@ -24,6 +24,11 @@ class EventReportAccess
         self::authorize($user, [self::VIEW_ABILITY]);
     }
 
+    public static function authorizeInviteCodes(UserInterface $user): void
+    {
+        self::authorize($user, [self::VIEW_ABILITY, self::MANAGE_ABILITY]);
+    }
+
     public static function authorizeManagement(UserInterface $user): void
     {
         self::authorize($user, [self::MANAGE_ABILITY]);

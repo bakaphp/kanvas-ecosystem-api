@@ -9,6 +9,7 @@ use Baka\Contracts\BillableInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\Scribe\FxRates\Services\FxRateService;
 use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice as InvoiceModel;
 use Kanvas\Scribe\Ledger\Enums\JournalEntryOriginEnum;
@@ -152,19 +153,29 @@ class Invoice extends Data
             $input['lines'] ?? [],
         ));
 
+        $currency = (string) $input['currency'];
+        $issuedDate = isset($input['issued_date']) ? Carbon::parse((string) $input['issued_date']) : null;
+
         return new self(
             app: $app,
             company: $company,
             billable: $billable,
             lines: $lines,
-            currency: (string) $input['currency'],
-            fx_rate_to_base: (float) ($input['fx_rate_to_base'] ?? 1.0),
+            currency: $currency,
+            fx_rate_to_base: isset($input['fx_rate_to_base'])
+                ? (float) $input['fx_rate_to_base']
+                : new FxRateService()->rateToLedger(
+                    $app,
+                    $company,
+                    $currency,
+                    $issuedDate ?? Carbon::today()
+                ),
             document_type: isset($input['document_type'])
                 ? DocumentTypeEnum::from((string) $input['document_type'])
                 : DocumentTypeEnum::INVOICE,
             invoice_number: $input['invoice_number'] ?? null,
             net_terms_days: isset($input['net_terms_days']) ? (int) $input['net_terms_days'] : null,
-            issued_date: isset($input['issued_date']) ? Carbon::parse((string) $input['issued_date']) : null,
+            issued_date: $issuedDate,
             due_date: isset($input['due_date']) ? Carbon::parse((string) $input['due_date']) : null,
             expected_payment_date: isset($input['expected_payment_date'])
                 ? Carbon::parse((string) $input['expected_payment_date'])

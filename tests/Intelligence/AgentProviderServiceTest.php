@@ -9,6 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
+use Kanvas\Intelligence\Agents\Exceptions\AgentModelUnavailableException;
 use Kanvas\Intelligence\Agents\Factories\AgentFactory;
 use Kanvas\Intelligence\Agents\Factories\AgentLlmConfigFactory;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -224,6 +225,36 @@ final class AgentProviderServiceTest extends TestCase
             ]);
 
         $this->assertInstanceOf(Gemini::class, AgentProviderService::resolve($agent));
+    }
+
+    /**
+     * Another company's config is skipped and the app's Gemini, with no key, is what fails: the error
+     * must name the config, or whoever reads it looks for a Gemini key nobody meant to use.
+     */
+    public function testAnUnusableConfigIsNamedWhenTheFallbackHasNoKey(): void
+    {
+        $app = $this->appInItsFirstDays(1);
+        config(['kanvas.agents.trial_llm_days' => 0]);
+        $company = auth()->user()->getCurrentCompany();
+
+        $elsewhere = AgentLlmConfigFactory::new()
+            ->withAppId($app->getId())
+            ->withCompanyId((int) $company->getId() + 1)
+            ->create([
+                'provider' => AgentLlmProviderEnum::OPENAI_LIKE->value,
+                'base_uri' => 'https://other-company.example/v1',
+                'api_key' => 'other-company-key',
+            ]);
+
+        $agent = AgentFactory::new()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->create(['agent_llm_config_id' => $elsewhere->getId()]);
+
+        $this->expectException(AgentModelUnavailableException::class);
+        $this->expectExceptionMessage('is set to LLM config #' . $elsewhere->getId() . ', which it cannot use');
+
+        AgentProviderService::resolve($agent);
     }
 
     public function testFallsBackToAppLevelOpenAiProviderWhenAgentHasNoConfig(): void

@@ -26,7 +26,9 @@ class ListBillingSchedulesTool extends Tool
 
     protected ?string $description = 'Lists billing schedules: recurring retainers and the payment lines of signed SOWs, '
         . 'each with its customer, cadence, amount per period and next invoice date. Use it for "what do we bill '
-        . 'every month", "when is Acme invoiced next", or to find the billing_schedule_id schedule_billing needs.';
+        . 'every month", "when is Acme invoiced next", or to find the billing_schedule_id schedule_billing needs. '
+        . 'drafts_not_submitted lists draft invoices a schedule made but could not send for approval: tell the '
+        . 'person, who submits or discards them.';
 
     /**
      * @return array<int, ToolProperty>

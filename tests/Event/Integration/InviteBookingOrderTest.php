@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Movipass\Actions\ActivateEventBookingOrderAction;
 use Kanvas\Connectors\Movipass\Actions\CheckExpiringOrders;
 use Kanvas\Event\Events\Actions\BuildEventDataAction;
@@ -91,6 +92,35 @@ class InviteBookingOrderTest extends TestCase
         $this->assertSame('18:00', $order->metadata['data']['arrival_hour']);
         $this->assertSame('A123456', $order->metadata['data']['vehiclePlate']);
         $this->assertSame($this->gatedVariant->getId(), $order->metadata['data']['variants_ids']['parking_variant_id']);
+    }
+
+    public function testABookingMadeFromThePlatformPlacesTheOrderInThePlatformCompany(): void
+    {
+        $platform = Companies::factory()->create();
+        $platform->associateUser($this->user, true, $platform->defaultBranch);
+        $platformRegion = Regions::getDefault($platform, $this->apps) ?? Regions::create([
+            'apps_id' => $this->apps->getId(),
+            'companies_id' => $platform->getId(),
+            'users_id' => 0,
+            'name' => 'Region ' . uniqid(),
+            'is_default' => 1,
+            'is_deleted' => 0,
+        ]);
+        $code = $this->issueInvite($this->days[0]['version']);
+
+        $response = $this->bookWithInvite(
+            $this->days[0]['slot'],
+            $code,
+            [],
+            $platform->defaultBranch
+        );
+
+        $this->assertNull($response->json('errors'), json_encode($response->json('errors')));
+        $booking = EventVersion::findOrFail($response->json('data.bookTimeSlot.id'));
+        $order = $this->orderOf($booking);
+        $this->assertSame($this->company->getId(), (int) $booking->event->companies_id);
+        $this->assertSame($platform->getId(), (int) $order->companies_id);
+        $this->assertSame($platformRegion->getId(), (int) $order->region_id);
     }
 
     public function testTheOrderCarriesThePassCodeOfTheBooking(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Providers;
 
+use Generator;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Intelligence\Agents\Exceptions\ProviderContentBlockedException;
 use Kanvas\Intelligence\Agents\Exceptions\ProviderMalformedToolCallException;
@@ -28,6 +29,8 @@ class KanvasGemini extends Gemini
         'IMAGE_SAFETY',
     ];
 
+    private const string MALFORMED_CALL_FINISH_REASON = 'MALFORMED_FUNCTION_CALL';
+
     /**
      * What the retry is told. A blind retry repeats the mistake: every malformed call seen so far was a
      * STRING argument carrying a JSON object (`render_artifact.props`) emitted as a nested object, and
@@ -48,12 +51,79 @@ class KanvasGemini extends Gemini
         try {
             return parent::chat(...$messages);
         } catch (ProviderMalformedToolCallException) {
-            Log::warning('Gemini returned a malformed function call; retrying the inference.', [
-                'model' => $this->model,
-            ]);
-
-            return parent::chat(...[...$messages, new UserMessage(self::MALFORMED_CALL_FEEDBACK)]);
+            return parent::chat(...$this->withMalformedCallFeedback($messages));
         }
+    }
+
+    /**
+     * A streamed answer never reaches processChatResult(), so the same two checks run on the finished
+     * message and a malformed call gets the same single retry. Unchecked, both end the turn as an
+     * empty reply.
+     */
+    #[Override]
+    public function stream(Message ...$messages): Generator
+    {
+        try {
+            return yield from $this->streamChecked($messages);
+        } catch (ProviderMalformedToolCallException) {
+            return yield from $this->streamChecked($this->withMalformedCallFeedback($messages));
+        }
+    }
+
+    /**
+     * @param array<int, Message> $messages
+     * @return Generator<int, mixed, mixed, ProviderResponse>
+     */
+    private function streamChecked(array $messages): Generator
+    {
+        $client = $this->httpClient;
+        $this->httpClient = new GeminiUsageHttpClient($client);
+
+        try {
+            /** @var ProviderResponse $response */
+            $response = yield from parent::stream(...$messages);
+        } finally {
+            $this->httpClient = $client;
+        }
+
+        $message = $response->message();
+        $stopReason = (string) $message->getMetadata('stop_reason');
+        $promptTokens = $message->getUsage()?->inputTokens ?? 'unknown';
+
+        if ($stopReason === self::MALFORMED_CALL_FINISH_REASON) {
+            throw $this->malformedCall($promptTokens);
+        }
+
+        if (in_array($stopReason, self::BLOCKED_FINISH_REASONS, true) && (string) $message->getContent() === '') {
+            throw $this->blocked($stopReason, $promptTokens);
+        }
+
+        return $response;
+    }
+
+    /**
+     * Upstream wraps this text in a generic ProviderException, and it is the stream path's only hook on
+     * a blocked prompt: the buffered path is checked in processChatResult() before it gets here.
+     *
+     * @param array<string, mixed> $feedback
+     */
+    #[Override]
+    protected function describeBlockedPrompt(array $feedback): string
+    {
+        throw $this->blocked((string) $feedback['blockReason'], 'unknown');
+    }
+
+    /**
+     * @param array<int, Message> $messages
+     * @return array<int, Message>
+     */
+    private function withMalformedCallFeedback(array $messages): array
+    {
+        Log::warning('Gemini returned a malformed function call; retrying the inference.', [
+            'model' => $this->model,
+        ]);
+
+        return [...$messages, new UserMessage(self::MALFORMED_CALL_FEEDBACK)];
     }
 
     /**
@@ -76,18 +146,33 @@ class KanvasGemini extends Gemini
      */
     private function withPromptTokenCount(array $result): array
     {
-        $usage = $result['usageMetadata'] ?? null;
-
-        if ($usage === null || isset($usage['promptTokenCount'])) {
-            return $result;
+        if (is_array($result['usageMetadata'] ?? null)) {
+            $result['usageMetadata'] = self::usageWithPromptTokenCount($result['usageMetadata']);
         }
 
-        $result['usageMetadata']['promptTokenCount'] = max(
+        return $result;
+    }
+
+    /**
+     * The streamed path also needs `candidatesTokenCount`: Neuron records a streamed event's usage only
+     * when both counts are present.
+     *
+     * @param array<string, mixed> $usage
+     * @return array<string, mixed>
+     */
+    public static function usageWithPromptTokenCount(array $usage): array
+    {
+        if (isset($usage['promptTokenCount'])) {
+            return $usage;
+        }
+
+        $usage['promptTokenCount'] = max(
             0,
             ($usage['totalTokenCount'] ?? 0) - ($usage['candidatesTokenCount'] ?? 0) - ($usage['thoughtsTokenCount'] ?? 0),
         );
+        $usage['candidatesTokenCount'] ??= 0;
 
-        return $result;
+        return $usage;
     }
 
     /**
@@ -109,15 +194,25 @@ class KanvasGemini extends Gemini
     {
         $candidate = $result['candidates'][0] ?? [];
 
-        if (($candidate['finishReason'] ?? null) !== 'MALFORMED_FUNCTION_CALL') {
+        if (($candidate['finishReason'] ?? null) !== self::MALFORMED_CALL_FINISH_REASON) {
             return;
         }
 
-        throw new ProviderMalformedToolCallException(sprintf(
+        throw $this->malformedCall(
+            $result['usageMetadata']['promptTokenCount'] ?? 'unknown',
+            (string) ($candidate['finishMessage'] ?? ''),
+        );
+    }
+
+    private function malformedCall(
+        int|string $promptTokens,
+        string $finishMessage = ''
+    ): ProviderMalformedToolCallException {
+        return new ProviderMalformedToolCallException(sprintf(
             'Gemini returned a malformed function call, model %s, prompt tokens %s. %s',
             $this->model,
-            $result['usageMetadata']['promptTokenCount'] ?? 'unknown',
-            $candidate['finishMessage'] ?? '',
+            $promptTokens,
+            $finishMessage,
         ));
     }
 
@@ -143,13 +238,18 @@ class KanvasGemini extends Gemini
             return;
         }
 
-        throw new ProviderContentBlockedException(
-            blockReason: (string) $blockReason,
+        throw $this->blocked((string) $blockReason, $result['usageMetadata']['promptTokenCount'] ?? 'unknown');
+    }
+
+    private function blocked(string $blockReason, int|string $promptTokens): ProviderContentBlockedException
+    {
+        return new ProviderContentBlockedException(
+            blockReason: $blockReason,
             message: sprintf(
                 'Gemini blocked the request (%s), model %s, prompt tokens %s.',
                 $blockReason,
                 $this->model,
-                $result['usageMetadata']['promptTokenCount'] ?? 'unknown',
+                $promptTokens,
             ),
         );
     }

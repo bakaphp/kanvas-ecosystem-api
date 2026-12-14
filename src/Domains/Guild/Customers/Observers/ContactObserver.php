@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Customers\Observers;
 
 use Baka\Support\Str;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
+use Kanvas\Guild\Customers\Actions\SyncContactChannelsVisibilityAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 
@@ -19,12 +20,18 @@ class ContactObserver
     public function updating(Contact $contact): void
     {
         $this->cleanValue($contact);
+
+        // A verification belongs to the address it proved, not to the row.
+        if ($contact->isDirty('value') && ! $contact->isDirty('verified_at')) {
+            $contact->verified_at = null;
+        }
     }
 
     public function created(Contact $contact): void
     {
         $this->runWorkflow($contact);
         $this->createSocialChannels($contact);
+        $this->syncChannelsVisibility($contact);
         $this->reindexPeople($contact);
     }
 
@@ -37,12 +44,14 @@ class ContactObserver
         }
 
         if ($contact->wasChanged(['value', 'contacts_types_id', 'is_deleted'])) {
+            $this->syncChannelsVisibility($contact);
             $this->reindexPeople($contact);
         }
     }
 
     public function deleted(Contact $contact): void
     {
+        $this->syncChannelsVisibility($contact);
         $this->reindexPeople($contact);
     }
 
@@ -90,6 +99,32 @@ class ContactObserver
         }
 
         new CreatePeopleSocialChannelsAction($contact->people)->execute();
+    }
+
+    /**
+     * An edited contact leaves one address and takes another, so both are settled: the channel of
+     * the address it left is hidden unless someone else in the company still has it.
+     */
+    private function syncChannelsVisibility(Contact $contact): void
+    {
+        if ($contact->people === null) {
+            return;
+        }
+
+        $addresses = [
+            [(int) $contact->contacts_types_id, (string) $contact->value],
+        ];
+
+        if ($contact->wasChanged(['value', 'contacts_types_id'])) {
+            $addresses[] = [
+                (int) $contact->getOriginal('contacts_types_id'),
+                (string) $contact->getOriginal('value'),
+            ];
+        }
+
+        foreach ($addresses as [$typeId, $value]) {
+            new SyncContactChannelsVisibilityAction($contact->people, $typeId, $value)->execute();
+        }
     }
 
     /**

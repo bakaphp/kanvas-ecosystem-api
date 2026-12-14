@@ -4,9 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
-use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
-use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CancelHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
@@ -91,21 +89,7 @@ class CancelHarnessCodingJobTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        // Interrupt first, so the runtime stops mid-turn rather than being finalised underneath a turn
-        // that is still writing files.
-        HarnessFactory::interrupt($session);
-
-        $failureReason = $reason !== null && trim($reason) !== ''
-            ? 'Cancelled: ' . trim($reason)
-            : 'Cancelled before it finished.';
-
-        // Terminal before finalising: FinalizeHarnessSessionAction keeps a terminal status it finds and
-        // reads anything else as FAILED — a deliberate cancel would be announced as a failed job.
-        $session->status = HarnessStatusEnum::CANCELLED->value;
-        $session->error_message = $failureReason;
-        $session->saveOrFail();
-
-        new FinalizeHarnessSessionAction($session, failureReason: $failureReason)->execute();
+        new CancelHarnessSessionAction($session, $reason)->execute();
 
         return $this->ok(
             ['job_id' => $job_id, 'branch' => $session->branch],

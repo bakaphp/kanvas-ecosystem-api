@@ -8,6 +8,10 @@ use Baka\Casts\Json;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
+use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Models\BaseModel;
 use Override;
 
@@ -64,5 +68,71 @@ class Campaign extends BaseModel
     public function recipients(): HasMany
     {
         return $this->hasMany(CampaignRecipient::class, 'lead_campaigns_id');
+    }
+
+    /**
+     * A campaign of exactly this company. Not getByIdFromCompanyApp(): with an app key bound and no
+     * branch, fromCompany() on a model widens to every company of the app, and every write on a
+     * campaign (add, cancel, retry) must stay inside the company that owns it.
+     */
+    public static function ofCompany(mixed $id, Companies $company, Apps $app): ?self
+    {
+        // A cast would read "12abc" as campaign 12.
+        if (! is_int($id) && ! (is_string($id) && ctype_digit($id))) {
+            return null;
+        }
+
+        return self::query()
+            ->whereKey((int) $id)
+            ->fromApp($app)
+            ->fromCompany($company->getId())
+            ->notDeleted()
+            ->first();
+    }
+
+    /**
+     * The counts from the recipient rows, not from one run of the job: a retry or an append sends to
+     * part of the list, and a count kept by that run alone would forget the rest.
+     */
+    public function syncCounts(): void
+    {
+        $byStatus = $this->recipients()
+            ->where('is_deleted', 0)
+            ->toBase()
+            ->selectRaw('status, count(*) as total')
+            ->groupBy('status')
+            ->pluck('total', 'status');
+
+        $this->sent_count = (int) ($byStatus[CampaignRecipientStatusEnum::SENT->value] ?? 0)
+            + (int) ($byStatus[CampaignRecipientStatusEnum::OPENED->value] ?? 0);
+        $this->failed_count = (int) ($byStatus[CampaignRecipientStatusEnum::FAILED->value] ?? 0);
+        $this->skipped_count = (int) ($byStatus[CampaignRecipientStatusEnum::SKIPPED->value] ?? 0);
+    }
+
+    /**
+     * Nothing is left to send the pending recipients (the job never reached the queue, or died before
+     * it could run). Filed failed with the reason, the campaign is one a retry can take; left
+     * `scheduled` or `sending` it would wait forever. Only from those states, under the row lock: a
+     * cancel or a finished run that committed first already settled the recipients.
+     */
+    public function failPendingRecipients(string $reason): void
+    {
+        $this->getConnection()->transaction(function () use ($reason): void {
+            /** @var self $locked */
+            $locked = self::query()->whereKey($this->getId())->lockForUpdate()->firstOrFail();
+            $waiting = [CampaignStatusEnum::SCHEDULED->value, CampaignStatusEnum::SENDING->value];
+            if (! in_array($locked->status, $waiting, true)) {
+                return;
+            }
+
+            $locked->recipients()
+                ->where('status', CampaignRecipientStatusEnum::PENDING->value)
+                ->update(['status' => CampaignRecipientStatusEnum::FAILED->value, 'reason' => $reason]);
+
+            $locked->syncCounts();
+            $locked->status = CampaignStatusEnum::FAILED->value;
+            $locked->saveOrFail();
+        });
+        $this->refresh();
     }
 }

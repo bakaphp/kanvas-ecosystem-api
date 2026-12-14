@@ -240,7 +240,7 @@ class RespondIOInbound implements InboundSource, HandlesProviderEvents
         };
     }
 
-    private static function deliveryStatus(string $providerStatus): DeliveryStatusEnum
+    public static function deliveryStatus(string $providerStatus): DeliveryStatusEnum
     {
         return match ($providerStatus) {
             'delivered' => DeliveryStatusEnum::DELIVERED,

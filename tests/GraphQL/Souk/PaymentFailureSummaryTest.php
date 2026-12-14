@@ -176,6 +176,36 @@ final class PaymentFailureSummaryTest extends TestCase
         $this->assertSame('CAPTURE', $failure['failure_step']);
     }
 
+    public function testAFailureLastLoggedAtInitiationIsASetupFailureNotRecorded(): void
+    {
+        $payment = $this->createPayment();
+        $payment->addLog('payment_initiated');
+
+        $summary = $this->graphQL('
+            query {
+                paymentFailureSummary(from: "2000-01-01", to: "2999-12-31") {
+                    by_reason { source step reason count }
+                }
+            }
+        ')->assertSuccessful()->json('data.paymentFailureSummary');
+
+        $reasons = collect($summary['by_reason'])->keyBy('reason');
+        $this->assertGreaterThanOrEqual(1, $reasons['SETUP_NOT_RECORDED']['count']);
+        $this->assertSame('UNKNOWN', $reasons['SETUP_NOT_RECORDED']['source']);
+        $this->assertSame('SETUP', $reasons['SETUP_NOT_RECORDED']['step']);
+
+        $failure = $this->graphQL('
+            query($id: Mixed) {
+                payments(where: { column: ID, operator: EQ, value: $id }) {
+                    data { last_failure { failure_source failure_step failure_reason } }
+                }
+            }
+        ', ['id' => $payment->id])->assertSuccessful()->json('data.payments.data.0.last_failure');
+
+        $this->assertSame('SETUP_NOT_RECORDED', $failure['failure_reason']);
+        $this->assertSame('SETUP', $failure['failure_step']);
+    }
+
     public function testSummaryNeverCountsAnotherCompanysPayments(): void
     {
         $processor = 'leak-' . uniqid();

@@ -6,7 +6,6 @@ namespace Kanvas\Workflow\Integrations\Imports\Actions;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Imports\DataTransferObject\Importable;
@@ -19,12 +18,6 @@ use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 
 class StartIntegrationImportAction
 {
-    /**
-     * Held across prepare(), which may write and may call the external system: a start that is going
-     * to be refused must not get that far.
-     */
-    private const int START_LOCK_SECONDS = 120;
-
     public function __construct(
         protected IntegrationsCompany $integrationCompany,
         protected Users $user,
@@ -46,15 +39,7 @@ class StartIntegrationImportAction
 
         $this->validateOptions($importable);
 
-        $lock = Cache::lock(
-            sprintf(
-                'integration-import-start:%d:%d:%s',
-                $this->integrationCompany->companies_id,
-                $this->integrationCompany->integrations_id,
-                $this->entity
-            ),
-            self::START_LOCK_SECONDS
-        );
+        $lock = IntegrationImport::lockFor($this->integrationCompany, $this->entity);
 
         try {
             $run = $lock->block(5, function (): IntegrationImport {

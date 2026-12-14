@@ -15,6 +15,12 @@ connection; the agent on the connection answers what arrives on it, and a number
 filed and left alone. A Twilio account routinely holds numbers that belong to other tenants, so
 "every number on the account" is never the selection.
 
+A number lives on one SMS provider, picked by its agent's `sms_config.provider`. Twilio keeps the
+numbers that name `twilio` or name nothing (`Agent::smsNumbersCarriedBy(..., claimsUnassigned:
+true)`), and drops one that names another provider (Telnyx). That includes the company's
+`twilio_from_phone_number` when an agent holding it has moved (`Agent::smsNumberForProvider()`),
+so a send naming that number cannot still leave through Twilio.
+
 One receiver per company takes both kinds of request: an inbound text always carries `Body` (empty
 for a picture sent alone), a delivery receipt never does (`TwilioInbound::isStatusCallback()`).
 Twilio signs over the exact receiver URL with the auth token of the account the company texts

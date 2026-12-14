@@ -84,6 +84,15 @@ goes there. The intake emails (`SendLeadEmailsAction`, `SendRotationEmailsAction
 `SendLeadConfirmationToContactAction`) stay in `Actions/`: they are notifications of the receiver flow above,
 not conversation messages.
 
+## The lead page hears about a message on the lead's Pusher channel only
+
+A conversation message is broadcast from the conversation it is posted on, under its owner's name:
+`new-message-channel-lead-{id}` or `new-message-channel-people-{id}`. The admin's lead page subscribes to
+the lead name alone, and a customer who has written in has a conversation owned by the person. So
+`LeadChannelService::recordOnLeadAndPerson()` announces the message on the lead's channel when it files
+the copy there, unless a conversation the lead owns already did. `attachMessageToLeadChannel()` on its own
+stays silent: backfills and agent memory turns use it.
+
 ## One endpoint, several receivers
 
 [`CreateLeadsFromRoutedReceiverJob`](Jobs/CreateLeadsFromRoutedReceiverJob.php) is for a source that posts

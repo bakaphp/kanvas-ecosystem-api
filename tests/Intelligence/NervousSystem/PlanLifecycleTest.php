@@ -7,6 +7,7 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\NervousSystem\Plan\Actions\AddTaskAction;
 use Kanvas\NervousSystem\Plan\Actions\ApprovePlanAction;
@@ -180,6 +181,7 @@ class PlanLifecycleTest extends TestCase
         new UpdateTaskStatusAction(
             task: $task,
             newStatus: TaskStatusEnum::IN_PROGRESS,
+            worker: $this->worker(),
         )->execute();
 
         $task->refresh();
@@ -473,7 +475,11 @@ class PlanLifecycleTest extends TestCase
         $task = $plan->tasks()->firstOrFail();
 
         Carbon::setTestNow(now()->subHour());
-        new UpdateTaskStatusAction(task: $task, newStatus: TaskStatusEnum::IN_PROGRESS)->execute();
+        new UpdateTaskStatusAction(
+            task: $task,
+            newStatus: TaskStatusEnum::IN_PROGRESS,
+            worker: $this->worker(),
+        )->execute();
         Carbon::setTestNow();
 
         $beforeEventCount = Event::query()
@@ -549,6 +555,13 @@ class PlanLifecycleTest extends TestCase
     /**
      * @return array{0: Apps, 1: \Kanvas\Companies\Models\Companies, 2: Users}
      */
+    private function worker(): Agent
+    {
+        [$app, $company] = $this->context();
+
+        return Agent::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create();
+    }
+
     private function context(): array
     {
         $app = app(Apps::class);

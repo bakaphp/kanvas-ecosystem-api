@@ -71,6 +71,13 @@ enum AgentRunConfigurationEnum: string
     case STILL_WORKING_UPDATES = 'agent_still_working_updates_enabled';
 
     /**
+     * An agent that handed a task to another hears, in the conversation the work was asked in, when the
+     * task starts, when its run is working on the factory Mac, when it waits for the Mac and when it could
+     * not start (`ReportTaskProgressJob`). Off by default for the same reason as the still-working update.
+     */
+    case TASK_PROGRESS_UPDATES = 'agent_task_progress_updates_enabled';
+
+    /**
      * A picture, voice note or document saved on a message is described once, when it is saved, so an
      * agent reading the conversation later knows what was sent (`DescribeMessageFilesActivity`). On by
      * default for a company that has an agent; `0` turns it off for an app.

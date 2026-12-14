@@ -1,0 +1,48 @@
+type TableView {
+    id: ID!
+    uuid: String!
+    entity: String!
+    name: String!
+    filters: Mixed!
+    sort: Mixed
+    columns: Mixed
+    visibility: TableViewVisibility!
+    position: Int!
+    is_locked: Boolean!
+    user: User! @belongsTo(relation: "user")
+    can_edit: Boolean! @field(resolver: "App\\GraphQL\\Ecosystem\\Types\\TableViewType@canEdit")
+    can_lock: Boolean! @field(resolver: "App\\GraphQL\\Ecosystem\\Types\\TableViewType@canLock")
+    created_at: DateTime!
+    updated_at: DateTime
+}
+
+enum TableViewVisibility {
+    PRIVATE @enum(value: "private")
+    COMPANY @enum(value: "company")
+}
+
+input TableViewInput {
+    entity: String!
+    name: String!
+    filters: Mixed!
+    sort: Mixed
+    columns: Mixed
+    visibility: TableViewVisibility!
+    is_locked: Boolean
+}
+
+extend type Query @guard {
+    tableViews(entity: String!): [TableView!]!
+        @field(resolver: "App\\GraphQL\\Ecosystem\\Queries\\TableViews\\TableViewQuery@list")
+}
+
+extend type Mutation @guard {
+    createTableView(input: TableViewInput!): TableView!
+        @field(resolver: "App\\GraphQL\\Ecosystem\\Mutations\\TableViews\\TableViewMutation@create")
+    updateTableView(id: ID!, input: TableViewInput!): TableView!
+        @field(resolver: "App\\GraphQL\\Ecosystem\\Mutations\\TableViews\\TableViewMutation@update")
+    deleteTableView(id: ID!): Boolean!
+        @field(resolver: "App\\GraphQL\\Ecosystem\\Mutations\\TableViews\\TableViewMutation@delete")
+    reorderTableViews(entity: String!, ids: [ID!]!): Boolean!
+        @field(resolver: "App\\GraphQL\\Ecosystem\\Mutations\\TableViews\\TableViewMutation@reorder")
+}

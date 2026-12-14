@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Campaigns\Jobs;
 
 use Baka\Traits\KanvasJobsTrait;
+use DateTimeInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
@@ -39,6 +42,12 @@ class ProcessLeadCampaignJob implements ShouldQueue
 
     public int $timeout = 3600;
 
+    private const int PROGRESS_EVERY = 50;
+
+    private const int OVERLAP_RELEASE_SECONDS = 60;
+
+    public int $maxExceptions = 3;
+
     public function __construct(
         public readonly Apps $app,
         public readonly Campaign $campaign,
@@ -49,17 +58,14 @@ class ProcessLeadCampaignJob implements ShouldQueue
     {
         $this->overwriteAppService($this->app);
 
+        if (! $this->claim()) {
+            return;
+        }
+
         $resolver = new BatchRecipientResolverService();
         $channel = $this->campaign->channel;
         $manager = Users::getById($this->campaign->users_id, $this->app);
         $agent = $this->resolveSendingAgent();
-
-        $this->campaign->status = CampaignStatusEnum::SENDING->value;
-        $this->campaign->saveOrFail();
-
-        $sent = 0;
-        $failed = 0;
-        $skipped = 0;
 
         $recipients = $this->campaign->recipients()
             ->where('status', CampaignRecipientStatusEnum::PENDING->value)
@@ -67,26 +73,89 @@ class ProcessLeadCampaignJob implements ShouldQueue
             ->with(['lead', 'people'])
             ->get();
 
-        foreach ($recipients as $recipient) {
+        foreach ($recipients as $processed => $recipient) {
             /** @var CampaignRecipient $recipient */
-            $result = $recipient->leads_id !== null
+            $recipient->leads_id !== null
                 ? $this->sendToLead($recipient, $resolver, $channel, $manager, $agent)
                 : $this->sendToPeople($recipient, $resolver, $channel, $manager, $agent);
 
-            match ($result) {
-                'sent' => $sent++,
-                'failed' => $failed++,
-                'skipped' => $skipped++,
-            };
+            if (($processed + 1) % self::PROGRESS_EVERY === 0) {
+                $this->campaign->syncCounts();
+                $this->campaign->saveOrFail();
+            }
         }
 
-        $this->campaign->sent_count = $sent;
-        $this->campaign->failed_count = $failed;
-        $this->campaign->skipped_count = $skipped;
-        $this->campaign->status = ($sent === 0 && $failed > 0)
+        $this->campaign->syncCounts();
+        $this->campaign->status = ($this->campaign->sent_count === 0 && $this->campaign->failed_count > 0)
             ? CampaignStatusEnum::FAILED->value
             : CampaignStatusEnum::SENT->value;
         $this->campaign->saveOrFail();
+    }
+
+    /**
+     * The job is dead for good: past retryUntil() before it ever ran (a backlog when a scheduled send
+     * came due), or out of exceptions. Its pending recipients go back to failed so a retry can send
+     * them; a retry reads the ledger, so a send that may already have left is not sent twice.
+     */
+    public function failed(Throwable $exception): void
+    {
+        $this->campaign->failPendingRecipients('job_failed');
+    }
+
+    /**
+     * Two jobs on one campaign (a delayed one that outlived its run, and a retry's) would each read the
+     * pending rows and send them twice, so they never run together. The later one waits and runs after:
+     * dropped, a retry committed while the first was finishing would leave its rows with no job.
+     *
+     * @return list<object>
+     */
+    public function middleware(): array
+    {
+        return [
+            new WithoutOverlapping('lead-campaign-' . $this->campaign->getId())
+                ->releaseAfter(self::OVERLAP_RELEASE_SECONDS)
+                ->expireAfter($this->timeout),
+        ];
+    }
+
+    /**
+     * Waiting on the overlap lock counts as an attempt; a deadline instead of a count lets a job wait out
+     * a whole run (and a lock left by a dead worker, held up to the timeout) without failing.
+     *
+     * Laravel stores this deadline in the payload when the job is queued and checks it before the first
+     * run too, so it counts from the scheduled send time: counted from now, a campaign scheduled for
+     * tomorrow would fail before sending anything.
+     */
+    public function retryUntil(): DateTimeInterface
+    {
+        $scheduledAt = $this->campaign->scheduled_at;
+        $startsAt = $scheduledAt !== null && $scheduledAt->isFuture() ? $scheduledAt->copy() : now();
+
+        return $startsAt->addSeconds($this->timeout * 2);
+    }
+
+    /**
+     * Takes the campaign under the row lock cancel and append use, and only from a state that is waiting
+     * to send: a cancel that commits first wins, and a job for a finished campaign does nothing.
+     */
+    private function claim(): bool
+    {
+        $claimed = DB::connection('crm')->transaction(function (): bool {
+            /** @var Campaign $campaign */
+            $campaign = Campaign::query()->whereKey($this->campaign->getId())->lockForUpdate()->firstOrFail();
+            $waiting = [CampaignStatusEnum::SCHEDULED->value, CampaignStatusEnum::SENDING->value];
+            if (! in_array($campaign->status, $waiting, true)) {
+                return false;
+            }
+
+            $campaign->status = CampaignStatusEnum::SENDING->value;
+            $campaign->saveOrFail();
+
+            return true;
+        });
+        $this->campaign->refresh();
+
+        return $claimed;
     }
 
     private function sendToLead(
@@ -95,34 +164,49 @@ class ProcessLeadCampaignJob implements ShouldQueue
         string $channel,
         Users $manager,
         ?Agent $agent,
-    ): string {
+    ): void {
         $lead = $recipient->lead;
 
         if ($lead === null || (bool) $lead->get('do_not_contact')) {
             $this->markRecipient($recipient, CampaignRecipientStatusEnum::SKIPPED, 'do_not_contact');
 
-            return 'skipped';
+            return;
         }
 
         $to = $resolver->deliverableContactValue($lead, $channel);
         if ($to === null) {
             $this->markRecipient($recipient, CampaignRecipientStatusEnum::SKIPPED, 'no_deliverable_contact');
 
-            return 'skipped';
+            return;
         }
 
         try {
-            $sent = new SendMessageToLeadAction($lead)
+            $action = new SendMessageToLeadAction($lead)
                 ->withSignatureOwner($manager)
-                ->forCampaignRecipient($recipient)
-                ->execute(
-                    channel: $channel,
-                    message: $this->campaign->message,
-                    title: $this->campaign->subject,
-                    to: $to,
-                    fromAgent: $agent,
-                );
+                ->markedImportant((bool) $this->campaign->is_important)
+                ->forCampaignRecipient($recipient);
+            if ($this->campaign->template_name !== null) {
+                $action->withEmailTemplate($this->campaign->template_name);
+            }
+            $sent = $action->execute(
+                channel: $channel,
+                message: $this->campaign->message,
+                title: $this->campaign->subject,
+                to: $to,
+                fromAgent: $agent,
+            );
             $recipient->destination = $to;
+            // A delivery the ledger filed as failed (no connection, a template that would not render)
+            // returns rather than throws; counted as sent, retry would never offer it again.
+            if (($sent['success'] ?? true) === false) {
+                $this->markRecipient(
+                    $recipient,
+                    CampaignRecipientStatusEnum::FAILED,
+                    (string) ($sent['error'] ?? 'send_failed'),
+                );
+
+                return;
+            }
             $recipient->sent_at = Carbon::now();
             $this->markRecipient($recipient, CampaignRecipientStatusEnum::SENT);
             $this->recordOutboundMessage(
@@ -143,8 +227,6 @@ class ProcessLeadCampaignJob implements ShouldQueue
                 $manager,
                 false,
             );
-
-            return 'sent';
         } catch (Throwable $e) {
             report($e);
             $this->markRecipient(
@@ -152,8 +234,6 @@ class ProcessLeadCampaignJob implements ShouldQueue
                 CampaignRecipientStatusEnum::FAILED,
                 substr($e->getMessage(), 0, 64)
             );
-
-            return 'failed';
         }
     }
 
@@ -168,20 +248,20 @@ class ProcessLeadCampaignJob implements ShouldQueue
         string $channel,
         Users $manager,
         ?Agent $agent,
-    ): string {
+    ): void {
         $people = $recipient->people;
 
         if ($people === null || (bool) $people->get('do_not_contact')) {
             $this->markRecipient($recipient, CampaignRecipientStatusEnum::SKIPPED, 'do_not_contact');
 
-            return 'skipped';
+            return;
         }
 
         $to = $resolver->deliverableContactValueForPeople($people, $channel);
         if ($to === null) {
             $this->markRecipient($recipient, CampaignRecipientStatusEnum::SKIPPED, 'no_deliverable_contact');
 
-            return 'skipped';
+            return;
         }
 
         try {
@@ -219,8 +299,6 @@ class ProcessLeadCampaignJob implements ShouldQueue
                 $manager,
                 false,
             );
-
-            return 'sent';
         } catch (Throwable $e) {
             report($e);
             $this->markRecipient(
@@ -228,8 +306,6 @@ class ProcessLeadCampaignJob implements ShouldQueue
                 CampaignRecipientStatusEnum::FAILED,
                 substr($e->getMessage(), 0, 64)
             );
-
-            return 'failed';
         }
     }
 
@@ -275,11 +351,11 @@ class ProcessLeadCampaignJob implements ShouldQueue
     }
 
     /**
-     * The agent that was running when create_lead_campaign/send_batch_message built this campaign,
-     * stashed in `criteria` rather than a dedicated column — a campaign has no agent concept of its
-     * own otherwise, and threading it through here is what lets sendToLead()/sendToPeople() leave
-     * from that agent's own mailbox instead of the company's email connection. Null when the
-     * campaign was built by a human with no acting agent: it then leaves as the company.
+     * The agent the campaign leaves as: the one running the campaign tool, or the one picked in the UI
+     * (`agent_id`). Stashed in `criteria` rather than a dedicated column — a campaign has no agent
+     * concept of its own otherwise, and threading it through here is what lets sendToLead()/sendToPeople()
+     * leave from that agent's own mailbox instead of the company's email connection. Null when nobody
+     * picked one: it then leaves as the company.
      */
     private function resolveSendingAgent(): ?Agent
     {

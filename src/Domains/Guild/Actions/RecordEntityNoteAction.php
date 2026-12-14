@@ -31,6 +31,7 @@ abstract class RecordEntityNoteAction
      *                               it for this one note.
      * @param  string  $messageTypeVerb  Give a note kind its own verb when readers must filter it out of (or find it in) the activity.
      * @param  list<Filesystem>  $files  Files already stored, attached to the note as they are.
+     * @param  bool  $runWorkflow  False for a note imported from another system, which must not reach the rules that would send it back there.
      */
     public function execute(
         string $body,
@@ -40,7 +41,8 @@ abstract class RecordEntityNoteAction
         ?bool $isPublic = null,
         string $messageTypeVerb = 'system',
         ?string $slug = null,
-        array $files = []
+        array $files = [],
+        bool $runWorkflow = true
     ): ?Message {
         try {
             $entity = $this->entity();
@@ -75,11 +77,13 @@ abstract class RecordEntityNoteAction
                 slug: $slug,
             );
 
-            $note = new CreateSocialMessageAction(
+            $createNote = new CreateSocialMessageAction(
                 $messageInput,
                 SystemModulesRepository::getByModelName($entity::class, $entity->app),
                 $entity->getId(),
-            )->execute();
+            );
+            $createNote->runWorkflow = $runWorkflow;
+            $note = $createNote->execute();
 
             foreach ($files as $file) {
                 $note->addFile($file, $file->name);

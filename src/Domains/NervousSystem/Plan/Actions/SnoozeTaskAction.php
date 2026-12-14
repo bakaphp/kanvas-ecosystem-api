@@ -65,6 +65,7 @@ class SnoozeTaskAction
                 newStatus: TaskStatusEnum::WAITING,
                 blockedReason: $this->reason,
                 wakeAt: $this->until,
+                worker: $this->agent,
             )->execute();
 
             return $wake;

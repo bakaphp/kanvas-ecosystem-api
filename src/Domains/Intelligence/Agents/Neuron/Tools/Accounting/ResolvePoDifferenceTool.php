@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferenceAction;
+use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use NeuronAI\Tools\PropertyType;
@@ -21,8 +22,11 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
     protected ?string $description = 'Records, in the person\'s words, how one difference found by review_customer_po '
         . 'was clarified with the customer (for example "customer confirmed FOB by email on 20 Nov"). For an order '
         . 'that came through the PO intake (compared with our catalog and prices, no quote), the person\'s own '
-        . 'decision on a price or quantity is the answer (for example "billed at our price"). Use the key the review '
-        . 'returned. Only record what the person actually reports: never invent one.';
+        . 'decision on a price or quantity is the answer (for example "billed at our price"). On such an order still '
+        . 'received, a line_N_unit_price key also takes price: "customer" bills the line at the price the customer '
+        . 'asked and adds up the order again, "ours" keeps our price; without it the line keeps our price whatever '
+        . 'the resolution says. Use the key the review returned. Only record what the person actually reports: never '
+        . 'invent one.';
 
     /**
      * @return array<int, ToolProperty>
@@ -46,14 +50,22 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
             new ToolProperty(
                 name: 'resolution',
                 type: PropertyType::STRING,
-                description: 'How it was clarified with the customer, or what the person decided.',
-                required: true,
+                description: 'How it was clarified with the customer, or what the person decided. May be left out '
+                    . 'when price is given.',
+                required: false,
             ),
             new ToolProperty(
                 name: 'source',
                 type: PropertyType::STRING,
                 description: 'review (the default) for a difference of review_customer_po, documents for one of '
                     . 'check_shipping_documents.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'price',
+                type: PropertyType::STRING,
+                description: 'For a line_N_unit_price key of a PO from the intake: customer or ours, as the person '
+                    . 'decided.',
                 required: false,
             ),
         ];
@@ -65,8 +77,9 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
     public function __invoke(
         string $order_number,
         string $key,
-        string $resolution,
+        ?string $resolution = null,
         ?string $source = null,
+        ?string $price = null,
     ): array {
         $differenceSource = DifferenceSourceEnum::tryFrom(
             strtolower(trim($source ?? DifferenceSourceEnum::REVIEW->value))
@@ -80,14 +93,25 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
             ];
         }
 
+        $priceAnswer = DifferencePriceEnum::tryFrom(strtolower(trim($price ?? '')));
+
+        if ($price !== null && trim($price) !== '' && $priceAnswer === null) {
+            return [
+                'resolved' => false,
+                'reason' => 'unknown_price',
+                'message' => 'The price has to be customer or ours.',
+            ];
+        }
+
         return $this->actOn(
             $order_number,
             'resolved',
             static fn (SalesOrder $order): SalesOrder => new ResolveSalesOrderDifferenceAction(
-                $order,
-                $key,
-                $resolution,
-                $differenceSource
+                order: $order,
+                key: $key,
+                resolution: $resolution,
+                source: $differenceSource,
+                price: $priceAnswer,
             )->execute()
         );
     }

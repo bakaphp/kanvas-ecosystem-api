@@ -179,7 +179,7 @@ final class PlanStartsInTodoTest extends TestCase
         /** @var Task $task */
         $task = $plan->tasks()->firstOrFail();
 
-        new UpdateTaskStatusAction($task, TaskStatusEnum::IN_PROGRESS)->execute();
+        new UpdateTaskStatusAction($task, TaskStatusEnum::IN_PROGRESS, worker: $this->agent())->execute();
     }
 
     private function agent(): Agent

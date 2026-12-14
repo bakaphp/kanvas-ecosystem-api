@@ -24,6 +24,7 @@ use Kanvas\Scribe\SalesOrders\Actions\ReturnSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Actions\ReviewSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Actions\UpdateSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrder as SalesOrderData;
+use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\AdjustCustomerPoLinesAction;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\CreateClientOrderFromSalesOrderAction;
@@ -75,20 +76,22 @@ class SalesOrderMutation
     public function resolveDifference(mixed $rootValue, array $request): SalesOrder
     {
         return new ResolveSalesOrderDifferenceAction(
-            $this->order($request),
-            (string) $request['key'],
-            (string) $request['resolution'],
-            $this->differenceSource($request),
+            order: $this->order($request),
+            key: (string) $request['key'],
+            resolution: $request['resolution'] ?? null,
+            source: $this->differenceSource($request),
+            price: $this->differencePrice($request),
         )->execute();
     }
 
     public function resolveDifferences(mixed $rootValue, array $request): SalesOrder
     {
         return new ResolveSalesOrderDifferencesAction(
-            $this->order($request),
-            $request['keys'] ?? [],
-            (string) $request['resolution'],
-            $this->differenceSource($request),
+            order: $this->order($request),
+            keys: $request['keys'] ?? [],
+            resolution: $request['resolution'] ?? null,
+            source: $this->differenceSource($request),
+            price: $this->differencePrice($request),
         )->execute();
     }
 
@@ -206,6 +209,11 @@ class SalesOrderMutation
     private function differenceSource(array $request): DifferenceSourceEnum
     {
         return DifferenceSourceEnum::from((string) ($request['source'] ?? DifferenceSourceEnum::REVIEW->value));
+    }
+
+    private function differencePrice(array $request): ?DifferencePriceEnum
+    {
+        return isset($request['price']) ? DifferencePriceEnum::from((string) $request['price']) : null;
     }
 
     private function order(array $request): SalesOrder

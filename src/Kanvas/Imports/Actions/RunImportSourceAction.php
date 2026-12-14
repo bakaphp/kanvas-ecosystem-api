@@ -9,12 +9,14 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Str;
 use Kanvas\Filesystem\Actions\CreateFileSystemImportAction;
 use Kanvas\Filesystem\DataTransferObject\FilesystemImport;
+use Kanvas\Filesystem\Enums\FilesystemImportOriginEnum;
 use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Imports\DataTransferObject\ImportRunResult;
 use Kanvas\Imports\DataTransferObject\MergedImportFeed;
 use Kanvas\Imports\Enums\ImportRunStatusEnum;
 use Kanvas\Imports\Models\ImportSource;
+use Kanvas\Imports\Models\ImportSourceRun;
 use Kanvas\Imports\RemoteFiles\RemoteFileClient;
 use Kanvas\Imports\RemoteFiles\RemoteFileClientFactory;
 use Kanvas\Inventory\Importer\Actions\FinishProductImportAction;
@@ -38,6 +40,7 @@ class RunImportSourceAction
         private readonly int $sampleSize = 5,
         private readonly RemoteFileClientFactory $clients = new RemoteFileClientFactory(),
         private readonly ?FilesystemServices $filesystemService = null,
+        private ?ImportSourceRun $sourceRun = null,
     ) {
     }
 
@@ -47,6 +50,8 @@ class RunImportSourceAction
         File::ensureDirectoryExists($workDir);
 
         if (! $this->dryRun) {
+            $this->sourceRun ??= ImportSourceRun::queue($this->source);
+            $this->sourceRun->start();
             $this->record(ImportRunStatusEnum::RUNNING, 'Downloading files');
         }
 
@@ -55,6 +60,7 @@ class RunImportSourceAction
         } catch (Throwable $e) {
             if (! $this->dryRun) {
                 $this->record(ImportRunStatusEnum::FAILED, $e->getMessage());
+                $this->sourceRun->fail($e->getMessage());
             }
 
             throw $e;
@@ -64,6 +70,7 @@ class RunImportSourceAction
 
         if (! $this->dryRun) {
             $this->record($result->status, $result->message, $result->filesystemImport);
+            $this->sourceRun->finish($result);
         }
 
         return $result;
@@ -121,6 +128,7 @@ class RunImportSourceAction
         }
 
         $message = sprintf('%d rows from %d file(s) queued for import', $feed->rows, count($downloaded));
+        $unpublishedCount = null;
 
         // Swept before the import is queued: the stamps already cover the whole feed, and a sweep
         // that throws then leaves no queued import behind a run recorded as FAILED.
@@ -132,6 +140,7 @@ class RunImportSourceAction
                 $feed->skus,
             )->execute();
             $run = new FinishProductImportAction($run, $this->source->channel)->execute();
+            $unpublishedCount = $run->skipped_reason === null ? (int) $run->unpublished_count : 0;
 
             $message .= $run->skipped_reason === null
                 ? sprintf('; %d missing variant(s) unpublished', $run->unpublished_count)
@@ -145,6 +154,7 @@ class RunImportSourceAction
             rows: $feed->rows,
             skippedRows: $feed->skippedRows,
             filesystemImport: $this->createImport($feed),
+            unpublishedCount: $unpublishedCount,
         );
     }
 
@@ -230,6 +240,8 @@ class RunImportSourceAction
                 filesystem: $filesystem,
                 filesystemMapper: $this->source->filesystemMapper,
                 extra: $this->source->runExtra(),
+                origin: FilesystemImportOriginEnum::SCHEDULED,
+                importSource: $this->source,
             )
         )->execute();
     }

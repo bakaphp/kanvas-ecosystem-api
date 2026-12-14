@@ -84,6 +84,22 @@ class AgentReachOutAction
     }
 
     /**
+     * The agent an `agent-reached-out` rule is running for, so what it writes in an outside system
+     * carries the name the company gave that agent. Null when the agent is gone since: a rule
+     * still has its work to do without the name.
+     *
+     * @param array<string, mixed> $params what the rule received from announceReachOut
+     */
+    public static function agentWhoReachedOut(Lead $lead, array $params): ?Agent
+    {
+        $agentId = (int) ($params['agent_id'] ?? 0);
+
+        return $agentId > 0
+            ? Agent::query()->whereKey($agentId)->fromApp($lead->app)->notDeleted()->first()
+            : null;
+    }
+
+    /**
      * How a run that wrote to nobody shows in the workflow history: a decline is a skipped run, a
      * reach-out that failed on every channel a failed one. Null leaves the run as it is.
      *

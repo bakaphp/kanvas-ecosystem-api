@@ -28,9 +28,13 @@ class Client
     protected string $endPoint = '2021_1';
     protected ?NetSuiteService $service = null;
 
+    public const int SEARCH_PAGE_SIZE = 200;
+    private const int DEFAULT_REQUEST_TIMEOUT_SECONDS = 180;
+
     // Max concurrent requests (NetSuite limit is 4, default 2 to leave room for other integrations)
     protected int $maxConcurrentRequests;
-    protected int $lockTimeoutSeconds = 120;
+    protected int $requestTimeoutSeconds;
+    protected int $lockTimeoutSeconds;
     protected int $maxRetries = 5;
 
     public function __construct(
@@ -39,6 +43,10 @@ class Client
     ) {
         $this->apiUrl = $app->get(ConfigurationEnum::NET_SUITE_CUSTOM_API_URL->value) ?? 'https://webservices.netsuite.com';
         $this->maxConcurrentRequests = (int) ($app->get(ConfigurationEnum::NET_SUITE_MAX_CONCURRENT_REQUESTS->value) ?? 2);
+        $this->requestTimeoutSeconds = (int) ($app->get(ConfigurationEnum::NET_SUITE_REQUEST_TIMEOUT_SECONDS->value)
+            ?? self::DEFAULT_REQUEST_TIMEOUT_SECONDS);
+        // A slot that expired mid-request would let another worker past NetSuite's concurrency limit.
+        $this->lockTimeoutSeconds = $this->requestTimeoutSeconds + 30;
     }
 
     public function getService(): NetSuiteService
@@ -113,8 +121,12 @@ class Client
         $request = new SearchRequest();
         $request->searchRecord = $searchRecord;
 
-        $page = $this->executeWithRateLimit(fn (NetSuiteService $service) => $service->search($request))
-            ->searchResult;
+        // The preference rides on the service's SOAP headers, so the searchMoreWithId pages keep it too.
+        $page = $this->executeWithRateLimit(function (NetSuiteService $service) use ($request) {
+            $service->setSearchPreferences(pageSize: self::SEARCH_PAGE_SIZE);
+
+            return $service->search($request);
+        })->searchResult;
         $results = $this->pageResults($page);
         $searchId = $page->searchId ?? null;
         $totalPages = (int) ($page->totalPages ?? 1);
@@ -164,7 +176,7 @@ class Client
 
                 if ($lock->get()) {
                     try {
-                        $result = $operation($this->getService());
+                        $result = $this->withRequestTimeout($operation);
                         $lock->forceRelease();
 
                         return $result;
@@ -197,6 +209,23 @@ class Client
         throw new ValidationException(
             "NetSuite rate limit: Could not acquire API slot after {$this->maxRetries} attempts. Check for stale locks in Redis with key: {$lockKey}"
         );
+    }
+
+    /**
+     * SoapClient has no read timeout of its own: it waits default_socket_timeout (60s) for the response
+     * headers, then fails with "Error Fetching http headers". A large search can take NetSuite longer.
+     */
+    protected function withRequestTimeout(Closure $operation): mixed
+    {
+        $previous = ini_set('default_socket_timeout', (string) $this->requestTimeoutSeconds);
+
+        try {
+            return $operation($this->getService());
+        } finally {
+            if ($previous !== false) {
+                ini_set('default_socket_timeout', $previous);
+            }
+        }
     }
 
     protected function getLockKey(): string

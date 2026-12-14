@@ -31,6 +31,7 @@ enum IntegrationImportState {
     RUNNING @enum(value: "running")
     COMPLETED @enum(value: "completed")
     FAILED @enum(value: "failed")
+    CANCELLED @enum(value: "cancelled")
 }
 
 type IntegrationImportRun {
@@ -70,4 +71,8 @@ extend type Mutation @guard {
     "Queues the import and answers with the run in QUEUED."
     integrationImport(integration_company_id: ID!, entity: String!, options: Mixed): IntegrationImportRun!
         @field(resolver: "App\\GraphQL\\Workflow\\Mutations\\Integrations\\IntegrationImportMutation@import")
+
+    "Stops the running import of that entity after the chunk in progress. Records already imported stay."
+    cancelIntegrationImport(integration_company_id: ID!, entity: String!): IntegrationImportRun!
+        @field(resolver: "App\\GraphQL\\Workflow\\Mutations\\Integrations\\IntegrationImportMutation@cancel")
 }

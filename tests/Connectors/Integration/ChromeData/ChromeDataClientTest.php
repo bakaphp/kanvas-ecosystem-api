@@ -7,10 +7,15 @@ namespace Tests\Connectors\Integration\ChromeData;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\ChromeData\Client;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
+use Kanvas\Connectors\ChromeData\Exceptions\ChromeDataApiException;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
+use ReflectionClass;
 use SoapClient;
+use SoapFault;
 use Tests\TestCase;
 
+#[Group('serial')]
 final class ChromeDataClientTest extends TestCase
 {
     protected function tearDown(): void
@@ -105,6 +110,29 @@ final class ChromeDataClientTest extends TestCase
         $this->assertEquals(2026, $result->modelYear);
         $this->assertEquals('Mitsubishi', $result->bestMakeName);
         $this->assertEquals('Outlander Sport', $result->bestModelName);
+    }
+
+    public function testAVinChromeDataRefusesIsAChromeDataApiException(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::ACCOUNT_NUMBER->value, 'test_account');
+        $app->set(ConfigurationEnum::ACCOUNT_SECRET->value, 'test_secret');
+
+        $mockSoapClient = Mockery::mock(SoapClient::class);
+        $mockSoapClient->shouldReceive('__soapCall')
+            ->once()
+            ->andThrow(new SoapFault('Client', 'VIN not included in supported locales (US,CA)'));
+
+        $client = new Client($app);
+        $property = new ReflectionClass($client)->getProperty('client');
+        $property->setValue($client, $mockSoapClient);
+
+        $this->expectException(ChromeDataApiException::class);
+        $this->expectExceptionMessage(
+            'ChromeData API error (describeVehicle): VIN not included in supported locales (US,CA)'
+        );
+
+        $client->describeVehicleByVin('1D8HB58T59F716445');
     }
 
     public function testGetModelYears(): void

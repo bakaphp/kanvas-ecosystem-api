@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Guild\Integration;
 
+use Illuminate\Support\Facades\Bus;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Concerns\ManagesPeopleContacts;
 use Kanvas\Guild\Customers\DataTransferObject\Contact as ContactData;
@@ -11,11 +12,15 @@ use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\NervousSystem\Ledger\Jobs\AppendToLedgerJob;
 use Spatie\LaravelData\DataCollection;
+use Tests\Guild\Concerns\OpensConversationChannels;
 use Tests\TestCase;
 
 final class PeopleContactSyncTest extends TestCase
 {
+    use OpensConversationChannels;
+
     /**
      * Third-party syncs send the same phone in a different format every time
      * (country code, punctuation). The contact must be matched on its canonical
@@ -154,6 +159,90 @@ final class PeopleContactSyncTest extends TestCase
 
         $this->assertCount(4, $contacts, 'the new number is appended, nothing is evicted');
         $this->assertTrue($contacts->contains('value', '2025550199'));
+    }
+
+    /**
+     * A contact row has no app or company of its own, so its ledger events are filed under its
+     * person's.
+     */
+    public function testAContactIsOnTheLedgerUnderItsPersonsAppAndCompany(): void
+    {
+        $people = $this->createPersonWithContacts();
+        Bus::fake([AppendToLedgerJob::class]);
+
+        $contact = $people->addEmail('ledger.' . uniqid() . '@example.com', 0, 50);
+
+        Bus::assertDispatched(
+            AppendToLedgerJob::class,
+            fn (AppendToLedgerJob $job): bool => $job->eventType === 'created'
+                && $job->sourceEntityType === Contact::class
+                && $job->sourceEntityId === (int) $contact->getKey()
+                && (int) $job->app->getId() === (int) $people->apps_id
+                && (int) $job->company?->getId() === (int) $people->companies_id
+                && $job->sourceDomain === 'Guild',
+        );
+    }
+
+    /**
+     * A sync that leaves an address out removes it, and the ledger says which one and who ran it.
+     */
+    public function testASyncThatDropsAContactRecordsTheRemoval(): void
+    {
+        $people = $this->createPersonWithContacts();
+        $email = $people->contacts()
+            ->where('contacts_types_id', ContactTypeEnum::EMAIL->value)
+            ->firstOrFail();
+        Bus::fake([AppendToLedgerJob::class]);
+
+        $this->syncWith($people, [
+            new ContactData(value: '2025550111', contacts_types_id: ContactTypeEnum::PHONE->value, weight: 100),
+            new ContactData(value: '2025550122', contacts_types_id: ContactTypeEnum::CELLPHONE->value, weight: 3),
+        ]);
+
+        $this->assertSame(1, (int) Contact::withTrashed()->findOrFail($email->getKey())->is_deleted);
+        Bus::assertDispatched(
+            AppendToLedgerJob::class,
+            fn (AppendToLedgerJob $job): bool => $job->eventType === 'deleted'
+                && $job->sourceEntityType === Contact::class
+                && $job->sourceEntityId === (int) $email->getKey()
+                && ($job->payload['attributes']['value'] ?? null) === 'test.contact@example.com'
+                && $job->actorType === 'User'
+                && $job->actorId === (int) auth()->id(),
+        );
+        Bus::assertNotDispatched(
+            AppendToLedgerJob::class,
+            fn (AppendToLedgerJob $job): bool => $job->eventType === 'deleted'
+                && $job->sourceEntityId !== (int) $email->getKey(),
+        );
+    }
+
+    /**
+     * A CRM update that no longer carries the email removes the contact, and the email channel must
+     * stop being offered for a reply while its messages stay.
+     */
+    public function testASyncThatDropsAnEmailHidesItsChannel(): void
+    {
+        $people = $this->createPersonWithContacts();
+        $email = 'sync-hides-' . bin2hex(random_bytes(6)) . '@example.com';
+        $people->addEmail($email, 0, 100);
+
+        $channel = $this->openConversationChannel($people, 'email', $email);
+
+        $this->syncWith($people, [
+            new ContactData(value: '2025550111', contacts_types_id: ContactTypeEnum::PHONE->value, weight: 100),
+            new ContactData(value: '2025550122', contacts_types_id: ContactTypeEnum::CELLPHONE->value, weight: 3),
+        ]);
+
+        $channel->refresh();
+        $this->assertFalse($channel->is_public);
+        $this->assertSame(0, (int) $channel->is_deleted);
+
+        $this->syncWith($people, [
+            new ContactData(value: $email, contacts_types_id: ContactTypeEnum::EMAIL->value, weight: 100),
+            new ContactData(value: '2025550111', contacts_types_id: ContactTypeEnum::PHONE->value, weight: 100),
+        ]);
+
+        $this->assertTrue($channel->fresh()->is_public, 'the email is back in the next update');
     }
 
     private function syncWith(People $people, array $contacts, bool $merge = false): void

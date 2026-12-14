@@ -118,6 +118,45 @@ final class IntegrationImportGraphQLTest extends TestCase
         $this->assertSame([], $status->json('data.integrationImportStatus.errors'));
     }
 
+    public function testCancelStopsTheRunAndStatusReportsIt(): void
+    {
+        $row = $this->createIntegrationRows();
+        $this->moveToCurrentCompany($row);
+        $this->importMutation($row, 'plain');
+
+        $this->cancelMutation($row, 'plain')
+            ->assertJsonPath('data.cancelIntegrationImport.status', 'CANCELLED');
+
+        $this->graphQL('
+            query($id: ID!) {
+                integrationImportStatus(integration_company_id: $id, entity: "plain") { status }
+            }
+        ', ['id' => $row->getId()])
+            ->assertJsonPath('data.integrationImportStatus.status', 'CANCELLED');
+
+        $this->cancelMutation($row, 'plain')
+            ->assertJsonPath('errors.0.message', 'There is no plain import in progress.');
+    }
+
+    public function testCancelOfAnotherCompanysIntegrationIsNotFound(): void
+    {
+        $row = $this->createIntegrationRows();
+        $run = IntegrationImport::create([
+            'apps_id' => $row->apps_id,
+            'companies_id' => $row->companies_id,
+            'integrations_id' => $row->integrations_id,
+            'integrations_companies_id' => $row->getId(),
+            'users_id' => auth()->id(),
+            'entity' => 'plain',
+            'status' => IntegrationImportStatusEnum::RUNNING,
+        ]);
+        $this->actingAs($this->createUser(), 'api');
+
+        $this->cancelMutation($row, 'plain')
+            ->assertJsonPath('errors.0.message', 'Integration not found.');
+        $this->assertSame(IntegrationImportStatusEnum::RUNNING, $run->fresh()->status);
+    }
+
     public function testStatusIsNullWhenNothingWasImported(): void
     {
         $row = $this->createIntegrationRows();
@@ -255,6 +294,15 @@ final class IntegrationImportGraphQLTest extends TestCase
         return $this->graphQL('
             mutation($id: ID!, $entity: String!) {
                 integrationImport(integration_company_id: $id, entity: $entity) { ' . self::RUN_FIELDS . ' }
+            }
+        ', ['id' => $row->getId(), 'entity' => $entity]);
+    }
+
+    private function cancelMutation(IntegrationsCompany $row, string $entity)
+    {
+        return $this->graphQL('
+            mutation($id: ID!, $entity: String!) {
+                cancelIntegrationImport(integration_company_id: $id, entity: $entity) { entity status }
             }
         ', ['id' => $row->getId(), 'entity' => $entity]);
     }

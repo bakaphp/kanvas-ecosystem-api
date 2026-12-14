@@ -13,11 +13,46 @@ trait GuardsAdminForTool
 {
     protected ?Users $requestingUser = null;
 
+    /** See forUnidentifiedRequester(). */
+    protected bool $requesterUnidentified = false;
+
     public function forRequestingUser(?Users $user): static
     {
         $this->requestingUser = $user;
+        $this->requesterUnidentified = false;
 
         return $this;
+    }
+
+    /**
+     * Nobody identified is asking: a voice call from a number that is no staff member's, an outbound
+     * call, an agent that doesn't recognize staff by phone. The tool's context user there is the
+     * agent's own (usually admin) AI user, so falling back to it would let any caller pass an admin
+     * check. Admin checks then evaluate nobody, and deny.
+     */
+    public function forUnidentifiedRequester(): static
+    {
+        $this->requestingUser = null;
+        $this->requesterUnidentified = true;
+
+        return $this;
+    }
+
+    /**
+     * Who admin checks evaluate: the requesting human, else the tool's context user, unless the
+     * surface said nobody identified is asking.
+     */
+    protected function guardedActor(): ?Users
+    {
+        if ($this->requestingUser instanceof Users) {
+            return $this->requestingUser;
+        }
+        if ($this->requesterUnidentified) {
+            return null;
+        }
+        $user = $this->user ?? null;
+
+        return $user instanceof Users ? $user : null;
     }
 
     /**
@@ -80,7 +115,7 @@ trait GuardsAdminForTool
      */
     protected function requireAdminOrError(): ?array
     {
-        $actor = $this->requestingUser ?? ($this->user ?? null);
+        $actor = $this->guardedActor();
 
         if ($actor instanceof Users && ($actor->isAdmin() || $this->holdsRequiredAbility($actor))) {
             return null;

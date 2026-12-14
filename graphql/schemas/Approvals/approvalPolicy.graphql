@@ -11,6 +11,8 @@ type ApprovalPolicy {
     reject_policy: String!
     fallback_resolver: String
     fallback_config: Mixed
+    "The people asked when no step resolves anyone, when the fallback is a fixed list (explicit_users); empty otherwise."
+    fallback_approvers: [User!]! @method(name: "fallbackApprovers")
     notify: String!
     expires_after_hours: Int
     allow_authority_override: Boolean!
@@ -57,6 +59,11 @@ extend type Mutation @guardByAdmin {
     updateApprovalPolicy(id: ID!, input: ApprovalPolicyInput!): ApprovalPolicy!
         @field(
             resolver: "App\\GraphQL\\Approvals\\Mutations\\ApprovalPolicyMutation@update"
+        )
+    "Sets the fixed list of people a policy falls back to: for the Scribe invoice and bill policies, everyone whose customer or vendor has no approver of their own. Each must belong to the company. Replaces the list."
+    setApprovalPolicyApprovers(id: ID!, users_id: [ID!]!): ApprovalPolicy!
+        @field(
+            resolver: "App\\GraphQL\\Approvals\\Mutations\\ApprovalPolicyMutation@setApprovers"
         )
     deleteApprovalPolicy(id: ID!): Boolean!
         @field(

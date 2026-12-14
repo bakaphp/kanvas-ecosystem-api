@@ -19,6 +19,7 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Payments\Actions\CreatePaymentAction;
 use Kanvas\Souk\Payments\Actions\EnforceCardVelocityLimitAction;
 use Kanvas\Souk\Payments\Actions\MakePaymentIntentAction;
+use Kanvas\Souk\Payments\DataTransferObject\PaymentFailure;
 use Kanvas\Souk\Payments\Enums\PaymentMethodTypesEnum;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Souk\Payments\Models\Payments;
@@ -250,7 +251,7 @@ class PaymentMutation
 
             throw new ValidationException($e->getUserMessage());
         } catch (Throwable $e) {
-            $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
+            $this->failUnexpectedly($payment, 'setup', $e);
 
             throw new ValidationException('Error initiating payer authentication: ' . $e->getMessage());
         }
@@ -367,7 +368,7 @@ class PaymentMutation
                 'data' => [],
             ];
         } catch (Throwable $e) {
-            $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
+            $this->failUnexpectedly($payment, 'enrollment', $e);
 
             return [
                 'status' => 'error',
@@ -480,7 +481,7 @@ class PaymentMutation
                 'data' => [],
             ];
         } catch (Throwable $e) {
-            $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
+            $this->failUnexpectedly($payment, 'validate_auth_result', $e);
 
             return [
                 'status' => 'error',
@@ -674,6 +675,22 @@ class PaymentMutation
                 'message' => 'Error reversing payment: ' . $e->getMessage(),
             ];
         }
+    }
+
+    private function failUnexpectedly(Payments $payment, string $stage, Throwable $e): void
+    {
+        report($e);
+
+        $payment->update(['status' => PaymentStatusEnum::FAILED->value]);
+        $payment->addLog(
+            'payment_error',
+            [
+                'order_id' => $payment->payable_id,
+                'stage' => $stage,
+                'error' => $e->getMessage(),
+            ],
+            PaymentFailure::fromThrowable($e)
+        );
     }
 
     private function logLegacyPortalUsage(string $mutation, array $request): void

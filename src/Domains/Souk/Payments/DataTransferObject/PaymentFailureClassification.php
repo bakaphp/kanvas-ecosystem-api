@@ -12,6 +12,8 @@ class PaymentFailureClassification
 {
     public const string AUTHORIZED_EVENT = 'payment_authorized';
 
+    public const string INITIATED_EVENT = 'payment_initiated';
+
     public function __construct(
         public readonly PaymentFailureSourceEnum $source,
         public readonly PaymentFailureReasonEnum $reason,
@@ -42,8 +44,21 @@ class PaymentFailureClassification
         );
     }
 
+    public static function setupNotRecorded(): self
+    {
+        return new self(
+            PaymentFailureSourceEnum::UNKNOWN,
+            PaymentFailureReasonEnum::SETUP_NOT_RECORDED,
+            PaymentFailureStepEnum::SETUP
+        );
+    }
+
     public static function inferredFromLastEvent(?string $eventType): self
     {
-        return $eventType === self::AUTHORIZED_EVENT ? self::postAuthorization() : self::unclassified();
+        return match ($eventType) {
+            self::AUTHORIZED_EVENT => self::postAuthorization(),
+            self::INITIATED_EVENT => self::setupNotRecorded(),
+            default => self::unclassified(),
+        };
     }
 }

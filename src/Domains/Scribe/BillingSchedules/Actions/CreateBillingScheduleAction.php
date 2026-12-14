@@ -44,13 +44,14 @@ class CreateBillingScheduleAction
         $schedule->name = $this->data->name;
         $schedule->currency = $this->data->currency;
         $schedule->cadence = $this->data->cadence;
-        $schedule->anchor_day = $this->data->anchor_day;
+        $schedule->anchor_day = $this->data->anchor_day ?? $this->data->start_date->day;
         $schedule->start_date = $this->data->start_date;
         $schedule->end_date = $this->data->end_date;
         $schedule->next_run_at = $this->data->firstRunDate();
         $schedule->net_terms_days = $this->data->net_terms_days;
         $schedule->notes = $this->data->notes;
         $schedule->source_quote_id = $this->data->sourceQuote?->getId();
+        $schedule->source_invoice_id = $this->data->sourceInvoice?->getId();
         $schedule->source_key = $this->data->source_key;
         $schedule->status = $this->data->status;
         DB::connection('accounting')->transaction(function () use ($schedule): void {

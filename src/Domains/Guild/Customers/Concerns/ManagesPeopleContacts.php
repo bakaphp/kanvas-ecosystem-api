@@ -210,10 +210,10 @@ trait ManagesPeopleContacts
             return;
         }
 
-        if (! empty($keepIds)) {
-            $people->contacts()->whereNotIn('id', $keepIds)->delete();
-        } else {
-            $people->contacts()->delete();
+        // One by one: a query-level delete fires no model event, and the ledger, the search index and
+        // the channel's visibility all hear of a removed email or phone through one.
+        foreach ($people->contacts()->whereNotIn('id', $keepIds)->get() as $removed) {
+            $removed->delete();
         }
     }
 }

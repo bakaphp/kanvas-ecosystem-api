@@ -95,6 +95,7 @@ class SendBatchMessageToolTest extends TestCase
         );
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('noop', $result['outcome']);
         $this->assertSame(0, Campaign::query()->where('companies_id', $company->getId())->count());
         Queue::assertNotPushed(ProcessLeadCampaignJob::class);
     }
@@ -108,5 +109,6 @@ class SendBatchMessageToolTest extends TestCase
         );
 
         $this->assertSame('error', $result['status']);
+        $this->assertSame('invalid_args', $result['outcome']);
     }
 }

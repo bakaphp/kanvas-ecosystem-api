@@ -7,6 +7,7 @@ namespace App\GraphQL\Communication\Mutations;
 use App\GraphQL\Communication\Presenters\CommunicationPresenter;
 use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Communication\Communication;
+use Kanvas\Communication\Connections\Actions\MakeConnectionDefaultAction;
 use Kanvas\Communication\Connections\Actions\SetConnectionEnabledAction;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Actions\RetryDeliveryAction;
@@ -65,17 +66,35 @@ class CommunicationMutation
 
     public function connectionEnabled(mixed $root, array $request): array
     {
-        $ctx = $this->actingContext();
-
-        $connection = Connection::getByIdFromCompanyApp((int) $request['id'], $ctx->company, $ctx->app);
-
-        // Disconnected rows are history, not something to switch on or off.
-        if (! $connection->isLive()) {
-            throw new ModelNotFoundException('Connection not found for this company.');
-        }
+        $connection = $this->liveConnection((int) $request['id']);
 
         return CommunicationPresenter::connection(
             new SetConnectionEnabledAction($connection, (bool) $request['enabled'])->execute()
         );
+    }
+
+    public function connectionDefault(mixed $root, array $request): array
+    {
+        $connection = $this->liveConnection((int) $request['id']);
+
+        new MakeConnectionDefaultAction($connection)->execute();
+
+        return CommunicationPresenter::connection($connection);
+    }
+
+    /**
+     * Disconnected rows are history, not something to switch on or off or send through.
+     */
+    private function liveConnection(int $id): Connection
+    {
+        $ctx = $this->actingContext();
+
+        $connection = Connection::getByIdFromCompanyApp($id, $ctx->company, $ctx->app);
+
+        if (! $connection->isLive()) {
+            throw new ModelNotFoundException('Connection not found for this company.');
+        }
+
+        return $connection;
     }
 }

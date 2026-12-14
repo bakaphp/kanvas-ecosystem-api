@@ -11,11 +11,14 @@ use Kanvas\Connectors\NetSuite\Client;
 use Kanvas\Connectors\NetSuite\Concerns\NormalizesImportIds;
 use NetSuite\Classes\InventoryItem;
 use NetSuite\Classes\ItemSearch;
+use NetSuite\Classes\ItemSearchAdvanced;
 use NetSuite\Classes\ItemSearchBasic;
 use NetSuite\Classes\ItemSearchRow;
+use NetSuite\Classes\ItemSearchRowBasic;
 use NetSuite\Classes\ItemType;
 use NetSuite\Classes\RecordType;
 use NetSuite\Classes\SearchBooleanField;
+use NetSuite\Classes\SearchColumnStringField;
 use NetSuite\Classes\SearchEnumMultiSelectField;
 use NetSuite\Classes\SearchEnumMultiSelectFieldOperator;
 use NetSuite\Classes\SearchRequest;
@@ -38,8 +41,9 @@ class NetSuiteProductService
     /**
      * The item number of every active inventory item, or only of those the given locations carry.
      * Only inventory items: getProductById() reads that record type, so a kit or service item
-     * listed here could never be pulled. A basic search answers one record per item even when it
-     * is carried at several of the locations.
+     * listed here could never be pulled. Only the item number column is asked for: a page of whole
+     * item records can outlast the SOAP read timeout. An item carried at several of the locations
+     * may come back once per location; uniqueIds() folds those.
      *
      * @param list<string> $locationIds
      * @return list<string>
@@ -53,15 +57,21 @@ class NetSuiteProductService
         $basic->type->operator = SearchEnumMultiSelectFieldOperator::anyOf;
         $basic->type->searchValue = [ItemType::_inventoryItem];
 
-        $search = new ItemSearch();
-        $search->basic = $basic;
+        $criteria = new ItemSearch();
+        $criteria->basic = $basic;
 
         if ($locationIds !== []) {
-            $search->inventoryLocationJoin = NetSuiteLocationService::joinFilter($locationIds);
+            $criteria->inventoryLocationJoin = NetSuiteLocationService::joinFilter($locationIds);
         }
 
+        $search = new ItemSearchAdvanced();
+        $search->criteria = $criteria;
+        $search->columns = new ItemSearchRow();
+        $search->columns->basic = new ItemSearchRowBasic();
+        $search->columns->basic->itemId = [new SearchColumnStringField()];
+
         return $this->uniqueIds(array_map(
-            fn (object $item) => $item->itemId ?? null,
+            fn (object $row) => $row->basic->itemId[0]->searchValue ?? null,
             $this->client->searchAll($search)
         ));
     }

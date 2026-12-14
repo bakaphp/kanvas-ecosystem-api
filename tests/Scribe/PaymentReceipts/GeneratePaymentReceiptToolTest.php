@@ -7,6 +7,7 @@ namespace Tests\Scribe\PaymentReceipts;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ApplyArPaymentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\GeneratePaymentReceiptTool;
 use Kanvas\Scribe\Invoices\Models\Invoice;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\PaymentReceipts\Services\PaymentReceiptPdfService;
 use Kanvas\Scribe\Payments\Enums\PaymentStatusEnum;
@@ -26,6 +27,9 @@ final class GeneratePaymentReceiptToolTest extends ScribeTestCase
 
         $result = $this->tool()->__invoke(
             payment_id: $paymentId,
+            receiving_bank: 'Banco BHD',
+            transfer_scope: 'International',
+            received_by: 'Test Receiver',
             payer_bank: 'Test Bank',
             instrument_number: '9001',
             instrument_date: '2026-11-20',
@@ -38,6 +42,9 @@ final class GeneratePaymentReceiptToolTest extends ScribeTestCase
 
         $receipt = PaymentReceipt::query()->findOrFail($result['receipt_id']);
         $this->assertSame('Test Bank', $receipt->payer_bank);
+        $this->assertSame('Banco BHD', $receipt->receiving_bank);
+        $this->assertSame(TransferScopeEnum::INTERNATIONAL, $receipt->transfer_scope);
+        $this->assertSame('Test Receiver', $receipt->received_by);
         $this->assertNotNull($receipt->getFileByName(PaymentReceiptPdfService::FIELD_NAME));
     }
 
@@ -47,11 +54,45 @@ final class GeneratePaymentReceiptToolTest extends ScribeTestCase
 
         [, $paymentId] = $this->appliedPayment('Repeat Tool Customer', 120.0);
 
-        $first = $this->tool()->__invoke(payment_id: $paymentId);
+        $first = $this->tool()->__invoke(
+            payment_id: $paymentId,
+            receiving_bank: 'Banco BHD',
+            transfer_scope: 'national',
+        );
         $again = $this->tool()->__invoke(payment_id: $paymentId);
 
         $this->assertSame($first['receipt_id'], $again['receipt_id']);
         $this->assertSame($first['filesystem_id'], $again['filesystem_id']);
+    }
+
+    public function test_a_transfer_with_no_national_or_international_is_refused_so_the_agent_asks_for_it(): void
+    {
+        [, $paymentId] = $this->appliedPayment('No Scope Tool Customer', 60.0);
+
+        $missing = $this->tool()->__invoke(payment_id: $paymentId, receiving_bank: 'Banco BHD');
+        $invalid = $this->tool()->__invoke(
+            payment_id: $paymentId,
+            receiving_bank: 'Banco BHD',
+            transfer_scope: 'overseas',
+        );
+
+        $this->assertFalse($missing['generated']);
+        $this->assertStringContainsString('national or international', $missing['message']);
+        $this->assertFalse($invalid['generated']);
+        $this->assertSame('invalid_transfer_scope', $invalid['reason']);
+        $this->assertFalse(PaymentReceipt::query()->where('payment_id', $paymentId)->exists());
+    }
+
+    public function test_a_receipt_with_no_receiving_bank_is_refused_so_the_agent_asks_for_it(): void
+    {
+        [, $paymentId] = $this->appliedPayment('No Bank Tool Customer', 60.0);
+
+        $result = $this->tool()->__invoke(payment_id: $paymentId);
+
+        $this->assertFalse($result['generated']);
+        $this->assertSame('not_receivable', $result['reason']);
+        $this->assertStringContainsString('ask which bank', $result['message']);
+        $this->assertFalse(PaymentReceipt::query()->where('payment_id', $paymentId)->exists());
     }
 
     public function test_a_payment_that_is_not_confirmed_is_refused_with_the_reason(): void
@@ -70,7 +111,12 @@ final class GeneratePaymentReceiptToolTest extends ScribeTestCase
     {
         [, $paymentId] = $this->appliedPayment('Bad Date Tool Customer', 75.0);
 
-        $result = $this->tool()->__invoke(payment_id: $paymentId, instrument_date: 'the day it cleared');
+        $result = $this->tool()->__invoke(
+            payment_id: $paymentId,
+            receiving_bank: 'Banco BHD',
+            transfer_scope: 'national',
+            instrument_date: 'the day it cleared',
+        );
 
         $this->assertFalse($result['generated']);
         $this->assertSame('invalid_instrument_date', $result['reason']);

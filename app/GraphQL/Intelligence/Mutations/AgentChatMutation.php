@@ -172,7 +172,15 @@ class AgentChatMutation
             $attachments,
         );
 
-        if ($this->shouldRunAsync($input, $app)) {
+        // A request for a stream this agent or this server cannot give is answered as if never asked:
+        // queueing it anyway would leave a client with no broadcaster waiting for a reply forever. A sync
+        // queue runs the job inline, so the stream would be over before the client learns the channel.
+        $streaming = ! empty($input['stream'])
+            && config('queue.default') !== 'sync'
+            && $agent->streamsReplies()
+            && AgentChatBroadcastChannel::streamFor($agent, $session->uuid) !== null;
+
+        if ($streaming || $this->shouldRunAsync($input, $app)) {
             ProcessAgentChatTurnJob::dispatch(
                 app: $app,
                 agent: $agent,
@@ -183,6 +191,7 @@ class AgentChatMutation
                 documents: $mergedFiles,
                 attachmentIds: array_map(static fn (Filesystem $file): int => $file->getId(), $attachments),
                 currentLeadId: $currentLead?->getId(),
+                streams: $streaming,
             );
 
             return [
@@ -192,6 +201,7 @@ class AgentChatMutation
                 'channel' => $session->channel,
                 'status' => AgentChatStatusEnum::PENDING->value,
                 'broadcast_channel' => AgentChatBroadcastChannel::nameFor($agent, $session->uuid),
+                'streaming' => $streaming,
             ];
         }
 
@@ -225,6 +235,7 @@ class AgentChatMutation
             'channel' => $reply->channels()->first(),
             'status' => AgentChatStatusEnum::COMPLETED->value,
             'broadcast_channel' => AgentChatBroadcastChannel::nameFor($agent, $session->uuid),
+            'streaming' => false,
         ];
     }
 

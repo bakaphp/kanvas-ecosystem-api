@@ -4,12 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
-use Baka\Support\Str;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 
 /**
  * A turn can run for many minutes (a build, a test suite, an app launch) with nothing reaching the chat
@@ -53,14 +52,7 @@ class PostCodingChatProgressAction
             return null;
         }
 
-        $update = '⏳ Still working · ' . $minute . ' min'
-            . ($this->tick->activity !== null ? ' · ' . $this->tick->activity : '');
-
-        $note = trim((string) Arr::last($this->tick->narration));
-
-        if ($note !== '') {
-            $update .= "\n\n> " . Str::limit(str_replace("\n", ' ', $note), 300);
-        }
+        $update = RunningTurnStatus::progressLine($minute, $this->tick);
 
         new PostCodingChatMessageAction($this->session, $update)->execute();
 

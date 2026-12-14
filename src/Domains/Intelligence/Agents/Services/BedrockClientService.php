@@ -16,6 +16,12 @@ class BedrockClientService
     public const string DEFAULT_MODEL = 'global.anthropic.claude-haiku-5-5';
     public const string DEFAULT_FALLBACK_MODEL = 'global.amazon.nova-2-lite-v1:0';
 
+    /**
+     * What reads a document line by line: the cheaper models leave lines out of a long PO with no error. The
+     * counts are in `src/Domains/Scribe/CLAUDE.md` ("The two company inboxes").
+     */
+    public const string DOCUMENT_READ_MODEL = 'global.anthropic.claude-sonnet-5-5';
+
     public static function make(string $key, ?string $region = null): BedrockRuntimeClient
     {
         return new BedrockRuntimeClient([

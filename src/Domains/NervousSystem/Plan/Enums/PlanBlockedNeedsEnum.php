@@ -11,6 +11,8 @@ namespace Kanvas\NervousSystem\Plan\Enums;
  * belongs in the conversation where the work was asked for; that is the one a person wants and can act
  * on. A block the ORGANISATION has to clear — a missing tool, an integration nobody connected, a
  * permission — is the PM's to route, and reaches a person as the project digest rather than a ping.
+ * A plan an agent created from a person's conversation is the exception: that person waits there, so
+ * any block reaches them, answered by the agent they asked (`Plan::isAwaitedInAConversation()`).
  *
  * Classifying it is the blocking agent's judgment and it will sometimes be wrong. Wrong in the quiet
  * direction is recoverable (the heartbeat still sees a blocked plan); wrong in the loud direction is

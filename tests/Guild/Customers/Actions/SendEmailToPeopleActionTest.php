@@ -122,9 +122,19 @@ final class SendEmailToPeopleActionTest extends TestCase
         );
     }
 
-    public function testAnAgentGrantedSigningSignsWithTheOwnersSignatureForThePeoplesCompany(): void
+    public function testAnAgentGrantedSigningSignsAsTheOwnerFromThePeoplesCompanysData(): void
     {
-        $this->assertStringContainsString('Company Owner', (string) $this->sentSignature(agentSigns: true));
+        $signature = (string) $this->sentSignature(agentSigns: true);
+
+        $this->assertStringContainsString(e(auth()->user()->fullName()), $signature);
+        $this->assertStringNotContainsString('Company Owner', $signature);
+    }
+
+    public function testAnAgentGrantedSigningFallsToTheOwnersSavedSignatureWhereTheCompanyHasNothingOfItsOwn(): void
+    {
+        $signature = (string) $this->sentSignature(agentSigns: true, companyHasOwnData: false);
+
+        $this->assertStringContainsString('Company Owner', $signature);
     }
 
     public function testAnAgentWithoutTheSigningGrantSendsUnsignedEvenWhenTheOwnerHasOne(): void
@@ -200,10 +210,18 @@ final class SendEmailToPeopleActionTest extends TestCase
     /**
      * @return string|null the user signature the email carried, null when unsigned
      */
-    private function sentSignature(bool $agentSigns): ?string
+    private function sentSignature(bool $agentSigns, bool $companyHasOwnData = true): ?string
     {
         Notification::fake();
-        $company = Companies::factory()->create();
+        $company = Companies::factory()->create($companyHasOwnData ? ['phone' => '207-555-0100'] : [
+            'address' => null,
+            'address_2' => null,
+            'city' => null,
+            'state' => null,
+            'zip' => null,
+            'phone' => null,
+            'website' => null,
+        ]);
         $owner = auth()->user();
         $owner->set(UserEmailSignature::companySettingKey($company), ['append' => true, 'text' => "Company Owner\nDirector"]);
 

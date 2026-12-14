@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Exceptions\ApprovalRequiredException;
 use Kanvas\Approvals\Services\ApprovalOriginService;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\PresentsInvoiceTerms;
@@ -21,6 +22,7 @@ use Kanvas\Scribe\Approvals\Actions\ResolveApproverEmailAction;
 use Kanvas\Scribe\Approvals\Enums\OrganizationApproverCustomFieldEnum;
 use Kanvas\Scribe\Approvals\Traits\ReadsApprovalSourceFields;
 use Kanvas\Scribe\ElectronicInvoicing\Services\EcfIssuanceService;
+use Kanvas\Scribe\FxRates\Services\FxRateService;
 use Kanvas\Scribe\Invoices\Actions\CreateInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\IssueInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\SubmitInvoiceForApprovalAction;
@@ -231,6 +233,17 @@ class CreateArInvoiceTool extends Tool
             return $this->invoiceFromQuote($quote, $customerDisplayName);
         }
 
+        try {
+            $rateToLedger = new FxRateService()->rateToLedger(
+                $app,
+                $company,
+                $currency,
+                Carbon::today()
+            );
+        } catch (ValidationException $e) {
+            return ['created' => false, 'reason' => 'no_exchange_rate', 'message' => $e->getMessage()];
+        }
+
         $netTermsDays = $net_terms_days ?? PaymentTerm::defaultFor($app, $company)?->net_days;
 
         $invoice = new CreateInvoiceAction(
@@ -240,7 +253,7 @@ class CreateArInvoiceTool extends Tool
                 billable: $customer,
                 lines: new DataCollection(InvoiceLineData::class, $lineData),
                 currency: $currency,
-                fx_rate_to_base: 1.0,
+                fx_rate_to_base: $rateToLedger,
                 net_terms_days: $netTermsDays,
                 issued_date: Carbon::today(),
                 due_date: $netTermsDays !== null ? Carbon::today()->addDays($netTermsDays) : null,

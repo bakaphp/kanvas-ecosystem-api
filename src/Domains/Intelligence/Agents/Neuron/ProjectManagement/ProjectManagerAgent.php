@@ -41,8 +41,11 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SwitchProjectTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateAgentInstructionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemProjectTool;
@@ -57,6 +60,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Workflow\ListWorkflowOptionsTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Project\Models\Project;
 use Kanvas\NervousSystem\Project\Services\ProjectContextService;
+use Kanvas\NervousSystem\Project\Support\ConversationProject;
 use NeuronAI\Chat\History\MessageStoreInterface;
 use Override;
 
@@ -329,7 +333,35 @@ class ProjectManagerAgent extends SystemUserAgent
             failing call.
             PROMPT;
 
-        return $base . $this->currentProjectGrounding() . $this->platformContextBlock();
+        return $base . $this->factoryGrounding() . $this->currentProjectGrounding() . $this->platformContextBlock();
+    }
+
+    /**
+     * The general staffing rules send a missing capability to capability_lookup, list_agents and hiring.
+     * Code is not a missing capability where the company has a factory: its builder writes it.
+     */
+    private function factoryGrounding(): string
+    {
+        if (! $this->companyHasFactory()) {
+            return '';
+        }
+
+        return <<<'PROMPT'
+
+
+            CODE IS THE FACTORY'S WORK. This company's apps are built by the factory's builder agents on the
+            factory Mac, and they write, test and land every change to an app's code. You never write code and
+            you hold no coding tool, so for an app's code never call capability_lookup, list_agents or
+            hire_agent, and never answer that you cannot change it. When the person asks for anything that
+            changes an app (code it, fix it, change this value, add that, do it), hand it over in that same turn:
+            - start_factory_fix for a change no ticket of the approved plan covers;
+            - start_factory_ticket for a ticket of the plan;
+            - start_factory_task to run, show or check an app without changing it.
+            Put the person's exact words and values in the request, with what earlier tasks found. A factory
+            task already on the board for the same problem (blocked, or with a run going) is no reason to wait
+            or to rewrite it: start the fix, and it waits its turn on the Mac. The builder never changes
+            kanvas-ecosystem-api; a change there is a backend gap for a person.
+            PROMPT;
     }
 
     private function currentProjectGrounding(): string
@@ -339,10 +371,10 @@ class ProjectManagerAgent extends SystemUserAgent
             return '';
         }
 
-        $project = $this->wakeProject($agent);
+        $project = $this->wakeProject($agent) ?? $this->conversationProject($agent);
 
-        // Off the wake path (a DM, an ad-hoc chat) a sole managed project is unambiguous; several means
-        // the human has to name one.
+        // Off the wake path (a DM, an ad-hoc chat) and before the person picked one, a sole managed project
+        // is unambiguous; several means the human has to name one.
         if ($project === null) {
             $projects = $this->managedProjects($agent);
 
@@ -374,16 +406,18 @@ class ProjectManagerAgent extends SystemUserAgent
             : null;
     }
 
+    /** The project the person picked for this conversation (`switch_project`), kept across its turns. */
+    private function conversationProject(Agent $agent): ?Project
+    {
+        return $this->session !== null ? ConversationProject::of($this->session, $agent) : null;
+    }
+
     /**
      * @return Collection<int, Project>
      */
     private function managedProjects(Agent $agent): Collection
     {
-        return Project::query()
-            ->where('agent_id', $agent->getId())
-            ->notDeleted()
-            ->orderBy('id')
-            ->get();
+        return Project::query()->managedBy($agent)->orderBy('id')->get();
     }
 
     /**
@@ -408,11 +442,12 @@ class ProjectManagerAgent extends SystemUserAgent
 
         return "\n\nYOU MANAGE SEVERAL PROJECTS AND THIS TURN DOES NOT NAME ONE. These are yours:\n"
             . $roster
-            . "\n\nWhen THIS message asks you to create, change, save or look up work, ask which project "
-            . 'they mean first, and pass that project_id to your tools. If the person already named one '
-            . 'earlier in this conversation, use that id. A message that asks for nothing (a thank-you, '
-            . 'an acknowledgement) needs no project: answer it briefly and do not ask. NEVER invent a '
-            . 'project, id, objective, plan or task, and never act on a project that is not in this list.';
+            . "\n\nWhen the person names one of them (\"check X\", \"let's work on X\"), call switch_project with "
+            . 'it: from then on this conversation works on that project. When THIS message asks you to create, '
+            . 'change, save or look up work and names no project, ask which one first. A message that asks for '
+            . 'nothing (a thank-you, an acknowledgement) needs no project: answer it briefly and do not ask. '
+            . 'NEVER invent a project, id, objective, plan or task, and never act on a project that is not in '
+            . 'this list.';
     }
 
     /**
@@ -449,6 +484,7 @@ class ProjectManagerAgent extends SystemUserAgent
             new AddOrganizationNoteTool(),
             new ReadOrganizationActivityTool(),
             new ListProjectsTool(),
+            new SwitchProjectTool($this->session),
             new ListAssignedWorkTool(),
             new ListNervousSystemPlansTool(),
             new UpdateNervousSystemProjectTool(),
@@ -486,7 +522,9 @@ class ProjectManagerAgent extends SystemUserAgent
             array_push($core, ...$this->addToolContext([
                 new StartAppKickoffTool($this->session),
                 new StartFactoryTicketTool($this->session),
+                new StartFactoryFixTool($this->session),
                 new StartFactoryReleaseTool($this->session),
+                new StartFactoryTaskTool($this->session),
             ]));
             // A factory step that stops on a permission or a question is asked in this conversation; the
             // check tool is where both answer tools read the ids from.
@@ -517,7 +555,7 @@ class ProjectManagerAgent extends SystemUserAgent
 
         // Opening a project is done FOR a human — the owner is who gets @mentioned when the board
         // can't move — so it keys on the human, not on the PM's own user.
-        $core[] = new CreateNervousSystemProjectTool($agent)
+        $core[] = new CreateNervousSystemProjectTool($agent, $this->session)
             ->withContext($app, $company, $requestingHuman ?? $user);
 
         // identityTools() (from SystemUserAgent) gives the PM who_is_user — correctly pointed at the

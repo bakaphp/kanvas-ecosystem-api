@@ -7,6 +7,7 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
 use Kanvas\NervousSystem\Plan\Actions\CreatePlanAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdatePlanAction;
@@ -122,6 +123,7 @@ class PlanBroadcastTest extends TestCase
         new UpdateTaskStatusAction(
             task: $task,
             newStatus: TaskStatusEnum::IN_PROGRESS,
+            worker: Agent::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create(),
         )->execute();
 
         Event::assertDispatched(

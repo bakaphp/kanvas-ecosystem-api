@@ -17,6 +17,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Capability\Approvals\SkillProposalPolicyService;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\NervousSystem\Models\BaseModel;
 use Override;
@@ -142,6 +143,37 @@ class Skill extends BaseModel
         return $query
             ->where($this->getTable() . '.apps_id', $agent->apps_id)
             ->whereIn($this->getTable() . '.companies_id', [0, $agent->companies_id]);
+    }
+
+    /** The company's copy first, so `first()` picks the override of an app-wide skill. */
+    public function scopeNamedFor(Builder $query, Agent $agent, string $name): Builder
+    {
+        return $query
+            ->availableTo($agent)
+            ->where($this->getTable() . '.name', $name)
+            ->orderByDesc($this->getTable() . '.companies_id');
+    }
+
+    /**
+     * Null when the agent may propose new text for this skill; otherwise why not, worded for the agent.
+     * A waiting proposal is checked first: a new skill's draft is inactive while it waits.
+     */
+    public function whyNotRevisableBy(Agent $agent): ?string
+    {
+        if ($this->pendingApproval(SkillProposalPolicyService::APPROVAL_TYPE) !== null) {
+            return "A proposal for the skill \"{$this->name}\" is already waiting for approval.";
+        }
+
+        if (! $this->is_active) {
+            return "A skill named \"{$this->name}\" exists but is switched off; an admin can edit and turn it on.";
+        }
+
+        if (! $this->isHeldBy($agent)) {
+            return "A skill named \"{$this->name}\" exists but is not assigned to this agent; "
+                . 'ask an admin to assign it.';
+        }
+
+        return null;
     }
 
     public function isAppWide(): bool

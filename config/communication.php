@@ -7,8 +7,11 @@ use Kanvas\Connectors\Google\Enums\ConfigurationEnum as GoogleConfigurationEnum;
 use Kanvas\Connectors\Mailgun\Handlers\MailgunHandler;
 use Kanvas\Connectors\Meta\Handlers\MetaWhatsAppHandler;
 use Kanvas\Connectors\RespondIO\Handlers\RespondIOHandler;
+use Kanvas\Connectors\Telnyx\Handlers\TelnyxHandler;
 use Kanvas\Connectors\Twilio\Handlers\TwilioHandlers;
 use Kanvas\Connectors\WaSender\Handlers\WaSenderHandler;
+use Kanvas\Scribe\Invoices\Models\Invoice;
+use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Social\Messages\Workflows\Activities\PrivatizeConversationMessageActivity;
 
 return [
@@ -18,6 +21,7 @@ return [
      */
     'providers' => [
         TwilioHandlers::class,
+        TelnyxHandler::class,
         MailgunHandler::class,
         MetaWhatsAppHandler::class,
         RespondIOHandler::class,
@@ -36,11 +40,21 @@ return [
     'opt_in' => [],
 
     /*
+     * Records a send can be about (`Tracking::$entity`), by the key reports name them with. A report
+     * filters by one of these keys, never by a class a caller names.
+     */
+    'report_entities' => [
+        'invoice' => Invoice::class,
+        'quote' => Quote::class,
+    ],
+
+    /*
      * Hours a provider can keep reporting on a message after its last event. Widening one on an
      * observed late event is a config change; narrowing one needs the evidence behind it revisited.
      */
     'retention' => [
         'twilio' => (int) env('COMMUNICATION_RETENTION_TWILIO_HOURS', 72),
+        'telnyx' => (int) env('COMMUNICATION_RETENTION_TELNYX_HOURS', 72),
         'mailgun' => (int) env('COMMUNICATION_RETENTION_MAILGUN_HOURS', 168),
         'meta' => (int) env('COMMUNICATION_RETENTION_META_HOURS', 168),
         'respondio' => (int) env('COMMUNICATION_RETENTION_RESPONDIO_HOURS', 168),

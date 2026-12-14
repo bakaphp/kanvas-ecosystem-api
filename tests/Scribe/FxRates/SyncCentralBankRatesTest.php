@@ -39,7 +39,7 @@ class SyncCentralBankRatesTest extends ScribeTestCase
         $this->assertSame('central_bank:bcrd', $rows->first()->source);
         $this->assertSame('sell', $rows->first()->metadata['type']);
 
-        // The bank and the local currency come from the Dominican regime; the rate type is always sell.
+        // The bank, the local currency and the rate type (sell by default) come from the regime, not the connector.
         Http::assertSent(fn (Request $request): bool => str_contains($request->url(), '/api/v1/central-bank/bcrd/latest')
             && $request['type'] === 'sell'
             && $request['target'] === 'DOP'

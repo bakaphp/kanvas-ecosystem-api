@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Guild\Campaigns;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -17,17 +18,21 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Templates\CreateTemplateTool;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Notifications\Support\UserEmailSignature;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use RuntimeException;
 use Tests\TestCase;
 use Tests\Traits\MakesAgents;
+use Tests\Traits\MakesTemplates;
 
 class ProcessLeadCampaignJobTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesTemplates;
     use MakesAgents;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'social', 'ecosystem', 'intelligence', 'workflow'];
@@ -137,9 +142,20 @@ class ProcessLeadCampaignJobTest extends TestCase
         Notification::assertNothingSent();
     }
 
-    public function testAnAgentGrantedSigningSignsLeadAndPeopleRecipientsWithTheManagersSignature(): void
+    public function testAnAgentGrantedSigningSignsLeadAndPeopleRecipientsAsTheManagerFromTheCompanysData(): void
     {
         $signatures = $this->runSignatureCampaign(agentSigns: true);
+
+        foreach (['signed-lead@example.com', 'signed-people@example.com'] as $recipient) {
+            $this->assertStringContainsString(e(auth()->user()->fullName()), $signatures[$recipient]);
+            $this->assertStringContainsString('207-555-0100', $signatures[$recipient]);
+            $this->assertStringNotContainsString('Campaign Manager', $signatures[$recipient]);
+        }
+    }
+
+    public function testACompanyWithNothingOfItsOwnSignsRecipientsWithTheSignatureTheManagerSaved(): void
+    {
+        $signatures = $this->runSignatureCampaign(agentSigns: true, companyHasOwnData: false);
 
         $this->assertStringContainsString('Campaign Manager', $signatures['signed-lead@example.com']);
         $this->assertStringContainsString('Campaign Manager', $signatures['signed-people@example.com']);
@@ -157,10 +173,18 @@ class ProcessLeadCampaignJobTest extends TestCase
      *
      * @return array<string, string> recipient => the user_signature its email carried
      */
-    private function runSignatureCampaign(bool $agentSigns): array
+    private function runSignatureCampaign(bool $agentSigns, bool $companyHasOwnData = true): array
     {
         Notification::fake();
-        $company = Companies::factory()->create();
+        $company = Companies::factory()->create($companyHasOwnData ? ['phone' => '207-555-0100'] : [
+            'address' => null,
+            'address_2' => null,
+            'city' => null,
+            'state' => null,
+            'zip' => null,
+            'phone' => null,
+            'website' => null,
+        ]);
         $manager = auth()->user();
         $manager->set(UserEmailSignature::companySettingKey($company), [
             'append' => true,
@@ -397,5 +421,200 @@ class ProcessLeadCampaignJobTest extends TestCase
             fn (Blank $notification, array $channels, object $notifiable): bool => $notification->pathAttachment === ['https://example.test/shared.pdf']
                 && $notifiable->routes['mail'] === 'shared-only@example.com'
         );
+    }
+
+    public function testACancelledCampaignSendsNothing(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $person = People::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $person->addEmail('cancelled-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $recipient = $this->addPeopleRecipient($campaign, $person);
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $recipient->refresh()->status);
+        Notification::assertNothingSent();
+    }
+
+    public function testTheCountsAreSavedEveryFiftyRecipientsWhileSending(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->campaignFor($company, 'email');
+        for ($i = 0; $i < 50; $i++) {
+            CampaignRecipient::pending($campaign, leadId: null, peopleId: null)->saveOrFail();
+        }
+
+        $saves = [];
+        Campaign::saved(function (Campaign $saved) use ($campaign, &$saves): void {
+            if ($saved->getId() === $campaign->getId()) {
+                $saves[] = [$saved->status, $saved->skipped_count];
+            }
+        });
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(
+            [
+                [CampaignStatusEnum::SENDING->value, 0],
+                [CampaignStatusEnum::SENDING->value, 50],
+                [CampaignStatusEnum::SENT->value, 50],
+            ],
+            $saves,
+        );
+    }
+
+    public function testALeadEmailIsRenderedInTheCampaignsTemplate(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $templateName = 'tpl-' . uniqid();
+        $created = new CreateTemplateTool()
+            ->withContext(app(Apps::class), $company, auth()->user())
+            ->__invoke(name: $templateName, html: '<p>{{ content }}</p>');
+        $this->assertTrue($created['success']);
+
+        $lead = Lead::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $lead->people->contacts()->delete();
+        $lead->people->addEmail('templated-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $campaign->template_name = $templateName;
+        $campaign->saveOrFail();
+        $this->addRecipient($campaign, $lead);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        Notification::assertSentOnDemand(
+            Blank::class,
+            fn (Blank $notification): bool => $notification->getTemplateName() === $templateName,
+        );
+    }
+
+    public function testAnImportantCampaignMarksItsLeadEmailsImportant(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $lead = Lead::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $lead->people->contacts()->delete();
+        $lead->people->addEmail('important-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $campaign->is_important = true;
+        $campaign->saveOrFail();
+        $this->addRecipient($campaign, $lead);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        Notification::assertSentOnDemand(
+            Blank::class,
+            fn (Blank $notification): bool => $notification->isImportant(),
+        );
+    }
+
+    public function testALeadEmailTheLedgerFiledAsFailedIsAFailedRecipientNotASentOne(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $templateName = $this->makeUnrenderableTemplate($company)->name;
+
+        $lead = Lead::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+        $lead->people->contacts()->delete();
+        $lead->people->addEmail('unsent-' . uniqid() . '@example.com');
+
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $campaign->template_name = $templateName;
+        $campaign->saveOrFail();
+        $recipient = $this->addRecipient($campaign, $lead);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $recipient->refresh()->status);
+        $this->assertNull($recipient->sent_at);
+        $campaign->refresh();
+        $this->assertSame(0, $campaign->sent_count);
+        $this->assertSame(1, $campaign->failed_count);
+        $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
+        Notification::assertNothingSent();
+    }
+
+    public function testAJobForAFinishedCampaignDoesNothing(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $campaign = $this->campaignFor($company, 'email', 'Hello');
+        $recipient = CampaignRecipient::pending($campaign, leadId: null, peopleId: null);
+        $recipient->saveOrFail();
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::SENT->value]);
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->handle();
+
+        $this->assertSame(CampaignStatusEnum::SENT->value, $campaign->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $recipient->refresh()->status);
+    }
+
+    public function testAJobThatDiesBeforeRunningFilesTheCampaignFailedForARetry(): void
+    {
+        $campaign = $this->campaignFor(Companies::factory()->create(), 'email', 'Hello');
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::SCHEDULED->value]);
+        $recipient = CampaignRecipient::pending($campaign, leadId: null, peopleId: null);
+        $recipient->saveOrFail();
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->failed(new RuntimeException('expired'));
+
+        $campaign->refresh();
+        $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
+        $this->assertSame(1, $campaign->failed_count);
+        $recipient->refresh();
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $recipient->status);
+        $this->assertSame('job_failed', $recipient->reason);
+    }
+
+    public function testAFailedJobLeavesACancelledCampaignAsItIs(): void
+    {
+        $campaign = $this->campaignFor(Companies::factory()->create(), 'email', 'Hello');
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
+        $recipient = CampaignRecipient::pending($campaign, leadId: null, peopleId: null);
+        $recipient->status = CampaignRecipientStatusEnum::SKIPPED->value;
+        $recipient->saveOrFail();
+
+        new ProcessLeadCampaignJob(app(Apps::class), $campaign)->failed(new RuntimeException('expired'));
+
+        $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::SKIPPED->value, $recipient->refresh()->status);
+    }
+
+    public function testASecondJobOnOneCampaignWaitsForTheFirstInsteadOfBeingDropped(): void
+    {
+        $campaign = $this->campaignFor(Companies::factory()->create(), 'email');
+
+        $middleware = new ProcessLeadCampaignJob(app(Apps::class), $campaign)->middleware();
+
+        $this->assertCount(1, $middleware);
+        $this->assertInstanceOf(WithoutOverlapping::class, $middleware[0]);
+        $this->assertSame('lead-campaign-' . $campaign->getId(), $middleware[0]->key);
+        $this->assertSame(60, $middleware[0]->releaseAfter);
+        $this->assertSame(3600, $middleware[0]->expiresAfter);
+        $this->assertGreaterThan(now()->addSeconds(3600), new ProcessLeadCampaignJob(app(Apps::class), $campaign)->retryUntil());
     }
 }

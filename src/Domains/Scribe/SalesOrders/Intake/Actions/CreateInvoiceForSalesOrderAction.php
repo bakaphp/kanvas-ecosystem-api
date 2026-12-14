@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesOrders\Intake\Actions;
 
+use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Scribe\FxRates\Services\FxRateService;
 use Kanvas\Scribe\Invoices\Actions\CreateInvoiceAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceLine as InvoiceLineData;
@@ -60,7 +62,12 @@ class CreateInvoiceForSalesOrderAction
                 billable: $salesOrder->customer,
                 lines: new DataCollection(InvoiceLineData::class, $this->lines($quote)),
                 currency: $salesOrder->currency,
-                fx_rate_to_base: (float) ($quote?->fx_rate_to_base ?? 1.0),
+                fx_rate_to_base: new FxRateService()->rateToLedger(
+                    $salesOrder->app,
+                    $salesOrder->company,
+                    (string) $salesOrder->currency,
+                    Carbon::today()
+                ),
                 net_terms_days: $salesOrder->payment_terms_days,
                 notes: $salesOrder->notes,
                 terms: $quote?->terms,

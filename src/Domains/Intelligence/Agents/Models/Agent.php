@@ -28,6 +28,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithUser;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
@@ -44,6 +45,7 @@ use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
+use NeuronAI\Agent\Agent as NeuronAgent;
 use Nevadskiy\Tree\AsTree;
 use Override;
 
@@ -384,6 +386,15 @@ class Agent extends BaseModel
         return Str::trimToNull((string) ($this->{$channel->configColumn()}['phone_number'] ?? ''));
     }
 
+    /**
+     * Whether the company lets this voice agent place calls someone requested (request_call):
+     * the "Can place requested calls" switch on its voice settings.
+     */
+    public function placesRequestedCalls(): bool
+    {
+        return ($this->voice_config['requested_calls'] ?? false) === true;
+    }
+
     public function smsPhoneNumber(): ?string
     {
         return $this->phoneNumber(AgentPhoneChannelEnum::SMS);
@@ -471,6 +482,73 @@ class Agent extends BaseModel
     }
 
     /**
+     * The SMS numbers a provider carries for the company's agents. A number lives on one provider:
+     * the one its agent names in `sms_config.provider`, or, when it names none, the provider that
+     * `$claimsUnassigned` (Twilio, the default carrier).
+     *
+     * @return array<string, self> E.164 number => the agent that owns it
+     */
+    public static function smsNumbersCarriedBy(
+        IntegrationsCompany $integrationCompany,
+        string $provider,
+        bool $claimsUnassigned = false
+    ): array {
+        return array_filter(
+            self::smsNumberOwners($integrationCompany),
+            fn (self $agent): bool => $agent->smsProvider() === null
+                ? $claimsUnassigned
+                : $agent->smsProvider() === $provider
+        );
+    }
+
+    /**
+     * A provider's own sending number, unless the agent holding it names another provider: a number
+     * on two providers would let a send that names it leave through the wrong one.
+     */
+    public static function smsNumberForProvider(
+        IntegrationsCompany $integrationCompany,
+        ?string $number,
+        string $provider
+    ): ?string {
+        if ($number === null) {
+            return null;
+        }
+
+        $carrier = (self::smsNumberOwners($integrationCompany)[$number] ?? null)?->smsProvider();
+
+        return $carrier === null || $carrier === $provider ? $number : null;
+    }
+
+    public function smsProvider(): ?string
+    {
+        return Str::trimToNull((string) ($this->sms_config['provider'] ?? ''));
+    }
+
+    /**
+     * @return array<string, self> E.164 number => its agent; the oldest agent keeps a number two of
+     *                             them were given
+     */
+    private static function smsNumberOwners(IntegrationsCompany $integrationCompany): array
+    {
+        $numbers = [];
+
+        $agents = self::query()
+            ->ofIntegration($integrationCompany)
+            ->whereNotNull('sms_config')
+            ->get();
+
+        foreach ($agents as $agent) {
+            $number = Str::trimToNull(Str::toE164((string) $agent->smsPhoneNumber()));
+
+            if ($number !== null) {
+                $numbers[$number] ??= $agent;
+            }
+        }
+
+        return $numbers;
+    }
+
+    /**
      * The company's own active agents. An agent is never shared between companies (only an agent
      * type is): a `companies_id = 0` row is the template onboarding clones, and works for nobody.
      */
@@ -523,6 +601,17 @@ class Agent extends BaseModel
 
         return ! $this->isContainerRuntime()
             && is_a($handler, BehavesAsKanvasAgent::class, true);
+    }
+
+    /**
+     * Only an in-process Neuron agent can push its reply piece by piece; a runtime or laravel/ai agent
+     * hands the kernel a finished answer. Mirrors the kernel's own routing.
+     */
+    public function streamsReplies(): bool
+    {
+        return ! $this->isContainerRuntime()
+            && ! CodingChatSettingEnum::isEnabledFor($this)
+            && is_a((string) $this->type?->handler, NeuronAgent::class, true);
     }
 
     /**
@@ -593,6 +682,22 @@ class Agent extends BaseModel
             $coalesce($this->instructions, $type?->instructions),
             $coalesce($this->output_format, $type?->output_format),
         ]));
+    }
+
+    /**
+     * voice_config switches that widen what a caller can do. Only an admin sets or clears them; the
+     * agent mutations keep the stored value for anyone else.
+     */
+    public const array ADMIN_ONLY_VOICE_FLAGS = ['recognize_staff_by_phone'];
+
+    /**
+     * Whether an inbound caller from the phone on a staff member's profile is taken to be that staff
+     * member (their tools and permissions). Off unless an admin turns on
+     * `voice_config.recognize_staff_by_phone`: caller ID can be faked.
+     */
+    public function recognizesStaffByPhone(): bool
+    {
+        return ($this->voice_config['recognize_staff_by_phone'] ?? false) === true;
     }
 
     /**

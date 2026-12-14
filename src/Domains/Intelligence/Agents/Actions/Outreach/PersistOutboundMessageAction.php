@@ -70,7 +70,12 @@ class PersistOutboundMessageAction
                 $this->entity->app,
                 $this->entity->company,
                 $conversationSlug
-            )->forOutbound($this->recipient, $this->user, $people?->getId())
+            )->forOutbound(
+                $this->recipient,
+                $this->user,
+                $people?->getId(),
+                $this->entity instanceof Lead ? $this->entity : null
+            )
             : $this->resolveProtocolChannel();
         $messageType = MessageTypeService::getOrCreate(
             $this->entity->app,

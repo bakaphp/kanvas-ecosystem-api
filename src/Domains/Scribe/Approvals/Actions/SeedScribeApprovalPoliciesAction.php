@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Kanvas\Approvals\Enums\ApprovalTriggerEnum;
 use Kanvas\Approvals\Models\ApprovalPolicy;
+use Kanvas\Approvals\Resolvers\ExplicitUsersResolver;
 use Kanvas\Connectors\Acumatica\Approvals\ApproveAndPushBillHandler;
 use Kanvas\Scribe\Bills\Models\Bill;
 use Kanvas\Scribe\Expenses\Approvals\ApproveExpenseHandler;
@@ -31,7 +32,7 @@ use Kanvas\Users\Models\Users;
  */
 class SeedScribeApprovalPoliciesAction
 {
-    public const string FALLBACK_EXPLICIT_USERS = 'explicit_users';
+    public const string FALLBACK_EXPLICIT_USERS = ExplicitUsersResolver::KEY;
     public const string FALLBACK_COMPANY_OWNER = 'company_owner';
 
     public function __construct(

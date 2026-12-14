@@ -16,9 +16,11 @@ use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Connectors\Mailgun\Client;
 use Kanvas\Connectors\Mailgun\EmailTransport;
 use Kanvas\Connectors\Mailgun\Enums\ConfigurationEnum;
+use Kanvas\Connectors\Mailgun\Enums\DeliveryStatusEnum as MailgunDeliveryStatusEnum;
 use Kanvas\Connectors\Mailgun\Enums\ScribeInboxEnum;
 use Kanvas\Connectors\Mailgun\MailgunInbound;
 use Kanvas\Connectors\Mailgun\MailgunProvisioner;
@@ -230,6 +232,12 @@ class MailgunHandler extends BaseIntegration implements CommunicationProvider
             window: CarbonInterval::hours((int) config('communication.retention.mailgun', 168)),
             terminalEvents: ['failed']
         );
+    }
+
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return MailgunDeliveryStatusEnum::tryFrom($providerStatus)?->toOutcome();
     }
 
     /**

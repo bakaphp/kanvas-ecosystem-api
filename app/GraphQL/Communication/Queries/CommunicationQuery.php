@@ -25,6 +25,7 @@ class CommunicationQuery
             ->fromApp($ctx->app)
             ->fromCompany($ctx->company)
             ->live()
+            ->with('channelDefaults')
             ->orderBy('provider')
             ->orderBy('account_key')
             ->get()

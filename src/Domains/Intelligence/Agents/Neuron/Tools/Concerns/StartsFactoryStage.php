@@ -73,7 +73,8 @@ trait StartsFactoryStage
                 : 'Started. The steps run on the factory machine in this order, already assigned: create, assign or '
                     . 'edit nothing more for them. You are woken when the last step finishes. A kickoff or a ticket '
                     . 'lands on the integration branch: start the next ticket of the approved plan without asking, '
-                    . 'or start_factory_release after the last one. A release ends with a pull request into develop: '
+                    . 'or start_factory_release after the last one. A fix lands there too and starts no ticket: '
+                    . 'tell the person what changed. A release ends with a pull request into develop: '
                     . 'give the person its link, the one thing they review and merge.'
         );
     }

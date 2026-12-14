@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Closure;
 use Kanvas\Intelligence\AgentRuntime\Contracts\ProviderConfig;
 use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -94,6 +95,16 @@ abstract class SshClient
         // Keep the `?? ''`. Psalm calls it redundant because exec() is annotated
         // `($callback is callable ? null : string)`, but the PTY branch returns null with no callback.
         return $this->sftp->exec($command) ?? '';
+    }
+
+    /**
+     * Hands the output over as it arrives instead of after the command ends. `$onChunk` returning true
+     * closes the channel.
+     */
+    public function stream(string $command, int $timeout, Closure $onChunk): void
+    {
+        $this->sftp->setTimeout($timeout);
+        $this->sftp->exec($command, static fn (string $chunk): bool => $onChunk($chunk) === true);
     }
 
     public function cli(string $subcommand): string

@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Actions\TrackAgentUsageAction;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
 use Kanvas\Intelligence\Agents\Exceptions\AgentProviderException;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
+use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
@@ -66,6 +67,7 @@ class AgentChatKernel
         protected readonly array $burstMessageIds = [],
         protected readonly bool $unattended = false,
         protected readonly ?Users $conversationHuman = null,
+        protected readonly bool $streams = false,
     ) {
     }
 
@@ -219,6 +221,19 @@ class AgentChatKernel
             )->execute();
         }
 
+        // A wake or a driven turn is not the person talking, so it never reaches their job.
+        if ($this->session !== null && ! $this->unattended && ! $this->privateUserTurn) {
+            $relayed = new RelayToAttendedJobAction(
+                agent: $this->agent,
+                conversation: $this->session,
+                message: $this->message,
+            )->execute();
+
+            if ($relayed !== null) {
+                return $relayed;
+            }
+        }
+
         if ($this->agent->isContainerRuntime()) {
             return new RunRuntimeChatAction(
                 agent: $this->agent,
@@ -304,6 +319,9 @@ class AgentChatKernel
             handler: $handler,
             media: $this->nativeMedia(),
             fallbackOnFailure: $this->fallbackOnFailure,
+            streamTo: $this->streams && $this->session !== null
+                ? AgentChatBroadcastChannel::streamFor($this->agent, $this->session->uuid)
+                : null,
         );
 
         return $this->neuronRun->execute();

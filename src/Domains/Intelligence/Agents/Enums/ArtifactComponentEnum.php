@@ -176,6 +176,18 @@ enum ArtifactComponentEnum: string
     }
 
     /**
+     * Opens a record by id or sends a message for the person, so a typed one can point at a record that does
+     * not exist (ArtifactBlockService::stripUnissuedBlocks()).
+     */
+    public function pointsAtRecords(): bool
+    {
+        return match ($this) {
+            self::ENTITY, self::APPROVALS, self::ACTIONS => true,
+            default => false,
+        };
+    }
+
+    /**
      * One line per component for the tool description — what it is for and its props, in the words the
      * model has to reproduce.
      */

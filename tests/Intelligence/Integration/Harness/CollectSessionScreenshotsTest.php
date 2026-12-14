@@ -40,7 +40,7 @@ class CollectSessionScreenshotsTest extends TestCase
     public function testScreenshotsAreStoredUnderTheSessionsUser(): void
     {
         $ssh = new FakeCodingSshClient([
-            'find ' => self::WORKSPACE . "/.kanvas/shots/home.png\n" . self::WORKSPACE . '/.kanvas/shots/login.png',
+            'find ' => self::WORKSPACE . "/.kanvas/shots/home.png\0" . self::WORKSPACE . '/.kanvas/shots/login.png',
         ]);
         $ssh->files[self::WORKSPACE . '/.kanvas/shots/home.png'] = 'PNG-home';
         $ssh->files[self::WORKSPACE . '/.kanvas/shots/login.png'] = 'PNG-login';
@@ -70,7 +70,7 @@ class CollectSessionScreenshotsTest extends TestCase
     public function testAnUnreadableListedFileIsSkippedAndTheListingCarriesTheCaps(): void
     {
         $ssh = new FakeCodingSshClient([
-            'find ' => self::WORKSPACE . "/.kanvas/shots/gone.png\n" . self::WORKSPACE . '/.kanvas/shots/home.png',
+            'find ' => self::WORKSPACE . "/.kanvas/shots/gone.png\0" . self::WORKSPACE . '/.kanvas/shots/home.png',
         ]);
         $ssh->files[self::WORKSPACE . '/.kanvas/shots/home.png'] = 'PNG-home';
 
@@ -79,7 +79,9 @@ class CollectSessionScreenshotsTest extends TestCase
         $this->assertSame(['home.png'], array_map(static fn (Filesystem $f): string => $f->name, $stored));
         $find = $ssh->commandStartingWith('find ');
         $this->assertStringContainsString('-size -' . (CollectSessionScreenshotsAction::MAX_BYTES / 1024 + 1) . 'k', $find);
-        $this->assertStringContainsString('head -n ' . CollectSessionScreenshotsAction::MAX_FILES, $find);
+        // The file cap and name sort moved into PHP; the listing is NUL-delimited so a newline in a
+        // filename cannot inject a second entry.
+        $this->assertStringContainsString('-print0', $find);
     }
 
     /**
@@ -89,7 +91,7 @@ class CollectSessionScreenshotsTest extends TestCase
     public function testOneFailedUploadDoesNotDiscardTheOthers(): void
     {
         $ssh = new FakeCodingSshClient([
-            'find ' => self::WORKSPACE . "/.kanvas/shots/home.png\n" . self::WORKSPACE . '/.kanvas/shots/login.png',
+            'find ' => self::WORKSPACE . "/.kanvas/shots/home.png\0" . self::WORKSPACE . '/.kanvas/shots/login.png',
         ]);
         $ssh->files[self::WORKSPACE . '/.kanvas/shots/home.png'] = 'PNG-home';
         $ssh->files[self::WORKSPACE . '/.kanvas/shots/login.png'] = 'PNG-login';
@@ -155,8 +157,10 @@ class CollectSessionScreenshotsTest extends TestCase
         $this->assertSame([], $ssh->commands);
     }
 
-    private function collect(FakeCodingSshClient $ssh, ?AgentTaskSession $session = null): CollectSessionScreenshotsAction
-    {
+    private function collect(
+        FakeCodingSshClient $ssh,
+        ?AgentTaskSession $session = null
+    ): CollectSessionScreenshotsAction {
         $session ??= $this->createTaskSession(attributes: [
             'workspace_path' => self::WORKSPACE,
             'users_id' => auth()->user()->getId(),

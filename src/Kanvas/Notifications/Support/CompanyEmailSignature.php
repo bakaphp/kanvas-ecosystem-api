@@ -24,6 +24,10 @@ use Kanvas\Users\Repositories\UsersRepository;
  * top-level value of the map, then to the company's own fields. With no lot matched and no phone or
  * website on `default`, every lot's is listed. The name, title, photo and sign-off are the signer's.
  *
+ * It is the signature that signs, in this order: the one built from the map, else the one built from
+ * the company's own data, and only where the company has neither, the one a person saved for
+ * themselves (UserEmailSignature).
+ *
  * The clients preview this same signature before sending (`buildSignature` in the SalesAssist apps),
  * so the two must keep resolving it the same way.
  */
@@ -55,12 +59,24 @@ final readonly class CompanyEmailSignature implements EmailSignature
     }
 
     /**
-     * Whether the company keeps the map. Where it does the built signature is the only one; where it
-     * does not, a signature a person saved for themselves still comes first.
+     * Whether the company keeps the map. The signature built from it comes first; without it, the one
+     * built from the company's own data (hasOwnDataFor).
      */
     public static function isConfiguredFor(Companies $company): bool
     {
         return self::config($company) !== [];
+    }
+
+    /**
+     * Whether the company has anything of its own to sign with beyond its name: an address, a phone
+     * or a website. A company with none of them and no map is the only one where a signature a
+     * person saved for themselves is still what signs.
+     */
+    public static function hasOwnDataFor(Companies $company): bool
+    {
+        return self::companyAddress($company) !== ''
+            || Str::trimmedStringOrNull($company->phone) !== null
+            || Str::trimmedStringOrNull($company->website) !== null;
     }
 
     /**

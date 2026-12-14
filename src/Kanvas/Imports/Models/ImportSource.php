@@ -9,6 +9,7 @@ use Baka\Traits\UuidTrait;
 use Carbon\CarbonInterface;
 use Cron\CronExpression;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Filesystem\Models\FilesystemMapper;
@@ -18,6 +19,7 @@ use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Models\BaseModel;
 use Kanvas\Regions\Models\Regions;
+use Kanvas\Users\Models\Users;
 use Override;
 
 /**
@@ -101,6 +103,11 @@ class ImportSource extends BaseModel
         return $this->belongsTo(Channels::class, 'channels_id', 'id');
     }
 
+    public function runs(): HasMany
+    {
+        return $this->hasMany(ImportSourceRun::class, 'import_sources_id', 'id')->orderByDesc('id');
+    }
+
     public function lastFilesystemImport(): BelongsTo
     {
         return $this->belongsTo(FilesystemImports::class, 'last_filesystem_imports_id', 'id');
@@ -147,14 +154,17 @@ class ImportSource extends BaseModel
     /**
      * Stamped before dispatch so the next scheduler tick doesn't queue it again while it waits.
      */
-    public function queueRun(): void
+    public function queueRun(?Users $requestedBy = null): ImportSourceRun
     {
         $this->forceFill([
             'last_run_at' => now(),
             'last_status' => ImportRunStatusEnum::QUEUED,
         ])->save();
 
-        RunImportSourceJob::dispatch($this);
+        $run = ImportSourceRun::queue($this, $requestedBy);
+        RunImportSourceJob::dispatch($this, $run);
+
+        return $run;
     }
 
     /**

@@ -13,7 +13,9 @@ class CrmLeadInfo extends Data
         public readonly ?CrmCatalogRef $source = null,
         public readonly ?string $status = null,
         public readonly ?CrmSalesperson $salesperson = null,
-        public readonly ?string $description = null
+        public readonly ?string $description = null,
+        /** When the CRM created this lead, as the CRM wrote it. */
+        public readonly ?string $created_at = null
     ) {
     }
 }

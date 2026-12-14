@@ -50,12 +50,14 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         [$project, $creator] = $target;
         $plan = $event->plan;
-        $handedOff = $creator->is($plan->createdByAgent) && $plan->wasHandedOffByItsCreator();
+        // The creator answers the person who asked in their conversation: work it handed off, or a plan
+        // it created from that conversation on a board it runs itself.
+        $answersTheAsker = $creator->is($plan->createdByAgent)
+            && ($plan->wasHandedOffByItsCreator() || $plan->isAwaitedInAConversation());
 
-        // A synced plan change is normally a mirror with nobody to tell. Work an agent handed off is the
-        // exception: its creator is a different agent that is waiting to hear, and most workers record
-        // their outcome as a sync.
-        if (! $finishedEveryTask && $event->fromSync && ! $handedOff) {
+        // A synced plan change is normally a mirror with nobody to tell. Work a person is waiting on is
+        // the exception: most workers record their outcome as a sync.
+        if (! $finishedEveryTask && $event->fromSync && ! $answersTheAsker) {
             return;
         }
 
@@ -69,11 +71,11 @@ class WakeProjectManagerOnPlanOutcomeListener
             if ($creator->is($plan->createdByAgent)) {
                 $plan->rememberAnswerIsComing();
             }
-        } elseif ($handedOff && $plan->status === PlanStatusEnum::DONE->value) {
+        } elseif ($answersTheAsker && $plan->status === PlanStatusEnum::DONE->value) {
             // Closed directly, with no last task to report: the creator answers in the conversation, so
             // the done alert must not say it there as well.
             $plan->rememberAnswerIsComing();
-        } elseif ($handedOff && $plan->status === PlanStatusEnum::BLOCKED->value) {
+        } elseif ($answersTheAsker && $plan->status === PlanStatusEnum::BLOCKED->value) {
             // Reserved before the wake is sent: the blocked alert is queued for 45 seconds from now and
             // the creator may still be thinking then.
             $delivery = new BlockOutcomeDeliveryService($plan);
@@ -227,6 +229,11 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         if (! $landed) {
             return '';
+        }
+
+        if (FactoryStage::isFix((string) $plan->title)) {
+            return ' This fix landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the person what changed '
+                . 'and how it was tested. It starts no ticket.';
         }
 
         return ' This factory stage landed on `' . FactoryStage::INTEGRATION_BRANCH . '`. Right away, without asking '

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Microsoft\Handlers;
 
 use Baka\Contracts\BaseIntegration;
+use Kanvas\Connectors\Internal\Actions\EnsureOAuthReceiverAction;
 use Kanvas\Connectors\Microsoft\Actions\EnsureMicrosoftOAuthReceiverAction;
 use Kanvas\Connectors\Microsoft\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Exceptions\OneDriveException;
@@ -121,18 +122,8 @@ abstract class BaseMicrosoftHandler extends BaseIntegration
      */
     private function redirectUrl(): ?string
     {
-        $url = $this->data['redirect_url'] ?? $this->app->get(ConfigurationEnum::OAUTH_RETURN_URL->value);
-
-        if ($url === null || $url === '') {
-            return null;
-        }
-
-        $scheme = is_string($url) ? parse_url($url, PHP_URL_SCHEME) : null;
-
-        if (filter_var($url, FILTER_VALIDATE_URL) === false || ! in_array($scheme, ['http', 'https'], true)) {
-            throw new ValidationException('redirect_url must be an http or https URL.');
-        }
-
-        return $url;
+        return EnsureOAuthReceiverAction::returnUrl(
+            $this->data['redirect_url'] ?? $this->app->get(ConfigurationEnum::OAUTH_RETURN_URL->value)
+        );
     }
 }

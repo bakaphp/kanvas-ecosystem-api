@@ -52,6 +52,13 @@ class CustomerPoReviewService
         return [self::key($position, 'product'), self::key($position, 'unreadable')];
     }
 
+    public static function isPrice(string $key): bool
+    {
+        $position = self::positionOf($key);
+
+        return $position !== null && $key === self::key($position, 'unit_price');
+    }
+
     public static function needsAProduct(string $key): bool
     {
         $position = self::positionOf($key);

@@ -9,6 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Channels\Email\EmailComposer;
 use Kanvas\Communication\Connections\Actions\EnsureCommunicationSetupAction;
 use Kanvas\Communication\Connections\Actions\ProbeConnectionsAction;
 use Kanvas\Communication\Connections\Actions\ReleaseUnusedRegistrationsAction;
@@ -18,6 +19,7 @@ use Kanvas\Communication\Connections\Enums\SetupStatusEnum;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Messages\Jobs\ReconcileDeliveriesJob;
 use Kanvas\Communication\Support\ProviderRegistry;
+use Kanvas\Templates\Actions\EnsureGlobalTemplatesAction;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Rules\Actions\EnsureAppDefaultRulesAction;
 use Throwable;
@@ -48,6 +50,8 @@ class CommunicationSetupCommand extends Command
 
             return self::FAILURE;
         }
+
+        new EnsureGlobalTemplatesAction(EmailComposer::GLOBAL_TEMPLATES)->execute();
 
         $apps = $this->targetApps();
 

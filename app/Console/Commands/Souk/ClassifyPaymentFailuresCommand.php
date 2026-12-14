@@ -39,8 +39,6 @@ class ClassifyPaymentFailuresCommand extends Command
 
     protected $description = 'Classify existing payment failure logs by source, step and reason';
 
-    private const string INITIATED_EVENT = 'payment_initiated';
-
     private const string SETUP_FAILURE_EVENT = 'payment_error';
 
     private const string SETUP_STAGE = 'setup';
@@ -194,7 +192,7 @@ class ClassifyPaymentFailuresCommand extends Command
             $payment,
             $event,
             [...$metadata, ClassifiesPaymentFailures::CLASSIFYING_LOG_ID_KEY => $log->id],
-            $this->failureFromLog($log, $metadata)
+            $this->failureFromLog($log, $metadata, $payment)
         );
     }
 
@@ -241,7 +239,7 @@ class ClassifyPaymentFailuresCommand extends Command
         $alreadyLogged = PaymentLogs::query()
             ->withoutGlobalScopes()
             ->whereIn('payments_id', $candidates->pluck('id')->all())
-            ->where('event_type', '<>', self::INITIATED_EVENT)
+            ->where('event_type', '<>', PaymentFailureClassification::INITIATED_EVENT)
             ->distinct()
             ->pluck('payments_id')
             ->all();
@@ -313,10 +311,11 @@ class ClassifyPaymentFailuresCommand extends Command
         );
     }
 
-    private function failureFromLog(PaymentLogs $log, array $metadata): ?PaymentFailure
+    private function failureFromLog(PaymentLogs $log, array $metadata, Payments $payment): ?PaymentFailure
     {
-        $code = Str::trimToNull($log->error_code)
-            ?? Str::trimmedStringOrNull($metadata['error_body']['data']['errorInformation']['reason'] ?? null);
+        $logCode = Str::trimToNull($log->error_code);
+        $genericCode = $logCode === null || $logCode === class_basename(EchoPayException::class);
+        $code = ($genericCode ? $this->gatewayReason($metadata, $payment) : null) ?? $logCode;
         $message = Str::trimToNull($log->error_message)
             ?? Str::trimmedStringOrNull($metadata['error_message'] ?? $metadata['error'] ?? null);
         $iso = Str::trimToNull($log->processor_response_code);
@@ -331,6 +330,17 @@ class ClassifyPaymentFailuresCommand extends Command
             processorResponseCode: $iso,
             responseInsight: Str::trimToNull($log->response_insight),
         );
+    }
+
+    private function gatewayReason(array $metadata, Payments $payment): ?string
+    {
+        $paymentMetadata = is_array($payment->metadata) ? $payment->metadata : [];
+        $beforeAuthentication = in_array($metadata['stage'] ?? null, [self::SETUP_STAGE, self::ENROLLMENT_STAGE], true);
+        $body = $metadata['echopay_error']
+            ?? $metadata['error_body']
+            ?? ($beforeAuthentication ? $paymentMetadata['echopay_error'] ?? null : null);
+
+        return is_array($body) ? Str::trimToNull(new EchoPayException(errorBody: $body)->getReason()) : null;
     }
 
     private function tally(array &$counts, array $classified): void

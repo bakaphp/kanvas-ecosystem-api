@@ -19,7 +19,7 @@ class EventInviteCodeBuilder
     public function getInviteCodes(mixed $root, array $args): Builder
     {
         $ctx = $this->actingContext();
-        EventReportAccess::authorizeManagement($ctx->user);
+        EventReportAccess::authorizeInviteCodes($ctx->user);
 
         $event = Event::getByIdFromCompanyApp((int) $args['event_id'], $ctx->company, $ctx->app);
         $byCode = isset($args['code'])

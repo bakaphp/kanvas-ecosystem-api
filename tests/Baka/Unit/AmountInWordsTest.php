@@ -47,6 +47,12 @@ class AmountInWordsTest extends TestCase
         $this->assertSame($expected, AmountInWords::spanish($amount));
     }
 
+    public function testNamesTheCurrencyBeforeTheCents(): void
+    {
+        $this->assertSame('mil doscientos cincuenta dólares con 50/100', AmountInWords::spanish(1250.5, 'dólares'));
+        $this->assertSame('dos mil quinientos pesos con 00/100', AmountInWords::spanish(2500.0, 'pesos'));
+    }
+
     public function testRefusesANegativeAmount(): void
     {
         $this->expectException(InvalidArgumentException::class);

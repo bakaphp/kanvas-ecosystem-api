@@ -9,6 +9,11 @@ use Bouncer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
+use Kanvas\Guild\Customers\DataTransferObject\Address;
+use Kanvas\Guild\Customers\DataTransferObject\Contact;
+use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDto;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Support\Setup;
@@ -16,9 +21,12 @@ use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
 use Kanvas\Intelligence\Agents\Actions\Voice\CaptureVoiceCallerAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Spatie\LaravelData\DataCollection;
 use Tests\TestCase;
 use Tests\Traits\CreatesBareApps;
 
@@ -267,6 +275,98 @@ final class VoiceLeadContinuityTest extends TestCase
         $this->assertStringContainsString('[Agent] Text 8', $context['summary']);
     }
 
+    public function testHistoryStaysOnThePersonAfterALeadIsOpened(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $first = new CaptureVoiceCallerAction(
+            agent: $agent,
+            phone: $phone,
+            direction: 'inbound',
+            summary: '[voice inbound 2026-11-02 10:00 UTC, conversation] Asked about the Civic.',
+        )->execute();
+        $second = new CaptureVoiceCallerAction(
+            agent: $agent,
+            phone: $phone,
+            direction: 'inbound',
+            summary: '[voice inbound 2026-11-03 10:00 UTC, conversation] Booked a test drive.',
+            wantsAppointment: true,
+        )->execute();
+
+        $this->assertNull($first['lead_id']);
+        $this->assertNotNull($second['lead_id']);
+        $people = People::find($second['people_id']);
+        $personHistory = new ContactHistoryService()->forPeople($people);
+        $this->assertCount(2, $personHistory);
+        $this->assertSame([], Lead::find($second['lead_id'])->get(ConfigurationEnum::LEAD_CONTACT_HISTORY->value) ?? []);
+
+        $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
+
+        $this->assertSame($second['lead_id'], $context['lead_id']);
+        $this->assertStringContainsString('Asked about the Civic.', $context['context_info']);
+        $this->assertStringContainsString('Booked a test drive.', $context['context_info']);
+    }
+
+    public function testAnExplicitPersonWinsOnASharedNumber(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        // The lookup by number alone prefers whoever has a lead.
+        $withLead = new CaptureVoiceCallerAction(
+            agent: $agent,
+            phone: $phone,
+            direction: 'inbound',
+            wantsAppointment: true,
+        )->execute();
+        $dialed = $this->personSharing($agent, $phone, 'Dialed');
+
+        $capture = new CaptureVoiceCallerAction(
+            agent: $agent,
+            phone: $phone,
+            direction: 'outbound',
+            summary: '[voice outbound 2026-11-04 15:00 UTC, conversation] Will pay on Friday.',
+            peopleId: $dialed->getId(),
+        )->execute();
+        $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone, peopleId: $dialed->getId())->execute();
+
+        $this->assertSame($dialed->getId(), $capture['people_id']);
+        $this->assertNull($capture['lead_id']);
+        $this->assertNull($context['lead_id']);
+        $this->assertStringContainsString('Will pay on Friday.', $context['context_info']);
+        $this->assertSame([], new ContactHistoryService()->forPeople(People::find($withLead['people_id'])));
+    }
+
+    public function testAPeopleIdWithoutTheNumberIsIgnored(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $caller = new CaptureVoiceCallerAction(agent: $agent, phone: $phone, direction: 'inbound')->execute();
+        $someoneElse = new CaptureVoiceCallerAction(agent: $agent, phone: $this->uniquePhone(), direction: 'inbound')
+            ->execute();
+
+        $resolved = VoiceCallerLookupService::resolve(
+            $agent->app,
+            $agent->company,
+            $phone,
+            $someoneElse['people_id']
+        );
+
+        $this->assertSame($caller['people_id'], $resolved?->getId());
+    }
+
+    public function testAContactWithoutALeadIsNotDescribedAsOne(): void
+    {
+        $agent = $this->createAgent();
+        $phone = $this->uniquePhone();
+        $this->captureName($agent, $phone, 'Ana Perez');
+
+        $context = new BuildVoiceAgentLeadContextAction(agent: $agent, phone: $phone)->execute();
+
+        $this->assertNull($context['lead_id']);
+        $this->assertStringContainsString('We already know this contact: Ana Perez.', $context['summary']);
+        $this->assertStringNotContainsStringIgnoringCase('lead', $context['summary']);
+    }
+
     private function attachTextMessage(People $people, string $text, bool $fromAgent): void
     {
         $app = app(Apps::class);
@@ -294,6 +394,28 @@ final class VoiceLeadContinuityTest extends TestCase
         )->execute();
 
         return People::getByIdFromCompanyApp($result['people_id'], $agent->company, $agent->app);
+    }
+
+    /**
+     * A second person on a number someone already has: the create path would otherwise fold them
+     * into the first one.
+     */
+    private function personSharing(Agent $agent, string $phone, string $name): People
+    {
+        return new CreatePeopleAction(new PeopleDto(
+            app: $agent->app,
+            branch: $agent->company->defaultBranch,
+            user: auth()->user(),
+            firstname: $name,
+            contacts: Contact::collect([[
+                'value' => $phone,
+                'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
+                'weight' => 100,
+            ]], DataCollection::class),
+            address: Address::collect([], DataCollection::class),
+            lastname: '',
+            skipDuplicateContactCheck: true,
+        ))->execute();
     }
 
     private function createAgent(): Agent

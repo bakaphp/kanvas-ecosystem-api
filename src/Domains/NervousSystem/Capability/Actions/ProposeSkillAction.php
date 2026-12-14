@@ -7,18 +7,12 @@ namespace Kanvas\NervousSystem\Capability\Actions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
-use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\NervousSystem\Capability\Approvals\SkillProposalPolicyService;
-use Kanvas\NervousSystem\Capability\DataTransferObject\Skill as SkillData;
 use Kanvas\NervousSystem\Capability\DataTransferObject\SkillCandidate;
-use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Enums\SkillConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\SkillProposalKindEnum;
-use Kanvas\NervousSystem\Capability\Enums\SkillTypeEnum;
-use Kanvas\NervousSystem\Capability\Models\Skill;
 use Kanvas\NervousSystem\Capability\Services\SkillCandidateService;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
@@ -26,11 +20,9 @@ use Kanvas\NervousSystem\Ledger\Models\Event;
 use Throwable;
 
 /**
- * How an agent learns a skill: the only path, and never live until a person approves it. Runs after
- * the nightly summary; takes the best candidate the recurrence gate offers, has it written up, and
- * opens an approval on it. A new skill is an inactive company draft. A revision of a company skill the
- * agent holds travels in the request, so the live text stays until approved; one of an app-wide skill
- * is a company draft that, once approved, overrides it for this company only.
+ * How an agent learns a skill on its own, never live until a person approves it. Runs after the nightly
+ * summary; takes the best candidate the recurrence gate offers, has it written up, and opens an approval
+ * on it. The other path is a staff member asking in a conversation (ProposeSkillFromConversationAction).
  *
  * Every attempt costs a model call, so attempts are what is rate-limited: one per agent per week, and a
  * name tried in the last month steps aside so a name the model keeps declining does not block the rest.
@@ -38,6 +30,8 @@ use Throwable;
 class ProposeSkillAction
 {
     public const string ATTEMPT_EVENT = 'agent.skill.proposal_attempted';
+
+    public const string SOURCE = 'nightly';
 
     private const int ATTEMPT_EVERY_DAYS = 7;
 
@@ -77,9 +71,7 @@ class ProposeSkillAction
             return null;
         }
 
-        $kind = $candidate->existing === null || $candidate->existing->isAppWide()
-            ? SkillProposalKindEnum::NEW
-            : SkillProposalKindEnum::REVISION;
+        $kind = SkillProposalKindEnum::forExisting($candidate->existing);
 
         $outcome = 'invalid';
         $detail = null;
@@ -92,7 +84,18 @@ class ProposeSkillAction
                 return null;
             }
 
-            $request = $this->open($candidate, $kind, $draft);
+            $request = new OpenSkillProposalAction(
+                agent: $this->agent,
+                name: $candidate->name,
+                existing: $candidate->existing,
+                draft: $draft,
+                requestedBy: $this->agent->user,
+                provenance: [
+                    'source' => self::SOURCE,
+                    'evidence_days' => $candidate->days,
+                    'confidence' => $candidate->confidence,
+                ],
+            )->execute();
             $outcome = 'proposed';
             $detail = (string) $request->getId();
 
@@ -114,52 +117,6 @@ class ProposeSkillAction
                 detail: $detail
             );
         }
-    }
-
-    /**
-     * @param array{description: string, instructions: string} $draft
-     */
-    private function open(SkillCandidate $candidate, SkillProposalKindEnum $kind, array $draft): ApprovalRequest
-    {
-        $data = new SkillData(
-            app: $this->agent->app,
-            name: $candidate->name,
-            frameworks: $candidate->existing?->frameworks ?? [
-                CapabilityFrameworkEnum::NEURON->value,
-                CapabilityFrameworkEnum::LARAVEL->value,
-            ],
-            skillType: SkillTypeEnum::CUSTOM,
-            description: $draft['description'],
-            definition: [...(array) $candidate->existing?->definition, 'instructions' => $draft['instructions']],
-            isActive: false,
-            company: $this->agent->company,
-        );
-        $data->assertWithinLimits();
-
-        /** @var Skill $skill */
-        $skill = $kind === SkillProposalKindEnum::NEW ? new CreateSkillAction($data)->execute() : $candidate->existing;
-
-        SkillProposalPolicyService::ensureFor($skill);
-
-        return $skill->requestApproval(
-            SkillProposalPolicyService::APPROVAL_TYPE,
-            payload: [
-                'kind' => $kind->value,
-                'agent_id' => $this->agent->getId(),
-                'agent_name' => $this->agent->name,
-                'name' => $candidate->name,
-                'description' => $draft['description'],
-                'instructions' => $draft['instructions'],
-                'revises_version' => $candidate->existing?->version,
-                'revises_fingerprint' => $candidate->existing?->revisionFingerprint(),
-                'evidence_days' => $candidate->days,
-                'confidence' => $candidate->confidence,
-            ],
-            requestedBy: $this->agent->user,
-            origin: ApprovalOriginEnum::AGENT,
-        ) ?? throw new ValidationException(
-            "No approval policy for skill {$skill->getId()}; the proposal cannot be approved."
-        );
     }
 
     /**

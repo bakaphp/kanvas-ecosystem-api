@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Enums\OperationKindEnum;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
@@ -81,6 +82,57 @@ final class ReplyTest extends TestCase
         $this->assertSame($filed->getId(), $delivery->message_id);
         $this->assertSame($delivery->getId(), $filed->fresh()->message['communication']['delivery_id']);
         $this->assertSame($messagesBefore, Message::query()->count());
+    }
+
+    public function testAReplyTheCallerAlreadyFiledIsReportedUnderTheLeadItWasFiledOn(): void
+    {
+        $this->useFakeProvider();
+        $this->defaultSmsConnection(number: '+18095550100');
+        $person = $this->personWithCellphone('+18095550173');
+        $lead = $this->leadOf($person);
+        $sent = $this->communication()
+            ->send($person, 'Hello', channels: ['sms'], sync: true)
+            ->delivery(ChannelTypeEnum::SMS);
+        $conversation = Message::query()->findOrFail($sent->message_id);
+
+        $filed = Message::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create(['users_id' => auth()->user()->getId(), 'message' => ['content' => 'Thanks!', 'from_me' => true]]);
+        $filed->addEntity($lead);
+
+        $delivery = $this->communication()
+            ->reply($conversation, 'Thanks!', sync: true, filedAs: $filed)
+            ->delivery(ChannelTypeEnum::SMS);
+
+        $this->assertSame($lead->getId(), (int) $delivery->request->leads_id);
+    }
+
+    public function testAReplyFiledOnALeadDeletedSinceIsStillReportedUnderIt(): void
+    {
+        $this->useFakeProvider();
+        $this->defaultSmsConnection(number: '+18095550100');
+        $person = $this->personWithCellphone('+18095550174');
+        $lead = $this->leadOf($person);
+        $sent = $this->communication()
+            ->send($person, 'Hello', channels: ['sms'], sync: true)
+            ->delivery(ChannelTypeEnum::SMS);
+        $conversation = Message::query()->findOrFail($sent->message_id);
+
+        $filed = Message::factory()
+            ->withAppId($this->currentApp()->getId())
+            ->withCompanyId($this->currentCompany()->getId())
+            ->create(['users_id' => auth()->user()->getId(), 'message' => ['content' => 'Thanks!', 'from_me' => true]]);
+        $filed->addEntity($lead);
+        // Straight to the row: the lead observer's cascade is not what this tests.
+        Lead::query()->whereKey($lead->getKey())->toBase()->update(['is_deleted' => 1]);
+
+        $delivery = $this->communication()
+            ->reply($conversation, 'Thanks!', sync: true, filedAs: $filed)
+            ->delivery(ChannelTypeEnum::SMS);
+
+        $this->assertSame($lead->getId(), (int) $delivery->request->leads_id);
+        $this->assertSame($delivery->getId(), $filed->fresh()->message['communication']['delivery_id']);
     }
 
     public function testAMessageOutsideAnyConversationCannotBeRepliedTo(): void

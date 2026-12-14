@@ -14,6 +14,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\InternalServerErrorException;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\SystemModules\Contracts\SystemModuleInputInterface;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\UserFullTableName;
@@ -51,6 +52,67 @@ class SystemModulesRepository
             'apps_id' => $app->getKey(),
             'slug' => Str::simpleSlug($modelName),
         ]);
+    }
+
+    /**
+     * A mapper may point at the app's own module, or at an app-wide one flagged for import. The id
+     * comes from the client, so any other row (another app's, an app-wide one with no importer) is
+     * refused here rather than failing later inside the import job.
+     */
+    public static function getImportable(mixed $id, AppInterface $app): SystemModules
+    {
+        $module = SystemModules::query()
+            ->where('id', $id)
+            ->notDeleted()
+            ->where(
+                fn (Builder $query) => $query
+                    ->where('apps_id', $app->getKey())
+                    ->orWhere(fn (Builder $global) => $global->where('apps_id', 0)->where('use_import', 1))
+            )
+            ->first();
+
+        if ($module === null) {
+            throw new ValidationException('This entity cannot be imported into.');
+        }
+
+        return $module;
+    }
+
+    /**
+     * The module a new mapper for this model should point at: the app-wide importable one, the same
+     * row the admin's mapper screens list, so every mapper of an entity shares one id. A model with
+     * no importable app-wide module keeps the app's own row.
+     */
+    public static function getForImport(string $modelName, AppInterface $app): SystemModules
+    {
+        return self::findImportable($modelName) ?? self::getByModelName($modelName, $app);
+    }
+
+    public static function findImportable(string $modelName): ?SystemModules
+    {
+        return SystemModules::query()
+            ->where('model_name', self::normalizeModelName($modelName))
+            ->where('apps_id', 0)
+            ->where('use_import', 1)
+            ->notDeleted()
+            ->orderBy('id')
+            ->first();
+    }
+
+    /**
+     * Every module id a mapper for this model may already point at, app-wide or the app's own,
+     * without creating one.
+     *
+     * @return list<int>
+     */
+    public static function getIdsForModel(string $modelName, AppInterface $app): array
+    {
+        return SystemModules::query()
+            ->where('model_name', self::normalizeModelName($modelName))
+            ->whereIn('apps_id', [0, $app->getKey()])
+            ->pluck('id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
     }
 
     /**

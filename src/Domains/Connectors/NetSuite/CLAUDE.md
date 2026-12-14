@@ -85,7 +85,7 @@ Lists, then the generic job processes it in chunks of 100.
 | Input | Search |
 |---|---|
 | `saved_search_id` (or setting `NET_SUITE_PRODUCTS_SAVED_SEARCH_ID`) | That saved search. |
-| `location_ids` (required), no saved search | Basic search of active inventory items joined to those locations. One record per item even when several locations carry it. |
+| `location_ids` (required), no saved search | Advanced search of active inventory items joined to those locations, returning only the `itemId` column (an item carried at several locations can come back once per location; the importer dedups). |
 
 Inventory items only: `getProductById()` reads that record type, so a kit or service item could never
 be pulled.
@@ -156,6 +156,13 @@ Real account, about 1,700 products, `NET_SUITE_MAX_CONCURRENT_REQUESTS` = 2:
 | One product, new or existing, with rows in 2 locations | ~3 s |
 | Stock | ~4 s per location |
 | List 40,000 customers | ~9 min |
+
+Those listing times are why a page outlasts PHP's 60 s socket wait: `SoapClient` has no read timeout of
+its own, so a slow page fails with `SoapFault: Error Fetching http headers`. `Client` raises
+`default_socket_timeout` around every call to the app setting `NET_SUITE_REQUEST_TIMEOUT_SECONDS`
+(default 180) and keeps the Redis slot lock 30 s longer than that, so a slot never expires mid-request.
+`searchAll()` asks for pages of `Client::SEARCH_PAGE_SIZE` (200), and the product listing asks only for
+`itemId`, so a page stays small. Measured before both changes.
 
 ## Known limits
 

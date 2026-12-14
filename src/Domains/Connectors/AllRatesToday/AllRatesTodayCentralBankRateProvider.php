@@ -15,7 +15,7 @@ use RuntimeException;
 
 /**
  * Central banks' published tables, relayed by allratestoday.com (`/api/v1/central-bank/{bank}/latest`); the bank
- * code comes from the country's fiscal regime, so a new country adds no code here. The free tier
+ * code and rate type come from the country's fiscal regime, so a new country adds no code here. The free tier
  * is a lifetime quota and dated lookups are paid, so the daily sync stores each day's rate as it comes; production
  * needs a paid key. The key is platform-wide, from
  * config/services.php, and only ever sent as a Bearer header.
@@ -38,7 +38,7 @@ class AllRatesTodayCentralBankRateProvider implements CentralBankRateProviderInt
             ->get('api/v1/central-bank/' . rawurlencode($source->bank) . '/latest', [
                 'source' => strtoupper($currency),
                 'target' => $source->localCurrency,
-                'type' => OfficialRateSource::RATE_TYPE,
+                'type' => $source->type,
             ]);
 
         if ($response->status() === 404) {
@@ -53,7 +53,7 @@ class AllRatesTodayCentralBankRateProvider implements CentralBankRateProviderInt
         $rateDate = $response->json('rate_date');
 
         // A provider that answers with another rate type than the one asked for is not used.
-        if ($response->json('rate_type') !== OfficialRateSource::RATE_TYPE || ! is_numeric($rate) || ! is_string($rateDate)) {
+        if ($response->json('rate_type') !== $source->type || ! is_numeric($rate) || ! is_string($rateDate)) {
             return null;
         }
 
@@ -63,7 +63,7 @@ class AllRatesTodayCentralBankRateProvider implements CentralBankRateProviderInt
             rate: (string) $rate,
             rateDate: Carbon::parse($rateDate),
             provider: self::PROVIDER,
-            type: OfficialRateSource::RATE_TYPE,
+            type: $source->type,
         );
     }
 }

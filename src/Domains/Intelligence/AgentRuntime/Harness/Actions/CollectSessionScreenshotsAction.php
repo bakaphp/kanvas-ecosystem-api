@@ -33,7 +33,7 @@ class CollectSessionScreenshotsAction
     public const int MAX_BYTES = 10_485_760;
 
     public function __construct(
-        private readonly AgentTaskSession $session,
+        protected readonly AgentTaskSession $session,
     ) {
     }
 
@@ -42,7 +42,7 @@ class CollectSessionScreenshotsAction
      */
     public function execute(): array
     {
-        $workspace = Str::trimToNull((string) $this->session->workspace_path);
+        $workspace = $this->root();
         $user = $this->session->user ?? $this->session->agent?->user;
 
         if ($workspace === null || $user === null) {
@@ -73,8 +73,8 @@ class CollectSessionScreenshotsAction
     {
         $stored = [];
 
-        foreach ($this->listScreenshots($client, $workspace) as $remote) {
-            $local = TempFile::path('png');
+        foreach ($this->listFiles($client, $workspace) as $remote) {
+            $local = TempFile::path(pathinfo($remote, PATHINFO_EXTENSION) ?: 'bin');
 
             // Per file: one upload that fails must not discard the ones already stored.
             try {
@@ -82,7 +82,14 @@ class CollectSessionScreenshotsAction
                     continue;
                 }
 
+                // Re-check the size on the bytes we actually received: `find -size` is read before the
+                // download, so a file grown or swapped in between would otherwise land whole.
+                if (filesize($local) > $this->maxBytes()) {
+                    continue;
+                }
+
                 $stored[] = $this->store($local, basename($remote), $user);
+                $this->collected($client, $remote);
             } catch (Throwable $e) {
                 report($e);
             } finally {
@@ -94,20 +101,94 @@ class CollectSessionScreenshotsAction
     }
 
     /**
-     * The caps live in the listing: `find -size` rounds up to whole kilobytes, so `-size -<cap+1>k`
-     * keeps files up to the cap, and `head` keeps the first files in name order.
+     * The session directory whose collector-folder is read. Screenshots come from the Kanvas workspace;
+     * an output collector that also serves factory chats overrides this (their checkout is the data path).
+     */
+    protected function root(): ?string
+    {
+        return Str::trimToNull((string) $this->session->workspace_path);
+    }
+
+    /**
+     * After a file is stored. Screenshots stay in place; an output collector removes the file so the
+     * next poll does not send it again.
+     */
+    protected function collected(SshClient $client, string $remote): void
+    {
+    }
+
+    /**
+     * `find -size` rounds up to whole kilobytes, so `-size -<cap+1>k` keeps files up to the cap. The
+     * result is NUL-delimited and every path is validated in PHP: a unix filename cannot hold a `/`, but
+     * it can hold a newline, and a newline-delimited listing would then yield a stray extra entry the
+     * `rm` in `collected()` could delete. Keep only a real direct child of the collector folder.
      *
      * @return list<string>
      */
-    private function listScreenshots(SshClient $client, string $workspace): array
+    private function listFiles(SshClient $client, string $workspace): array
     {
+        $directory = rtrim($workspace . '/' . $this->directory(), '/');
+
+        $names = implode(' -o ', array_map(
+            static fn (string $extension): string => "-name '*." . $extension . "'",
+            array_keys($this->mimeTypes())
+        ));
+
         $output = $client->exec(
-            'find ' . escapeshellarg($workspace . '/' . self::DIRECTORY) . " -maxdepth 1 -type f -name '*.png'"
-            . ' -size -' . (int) (self::MAX_BYTES / 1024 + 1) . 'k 2>/dev/null | sort | head -n ' . self::MAX_FILES,
+            'find ' . escapeshellarg($directory)
+            . ' -maxdepth 1 -type f \\( ' . $names . ' \\)'
+            . ' -size -' . (int) ($this->maxBytes() / 1024 + 1) . 'k -print0 2>/dev/null',
             60
         );
 
-        return array_values(array_filter(array_map('trim', preg_split('/\r?\n/', $output) ?: [])));
+        $allowed = $this->mimeTypes();
+        $files = [];
+
+        foreach (explode("\0", $output) as $path) {
+            if ($path === '' || dirname($path) !== $directory) {
+                continue;
+            }
+
+            $name = basename($path);
+            $extension = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+
+            if ($name === '' || str_contains($name, "\n") || ! isset($allowed[$extension])) {
+                continue;
+            }
+
+            $files[$path] = true;
+        }
+
+        ksort($files);
+
+        return array_slice(array_keys($files), 0, $this->maxFiles());
+    }
+
+    /**
+     * The collector's spec, one method each so another kind of file (`.kanvas/out/`) is a
+     * subclass, not a second copy of the transfer.
+     */
+    protected function directory(): string
+    {
+        return self::DIRECTORY;
+    }
+
+    /**
+     * @return array<string, string> extension => mime type
+     */
+    protected function mimeTypes(): array
+    {
+        return ['png' => 'image/png'];
+    }
+
+    protected function maxFiles(): int
+    {
+        return self::MAX_FILES;
+    }
+
+    protected function maxBytes(): int
+    {
+        return self::MAX_BYTES;
     }
 
     protected function openSshClient(): ?SshClient
@@ -123,7 +204,8 @@ class CollectSessionScreenshotsAction
             new UploadedFile(
                 path: $localPath,
                 originalName: $name,
-                mimeType: 'image/png',
+                mimeType: $this->mimeTypes()[strtolower(pathinfo($name, PATHINFO_EXTENSION))]
+                    ?? 'application/octet-stream',
                 test: true
             ),
             $user

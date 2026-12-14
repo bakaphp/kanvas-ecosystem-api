@@ -5,14 +5,35 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Handlers;
 
 use Baka\Contracts\BaseIntegration;
+use Baka\Contracts\DefaultRule;
 use Kanvas\Connectors\SalesAssist\Concerns\DeclaresSalesAssistPullRules;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Workflow\StopResponseClockActivity;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 use Override;
 
 class VinSolutionHandler extends BaseIntegration
 {
-    use DeclaresSalesAssistPullRules;
+    use DeclaresSalesAssistPullRules {
+        defaultRules as salesAssistPullRules;
+    }
+
+    #[Override]
+    public function defaultRules(): array
+    {
+        return [
+            ...$this->salesAssistPullRules(),
+            new DefaultRule(
+                trigger: WorkflowEnum::AGENT_REACHED_OUT,
+                model: Lead::class,
+                activity: StopResponseClockActivity::class,
+                name: 'VinSolution stop the response clock',
+                isAsync: true,
+            ),
+        ];
+    }
 
     #[Override]
     public function setup(): bool

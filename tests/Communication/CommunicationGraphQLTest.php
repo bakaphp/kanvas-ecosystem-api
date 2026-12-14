@@ -114,10 +114,7 @@ final class CommunicationGraphQLTest extends TestCase
 
     public function testSwitchingAConnectionOff(): void
     {
-        // The switch is admin-only; the suite's user is not one in every environment.
-        Bouncer::scope()->to(RolesEnums::getScope($this->currentApp()));
-        Bouncer::assign(RolesEnums::ADMIN->value)->to(auth()->user());
-        Bouncer::refresh();
+        $this->actAsAdmin();
 
         $connection = $this->defaultSmsConnection();
 
@@ -127,5 +124,44 @@ final class CommunicationGraphQLTest extends TestCase
             ->assertJson(['data' => ['communicationConnectionEnabled' => ['enabled' => false]]]);
 
         $this->assertFalse($connection->fresh()->enabled);
+    }
+
+    /**
+     * How a company with two SMS providers moves its new texts from one to the other.
+     */
+    public function testMakingAConnectionTheDefaultMovesNewSendsToIt(): void
+    {
+        $this->actAsAdmin();
+
+        $this->defaultSmsConnection(number: '+18095550600');
+        $other = $this->connection('fake', '+18095550601');
+        $makeDefault = fn (int $id) => $this->graphQL('
+            mutation ($id: ID!) { communicationConnectionDefault(id: $id) { account_key default_for } }
+        ', ['id' => $id]);
+
+        $makeDefault($other->getId())->assertJson(['data' => ['communicationConnectionDefault' => [
+            'account_key' => '+18095550601',
+            'default_for' => ['email', 'sms'],
+        ]]]);
+
+        $this->communication()->send($this->personWithCellphone(), 'Hello', channels: ['sms'], sync: true);
+        $this->assertSame(
+            '+18095550601',
+            Delivery::query()->findOrFail($this->transport->sent[0]['delivery_id'])->connection->account_key
+        );
+
+        $other->forceFill(['enabled' => false])->saveOrFail();
+        $makeDefault($other->getId())
+            ->assertGraphQLErrorMessage('This connection cannot send right now (connection_disabled).');
+    }
+
+    /**
+     * The connection switches are admin-only; the suite's user is not one in every environment.
+     */
+    private function actAsAdmin(): void
+    {
+        Bouncer::scope()->to(RolesEnums::getScope($this->currentApp()));
+        Bouncer::assign(RolesEnums::ADMIN->value)->to(auth()->user());
+        Bouncer::refresh();
     }
 }

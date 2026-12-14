@@ -819,6 +819,8 @@ class PortalPaymentProcessor
                 'trace' => $e->getTraceAsString(),
             ];
         } catch (Throwable $e) {
+            report($e);
+
             $order->updateQuietly([
                 'status' => OrderStatusEnum::FAILED->value,
             ]);
@@ -826,6 +828,17 @@ class PortalPaymentProcessor
             $payment->updateQuietly([
                 'status' => PaymentStatusEnum::FAILED->value,
             ]);
+
+            $this->logPaymentError(
+                $payment,
+                $e,
+                [
+                    'order_id' => $order->id,
+                    'amount' => $payment->amount,
+                    'stage' => 'enrollment',
+                    'error' => $e->getMessage(),
+                ]
+            );
 
             $order->set(CustomFieldEnum::ECHO_PAY_PAYMENT_RESPONSE->value, $e->getMessage());
 

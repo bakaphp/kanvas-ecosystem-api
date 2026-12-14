@@ -7,6 +7,7 @@ namespace Tests\Event\Concerns;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Testing\TestResponse;
+use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
@@ -165,8 +166,12 @@ trait BuildsInviteOnlyParking
         return $code;
     }
 
-    private function bookWithInvite(TimeSlots $timeSlot, ?string $code, array $metadata = []): TestResponse
-    {
+    private function bookWithInvite(
+        TimeSlots $timeSlot,
+        ?string $code,
+        array $metadata = [],
+        ?CompaniesBranches $branch = null
+    ): TestResponse {
         return $this->graphQL('
             mutation bookTimeSlot($input: TimeSlotBookingInput!) {
                 bookTimeSlot(input: $input) { id }
@@ -182,7 +187,7 @@ trait BuildsInviteOnlyParking
                 ],
             ], fn (mixed $value) => $value !== null),
         ], [], [
-            'X-Kanvas-Location' => $this->company->branch->uuid,
+            'X-Kanvas-Location' => ($branch ?? $this->company->branch)->uuid,
             'X-Kanvas-App' => $this->apps->key,
         ]);
     }

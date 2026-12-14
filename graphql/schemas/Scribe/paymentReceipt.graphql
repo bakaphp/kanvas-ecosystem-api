@@ -1,3 +1,8 @@
+enum ScribePaymentReceiptTransferScope {
+    NATIONAL @enum(value: "national")
+    INTERNATIONAL @enum(value: "international")
+}
+
 "What every payment receipt of the company prints besides the payment itself."
 type ScribePaymentReceiptSettings {
     "Name printed under Recibido por."
@@ -24,6 +29,10 @@ type ScribePaymentReceipt {
     currency: String!
     amount: Money!
     invoices: [ScribePaymentReceiptInvoice!]!
+    "The bank the money went into; printed first in the breakdown."
+    receiving_bank: String
+    "Whether a bank transfer was national or international; null for any other form of payment."
+    transfer_scope: ScribePaymentReceiptTransferScope
     payer_bank: String
     instrument_number: String
     instrument_date: Date
@@ -59,12 +68,18 @@ type ScribePaymentReceiptInvoice {
 }
 
 input ScribeIssuePaymentReceiptInput {
+    "The bank the money went into. Required unless the payment's bank account already names its bank."
+    receiving_bank: String
+    "Required for a bank transfer (wire or ACH): whether it was national or international."
+    transfer_scope: ScribePaymentReceiptTransferScope
     "The customer's bank, printed on the receipt."
     payer_bank: String
-    "The cheque or transfer number, printed on the receipt."
+    "The cheque number or the bank's transfer reference, printed on the receipt."
     instrument_number: String
-    "The date on the cheque or transfer."
+    "The date on the cheque or transfer; the payment's date when left out."
     instrument_date: Date
+    "Who receives the money, printed under Recibido por; the company's configured name when left out."
+    received_by: String
 }
 
 extend type Query @guard {

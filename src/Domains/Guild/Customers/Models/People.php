@@ -11,6 +11,7 @@ use Baka\Traits\SoftDeletesTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Collection;
@@ -36,6 +37,7 @@ use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Enums\ContactValidationStatusEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
@@ -46,6 +48,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Locations\Models\Countries;
+use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Social\Interactions\Traits\LikableTrait;
 use Kanvas\Social\Interactions\Traits\SocialInteractionsTrait;
@@ -56,6 +59,7 @@ use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use Throwable;
 
 /**
  * Class People.
@@ -90,6 +94,7 @@ class People extends BaseModel implements ExposesTemplateData
     use DynamicSearchableTrait {
         search as public traitSearch;
     }
+    use EmitsLedgerEventsForEntity;
     use HasEventResources;
     use HasLightHouseCache;
     use HasNotesChannel;
@@ -331,6 +336,27 @@ class People extends BaseModel implements ExposesTemplateData
                     ContactType::getByName(ContactTypeEnum::PHONE->getName())->getId()
                 )
                 ->get();
+    }
+
+    /**
+     * The person's contact of the first given kind they have one of, highest `weight` first. For a
+     * reader that shows one phone or one email and a writer that must correct that same record.
+     */
+    public function getPriorityContact(ContactTypeEnum ...$types): ?Contact
+    {
+        foreach ($types as $type) {
+            $contact = $this->contacts()
+                ->where('contacts_types_id', $type->value)
+                ->orderByDesc('weight')
+                ->orderBy('id')
+                ->first();
+
+            if ($contact !== null) {
+                return $contact;
+            }
+        }
+
+        return null;
     }
 
     public function getCellPhones(): Collection
@@ -614,11 +640,71 @@ class People extends BaseModel implements ExposesTemplateData
         );
     }
 
-    public function markEmailBounced(string $email): int
+    /**
+     * @return int the contacts that changed
+     */
+    public function markEmailBounced(string $email, ?CarbonInterface $at = null): int
     {
-        return $this->emailContactsMatching($email)
-            ->each(fn (Contact $contact): bool => $contact->markBounce(permanent: true))
-            ->count();
+        $changed = new Collection();
+        $newlyBounced = new Collection();
+
+        // A second bounce on an address already hard-bounced moves its date only, not its status.
+        foreach ($this->emailContactsMatching($email) as $contact) {
+            $wasBounced = $contact->validation_status === ContactValidationStatusEnum::HARD_BOUNCE;
+
+            if (! $contact->markBounce(permanent: true, at: $at)) {
+                continue;
+            }
+
+            $changed->push($contact);
+
+            if (! $wasBounced) {
+                $newlyBounced->push($contact);
+            }
+        }
+
+        $this->recordEmailStatus('bounced', $newlyBounced);
+
+        return $changed->count();
+    }
+
+    /**
+     * @return int the contacts that changed
+     */
+    public function markEmailVerified(string $email, ?CarbonInterface $at = null): int
+    {
+        $changed = $this->emailContactsMatching($email)
+            ->filter(fn (Contact $contact): bool => $contact->markVerified($at));
+
+        $this->recordEmailStatus('verified', $changed);
+
+        return $changed->count();
+    }
+
+    protected function sourceDomainForLedger(): string
+    {
+        return 'Guild';
+    }
+
+    /**
+     * On the person's ledger only when a contact changed, never per email event: a campaign would
+     * otherwise write an entry for every delivery. Best-effort, the contact is already saved.
+     */
+    private function recordEmailStatus(string $status, Collection $changed): void
+    {
+        if ($changed->isEmpty()) {
+            return;
+        }
+
+        try {
+            $this->emitLedgerEvent(
+                'guild.people.email_status',
+                payload: ['status' => $status, 'contact_ids' => $changed->modelKeys()],
+                actorType: 'System',
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     protected function emailContactsMatching(string $email): Collection

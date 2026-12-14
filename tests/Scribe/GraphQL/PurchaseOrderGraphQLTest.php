@@ -9,6 +9,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Purchasing\Approvals\ApprovePurchaseOrderHandler;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderReceipt;
 use Kanvas\Scribe\Purchasing\Services\PurchaseOrderPdfService;
 use Tests\Scribe\Approvals\Concerns\SeedsBillApprovals;
 use Tests\Scribe\ScribeTestCase;
@@ -82,6 +83,44 @@ class PurchaseOrderGraphQLTest extends ScribeTestCase
             }', ['number' => $created['order_number']])
             ->assertSuccessful()
             ->assertJsonFragment(['id' => $created['id']]);
+    }
+
+    public function test_a_receipt_carries_its_receiver_its_damage_and_the_signed_receipt_through_the_api(): void
+    {
+        $order = $this->createPurchaseOrderFor($this->seedTestOrganization('Graph Receipt Vendor'));
+        $order->document_status = PurchaseOrderStatusEnum::SENT;
+        $order->save();
+
+        $receipt = $this->graphQL('
+            mutation ($id: ID!) {
+                receiveScribePurchaseOrder(
+                    id: $id
+                    received_on: "2026-12-09"
+                    received_by: "Port warehouse crew"
+                    lines: [{ line_number: 1, quantity: 1, damaged_quantity: 1, notes: "Crushed box" }]
+                ) {
+                    id receipt_number received_by
+                    lines { quantity expected_qty difference_qty damaged_qty notes }
+                }
+            }', ['id' => (string) $order->getId()])
+            ->assertJsonPath('data.receiveScribePurchaseOrder.received_by', 'Port warehouse crew')
+            ->assertJsonPath('data.receiveScribePurchaseOrder.lines.0.damaged_qty', 1)
+            ->assertJsonPath('data.receiveScribePurchaseOrder.lines.0.difference_qty', 0)
+            ->assertJsonPath('data.receiveScribePurchaseOrder.lines.0.notes', 'Crushed box')
+            ->json('data.receiveScribePurchaseOrder');
+
+        $signedUrl = 'https://example.test/receipts/' . uniqid('', true) . '.pdf';
+        PurchaseOrderReceipt::query()->findOrFail((int) $receipt['id'])->addFileFromUrl($signedUrl, 'signed_receipt');
+
+        $this->graphQL('
+            query ($number: Mixed) {
+                scribePurchaseOrderReceipts(where: { column: RECEIPT_NUMBER, value: $number }) {
+                    data { received_by purchase_order { order_number } files { data { url } } }
+                }
+            }', ['number' => $receipt['receipt_number']])
+            ->assertJsonPath('data.scribePurchaseOrderReceipts.data.0.received_by', 'Port warehouse crew')
+            ->assertJsonPath('data.scribePurchaseOrderReceipts.data.0.purchase_order.order_number', $order->order_number)
+            ->assertJsonPath('data.scribePurchaseOrderReceipts.data.0.files.data.0.url', $signedUrl);
     }
 
     public function test_a_cancelled_order_cannot_be_edited(): void

@@ -9,8 +9,9 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Project\Models\Project;
 
 /**
- * Who builds and who designs a factory project's apps, kept on the project (custom fields) so each
- * project names its own agents instead of the orchestrator's prompt carrying ids.
+ * Who builds and who designs a factory project's apps, kept as settings so the orchestrator's prompt
+ * carries no ids. Each app gets a project of its own, created by the orchestrator, so the company's
+ * setting of the same name is the default and a project's own value (0 included: "none here") wins.
  */
 enum FactoryProjectSettingEnum: string
 {
@@ -33,13 +34,19 @@ enum FactoryProjectSettingEnum: string
 
     public static function templateFor(Project $project): string
     {
-        return Str::trimToNull((string) $project->get(self::TEMPLATE_REPO->value)) ?? self::DEFAULT_TEMPLATE;
+        return self::TEMPLATE_REPO->valueFor($project) ?? self::DEFAULT_TEMPLATE;
+    }
+
+    private function valueFor(Project $project): ?string
+    {
+        return Str::trimToNull((string) $project->get($this->value))
+            ?? Str::trimToNull((string) $project->company?->get($this->value));
     }
 
     /** Only an agent of the project's own tenant that works tasks on the Mac. */
     private function factoryAgentOf(Project $project): ?Agent
     {
-        $id = (int) $project->get($this->value);
+        $id = (int) $this->valueFor($project);
 
         if ($id <= 0) {
             return null;

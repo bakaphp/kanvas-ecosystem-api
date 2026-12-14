@@ -23,6 +23,7 @@ class NotifyLeadStakeholdersService
     public const string NOTIFY_ON_AGENT_REPLY = 'ai_manager_notify_on_agent_reply';
     public const string NOTIFY_ON_HUMAN_REPLY = 'ai_manager_notify_on_human_reply';
     public const string NOTIFY_ON_INBOUND = 'ai_manager_notifications';
+    public const string NOTIFY_AFTER_HOURS = 'ai_manager_notifications_after_hours';
     public const string MANAGER_ROLE = 'BDCManager';
     public const string ACTIONS_MANAGER_ROLE = 'ActionsNotifications';
 
@@ -134,7 +135,7 @@ class NotifyLeadStakeholdersService
      * - first_engagement_notification_channels / engagement_notification_channels (slug list)
      * - ai_manager_notification_only_sms / _only_mail / _only_push (legacy fallbacks)
      * - ai_engagement_message_only_one_notification (dedupe via lead_last_manager_notification_at)
-     * - work hours via CompanyWorkHoursTool
+     * - work hours via CompanyWorkHoursTool, unless ai_manager_notifications_after_hours is on
      *
      * Channel slugs ('sms', 'push', 'expo', 'mail', 'database') flow straight to
      * $notification->channels — the base Notification::via() resolves them via
@@ -147,8 +148,7 @@ class NotifyLeadStakeholdersService
             return ['skipped' => 'inbound_notifications_disabled'];
         }
 
-        $hoursTool = new CompanyWorkHoursTool($message)->execute();
-        if ($hoursTool['status'] !== 'work_hours') {
+        if (! $this->isAllowedAtThisHour($message)) {
             return ['skipped' => 'outside_work_hours'];
         }
 
@@ -293,6 +293,15 @@ class NotifyLeadStakeholdersService
             'manager_count' => $recipients->count(),
             'manager_ids' => $recipients->pluck('id')->toArray(),
         ];
+    }
+
+    protected function isAllowedAtThisHour(Message $message): bool
+    {
+        if ($this->lead->company->get(self::NOTIFY_AFTER_HOURS)) {
+            return true;
+        }
+
+        return new CompanyWorkHoursTool($message)->execute()['status'] === 'work_hours';
     }
 
     protected function isWithinAgentReplyDedupeWindow(Channel $channel): bool

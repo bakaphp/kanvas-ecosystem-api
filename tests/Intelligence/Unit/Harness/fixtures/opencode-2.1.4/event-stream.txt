@@ -1,0 +1,62 @@
+data: {"id":"evt_24ccbc2d5001xuuiYtcxOPtaV2","type":"server.connected","data":{}}
+
+: heartbeat
+
+data: {"id":"evt_24ccbc6e8001DnMviH8UeHAk6z","created":1796584752872,"type":"session.created","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","slug":"gentle-planet","version":"2.1.4","projectID":"global","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"subpath":""},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":0,"version":1}}
+
+data: {"id":"evt_24ccbc6f6001b0w5Ub9Sc5jjHI","created":1796584752887,"type":"session.inbox.enqueued","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"inboxID":"msg_24ccbc6f5001now8g144KeLvFp","sessionID":"ses_db334393bffetzZ8XbzP655JDN","item":{"type":"user","payload":{"text":"Run the shell command `ls` once, then say hi in five words."},"delivery":"steer"}},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":1,"version":1}}
+
+data: {"id":"evt_24ccbc6f8001diKvSPCoCS3DA7","created":1796584752888,"type":"session.execution.started","data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":2,"version":1}}
+
+data: {"id":"evt_24ccbc6ff001IXlAfOmJb6Bae4","created":1796584752895,"metadata":{"instructions":{"initial":true}},"type":"session.instructions.updated","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","delta":{"core/codemode":"e6428fd7742161f6c3a6c86e53cbbe2c6e4dcc462bbf1a1a07bc4fcbeb9e0b0b","core/skill-guidance":"9781e573a7619f8293f9dec2082ccece72cac018f76cdd7fd22c192437e33f2d","core/date":"9f857b62cf150d4fe77b8f66cc553b4526765a235a5704cb10010c59903289b6","core/environment":"102e8eeb1c333c1bcd9c4ebc99f6ba356ff7d1b34c32d54bb333ce2cf8efe04e"}},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":3,"version":2}}
+
+data: {"id":"evt_24ccbc7010018jJctkA1xpEsOl","created":1796584752897,"type":"session.inbox.delivered","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","inboxID":"msg_24ccbc6f5001now8g144KeLvFp"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":4,"version":1}}
+
+data: {"id":"evt_24ccbce75001gcR68h7d557WsZ","created":1796584754805,"type":"session.step.started","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","agent":"build","model":{"id":"big-pickle","providerID":"opencode"},"assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","snapshot":"9497f89c948b4a3901ae1b20267df097f0019835","started":1796584752912},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":5,"version":1}}
+
+data: {"id":"evt_24ccbce76001rxWDVGoksrcU4c","created":1796584754806,"type":"session.tool.input.started","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","id":"call_3cf3c1facd0a4981bbdad20d","name":"shell"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":6,"version":1}}
+
+data: {"id":"evt_24ccbcf30001S7GwwjRmFaIQgm","created":1796584754992,"type":"session.tool.input.ended","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","id":"call_3cf3c1facd0a4981bbdad20d","text":"{\"command\":\"ls\"}"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":7,"version":1}}
+
+data: {"id":"evt_24ccbcf31001wlQT3VBcm7LEPK","created":1796584754993,"type":"session.tool.called","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","id":"call_3cf3c1facd0a4981bbdad20d","input":{"command":"ls"},"executed":false},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":8,"version":1}}
+
+data: {"id":"evt_24ccbcf32001134G4CCb4aZpV7","created":1796584754994,"type":"session.step.streamed","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":9,"version":1}}
+
+data: {"id":"evt_24ccbcf48001Els2qCMFhnRN60","created":1796584755016,"type":"shell.created","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"info":{"id":"sh_24ccbcf47001K2Uz4g6iOWeJsF","status":"running","command":"ls","cwd":"/srv/kanvas/agents/7/worktrees/session","shell":"/bin/zsh","file":"/srv/kanvas/agents/7/worktrees/.home/.local/share/opencode/shell/global/sh_24ccbcf47001K2Uz4g6iOWeJsF.out","metadata":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN"},"time":{"started":1796584755015}}}}
+
+data: {"id":"evt_24ccbcf49001AbT1h2ofL6ihJ6","created":1796584755017,"type":"session.tool.progress","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","id":"call_3cf3c1facd0a4981bbdad20d","metadata":{"shellID":"sh_24ccbcf47001K2Uz4g6iOWeJsF"}}}
+
+data: {"id":"evt_24ccbcf4d0011suoF2iIUptDml","created":1796584755021,"type":"shell.exited","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"id":"sh_24ccbcf47001K2Uz4g6iOWeJsF","exit":0,"status":"exited"}}
+
+data: {"id":"evt_24ccbcf4e001nv0bAY6kCqizGU","created":1796584755022,"type":"session.tool.success","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","id":"call_3cf3c1facd0a4981bbdad20d","content":[{"type":"text","text":"opencode.json\n"}],"metadata":{"status":"completed","truncated":false,"exit":0},"executed":false},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":10,"version":2}}
+
+data: {"id":"evt_24ccbcf5e001PGWxKVNIxYmnwZ","created":1796584755038,"type":"session.step.ended","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbc70b001DhsTtbX85eK5IU","finish":"tool-calls","rawFinish":"tool_calls","cost":0,"tokens":{"input":8514,"output":38,"reasoning":0,"cache":{"read":1536,"write":0}},"snapshot":"9497f89c948b4a3901ae1b20267df097f0019835","files":[]},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":11,"version":1}}
+
+data: {"id":"evt_24ccbcf60001HrIeVW2ln4G0ab","created":1796584755040,"type":"session.usage.updated","data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","cost":0,"tokens":{"input":8514,"output":38,"reasoning":0,"cache":{"read":1536,"write":0}}}}
+
+data: {"id":"evt_24ccbd248001zT6vpuNQBChHbc","created":1796584755784,"type":"session.usage.updated","data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","cost":0,"tokens":{"input":8611,"output":46,"reasoning":141,"cache":{"read":1920,"write":0}}}}
+
+data: {"id":"evt_24ccbd249001kuqBrsGRN0uOB8","created":1796584755785,"type":"session.renamed","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","title":"ls command and five-word greeting"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":13,"version":1}}
+
+data: {"id":"evt_24ccbd60d001malYUggtsdLrT3","created":1796584756749,"type":"session.step.started","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","agent":"build","model":{"id":"big-pickle","providerID":"opencode"},"assistantMessageID":"msg_24ccbcf64001kI7CIOJgOSPYAq","snapshot":"9497f89c948b4a3901ae1b20267df097f0019835","started":1796584755048},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":14,"version":1}}
+
+data: {"id":"evt_24ccbd60e001gYTINb7cIbjXk0","created":1796584756750,"type":"session.text.started","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbcf64001kI7CIOJgOSPYAq","ordinal":0},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":15,"version":1}}
+
+data: {"id":"evt_24ccbd66d001BJ8E56gx1Rl96L","created":1796584756845,"type":"session.text.delta","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbcf64001kI7CIOJgOSPYAq","ordinal":0,"delta":"Hi there, how are you?"}}
+
+data: {"id":"evt_24ccbd66d002el21m75AZZAAVI","created":1796584756845,"type":"session.text.ended","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbcf64001kI7CIOJgOSPYAq","ordinal":0,"text":"Hi there, how are you?"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":16,"version":1}}
+
+data: {"id":"evt_24ccbd66e00149VVeaWrnfrsr3","created":1796584756846,"type":"session.step.streamed","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbcf64001kI7CIOJgOSPYAq"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":17,"version":1}}
+
+data: {"id":"evt_24ccbd680001Vc0DAmXRslNpY2","created":1796584756864,"type":"session.step.ended","location":{"directory":"/srv/kanvas/agents/7/worktrees/session"},"data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","assistantMessageID":"msg_24ccbcf64001kI7CIOJgOSPYAq","finish":"stop","rawFinish":"stop","cost":0,"tokens":{"input":119,"output":9,"reasoning":0,"cache":{"read":9984,"write":0}},"snapshot":"9497f89c948b4a3901ae1b20267df097f0019835","files":[]},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":18,"version":1}}
+
+data: {"id":"evt_24ccbd682001YbACOf3QsivC8i","created":1796584756866,"type":"session.usage.updated","data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN","cost":0,"tokens":{"input":8730,"output":55,"reasoning":141,"cache":{"read":11904,"write":0}}}}
+
+data: {"id":"evt_24ccbd682002T5qp6bK4C1NfT1","created":1796584756866,"type":"session.execution.succeeded","data":{"sessionID":"ses_db334393bffetzZ8XbzP655JDN"},"durable":{"aggregateID":"ses_db334393bffetzZ8XbzP655JDN","seq":19,"version":1}}
+
+: heartbeat
+
+: heartbeat
+
+: heartbeat
+

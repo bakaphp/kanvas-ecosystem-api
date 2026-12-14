@@ -53,6 +53,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReadOrganizationActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReadPersonActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReassignDealOwnerTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReassignLeadOwnerTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RetryLeadCampaignTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
@@ -162,6 +163,7 @@ class SalesManagerAgent extends SystemUserAgent
         $core[] = new CreateLeadCampaignTool()->withContext($app, $company, $user)->forRequestingUser($user);
         $core[] = new CreatePeopleCampaignTool()->withContext($app, $company, $user)->forRequestingUser($user);
         $core[] = new AddPeopleToCampaignTool()->withContext($app, $company, $user)->forRequestingUser($user);
+        $core[] = new RetryLeadCampaignTool()->withContext($app, $company, $user)->forRequestingUser($user);
         $core[] = new CreateTemplateTool()->withContext($app, $company, $user);
         $core[] = new ListTemplatesTool()->withContext($app, $company, $user);
         $core[] = new GetTemplateTool()->withContext($app, $company, $user);

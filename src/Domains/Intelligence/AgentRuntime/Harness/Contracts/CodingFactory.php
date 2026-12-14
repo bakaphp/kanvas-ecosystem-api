@@ -15,7 +15,8 @@ interface CodingFactory
 {
     /**
      * `$name` and `$persona` replace the factory's own agent name and persona for this checkout.
-     * `$worktreeBranch` is for a workflow task: its own worktree on that branch instead of the checkout.
+     * `$taskRun` is a workflow task: it works in the same checkout a person or chat would, switched to
+     * `$branch`, or to the app's working branch when it names none.
      *
      * @return array{repo: string, directory: string, branch: string, port: int, password: string, provider: string, model: string}
      */
@@ -24,7 +25,8 @@ interface CodingFactory
         string $owner,
         ?string $name = null,
         ?string $persona = null,
-        ?string $worktreeBranch = null
+        bool $taskRun = false,
+        ?string $branch = null
     ): array;
 
     /**

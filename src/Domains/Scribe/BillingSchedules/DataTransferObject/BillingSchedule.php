@@ -6,6 +6,7 @@ namespace Kanvas\Scribe\BillingSchedules\DataTransferObject;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
@@ -14,6 +15,7 @@ use Kanvas\Scribe\BillingSchedules\Enums\BillingCadenceEnum;
 use Kanvas\Scribe\BillingSchedules\Enums\BillingScheduleStatusEnum;
 use Kanvas\Scribe\BillingSchedules\Models\BillingSchedule as BillingScheduleModel;
 use Kanvas\Scribe\BillingSchedules\Models\BillingScheduleLine as BillingScheduleLineModel;
+use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Spatie\LaravelData\Data;
 
@@ -38,6 +40,7 @@ class BillingSchedule extends Data
         public readonly ?Quote $sourceQuote = null,
         public readonly ?string $source_key = null,
         public readonly BillingScheduleStatusEnum $status = BillingScheduleStatusEnum::ACTIVE,
+        public readonly ?Invoice $sourceInvoice = null,
     ) {
     }
 
@@ -56,6 +59,18 @@ class BillingSchedule extends Data
 
         if ($this->end_date !== null && $this->end_date->lt($this->start_date)) {
             throw new ValidationException('end_date cannot be before start_date.');
+        }
+
+        if (! Money::isCurrencyCode($this->currency)) {
+            throw new ValidationException('currency must be a three-letter currency code.');
+        }
+
+        if ($this->net_terms_days !== null && ($this->net_terms_days < 0 || $this->net_terms_days > 65535)) {
+            throw new ValidationException('net_terms_days must be between 0 and 65535.');
+        }
+
+        if ($this->name !== null && mb_strlen($this->name) > 191) {
+            throw new ValidationException('name cannot exceed 191 characters.');
         }
     }
 
@@ -99,7 +114,7 @@ class BillingSchedule extends Data
             company: $company,
             customer: $customer,
             currency: strtoupper((string) ($data['currency'] ?? 'USD')),
-            lines: BillingScheduleLine::listFromInput((array) ($data['lines'] ?? [])),
+            lines: BillingScheduleLine::forTenant((array) ($data['lines'] ?? []), $app, $company),
             cadence: BillingCadenceEnum::from((string) ($data['cadence'] ?? BillingCadenceEnum::MONTHLY->value)),
             start_date: Carbon::parse((string) ($data['start_date'] ?? Carbon::today()->toDateString()))->startOfDay(),
             end_date: isset($data['end_date']) ? Carbon::parse((string) $data['end_date'])->startOfDay() : null,
@@ -126,7 +141,7 @@ class BillingSchedule extends Data
             customer: $schedule->customer,
             currency: strtoupper((string) ($data['currency'] ?? $schedule->currency)),
             lines: isset($data['lines'])
-                ? BillingScheduleLine::listFromInput((array) $data['lines'])
+                ? BillingScheduleLine::forTenant((array) $data['lines'], $schedule->app, $schedule->company)
                 : $schedule->lines->map(fn (BillingScheduleLineModel $line): BillingScheduleLine => BillingScheduleLine::fromModel($line))->all(),
             cadence: isset($data['cadence']) ? BillingCadenceEnum::from((string) $data['cadence']) : $schedule->cadence,
             start_date: isset($data['start_date'])
@@ -142,6 +157,7 @@ class BillingSchedule extends Data
             sourceQuote: $schedule->sourceQuote,
             source_key: $schedule->source_key,
             status: isset($data['status']) ? BillingScheduleStatusEnum::from((string) $data['status']) : $schedule->status,
+            sourceInvoice: $schedule->sourceInvoice,
         );
     }
 }

@@ -61,6 +61,17 @@ class BillingScheduleRun extends BaseModel
                     ->where('updated_at', '<=', $now->copy()->subMinutes(self::STUCK_AFTER_MINUTES))));
     }
 
+    /**
+     * A draft whose submission failed MAX_ATTEMPTS times. No run retries it again: a person submits or discards it.
+     */
+    public function scopeAbandoned(Builder $query): Builder
+    {
+        return $query->notDeleted()
+            ->whereNotNull('invoice_id')
+            ->where('status', BillingScheduleRunStatusEnum::FAILED->value)
+            ->whereNull('next_retry_at');
+    }
+
     public function schedule(): BelongsTo
     {
         return $this->belongsTo(BillingSchedule::class, 'billing_schedule_id', 'id');

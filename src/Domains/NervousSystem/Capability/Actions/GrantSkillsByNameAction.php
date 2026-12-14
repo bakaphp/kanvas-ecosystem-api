@@ -60,11 +60,6 @@ class GrantSkillsByNameAction
 
     private function available(string $name): ?Skill
     {
-        return Skill::query()
-            ->availableTo($this->agent)
-            ->where('name', $name)
-            ->active()
-            ->orderByDesc('companies_id')
-            ->first();
+        return Skill::query()->namedFor($this->agent, $name)->active()->first();
     }
 }

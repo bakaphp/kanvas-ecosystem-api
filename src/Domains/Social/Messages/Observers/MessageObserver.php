@@ -133,8 +133,7 @@ class MessageObserver
 
     private function isBroadcastableNote(Message $message): bool
     {
-        return $message->isPublic()
-            && ! $message->isLocked()
+        return $message->isBroadcastable()
             && $message->messageType?->verb === LeadMessageTypeEnum::NOTES->value;
     }
 

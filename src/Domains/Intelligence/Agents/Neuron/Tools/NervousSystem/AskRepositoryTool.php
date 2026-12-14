@@ -113,6 +113,12 @@ class AskRepositoryTool extends Tool implements RequiresSystemAgent
             );
         }
 
+        $asker = $this->contextAgent();
+
+        if ($asker !== null) {
+            $task->holdIfUnheld($asker);
+        }
+
         $title = Str::limit('Read ' . $checkout . ': ' . $question, 120);
         $asked = $this->openQuestion($task, $checkout) ?? $this->ask(
             $task,
