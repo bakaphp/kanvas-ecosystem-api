@@ -32,9 +32,9 @@ use Kanvas\Guild\Agents\Models\Agent;
 use Kanvas\Guild\Concerns\TracksClosedAt;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Models\Deal;
+use Kanvas\Guild\Leads\Concerns\HasConnectedStatus;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
-use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
 use Kanvas\Guild\LeadSubSources\Models\LeadSubSource;
@@ -109,6 +109,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use HasManualFollowUpPlan;
     use EmitsLedgerEventsForEntity;
     use TracksClosedAt;
+    use HasConnectedStatus;
 
     public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
 
@@ -1050,16 +1051,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         }
 
         return preg_match('/^\s*re:/i', $subject) === 1 ? $subject : 'Re: ' . $subject;
-    }
-
-    public function hasBeenContacted(): bool
-    {
-        return $this->get(ConfigurationEnum::CONTACTED->value) && $this->get(ConfigurationEnum::CONTACTED->value) === LeadGroupStatusEnum::CONTACTED->value;
-    }
-
-    public function setContactStatus(LeadGroupStatusEnum $status): void
-    {
-        $this->set(ConfigurationEnum::CONTACTED->value, $status->value);
     }
 
     public function resolveAiMode(?bool $isWithinWorkingHours = null): ?IntelligenceModeEnum
