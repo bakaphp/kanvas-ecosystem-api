@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\SightEngine;
 
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Kanvas\Connectors\SightEngine\Services\ContentModerationService;
+use RuntimeException;
 use Tests\TestCase;
 
 final class ContentModerationServiceTest extends TestCase
@@ -55,6 +57,47 @@ final class ContentModerationServiceTest extends TestCase
         ])]);
 
         $this->assertTrue(new ContentModerationService()->scanText('explicit text')['sexual_results']);
+    }
+
+    public function testAnImageScanThatAnsweredWithAnHttpErrorIsNotReadAsClean(): void
+    {
+        Http::fake(['api.sightengine.com/1.0/check.json*' => Http::response('', 503)]);
+
+        $this->expectException(RequestException::class);
+
+        new ContentModerationService()->scanImage('https://cdn.example.com/image.png');
+    }
+
+    public function testAnImageScanThatTheProviderReportedAsFailedIsNotReadAsClean(): void
+    {
+        Http::fake(['api.sightengine.com/1.0/check.json*' => Http::response($this->failureBody())]);
+
+        $this->expectException(RuntimeException::class);
+
+        new ContentModerationService()->scanImage('https://cdn.example.com/image.png');
+    }
+
+    public function testATextScanThatAnsweredWithAnHttpErrorIsNotReadAsClean(): void
+    {
+        Http::fake(['api.sightengine.com/1.0/text/check.json' => Http::response('', 503)]);
+
+        $this->expectException(RequestException::class);
+
+        new ContentModerationService()->scanText('explicit text');
+    }
+
+    public function testATextScanThatTheProviderReportedAsFailedIsNotReadAsClean(): void
+    {
+        Http::fake(['api.sightengine.com/1.0/text/check.json' => Http::response($this->failureBody())]);
+
+        $this->expectException(RuntimeException::class);
+
+        new ContentModerationService()->scanText('explicit text');
+    }
+
+    private function failureBody(): array
+    {
+        return ['status' => 'failure', 'error' => ['type' => 'usage_limit', 'message' => 'Usage limit reached']];
     }
 
     private function imageResult(array $nudity): array

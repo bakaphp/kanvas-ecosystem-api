@@ -39,6 +39,7 @@ class ImageFilterService
 {
     protected ?string $apiUrl = null;
     protected ?string $openaiApiUrl = null;
+    protected ?MessageOrderFulfillmentAction $charge = null;
     protected const int MAX_STATUS_CHECKS = 50;
     protected const int STATUS_CHECK_DELAY = 2;
 
@@ -50,6 +51,11 @@ class ImageFilterService
         protected ?Collection $messageFiles = null,
         protected ?array $params = null,
     ) {
+    }
+
+    public function charge(): ?MessageOrderFulfillmentAction
+    {
+        return $this->charge;
     }
 
     public function execute(): array
@@ -104,7 +110,8 @@ class ImageFilterService
         }
 
         // Deduct user credit based on the selected image filter
-        new MessageOrderFulfillmentAction($this->entity)->execute('image');
+        $this->charge = new MessageOrderFulfillmentAction($this->entity);
+        $this->charge->execute('image');
 
         $fileUrl = $messageFiles->first()->url;
         $fileSystemRecord = null;
@@ -526,13 +533,23 @@ class ImageFilterService
         $cdnImageUrl = $fileSystemRecord ? $entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path : $processedImageUrl;
 
         $verdict = new GeneratedContentModerationService($this->app)->checkImageUrl((string) $cdnImageUrl);
-        if (! $verdict->isAllowed()) {
+        if ($verdict === ModerationVerdictEnum::BLOCKED) {
             return [
                 'result' => false,
                 'message_id' => $entity->getId(),
-                'message' => $verdict === ModerationVerdictEnum::BLOCKED
-                    ? 'Processed image flagged as NSFW by content moderation'
-                    : 'Content moderation is unavailable, the image was not published',
+                'message' => 'Processed image flagged as NSFW by content moderation',
+            ];
+        }
+
+        if ($verdict === ModerationVerdictEnum::UNAVAILABLE) {
+            $this->charge?->refundDeducted('image');
+
+            return [
+                'result' => false,
+                'message_id' => $entity->getId(),
+                'message' => 'Content moderation is unavailable, the image was not published',
+                'moderation_unavailable' => true,
+                'credit_refunded' => true,
             ];
         }
 

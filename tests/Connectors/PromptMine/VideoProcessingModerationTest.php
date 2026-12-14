@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\PromptMine;
 
 use Baka\Http\SafeUrlFetcher;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -13,19 +14,27 @@ use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
 use Kanvas\Connectors\PromptMine\Services\VideoProcessingService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\TestCase;
 
+#[Group('serial')]
 final class VideoProcessingModerationTest extends TestCase
 {
     use CreatesPromptMessages;
+    use DatabaseTransactions;
+
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'social'];
 
     private const string ENDPOINT = 'https://api.openai.com/v1/moderations';
+
+    private mixed $previousOrderCredits = null;
 
     protected function setUp(): void
     {
         parent::setUp();
 
+        $this->previousOrderCredits = auth()->user()->get('order_credits');
         config(['ai.providers.openai.key' => 'test-openai-key']);
         Notification::fake();
         Http::preventStrayRequests();
@@ -33,9 +42,20 @@ final class VideoProcessingModerationTest extends TestCase
         SafeUrlFetcher::fake(fn (string $url): string => $video);
     }
 
+    protected function tearDown(): void
+    {
+        $user = auth()->user();
+        $this->previousOrderCredits === null
+            ? $user->del('order_credits')
+            : $user->set('order_credits', $this->previousOrderCredits);
+
+        parent::tearDown();
+    }
+
     public function testAnExplicitVideoIsNeitherPublishedNorStored(): void
     {
         Http::fake([self::ENDPOINT => Http::response($this->moderationResult(sexual: true))]);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         [$prompt, $response] = $this->videoPromptWithResponse();
 
         $this->completeVideo($prompt);
@@ -47,11 +67,17 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertArrayNotHasKey('ai_video', $prompt->message);
         $this->assertTrue($response->fresh()->message['nsfw_flag']);
         Notification::assertSentTo($prompt->user, VideoProcessingPushNotification::class);
+        $this->assertSame(
+            ['video' => ['fal-ai/veo3' => 1]],
+            auth()->user()->fresh()->get('order_credits'),
+            'A blocked video keeps its charge'
+        );
     }
 
     public function testAVideoThatCouldNotBeModeratedIsFailedNotPublished(): void
     {
         Http::fake([self::ENDPOINT => Http::response(['error' => 'down'], 500)]);
+        auth()->user()->set('order_credits', ['video' => ['fal-ai/veo3' => 1]]);
         [$prompt, $response] = $this->videoPromptWithResponse();
 
         $this->completeVideo($prompt);
@@ -62,6 +88,11 @@ final class VideoProcessingModerationTest extends TestCase
         $this->assertArrayNotHasKey('nsfw_flag', $prompt->message);
         $this->assertArrayNotHasKey('ai_video', $prompt->message);
         $this->assertTrue($response->fresh()->message['error']);
+        $this->assertSame(
+            ['video' => ['fal-ai/veo3' => 2]],
+            auth()->user()->fresh()->get('order_credits'),
+            'The charge taken at submit time is returned when the video cannot be moderated'
+        );
     }
 
     public function testACleanVideoIsPublishedAndItsOwnerNotified(): void
@@ -93,6 +124,7 @@ final class VideoProcessingModerationTest extends TestCase
         $prompt = $this->createPromptMessage([
             'prompt' => 'make it more steamy',
             'type' => 'video-format',
+            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/veo3', 'name' => 'Veo 3'],
             'video_processing_status' => 'IN_QUEUE',
             ...$message,
         ], isPublic: 0);

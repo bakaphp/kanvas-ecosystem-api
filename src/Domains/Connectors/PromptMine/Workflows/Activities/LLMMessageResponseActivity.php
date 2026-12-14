@@ -45,11 +45,12 @@ class LLMMessageResponseActivity extends KanvasActivity
 {
     public $tries = 2;
     protected ?AppInterface $app = null;
+    protected ?MessageOrderFulfillmentAction $imageCharge = null;
 
     public function execute(Message $message, AppInterface $app, array $params): array
     {
         $this->overwriteAppService($app);
-        $company = $this->getCompany($app, $message->company);
+        $company = $this->getCompany($app, $message);
         $this->app = $app;
 
         return $this->executeIntegration(
@@ -57,6 +58,7 @@ class LLMMessageResponseActivity extends KanvasActivity
             app: $app,
             integration: IntegrationsEnum::PROMPT_MINE,
             integrationOperation: function ($message, $app, $integrationCompany, $additionalParams) use ($params) {
+                $this->imageCharge = null;
                 $prompt = $message->message['prompt'] ?? null;
                 // use trim to avoid prompts with only spaces
                 if ($prompt === null || empty(trim($prompt))) {
@@ -139,6 +141,11 @@ class LLMMessageResponseActivity extends KanvasActivity
                     $error = true;
                 }
 
+                if ($result['moderation_unavailable'] ?? false) {
+                    $error = true;
+                    $errorReason = $result['message'] ?? 'Content moderation is unavailable';
+                }
+
                 // $nuggetTitle = $this->generateTitleByPrompt($prompt);
 
                 $messageInput = [
@@ -201,7 +208,11 @@ class LLMMessageResponseActivity extends KanvasActivity
                 // Nothing to refund when the prompt was never charged or the video service already refunded it.
                 $isCreditSettled = $isBlockedBeforeGeneration || ($result['credit_refunded'] ?? false);
                 if ($hasError && $totalMessagesInChannel <= 1 && ! $isCreditSettled) {
-                    new MessageOrderFulfillmentAction($message)->execute($messageTypeKey, true);
+                    if ($messageTypeKey === 'image') {
+                        $this->imageCharge?->refundDeducted('image');
+                    } else {
+                        new MessageOrderFulfillmentAction($message)->execute($messageTypeKey, true);
+                    }
                 }
 
                 return [
@@ -217,6 +228,11 @@ class LLMMessageResponseActivity extends KanvasActivity
             },
             company: $company,
         );
+    }
+
+    protected function promptClient(Message $message): PromptClient
+    {
+        return new PromptClient($message->app);
     }
 
     private function cleanChannelTitle(string $title): string
@@ -282,7 +298,7 @@ class LLMMessageResponseActivity extends KanvasActivity
 
         try {
             // Use PromptMine client for chat response with AI model configuration
-            $promptClient = new PromptClient($message->app);
+            $promptClient = $this->promptClient($message);
             $apiResponse = $promptClient->generateChatResponse($messages, $aiModel);
 
             // Extract response text and update chat history
@@ -339,6 +355,7 @@ class LLMMessageResponseActivity extends KanvasActivity
         );
 
         $imageFilterResult = $imageFilterService->execute();
+        $this->imageCharge = $imageFilterService->charge();
 
         try {
             if (isset($imageFilterResult['result']) && $imageFilterResult['result'] === false) {
@@ -370,16 +387,21 @@ class LLMMessageResponseActivity extends KanvasActivity
 
             //return [$isNotSafeForWork ? $message->app->get('NSFW_IMAGE_URL') : ''];
             $placeHolderText = urlencode('We could not process your prompt at this time'); // . '\n' . urlencode($errorBody);
+            $moderationUnavailable = $imageFilterResult['moderation_unavailable'] ?? false;
 
             return [
                 'response' => $isNotSafeForWork ? $message->app->get('NSFW_IMAGE_URL') : (string) $message->app->get('PLACE_HOLDER_IMAGE_URL') . '?text=' . $placeHolderText,
                 'image_url' => $isNotSafeForWork ? $message->app->get('NSFW_IMAGE_URL') : (string) $message->app->get('PLACE_HOLDER_IMAGE_URL') . '?text=' . $placeHolderText,
                 'chat_history' => [],
                 'flag' => true,
-                'message' => 'You have reached your daily image generation limit.',
+                'message' => $moderationUnavailable
+                    ? $imageFilterResult['message']
+                    : 'You have reached your daily image generation limit.',
                 'nsfw_flag' => $isNotSafeForWork,
                 'error' => ! $isNotSafeForWork,
                 'blocked_before_generation' => $imageFilterResult['blocked_before_generation'] ?? false,
+                'moderation_unavailable' => $moderationUnavailable,
+                'credit_refunded' => $imageFilterResult['credit_refunded'] ?? false,
             ];
         }
 
@@ -393,7 +415,7 @@ class LLMMessageResponseActivity extends KanvasActivity
             'content' => $prompt,
         ];
 
-        $promptClient = new PromptClient($message->app);
+        $promptClient = $this->promptClient($message);
         $fullConversation = $promptClient->getFullConversation($messages, $imageFilterResult);
 
         return [
@@ -443,7 +465,7 @@ class LLMMessageResponseActivity extends KanvasActivity
             'content' => $prompt,
         ];
 
-        $promptClient = new PromptClient($message->app);
+        $promptClient = $this->promptClient($message);
         $fullConversation = $promptClient->getFullConversation($messages, $result);
 
         $videoUrl = $result['vide_url'] ?? $result['video_url'] ?? '';
@@ -475,12 +497,30 @@ class LLMMessageResponseActivity extends KanvasActivity
             return $result;
         }
 
+        $replacement = 'Your prompt was flagged as not safe for work and could not be processed.';
+
         return [
             ...$result,
-            'response' => 'Your prompt was flagged as not safe for work and could not be processed.',
+            'response' => $replacement,
+            'chat_history' => $this->replaceLastAssistantContent($result['chat_history'] ?? [], $replacement),
             'message' => 'Response flagged as NSFW by content moderation',
             'nsfw_flag' => true,
         ];
+    }
+
+    private function replaceLastAssistantContent(array $chatHistory, string $replacement): array
+    {
+        $assistantEntries = array_filter(
+            $chatHistory,
+            fn (mixed $entry): bool => is_array($entry) && ($entry['role'] ?? null) === 'assistant'
+        );
+        $lastIndex = array_key_last($assistantEntries);
+
+        if ($lastIndex !== null) {
+            $chatHistory[$lastIndex]['content'] = $replacement;
+        }
+
+        return $chatHistory;
     }
 
     private function moderateImageResponse(
@@ -497,12 +537,17 @@ class LLMMessageResponseActivity extends KanvasActivity
             ModerationVerdictEnum::BLOCKED => [
                 ...$result,
                 'response' => (string) $message->app->get('NSFW_IMAGE_URL'),
+                'chat_history' => $this->replaceLastAssistantContent(
+                    $result['chat_history'] ?? [],
+                    (string) $message->app->get('NSFW_IMAGE_URL')
+                ),
                 'message' => 'Generated image flagged as NSFW by content moderation',
                 'nsfw_flag' => true,
             ],
             ModerationVerdictEnum::UNAVAILABLE => [
                 ...$result,
                 'response' => '',
+                'chat_history' => $this->replaceLastAssistantContent($result['chat_history'] ?? [], ''),
                 'message' => 'Content moderation is unavailable, the image was not published',
             ],
         };
@@ -590,9 +635,10 @@ class LLMMessageResponseActivity extends KanvasActivity
 
     private function generateImageResponse(Message $message): array
     {
-        new MessageOrderFulfillmentAction($message)->execute('image');
+        $this->imageCharge = new MessageOrderFulfillmentAction($message);
+        $this->imageCharge->execute('image');
 
-        $promptClient = new PromptClient($message->app);
+        $promptClient = $this->promptClient($message);
         $prompt = $message->message['prompt'] ?? null;
         $params = [];
 
@@ -721,7 +767,7 @@ class LLMMessageResponseActivity extends KanvasActivity
             ];
         }
 
-        $promptClient = new PromptClient($message->app);
+        $promptClient = $this->promptClient($message);
         $fullConversation = $promptClient->getFullConversation($messages, $response);
 
         return [

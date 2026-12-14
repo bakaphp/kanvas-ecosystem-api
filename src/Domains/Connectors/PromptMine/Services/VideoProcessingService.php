@@ -303,16 +303,17 @@ class VideoProcessingService
             'video_error' => $reason,
         ];
         $this->entity->is_public = 0;
+
+        if (! $isBlocked) {
+            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+        }
+
         $this->entity->save();
 
         $chatResponse = $this->entity->children()->first();
         if ($chatResponse instanceof Message) {
             $chatResponse->message = [...$chatResponse->message, ...$moderationFields];
             $chatResponse->save();
-        }
-
-        if (! $isBlocked) {
-            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
         }
 
         try {

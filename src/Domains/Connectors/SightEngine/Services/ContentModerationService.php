@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SightEngine\Services;
 
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
 
 class ContentModerationService
 {
@@ -33,7 +35,7 @@ class ContentModerationService
             'api_secret' => config('services.sightengine.api_secret'),
         ]);
 
-        return $this->formatImageModerationResults($response->json() ?? []);
+        return $this->formatImageModerationResults($this->successfulResults($response));
     }
 
     public function scanText(string $text): array
@@ -47,7 +49,18 @@ class ContentModerationService
             'api_secret' => config('services.sightengine.api_secret'),
         ]);
 
-        return $this->formatTextModerationResults($response->json() ?? []);
+        return $this->formatTextModerationResults($this->successfulResults($response));
+    }
+
+    private function successfulResults(Response $response): array
+    {
+        $results = $response->throw()->json() ?? [];
+
+        if (($results['status'] ?? null) !== 'success') {
+            throw new RuntimeException('SightEngine scan failed: ' . json_encode($results['error'] ?? $results));
+        }
+
+        return $results;
     }
 
     private function formatImageModerationResults(array $results): array

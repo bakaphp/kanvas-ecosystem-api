@@ -27,14 +27,15 @@ class VideoCreationService
         $this->entity->setPrivate();
 
         try {
-            $orderCredit = new MessageOrderFulfillmentAction($this->entity)->execute('video');
+            $charge = new MessageOrderFulfillmentAction($this->entity);
+            $orderCredit = $charge->execute('video');
 
             // Use the ProcessVideoRequestAction for the core logic
             $processVideoAction = new ProcessVideoRequestAction($this->entity, $this->app, $this->params);
             $result = $processVideoAction->execute();
 
             if (! ($result['result'] ?? false)) {
-                new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+                $charge->refundDeducted('video');
 
                 return [
                     'result' => false,

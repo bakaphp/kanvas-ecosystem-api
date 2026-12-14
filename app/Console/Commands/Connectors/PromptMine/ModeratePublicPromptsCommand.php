@@ -74,13 +74,9 @@ class ModeratePublicPromptsCommand extends Command
                 }
 
                 $flagged++;
-                $this->line("{$message->getId()}: flagged" . ($apply ? ', made private' : ''));
-
-                if ($apply) {
-                    $message->is_public = 0;
-                    $message->message = [...$this->messageData($message), 'nsfw_flag' => true];
-                    $message->saveOrFail();
-                }
+                $childIds = $apply ? $this->takeDown($message) : [];
+                $childSummary = $childIds === [] ? '' : ' (children: ' . implode(', ', $childIds) . ')';
+                $this->line("{$message->getId()}: flagged" . ($apply ? ', made private' . $childSummary : ''));
             }
         });
 
@@ -93,17 +89,43 @@ class ModeratePublicPromptsCommand extends Command
         Message $message,
         GeneratedContentModerationService $moderation
     ): ModerationVerdictEnum {
-        $texts = [$this->messageData($message)['prompt'] ?? null];
-        $mediaUrls = $this->collectMediaUrls($this->messageData($message));
+        $data = $this->messageData($message);
+        $texts = $this->collectTexts($data, ['prompt', 'nugget', 'title']);
+        $mediaUrls = $this->collectMediaUrls($data);
 
         foreach ($message->children()->get() as $child) {
-            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls($this->messageData($child))];
+            $childData = $this->messageData($child);
+            $texts = [...$texts, ...$this->collectTexts($childData, ['nugget', 'title'])];
+            $mediaUrls = [...$mediaUrls, ...$this->collectMediaUrls($childData)];
         }
 
         return $moderation->firstBlockingVerdict([
-            ...array_map(fn (?string $text) => fn () => $moderation->checkText($text), $texts),
+            ...array_map(fn (string $text) => fn () => $moderation->checkText($text), array_unique($texts)),
             ...array_map(fn (string $url) => fn () => $this->moderateUrl($url, $moderation), array_unique($mediaUrls)),
         ]);
+    }
+
+    /**
+     * @return array<int>
+     */
+    private function takeDown(Message $message): array
+    {
+        $this->makePrivate($message);
+        $childIds = [];
+
+        foreach ($message->children()->get() as $child) {
+            $this->makePrivate($child);
+            $childIds[] = $child->getId();
+        }
+
+        return $childIds;
+    }
+
+    private function makePrivate(Message $message): void
+    {
+        $message->is_public = 0;
+        $message->message = [...$this->messageData($message), 'nsfw_flag' => true];
+        $message->saveOrFail();
     }
 
     private function moderateUrl(string $url, GeneratedContentModerationService $moderation): ModerationVerdictEnum
@@ -125,6 +147,29 @@ class ModeratePublicPromptsCommand extends Command
         } finally {
             @unlink($tempFile);
         }
+    }
+
+    /**
+     * @param array<string> $fields
+     * @return array<string>
+     */
+    private function collectTexts(array $data, array $fields): array
+    {
+        $texts = array_map(fn (string $field): mixed => $data[$field] ?? null, $fields);
+        $chatHistory = is_array($data['chat_history'] ?? null) ? $data['chat_history'] : [];
+
+        foreach ($chatHistory as $entry) {
+            if (is_array($entry) && ($entry['role'] ?? null) === 'assistant') {
+                $texts[] = $entry['content'] ?? null;
+            }
+        }
+
+        return array_values(array_filter(
+            $texts,
+            fn (mixed $text): bool => is_string($text)
+                && trim($text) !== ''
+                && preg_match(self::MEDIA_URL_PATTERN, $text) !== 1
+        ));
     }
 
     /**

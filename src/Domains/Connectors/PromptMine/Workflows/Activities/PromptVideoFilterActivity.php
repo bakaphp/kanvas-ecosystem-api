@@ -45,14 +45,15 @@ class PromptVideoFilterActivity extends KanvasActivity
                 $entity->setPrivate();
 
                 try {
-                    $orderCredit = (new MessageOrderFulfillmentAction($entity))->execute('video');
+                    $charge = new MessageOrderFulfillmentAction($entity);
+                    $orderCredit = $charge->execute('video');
 
                     // Use the ProcessVideoRequestAction for the core logic
                     $processVideoAction = new ProcessVideoRequestAction($entity, $app, $params);
                     $result = $processVideoAction->execute();
 
                     if (! ($result['result'] ?? false)) {
-                        new MessageOrderFulfillmentAction($entity)->execute('video', true);
+                        $charge->refundDeducted('video');
 
                         return $this->failWorkflow($result);
                     }

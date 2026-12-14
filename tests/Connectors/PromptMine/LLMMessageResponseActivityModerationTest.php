@@ -5,47 +5,103 @@ declare(strict_types=1);
 namespace Tests\Connectors\PromptMine;
 
 use Baka\Contracts\AppInterface;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\CallQueuedClosure;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\PromptMine\Client as PromptClient;
 use Kanvas\Connectors\PromptMine\Enums\ConfigurationEnum;
 use Kanvas\Connectors\PromptMine\Handlers\PromptMineHandler;
 use Kanvas\Connectors\PromptMine\Workflows\Activities\LLMMessageResponseActivity;
+use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
+use Laravel\Ai\AnonymousAgent;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\PromptMine\Concerns\CreatesPromptMessages;
 use Tests\Connectors\Traits\HasIntegrationCompany;
 use Tests\TestCase;
 
+#[Group('serial')]
 final class LLMMessageResponseActivityModerationTest extends TestCase
 {
     use CreatesPromptMessages;
+    use DatabaseTransactions;
     use HasIntegrationCompany;
 
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'social'];
+
     private const string VIDEO_API_URL = 'https://video-proxy.test';
+    private const string IMAGE_API_URL = 'https://image-proxy.test/api/image/fal-ai/image-to-image';
+    private const string IMAGE_OPENAI_API_URL = 'https://image-proxy.test/openai';
+    private const string NSFW_IMAGE_URL = 'https://cdn.example.com/nsfw.png';
+    private const string MODERATION_ENDPOINT = 'https://api.openai.com/v1/moderations';
+
+    /**
+     * @var array<string, mixed>
+     */
+    private array $previousSettings = [];
+    private mixed $previousOrderCredits = null;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $app = app(Apps::class);
+        $settings = [
+            'PROMPT_VIDEO_API_URL' => self::VIDEO_API_URL,
+            ConfigurationEnum::BASE_URL->value => self::VIDEO_API_URL,
+            'PROMPT_VIDEO_WAIT_TIME' => 0,
+            'PROMPT_IMAGE_API_URL' => self::IMAGE_API_URL,
+            'PROMPT_IMAGE_API_URL_OPENAI' => self::IMAGE_OPENAI_API_URL,
+            'NSFW_IMAGE_URL' => self::NSFW_IMAGE_URL,
+        ];
+
+        foreach ($settings as $key => $value) {
+            $this->previousSettings[$key] = $app->get($key);
+            $app->set($key, $value);
+        }
+
+        $globalCompanyKey = AppSettingsEnums::GLOBAL_USER_REGISTRATION_ASSIGN_GLOBAL_COMPANY->getValue();
+        $this->previousSettings[$globalCompanyKey] = $app->get($globalCompanyKey);
+        $app->del($globalCompanyKey);
+
+        $this->previousOrderCredits = auth()->user()->get('order_credits');
+        config(['ai.providers.openai.key' => 'test-openai-key']);
+        Notification::fake();
+        AnonymousAgent::fake(array_fill(0, 10, 'A generated title'));
+        Http::preventStrayRequests();
+    }
+
+    protected function tearDown(): void
+    {
+        $app = app(Apps::class);
+
+        foreach ($this->previousSettings as $key => $value) {
+            $value === null ? $app->del($key) : $app->set($key, $value);
+        }
+
+        $user = auth()->user();
+        $this->previousOrderCredits === null
+            ? $user->del('order_credits')
+            : $user->set('order_credits', $this->previousOrderCredits);
+
+        parent::tearDown();
+    }
 
     public function testAnExplicitVideoPromptIsBlockedBeforeAnythingIsGeneratedOrCharged(): void
     {
-        [$app, $user, $activity] = $this->prepareActivity();
-        Http::fake([
-            'https://api.openai.com/v1/moderations' => Http::response(['results' => [[
-                'flagged' => true,
-                'categories' => ['sexual' => true, 'sexual/minors' => false],
-                'category_scores' => ['sexual' => 0.98, 'sexual/minors' => 0.0],
-            ]]]),
-        ]);
-        $user->set('order_credits', ['video' => ['fal-ai/veo3' => 2]]);
+        $this->fakeModeration([$this->moderationResult(sexual: true)]);
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('show the woman with nothing on'), isPublic: 1);
 
-        $prompt = $this->createPromptMessage([
-            'prompt' => 'show the woman with nothing on',
-            'type' => 'video-format',
-            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/veo3', 'name' => 'Veo 3'],
-        ], isPublic: 1);
-
-        $result = $activity->execute($prompt, $app, []);
+        $result = $this->runActivity($prompt);
 
         $this->assertArrayHasKey('result', $result, json_encode($result));
         $this->assertFalse($result['result']);
@@ -62,28 +118,21 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
 
         $this->assertSame(
             ['video' => ['fal-ai/veo3' => 2]],
-            $user->fresh()->get('order_credits'),
+            $this->credits(),
             'Nothing was charged, so a blocked prompt must not refund a credit either'
         );
     }
 
     public function testASubmittedVideoIsProcessingAndKeepsItsCharge(): void
     {
-        [$app, $user, $activity] = $this->prepareActivity();
         Queue::fake();
-        Http::fake([
-            'https://api.openai.com/v1/moderations' => Http::response($this->cleanModeration()),
+        $this->fakeModeration([$this->moderationResult(sexual: false)], [
             self::VIDEO_API_URL . '/*' => Http::response(['request_id' => 'video-request-1']),
         ]);
-        $user->set('order_credits', ['video' => ['fal-ai/veo3' => 2]]);
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
 
-        $prompt = $this->createPromptMessage([
-            'prompt' => 'a giraffe walking through a city',
-            'type' => 'video-format',
-            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/veo3', 'name' => 'Veo 3'],
-        ], isPublic: 1);
-
-        $result = $activity->execute($prompt, $app, []);
+        $result = $this->runActivity($prompt);
 
         $this->assertArrayHasKey('result', $result, json_encode($result));
         $this->assertTrue($result['result'], 'A video that is still rendering is not an error');
@@ -96,28 +145,21 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
 
         $this->assertSame(
             ['video' => ['fal-ai/veo3' => 1]],
-            $user->fresh()->get('order_credits'),
+            $this->credits(),
             'The first video in a chat must be charged like any other'
         );
     }
 
     public function testAFailedVideoSubmitIsRefundedExactlyOnce(): void
     {
-        [$app, $user, $activity] = $this->prepareActivity();
         Queue::fake();
-        Http::fake([
-            'https://api.openai.com/v1/moderations' => Http::response($this->cleanModeration()),
+        $this->fakeModeration([$this->moderationResult(sexual: false)], [
             self::VIDEO_API_URL . '/*' => Http::response(['error' => 'provider unavailable'], 503),
         ]);
-        $user->set('order_credits', ['video' => ['fal-ai/veo3' => 2]]);
+        $this->setCredits(['video' => ['fal-ai/veo3' => 2]]);
+        $prompt = $this->createPromptMessage($this->videoPrompt('a giraffe walking through a city'), isPublic: 1);
 
-        $prompt = $this->createPromptMessage([
-            'prompt' => 'a giraffe walking through a city',
-            'type' => 'video-format',
-            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/veo3', 'name' => 'Veo 3'],
-        ], isPublic: 1);
-
-        $result = $activity->execute($prompt, $app, []);
+        $result = $this->runActivity($prompt);
 
         $this->assertArrayHasKey('result', $result, json_encode($result));
         $this->assertFalse($result['result']);
@@ -129,54 +171,328 @@ final class LLMMessageResponseActivityModerationTest extends TestCase
 
         $this->assertSame(
             ['video' => ['fal-ai/veo3' => 2]],
-            $user->fresh()->get('order_credits'),
+            $this->credits(),
             'The charge is returned once, not once per layer that saw the failure'
         );
     }
 
+    public function testABlockedInputImageNeverMintsAVideoCredit(): void
+    {
+        Queue::fake();
+        $this->fakeModeration([
+            $this->moderationResult(sexual: false),
+            $this->moderationResult(sexual: true),
+        ]);
+        $this->setCredits(['video' => ['fal-ai/another-model' => 1]]);
+        $prompt = $this->createPromptMessage([
+            ...$this->videoPrompt('animate this picture'),
+            'hasFiles' => true,
+        ], isPublic: 1);
+        $prompt->addFileFromUrl('https://cdn.example.com/explicit-input.png', 'image');
+
+        $result = $this->runActivity($prompt);
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        Queue::assertNotPushed(CallQueuedClosure::class);
+        $this->assertSame(
+            ['video' => ['fal-ai/another-model' => 1]],
+            $this->credits(),
+            'A user with no veo3 credit was never charged, so the failed submit must not refund one'
+        );
+    }
+
+    public function testAnExplicitTextReplyIsReplacedAndNeverKeptInTheStoredChatHistory(): void
+    {
+        $this->fakeModeration([
+            $this->moderationResult(sexual: false),
+            $this->moderationResult(sexual: true),
+        ]);
+        $prompt = $this->createPromptMessage([
+            'prompt' => 'tell me a story',
+            'ai_model' => ['key' => 'gemini', 'value' => 'gemini-2.5-flash', 'name' => 'Gemini'],
+        ], isPublic: 1);
+
+        $result = $this->runActivity($prompt, $this->promptClient(chat: ['responseText' => 'EXPLICIT-REPLY-TEXT']));
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        $this->assertStringNotContainsString('EXPLICIT-REPLY-TEXT', json_encode($result['chat_history']));
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+
+        $response = $prompt->children()->first();
+        $this->assertNotNull($response);
+        $this->assertTrue($response->message['nsfw_flag']);
+        $this->assertStringNotContainsString('EXPLICIT-REPLY-TEXT', json_encode($response->message));
+        $this->assertNotEmpty($response->message['chat_history'], 'The conversation keeps its shape');
+        $history = $response->message['chat_history'];
+        $this->assertSame('assistant', end($history)['role']);
+    }
+
+    public function testAnExplicitGeneratedImageIsReplacedAndNeverKeptInTheStoredChatHistory(): void
+    {
+        $this->fakeModeration([
+            $this->moderationResult(sexual: false),
+            $this->moderationResult(sexual: true),
+        ]);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/explicit.png']]);
+        $result = $this->runActivity($prompt, $client);
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+
+        $response = $prompt->children()->first();
+        $this->assertNotNull($response);
+        $this->assertTrue($response->message['nsfw_flag']);
+        $this->assertSame(self::NSFW_IMAGE_URL, $response->message['image']);
+        $this->assertStringNotContainsString('explicit.png', json_encode($response->message['chat_history']));
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
+    }
+
+    public function testABlockedGeneratedImageNeverMintsACreditForAUserWithNone(): void
+    {
+        $this->fakeModeration([
+            $this->moderationResult(sexual: false),
+            $this->moderationResult(sexual: true),
+        ]);
+        $this->setCredits(['image' => ['fal-ai/another-model' => 1]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/explicit.png']]);
+        $result = $this->runActivity($prompt, $client);
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        $this->assertSame(
+            ['image' => ['fal-ai/another-model' => 1]],
+            $this->credits(),
+            'A user with no flux credit was never charged, so a blocked image must not refund one'
+        );
+    }
+
+    public function testAGeneratedImageThatCouldNotBeCheckedNeverMintsACreditForAUserWithNone(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false)], unavailableAfter: true);
+        $this->setCredits(['image' => ['fal-ai/another-model' => 1]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/unchecked.png']]);
+        $result = $this->runActivity($prompt, $client);
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        $this->assertSame(
+            ['image' => ['fal-ai/another-model' => 1]],
+            $this->credits(),
+            'A user with no flux credit was never charged, so an unchecked image must not refund one'
+        );
+    }
+
+    public function testAGeneratedImageThatCouldNotBeCheckedIsNotPublishedAndIsRefunded(): void
+    {
+        $this->fakeModeration([$this->moderationResult(sexual: false)], unavailableAfter: true);
+        $this->setCredits(['image' => ['fal-ai/flux' => 2]]);
+        $prompt = $this->createPromptMessage($this->imagePrompt(), isPublic: 1);
+
+        $client = $this->promptClient(image: [['url' => 'https://cdn.example.com/unchecked.png']]);
+        $result = $this->runActivity($prompt, $client);
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public);
+
+        $response = $prompt->children()->first();
+        $this->assertNotNull($response);
+        $this->assertTrue($response->message['error']);
+        $this->assertStringNotContainsString('unchecked.png', json_encode($response->message));
+        $this->assertSame(['image' => ['fal-ai/flux' => 2]], $this->credits());
+    }
+
+    public function testAFilteredImageThatCouldNotBeCheckedIsPrivateAndRefundedOnce(): void
+    {
+        $this->fakeModeration(
+            [$this->moderationResult(sexual: false), $this->moderationResult(sexual: false)],
+            [self::IMAGE_OPENAI_API_URL => Http::response([['url' => 'https://cdn.example.com/filtered.png']])],
+            unavailableAfter: true
+        );
+        $this->setCredits(['image' => ['gpt-image-1' => 2]]);
+        $prompt = $this->createPromptMessage([
+            'prompt' => 'make it a cartoon',
+            'type' => 'image-format',
+            'ai_model' => ['key' => 'openai', 'value' => 'gpt-image-1', 'name' => 'GPT Image'],
+            'ai_image' => ['https://cdn.example.com/original.png'],
+        ], isPublic: 1);
+        $prompt->addFileFromUrl('https://cdn.example.com/original.png', 'image');
+        $this->attachToChannel($prompt);
+
+        $result = $this->runActivity($prompt);
+
+        $this->assertArrayHasKey('result', $result, json_encode($result));
+        $this->assertFalse($result['result']);
+        $this->assertSame(0, (int) $prompt->fresh()->is_public, 'An image nobody could check must stay private');
+
+        $response = $prompt->children()->first();
+        $this->assertNotNull($response);
+        $this->assertTrue($response->message['error']);
+        $this->assertStringContainsString('moderation is unavailable', $response->message['error_reason']);
+        $this->assertSame(
+            ['image' => ['gpt-image-1' => 2]],
+            $this->credits(),
+            'The charge goes back once, not once in the service and again in the activity'
+        );
+    }
+
     /**
-     * @return array{0: Apps, 1: Users, 2: LLMMessageResponseActivity}
+     * @param array<int, array<string, mixed>> $moderationResults
+     * @param array<string, mixed> $otherFakes
      */
-    private function prepareActivity(): array
+    private function fakeModeration(
+        array $moderationResults,
+        array $otherFakes = [],
+        bool $unavailableAfter = false
+    ): void {
+        $sequence = Http::sequence();
+
+        foreach ($moderationResults as $result) {
+            $sequence->push(['results' => [$result]]);
+        }
+
+        if ($unavailableAfter) {
+            $sequence->whenEmpty(Http::response(['error' => 'down'], 500));
+        }
+
+        Http::fake([self::MODERATION_ENDPOINT => $sequence, ...$otherFakes]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function moderationResult(bool $sexual): array
+    {
+        return [
+            'flagged' => $sexual,
+            'categories' => ['sexual' => $sexual, 'sexual/minors' => false],
+            'category_scores' => ['sexual' => $sexual ? 0.98 : 0.01, 'sexual/minors' => 0.0],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function videoPrompt(string $prompt): array
+    {
+        return [
+            'prompt' => $prompt,
+            'type' => 'video-format',
+            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/veo3', 'name' => 'Veo 3'],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function imagePrompt(): array
+    {
+        return [
+            'prompt' => 'a portrait of a woman',
+            'type' => 'image-format',
+            'ai_model' => ['key' => 'fal-ai', 'value' => 'fal-ai/flux', 'name' => 'Flux'],
+        ];
+    }
+
+    private function setCredits(array $credits): void
+    {
+        auth()->user()->set('order_credits', $credits);
+    }
+
+    private function credits(): mixed
+    {
+        return auth()->user()->fresh()->get('order_credits');
+    }
+
+    private function attachToChannel(Message $prompt): void
+    {
+        $user = auth()->user();
+        $channel = Channel::create([
+            'apps_id' => $prompt->apps_id,
+            'companies_id' => $prompt->companies_id,
+            'users_id' => $user->getId(),
+            'name' => 'Moderation test',
+            'slug' => 'moderation-test-' . $prompt->getId(),
+            'description' => 'test',
+            'entity_namespace' => Users::class,
+            'entity_id' => $user->getId(),
+        ]);
+        $channel->messages()->attach($prompt->getId(), ['users_id' => $user->getId()]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function runActivity(Message $prompt, ?PromptClient $client = null): array
     {
         $app = app(Apps::class);
-        $user = auth()->user();
-        $activity = $this->activity();
+        $activity = $this->activity($client);
         $this->setIntegration(
             $app,
             IntegrationsEnum::PROMPT_MINE,
             PromptMineHandler::class,
-            $activity->integrationCompany($app, $user->getCurrentCompany()),
-            $user
+            $activity->integrationCompany($app, $prompt),
+            auth()->user()
         );
-        $app->set('PROMPT_VIDEO_API_URL', self::VIDEO_API_URL);
-        $app->set(ConfigurationEnum::BASE_URL->value, self::VIDEO_API_URL);
-        config(['ai.providers.openai.key' => 'test-openai-key']);
-        Http::preventStrayRequests();
 
-        return [$app, $user, $activity];
+        return $activity->execute($prompt, $app, []);
     }
 
-    private function cleanModeration(): array
+    /**
+     * @param array<string, mixed> $chat
+     * @param array<int|string, mixed> $image
+     */
+    private function promptClient(array $chat = [], array $image = []): PromptClient
     {
-        return ['results' => [[
-            'flagged' => false,
-            'categories' => ['sexual' => false, 'sexual/minors' => false],
-            'category_scores' => ['sexual' => 0.01, 'sexual/minors' => 0.0],
-        ]]];
+        return new class (app(Apps::class), $chat, $image) extends PromptClient {
+            public function __construct(AppInterface $app, private array $chat, private array $image)
+            {
+                parent::__construct($app);
+            }
+
+            public function generateChatResponse(array $messages, array $aiModel): array
+            {
+                return $this->chat;
+            }
+
+            public function generateImage(string $provider, string $model, string $prompt, $params = []): array
+            {
+                return $this->image;
+            }
+        };
     }
 
     /**
      * The activity runs under the app's global company when one is configured, so the integration
-     * has to live on that company rather than the test user's.
+     * has to live on whichever company the activity resolves for this message.
      */
-    private function activity(): LLMMessageResponseActivity
+    private function activity(?PromptClient $client): LLMMessageResponseActivity
     {
-        return new class (0, now()->toDateTimeString(), new StoredWorkflow(), []) extends LLMMessageResponseActivity {
-            public function integrationCompany(AppInterface $app, Companies $fallback): Companies
+        $activity = new class (0, now()->toDateTimeString(), new StoredWorkflow(), []) extends LLMMessageResponseActivity {
+            public ?PromptClient $stubClient = null;
+
+            public function integrationCompany(AppInterface $app, Message $message): Companies
             {
-                return $this->getCompany($app, $fallback);
+                return $this->getCompany($app, $message);
+            }
+
+            protected function promptClient(Message $message): PromptClient
+            {
+                return $this->stubClient ?? parent::promptClient($message);
             }
         };
+        $activity->stubClient = $client;
+
+        return $activity;
     }
 }
