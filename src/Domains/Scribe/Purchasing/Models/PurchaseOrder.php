@@ -24,6 +24,7 @@ use Kanvas\Scribe\Concerns\HasInternalNotes;
 use Kanvas\Scribe\Models\BaseModel;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderPolicy;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Override;
 
 /**
@@ -38,6 +39,7 @@ use Override;
  * @property string $order_type
  * @property string $order_number
  * @property int|null $vendor_organization_id
+ * @property int|null $sales_order_id the customer sale this order buys for; null when it was not bought for one
  * @property string|null $vendor_code
  * @property string|null $status
  * @property PurchaseOrderStatusEnum|null $document_status
@@ -147,6 +149,11 @@ class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterfa
         ) {
             throw new ValidationException('The purchase order policy does not let the creator of an order approve it.');
         }
+    }
+
+    public function salesOrder(): BelongsTo
+    {
+        return $this->belongsTo(SalesOrder::class, 'sales_order_id', 'id');
     }
 
     #[Override]

@@ -214,8 +214,14 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   draft → pending_approval/approved → sent → partially_received → received, cancelled only before goods arrive) and a
   number from its own `purchase_order` sequence (`PO-` prefix). `Create/Update/CancelPurchaseOrderAction` only touch
   orders where `isIssuedByCompany()`; editing is draft-only and writes only the fields it was sent (the DTO's
-  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. The AP agent drives them
-  with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
+  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. An order can
+  be bought for a customer sale: `sales_order_id` on create, or on an edit while the draft has no sale yet; once set
+  it is never changed or cleared. Only an open sale is bought for (`SalesOrderStatusEnum::canBeBoughtFor()`:
+  received, confirmed or accepted; a returned one waits for Commercial), on create, when a sale is attached and
+  whenever an edit replaces the lines of an order that has a sale. Per line, `sales_order_line_id` must be a line of
+  that sale. One sale can have several orders, for example one per vendor (`SalesOrder::purchaseOrders()`). Known
+  gap: nothing adds up what the orders together buy against what a sale line asks for, so they can order more than
+  the sale. The AP agent drives them with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
   `createScribePurchaseOrder`, `updateScribePurchaseOrder` and `cancelScribePurchaseOrder`. Approval runs on the
   generic approvals engine: `SubmitPurchaseOrderForApprovalAction` opens an `approve_purchase_order` request with the
   vendor's approvers (it refuses when the company has no policy, which `SeedScribeApprovalPoliciesAction` now seeds

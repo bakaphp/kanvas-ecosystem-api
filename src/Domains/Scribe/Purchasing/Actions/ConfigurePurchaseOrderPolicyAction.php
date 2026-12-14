@@ -84,7 +84,7 @@ class ConfigurePurchaseOrderPolicyAction
             return;
         }
 
-        if ($policy->approvalCurrency === null || strlen($policy->approvalCurrency) !== 3) {
+        if ($policy->approvalCurrency === null || ! Money::isCurrencyCode($policy->approvalCurrency)) {
             throw new ValidationException('Approval levels need approval_currency, a 3-letter currency code.');
         }
 

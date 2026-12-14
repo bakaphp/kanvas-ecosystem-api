@@ -171,6 +171,7 @@ class PurchaseOrderApprovalLevelsTest extends ScribeTestCase
     {
         foreach ([
             ['approval_levels' => self::LEVELS],
+            ['approval_currency' => '123', 'approval_levels' => self::LEVELS],
             ['approval_currency' => 'USD', 'approval_levels' => [['from_amount' => 5], ['from_amount' => 5]]],
             ['approval_currency' => 'USD', 'approval_levels' => [['from_amount' => 0]]],
         ] as $changes) {
