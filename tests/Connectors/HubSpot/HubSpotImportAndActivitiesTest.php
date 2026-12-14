@@ -4,25 +4,31 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\HubSpot;
 
+use Baka\Enums\StateEnums;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Kanvas\Auth\Actions\RegisterUsersAppAction;
+use Kanvas\Connectors\HubSpot\Actions\BackfillHubSpotNotesAction;
 use Kanvas\Connectors\HubSpot\Actions\PushNoteAction;
-use Kanvas\Connectors\HubSpot\Actions\RedateHubSpotNotesAction;
 use Kanvas\Connectors\HubSpot\Actions\SyncHubSpotActivityAction;
+use Kanvas\Connectors\HubSpot\Enums\ConfigurationEnum;
 use Kanvas\Connectors\HubSpot\Enums\ConnectionConfigEnum;
 use Kanvas\Connectors\HubSpot\Enums\CustomFieldEnum;
 use Kanvas\Connectors\HubSpot\Enums\ObjectTypeEnum;
 use Kanvas\Connectors\HubSpot\Importers\HubSpotDealsImporter;
+use Kanvas\Connectors\HubSpot\Importers\HubSpotUsersImporter;
 use Kanvas\Connectors\HubSpot\Jobs\ReconcileHubSpotConnectionJob;
 use Kanvas\Connectors\HubSpot\Jobs\SyncHubSpotObjectJob;
+use Kanvas\Connectors\HubSpot\Support\HubSpotOwners;
 use Kanvas\Connectors\HubSpot\Support\HubSpotPipelines;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use PHPUnit\Framework\Attributes\Group;
@@ -171,8 +177,78 @@ final class HubSpotImportAndActivitiesTest extends TestCase
         $this->assertTrue($reply->created_at->greaterThan($sent->created_at));
     }
 
-    public function test_notes_synced_before_they_were_dated_are_redated_from_hubspot(): void
+    public function test_a_hubspot_activity_is_written_by_its_owner_or_else_by_whoever_connected(): void
     {
+        $beno = $this->teammate();
+        $this->company->set(ConfigurationEnum::OWNERS->value, ['555' => $beno->getId()]);
+        $lead = $this->leadOf($this->person('carla@example.test'));
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $this->fakeHubSpot([
+            'GET /crm/v3/objects/emails/70' => $this->email('70', ['hubspot_owner_id' => '555']),
+            'GET /crm/v3/objects/emails/71' => $this->email('71', ['hubspot_owner_id' => '999']),
+        ]);
+
+        $byBeno = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::EMAIL, '70')->execute();
+        $byStranger = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::EMAIL, '71')->execute();
+
+        $this->assertSame($beno->getId(), (int) $byBeno->refresh()->users_id);
+        $this->assertSame($this->hubSpotConnection()->user->getId(), (int) $byStranger->refresh()->users_id);
+    }
+
+    public function test_the_users_import_matches_owners_reports_the_rest_and_credits_notes(): void
+    {
+        $beno = $this->teammate();
+        $lead = $this->leadOf($this->person('carla@example.test'));
+        $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
+        $this->fakeHubSpot(['GET /crm/v3/objects/emails/70' => $this->email('70', ['hubspot_owner_id' => '555'])]);
+        $note = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::EMAIL, '70')->execute();
+
+        $pinned = $this->teammate();
+        $pinned->set(HubSpotOwners::pinKey($this->company), '557');
+        $this->fakeHubSpot([
+            'GET /crm/v3/owners' => ['results' => [
+                ['id' => '555', 'email' => $beno->email],
+                ['id' => '556', 'email' => 'not-a-user@example.test'],
+                ['id' => '557', 'email' => 'other-address@example.test'],
+            ]],
+            'POST /crm/v3/objects/emails/batch/read' => ['results' => [[
+                'id' => '70',
+                'properties' => ['hs_timestamp' => '2026-12-11T16:08:00Z', 'hubspot_owner_id' => '555'],
+            ]]],
+        ]);
+
+        try {
+            $summary = new HubSpotUsersImporter($this->row, auth()->user())->run([]);
+        } finally {
+            $pinned->del(HubSpotOwners::pinKey($this->company));
+        }
+
+        $this->assertSame(2, $summary['owners_matched']);
+        $this->assertSame(['not-a-user@example.test'], $summary['owners_unmatched']);
+        $this->assertSame(1, $summary['notes_checked']);
+        $this->assertSame($beno->getId(), (int) $note->refresh()->users_id);
+    }
+
+    public function test_a_user_pinned_to_a_hubspot_owner_wins_over_the_email_match(): void
+    {
+        $byEmail = $this->teammate();
+        $pinned = $this->teammate();
+        $this->company->set(ConfigurationEnum::OWNERS->value, ['555' => $byEmail->getId()]);
+        $pinned->set(HubSpotOwners::pinKey($this->company), '555');
+
+        try {
+            $this->assertSame($pinned->getId(), HubSpotOwners::userForOwner($this->company, '555'));
+            $this->assertSame('555', HubSpotOwners::ownerForUser($this->company, $pinned->getId()));
+        } finally {
+            // user_config is outside the transactions this test rolls back.
+            $pinned->del(HubSpotOwners::pinKey($this->company));
+        }
+    }
+
+    public function test_notes_synced_before_are_redated_and_credited_from_hubspot(): void
+    {
+        $beno = $this->teammate();
+        $this->company->set(ConfigurationEnum::OWNERS->value, ['555' => $beno->getId()]);
         $lead = $this->leadOf($this->person('carla@example.test'));
         $this->links()->set($lead, CustomFieldEnum::DEAL_ID, '901');
         $this->fakeHubSpot([
@@ -185,12 +261,19 @@ final class HubSpotImportAndActivitiesTest extends TestCase
         $note = new SyncHubSpotActivityAction($this->hubSpotConnection(), ObjectTypeEnum::CALL, '55')->execute();
 
         $this->fakeHubSpot([
-            'POST /crm/v3/objects/calls/batch/read' => ['results' => [['id' => '55', 'properties' => ['hs_timestamp' => '2026-12-02T12:36:00Z']]]],
+            'POST /crm/v3/objects/calls/batch/read' => [
+                'results' => [[
+                    'id' => '55',
+                    'properties' => ['hs_timestamp' => '2026-12-02T12:36:00Z', 'hubspot_owner_id' => '555'],
+                ]],
+            ],
         ]);
-        $checked = new RedateHubSpotNotesAction($this->hubSpotConnection())->execute();
+        $checked = new BackfillHubSpotNotesAction($this->hubSpotConnection())->execute();
 
+        $note->refresh();
         $this->assertSame(1, $checked);
-        $this->assertTrue($note->refresh()->created_at->equalTo(Carbon::parse('2026-12-02T12:36:00Z')));
+        $this->assertTrue($note->created_at->equalTo(Carbon::parse('2026-12-02T12:36:00Z')));
+        $this->assertSame($beno->getId(), (int) $note->users_id);
     }
 
     public function test_the_reconciler_pulls_what_hubspot_changed_and_holds_the_watermark_while_hubspot_fails(): void
@@ -242,6 +325,29 @@ final class HubSpotImportAndActivitiesTest extends TestCase
             && $job->objectTypeId === ObjectTypeEnum::CONTACT->value
             && $job->events === [$merge]);
         $this->assertSame([], $this->row->refresh()->config[ConnectionConfigEnum::RETRIES->value]);
+    }
+
+    private function teammate(): Users
+    {
+        $user = Users::factory()->create();
+        new RegisterUsersAppAction($user, $this->kanvasApp)->execute((string) $user->password);
+        $this->company->associateUser($user, StateEnums::YES->getValue(), $this->company->defaultBranch);
+        $this->company->associateUserApp($user, $this->kanvasApp, StateEnums::YES->getValue());
+
+        return $user;
+    }
+
+    /**
+     * @param array<string, string> $properties
+     * @return array<string, mixed>
+     */
+    private function email(string $id, array $properties): array
+    {
+        return [
+            'id' => $id,
+            'properties' => ['hs_timestamp' => '2026-12-11T16:08:00Z', 'hs_email_subject' => 'Demo', ...$properties],
+            'associations' => ['deals' => ['results' => [['id' => '901']]]],
+        ];
     }
 
     private function person(string $email): People

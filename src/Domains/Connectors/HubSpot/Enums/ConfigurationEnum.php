@@ -23,6 +23,12 @@ enum ConfigurationEnum: string
     case OWNERS = 'hubspot_owners';
 
     /**
+     * User setting `hubspot_owner_id_{company id}`: the HubSpot owner a user is pinned to when their
+     * email differs between the two systems, which OWNERS can't match. Wins over OWNERS.
+     */
+    case OWNER_PIN = 'hubspot_owner_id';
+
+    /**
      * The lead statuses a deal's stage maps to: `open`, `won`, `lost` => lead status id.
      */
     case STATUS_MAP = 'hubspot_status_map';

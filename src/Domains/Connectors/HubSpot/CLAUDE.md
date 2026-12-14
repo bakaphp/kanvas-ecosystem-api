@@ -171,8 +171,13 @@ refused, and every Kanvas-born lead then stays in Kanvas until the customer acts
 - **An activity becomes a `notes`-type note** on the lead of its first linked deal, or on the person,
   created with `runWorkflow: false` so the push rule never sees it. **It is dated with `hs_timestamp`**,
   not the sync time: the lead and person feeds sort by `created_at`, and activities arrive in whatever
-  order webhooks and the reconciler bring them. `kanvas:hubspot-redate-notes` re-dates notes synced
-  before this (batch read of `hs_timestamp`).
+  order webhooks and the reconciler bring them. **It is written by the activity's HubSpot owner**
+  (`hubspot_owner_id` → Kanvas user through `HubSpotOwners`), else by whoever connected HubSpot.
+  `kanvas:hubspot-backfill-notes` re-dates and re-credits notes synced before either (batch read).
+- **Owner ↔ user** (`HubSpotOwners`, used by deals and notes alike): a user pinned to the owner first,
+  user setting `hubspot_owner_id_{company id}`, for someone whose email differs between the two, as
+  VinSolution's `VIN_SOLUTION_USER`; else the email match `MirrorHubSpotOwnersAction` refreshes on every
+  reconcile.
 - **An association change names no `objectId`.** Its record is `fromObjectId`, taken only when the
   `associationType` starts from the subscription's object (`DEAL_TO_CONTACT` on `deal.*`); the reverse
   direction is dropped (`HubSpotEvents::objectId()`).
