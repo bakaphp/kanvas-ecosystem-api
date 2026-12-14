@@ -49,11 +49,7 @@ class RespondOnAiAssistChannelActivity extends KanvasActivity
             return $this->skipWorkflow('The channel is not an agent\'s AI Assist conversation');
         }
 
-        $session = Session::query()
-            ->fromApp($entity->app)
-            ->where('channel_id', $entity->getId())
-            ->notDeleted()
-            ->first();
+        $session = Session::query()->answeringOn($entity)->first();
 
         if ($session?->agent === null) {
             return $this->skipWorkflow('No agent session on the channel');
