@@ -76,7 +76,7 @@ final class HubSpotCompaniesTest extends TestCase
         $this->assertSame([$person->getId()], $organization->peoples()->pluck('peoples.id')->all());
     }
 
-    public function test_the_first_link_only_fills_what_the_organization_is_missing_then_hubspot_changes_win(): void
+    public function test_an_organization_of_the_same_name_in_kanvas_is_left_alone_and_hubspot_changes_win_after(): void
     {
         $existing = new CreateOrganizationAction(new OrganizationData(
             company: $this->company,
@@ -90,9 +90,10 @@ final class HubSpotCompaniesTest extends TestCase
         $this->fakeCompany(['name' => $this->name, 'address' => 'HubSpot address', 'phone' => '809-555-0100']);
         $organization = new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();
 
-        $this->assertSame($existing->getId(), $organization->getId());
-        $this->assertSame('Kanvas address', $organization->address);
-        $this->assertNotNull($organization->phone);
+        $this->assertNotSame($existing->getId(), $organization->getId());
+        $this->assertSame('Kanvas address', $existing->refresh()->address);
+        $this->assertNull($this->links()->objectId($existing, CustomFieldEnum::COMPANY_ID));
+        $this->assertSame('HubSpot address', $organization->address);
 
         $this->fakeCompany(['name' => '', 'address' => 'Moved address', 'phone' => '809-555-0100']);
         new SyncHubSpotCompanyAction($this->hubSpotConnection(), '31')->execute();

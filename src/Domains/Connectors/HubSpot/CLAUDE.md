@@ -181,15 +181,22 @@ refused, and every Kanvas-born lead then stays in Kanvas until the customer acts
 
 `SyncHubSpotCompanyAction`. Kanvas organizations are **not** sent to HubSpot.
 
-- **Matched by name** (`CreateOrganizationAction`'s normalized-name match) before one is created. On
-  that first link HubSpot only fills what the organization is missing; after it, what HubSpot changed
-  since `COMPANY_PUSHED` is written. A name is never cleared.
+- **The HubSpot id is the only identity.** An unlinked company always gets its own organization,
+  created directly rather than through `CreateOrganizationAction` (which reuses a same-name one):
+  HubSpot allows two companies with one name, and a name match would let one take the other's
+  organization. A namesake already in Kanvas is left to the duplicate check every new organization runs.
+  After that, what HubSpot changed since `COMPANY_PUSHED` is written. A name is never cleared.
 - **The address is one line.** An organization has a single `address` column, so HubSpot's address,
   city, state, zip and country are joined (`CompanyProperties::addressLine()`).
 - **People join, never leave.** A company sync adds its contacts that are already People; a contact sync
   adds the person to each of its companies' organizations, syncing a company that has none yet.
   Removing an association in HubSpot takes nobody out.
 - **A company deletion keeps the organization** with a `COMPANY_DELETED_AT` marker; a restore clears it.
+- **An account admin can block the optional scope.** HubSpot then connects without it, silently: the
+  consent screen greys the companies box out ("disabled for this app by an admin"). A super admin of the
+  account turns it on under Connected apps → Approved apps → Kanvas → Manage access → Data Permissions →
+  Optional, and the account connects again. HubSpot's own "Re-authenticate to enable" is not available to
+  this app, and the admin has no reconnect button yet: today that means delete and Connect.
 
 ## Reconciler
 
