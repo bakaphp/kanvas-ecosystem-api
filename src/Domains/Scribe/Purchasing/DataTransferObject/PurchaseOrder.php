@@ -17,7 +17,6 @@ use Kanvas\Scribe\Ledger\Models\Account;
 use Kanvas\Scribe\Ledger\Models\Subaccount;
 use Kanvas\Scribe\Purchasing\Exceptions\InvalidPurchaseOrderTransitionException;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder as PurchaseOrderModel;
-use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\Data;
@@ -25,6 +24,8 @@ use Spatie\LaravelData\Data;
 class PurchaseOrder extends Data
 {
     use TracksSentFields;
+
+    public const string SALE_IS_SET_ONCE = 'The sales order of a purchase order is set once: it cannot be changed or cleared.';
 
     private const array CLEARABLE = ['expected_date', 'notes'];
 
@@ -92,6 +93,13 @@ class PurchaseOrder extends Data
             throw InvalidPurchaseOrderTransitionException::notIssuedByCompany($order, 'edited');
         }
 
+        $salesOrder = self::saleOnUpdate(
+            $order,
+            $app,
+            $company,
+            $changes
+        );
+
         return new self(
             app: $app,
             company: $company,
@@ -101,7 +109,7 @@ class PurchaseOrder extends Data
                 : $order->vendor,
             currency: strtoupper((string) ($changes['currency'] ?? $order->currency)),
             lines: isset($changes['lines'])
-                ? self::linesFrom($changes['lines'], $app, $company, $order->salesOrder)
+                ? self::linesFrom($changes['lines'], $app, $company, $salesOrder)
                 : $order->lines->map(static fn ($line): PurchaseOrderLine => new PurchaseOrderLine(
                     description: (string) $line->description,
                     quantity: (float) $line->order_qty,
@@ -117,7 +125,7 @@ class PurchaseOrder extends Data
                 ? self::dateFrom($changes['expected_date'])
                 : $order->expected_date,
             notes: array_key_exists('notes', $changes) ? Str::trimToNull($changes['notes']) : $order->notes,
-            sales_order: $order->salesOrder,
+            sales_order: $salesOrder,
             changed: self::sentFields($changes, self::CLEARABLE),
         );
     }
@@ -174,12 +182,50 @@ class PurchaseOrder extends Data
     private static function openSalesOrder(int $id, AppInterface $app, CompanyInterface $company): SalesOrder
     {
         $salesOrder = SalesOrder::getByIdFromCompanyApp($id, $company, $app);
-
-        if ($salesOrder->document_status === SalesOrderStatusEnum::CANCELLED) {
-            throw new ValidationException('A cancelled sales order cannot be bought for.');
-        }
+        self::assertOpen($salesOrder);
 
         return $salesOrder;
+    }
+
+    private static function assertOpen(SalesOrder $salesOrder): void
+    {
+        if (! $salesOrder->document_status->canBeBoughtFor()) {
+            throw new ValidationException(
+                "A {$salesOrder->document_status->value} sales order cannot be bought for: "
+                . 'only a received, confirmed or accepted one can.'
+            );
+        }
+    }
+
+    /**
+     * A draft with no sale takes one; a set sale never changes; replaced lines need it open.
+     *
+     * @param array<string, mixed> $changes
+     */
+    private static function saleOnUpdate(
+        PurchaseOrderModel $order,
+        AppInterface $app,
+        CompanyInterface $company,
+        array $changes,
+    ): ?SalesOrder {
+        $current = $order->salesOrder;
+        $sale = $current;
+
+        if (array_key_exists('sales_order_id', $changes)) {
+            $sentId = $changes['sales_order_id'] === null ? null : (int) $changes['sales_order_id'];
+
+            if ($current !== null && $sentId !== $current->getId()) {
+                throw new ValidationException(self::SALE_IS_SET_ONCE);
+            }
+
+            $sale = $current ?? ($sentId === null ? null : self::openSalesOrder($sentId, $app, $company));
+        }
+
+        if ($current !== null && isset($changes['lines'])) {
+            self::assertOpen($current);
+        }
+
+        return $sale;
     }
 
     /**

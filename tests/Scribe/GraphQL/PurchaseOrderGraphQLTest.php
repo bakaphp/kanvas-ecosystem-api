@@ -7,6 +7,7 @@ namespace Tests\Scribe\GraphQL;
 use Kanvas\Guild\Organizations\Actions\AddApproverToOrganizationAction;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Scribe\Purchasing\Approvals\ApprovePurchaseOrderHandler;
+use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrder as PurchaseOrderData;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrderReceipt;
@@ -120,6 +121,28 @@ class PurchaseOrderGraphQLTest extends ScribeTestCase
                 }
             }', ['number' => $sale->order_number])
             ->assertJsonPath('data.scribeSalesOrders.data.0.purchase_orders.0.id', $created['id']);
+    }
+
+    public function test_a_draft_takes_a_sale_through_the_api_and_a_sale_already_set_stays(): void
+    {
+        $sale = $this->createAcceptedSalesOrder($this->seedTestOrganization('Graph Late Sale Customer'));
+        $other = $this->createAcceptedSalesOrder($this->seedTestOrganization('Graph Other Sale Customer'));
+        $created = $this->graphQL(self::CREATE, ['input' => [
+            'vendor_id' => $this->seedTestOrganization('Graph Late Sale Vendor')->getId(),
+            'currency' => 'USD',
+            'lines' => [['description' => 'Pallet of rice', 'quantity' => 2, 'unit_cost' => 15]],
+        ]])->assertSuccessful()->json('data.createScribePurchaseOrder');
+
+        $update = '
+            mutation ($id: ID!, $saleId: ID) {
+                updateScribePurchaseOrder(id: $id, input: { sales_order_id: $saleId }) { sales_order { id } }
+            }';
+
+        $this->graphQL($update, ['id' => $created['id'], 'saleId' => (string) $sale->id])
+            ->assertJsonPath('data.updateScribePurchaseOrder.sales_order.id', (string) $sale->id);
+
+        $this->graphQL($update, ['id' => $created['id'], 'saleId' => (string) $other->id])
+            ->assertJsonPath('errors.0.message', PurchaseOrderData::SALE_IS_SET_ONCE);
     }
 
     public function test_a_receipt_carries_its_receiver_its_damage_and_the_signed_receipt_through_the_api(): void

@@ -18,4 +18,10 @@ enum SalesOrderStatusEnum: string
     case DELIVERED = 'delivered';
     case CLOSED = 'closed';
     case CANCELLED = 'cancelled';
+
+    /** Open sales only: a returned one waits for Commercial to renegotiate it. */
+    public function canBeBoughtFor(): bool
+    {
+        return in_array($this, [self::RECEIVED, self::CONFIRMED, self::ACCEPTED], true);
+    }
 }

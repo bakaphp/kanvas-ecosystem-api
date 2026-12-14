@@ -95,6 +95,8 @@ input ScribePurchaseOrderInput {
 "Only what is sent changes; sending lines replaces all of them."
 input UpdateScribePurchaseOrderInput {
     vendor_id: ID
+    "Buy for this customer sale. Only a draft that has no sale yet takes one; a sale already set cannot be changed or cleared."
+    sales_order_id: ID
     currency: String
     order_date: Date
     expected_date: Date
