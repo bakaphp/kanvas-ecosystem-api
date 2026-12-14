@@ -183,6 +183,7 @@ trait MatchesPeople
                     ...$this->presentMatchedPerson($person, $company),
                     'matched_tokens' => $score,
                 ],
+                tieBreak: $this->reachableFirst(...),
             );
 
             $merged['searched'] += $batch['searched'];
@@ -192,6 +193,17 @@ trait MatchesPeople
         }
 
         return $merged;
+    }
+
+    /**
+     * Between two people who match a name equally well, the one with a phone comes first, then the
+     * one updated last: a duplicate contact with only an email must not hide the one an agent can
+     * call when it asks for a single match.
+     */
+    private function reachableFirst(People $a, People $b): int
+    {
+        return ($this->primaryPhone($b) !== null) <=> ($this->primaryPhone($a) !== null)
+            ?: ($b->updated_at?->getTimestamp() ?? 0) <=> ($a->updated_at?->getTimestamp() ?? 0);
     }
 
     /**
