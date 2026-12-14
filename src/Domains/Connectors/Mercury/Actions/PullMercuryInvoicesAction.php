@@ -34,6 +34,8 @@ use Throwable;
  */
 class PullMercuryInvoicesAction
 {
+    private const string MERCURY_CURRENCY = 'USD';
+
     public function __construct(
         public readonly AppInterface $app,
         public readonly CompanyInterface $company,
@@ -108,15 +110,22 @@ class PullMercuryInvoicesAction
     }
 
     /**
-     * Our invoice with the Mercury invoice's number and total, and no other Mercury invoice, is that invoice
-     * (pushed before its link was kept, or typed into both): link it. Anything else is left for a person,
-     * because importing would book the receivable a second time.
+     * Our invoice for the same customer, with the Mercury invoice's number, currency and total and no other
+     * Mercury invoice, is that invoice (pushed before its link was kept, or typed into both): link it. Anything
+     * else is left for a person: importing would book the receivable twice, and linking a stranger's invoice
+     * would hand our customer someone else's pay link.
      */
     private function adopt(Invoice $invoice, MercuryInvoice $mercuryInvoice): bool
     {
+        $customer = $this->resolveCustomer($mercuryInvoice);
+
         $sameInvoice = ! $invoice->is_deleted
+            && $customer !== null
+            && (int) $invoice->customer_organization_id === $customer->getId()
+            && $invoice->currency === self::MERCURY_CURRENCY
             && Str::trimToNull((string) $invoice->get(CustomFieldEnum::INVOICE_ID->value)) === null
-            && Money::minorUnits($invoice->total_native, 'USD') === Money::minorUnits($mercuryInvoice->amount, 'USD');
+            && Money::minorUnits($invoice->total_native, self::MERCURY_CURRENCY)
+                === Money::minorUnits($mercuryInvoice->amount, self::MERCURY_CURRENCY);
 
         if (! $sameInvoice) {
             return false;
@@ -164,7 +173,7 @@ class PullMercuryInvoicesAction
                 company: $this->company,
                 billable: $customer,
                 lines: $this->lines($mercuryInvoice),
-                currency: 'USD',
+                currency: self::MERCURY_CURRENCY,
                 fx_rate_to_base: 1.0,
                 invoice_number: $mercuryInvoice->invoiceNumber,
                 issued_date: $mercuryInvoice->invoiceDate ?? Carbon::now(),

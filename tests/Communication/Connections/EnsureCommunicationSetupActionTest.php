@@ -418,7 +418,10 @@ final class EnsureCommunicationSetupActionTest extends TestCase
         $this->assertSame(SetupReport::BLOCKED, $report->outcome);
         $connection = $this->connectionFor($integration, '+18095550142');
         $this->assertSame(SetupStatusEnum::BLOCKED, $connection->setup_status);
-        $this->assertSame('credentials_rejected: Meta rejected the stored WhatsApp account or token.', $connection->last_error);
+        $this->assertSame(
+            'credentials_rejected: Meta rejected the stored WhatsApp account or token.',
+            $connection->last_error
+        );
         Exceptions::assertNothingReported();
 
         $this->vendor->probeError = null;

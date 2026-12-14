@@ -20,6 +20,8 @@ final class UpdateVariantPriceJobTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'inventory', 'workflow'];
+
     public function testACallerNeverRunsTheUpdateWhileAnotherIsRunningIt(): void
     {
         $call = $this->receiverCall('B0TESTLOCK' . random_int(1000, 9999));

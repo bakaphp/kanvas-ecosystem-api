@@ -32,7 +32,9 @@ class UpdateVariantPriceJob extends ProcessWebhookJob
     use KanvasJobsTrait;
 
     protected const int RELATED_VARIANTS_RESPONSE_LIMIT = 20;
-    protected const int UPDATE_LOCK_SECONDS = 120;
+    // Outlasts the worst case of `max_attempts` scrapes plus the image downloads, so a second caller never
+    // gets the lock while the first is still replacing files.
+    protected const int UPDATE_LOCK_SECONDS = 600;
     protected const int UPDATE_LOCK_WAIT_SECONDS = 60;
     public Channels $channel;
     public Warehouses $warehouse;
@@ -54,8 +56,8 @@ class UpdateVariantPriceJob extends ProcessWebhookJob
             Cache::forget($key);
         }
 
-        // The storefront asks for the same SKU several times at once, and Cache::remember() does not stop the
-        // callers from all running the update: their parallel writes to the variant's files deadlocked.
+        // The storefront asks for the same SKU several times at once and Cache::remember() lets every caller run
+        // the update; their parallel writes to the variant's files deadlock.
         try {
             return Cache::lock($key . ':lock', static::UPDATE_LOCK_SECONDS)->block(
                 static::UPDATE_LOCK_WAIT_SECONDS,

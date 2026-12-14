@@ -322,6 +322,30 @@ final class MercuryArTest extends ScribeTestCase
         $this->assertSame($before, $this->journalEntryCount(), 'Linking books nothing.');
     }
 
+    public function testAnotherCustomersInvoiceWithTheSameNumberAndTotalIsNotLinked(): void
+    {
+        $ours = $this->customerWithEmail('Initech LLC', 'ap@initech.test');
+        $theirs = $this->customerWithEmail('Globex LLC', 'ap@globex.test');
+        $theirs->set(CustomFieldEnum::CUSTOMER_ID->value, 'mcus-globex');
+        $invoice = $this->issueTestInvoice($ours, 5_000.00);
+
+        $result = new PullMercuryInvoicesAction(
+            app: $this->kanvasApp,
+            company: $this->company,
+            user: static::$cachedUser,
+            invoiceService: $this->invoiceServiceListing([[
+                'id' => 'minv-other-customer',
+                'invoiceNumber' => $invoice->invoice_number,
+                'status' => 'Unpaid',
+                'amount' => 5_000.00,
+                'customerId' => 'mcus-globex',
+            ]]),
+        )->execute();
+
+        $this->assertSame(['synced' => 0, 'imported' => 0, 'skipped' => 1], $result);
+        $this->assertNull($invoice->refresh()->get(CustomFieldEnum::INVOICE_ID->value));
+    }
+
     public function testANumberTakenByADeletedInvoiceIsSkippedAndTheRestStillImport(): void
     {
         $customer = $this->customerWithEmail('Initech LLC', 'ap@initech.test');
