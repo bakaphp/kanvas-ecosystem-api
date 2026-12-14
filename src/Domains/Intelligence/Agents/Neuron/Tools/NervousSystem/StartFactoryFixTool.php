@@ -9,6 +9,7 @@ use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ContinueFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
@@ -38,16 +39,18 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
 
     protected string $name = 'start_factory_fix';
 
-    protected ?string $description = 'Have the builder change an app\'s code on the factory Mac when no ticket of the '
-        . 'approved plan covers it: fix a bug, change a value or a setting in the code, add something small the '
-        . 'person asked for. The builder makes the change on a branch of its own, tests it on iOS and Android and '
-        . 'lands it on the app\'s factory/integration branch; you are woken with its report. This is how code gets '
-        . 'written: you never write code yourself, so "code it", "fix it", "change it" or "do it" about an app is '
-        . 'this call, made right away without asking, never a search for a coding tool or another agent. Put '
-        . 'everything the builder needs in request: the person\'s words, the exact values they gave, and what an '
-        . 'earlier task already found. The same ask made again is never a second fix: while the app has fixes '
-        . 'open, this lists them first, and you either continue the one it is (continues_plan_id) or say it is a '
-        . 'different change (new_change).';
+    protected ?string $description = 'Change an app on the factory Mac when no ticket of the approved plan covers '
+        . 'it. Say what kind of change it is, which decides who works it: a fix (something broken or wrong), a '
+        . 'feature (something new in the app\'s current look), a design change (a new look, redesign or layout of '
+        . 'a screen or the app: the designer designs it, then the builder builds it) or a refactor (the code '
+        . 'reorganized, nothing a person sees changes). It is made on a branch of its own, tested on iOS and '
+        . 'Android and landed on the app\'s factory/integration branch; you are woken with its report. This is how '
+        . 'code gets written: you never write code yourself, so "code it", "fix it", "change it", "redesign it" or '
+        . '"do it" about an app is this call, made right away without asking, never a search for a coding tool or '
+        . 'another agent. Put everything needed in request: the person\'s words, the exact values they gave, and '
+        . 'what an earlier task already found. The same ask made again is never a second change: while the app has '
+        . 'changes open, this lists them first, and you either continue the one it is (continues_plan_id) or say '
+        . 'it is a different change (new_change).';
 
     public function __construct(
         private readonly ?Session $session = null,
@@ -80,6 +83,12 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
                 required: false,
             ),
             new ToolProperty(
+                name: 'kind',
+                type: PropertyType::STRING,
+                description: FactoryChangeKindEnum::TOOL_ARGUMENT,
+                required: true,
+            ),
+            new ToolProperty(
                 name: 'short_name',
                 type: PropertyType::STRING,
                 description: 'A few words naming the change, e.g. "reader agent id". It names the branch.',
@@ -95,16 +104,16 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'continues_plan_id',
                 type: PropertyType::INTEGER,
-                description: 'Only after this tool listed the app\'s open fixes: the plan id of the one the person is '
-                    . 'asking for again. One still at work is left running; a blocked one goes back to the builder '
+                description: 'Only after this tool listed the app\'s open changes: the plan id of the one the person '
+                    . 'is asking for again. One still at work is left running; a blocked one goes back to the factory '
                     . 'with their words. Nothing new is opened.',
                 required: false,
             ),
             new ToolProperty(
                 name: 'new_change',
                 type: PropertyType::BOOLEAN,
-                description: 'Only after this tool listed the app\'s open fixes: true when none of them is what the '
-                    . 'person asks now, so a separate fix is opened.',
+                description: 'Only after this tool listed the app\'s open changes: true when none of them is what the '
+                    . 'person asks now, so a separate change is opened.',
                 required: false,
             ),
         ];
@@ -117,6 +126,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         int $project_id,
         string $short_name,
         string $request,
+        ?string $kind = null,
         ?string $environment = null,
         ?string $repository = null,
         ?int $continues_plan_id = null,
@@ -134,11 +144,11 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
             return $project;
         }
 
-        $open = $this->openFixesOf($project);
+        $open = $this->openChangesOf($project);
 
         // A model fills an optional id it means to leave out with 0, next to new_change: true: that is no plan.
         if (($continues_plan_id ?? 0) > 0) {
-            return $this->continueFix(
+            return $this->continueChange(
                 $open,
                 $continues_plan_id,
                 $request,
@@ -148,24 +158,35 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
 
         if ($open->isNotEmpty() && $new_change !== true) {
             return $this->noop(
-                ['open_fixes' => $open->map(fn (Plan $plan): array => $this->describe($plan))->values()->all()],
-                guidance: 'Nothing was started: this app already has the fixes above open. If what the person asks '
+                ['open_changes' => $open->map(fn (Plan $plan): array => $this->describe($plan))->values()->all()],
+                guidance: 'Nothing was started: this app already has the changes above open. If what the person asks '
                     . 'now is one of them, the same change asked again or in other words, call start_factory_fix '
                     . 'again with continues_plan_id: one at work keeps running and you tell the person it is already '
-                    . 'being worked on and where it stands; a blocked one goes back to the builder. Only when it is a '
+                    . 'being worked on and where it stands; a blocked one goes back to the factory. Only when it is a '
                     . 'different change, call it again with new_change: true.'
+            );
+        }
+
+        // Only a new change needs its kind: a continued one already has its steps.
+        $changeKind = FactoryChangeKindEnum::fromAsked($kind);
+
+        if ($changeKind === null) {
+            return $this->invalidArgs(
+                'kind must be one of fix, feature, design or refactor.',
+                guidance: 'Nothing was started. Call again with the kind that matches what the person wants.'
             );
         }
 
         return $this->startStage(
             $project_id,
             $repository,
-            fn (Project $project, string $repository): FactoryStage => FactoryStage::fix(
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::change(
                 $project,
                 $repository,
                 $short_name,
                 $request,
-                $environment
+                $environment,
+                $changeKind
             ),
             $environment,
         );
@@ -174,11 +195,15 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
     /**
      * @return Collection<int, Plan>
      */
-    private function openFixesOf(Project $project): Collection
+    private function openChangesOf(Project $project): Collection
     {
         return Plan::query()
             ->where('project_id', $project->getId())
-            ->where('title', 'like', FactoryStage::FIX_TITLE . '%')
+            ->where(function ($query): void {
+                foreach (FactoryChangeKindEnum::cases() as $kind) {
+                    $query->orWhere('title', 'like', $kind->title() . '%');
+                }
+            })
             ->open()
             ->notDeleted()
             ->orderBy('id')
@@ -190,7 +215,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
      *
      * @return array<string, mixed>
      */
-    private function continueFix(
+    private function continueChange(
         Collection $open,
         int $planId,
         string $request,
@@ -201,15 +226,15 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
 
         if (! $plan instanceof Plan) {
             return $this->invalidArgs(
-                'Plan ' . $planId . ' is not an open fix of this app.',
-                ['open_fixes' => $open->map(fn (Plan $plan): array => $this->describe($plan))->values()->all()],
-                guidance: 'Nothing was started. Use one of the open fixes listed, or new_change: true for a '
+                'Plan ' . $planId . ' is not an open change of this app.',
+                ['open_changes' => $open->map(fn (Plan $plan): array => $this->describe($plan))->values()->all()],
+                guidance: 'Nothing was started. Use one of the open changes listed, or new_change: true for a '
                     . 'different change.'
             );
         }
 
         if ($orchestrator === null) {
-            return $this->denied('Only an agent can continue a factory fix.');
+            return $this->denied('Only an agent can continue a factory change.');
         }
 
         $action = new ContinueFactoryStageAction(
@@ -229,7 +254,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         if ($action->sentBack()) {
             return $this->ok(
                 $payload + ['sent_back' => true],
-                'Nothing new was opened: this fix went back to the builder on its own branch, with the person\'s '
+                'Nothing new was opened: this change went back to the factory on its own branch, with the person\'s '
                     . 'words added. Tell them in one line that their earlier request is running again.'
             );
         }
@@ -237,10 +262,10 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         return $this->noop(
             $payload,
             guidance: $action->atWork()
-                ? 'Nothing was started or changed: this fix is already being worked on. Tell the person so, and '
+                ? 'Nothing was started or changed: this change is already being worked on. Tell the person so, and '
                     . 'where it stands; you are woken when it finishes.'
-                : 'Nothing was started or changed: this fix has finished. Tell the person its outcome. If they want '
-                    . 'something more on top of it, that is a new change: new_change: true.'
+                : 'Nothing was started or changed: this change has finished. Tell the person its outcome. If they '
+                    . 'want something more on top of it, that is a new change: new_change: true.'
         );
     }
 
@@ -252,6 +277,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         return [
             'plan_id' => $plan->getId(),
             'title' => $plan->title,
+            'kind' => FactoryChangeKindEnum::fromTitle((string) $plan->title)?->value,
             'status' => $plan->status,
             'steps' => $plan->tasks()
                 ->whereNull('parent_task_id')

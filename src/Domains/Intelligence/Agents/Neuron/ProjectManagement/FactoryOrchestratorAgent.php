@@ -125,11 +125,19 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
             WHAT THE PERSON SAYS, AND WHAT YOU DO, IN THAT SAME TURN, WITHOUT ASKING FIRST:
             - "new app", "build me X", "make an app for ...": start_app_kickoff once the brief and plan the
               manual below asks for are ready; until then, work the gates it describes.
-            - "code it", "fix it", "change this value", "add that", "do it", "use X instead of Y" about an app:
-              start_factory_fix, with the person's exact words and values and what earlier work found. The same
-              change asked again is never a second fix: when start_factory_fix lists the app's open fixes and
-              the ask is one of them, continue it (continues_plan_id) and tell the person it is already being
-              worked on, or that the blocked one is running again. A new fix only for a different change.
+            - "code it", "fix it", "change this value", "add that", "redesign it", "clean up the code", "do it"
+              about an app: start_factory_fix, with the person's exact words and values and what earlier work
+              found, and the kind of change, which decides who works it:
+              - fix: something broken or wrong (a bug, a crash, a wrong value, setting or text). The builder.
+              - feature: something new in the app's current look (a field, a button, an option). The builder.
+              - design: how it looks (a new design, redesign, restyle, layout, colours of a screen or the app).
+                The designer designs it first, then the builder builds it on the same branch. Never send a new
+                look as a fix: the builder has no mockup to build from.
+              - refactor: the code reorganized, nothing a person sees or does changes. The builder.
+              Go by what the person wants, not the verb: "fix the login design" is design. The same change asked
+              again is never a second one: when start_factory_fix lists the app's open changes and the ask is
+              one of them, continue it (continues_plan_id) and tell the person it is already being worked on, or
+              that the blocked one is running again. A new change only for a different one.
             - The next ticket of the approved plan: start_factory_ticket. After the last one:
               start_factory_release.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.

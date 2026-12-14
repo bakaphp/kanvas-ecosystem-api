@@ -7,6 +7,7 @@ namespace Kanvas\NervousSystem\Plan\Listeners;
 use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartAppUploadAfterReleaseAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -243,9 +244,11 @@ class WakeProjectManagerOnPlanOutcomeListener
             return '';
         }
 
-        if (FactoryStage::isFix((string) $plan->title)) {
-            return ' This fix landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the person what changed '
-                . 'and how it was tested. It starts no ticket.';
+        $change = FactoryChangeKindEnum::fromTitle((string) $plan->title);
+
+        if ($change !== null) {
+            return ' This ' . $change->noun() . ' landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the '
+                . 'person what changed and how it was tested. It starts no ticket.';
         }
 
         return ' This factory stage landed on `' . FactoryStage::INTEGRATION_BRANCH . '`. Right away, without asking '

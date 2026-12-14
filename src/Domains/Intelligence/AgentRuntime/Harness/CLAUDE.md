@@ -370,10 +370,15 @@ Things that bite:
   the app's newest work (fast-forwards it, never pushes), changes and lands nothing, and its reply is the
   answer; a named branch gets its own `Branch:` line, and a base branch (`develop`) is only looked at
   detached, then the checkout goes back to `factory/integration`.
-- **"Code it" is a builder step, never a coding tool** (`start_factory_fix`, `FactoryStage::fix()`). A change
-  no ticket of the plan covers (a bug, a value, a small addition asked in chat) goes to the builder on
-  `fix/<slug>` in the app's checkout, with the ticket's QA and Kanvas-data rules, and lands on
-  `factory/integration` like a ticket; its landing wake says it starts no ticket (`FactoryStage::isFix()`).
+- **"Code it" is a factory stage, never a coding tool** (`start_factory_fix`, `FactoryStage::change()`). A
+  change no ticket of the plan covers is made on `<kind>/<slug>` in the app's checkout, with the ticket's QA and
+  Kanvas-data rules, and lands on `factory/integration` like a ticket; its landing wake says it starts no
+  ticket (`FactoryChangeKindEnum::fromTitle()`). The orchestrator must name its kind (`FactoryChangeKindEnum`),
+  because the kind decides who works it: `fix`, `feature` and `refactor` are one builder step with their own
+  brief (find the cause and add a failing test; build in the current look; nothing visible changes),
+  and `design` is the designer first (mockups, then the look in code, decided without asking, commit only)
+  and the builder second on the same branch, checked against those mockups. Sent as a fix, a new look reached
+  the builder with no mockup, and its question to the designer fell to the person.
   The PM's instructions carry the rule only where the company has a factory
   (`ProjectManagerAgent::factoryGrounding()`): its general staffing rules sent "code it" to
   `capability_lookup`, `list_agents` and hiring, and it told the person it could not change the app.

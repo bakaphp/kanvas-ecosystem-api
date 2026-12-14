@@ -16,6 +16,7 @@ use Kanvas\Connectors\OpenCode\Services\FactoryServeClient;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
@@ -765,6 +766,7 @@ final class FactoryStageTest extends TestCase
 
         $result = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357 to read documents instead of 18365.',
@@ -783,7 +785,121 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString('BOTH the iOS simulator and the Android emulator', $text);
         $this->assertStringContainsString('Never change kanvas-ecosystem-api yourself', $text);
         $this->assertTrue(FactoryStage::landsOnIntegration($text));
-        $this->assertTrue(FactoryStage::isFix((string) Plan::find($result['plan_id'])?->title));
+        $this->assertSame(
+            FactoryChangeKindEnum::FIX,
+            FactoryChangeKindEnum::fromTitle((string) Plan::find($result['plan_id'])?->title)
+        );
+    }
+
+    /** A new login look sent as a fix reached the builder with no mockup, and its question fell to the person. */
+    public function testADesignChangeIsDrawnByTheDesignerThenBuiltByTheBuilder(): void
+    {
+        Queue::fake();
+        [$project, $builder, $designer] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            kind: 'Redesign',
+            repository: 'example-app',
+            short_name: 'Login screen',
+            request: 'Make a new design for the login screen.',
+            environment: 'prod',
+        );
+
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        [$design, $build] = [$steps[0]->fullText(), $steps[1]->fullText()];
+
+        $this->assertTrue($result['success']);
+        $this->assertCount(2, $steps);
+        $this->assertTrue($steps[0]->agent?->is($designer));
+        $this->assertTrue($steps[1]->agent?->is($builder));
+        $this->assertSame('design/login-screen', TaskDirectives::branch($design));
+        $this->assertSame('design/login-screen', TaskDirectives::branch($build));
+        $this->assertSame(FactoryEnvironmentEnum::PROD, FactoryEnvironmentEnum::inTaskText($design));
+        $this->assertStringContainsString('Make a new design for the login screen.', $design);
+        $this->assertStringContainsString('Decide, do not ask', $design);
+        $this->assertStringContainsString('## Change: Login screen', $design);
+        $this->assertStringContainsString('Commit only', $design);
+        $this->assertFalse(FactoryStage::landsOnIntegration($design));
+        $this->assertStringContainsString('The design is already committed on this branch', $build);
+        $this->assertStringContainsString('with its mockups: a difference is a finding', $build);
+        $this->assertTrue(FactoryStage::landsOnIntegration($build));
+        $this->assertSame(
+            FactoryChangeKindEnum::DESIGN,
+            FactoryChangeKindEnum::fromTitle((string) Plan::find($result['plan_id'])?->title)
+        );
+    }
+
+    public function testARefactorIsOneBuilderStepThatChangesNothingVisible(): void
+    {
+        Queue::fake();
+        [$project, $builder] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            kind: 'refactor',
+            repository: 'example-app',
+            short_name: 'Split documents hook',
+            request: 'Split the documents hook into smaller hooks.',
+            environment: 'dev',
+        );
+
+        $steps = $this->stepsOf((int) $result['plan_id']);
+        $text = $steps[0]->fullText();
+
+        $this->assertCount(1, $steps);
+        $this->assertTrue($steps[0]->agent?->is($builder));
+        $this->assertSame('refactor/split-documents-hook', TaskDirectives::branch($text));
+        $this->assertStringContainsString('Nothing a person sees or does may change', $text);
+        $this->assertStringNotContainsString('Find the cause', $text);
+        $this->assertTrue(FactoryStage::landsOnIntegration($text));
+    }
+
+    /** Which agent works a change depends on its kind, so the orchestrator must say it, not leave it to a default. */
+    public function testANewChangeWithoutAKindStartsNothing(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $result = $this->fix()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            short_name: 'Login screen',
+            request: 'Make a new design for the login screen.',
+            environment: 'dev',
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString(
+            'kind must be one of fix, feature, design or refactor',
+            (string) $result['error']
+        );
+        $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
+    }
+
+    public function testAnOpenDesignChangeIsListedBeforeAnotherChangeOpens(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+
+        $design = $this->fix()(
+            project_id: $project->getId(),
+            kind: 'design',
+            repository: 'example-app',
+            short_name: 'Login screen',
+            request: 'Make a new design for the login screen.',
+            environment: 'dev',
+        );
+        $again = $this->fix()(
+            project_id: $project->getId(),
+            kind: 'fix',
+            short_name: 'Login look',
+            request: 'The login screen needs a new look.',
+            environment: 'dev',
+        );
+
+        $this->assertSame([$design['plan_id']], array_column($again['open_changes'], 'plan_id'));
+        $this->assertSame(['design'], array_column($again['open_changes'], 'kind'));
     }
 
     /** A person asking three times for one rename left three fixes on the board, two of them blocked. */
@@ -794,6 +910,7 @@ final class FactoryStageTest extends TestCase
 
         $first = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App display name',
             request: 'Change the name to Acme Notes.',
@@ -801,13 +918,14 @@ final class FactoryStageTest extends TestCase
         );
         $again = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'Complete Acme Notes rename',
             request: 'Change the name to something more appealing.',
             environment: 'dev',
         );
 
         $this->assertSame('noop', $again['outcome']);
-        $this->assertSame([$first['plan_id']], array_column($again['open_fixes'], 'plan_id'));
+        $this->assertSame([$first['plan_id']], array_column($again['open_changes'], 'plan_id'));
         $this->assertStringContainsString('continues_plan_id', (string) $again['note']);
         $this->assertSame(1, Plan::query()->where('project_id', $project->getId())->count());
     }
@@ -818,6 +936,7 @@ final class FactoryStageTest extends TestCase
         [$project] = $this->factoryProject();
         $first = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App display name',
             request: 'Change the name to Acme Notes.',
@@ -828,6 +947,7 @@ final class FactoryStageTest extends TestCase
 
         $continued = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'App display name',
             request: 'Change the name, again.',
             environment: 'dev',
@@ -846,6 +966,7 @@ final class FactoryStageTest extends TestCase
         [$project] = $this->factoryProject();
         $first = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App display name',
             request: 'Change the name to Acme Notes.',
@@ -860,6 +981,7 @@ final class FactoryStageTest extends TestCase
 
         $continued = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'Acme Notes rename prod retry',
             request: 'Change the name, and check it on production.',
             environment: 'prod',
@@ -886,6 +1008,7 @@ final class FactoryStageTest extends TestCase
         [$project] = $this->factoryProject();
         $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App display name',
             request: 'Change the name to Acme Notes.',
@@ -894,6 +1017,7 @@ final class FactoryStageTest extends TestCase
 
         $other = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'Upload limit',
             request: 'Allow 20 MB uploads.',
             environment: 'dev',
@@ -913,6 +1037,7 @@ final class FactoryStageTest extends TestCase
 
         $result = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'Add EAS project id',
             request: 'Add the EAS project id 31574430-c176-4509-8f67-24ab8923872e.',
@@ -933,6 +1058,7 @@ final class FactoryStageTest extends TestCase
 
         $result = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App display name',
             request: 'Change the name.',
@@ -941,7 +1067,7 @@ final class FactoryStageTest extends TestCase
         );
 
         $this->assertFalse($result['success']);
-        $this->assertStringContainsString('is not an open fix of this app', (string) $result['error']);
+        $this->assertStringContainsString('is not an open change of this app', (string) $result['error']);
         $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
     }
 
@@ -952,6 +1078,7 @@ final class FactoryStageTest extends TestCase
         [$project] = $this->factoryProject();
         $result = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
@@ -1182,6 +1309,7 @@ final class FactoryStageTest extends TestCase
         $asked = $this->chatWhereThePersonSaid('Upload the app to EAS', 'dev', 'ios');
         $fix = $this->fix($asked)(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
@@ -1270,7 +1398,7 @@ final class FactoryStageTest extends TestCase
                 'Login',
                 'Build the login screen.'
             ),
-            FactoryStage::fix(
+            FactoryStage::change(
                 $project,
                 'example-app',
                 'Reader agent id',
@@ -1315,6 +1443,7 @@ final class FactoryStageTest extends TestCase
         );
         $later = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
             environment: 'dev',
@@ -1368,6 +1497,7 @@ final class FactoryStageTest extends TestCase
 
         $onDev = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
@@ -1375,6 +1505,7 @@ final class FactoryStageTest extends TestCase
         );
         $onLocal = $this->fix($this->chatWhereThePersonSaid('Allow 20 MB uploads and test it on localhost'))(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'Upload limit',
             request: 'Allow 20 MB uploads.',
             environment: 'localhost',
@@ -1403,12 +1534,14 @@ final class FactoryStageTest extends TestCase
 
         $leftOut = $this->fix($chat)(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App name',
             request: 'Change the name.',
         );
         $modelPickedDev = $this->fix($chat)(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'App name',
             request: 'Change the name.',
             environment: 'dev',
@@ -1435,12 +1568,14 @@ final class FactoryStageTest extends TestCase
 
         $onDev = $this->fix($backOnDev)(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'App name',
             request: 'Change the name.',
         );
         $asked = $this->fix($neverNamed)(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'App name',
             request: 'Change the name.',
         );
@@ -1482,6 +1617,7 @@ final class FactoryStageTest extends TestCase
         );
         $fixOnLocal = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: 'Upload limit',
             request: 'Allow 20 MB uploads.',
@@ -1576,6 +1712,7 @@ final class FactoryStageTest extends TestCase
 
         $result = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             short_name: 'Reader agent id',
             request: 'Use agent 1357.',
             environment: 'dev',
@@ -1593,6 +1730,7 @@ final class FactoryStageTest extends TestCase
 
         $result = $this->fix()(
             project_id: $project->getId(),
+            kind: 'fix',
             repository: 'example-app',
             short_name: '!!!',
             request: 'Use agent 1357.',

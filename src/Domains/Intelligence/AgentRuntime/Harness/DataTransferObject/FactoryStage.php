@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryUploadPlatformEnum;
@@ -31,8 +32,6 @@ final readonly class FactoryStage
     public const string INTEGRATION_BRANCH = 'factory/integration';
 
     private const string RELEASE_TITLE = 'Release: ';
-
-    public const string FIX_TITLE = 'Fix: ';
 
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
@@ -422,62 +421,100 @@ final readonly class FactoryStage
     }
 
     /**
-     * A change to an app that no ticket of its plan covers: a bug the person found, a value to change, a small
-     * addition asked in a chat. The builder makes it on a branch of its own in the app's checkout, runs the same
-     * QA a ticket runs and lands it, so "code it" never needs a ticket the plan does not have.
+     * A change to an app that no ticket of its plan covers: a bug the person found, something small to add, a
+     * new look for a screen, code to reorganize. It is made on a branch of its own in the app's checkout, with
+     * the QA a ticket runs, and lands, so "code it" never needs a ticket the plan does not have. A design change
+     * is drawn by the designer first and built by the builder on the same branch, the way a ticket is.
      */
-    public static function fix(
+    public static function change(
         Project $project,
         string $repository,
         string $shortName,
         string $request,
-        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
+        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV,
+        FactoryChangeKindEnum $kind = FactoryChangeKindEnum::FIX
     ): self {
         $repository = self::folder($repository);
-        $shortName = self::required($shortName, 'fix short name');
+        $shortName = self::required($shortName, $kind->noun() . ' short name');
         $request = TaskDirectives::neutralize(self::required($request, 'request'));
         $slug = TaskDirectives::branchSlug($shortName);
 
         if ($slug === '') {
-            throw new ValidationException('The fix short name must name it in a few words, e.g. "reader agent id".');
+            throw new ValidationException(
+                'The ' . $kind->noun() . ' short name must name it in a few words, e.g. "reader agent id".'
+            );
         }
 
-        $text = implode("\n", [
+        $branch = $kind->branchPrefix() . $slug;
+        $title = $kind->title() . $shortName;
+        $head = implode("\n", [
             'Repo: ' . $repository,
-            'Branch: fix/' . $slug,
+            'Branch: ' . $branch,
             $environment->taskLine(),
             '',
             'The person asked, in their words:',
             $request,
             '',
-            self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then make the change they asked for, and only '
-                . 'that: find where it '
-                . 'lives in the code, change it, and add or update the tests that cover it. If what they asked is '
-                . 'not possible as stated, say why and what you did instead. ' . self::APP_QA . ' Save the test '
-                . 'output, and screenshots of any screen the change touches, with the QA report. '
-                . self::landOnIntegration() . ' ' . self::kanvasData('change'),
         ]);
+
+        $build = $head . "\n" . self::READ_FIRST . ' ' . self::startFromIntegration() . ' Then make the '
+            . $kind->noun() . ' they asked for, and only that: find where it lives in the code, change it, and add '
+            . 'or update the tests that cover it. ' . $kind->builderBrief() . ' If what they asked is not possible '
+            . 'as stated, say why and what you did instead. ' . self::APP_QA . ' Save the test output, and '
+            . 'screenshots of every screen the change touches on both platforms, with the QA report. '
+            . self::landOnIntegration() . ' ' . self::kanvasData('change');
+
+        $steps = [new FactoryStep($title, $build, self::builder($project))];
+
+        if ($kind->needsDesigner()) {
+            array_unshift($steps, new FactoryStep(
+                $title . ': design',
+                $head . "\n" . self::changeDesign($shortName),
+                FactoryProjectSettingEnum::designerFor($project) ?? self::builder($project),
+            ));
+        }
 
         return new self(
             $project,
-            self::FIX_TITLE . $shortName . ' (' . $repository . ')',
-            'A change outside the plan\'s tickets, made and tested on fix/' . $slug . ' and landed on `'
-                . self::INTEGRATION_BRANCH . '`.',
-            [new FactoryStep(self::FIX_TITLE . $shortName, $text, self::builder($project))],
-            self::FIX_TITLE . Str::escapeLike($shortName) . ' (' . Str::escapeLike($repository) . ')',
+            $title . ' (' . $repository . ')',
+            'A ' . $kind->noun() . ' outside the plan\'s tickets, ' . ($kind->needsDesigner() ? 'designed, then ' : '')
+                . 'made and tested on ' . $branch . ' and landed on `' . self::INTEGRATION_BRANCH . '`.',
+            $steps,
+            $kind->title() . Str::escapeLike($shortName) . ' (' . Str::escapeLike($repository) . ')',
         );
+    }
+
+    /** The designer decides the direction itself: a question it asked would wait on a person mid-run. */
+    private static function changeDesign(string $shortName): string
+    {
+        return self::READ_FIRST . ' Also read `specs/design-system.spec.md`, `specs/workflows/foldable.spec.md` and '
+            . 'everything in `specs/design/`. ' . self::startFromIntegration() . ' Then design what the person asked '
+            . 'for, before the builder builds it:' . "\n"
+            . '1. Look at the screens the change touches as they are now, on iOS and Android, ' . self::ARGENT_LOGIN
+            . '.' . "\n"
+            . '2. Choose the direction yourself from the app\'s brand, its brief and what the person said, and stay '
+            . 'within the design system unless they asked for a new look. Design files or a direction they gave win '
+            . 'over your own choices. Decide, do not ask: say in your reply what you chose and why.' . "\n"
+            . '3. One mockup per screen and state for iOS and one for Android (they are different designs), plus the '
+            . 'wide and foldable layout the foldable spec asks for, as standalone HTML in `specs/design/src/` with the '
+            . 'app\'s tokens, fonts and real-shaped content. Render each at phone size with headless Chrome: '
+            . '`"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless --hide-scrollbars '
+            . '--window-size=<width>,<height> --screenshot=<file>.png <file>.html` into '
+            . '`specs/design/{ios,android,foldables}/`. Open every PNG and fix what is wrong.' . "\n"
+            . '4. Add a section `## Change: ' . $shortName . '` to `specs/design/README.md`: per screen its PNGs, its '
+            . 'states, the data it shows and where it comes from (only data the app already loads, unless the request '
+            . 'adds some), and its copy in en and es, reusing the app\'s i18n keys where they fit.' . "\n"
+            . '5. Build the design in code: screens, components, theme tokens, states, copy and accessibility, to '
+            . 'match your mockups, without changing what the screens do. Put iOS and Android screenshots next to '
+            . 'the mockups and fix every difference.' . "\n"
+            . '6. Commit only: do not push and do not open a pull request. The builder finishes, tests and lands it '
+            . 'on this branch.';
     }
 
     /** The stage that finishes the app: every ticket landed, the whole app tested, one pull request. */
     public static function isRelease(string $planTitle): bool
     {
         return str_starts_with($planTitle, self::RELEASE_TITLE);
-    }
-
-    /** A fix lands like a ticket but is not one: nothing of the plan comes next because of it. */
-    public static function isFix(string $planTitle): bool
-    {
-        return str_starts_with($planTitle, self::FIX_TITLE);
     }
 
     /**
