@@ -31,6 +31,8 @@ use Kanvas\Guild\Organizations\Services\OrganizationNameNormalizerService;
  */
 final class SyncHubSpotCompanyAction
 {
+    private const int MAX_MERGE_HOPS = 10;
+
     /**
      * @param list<array<string, mixed>> $events
      */
@@ -49,6 +51,7 @@ final class SyncHubSpotCompanyAction
             $this->events,
             $this->companyId
         );
+        $organization = $this->followMerge($organization);
 
         try {
             $company = $this->connection->client->get(
@@ -90,6 +93,61 @@ final class SyncHubSpotCompanyAction
     }
 
     /**
+     * A Kanvas merge soft-deletes the organization it merges away, link and all, and the sync would stop
+     * there. The link moves to the survivor, with what HubSpot last sent so only real changes are
+     * written, unless the survivor is already another HubSpot company's: two companies never share an
+     * organization, so this one gets its own again. The merged-away row loses the link either way, since
+     * a lookup returns the oldest row holding it. An organization deleted without a merge stays deleted.
+     */
+    private function followMerge(?Organization $organization): ?Organization
+    {
+        if ($organization === null
+            || HubSpotLink::isLive($organization)
+            || $organization->merged_into_organization_id === null
+        ) {
+            return $organization;
+        }
+
+        $survivor = $this->survivorOf($organization);
+        $survivorCompany = $survivor === null
+            ? null
+            : $this->connection->links()->objectId($survivor, CustomFieldEnum::COMPANY_ID);
+        $anotherCompanys = $survivorCompany !== null && $survivorCompany !== $this->companyId;
+        $pushed = HubSpotPushedState::read($organization, CustomFieldEnum::COMPANY_PUSHED);
+
+        $organization->del(CustomFieldEnum::COMPANY_ID->value);
+        $organization->del(CustomFieldEnum::COMPANY_PUSHED->value);
+        HubSpotLink::clearDeleted($organization, CustomFieldEnum::COMPANY_ID);
+
+        if ($survivor === null || $anotherCompanys) {
+            return null;
+        }
+
+        $this->connection->links()->set($survivor, CustomFieldEnum::COMPANY_ID, $this->companyId);
+        HubSpotPushedState::write($survivor, CustomFieldEnum::COMPANY_PUSHED, $pushed);
+
+        return $survivor;
+    }
+
+    /**
+     * The live end of a merge chain (A merged into B, B later into C).
+     */
+    private function survivorOf(Organization $organization): ?Organization
+    {
+        $current = $organization;
+
+        for ($hop = 0; $hop < self::MAX_MERGE_HOPS && $current->merged_into_organization_id !== null; $hop++) {
+            $current = Organization::query()->whereKey($current->merged_into_organization_id)->first();
+
+            if ($current === null || HubSpotLink::isLive($current)) {
+                return $current;
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Created here rather than through CreateOrganizationAction, which reuses an organization of the
      * same name.
      *
@@ -107,6 +165,10 @@ final class SyncHubSpotCompanyAction
         $organization->apps_id = $this->connection->app->getId();
         $organization->users_id = $this->connection->user->getId();
         $organization->withoutWorkflows(fn () => $organization->saveOrFail());
+
+        // Linked before anything else can fail: an unlinked organization would make the retry create another.
+        // One transaction can't hold both writes, the organization and its custom field live in two databases.
+        $this->connection->links()->set($organization, CustomFieldEnum::COMPANY_ID, $this->companyId);
 
         return $organization;
     }
