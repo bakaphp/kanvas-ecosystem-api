@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\Jobs;
 
+use Baka\Traits\KanvasJobsTrait;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -13,12 +14,14 @@ use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Connectors\Movipass\Notifications\OrdersExportNotification;
 use Kanvas\Filesystem\Services\PdfService;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Souk\Orders\Models\Order;
 
 class GeneratePdfJob implements ShouldQueue
 {
     use Dispatchable;
     use InteractsWithQueue;
+    use KanvasJobsTrait;
     use Queueable;
     use SerializesModels;
 
@@ -35,6 +38,12 @@ class GeneratePdfJob implements ShouldQueue
 
     public function handle(): void
     {
+        $this->overwriteAppService($this->entity->app);
+
+        if (! NotificationRecipients::canReceive($this->user, $this->entity->app)) {
+            return;
+        }
+
         $pdfFile = PdfService::generatePdfFromTemplate(
             $this->entity->app,
             $this->user,

@@ -41,7 +41,9 @@ use function Sentry\captureException;
  *
  * Runs after capture, so the caller usually has a person already. When they don't (capture failed
  * or never ran), one is created from the number, so the call is never lost; only a withheld number,
- * which names nobody, is skipped. When Kanvas placed the call for a named person (`$peopleId`), the
+ * which names nobody, is skipped, and so is a staff member calling in (VoiceCallerLookupService::
+ * staffCaller()): their call is not a customer conversation, and filing it would create a contact
+ * from their number. When Kanvas placed the call for a named person (`$peopleId`), the
  * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
  * request (`$requestRef`) also tells them how it went. The slug is the call's CallSid, so a re-sent
  * call saves nothing twice (and uploads no second file). A file the storage refuses is reported and
@@ -121,6 +123,10 @@ class RecordVoiceTranscriptAction
 
         if (Str::phoneSearchTerms($this->phone) === []) {
             return ['status' => 'skipped', 'reason' => 'no_caller_number', 'saved' => 0];
+        }
+
+        if (VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone) !== null) {
+            return ['status' => 'skipped', 'reason' => 'staff_caller', 'saved' => 0];
         }
 
         $user = $company->getAiAgentUser() ?? $this->agent->user;

@@ -38,8 +38,10 @@ type Message {
                 ]
             )
     ): [Message!] @hasMany(relation: "children", type: PAGINATOR)
-    messageType: MessageType! @cacheRedis
-    appModuleMessage: AppModuleMessage @cacheRedis
+    messageType: MessageType! @cacheRedis @belongsTo(relation: "messageType")
+    appModuleMessage: AppModuleMessage
+        @cacheRedis
+        @hasOne(relation: "appModuleMessage")
     myInteraction: myInteraction @method(name: "getMyInteraction")
     comments: [MessageComments!]! @hasMany(type: PAGINATOR)
     approvalRequests: [ApprovalRequest!]! @hasMany(relation: "approvalRequests")

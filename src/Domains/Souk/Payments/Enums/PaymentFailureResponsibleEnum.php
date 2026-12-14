@@ -26,10 +26,7 @@ enum PaymentFailureResponsibleEnum: string
                 PaymentFailureReasonEnum::GATEWAY_UNCONFIRMED,
                 PaymentFailureReasonEnum::HELD_FOR_REVIEW,
             ], true) => self::UNCONFIRMED,
-            in_array($reason, [
-                PaymentFailureReasonEnum::VELOCITY_LIMIT,
-                PaymentFailureReasonEnum::ECI_NOT_ACCEPTED,
-            ], true) => self::PLATFORM_PROTECTION,
+            $reason === PaymentFailureReasonEnum::VELOCITY_LIMIT => self::PLATFORM_PROTECTION,
             $source === PaymentFailureSourceEnum::ISSUER && in_array($reason, [
                 PaymentFailureReasonEnum::INSUFFICIENT_FUNDS,
                 PaymentFailureReasonEnum::EXPIRED_CARD,

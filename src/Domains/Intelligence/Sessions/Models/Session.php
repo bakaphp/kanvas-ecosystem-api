@@ -91,6 +91,20 @@ class Session extends BaseModel
         return $session;
     }
 
+    /**
+     * The session that speaks on a channel several agents may have opened one on: the newest, so a
+     * company that changed its agent is answered by the current one. Every reader of "the channel's
+     * agent" goes through this, or the agent that asks and the one that answers can differ.
+     */
+    public function scopeAnsweringOn(Builder $query, Channel $channel): Builder
+    {
+        return $query
+            ->fromApp($channel->app)
+            ->where('channel_id', $channel->getId())
+            ->notDeleted()
+            ->orderByDesc('id');
+    }
+
     public function channel(): BelongsTo
     {
         return $this->belongsTo(Channel::class, 'channel_id');

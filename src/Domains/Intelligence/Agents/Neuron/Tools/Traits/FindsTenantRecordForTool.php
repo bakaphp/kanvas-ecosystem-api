@@ -24,13 +24,7 @@ trait FindsTenantRecordForTool
         string $value,
         string $label
     ): Model|array {
-        /** @var Model|null $record */
-        $record = $modelClass::query()
-            ->fromApp($this->app->getId())
-            ->fromCompany($this->company->getId())
-            ->where($column, trim($value))
-            ->notDeleted()
-            ->first();
+        $record = $this->findTenantRecordByColumn($modelClass, $column, $value);
 
         if ($record === null) {
             return [
@@ -60,6 +54,52 @@ trait FindsTenantRecordForTool
             ->fromCompany($this->company->getId())
             ->notDeleted()
             ->whereKey($id)
+            ->first();
+    }
+
+    /**
+     * By id when one is given, else by number. A draft has no number, so a numeric "number" that
+     * matches nothing is the id the person was shown.
+     *
+     * @template TModel of Model
+     *
+     * @param class-string<TModel> $modelClass
+     *
+     * @return TModel|null
+     */
+    protected function findTenantRecordByIdOrNumber(
+        string $modelClass,
+        string $numberColumn,
+        ?int $id,
+        string $number
+    ): ?Model {
+        if ($id !== null) {
+            return $this->findTenantRecordById($modelClass, $id);
+        }
+
+        $record = $this->findTenantRecordByColumn($modelClass, $numberColumn, $number);
+
+        if ($record !== null || ! ctype_digit($number)) {
+            return $record;
+        }
+
+        return $this->findTenantRecordById($modelClass, (int) $number);
+    }
+
+    /**
+     * @template TModel of Model
+     *
+     * @param class-string<TModel> $modelClass
+     *
+     * @return TModel|null
+     */
+    private function findTenantRecordByColumn(string $modelClass, string $column, string $value): ?Model
+    {
+        return $modelClass::query()
+            ->fromApp($this->app->getId())
+            ->fromCompany($this->company->getId())
+            ->where($column, trim($value))
+            ->notDeleted()
             ->first();
     }
 }

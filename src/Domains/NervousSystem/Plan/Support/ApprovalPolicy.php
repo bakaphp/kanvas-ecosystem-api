@@ -31,6 +31,7 @@ class ApprovalPolicy
         'send_',
         'create_lead_campaign',
         'add_people_to_campaign',
+        'retry_lead_campaign',
         'create_message',
         'hand_off_lead',
         'write_google_sheet',

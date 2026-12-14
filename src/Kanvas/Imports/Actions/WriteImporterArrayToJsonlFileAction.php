@@ -11,6 +11,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
+use Kanvas\Filesystem\Enums\FilesystemImportOriginEnum;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Filesystem\Services\FilesystemServices;
@@ -130,6 +131,7 @@ class WriteImporterArrayToJsonlFileAction
         $import->filesystem_id = $filesystem->getId();
         $import->filesystem_mapper_id = null;
         $import->status = 'pending';
+        $import->origin = FilesystemImportOriginEnum::API;
         $import->is_deleted = 0;
         $import->saveOrFail();
 

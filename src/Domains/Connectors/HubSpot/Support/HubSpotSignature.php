@@ -35,11 +35,16 @@ final class HubSpotSignature
         '%3B' => ';',
     ];
 
+    /**
+     * HubSpot only delivers to HTTPS and signs the target URL as registered, so the scheme and host are
+     * rebuilt rather than read: behind the load balancer the request arrives as `http` on port 443, and
+     * `getSchemeAndHttpHost()` would give `http://host:443`, which never matches.
+     */
     public static function fromRequest(Request $request, ?string $secret): bool
     {
         return self::isValid(
             method: $request->method(),
-            uri: $request->getSchemeAndHttpHost() . $request->getRequestUri(),
+            uri: 'https://' . $request->getHost() . $request->getRequestUri(),
             body: $request->getContent(),
             timestamp: (string) $request->headers->get('X-HubSpot-Request-Timestamp', ''),
             signature: (string) $request->headers->get('X-HubSpot-Signature-v3', ''),

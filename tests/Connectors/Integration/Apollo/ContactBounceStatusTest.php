@@ -66,11 +66,58 @@ final class ContactBounceStatusTest extends TestCase
         $this->assertTrue($contact->isDeliverable());
     }
 
+    public function test_a_new_contact_is_valid_but_not_verified_until_mail_reaches_it(): void
+    {
+        $contact = $this->newEmailContact();
+
+        $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
+        $this->assertNull($contact->verified_at);
+
+        $this->assertTrue($contact->markVerified());
+        $this->assertNotNull($contact->verified_at);
+        $this->assertFalse($contact->markVerified(), 'an address already verified is not rewritten');
+    }
+
+    public function test_marking_invalid_or_changing_the_address_clears_the_verification(): void
+    {
+        $contact = $this->newEmailContact();
+        $contact->markVerified();
+
+        $contact->value = 'replaced-' . uniqid() . '@intras.test';
+        $contact->saveOrFail();
+        $this->assertNull($contact->fresh()->verified_at);
+
+        $contact->markVerified();
+        $contact->markInvalid();
+        $this->assertSame(ContactValidationStatusEnum::INVALID, $contact->validation_status);
+        $this->assertNull($contact->fresh()->verified_at);
+    }
+
     public function test_invalid_is_a_permanent_failure(): void
     {
         $this->assertTrue(ContactValidationStatusEnum::INVALID->isPermanentFailure());
         $this->assertTrue(ContactValidationStatusEnum::HARD_BOUNCE->isPermanentFailure());
         $this->assertFalse(ContactValidationStatusEnum::SOFT_BOUNCE->isPermanentFailure());
         $this->assertFalse(ContactValidationStatusEnum::VALID->isPermanentFailure());
+    }
+
+    private function newEmailContact(): Contact
+    {
+        $app = app(Apps::class);
+        $company = static::$cachedUser->getCurrentCompany();
+
+        $people = People::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($company->getId())
+            ->withUserId(static::$cachedUser->getId())
+            ->create();
+
+        $email = 'verify-' . uniqid() . '@intras.test';
+        $people->addEmail($email, 0, 0);
+
+        return $people->contacts()
+            ->where('contacts_types_id', ContactTypeEnum::EMAIL->value)
+            ->where('value', $email)
+            ->firstOrFail();
     }
 }

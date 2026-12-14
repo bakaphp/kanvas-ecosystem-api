@@ -91,8 +91,12 @@ class LeadObserver
             $fromStageId = $lead->getOriginal('pipeline_stage_id');
             $toStageId = $lead->pipeline_stage_id;
 
-            if ($lead->getFollowUpPlan() === null) {
+            $plan = $lead->getFollowUpPlan();
+            if ($plan === null) {
                 $lead->resetFollowUpState();
+            } else {
+                // The plan keeps its attempts; only the new stage's wait starts over.
+                $lead->setFollowUpPlan($plan->withStageClock(Carbon::now()));
             }
             $lead->emitLedgerEvent('lead.stage.changed', payload: [
                 'from_stage_id' => $fromStageId,

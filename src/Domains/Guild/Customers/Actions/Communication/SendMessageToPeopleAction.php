@@ -9,6 +9,7 @@ use Exception;
 use Kanvas\Communication\Communication;
 use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Exceptions\ValidationException;
@@ -55,7 +56,8 @@ final class SendMessageToPeopleAction
         ?string $subject = null,
         array $attachmentUrls = [],
         ?Agent $fromAgent = null,
-        ?string $emailTemplate = null
+        ?string $emailTemplate = null,
+        ?Tracking $tracking = null
     ): array {
         if ($channel === ChannelTypeEnum::EMAIL) {
             return new SendEmailToPeopleAction($this->people)->execute(
@@ -65,6 +67,7 @@ final class SendMessageToPeopleAction
                 attachmentUrls: $attachmentUrls,
                 templateName: $emailTemplate,
                 fromAgent: $fromAgent,
+                tracking: $tracking,
             );
         }
 
@@ -75,10 +78,11 @@ final class SendMessageToPeopleAction
         }
 
         return $this->send(
-            $channel,
-            $address !== '' ? $this->phoneNumber($address, $channel) : '',
-            Content::text($message)->withAttachments($attachmentUrls),
-            Sender::speaking($fromAgent)
+            channel: $channel,
+            to: $address !== '' ? $this->phoneNumber($address, $channel) : '',
+            content: Content::text($message)->withAttachments($attachmentUrls),
+            from: Sender::speaking($fromAgent),
+            tracking: $tracking
         );
     }
 
@@ -96,17 +100,19 @@ final class SendMessageToPeopleAction
         ChannelTypeEnum $channel,
         string $to,
         Content $content,
-        Sender $from
+        Sender $from,
+        ?Tracking $tracking = null
     ): array {
         if (trim($to) === '') {
             throw new ValidationException('People has no ' . $channel->value . ' address to send to');
         }
 
         $delivery = $this->deliver(
-            $channel,
-            $to,
-            $content,
-            $from
+            channel: $channel,
+            to: $to,
+            content: $content,
+            from: $from,
+            tracking: $tracking
         );
 
         if ($delivery?->wasAccepted() !== true) {
@@ -237,7 +243,8 @@ final class SendMessageToPeopleAction
         string $text,
         array $batches,
         ?Sender $from = null,
-        ?string $fromAccount = null
+        ?string $fromAccount = null,
+        ?Tracking $tracking = null
     ): array {
         $deliveries = [];
 
@@ -247,7 +254,8 @@ final class SendMessageToPeopleAction
                 $to,
                 Content::text($index === 0 ? $text : '')->withAttachments($batch, required: true),
                 $from,
-                $fromAccount
+                $fromAccount,
+                $tracking
             );
 
             if ($delivery?->wasAccepted() !== true) {
@@ -272,7 +280,8 @@ final class SendMessageToPeopleAction
         string $to,
         Content|string $content,
         ?Sender $from = null,
-        ?string $fromAccount = null
+        ?string $fromAccount = null,
+        ?Tracking $tracking = null
     ): ?Delivery {
         return Communication::for($this->people->app, $this->people->company)
             ->send(
@@ -283,7 +292,8 @@ final class SendMessageToPeopleAction
                 sync: true,
                 toAddress: $to,
                 fromAccount: $fromAccount,
-                file: false
+                file: false,
+                tracking: $tracking
             )
             ->delivery($channel);
     }

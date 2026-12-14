@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Guild\Campaigns\Actions\AddRecipientsToCampaignAction;
+use Kanvas\Guild\Campaigns\Actions\AddPeopleToCampaignAction;
 use Kanvas\Guild\Campaigns\Models\Campaign;
-use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Services\BatchRecipientResolverService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\TakesCampaignRecipients;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsAdminForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -31,6 +31,8 @@ class AddPeopleToCampaignTool extends Tool
 {
     use GuardsAdminForTool;
     use HasKanvasContext;
+    use ReportsToolOutcome;
+    use TakesCampaignRecipients;
 
     protected string $name = 'add_people_to_campaign';
 
@@ -38,7 +40,10 @@ class AddPeopleToCampaignTool extends Tool
         . 'identified by its campaign_id — only works while that campaign is still scheduled for a future time. '
         . 'A campaign that is already sending or already sent cannot be appended to; call create_lead_campaign again '
         . 'to start a new one for those people instead. Re-verifies eligibility the same way create_lead_campaign '
-        . 'does (opted-out / do-not-contact / undeliverable / already-in-this-campaign are excluded). Admin-only.';
+        . 'does (opted-out / do-not-contact / undeliverable / already-in-this-campaign are excluded). Pass people_ids '
+        . 'for people with nothing of their own, recipients ({person_id, variables, attachment_urls}) for people '
+        . 'with their own values or files. A campaign that paired files to people needs each added person\'s own '
+        . 'file in recipients[].attachment_urls, or that person is excluded as missing_attachment. Admin-only.';
 
     /**
      * @return array<int, ToolPropertyInterface>
@@ -55,75 +60,75 @@ class AddPeopleToCampaignTool extends Tool
             ),
             new ArrayProperty(
                 name: 'people_ids',
-                description: 'Additional people ids to add. At least one is required.',
-                required: true,
+                description: 'Additional people ids to add. Give these, recipients, or both.',
+                required: false,
                 items: new ToolProperty(name: 'person_id', type: PropertyType::INTEGER, description: 'A person id.'),
+            ),
+            $this->recipientsProperty(
+                'People to add with their own template values or files, one entry per person.',
+                required: false,
             ),
         ];
     }
 
     /**
-     * @param  list<int>  $people_ids
+     * @param  list<int>|null  $people_ids
+     * @param  list<array<string, mixed>>|null  $recipients
      *
      * @return array<string, mixed>
      */
-    public function __invoke(int $campaign_id, array $people_ids): array
+    public function __invoke(int $campaign_id, ?array $people_ids = null, ?array $recipients = null): array
     {
         if ($denied = $this->requireAdminOrError()) {
-            return ['status' => 'error', 'message' => $denied['message']];
+            return $this->denied($denied['message'], ['status' => 'error', 'message' => $denied['message']]);
         }
 
-        $campaign = Campaign::query()->where('id', $campaign_id)->fromApp($this->app)->fromCompany($this->company)->first();
+        $campaign = Campaign::ofCompany($campaign_id, $this->company, $this->app);
         if ($campaign === null) {
-            return ['status' => 'error', 'message' => "No campaign found with id {$campaign_id} for this company."];
-        }
+            $message = "No campaign found with id {$campaign_id} for this company.";
 
-        if ($campaign->channel !== 'email') {
-            return ['status' => 'error', 'message' => 'Only email campaigns support people-only recipients in this version.'];
-        }
-
-        $ids = array_values(array_unique(array_filter(
-            array_map('intval', $people_ids),
-            static fn (int $id): bool => $id > 0,
-        )));
-        if ($ids === []) {
-            return ['status' => 'error', 'message' => 'Provide at least one valid person id.'];
-        }
-
-        $people = People::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
-            ->notDeleted()
-            ->whereIn('id', $ids)
-            ->get();
-
-        $resolved = new BatchRecipientResolverService()->resolvePeople($people, 'email');
-        if ($resolved['eligible'] === []) {
-            return [
-                'status' => 'error',
-                'message' => 'None of the given people are eligible to add to this campaign.',
-                'excluded' => $resolved['excluded'],
-            ];
+            return $this->notFound(['status' => 'error', 'message' => $message], $message);
         }
 
         try {
-            $result = new AddRecipientsToCampaignAction($campaign)->execute($resolved['eligible']);
+            $people = $this->campaignPeople($recipients ?? [], $people_ids ?? []);
+            if ($people === []) {
+                $message = 'Provide at least one valid person id, in people_ids or recipients.';
+
+                return $this->invalidArgs($message, ['status' => 'error', 'message' => $message]);
+            }
+            $result = new AddPeopleToCampaignAction($campaign, $people)->execute();
         } catch (ValidationException $e) {
-            return ['status' => 'error', 'message' => $e->getMessage()];
+            return $this->invalidArgs($e->getMessage(), ['status' => 'error', 'message' => $e->getMessage()]);
         } catch (Throwable $e) {
             report($e);
+            $message = 'Could not add people to the campaign: ' . $e->getMessage();
 
-            return ['status' => 'error', 'message' => 'Could not add people to the campaign: ' . $e->getMessage()];
+            return $this->failed($message, ['status' => 'error', 'message' => $message]);
         }
 
-        return [
-            'status' => 'success',
-            'campaign_id' => $campaign->getId(),
-            'added' => $result['added'],
-            'already_in_campaign' => $result['already_in_campaign'],
-            'excluded' => $resolved['excluded'],
-            'note' => $this->buildNote($result['added'], $result['already_in_campaign'], $resolved['excluded']),
-        ];
+        $excluded = $result['audience']->excluded;
+        if ($result['audience']->isEmpty()) {
+            return $this->noop(
+                [
+                    'status' => 'error',
+                    'message' => 'None of the given people are eligible to add to this campaign.',
+                    'excluded' => $excluded,
+                ],
+                'Nobody was added. Tell the user which people and why (see excluded[].compliance_status).',
+            );
+        }
+
+        return $this->ok(
+            [
+                'status' => 'success',
+                'campaign_id' => $campaign->getId(),
+                'added' => $result['added'],
+                'already_in_campaign' => $result['already_in_campaign'],
+                'excluded' => $excluded,
+            ],
+            $this->buildNote($result['added'], $result['already_in_campaign'], $excluded),
+        );
     }
 
     /**

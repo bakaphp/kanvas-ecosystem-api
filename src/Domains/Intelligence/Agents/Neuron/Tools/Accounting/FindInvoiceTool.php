@@ -7,7 +7,6 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTenantRecordForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesInvoiceForTool;
 use Kanvas\Scribe\ElectronicInvoicing\Support\EcfCompliance;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Invoices\Models\InvoiceLine;
@@ -28,7 +27,6 @@ class FindInvoiceTool extends Tool
 {
     use FindsTenantRecordForTool;
     use HasKanvasContext;
-    use ResolvesInvoiceForTool;
     use TrackByInputs;
 
     protected string $name = 'find_invoice';
@@ -75,21 +73,14 @@ class FindInvoiceTool extends Tool
             ];
         }
 
-        $result = $invoice_id !== null
-            ? $this->resolveInvoice($invoice_id)
-            : $this->findTenantRecordOrNotFound(
-                Invoice::class,
-                'invoice_number',
-                $invoice_number,
-                'invoice'
-            );
+        $invoice = $this->findTenantRecordByIdOrNumber(
+            Invoice::class,
+            'invoice_number',
+            $invoice_id,
+            $invoice_number
+        );
 
-        // A person typing "24084" means the id they see; a draft has no number that could match it.
-        if (is_array($result) && $invoice_id === null && ctype_digit($invoice_number)) {
-            $result = $this->resolveInvoice((int) $invoice_number);
-        }
-
-        if (is_array($result)) {
+        if ($invoice === null) {
             return [
                 'found' => false,
                 'invoice_id' => $invoice_id,
@@ -98,8 +89,6 @@ class FindInvoiceTool extends Tool
             ];
         }
 
-        /** @var Invoice $invoice */
-        $invoice = $result;
         $approval = $invoice->approvalRequests()->latest('id')->first();
 
         return [

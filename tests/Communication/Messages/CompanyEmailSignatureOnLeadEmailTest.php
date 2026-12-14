@@ -102,7 +102,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
         $signature = $this->sentSignature(templateSignOff: false);
 
-        $this->assertStringContainsString(auth()->user()->fullName(), $signature);
+        $this->assertStringContainsString(e(auth()->user()->fullName()), $signature);
         $this->assertStringContainsString('Internet Sales', $signature);
         $this->assertStringContainsString('Example Toyota', $signature);
         $this->assertStringContainsString('207-555-0111', $signature);
@@ -151,7 +151,7 @@ final class CompanyEmailSignatureOnLeadEmailTest extends TestCase
 
         $signature = $this->sentSignature(templateSignOff: false);
 
-        $this->assertStringContainsString(auth()->user()->fullName(), $signature);
+        $this->assertStringContainsString(e(auth()->user()->fullName()), $signature);
         $this->assertStringContainsString('Example Toyota', $signature);
         $this->assertStringNotContainsString('Sally', $signature);
     }

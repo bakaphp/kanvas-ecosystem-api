@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Kanvas\Connectors\HubSpot\Enums\ConnectionConfigEnum;
+use Kanvas\Connectors\HubSpot\Enums\SyncStateEnum;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Models\Integrations;
@@ -42,6 +43,16 @@ final class HubSpotConnections
     public static function all(): Collection
     {
         return self::rows()->orderBy('id')->get();
+    }
+
+    /**
+     * @return Collection<int, IntegrationsCompany>
+     */
+    public static function synced(): Collection
+    {
+        return self::all()->filter(
+            fn (IntegrationsCompany $row): bool => $row->getSyncState() === SyncStateEnum::SYNCED->value
+        );
     }
 
     /**

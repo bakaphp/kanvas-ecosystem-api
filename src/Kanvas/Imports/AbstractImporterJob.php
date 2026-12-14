@@ -24,6 +24,7 @@ use Kanvas\Filesystem\Models\FilesystemImports;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Regions\Models\Regions;
 use RuntimeException;
+use Throwable;
 
 abstract class AbstractImporterJob implements ShouldQueue, ShouldBeUnique
 {
@@ -253,6 +254,21 @@ abstract class AbstractImporterJob implements ShouldQueue, ShouldBeUnique
                 'finished_at' => now(),
             ]);
         }
+    }
+
+    /**
+     * Runs once the job has no attempts left, also after a worker was killed mid-import. Without it
+     * the row stays `processing` forever. A completed import is left alone: the workflow and the
+     * notification run after the rows are in, and an error there must not hide a finished import.
+     */
+    public function failed(?Throwable $exception): void
+    {
+        $import = $this->filesystemImport?->fresh();
+        if ($import === null || $import->status === 'completed') {
+            return;
+        }
+
+        $import->markFailed($exception?->getMessage() ?? 'The import worker stopped before the import finished');
     }
 
     abstract protected function notificationStatus(

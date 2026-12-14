@@ -11,6 +11,8 @@ use Kanvas\Communication\Connections\DataTransferObject\AccountSelection;
 use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 
@@ -69,6 +71,19 @@ final class FakeProvider extends BaseIntegration implements CommunicationProvide
     public static function eventRetention(): Retention
     {
         return new Retention(CarbonInterval::hours(72), ['failed', 'read']);
+    }
+
+    /**
+     * Statuses arrive as our own words, plus the two email-only ones a test can report.
+     */
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return match ($providerStatus) {
+            'clicked' => DeliveryOutcomeEnum::CLICKED,
+            'complained' => DeliveryOutcomeEnum::COMPLAINED,
+            'unsubscribed' => DeliveryOutcomeEnum::UNSUBSCRIBED,
+            default => DeliveryOutcomeEnum::fromStatus(DeliveryStatusEnum::tryFrom($providerStatus)),
+        };
     }
 
     /**

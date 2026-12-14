@@ -11,7 +11,7 @@ class SystemModulesServices
     {
         $requiredFields = [];
 
-        foreach ($systemModule->fields as $field => $attributes) {
+        foreach ($systemModule->fields ?? [] as $field => $attributes) {
             if (isset($attributes['required']) && $attributes['required']) {
                 $requiredFields[] = $field;
             }

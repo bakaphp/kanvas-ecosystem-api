@@ -27,31 +27,85 @@ use Kanvas\Intelligence\Agents\Models\Agent;
  */
 class SessionContextBuilder
 {
+    private const int HISTORY_LIMIT = 5;
+    private const int MEMORY_LIMIT = 25;
+    private const int MEMORY_PER_CATEGORY = 6;
+
     /**
-     * `.kanvas/send <file>` — the agent's one way to hand a file to the person. It only copies into
+     * `.kanvas/send` — the agent's one way to hand a file to the person. It only copies into
      * `.kanvas/out/` beside itself; Kanvas collects that folder on every poll. No network, no key, so a
      * steered browser agent cannot turn it into an exfiltration channel. The factory chat gets its own
      * copy from the factory repo; this is the browser-job copy the provisioner writes.
      *
+     * It sends only from the job's own folder or, by name, from the browser's downloads folder: the job
+     * may run it on any path, so a page that talked the agent into `.kanvas/send ~/<something>` would
+     * otherwise put a file from anywhere on the Mac in the chat. Paths are compared resolved (`pwd -P`,
+     * `/srv` is a symlink on macOS) and a symlinked file is refused, so neither a `..` nor a link leads out.
+     *
      * Copied under a `.part` name and renamed: the collector matches by extension and removes what it
      * uploads, so a poll landing mid-copy would otherwise deliver a truncated file and delete it.
      */
-    public const string SEND_SCRIPT = <<<'SH'
-        #!/bin/sh
-        # .kanvas/send <file>... — give files to the person in the chat. Kanvas picks them up within a minute.
-        out="$(cd "$(dirname "$0")" && pwd)/out"
+    public static function sendScript(string $downloadsDirectory): string
+    {
+        return "#!/bin/sh\n"
+            . 'downloads=' . escapeshellarg($downloadsDirectory) . "\n"
+            . <<<'SH'
+        # .kanvas/send <file>...          give files from this job's folder to the person in the chat
+        # .kanvas/send --downloads        list what the browser downloaded, newest first
+        # .kanvas/send --download <name>  give the person a file the browser downloaded
+        # Kanvas picks them up within a minute.
+        here="$(cd "$(dirname "$0")" && pwd -P)"
+        work="$(dirname "$here")"
+        out="$here/out"
+
+        queue() {
+          if [ ! -f "$1" ] || [ -L "$1" ]; then
+            echo "no such file: $1" >&2
+            exit 1
+          fi
+          name="$(basename "$1")"
+          cp "$1" "$out/$name.part" && mv "$out/$name.part" "$out/$name" || exit 1
+          echo "queued for the chat: $name"
+        }
+
+        case "$1" in
+          --downloads)
+            ls -t "$downloads" 2>/dev/null
+            exit 0
+            ;;
+          --download)
+            shift
+            mkdir -p "$out"
+            for name in "$@"; do
+              case "$name" in
+                */* | . | .. | "")
+                  echo "refused: give the downloaded file's name, not a path: $name" >&2
+                  exit 1
+                  ;;
+              esac
+              queue "$downloads/$name"
+            done
+            exit 0
+            ;;
+        esac
+
         mkdir -p "$out"
         for f in "$@"; do
-          [ -f "$f" ] || { echo "no such file: $f" >&2; exit 1; }
-          name="$(basename "$f")"
-          cp "$f" "$out/$name.part" && mv "$out/$name.part" "$out/$name" || exit 1
-          echo "queued for the chat: $name"
+          dir="$(cd "$(dirname "$f")" 2>/dev/null && pwd -P)"
+          if [ -z "$dir" ]; then
+            echo "no such file: $f" >&2
+            exit 1
+          fi
+          case "$dir/" in
+            "$work"/*) queue "$f" ;;
+            *)
+              echo "refused: $f is outside this job's folder; send a download with .kanvas/send --download <name>" >&2
+              exit 1
+              ;;
+          esac
         done
         SH;
-
-    private const int HISTORY_LIMIT = 5;
-    private const int MEMORY_LIMIT = 25;
-    private const int MEMORY_PER_CATEGORY = 6;
+    }
 
     /**
      * @param list<CodingRepository> $references
@@ -66,7 +120,7 @@ class SessionContextBuilder
         private readonly array $hostTools = [],
         private readonly ?string $simulatorName = null,
         private readonly ?int $packagerPort = null,
-        private readonly bool $browser = false,
+        private readonly ?AgentBrowser $browser = null,
     ) {
     }
 
@@ -116,7 +170,7 @@ class SessionContextBuilder
      */
     private function browserSection(): array
     {
-        if (! $this->browser) {
+        if ($this->browser === null) {
             return [];
         }
 
@@ -133,6 +187,11 @@ class SessionContextBuilder
                 . 'result when its stage is done rather than holding everything to the end. Write your '
                 . 'working files anywhere in the workspace. Never paste a file\'s contents into your answer '
                 . 'instead of sending it.',
+            '',
+            'A file a site makes you download (its Excel or CSV export) is saved by Chrome to `'
+                . $this->browser->downloadsDirectory . '`, not to your workspace. Run `.kanvas/send --downloads` '
+                . 'to list that folder newest first, and `.kanvas/send --download "<name>"` to send one. Never '
+                . 'pull a download back through the page with code.',
             '',
             '- Keep each step short: one page action or one command per call. The person reaches you only '
                 . 'between your steps, so a long one-shot script means minutes in which they cannot.',

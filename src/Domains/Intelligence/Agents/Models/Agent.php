@@ -28,6 +28,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithUser;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
@@ -44,6 +45,7 @@ use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
+use NeuronAI\Agent\Agent as NeuronAgent;
 use Nevadskiy\Tree\AsTree;
 use Override;
 
@@ -599,6 +601,17 @@ class Agent extends BaseModel
 
         return ! $this->isContainerRuntime()
             && is_a($handler, BehavesAsKanvasAgent::class, true);
+    }
+
+    /**
+     * Only an in-process Neuron agent can push its reply piece by piece; a runtime or laravel/ai agent
+     * hands the kernel a finished answer. Mirrors the kernel's own routing.
+     */
+    public function streamsReplies(): bool
+    {
+        return ! $this->isContainerRuntime()
+            && ! CodingChatSettingEnum::isEnabledFor($this)
+            && is_a((string) $this->type?->handler, NeuronAgent::class, true);
     }
 
     /**

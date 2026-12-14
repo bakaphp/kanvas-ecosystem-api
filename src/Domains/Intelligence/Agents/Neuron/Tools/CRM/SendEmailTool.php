@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
@@ -11,6 +12,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
@@ -22,6 +24,7 @@ use Throwable;
 #[AgentTool(name: 'Send Email To Lead', category: 'crm')]
 class SendEmailTool extends Tool
 {
+    use AttachesFilesToEmail;
     use ResolvesLeadForTool;
     use SendsEmailToPeople;
 
@@ -83,10 +86,22 @@ class SendEmailTool extends Tool
                     . 'Leave empty to email only the primary contact.',
                 required: false,
             ),
+            ...($this->mayAttachFiles() ? [$this->emailAttachmentsProperty()] : []),
         ];
     }
 
     /**
+     * Any file of the company resolves by id, so only an agent known to talk to staff may attach one:
+     * a prospect could otherwise have another prospect's document mailed to their own address.
+     */
+    private function mayAttachFiles(): bool
+    {
+        return $this->contextAgent() !== null && ! $this->isCustomerSurface();
+    }
+
+    /**
+     * @param array<int, mixed>|int|string|null $attachment_filesystem_ids
+     *
      * @return array<string, mixed>
      */
     public function __invoke(
@@ -95,6 +110,7 @@ class SendEmailTool extends Tool
         string $body,
         ?string $cc = null,
         ?bool $sign_as_me = null,
+        array|int|string|null $attachment_filesystem_ids = null,
     ): array {
         $subject = trim(LeadLabel::strip($subject));
         $body = trim(LeadLabel::strip($body));
@@ -128,6 +144,20 @@ class SendEmailTool extends Tool
             ];
         }
 
+        if ($this->normalizeIds($attachment_filesystem_ids) !== [] && ! $this->mayAttachFiles()) {
+            return [
+                'status' => 'error',
+                'message' => 'Nothing was sent: files cannot be attached to this email. Send it again without '
+                    . 'attachment_filesystem_ids, and do not tell the person a file is attached.',
+            ];
+        }
+
+        try {
+            $attachments = $this->resolveEmailAttachments($attachment_filesystem_ids, $this->app, $this->company);
+        } catch (ValidationException $e) {
+            return ['status' => 'error', 'message' => $e->getMessage()];
+        }
+
         $ccResult = $this->resolveCcRecipients($this->ccCandidatePeopleIds($lead), $cc, $contact->value);
 
         try {
@@ -138,6 +168,7 @@ class SendEmailTool extends Tool
                     channel: LeadCommunicationChannelEnum::EMAIL->value,
                     message: $body,
                     title: $subject,
+                    files: $attachments,
                     to: $contact->value,
                     cc: $ccResult['accepted'],
                     fromAgent: $this->contextAgent(),
@@ -151,6 +182,15 @@ class SendEmailTool extends Tool
             ];
         }
 
+        // A carrier's refusal, or a file that could not be read, comes back as a result, not a throw.
+        if (($sent['success'] ?? true) === false) {
+            return [
+                'status' => 'error',
+                'message' => 'The email was NOT sent: ' . ($sent['error'] ?? 'the send failed')
+                    . '. Do not retry — tell the person it did not go out and use hand_off if it is urgent.',
+            ];
+        }
+
         $persisted = new PersistOutboundMessageAction(
             entity: $lead,
             user: $this->contextUser() ?? $lead->company->getAiAgentUserOrFail(),
@@ -161,6 +201,8 @@ class SendEmailTool extends Tool
             agent: $this->contextAgent(),
         )->execute($sent);
 
+        $this->fileEmailAttachmentsOnMessage($persisted['message'], $attachments);
+
         // The reply to this email and every later follow-up thread under its subject.
         $lead->anchorEmailThread($subject);
 
@@ -170,11 +212,18 @@ class SendEmailTool extends Tool
         }
 
         new RecordLeadNoteAction($lead)->execute(
-            'Emailed the prospect at ' . $recipients . ' — "' . $subject . '"' . "\n\n" . $body,
+            'Emailed the prospect at ' . $recipients . ' — "' . $subject . '"' . "\n\n" . $body
+                . $this->emailAttachmentsLine($attachments),
             'agent-email',
         );
 
+        $attachedCount = (int) ($sent['attachments_count'] ?? 0);
         $note = 'Email sent and logged on the lead. Tell the person it is on the way, in one short line.'
+            // A video is never attached: SendMessageToLeadAction puts its link in the body instead.
+            . ($attachedCount < $attachments->count()
+                ? ' ' . ($attachments->count() - $attachedCount) . ' of the files went as a link in the body, not '
+                    . 'as an attachment: say so if you mention them.'
+                : '')
             . $this->rejectedCcNote(
                 $ccResult['rejected'],
                 'this lead, its participants or its organization',
@@ -192,7 +241,8 @@ class SendEmailTool extends Tool
             'body_length' => strlen($body),
             'message_id' => $persisted['message']->getId(),
             'channel_id' => $persisted['channel']->getId(),
-            'attachments_count' => $sent['attachments_count'] ?? 0,
+            'attachments_count' => $attachedCount,
+            'attachments' => $this->describeEmailAttachments($attachments),
             'note' => $note,
         ];
     }

@@ -39,4 +39,19 @@ trait MakesTemplates
 
         return $template->refresh();
     }
+
+    /**
+     * A twig row that fails when rendered. The model compiles a body on save and refuses this one, so
+     * it is written underneath it.
+     */
+    protected function makeUnrenderableTemplate(?Companies $company = null): Templates
+    {
+        $template = $this->makeTemplate('<p>placeholder</p>', $company);
+
+        DB::connection('ecosystem')->table('email_templates')
+            ->where('id', $template->getId())
+            ->update(['template' => '<p>{{ content|no_such_filter }}</p>']);
+
+        return $template->refresh();
+    }
 }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\DataTransferObject;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use GuzzleHttp\Exception\ClientException;
 use Illuminate\Support\Facades\Cache;
@@ -115,9 +116,10 @@ class Lead extends DataTransferObjectLead
             'source_id' => $localLeadSource?->id ?? 0,
             'status_id' => $leadStatus->id,
             'leads_owner_id' => $leadOwnerId ?? $user->getId(),
-            'custom_fields' => [
+            'custom_fields' => array_filter([
                 CustomFieldEnum::LEADS->value => $data['LeadId'],
-            ],
+                CustomFieldEnum::LEAD_MANAGER->value => self::getManagerName($customer->dealerTeam),
+            ]),
         ]);
     }
 
@@ -162,17 +164,27 @@ class Lead extends DataTransferObjectLead
 
     public static function getSalesRep(array $dealerTeam): array
     {
+        return self::teamMember($dealerTeam, 'Sales Rep') ?? [
+            'UserId' => null,
+            'FullName' => null,
+            'RoleName' => null,
+        ];
+    }
+
+    public static function getManagerName(array $dealerTeam): ?string
+    {
+        return Str::trimToNull((string) (self::teamMember($dealerTeam, 'Manager')['FullName'] ?? ''));
+    }
+
+    private static function teamMember(array $dealerTeam, string $role): ?array
+    {
         foreach ($dealerTeam as $teamMember) {
-            if ($teamMember['RoleName'] === 'Sales Rep') {
+            if (trim((string) ($teamMember['RoleName'] ?? '')) === $role) {
                 return $teamMember;
             }
         }
 
-        return [
-            'UserId' => null,
-            'FullName' => null,
-            'RoleName' => null,
-        ]; // If no "Sales Rep" is found in the array
+        return null;
     }
 
     /**

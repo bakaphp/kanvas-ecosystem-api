@@ -5,6 +5,11 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents\Tools;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
+use Kanvas\Communication\Messages\Enums\OperationKindEnum;
+use Kanvas\Communication\Messages\Models\Delivery;
+use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\GetMessageUsageReportTool;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
@@ -91,5 +96,40 @@ class GetMessageUsageReportToolTest extends TestCase
         $result = $this->tool(auth()->user()->getCurrentCompany())('last_7_days', 'carrier-pigeon');
 
         $this->assertSame('error', $result['status']);
+    }
+
+    public function testAPersonsDeliveryOutcomesComeAloneWhenAskedFor(): void
+    {
+        $company = Companies::factory()->create();
+        $app = app(Apps::class);
+        $personId = 990000 + random_int(1, 9999);
+
+        $request = Request::create([
+            'apps_id' => $app->getId(),
+            'companies_id' => $company->getId(),
+            'kind' => OperationKindEnum::SEND,
+            'people_id' => $personId,
+            'content' => ['text' => 'hi'],
+            'channels' => ['email'],
+        ]);
+        Delivery::create([
+            'apps_id' => $app->getId(),
+            'companies_id' => $company->getId(),
+            'request_id' => $request->getId(),
+            'channel' => ChannelTypeEnum::EMAIL,
+            'status' => DeliveryStatusEnum::READ,
+            'accepted_at' => now(),
+            'delivered_at' => now(),
+            'opened_at' => now(),
+            'last_event_at' => now(),
+        ]);
+
+        $result = $this->tool($company)(timeframe: 'last_7_days', people_id: $personId);
+
+        $this->assertSame('success', $result['status']);
+        $this->assertArrayNotHasKey('totals', $result);
+        $this->assertSame(1, $result['delivery_outcomes']['sent']);
+        $this->assertSame(1, $result['delivery_outcomes']['opened']);
+        $this->assertEquals(100.0, $result['delivery_outcomes']['open_rate']);
     }
 }

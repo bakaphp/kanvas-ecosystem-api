@@ -64,4 +64,20 @@ final class HandConversationToPersonActionTest extends TestCase
         $this->assertSame(People::class, $conversation->entity_namespace);
         $this->assertSame($owner->getId(), (int) $conversation->entity_id);
     }
+
+    public function testAConversationAnotherPersonsLeadOwnsKeepsItsOwner(): void
+    {
+        $owner = $this->personWithCellphone('+18095550915');
+        $sharingThePhone = $this->personWithCellphone('+18095550915');
+        $ownersLead = $this->leadOf($owner);
+        $conversation = $this->conversationChannel($ownersLead);
+
+        new HandConversationToPersonAction($conversation, (int) $sharingThePhone->getId())
+            ->execute($this->leadOf($sharingThePhone));
+
+        $conversation->refresh();
+
+        $this->assertSame(Lead::class, $conversation->entity_namespace);
+        $this->assertSame($ownersLead->getId(), (int) $conversation->entity_id);
+    }
 }

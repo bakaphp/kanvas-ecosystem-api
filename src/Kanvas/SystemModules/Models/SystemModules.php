@@ -54,6 +54,8 @@ use Silber\Bouncer\Database\Ability;
  * @property string $mobile_navigation_type
  * @property int $mobile_tab_index
  * @property int $protected
+ * @property int $use_import
+ * @property array<string, array{required?: bool}>|null $fields
  */
 class SystemModules extends BaseModel
 {

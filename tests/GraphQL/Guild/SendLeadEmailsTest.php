@@ -20,6 +20,7 @@ use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Notifications\NewLeadNotification;
 use Kanvas\Guild\LeadSources\Models\LeadSource;
 use Kanvas\Notifications\Enums\NotificationChannelEnum;
+use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
@@ -325,6 +326,29 @@ class SendLeadEmailsTest extends TestCase
                 fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === $email
             );
         }
+    }
+
+    public function testReceiverAddressOfAnInactiveUserGetsNothing(): void
+    {
+        Notification::fake();
+        $inactive = Users::factory()->create(['user_active' => 0]);
+
+        $leadRotation = $this->makeRotation('rotation@example.com', LeadNotificationUserModeEnum::NOTIFY_OWNER);
+        $leadReceiver = $this->makeReceiver($leadRotation, $inactive->email . ',ofertas@example.com');
+        $lead = Lead::factory()->withReceiverId($leadReceiver->getId())->create();
+
+        new SendRotationEmailsAction(
+            $lead,
+            $leadReceiver,
+            $leadRotation,
+            auth()->user()
+        )->execute($this->leadPayload(), 'user');
+
+        Notification::assertSentOnDemandTimes(NewLeadNotification::class, 1);
+        Notification::assertSentOnDemand(
+            NewLeadNotification::class,
+            fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === 'ofertas@example.com'
+        );
     }
 
     private function makeRotation(string $rotationEmail, LeadNotificationUserModeEnum $userMode): LeadRotation

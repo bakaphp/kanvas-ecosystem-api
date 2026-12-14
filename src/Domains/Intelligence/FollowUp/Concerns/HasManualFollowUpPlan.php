@@ -45,6 +45,11 @@ trait HasManualFollowUpPlan
         return $ended;
     }
 
+    public function setLastFollowUpPlan(ManualFollowUpPlan $plan): void
+    {
+        $this->set(ManualFollowUpPlan::ENDED_FIELD, $plan->toArray());
+    }
+
     private function followUpPlanIn(string $field): ?ManualFollowUpPlan
     {
         $raw = $this->get($field);

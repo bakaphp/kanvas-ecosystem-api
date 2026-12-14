@@ -91,12 +91,14 @@ input UpdateFollowUpTemplateInput {
 """
 A person's own follow-up plan on a lead, run by the engine in place of the stage config: the
 active one, or the last one that ended. `paused_reason` is why an active plan is not sending
-(lead_follow_up_disabled, ai_mode_off, ai_mode_manual, lead_not_active).
+(lead_follow_up_disabled, ai_mode_off, ai_mode_manual, lead_not_active). A plan carries a `prompt`
+the follow-up agent writes each message from; `message` is the fixed text of older plans only.
 """
 type LeadFollowUpPlan {
     is_active: Boolean!
     channel: String!
-    message: String!
+    message: String
+    prompt: String
     interval_minutes: Int!
     max_attempts: Int!
     attempts_sent: Int!
@@ -107,6 +109,12 @@ type LeadFollowUpPlan {
     paused_reason: String
     done_at: String
     done_reason: String
+    awaits_stage_follow_up_approval: Boolean!
+    "none | pending | approved | declined: whether the regular follow-up may take over from a plan that sent all its messages."
+    stage_follow_up_approval: String!
+    stage_follow_up_approval_asked_at: String
+    "The assistant's question on the lead's AI Assist channel, when one was posted."
+    stage_follow_up_approval_message_id: Int
     set_at: String!
     set_by_users_id: Int!
 }

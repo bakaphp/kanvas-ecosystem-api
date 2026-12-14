@@ -193,6 +193,14 @@ input UserChatInput {
     files: [String!]
     uploads: [Upload!]
     async: Boolean
+    """
+    Stream the reply as it is written. When the agent and the server can (`streaming` in the
+    response says so) the turn is queued whatever `async` says, and its pieces arrive on
+    `broadcast_channel` as `text`, `reasoning`, `tool-call` and `tool-result` events, each wrapped
+    in a `{streamId, sequence, type, data}` envelope; `agent.chat.response` still ends the turn and
+    is the reply to keep. When they cannot, the request is answered as if `stream` was not sent.
+    """
+    stream: Boolean
 }
 
 input NeuronChatInput {
@@ -225,6 +233,8 @@ type UserChatResponse {
     keyed on the AGENT's tenant, which for a global agent is not the caller's company.
     """
     broadcast_channel: String!
+    "True when this turn's pieces will be streamed on `broadcast_channel`; false when only the final reply will arrive."
+    streaming: Boolean!
 }
 
 extend type Mutation @guard {

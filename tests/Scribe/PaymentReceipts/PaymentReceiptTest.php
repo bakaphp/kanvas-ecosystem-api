@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\PaymentReceipts;
 
+use Baka\Http\SafeUrlFetcher;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Banking\Actions\CreateBankAccountAction;
@@ -14,6 +15,7 @@ use Kanvas\Scribe\Ledger\Enums\AccountSubTypeEnum;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
 use Kanvas\Scribe\PaymentReceipts\Enums\ConfigurationEnum;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\PaymentReceipts\Services\PaymentReceiptPdfService;
 use Kanvas\Scribe\Payments\Actions\CreateScribePaymentAction;
@@ -149,7 +151,8 @@ final class PaymentReceiptTest extends ScribeTestCase
         $this->assertStringContainsString('mil doscientos cincuenta dólares con 50/100', $html);
         $this->assertStringContainsString("Pago facts. No. {$first->invoice_number}, {$second->invoice_number}", $html);
         $this->assertStringContainsString('Transferencia', $html);
-        $this->assertStringContainsString('20/11/2026', $html);
+        $this->assertStringContainsString('20 de noviembre de 2026', $html);
+        $this->assertStringContainsString('Transferencia nacional', $html);
         $this->assertStringContainsString('Test Bank', $html);
     }
 
@@ -175,6 +178,64 @@ final class PaymentReceiptTest extends ScribeTestCase
         $cash = new PaymentReceiptPdfService($receipt->refresh())->render();
         $this->assertStringContainsString('Efectivo', $cash);
         $this->assertStringNotContainsString('REF-889', $cash);
+    }
+
+    public function test_the_header_shows_the_logo_alone_and_the_company_name_only_without_a_logo(): void
+    {
+        $customer = $this->seedTestOrganization('Header Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+        $receipt = $this->issue($payment);
+
+        $this->assertStringContainsString('class="issuer-name"', new PaymentReceiptPdfService($receipt)->render());
+
+        $this->company->addFile(
+            $this->createFilesystemRow(extension: 'png', fileType: 'image/png'),
+            'photo'
+        );
+        SafeUrlFetcher::fake(fn (): string => base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII='));
+
+        $withLogo = new PaymentReceiptPdfService($receipt->fresh())->render();
+
+        $this->assertStringContainsString('<img class="logo"', $withLogo);
+        $this->assertStringNotContainsString('class="issuer-name"', $withLogo);
+    }
+
+    public function test_a_bank_transfer_says_whether_it_was_national_or_international(): void
+    {
+        $customer = $this->seedTestOrganization('Scope Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+
+        try {
+            $this->issue($payment, transferScope: null);
+            $this->fail('A bank transfer receipt with no national or international must be refused.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('national or international', $e->getMessage());
+        }
+
+        $receipt = $this->issue($payment, transferScope: TransferScopeEnum::INTERNATIONAL);
+
+        $this->assertSame(TransferScopeEnum::INTERNATIONAL, $receipt->transfer_scope);
+        $this->assertStringContainsString(
+            'Transferencia internacional',
+            new PaymentReceiptPdfService($receipt)->render()
+        );
+    }
+
+    public function test_a_cheque_needs_no_transfer_type_and_the_date_is_the_payments_when_none_is_given(): void
+    {
+        $customer = $this->seedTestOrganization('Cheque Receipt Customer');
+        $payment = $this->clearedPayment(100.0, $this->issueTestInvoice($customer, 100.0));
+        $payment->method = PaymentMethodEnum::CHECK;
+        $payment->payment_date = Carbon::parse('2026-11-16');
+        $payment->save();
+
+        $receipt = $this->issue($payment, transferScope: TransferScopeEnum::NATIONAL);
+        $html = new PaymentReceiptPdfService($receipt)->render();
+
+        $this->assertNull($receipt->transfer_scope);
+        $this->assertStringContainsString('Cheque No.', $html);
+        $this->assertStringContainsString('16 de noviembre de 2026', $html);
+        $this->assertStringNotContainsString('Transferencia', $html);
     }
 
     public function test_a_receipt_with_no_receiving_bank_is_refused_and_spends_no_number(): void
@@ -262,6 +323,7 @@ final class PaymentReceiptTest extends ScribeTestCase
     private function issue(
         Payment $payment,
         ?string $receivingBank = 'Banco BHD',
+        ?TransferScopeEnum $transferScope = TransferScopeEnum::NATIONAL,
         ?string $payerBank = null,
         ?string $instrumentNumber = null,
         ?Carbon $instrumentDate = null,
@@ -274,6 +336,7 @@ final class PaymentReceiptTest extends ScribeTestCase
                 user: static::$cachedUser,
                 payment: $payment,
                 receivingBank: $receivingBank,
+                transferScope: $transferScope,
                 payerBank: $payerBank,
                 instrumentNumber: $instrumentNumber,
                 instrumentDate: $instrumentDate,

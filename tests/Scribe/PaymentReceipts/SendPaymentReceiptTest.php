@@ -17,6 +17,7 @@ use Kanvas\Scribe\Invoices\Actions\AllocateInvoicePaymentAction;
 use Kanvas\Scribe\PaymentReceipts\Actions\CreatePaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\Actions\SendPaymentReceiptAction;
 use Kanvas\Scribe\PaymentReceipts\DataTransferObject\PaymentReceipt as PaymentReceiptData;
+use Kanvas\Scribe\PaymentReceipts\Enums\TransferScopeEnum;
 use Kanvas\Scribe\PaymentReceipts\Models\PaymentReceipt;
 use Kanvas\Scribe\PaymentReceipts\Services\PaymentReceiptPdfService;
 use Kanvas\Scribe\Payments\Enums\PaymentMethodEnum;
@@ -249,6 +250,7 @@ class SendPaymentReceiptTest extends ScribeTestCase
                 user: static::$cachedUser,
                 payment: $allocation->payment,
                 receivingBank: 'Banco BHD',
+                transferScope: TransferScopeEnum::NATIONAL,
             )
         )->execute();
         $receipt->addFileFromUrl('https://example.test/receipts/receipt.pdf', PaymentReceiptPdfService::FIELD_NAME);

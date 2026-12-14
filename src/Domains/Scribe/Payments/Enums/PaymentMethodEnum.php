@@ -16,4 +16,9 @@ enum PaymentMethodEnum: string
     case ADM_SYNC = 'adm_sync';
     case MANUAL = 'manual';
     case PDF_INGEST_AUTO = 'pdf_ingest_auto';
+
+    public function isBankTransfer(): bool
+    {
+        return $this === self::WIRE || $this === self::ACH;
+    }
 }

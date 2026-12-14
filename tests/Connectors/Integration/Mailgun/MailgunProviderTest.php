@@ -294,6 +294,17 @@ final class MailgunProviderTest extends TestCase
         $this->assertSame(2, $delivery->events()->count());
     }
 
+    public function testAClickIsRecordedOnTheDeliveryAsRead(): void
+    {
+        $delivery = $this->acceptedMailgunDelivery('20261110.3@mg.kanvas.test');
+
+        $result = $this->processCall($this->eventPayload('clicked', '<20261110.3@mg.kanvas.test>'));
+
+        $this->assertSame('Mailgun delivery event recorded', $result['message']);
+        $this->assertSame(DeliveryStatusEnum::READ, $delivery->fresh()->status);
+        $this->assertSame(['clicked'], $delivery->events()->pluck('provider_status')->all());
+    }
+
     public function testAPermanentFailureEndsTheDelivery(): void
     {
         $delivery = $this->acceptedMailgunDelivery('20261110.2@mg.kanvas.test');
@@ -399,6 +410,54 @@ final class MailgunProviderTest extends TestCase
         $this->assertSame('forward("' . self::OURS . '")', $vendor->routes['r-1']['actions'][0]);
         $this->assertSame(self::OURS, $registration->shared?->registered_value);
         $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, self::OURS), $vendor->webhooks);
+    }
+
+    public function testTheRouteNamesTheAppItServes(): void
+    {
+        $vendor = $this->fakeMailgun();
+        $connection = $this->connection('mailgun', self::OUR_ADDRESS, ['config' => ['domain' => self::DOMAIN]]);
+
+        new MailgunProvisioner()->registerInbound($connection, self::OURS);
+
+        $this->assertSame(
+            'Kanvas ' . $this->currentApp()->name . ' inbound for ' . self::OUR_ADDRESS,
+            $vendor->routes['r-1']['description']
+        );
+    }
+
+    /**
+     * A route set up before it carried the app's name gets it on the next setup pass, and a webhook
+     * with a query on its URL still counts as the receiver's, so the events stay with it.
+     */
+    public function testWhatWasSetUpBeforeKeepsItsReceiver(): void
+    {
+        $vendor = $this->fakeMailgun();
+        $receiver = $this->receiver();
+        $connection = $this->connection('mailgun', self::OUR_ADDRESS, ['config' => ['domain' => self::DOMAIN]]);
+        $provisioner = new MailgunProvisioner();
+
+        $provisioner->registerInbound($connection, $receiver->getUrl());
+        $vendor->routes['r-1']['description'] = 'Kanvas communication inbound for ' . self::OUR_ADDRESS;
+        $vendor->webhooks = array_fill_keys(MailgunProvisioner::EVENTS, $receiver->getUrl() . '?app=old-label');
+
+        $registration = $provisioner->registerInbound($connection, self::OURS);
+
+        $this->assertStringContainsString((string) $this->currentApp()->name, $vendor->routes['r-1']['description']);
+        $this->assertSame(array_fill_keys(MailgunProvisioner::EVENTS, $receiver->getUrl()), $vendor->webhooks);
+        $this->assertSame($receiver->getUrl(), $registration->shared?->registered_value);
+    }
+
+    public function testReleasingTheDomainRemovesItsWebhooksEvenWithAQueryOnThem(): void
+    {
+        $vendor = $this->fakeMailgun();
+        $registration = new MailgunProvisioner()->registerInbound(
+            $this->connection('mailgun', self::OUR_ADDRESS, ['config' => ['domain' => self::DOMAIN]]),
+            self::OURS
+        )->shared;
+        $vendor->webhooks['opened'] = self::OURS . '?app=old-label';
+
+        $this->assertSame(CleanupTaskStatusEnum::DONE, new MailgunProvisioner()->releaseShared($registration));
+        $this->assertSame([], $vendor->webhooks);
     }
 
     /**
@@ -749,6 +808,12 @@ final class MailgunProviderTest extends TestCase
                     $vendor->webhooks[$event] = $this->part($request, 'url');
                 }
 
+                if ($method === 'DELETE' && isset($vendor->webhooks[$event])) {
+                    unset($vendor->webhooks[$event]);
+
+                    return Http::response(['message' => 'Webhook has been deleted']);
+                }
+
                 return isset($vendor->webhooks[$event])
                     ? Http::response(['webhook' => ['urls' => [$vendor->webhooks[$event]]]])
                     : Http::response([], 404);
@@ -776,7 +841,11 @@ final class MailgunProviderTest extends TestCase
             }
         }
 
-        return ['expression' => $this->part($request, 'expression'), 'actions' => $actions];
+        return [
+            'expression' => $this->part($request, 'expression'),
+            'description' => $this->part($request, 'description'),
+            'actions' => $actions,
+        ];
     }
 
     private function part(HttpRequest $request, string $name): string

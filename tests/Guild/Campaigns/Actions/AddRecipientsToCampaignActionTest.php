@@ -9,6 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Actions\AddRecipientsToCampaignAction;
+use Kanvas\Guild\Campaigns\Actions\ResolveCampaignAudienceAction;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
 use Kanvas\Guild\Campaigns\Models\Campaign;
@@ -19,7 +20,7 @@ class AddRecipientsToCampaignActionTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'social'];
 
     private function scheduledCampaign(Companies $company): Campaign
     {
@@ -99,6 +100,41 @@ class AddRecipientsToCampaignActionTest extends TestCase
         $campaign = $this->scheduledCampaign($company);
         $campaign->scheduled_at = now()->subMinute();
         $campaign->saveOrFail();
+
+        $this->expectException(ValidationException::class);
+
+        new AddRecipientsToCampaignAction($campaign)->execute([
+            ['people_id' => $this->person($company)->getId()],
+        ]);
+    }
+
+    public function testAnAppendReadsTheCampaignAsStoredNotAsTheCallerHeldIt(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->scheduledCampaign($company);
+        Campaign::query()->whereKey($campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
+
+        try {
+            new AddRecipientsToCampaignAction($campaign)->execute([
+                ['people_id' => $this->person($company)->getId()],
+            ]);
+            $this->fail('A campaign cancelled since it was read must refuse the append.');
+        } catch (ValidationException) {
+        }
+
+        $this->assertSame(0, $campaign->recipients()->count());
+    }
+
+    public function testAnAppendCannotTakeTheCampaignPastTheRecipientCap(): void
+    {
+        $company = Companies::factory()->create();
+        $campaign = $this->scheduledCampaign($company);
+        $alreadyIn = $this->person($company);
+        new AddRecipientsToCampaignAction($campaign)->execute([['people_id' => $alreadyIn->getId()]]);
+        Campaign::query()->whereKey($campaign->getId())->update(['total_recipients' => ResolveCampaignAudienceAction::MAX_RECIPIENTS]);
+
+        $result = new AddRecipientsToCampaignAction($campaign)->execute([['people_id' => $alreadyIn->getId()]]);
+        $this->assertSame(0, $result['added'], 'Someone already in the campaign is still a no-op at the cap');
 
         $this->expectException(ValidationException::class);
 

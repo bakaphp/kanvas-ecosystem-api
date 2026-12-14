@@ -27,7 +27,7 @@ final class DeliveryStatusEnumTest extends TestCaseUnit
             'complaint' => ['complained', '', DeliveryStatusEnum::COMPLAINED],
             'unsubscribe' => ['unsubscribed', '', DeliveryStatusEnum::UNSUBSCRIBED],
             'opened' => ['opened', '', DeliveryStatusEnum::OPENED],
-            'click is not a delivery event' => ['clicked', '', null],
+            'click' => ['clicked', '', DeliveryStatusEnum::CLICKED],
         ];
     }
 
@@ -47,6 +47,7 @@ final class DeliveryStatusEnumTest extends TestCaseUnit
             'a complaint proves delivery' => [DeliveryStatusEnum::COMPLAINED, CommunicationDeliveryStatusEnum::DELIVERED],
             'an unsubscribe proves delivery' => [DeliveryStatusEnum::UNSUBSCRIBED, CommunicationDeliveryStatusEnum::DELIVERED],
             'an open is the email being read' => [DeliveryStatusEnum::OPENED, CommunicationDeliveryStatusEnum::READ],
+            'a click is the email being read' => [DeliveryStatusEnum::CLICKED, CommunicationDeliveryStatusEnum::READ],
         ];
     }
 

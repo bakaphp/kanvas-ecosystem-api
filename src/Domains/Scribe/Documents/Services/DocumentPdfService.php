@@ -43,17 +43,26 @@ final class DocumentPdfService
 
     public function generate(Users $user, ?string $fileName = null): Filesystem
     {
-        $file = PdfService::htmlToPdf(
+        $file = $this->renderToFile($user, $fileName);
+
+        $this->document->addFile($file, $this->fieldName());
+
+        return $file;
+    }
+
+    /**
+     * The PDF stored but attached to nothing. A send reuses the PDF attached to the document, so a copy
+     * of a draft made only to be read must not become it.
+     */
+    public function renderToFile(Users $user, ?string $fileName = null): Filesystem
+    {
+        return PdfService::htmlToPdf(
             app: $this->document->app,
             user: $user,
             html: $this->render(),
             fileName: $fileName ?? $this->fileName(),
             company: $this->document->company,
         );
-
-        $this->document->addFile($file, $this->fieldName());
-
-        return $file;
     }
 
     public function render(): string

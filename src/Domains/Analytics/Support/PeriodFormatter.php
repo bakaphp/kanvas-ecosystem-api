@@ -24,10 +24,7 @@ class PeriodFormatter
         AnalyticsBucketEnum $bucket,
         string $timezone,
     ): array {
-        $quoted = implode('.', array_map(
-            static fn (string $part): string => '`' . str_replace('`', '', $part) . '`',
-            explode('.', $column),
-        ));
+        $quoted = Sql::identifier($column);
         $tzFragment = "CONVERT_TZ({$quoted}, '+00:00', ?)";
 
         $sql = match ($bucket) {

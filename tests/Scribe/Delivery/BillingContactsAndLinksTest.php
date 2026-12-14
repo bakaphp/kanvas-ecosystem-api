@@ -20,6 +20,7 @@ use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Scribe\Delivery\Enums\DocumentActionEnum;
 use Kanvas\Scribe\Delivery\Exceptions\DocumentDeliveryException;
 use Kanvas\Scribe\Delivery\Services\BillingContactResolverService;
+use Kanvas\Scribe\Documents\Services\DocumentPdfService;
 use Kanvas\Scribe\Invoices\Enums\InvoiceDocumentStatusEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Kanvas\Scribe\Quotes\Actions\SendQuoteAction;
@@ -149,13 +150,35 @@ class BillingContactsAndLinksTest extends DocumentDeliveryTestCase
         $this->assertSame(0, Engagement::query()->whereReference($invoice)->count());
     }
 
-    public function test_get_document_link_on_a_quote_with_a_sow_is_the_signing_page_and_a_draft_has_none(): void
+    public function test_get_document_link_on_a_draft_quote_gives_its_pdfs_to_review_and_numbers_nothing(): void
     {
-        $quote = $this->draftQuoteWithSow();
+        $this->requirePdfBinary();
+
+        $quote = $this->draftQuote();
+        $attached = $quote->getFileByName(DocumentPdfService::QUOTE_FIELD_NAME)->filesystem;
 
         $draft = $this->linkTool()->__invoke(document_type: 'quote', document_id: $quote->getId());
-        $this->assertFalse($draft['success']);
-        $this->assertSame(DocumentDeliveryException::INVALID_STATUS, $draft['reason']);
+
+        $this->assertTrue($draft['success']);
+        $this->assertNotSame($attached->url, $draft['review_files'][0]['link']);
+        $this->assertSame(
+            $attached->getId(),
+            $quote->refresh()->getFileByName(DocumentPdfService::QUOTE_FIELD_NAME)->filesystem->getId()
+        );
+        $this->assertSame(QuoteStatusEnum::DRAFT->value, $draft['status']);
+        $this->assertCount(1, $draft['review_files']);
+        $this->assertNotEmpty($draft['review_files'][0]['link']);
+        $this->assertArrayNotHasKey('links', $draft);
+        $this->assertStringContainsString('deliver=false', $draft['note']);
+        $this->assertSame(QuoteStatusEnum::DRAFT, $quote->refresh()->status);
+        $this->assertNull($quote->quote_number);
+        $this->assertSame(0, Engagement::query()->whereReference($quote)->count());
+        Notification::assertNothingSent();
+    }
+
+    public function test_get_document_link_on_a_quote_with_a_sow_is_the_signing_page(): void
+    {
+        $quote = $this->draftQuoteWithSow();
 
         $sent = new SendQuoteAction(quote: $quote, billable: $this->customer, user: static::$cachedUser)->execute();
         $this->assertSame(QuoteStatusEnum::SENT, $sent->status);

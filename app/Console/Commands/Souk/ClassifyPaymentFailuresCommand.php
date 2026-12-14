@@ -39,8 +39,6 @@ class ClassifyPaymentFailuresCommand extends Command
 
     protected $description = 'Classify existing payment failure logs by source, step and reason';
 
-    private const string INITIATED_EVENT = 'payment_initiated';
-
     private const string SETUP_FAILURE_EVENT = 'payment_error';
 
     private const string SETUP_STAGE = 'setup';
@@ -241,7 +239,7 @@ class ClassifyPaymentFailuresCommand extends Command
         $alreadyLogged = PaymentLogs::query()
             ->withoutGlobalScopes()
             ->whereIn('payments_id', $candidates->pluck('id')->all())
-            ->where('event_type', '<>', self::INITIATED_EVENT)
+            ->where('event_type', '<>', PaymentFailureClassification::INITIATED_EVENT)
             ->distinct()
             ->pluck('payments_id')
             ->all();

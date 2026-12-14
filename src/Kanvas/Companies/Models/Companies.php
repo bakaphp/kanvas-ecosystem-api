@@ -26,7 +26,6 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Actions\CompaniesTotalBranchesAction;
@@ -719,18 +718,7 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
      */
     public function getTimezone(): ?string
     {
-        /** @psalm-suppress RedundantCastGivenDocblockType */
-        $stored = trim((string) $this->timezone);
-        $timezone = DateHelper::validTimezone($stored);
-
-        if ($timezone === null && $stored !== '') {
-            Log::warning('Invalid timezone stored on company; falling back', [
-                'company_id' => $this->getId(),
-                'invalid_value' => $stored,
-            ]);
-        }
-
-        return $timezone;
+        return DateHelper::validTimezone($this->timezone);
     }
 
     public function isWithinWorkingHours(Carbon $now): bool

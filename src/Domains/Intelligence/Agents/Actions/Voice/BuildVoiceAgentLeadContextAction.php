@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Leads\Services\ContactHistoryService;
+use Kanvas\Users\Models\Users;
 use Throwable;
 
 use function Sentry\captureException;
@@ -22,6 +23,10 @@ use function Sentry\captureException;
  * Who is behind a phone number and what we know about them, as a compact context the voice agent
  * opens the call with: the lead (or the bare contact) plus the shared contact history, so the
  * agent knows how and when we last talked, on any channel.
+ *
+ * A staff member calling in (VoiceCallerLookupService::staffCaller(): an agent that recognizes
+ * staff by phone, an inbound call) gets a colleague's context instead (`is_staff`), and no lead or
+ * contact data, even when their number is also on a contact or lead.
  *
  * A call placed on request (`$requestRef`) also gets that request's `call_brief` and
  * `call_context` (placeholder values), when this agent is the one placing it.
@@ -42,6 +47,7 @@ class BuildVoiceAgentLeadContextAction
         private readonly string $phone,
         private readonly ?int $peopleId = null,
         private readonly ?string $requestRef = null,
+        private readonly ?string $direction = null,
     ) {
     }
 
@@ -51,6 +57,11 @@ class BuildVoiceAgentLeadContextAction
     public function execute(): ?array
     {
         try {
+            $staff = VoiceCallerLookupService::staffCaller($this->agent, $this->direction, $this->phone);
+            if ($staff !== null) {
+                return $this->staffContext($staff);
+            }
+
             [$person, $lead] = $this->resolve();
             if ($person === null) {
                 return null; // truly unknown number — nothing to recognize
@@ -69,6 +80,40 @@ class BuildVoiceAgentLeadContextAction
 
             return null; // never block the call over a context miss
         }
+    }
+
+    /**
+     * A colleague calling in: who they are, and that they are not a customer, so the agent helps
+     * them instead of selling to them. Tools act as them (RunVoiceAgentToolAction), and their own
+     * permissions decide what those tools may do.
+     *
+     * @return array<string, mixed>
+     */
+    private function staffContext(Users $staff): array
+    {
+        $name = trim(($staff->firstname ?? '') . ' ' . ($staff->lastname ?? ''));
+        $name = $name !== '' ? $name : Str::trimToNull((string) $staff->displayname);
+        $team = Str::trimToNull((string) $this->agent->company?->name);
+        $who = $name ?? 'a staff member';
+        $of = $team !== null ? "the {$team} team" : 'the company team';
+
+        return [
+            'lead_id' => null,
+            'name' => $name,
+            'status' => null,
+            'stage' => null,
+            'owner' => null,
+            'vehicle_interest' => null,
+            'context_info' => null,
+            'is_returning' => true,
+            'is_staff' => true,
+            'summary' => implode("\n", [
+                "You're speaking with {$who}, a member of {$of}, not a customer.",
+                "Help them as a colleague: don't sell to them, qualify them or book them as a lead.",
+                'When they ask you to do something your tools can do (call someone, look something up), use the tool: '
+                . 'it acts as them, and their permissions decide what it may do. If a tool refuses, say why.',
+            ]),
+        ];
     }
 
     /**

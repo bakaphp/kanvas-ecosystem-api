@@ -77,6 +77,21 @@ class DocumentFilesService
     }
 
     /**
+     * What the team reads before a draft quote goes out. The quote PDF is rendered each time, since a
+     * draft's notes still change, and it is not attached: it has no number, and forDelivery() would send
+     * the customer an attached one.
+     *
+     * @return list<Filesystem>
+     */
+    public function forDraftReview(Quote $quote, Users $user): array
+    {
+        return array_values(array_filter([
+            new DocumentPdfService($quote)->renderToFile($user),
+            $this->sowPdf($quote),
+        ]));
+    }
+
+    /**
      * @return array<string, string>
      */
     public function publicUrls(Invoice|Quote $document): array

@@ -12,6 +12,7 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\NervousSystem\Ledger\Enums\LedgerQueueEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
+use Kanvas\NervousSystem\Ledger\Services\LedgerEventDispatcher;
 use Override;
 
 class LedgerEventBroadcast implements ShouldBroadcast
@@ -92,11 +93,29 @@ class LedgerEventBroadcast implements ShouldBroadcast
             'actor_type' => $this->event->actor_type,
             'actor_id' => $this->event->actor_id,
             'status' => $this->event->status,
-            'payload' => $this->limitBroadcastPayload($this->event->payload),
+            'payload' => $this->limitBroadcastPayload($this->publicPayload()),
             'duration_ms' => $this->event->duration_ms,
             'correlation_id' => $this->event->correlation_id,
             'causation_id' => $this->event->causation_id,
             'occurred_at' => $this->event->occurred_at->toIso8601String(),
         ];
+    }
+
+    /**
+     * The ledger channels are public Pusher channels: a model whose stored payload names something a
+     * subscriber must not read (a contact's email or phone) lists it in LEDGER_BROADCAST_HIDDEN_FIELDS.
+     * The stored row keeps it for the audit.
+     */
+    private function publicPayload(): mixed
+    {
+        $payload = $this->event->payload;
+        $type = (string) $this->event->source_entity_type;
+        $constant = $type . '::LEDGER_BROADCAST_HIDDEN_FIELDS';
+
+        if (! is_array($payload) || ! class_exists($type) || ! defined($constant)) {
+            return $payload;
+        }
+
+        return LedgerEventDispatcher::redact($payload, constant($constant));
     }
 }

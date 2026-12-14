@@ -10,6 +10,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 
@@ -37,6 +38,28 @@ class VoiceCallerLookupService
             ->get();
 
         return $users->count() === 1 ? $users->first() : null;
+    }
+
+    /**
+     * The staff member calling in, decided once per call the same way everywhere: the context the
+     * call opens with, the tools it runs and the records it leaves. Only on an agent that recognizes
+     * staff by phone (an admin's opt-in: caller ID can be faked) and only on an inbound call. A staff
+     * member is talked to as a colleague and never filed as a contact or lead, even when their number
+     * is also on one. Null for everyone else, who is handled as a customer.
+     */
+    public static function staffCaller(Agent $agent, ?string $direction, ?string $phone): ?Users
+    {
+        $company = $agent->company;
+        if (
+            $company === null
+            || $direction !== 'inbound'
+            || $phone === null
+            || ! $agent->recognizesStaffByPhone()
+        ) {
+            return null;
+        }
+
+        return self::companyUser($agent->app, $company, $phone);
     }
 
     /**

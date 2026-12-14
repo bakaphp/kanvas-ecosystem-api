@@ -13,6 +13,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\EmailTemplateEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\Users;
 
@@ -250,10 +251,13 @@ class GenerateDailyLeadsDigestAction
             ? [(string) $this->recipient->email]
             : $this->settingList(ConfigurationEnum::DAILY_LEADS_DIGEST_RECIPIENTS);
 
-        return array_values(array_unique(array_filter(
-            $recipients,
-            static fn (string $email): bool => filter_var($email, FILTER_VALIDATE_EMAIL) !== false
-        )));
+        return NotificationRecipients::filterEmails(
+            array_values(array_unique(array_filter(
+                $recipients,
+                static fn (string $email): bool => filter_var($email, FILTER_VALIDATE_EMAIL) !== false
+            ))),
+            $this->app
+        );
     }
 
     /**
