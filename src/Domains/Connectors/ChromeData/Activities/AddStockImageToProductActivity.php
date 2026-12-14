@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\ChromeData\Activities;
 use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Connectors\ChromeData\Enums\ConfigurationEnum;
+use Kanvas\Connectors\ChromeData\Exceptions\ChromeDataApiException;
 use Kanvas\Connectors\ChromeData\Services\VehicleService;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Contracts\WorkflowActivityInterface;
@@ -91,8 +92,18 @@ class AddStockImageToProductActivity extends KanvasActivity implements WorkflowA
                 // Initialize ChromeData service
                 $vehicleService = new VehicleService($app, $product->company);
 
-                // Get stock image using new optimized method
-                $stockImage = $vehicleService->getStockImageByVin($vin, $make, $model, (int) $year);
+                // ChromeData refusing a VIN (outside US/CA, unknown) is about the vehicle, not a fault of ours.
+                try {
+                    $stockImage = $vehicleService->getStockImageByVin($vin, $make, $model, (int) $year);
+                } catch (ChromeDataApiException $e) {
+                    return $this->failWorkflow([
+                        'success' => false,
+                        'message' => $e->getMessage(),
+                        'product_id' => $product->getId(),
+                        'product_name' => $product->name,
+                        'vin' => $vin,
+                    ]);
+                }
 
                 if (empty($stockImage)) {
                     return $this->failWorkflow([
