@@ -44,6 +44,10 @@ class UpdatePurchaseOrderAction
                 );
             }
 
+            if ($this->data->changes('sales_order_id') || $this->data->changes('lines')) {
+                $this->assertSaleStillOpen($this->data->sales_order);
+            }
+
             $order->forceFill($this->data->sent([
                 'currency' => $this->data->currency,
                 'order_date' => $this->data->order_date,
