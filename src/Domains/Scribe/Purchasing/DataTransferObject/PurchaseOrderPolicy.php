@@ -6,6 +6,9 @@ namespace Kanvas\Scribe\Purchasing\DataTransferObject;
 
 use Baka\Support\Money;
 use Baka\Support\Str;
+use Brick\Math\RoundingMode;
+use Closure;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderConfigurationEnum;
 
@@ -19,7 +22,7 @@ final class PurchaseOrderPolicy
     public const string SETTING = 'scribe_purchase_order_policy';
 
     /**
-     * @param list<array{from_amount: float, role: string|null}> $approvalLevels ascending by from_amount
+     * @param list<array{from_amount: string, role: string|null}> $approvalLevels ascending by from_amount
      */
     public function __construct(
         public readonly float $overReceiptTolerancePercent = 0.0,
@@ -57,6 +60,12 @@ final class PurchaseOrderPolicy
             approvalCurrency: Str::trimToNull(strtoupper((string) ($raw['approval_currency'] ?? ''))),
             approvalLevels: self::levels((array) ($raw['approval_levels'] ?? [])),
         );
+    }
+
+    /** Runs the work while no other request changes this company's levels or submits an order against them. */
+    public static function whileLevelsAreStable(Companies $company, Closure $work): mixed
+    {
+        return Cache::lock('scribe_po_policy_' . $company->getId(), 15)->block(10, $work);
     }
 
     /**
@@ -103,20 +112,26 @@ final class PurchaseOrderPolicy
     /**
      * @param array<int, mixed> $raw
      *
-     * @return list<array{from_amount: float, role: string|null}>
+     * @return list<array{from_amount: string, role: string|null}>
      */
     private static function levels(array $raw): array
     {
         $levels = array_map(
             static fn (mixed $level): array => [
-                'from_amount' => (float) ($level['from_amount'] ?? 0),
+                'from_amount' => self::amount($level['from_amount'] ?? 0),
                 'role' => Str::trimToNull((string) ($level['role'] ?? '')),
             ],
             array_filter($raw, 'is_array')
         );
 
-        usort($levels, static fn (array $a, array $b): int => $a['from_amount'] <=> $b['from_amount']);
+        usort($levels, static fn (array $a, array $b): int => Money::of($a['from_amount'])->compareTo($b['from_amount']));
 
         return $levels;
+    }
+
+    /** A float goes through four fixed decimals: its default string form keeps only 14 digits and would merge close amounts. */
+    private static function amount(string|int|float $value): string
+    {
+        return (string) Money::of(is_float($value) ? sprintf('%.4F', $value) : $value)->toScale(4, RoundingMode::HalfUp);
     }
 }

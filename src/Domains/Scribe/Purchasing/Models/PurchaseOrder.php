@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Kanvas\Approvals\Contracts\DescribesApprovalDetailsInterface;
 use Kanvas\Approvals\Contracts\ReactsToApprovalExpiryInterface;
-use Kanvas\Approvals\DataTransferObject\ApprovalResult;
+use Kanvas\Approvals\Contracts\RestrictsApproversInterface;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Approvals\Traits\HasApprovals;
 use Kanvas\Exceptions\ValidationException;
@@ -59,11 +59,9 @@ use Override;
  * @property bool $is_deleted
  */
 #[ObservedBy([ClearsLightHouseCacheObserver::class])]
-class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterface, ReactsToApprovalExpiryInterface
+class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterface, ReactsToApprovalExpiryInterface, RestrictsApproversInterface
 {
-    use HasApprovals {
-        approve as approveThroughEngine;
-    }
+    use HasApprovals;
     use HasInternalNotes;
     use HasLightHouseCache;
     use UuidTrait;
@@ -139,7 +137,8 @@ class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterfa
     }
 
     /** Refuses the order's own creator when the company's policy says nobody approves what they made. */
-    public function approve(UserInterface $approver, ?string $comment = null, ?string $approvalType = null): ApprovalResult
+    #[Override]
+    public function assertMayApprove(UserInterface $approver): void
     {
         if (
             $this->users_id !== null
@@ -148,8 +147,6 @@ class PurchaseOrder extends BaseModel implements DescribesApprovalDetailsInterfa
         ) {
             throw new ValidationException('The purchase order policy does not let the creator of an order approve it.');
         }
-
-        return $this->approveThroughEngine($approver, $comment, $approvalType);
     }
 
     #[Override]

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\Purchasing;
 
+use Kanvas\Approvals\Actions\ApproveAction;
 use Kanvas\Approvals\Enums\ApprovalDecisionEnum;
 use Kanvas\Approvals\Models\ApprovalPolicy;
 use Kanvas\Exceptions\ValidationException;
@@ -143,6 +144,27 @@ class PurchaseOrderApprovalLevelsTest extends ScribeTestCase
         $order->approve($this->vendorApprover);
 
         $this->assertSame(PurchaseOrderStatusEnum::APPROVED, $order->fresh()->document_status);
+    }
+
+    public function test_the_creator_is_refused_on_the_shared_approve_action_too(): void
+    {
+        $this->configure(['creator_cannot_approve' => true]);
+        $order = $this->submitOrderOf(100);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('creator of an order');
+
+        new ApproveAction($order->pendingApproval(), static::$cachedUser)->execute();
+    }
+
+    public function test_thresholds_a_fraction_apart_stay_distinct(): void
+    {
+        $policy = $this->configure([
+            'approval_currency' => 'USD',
+            'approval_levels' => [['from_amount' => 10000000000.0002], ['from_amount' => 10000000000.0001]],
+        ]);
+
+        $this->assertSame(['10000000000.0001', '10000000000.0002'], array_column($policy->approvalLevels, 'from_amount'));
     }
 
     public function test_levels_need_a_currency_and_their_own_amounts_and_nothing_is_saved_when_refused(): void

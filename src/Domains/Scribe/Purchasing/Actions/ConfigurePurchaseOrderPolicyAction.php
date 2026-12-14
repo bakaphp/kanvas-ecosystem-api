@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\Purchasing\Actions;
 
+use Baka\Support\Money;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderPolicy;
@@ -25,6 +26,11 @@ class ConfigurePurchaseOrderPolicyAction
     }
 
     public function execute(): PurchaseOrderPolicy
+    {
+        return PurchaseOrderPolicy::whileLevelsAreStable($this->company, $this->save(...));
+    }
+
+    private function save(): PurchaseOrderPolicy
     {
         $stored = PurchaseOrderPolicy::forCompany($this->company)->toArray();
         $updated = $this->applyChanges($stored);
@@ -84,7 +90,7 @@ class ConfigurePurchaseOrderPolicyAction
 
         $amounts = array_column($policy->approvalLevels, 'from_amount');
 
-        if (min($amounts) <= 0 || count(array_unique($amounts)) !== count($amounts)) {
+        if (array_any($amounts, static fn (string $amount): bool => ! Money::of($amount)->isPositive()) || count(array_unique($amounts)) !== count($amounts)) {
             throw new ValidationException('Each approval level needs its own from_amount above 0.');
         }
     }

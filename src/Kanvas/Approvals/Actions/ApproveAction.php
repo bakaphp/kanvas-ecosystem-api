@@ -6,6 +6,7 @@ namespace Kanvas\Approvals\Actions;
 
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
+use Kanvas\Approvals\Contracts\RestrictsApproversInterface;
 use Kanvas\Approvals\DataTransferObject\ApprovalResult;
 use Kanvas\Approvals\Enums\ApprovalDecisionEnum;
 use Kanvas\Approvals\Models\ApprovalRequest;
@@ -44,6 +45,12 @@ class ApproveAction
     public function execute(): ApprovalResult
     {
         $this->request->assertPending();
+
+        $entity = $this->request->resolveEntity();
+
+        if ($entity instanceof RestrictsApproversInterface) {
+            $entity->assertMayApprove($this->approver);
+        }
 
         // No-op unless the policy opted in, and even then it writes an approver row rather than
         // waiving the check below — so authorization still comes from the rows and nowhere else.

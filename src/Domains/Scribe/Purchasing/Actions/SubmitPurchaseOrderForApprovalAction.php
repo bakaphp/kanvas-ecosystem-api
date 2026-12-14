@@ -50,19 +50,7 @@ class SubmitPurchaseOrderForApprovalAction
             $this->order->document_status = PurchaseOrderStatusEnum::PENDING_APPROVAL;
             $this->order->saveOrFail();
 
-            $request = $this->order->requestApproval(
-                ApprovalRequest::approvalTypeFor(self::TARGET_TYPE),
-                payload: [
-                    'total_native' => (float) $this->order->order_total,
-                    'currency' => $this->order->currency,
-                    'vendor_organization_id' => $this->order->vendor_organization_id,
-                    'approval_tier' => PurchaseOrderPolicy::forCompany($this->order->company)->approvalTier(
-                        $this->order->order_total,
-                        (string) $this->order->currency
-                    ),
-                ],
-                requestedBy: $this->user,
-            );
+            $request = PurchaseOrderPolicy::whileLevelsAreStable($this->order->company, $this->requestApproval(...));
 
             if ($request === null) {
                 throw new ValidationException(
@@ -73,5 +61,22 @@ class SubmitPurchaseOrderForApprovalAction
 
             return $this->order->refresh();
         });
+    }
+
+    private function requestApproval(): ?ApprovalRequest
+    {
+        return $this->order->requestApproval(
+            ApprovalRequest::approvalTypeFor(self::TARGET_TYPE),
+            payload: [
+                'total_native' => (float) $this->order->order_total,
+                'currency' => $this->order->currency,
+                'vendor_organization_id' => $this->order->vendor_organization_id,
+                'approval_tier' => PurchaseOrderPolicy::forCompany($this->order->company)->approvalTier(
+                    $this->order->order_total,
+                    (string) $this->order->currency
+                ),
+            ],
+            requestedBy: $this->user,
+        );
     }
 }
