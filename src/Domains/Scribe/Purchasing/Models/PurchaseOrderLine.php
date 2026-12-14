@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Purchasing\Models;
 
 use Baka\Casts\Json;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
 
 /**
@@ -48,6 +51,26 @@ class PurchaseOrderLine extends EloquentModel
     public function purchaseOrder(): BelongsTo
     {
         return $this->belongsTo(PurchaseOrder::class, 'purchase_order_id', 'id');
+    }
+
+    /**
+     * @param list<int> $saleLineIds
+     */
+    public static function assertSaleLinesFree(array $saleLineIds): void
+    {
+        $bought = self::query()
+            ->whereIn('sales_order_line_id', $saleLineIds)
+            ->whereHas(
+                'purchaseOrder',
+                fn (Builder $order) => $order->where('document_status', '!=', PurchaseOrderStatusEnum::CANCELLED->value)
+            )
+            ->exists();
+
+        if ($bought) {
+            throw new ValidationException(
+                'A purchase order buys for a line of this sales order: cancel it before removing or replacing the lines.'
+            );
+        }
     }
 
     public function salesOrderLine(): BelongsTo

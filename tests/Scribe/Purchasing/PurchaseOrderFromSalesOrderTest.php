@@ -8,8 +8,11 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Purchasing\Actions\CreatePurchaseOrderAction;
 use Kanvas\Scribe\Purchasing\Actions\UpdatePurchaseOrderAction;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrder as PurchaseOrderData;
+use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
 use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
+use Kanvas\Scribe\SalesOrders\Actions\UpdateSalesOrderAction;
+use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrder as SalesOrderData;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Tests\Scribe\ScribeTestCase;
@@ -288,6 +291,81 @@ class PurchaseOrderFromSalesOrderTest extends ScribeTestCase
         $this->expectExceptionMessage('set once');
 
         $this->update($staleCopy, ['sales_order_id' => $second->id]);
+    }
+
+    public function test_the_lines_of_a_sale_cannot_be_replaced_while_an_order_buys_for_one_of_them(): void
+    {
+        $sale = $this->saleWithStatus(SalesOrderStatusEnum::RECEIVED);
+        $this->createFor($sale, [$this->line($sale->lines->first()->id)]);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('buys for a line of this sales order');
+
+        $this->replaceSaleLines($sale);
+    }
+
+    public function test_the_lines_of_a_sale_can_be_replaced_once_its_order_is_cancelled(): void
+    {
+        $sale = $this->saleWithStatus(SalesOrderStatusEnum::RECEIVED);
+        $order = $this->createFor($sale, [$this->line($sale->lines->first()->id)]);
+        PurchaseOrder::query()->whereKey($order->id)->update(['document_status' => PurchaseOrderStatusEnum::CANCELLED->value]);
+
+        $this->assertCount(1, $this->replaceSaleLines($sale)->lines);
+    }
+
+    public function test_a_sale_cancelled_after_the_order_was_prepared_is_refused_on_create(): void
+    {
+        $sale = $this->saleWithLines();
+        $data = PurchaseOrderData::fromMultiple(
+            $this->kanvasApp,
+            static::$cachedUser,
+            $this->company,
+            [
+                'vendor_id' => $this->seedTestOrganization('Race Vendor')->getId(),
+                'sales_order_id' => $sale->id,
+                'currency' => 'USD',
+                'lines' => [$this->line(null)],
+            ]
+        );
+        new CancelSalesOrderAction($sale, 'Customer withdrew')->execute();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('cancelled');
+
+        new CreatePurchaseOrderAction($data)->execute();
+    }
+
+    public function test_a_sale_cancelled_after_the_edit_was_prepared_is_refused_on_attach(): void
+    {
+        $sale = $this->saleWithLines();
+        $order = $this->createFor(null, [$this->line(null)]);
+        $data = PurchaseOrderData::forUpdate(
+            $order,
+            $this->kanvasApp,
+            static::$cachedUser,
+            $this->company,
+            ['sales_order_id' => $sale->id]
+        );
+        new CancelSalesOrderAction($sale, 'Customer withdrew')->execute();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('cancelled');
+
+        new UpdatePurchaseOrderAction($order, $data)->execute();
+    }
+
+    private function replaceSaleLines(SalesOrder $sale): SalesOrder
+    {
+        return new UpdateSalesOrderAction(
+            $sale,
+            SalesOrderData::forUpdate(
+                $sale,
+                $this->kanvasApp,
+                static::$cachedUser,
+                $this->company,
+                ['lines' => [['description' => 'Pallet of rice', 'quantity' => 1, 'unit_price' => 20]]]
+            )
+        )->execute();
     }
 
     private function saleWithStatus(SalesOrderStatusEnum $status, ?SalesOrder $sale = null): SalesOrder

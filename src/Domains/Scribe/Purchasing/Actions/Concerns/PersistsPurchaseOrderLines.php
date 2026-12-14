@@ -8,6 +8,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrder as PurchaseOrderData;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderLine as PurchaseOrderLineData;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 
 trait PersistsPurchaseOrderLines
 {
@@ -40,6 +41,16 @@ trait PersistsPurchaseOrderLines
             $data->lines
         ));
         $order->saveOrFail();
+    }
+
+    /** Re-reads the sale under its own row lock, so a cancellation that committed after the DTO was built is caught. */
+    private function assertSaleStillOpen(?SalesOrder $sale): void
+    {
+        if ($sale === null) {
+            return;
+        }
+
+        PurchaseOrderData::assertOpen(SalesOrder::query()->whereKey($sale->getId())->lockForUpdate()->firstOrFail());
     }
 
     private function assertLines(PurchaseOrderData $data): void

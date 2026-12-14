@@ -8,6 +8,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Scribe\Concerns\ChecksLineChanges;
 use Kanvas\Scribe\Ledger\Actions\Concerns\LocksDocumentRow;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderLine;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\Concerns\ChangesCustomerPoLines;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\CustomerPoLineChange;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\MatchedCustomerPoLine;
@@ -184,6 +185,7 @@ class AdjustCustomerPoLinesAction
             static fn (string $key): bool => CustomerPoReviewService::positionOf($key) === $position
         ));
 
+        PurchaseOrderLine::assertSaleLinesFree([(int) $row->id]);
         $row->delete();
         $this->closeDifferences($order, $open, 'Removed by ' . $this->user->nameOrEmail());
 

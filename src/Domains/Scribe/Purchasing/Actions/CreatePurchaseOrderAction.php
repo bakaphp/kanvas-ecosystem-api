@@ -35,6 +35,8 @@ class CreatePurchaseOrderAction
         $this->assertLines($this->data);
 
         return DB::connection('accounting')->transaction(function (): PurchaseOrder {
+            $this->assertSaleStillOpen($this->data->sales_order);
+
             $order = new PurchaseOrder();
             $order->apps_id = $this->data->app->getId();
             $order->companies_id = $this->data->company->getId();
