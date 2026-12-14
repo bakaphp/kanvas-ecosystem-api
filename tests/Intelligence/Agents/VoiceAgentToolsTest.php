@@ -29,6 +29,7 @@ use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
 use Kanvas\Souk\Enums\ConfigurationEnum as SoukConfigurationEnum;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool as NeuronTool;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
@@ -134,6 +135,26 @@ final class VoiceAgentToolsTest extends TestCase
 
         $this->assertSame('invalid_request', $result['reason']);
         $this->assertSame('That date is in the past.', $result['message']);
+    }
+
+    public function testAMissingArgumentIsPassedToTheModel(): void
+    {
+        $agent = $this->agentWithTools([CrashingVoiceTool::class]);
+
+        $result = new RunVoiceAgentToolAction($agent, 'crashing_voice_tool', [])->execute();
+
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('invalid_request', $result['reason']);
+        $this->assertSame('Parameter "kind" is required.', $result['message']);
+    }
+
+    public function testAToolAnsweringWithAnOutputIsDecoded(): void
+    {
+        $agent = $this->agentWithTools([OutputVoiceTool::class]);
+
+        $result = new RunVoiceAgentToolAction($agent, 'output_voice_tool', [])->execute();
+
+        $this->assertSame(['ok' => true], $result);
     }
 
     public function testVariantDetailNeedsACompany(): void
@@ -279,5 +300,22 @@ final class CrashingVoiceTool extends NeuronTool
         }
 
         throw new RuntimeException('SQLSTATE[42S22]: Column not found: 1054 Unknown column');
+    }
+}
+
+/**
+ * A tool that answers with a ToolOutput, as MCP tools do, instead of a JSON string.
+ */
+final class OutputVoiceTool extends NeuronTool
+{
+    public function __construct()
+    {
+        $this->name = 'output_voice_tool';
+        $this->description = 'Test tool that answers with a ToolOutput.';
+    }
+
+    public function __invoke(): ToolOutput
+    {
+        return ToolOutput::text('{"ok":true}');
     }
 }
