@@ -773,7 +773,32 @@ final class PlanReportsBackToTheConversationTest extends TestCase
         $this->assertNull(RunningStep::of($runSession));
     }
 
-    public function testARunWhoseHungStepWasCutSaysSo(): void
+    /**
+     * The last step time moves only on the next poll, a minute after the nudge: the chat was told "Not
+     * moving" while the agent was already working again (run 10685).
+     */
+    public function testARunJustToldToCarryOnIsNotCalledStuck(): void
+    {
+        $content = $this->stillWorkingUpdateWhileTheRunIs(
+            HarnessStatusEnum::RUNNING,
+            [
+                'endpoint' => 'http://127.0.0.1:4097',
+                'last_message_at' => now()->subMinutes(5)->getTimestampMs(),
+            ],
+            nudgedMinutesAgo: 1
+        );
+
+        $this->assertStringContainsString('Still working on it', $content);
+        $this->assertStringNotContainsString('Not moving', $content);
+        $this->assertStringContainsString('was stuck for 5 min on "Audit the template"', $content);
+        $this->assertStringContainsString('its hung step was stopped', $content);
+        $this->assertStringContainsString(
+            'within ' . RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES . ' min',
+            $content
+        );
+    }
+
+    public function testARunStillSilentLongAfterTheNudgeIsCalledStuck(): void
     {
         $content = $this->stillWorkingUpdateWhileTheRunIs(
             HarnessStatusEnum::RUNNING,
@@ -781,14 +806,12 @@ final class PlanReportsBackToTheConversationTest extends TestCase
                 'endpoint' => 'http://127.0.0.1:4097',
                 'last_message_at' => now()->subMinutes(14)->getTimestampMs(),
             ],
-            nudgedMinutesAgo: 2
+            nudgedMinutesAgo: 4
         );
 
+        $this->assertStringContainsString('Not moving right now', $content);
+        $this->assertStringContainsString('has made no new step for 14 min', $content);
         $this->assertStringContainsString('its hung step was stopped', $content);
-        $this->assertStringContainsString(
-            'within ' . RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES . ' min',
-            $content
-        );
     }
 
     public function testARunThatJustMadeAStepIsStillWorking(): void
