@@ -28,9 +28,13 @@ class KanvasActivity extends Activity
     public $maxExceptions = 10;
     public ?Closure $onUnlock = null;
 
+    /**
+     * Longer than the redis `retry_after` (4000s), so a job whose worker is killed mid-run by a deploy can
+     * still run when it comes back instead of failing as "attempted too many times".
+     */
     public function retryUntil(): DateTimeInterface
     {
-        return now()->addHour();
+        return now()->addHours(2);
     }
 
     /**
