@@ -19,6 +19,7 @@ final class ActivityRenderer
     {
         return [
             'hs_timestamp',
+            'hubspot_owner_id',
             ...match ($type) {
                 ObjectTypeEnum::NOTE => ['hs_note_body'],
                 ObjectTypeEnum::CALL => [
@@ -77,6 +78,23 @@ final class ActivityRenderer
         $headline = implode(' · ', array_filter($parts, fn (string $part): bool => $part !== ''));
 
         return $body === '' ? $headline : $headline . "\n\n" . $body;
+    }
+
+    /**
+     * When the activity happened in HubSpot (`hs_timestamp`), which HubSpot sends as an ISO date or as
+     * epoch milliseconds depending on the API.
+     *
+     * @param array<string, mixed> $properties
+     */
+    public static function occurredAt(array $properties): ?Carbon
+    {
+        $value = trim((string) ($properties['hs_timestamp'] ?? ''));
+
+        if ($value === '') {
+            return null;
+        }
+
+        return ctype_digit($value) ? Carbon::createFromTimestampMs((int) $value) : Carbon::parse($value);
     }
 
     private static function duration(string $milliseconds): string

@@ -112,7 +112,14 @@ final class ReconcileHubSpotConnectionJob implements ShouldQueue
     {
         $this->retryGivenUp($connection);
 
-        foreach ([ObjectTypeEnum::DEAL, ObjectTypeEnum::CONTACT, ...ObjectTypeEnum::activities()] as $type) {
+        $types = [
+            ...($connection->readsCompanies() ? [ObjectTypeEnum::COMPANY] : []),
+            ObjectTypeEnum::DEAL,
+            ObjectTypeEnum::CONTACT,
+            ...ObjectTypeEnum::activities(),
+        ];
+
+        foreach ($types as $type) {
             $this->attempt(function () use ($connection, $type, $since): void {
                 foreach ($this->modifiedSince($connection, $type, $since) as $objectId) {
                     SyncHubSpotObjectJob::dispatch(
