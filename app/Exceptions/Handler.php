@@ -4,6 +4,8 @@ namespace App\Exceptions;
 
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Log;
+use Kanvas\Broadcasting\PusherUnavailableException;
 use Override;
 use Sentry\Laravel\Integration;
 use Throwable;
@@ -37,6 +39,13 @@ class Handler extends ExceptionHandler
     #[Override]
     public function register()
     {
+        // Registered first: returning false stops the Sentry callback below from seeing it.
+        $this->reportable(function (PusherUnavailableException $e): bool {
+            Log::warning($e->getMessage());
+
+            return false;
+        });
+
         $this->reportable(function (Throwable $e) {
             Integration::captureUnhandledException($e);
         });

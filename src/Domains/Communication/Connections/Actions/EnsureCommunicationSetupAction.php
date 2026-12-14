@@ -26,7 +26,6 @@ use Kanvas\Communication\Setup\Actions\SetupCompanyDefaultsAction;
 use Kanvas\Communication\Setup\Jobs\SetupPeopleChannelsJob;
 use Kanvas\Communication\Support\ProviderRollout;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
-use RuntimeException;
 use Throwable;
 
 /**
@@ -186,8 +185,9 @@ final class EnsureCommunicationSetupAction
 
             $probeError = $provisioner->probe($this->integrationCompany, $this->app);
 
+            // Stored credentials the vendor refuses wait on the customer, not on us: blocked, not reported.
             if ($probeError !== null) {
-                throw new RuntimeException($probeError);
+                throw new SetupBlockedException('credentials_rejected', $probeError);
             }
 
             $registration = $this->registerWithVendor($provisioner, $connection);
