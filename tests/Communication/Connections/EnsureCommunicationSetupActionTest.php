@@ -7,6 +7,7 @@ namespace Tests\Communication\Connections;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
@@ -402,8 +403,28 @@ final class EnsureCommunicationSetupActionTest extends TestCase
         $connection = $this->connectionFor($integration, '+18095550141');
 
         $this->assertSame(SetupStatusEnum::READY, $connection->setup_status);
-        $this->assertSame('The vendor did not answer.', $connection->last_error);
+        $this->assertSame('credentials_rejected: The vendor did not answer.', $connection->last_error);
         $this->assertNull($connection->unavailableReason());
+    }
+
+    public function testCredentialsTheVendorRejectsBlockSetupWithoutReportingIt(): void
+    {
+        Exceptions::fake();
+        $this->vendor->probeError = 'Meta rejected the stored WhatsApp account or token.';
+        $integration = $this->integrateMessaging(['+18095550142']);
+
+        $report = $this->runSetup($integration);
+
+        $this->assertSame(SetupReport::BLOCKED, $report->outcome);
+        $connection = $this->connectionFor($integration, '+18095550142');
+        $this->assertSame(SetupStatusEnum::BLOCKED, $connection->setup_status);
+        $this->assertSame('credentials_rejected: Meta rejected the stored WhatsApp account or token.', $connection->last_error);
+        Exceptions::assertNothingReported();
+
+        $this->vendor->probeError = null;
+        $this->runSetup($integration);
+
+        $this->assertSame(SetupStatusEnum::READY, $connection->fresh()->setup_status);
     }
 
     public function testVendorRegistrationFailsThenSweepCompletesSetup(): void

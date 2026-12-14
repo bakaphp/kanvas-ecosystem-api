@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\ScrapingDog\Jobs;
 
 use App\GraphQL\Inventory\Types\ChannelInfoType;
 use Baka\Traits\KanvasJobsTrait;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Companies\Models\CompaniesBranches;
@@ -31,6 +32,8 @@ class UpdateVariantPriceJob extends ProcessWebhookJob
     use KanvasJobsTrait;
 
     protected const int RELATED_VARIANTS_RESPONSE_LIMIT = 20;
+    protected const int UPDATE_LOCK_SECONDS = 120;
+    protected const int UPDATE_LOCK_WAIT_SECONDS = 60;
     public Channels $channel;
     public Warehouses $warehouse;
     public CompaniesBranches $companiesBranches;
@@ -43,32 +46,55 @@ class UpdateVariantPriceJob extends ProcessWebhookJob
         $maxAttempts = $this->receiver->configuration['max_attempts'] ?? 3;
         $minutesForUpdate = $this->receiver->configuration['minutes_for_update'] ?? 30;
 
-        $app = $this->receiver->app;
         $request = $this->webhookRequest->payload;
+        $sku = $request['sku'];
 
-        $key = 'update_v1_' . $request['sku'] . ':' . $this->receiver->app->getId();
+        $key = 'update_v1_' . $sku . ':' . $this->receiver->app->getId();
         if (isset($request['forgot_cache'])) {
             Cache::forget($key);
         }
 
-        return Cache::remember($key, $minutesForUpdate, function () use ($request, $maxAttempts) {
-            $attempt = 0;
+        // The storefront asks for the same SKU several times at once, and Cache::remember() does not stop the
+        // callers from all running the update: their parallel writes to the variant's files deadlocked.
+        try {
+            return Cache::lock($key . ':lock', static::UPDATE_LOCK_SECONDS)->block(
+                static::UPDATE_LOCK_WAIT_SECONDS,
+                fn () => Cache::remember(
+                    $key,
+                    $minutesForUpdate,
+                    fn () => $this->updateWithRetries($sku, $maxAttempts)
+                )
+            );
+        } catch (LockTimeoutException) {
+            return Cache::get($key) ?? [];
+        }
+    }
 
-            while ($attempt < $maxAttempts) {
-                try {
-                    $result = $this->updateVariant($request['sku']);
+    private function updateWithRetries(string $sku, int $maxAttempts): array
+    {
+        for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
+            try {
+                $result = $this->updateVariant($sku);
 
-                    if (! empty($result)) {
-                        return $result;
-                    }
-                } catch (Throwable $e) {
+                if (! empty($result)) {
+                    return $result;
                 }
-
-                $attempt++;
+            } catch (Throwable) {
             }
+        }
 
-            return [];
-        });
+        return [];
+    }
+
+    /**
+     * @param list<array{url: string, name: string}> $files
+     */
+    private function hasSameFiles(Variants $variant, array $files): bool
+    {
+        $current = $variant->getFiles()->pluck('field_name', 'url')->sortKeys()->all();
+        $incoming = collect($files)->pluck('name', 'url')->sortKeys()->all();
+
+        return $current === $incoming;
     }
 
     protected function updateVariant(string $sku): array
@@ -161,13 +187,11 @@ class UpdateVariantPriceJob extends ProcessWebhookJob
             $variant->set('product_information', $customDict['product_information']);
             $variant->set('feature_bullets', $customDict['feature_bullets']);
 
-            if (! empty($mappedProduct['files'])) {
+            if (! empty($mappedProduct['files']) && ! $this->hasSameFiles($variant, $mappedProduct['files'])) {
                 $variant->deleteFiles();
-                // $files = $mappedProduct['files'];
                 foreach ($mappedProduct['files'] as $file) {
                     $variant->addFileFromUrl($file['url'], $file['name']);
                 }
-                // UpdateFileSystemJob::dispatch($variant, $files);
             }
 
             $variantData = [

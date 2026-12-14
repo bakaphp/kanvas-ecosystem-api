@@ -6,6 +6,8 @@ namespace Kanvas\Connectors\Mercury\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Money;
+use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Support\Carbon;
 use Kanvas\Connectors\Mercury\DataTransferObject\MercuryInvoice;
@@ -17,8 +19,10 @@ use Kanvas\Scribe\Invoices\Actions\CreateInvoiceAction;
 use Kanvas\Scribe\Invoices\Actions\IssueInvoiceAction;
 use Kanvas\Scribe\Invoices\DataTransferObject\Invoice as InvoiceData;
 use Kanvas\Scribe\Invoices\DataTransferObject\InvoiceLine as InvoiceLineData;
+use Kanvas\Scribe\Invoices\Enums\DocumentTypeEnum;
 use Kanvas\Scribe\Invoices\Models\Invoice;
 use Spatie\LaravelData\DataCollection;
+use Throwable;
 
 /**
  * Two jobs, and keeping them apart is the point:
@@ -45,30 +49,82 @@ class PullMercuryInvoicesAction
     {
         $service = $this->invoiceService ?? new MercuryInvoiceService($this->app, $this->company);
 
-        $synced = 0;
-        $imported = 0;
-        $skipped = 0;
+        $counts = ['synced' => 0, 'imported' => 0, 'skipped' => 0];
 
+        // One invoice that cannot be placed must not stop the ones listed after it.
         foreach ($service->list() as $mercuryInvoice) {
-            $ours = $this->findLinkedInvoice($mercuryInvoice->id);
-
-            if ($ours !== null) {
-                $this->syncStatus($ours, $mercuryInvoice);
-                $synced++;
-
-                continue;
+            try {
+                $counts[$this->pull($mercuryInvoice)]++;
+            } catch (Throwable $e) {
+                report($e);
+                $counts['skipped']++;
             }
-
-            if ($this->importMercuryNative($mercuryInvoice) !== null) {
-                $imported++;
-
-                continue;
-            }
-
-            $skipped++;
         }
 
-        return ['synced' => $synced, 'imported' => $imported, 'skipped' => $skipped];
+        return $counts;
+    }
+
+    /**
+     * @return 'synced'|'imported'|'skipped'
+     */
+    private function pull(MercuryInvoice $mercuryInvoice): string
+    {
+        $ours = $this->findLinkedInvoice($mercuryInvoice->id);
+
+        if ($ours === null) {
+            $sameNumber = $this->findBySameNumber($mercuryInvoice);
+
+            if ($sameNumber !== null && ! $this->adopt($sameNumber, $mercuryInvoice)) {
+                return 'skipped';
+            }
+
+            $ours = $sameNumber;
+        }
+
+        if ($ours !== null) {
+            $this->syncStatus($ours, $mercuryInvoice);
+
+            return 'synced';
+        }
+
+        return $this->importMercuryNative($mercuryInvoice) !== null ? 'imported' : 'skipped';
+    }
+
+    /**
+     * Soft-deleted rows included: the number stays taken in the unique index after a delete.
+     */
+    private function findBySameNumber(MercuryInvoice $mercuryInvoice): ?Invoice
+    {
+        if (Str::trimToNull($mercuryInvoice->invoiceNumber) === null) {
+            return null;
+        }
+
+        return Invoice::withTrashed()
+            ->fromApp($this->app)
+            ->fromCompany($this->company)
+            ->where('document_type', DocumentTypeEnum::INVOICE->value)
+            ->where('invoice_number', $mercuryInvoice->invoiceNumber)
+            ->first();
+    }
+
+    /**
+     * Our invoice with the Mercury invoice's number and total, and no other Mercury invoice, is that invoice
+     * (pushed before its link was kept, or typed into both): link it. Anything else is left for a person,
+     * because importing would book the receivable a second time.
+     */
+    private function adopt(Invoice $invoice, MercuryInvoice $mercuryInvoice): bool
+    {
+        $sameInvoice = ! $invoice->is_deleted
+            && Str::trimToNull((string) $invoice->get(CustomFieldEnum::INVOICE_ID->value)) === null
+            && Money::minorUnits($invoice->total_native, 'USD') === Money::minorUnits($mercuryInvoice->amount, 'USD');
+
+        if (! $sameInvoice) {
+            return false;
+        }
+
+        $invoice->set(CustomFieldEnum::INVOICE_ID->value, $mercuryInvoice->id);
+
+        return true;
     }
 
     /**
