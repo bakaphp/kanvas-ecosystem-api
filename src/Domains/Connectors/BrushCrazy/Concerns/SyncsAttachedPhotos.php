@@ -67,10 +67,10 @@ trait SyncsAttachedPhotos
                 continue;
             }
 
-            if (! isset($live[$field . "\0" . $photo['url']])) {
+            if (! isset($live[$field][$photo['url']])) {
                 unset($attached[$field]);
                 $stale = true;
-            } elseif ($this->hasOtherLiveLink($live, (string) $field, $photo['url'])) {
+            } elseif (count($live[$field]) > 1) {
                 if (method_exists($entity, 'disableWorkflows')) {
                     $entity->disableWorkflows();
                 }
@@ -84,7 +84,7 @@ trait SyncsAttachedPhotos
         $mediaIds = fn (array $photos) => array_map(fn (array $photo) => $photo['media_id'], $photos);
 
         if ($mediaIds($attached) == $mediaIds($files)) {
-            // An entry whose link is gone is still dropped from the record.
+            // An entry whose link is gone or was just detached is still dropped from the record.
             if ($stale) {
                 $this->rememberPhotos($entity, $attached);
             }
@@ -122,14 +122,12 @@ trait SyncsAttachedPhotos
                     continue;
                 }
 
-                // Recorded first: if the worker stops before the link is live, the next sync finds
-                // the record's link missing and tries again.
                 $attached[$field] = ['media_id' => $file['media_id'], 'url' => $file['url']];
                 $this->rememberPhotos($entity, $attached);
 
                 $entity->addFileFromUrl($file['url'], (string) $field, $entity->app);
 
-                // Left unrecorded when it did not take, so the next sync tries again.
+                // Dropped from the record when it did not take, so the next sync tries again.
                 if (! $this->hasLivePhoto($entity, (string) $field, $file['url'])
                     && ! $this->reviveDeletedLink($entity, (string) $field, $file['url'])) {
                     unset($attached[$field]);
@@ -177,9 +175,9 @@ trait SyncsAttachedPhotos
     }
 
     /**
-     * Every live link of the entity, keyed "field\0url", read once per sync.
+     * Every live link of the entity, read once per sync.
      *
-     * @return array<string, true>
+     * @return array<string, array<string, true>>  field name => url => true
      */
     protected function livePhotoLinks(Model $entity): array
     {
@@ -189,26 +187,10 @@ trait SyncsAttachedPhotos
             ->where('filesystem_entities.is_deleted', StateEnums::NO->getValue())
             ->get(['filesystem_entities.field_name', 'filesystem.url'])
             ->each(function (FilesystemEntities $link) use (&$links) {
-                $links[$link->field_name . "\0" . $link->url] = true;
+                $links[$link->field_name][$link->url] = true;
             });
 
         return $links;
-    }
-
-    /**
-     * @param  array<string, true>  $live  from livePhotoLinks()
-     */
-    protected function hasOtherLiveLink(array $live, string $field, string $url): bool
-    {
-        foreach (array_keys($live) as $key) {
-            [$linkField, $linkUrl] = explode("\0", $key, 2) + [1 => ''];
-
-            if ($linkField === $field && $linkUrl !== $url) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     protected function hasLivePhoto(Model $entity, string $field, string $url): bool
@@ -267,7 +249,8 @@ trait SyncsAttachedPhotos
     {
         $systemModule = SystemModulesRepository::getByModelName($entity::class, $entity->app);
 
-        return FilesystemEntities::join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
+        return FilesystemEntities::query()
+            ->join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
             ->where('filesystem_entities.entity_id', $entity->getKey())
             ->where('filesystem_entities.system_modules_id', $systemModule->getKey())
             ->where('filesystem.is_deleted', StateEnums::NO->getValue());

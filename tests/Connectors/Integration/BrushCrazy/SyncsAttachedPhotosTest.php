@@ -13,7 +13,6 @@ use Kanvas\Connectors\BrushCrazy\Concerns\SyncsAttachedPhotos;
 use Kanvas\Connectors\BrushCrazy\Enums\CalendarableTypeEnum;
 use Kanvas\Connectors\BrushCrazy\Enums\CustomFieldEnum;
 use Kanvas\Connectors\BrushCrazy\Support\StudioContext;
-use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Models\BaseModel;
 use Kanvas\Event\Themes\Models\ThemeArea;
@@ -229,15 +228,17 @@ final class SyncsAttachedPhotosTest extends TestCase
 
     /** A row written before urls were recorded holds only the media id and must still be read. */
     /**
-     * An upload racing the attach can end up live beside the mirror's photo (here through
-     * duplicate-by-name, which skips the repoint); the next sync leaves only the upload.
+     * An upload racing the attach can end up live beside the mirror's photo; it is moved under
+     * `photo` by hand here, since the app setting that allows it is shared across parallel tests.
      */
     public function testAMirrorPhotoLiveBesideAKanvasUploadIsDetached(): void
     {
         $this->syncer->sync($this->version, $this->photo(101));
-        $this->version->app->set(AppSettingsEnums::FILESYSTEM_ALLOW_DUPLICATE_FILES_BY_NAME->getValue(), true);
         $userUrl = 'https://media.example.com/uploads/' . $this->version->getId() . '/mine.jpg';
-        $this->version->addFileFromUrl($userUrl, 'photo', $this->version->app);
+        $this->version->addFileFromUrl($userUrl, 'upload', $this->version->app);
+        $upload = $this->version->getFileByName('upload');
+        $upload->field_name = 'photo';
+        $upload->saveOrFail();
         $this->assertCount(2, $this->version->getFiles());
 
         $this->syncer->sync($this->version, $this->photo(101));
