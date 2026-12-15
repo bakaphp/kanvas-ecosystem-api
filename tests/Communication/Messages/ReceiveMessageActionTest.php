@@ -105,6 +105,8 @@ final class ReceiveMessageActionTest extends TestCase
         $this->assertSame('fake-whatsapp', $message->messageType->verb);
         $this->assertInstanceOf(Lead::class, $lead);
         $this->assertSame('whatsapp', $lead->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+        $this->assertTrue($lead->isConnectedOnEngage(), 'the customer wrote in');
+        $this->assertFalse($lead->isConnectedOnCrm(), 'which says nothing about the CRM');
         $this->assertTrue(
             Channel::query()
                 ->where('slug', 'lead-channel-' . $lead->getId())

@@ -59,6 +59,7 @@ final class CreateLeadMessageActionTest extends TestCase
         $this->assertTrue($lead->tags()->where('name', 'engaged')->exists());
         $this->assertSame('whatsapp', (string) $lead->get(LeadsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         $this->assertTrue((bool) $lead->get(LeadsConfigurationEnum::IS_ENGAGEMENT->value));
+        $this->assertTrue($lead->isConnectedOnEngage());
     }
 
     /**

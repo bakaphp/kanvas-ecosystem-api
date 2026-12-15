@@ -223,6 +223,7 @@ final class ReceiveMessageAction
 
         if ($this->lead !== null) {
             $this->remember($this->lead, LeadConfigurationEnum::IS_ENGAGEMENT->value, true);
+            $this->lead->markConnectedOnEngage();
         }
 
         // After the lead exists: a stop request is person-wide and every outbound guard reads
