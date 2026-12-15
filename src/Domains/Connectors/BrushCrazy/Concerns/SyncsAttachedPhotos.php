@@ -245,13 +245,27 @@ trait SyncsAttachedPhotos
             return true;
         });
 
-        // The link observer drops the cached `files` only when a link is deleted, and the attach
-        // cleared it before this revival.
-        if ($revived && method_exists($entity, 'clearLightHouseCacheJob')) {
-            $entity->clearLightHouseCacheJob();
+        if ($revived) {
+            $this->refreshAfterRevival($entity);
         }
 
         return $revived;
+    }
+
+    /**
+     * The attach cleared the cached `files` and indexed the entity before this revival, and the link
+     * observer refreshes neither when a link is revived; a photo-only change is never indexed again
+     * by the import, so both run here as AttachFilesystemAction runs them.
+     */
+    protected function refreshAfterRevival(Model $entity): void
+    {
+        if (method_exists($entity, 'clearLightHouseCacheJob')) {
+            $entity->clearLightHouseCacheJob();
+        }
+
+        if (method_exists($entity, 'searchable')) {
+            $entity->shouldBeSearchable() ? $entity->searchable() : $entity->unsearchable();
+        }
     }
 
     /**
