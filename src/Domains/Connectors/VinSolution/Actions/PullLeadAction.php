@@ -113,6 +113,16 @@ class PullLeadAction
 
                 $lead = new SyncLeadByThirdPartyCustomFieldAction($vinLead)->execute();
 
+                // The CRM's own answer, for every company: the block below only runs with AI on. Both
+                // spellings of the key are read in this file; whichever the payload carries wins. Only
+                // the two categories we know are an answer; any other leaves what was said before.
+                $groupStatus = LeadGroupStatusEnum::tryFrom(
+                    strtolower(trim((string) ($currentLead['GroupCategory'] ?? $leadGroupCategory)))
+                );
+                if ($groupStatus !== null) {
+                    $lead->setConnectedOnCrm($groupStatus === LeadGroupStatusEnum::CONTACTED);
+                }
+
                 //set communication channel
                 if ($lead->company->get('ai', false) || $triggerFirstMessage) {
                     $this->setCommunicationChannel(

@@ -260,6 +260,7 @@ class CreateLeadMessageAction
         if (! $this->inbound->isFromMe) {
             $lead->set(LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, 'whatsapp');
             $lead->set(LeadsEnumsConfigurationEnum::IS_ENGAGEMENT->value, true);
+            $lead->markConnectedOnEngage();
 
             return [$lead, false];
         }
