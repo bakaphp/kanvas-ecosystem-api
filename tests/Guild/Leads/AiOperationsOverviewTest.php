@@ -40,7 +40,16 @@ final class AiOperationsOverviewTest extends TestCase
     use CreatesEventLookups;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm', 'social', 'workflow', 'event', 'action_engine', 'intelligence'];
+    protected $connectionsToTransact = [
+        null,
+        'ecosystem',
+        'crm',
+        'social',
+        'workflow',
+        'event',
+        'action_engine',
+        'intelligence',
+    ];
 
     private Apps $kanvasApp;
     private Companies $company;

@@ -15,6 +15,8 @@ final class BusinessHoursTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'ecosystem'];
+
     private Companies $company;
 
     protected function setUp(): void

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Analytics;
 
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Apps\Models\Apps;
@@ -18,6 +19,10 @@ use Tests\TestCase;
  */
 final class AiOperationsQueryTest extends TestCase
 {
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'ecosystem', 'crm'];
+
     private const string RANGE = '$from: Date!, $to: Date!';
 
     public function testTheOverviewResolvesEveryField(): void
