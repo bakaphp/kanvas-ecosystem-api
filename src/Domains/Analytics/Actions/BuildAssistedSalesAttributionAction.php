@@ -58,6 +58,8 @@ class BuildAssistedSalesAttributionAction
         protected readonly AttributionPopulationEnum $population = AttributionPopulationEnum::SOLD,
         protected readonly array $leadTypeIds = [],
         protected readonly bool $withTypeBreakdown = false,
+        protected readonly int $rowsPerPage = self::MAX_LISTED,
+        protected readonly int $rowsPage = 1,
     ) {
     }
 
@@ -95,6 +97,7 @@ class BuildAssistedSalesAttributionAction
             ->fromApp($this->app)
             ->fromCompany($this->company)
             ->notDeleted()
+            ->notTest()
             ->whereBetween(
                 $this->population->dateColumn(),
                 [$this->request->from->copy()->utc(), $this->request->to->copy()->utc()],
@@ -186,8 +189,10 @@ class BuildAssistedSalesAttributionAction
             ];
         }
 
-        $result['lead_rows'] = array_slice($rows, 0, self::MAX_LISTED);
-        $result['lead_rows_truncated'] = $total > self::MAX_LISTED;
+        $offset = (max(1, $this->rowsPage) - 1) * $this->rowsPerPage;
+        $result['lead_rows'] = array_slice($rows, $offset, $this->rowsPerPage);
+        $result['lead_rows_truncated'] = $total > $offset + $this->rowsPerPage;
+        $result['total_rows'] = $total;
         $result['note'] = $note;
 
         return $result;
