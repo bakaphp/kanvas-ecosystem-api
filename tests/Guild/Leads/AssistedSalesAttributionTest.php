@@ -309,6 +309,32 @@ class AssistedSalesAttributionTest extends TestCase
         $this->assertSame(0, $this->attribution()['sold']);
     }
 
+    public function testRowsArePagedAndTestLeadsLeftOut(): void
+    {
+        $sold = [$this->soldLead(), $this->soldLead(), $this->soldLead()];
+        Lead::query()->whereKey($this->soldLead()->getId())->update(['is_test' => true]);
+
+        $page = new BuildAssistedSalesAttributionAction(
+            app: $this->kanvasApp,
+            company: $this->company,
+            request: new AnalyticsRequest(
+                from: Carbon::now()->subDays(29)->startOfDay(),
+                to: Carbon::now()->endOfDay(),
+                bucket: AnalyticsBucketEnum::DAY,
+                timezone: 'UTC',
+            ),
+            rowsPerPage: 2,
+            rowsPage: 2,
+        )->execute();
+
+        $this->assertSame(3, $page['sold']);
+        $this->assertSame(3, $page['total_rows']);
+        // Every lead closed in the same frozen second, so which one lands on page 2 is not fixed.
+        $this->assertCount(1, $page['lead_rows']);
+        $this->assertContains($page['lead_rows'][0]['lead_id'], array_map(fn (Lead $lead) => $lead->getId(), $sold));
+        $this->assertFalse($page['lead_rows_truncated']);
+    }
+
     /**
      * The tool resolves the window in the company timezone; a lead closed minutes ago must be inside
      * it whatever the offset, which only holds when the range is bound in UTC.
