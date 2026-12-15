@@ -62,7 +62,14 @@ class PullAppointmentsAction
         $session = $this->session ?? new SessionTokenService($this->lead->app, $company);
 
         try {
-            $token = $session->getAccessToken();
+            $items = $session->withAccessToken(
+                fn (string $token): array => $client->listAppointments(
+                    $token,
+                    (int) $context->dealerId,
+                    (int) $context->assignedUserId,
+                    (int) $context->customerId
+                )
+            );
         } catch (ValidationException) {
             // A dead session stays dead until its cookies are replaced: warn, don't report every sync.
             Log::warning('VinSolutions appointment sync skipped: session expired', [
@@ -72,13 +79,6 @@ class PullAppointmentsAction
 
             return [];
         }
-
-        $items = $client->listAppointments(
-            $token,
-            (int) $context->dealerId,
-            (int) $context->assignedUserId,
-            (int) $context->customerId
-        );
 
         if ($items === []) {
             return [];

@@ -86,7 +86,7 @@ final class PullAppointmentsActionTest extends TestCase
     public function testSkipsWhenTheStoredSessionIsDead(): void
     {
         $session = Mockery::mock(SessionTokenService::class);
-        $session->shouldReceive('getAccessToken')
+        $session->shouldReceive('withAccessToken')
             ->andThrow(new ValidationException('VinSolutions session is not authenticated'));
 
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(), $session);

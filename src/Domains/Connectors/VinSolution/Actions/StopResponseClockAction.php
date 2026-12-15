@@ -41,31 +41,31 @@ class StopResponseClockAction
 
         $client = $this->client ?? new PhoneCallClient();
         $session = $this->session ?? new SessionTokenService($this->lead->app, $this->lead->company);
-        $accessToken = $session->getAccessToken();
+        $session->withAccessToken(function (string $accessToken) use ($client, $context): void {
+            $draft = $client->getDraft(
+                $accessToken,
+                (int) $context->dealerId,
+                (int) $context->customerId,
+                (int) $context->leadId
+            );
+            $phone = $draft['PhoneNumbers'][0] ?? null;
 
-        $draft = $client->getDraft(
-            $accessToken,
-            (int) $context->dealerId,
-            (int) $context->customerId,
-            (int) $context->leadId
-        );
-        $phone = $draft['PhoneNumbers'][0] ?? null;
-
-        // Everything the draft does not carry is a field the Log Call window adds on Save.
-        $client->logCall($accessToken, [
-            ...$draft,
-            'Type' => self::OUTBOUND,
-            'TypeSelected' => true,
-            'NumberDialedCode' => 'A',
-            'NumberDialed' => $phone['Number'] ?? null,
-            'SelectedPhoneType' => $phone['Type'] ?? null,
-            'CustomerContactedCode' => self::NOT_CONTACTED,
-            'Note' => $this->note ?? $this->defaultNote(),
-            'CompleteTask' => true,
-            'AutoLeadMessageID' => null,
-            'IsReadOnly' => false,
-            'DialingInProgress' => false,
-        ]);
+            // Everything the draft does not carry is a field the Log Call window adds on Save.
+            $client->logCall($accessToken, [
+                ...$draft,
+                'Type' => self::OUTBOUND,
+                'TypeSelected' => true,
+                'NumberDialedCode' => 'A',
+                'NumberDialed' => $phone['Number'] ?? null,
+                'SelectedPhoneType' => $phone['Type'] ?? null,
+                'CustomerContactedCode' => self::NOT_CONTACTED,
+                'Note' => $this->note ?? $this->defaultNote(),
+                'CompleteTask' => true,
+                'AutoLeadMessageID' => null,
+                'IsReadOnly' => false,
+                'DialingInProgress' => false,
+            ]);
+        });
 
         $stoppedAt = now()->toDateTimeString();
         $this->lead->set(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value, $stoppedAt);
