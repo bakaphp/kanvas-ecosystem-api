@@ -49,7 +49,10 @@ trait SyncsAttachedPhotos
      * reads `files` without filtering on it, and renaming would orphan every photo already attached.
      *
      * The record is checked against the live links: one whose link is gone is attached again, so a
-     * lost link cannot keep a photo off the site for good.
+     * lost link cannot keep a photo off the site for good. A photo is recorded before its link is
+     * made or revived, so a worker that stops in between leaves a record the next sync checks, never
+     * a live link the mirror does not know it owns. A recorded photo that ended up live next to a
+     * Kanvas upload under the same field (an upload racing the attach) is detached, so Kanvas wins.
      *
      * @param  array<string, array{media_id: int, url: string}>  $files  field name => photo
      */
@@ -60,7 +63,19 @@ trait SyncsAttachedPhotos
         $stale = false;
 
         foreach ($attached as $field => $photo) {
-            if ($photo['url'] !== null && ! isset($live[$field . "\0" . $photo['url']])) {
+            if ($photo['url'] === null) {
+                continue;
+            }
+
+            if (! isset($live[$field . "\0" . $photo['url']])) {
+                unset($attached[$field]);
+                $stale = true;
+            } elseif ($this->hasOtherLiveLink($live, (string) $field, $photo['url'])) {
+                if (method_exists($entity, 'disableWorkflows')) {
+                    $entity->disableWorkflows();
+                }
+
+                $this->detachPhoto($entity, (string) $field, $photo['url']);
                 unset($attached[$field]);
                 $stale = true;
             }
@@ -107,15 +122,18 @@ trait SyncsAttachedPhotos
                     continue;
                 }
 
+                // Recorded first: if the worker stops before the link is live, the next sync finds
+                // the record's link missing and tries again.
+                $attached[$field] = ['media_id' => $file['media_id'], 'url' => $file['url']];
+                $this->rememberPhotos($entity, $attached);
+
                 $entity->addFileFromUrl($file['url'], (string) $field, $entity->app);
 
                 // Left unrecorded when it did not take, so the next sync tries again.
                 if (! $this->hasLivePhoto($entity, (string) $field, $file['url'])
                     && ! $this->reviveDeletedLink($entity, (string) $field, $file['url'])) {
-                    continue;
+                    unset($attached[$field]);
                 }
-
-                $attached[$field] = ['media_id' => $file['media_id'], 'url' => $file['url']];
             }
         } finally {
             $this->rememberPhotos($entity, $attached);
@@ -177,6 +195,22 @@ trait SyncsAttachedPhotos
         return $links;
     }
 
+    /**
+     * @param  array<string, true>  $live  from livePhotoLinks()
+     */
+    protected function hasOtherLiveLink(array $live, string $field, string $url): bool
+    {
+        foreach (array_keys($live) as $key) {
+            [$linkField, $linkUrl] = explode("\0", $key, 2) + [1 => ''];
+
+            if ($linkField === $field && $linkUrl !== $url) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     protected function hasLivePhoto(Model $entity, string $field, string $url): bool
     {
         return FilesystemEntitiesRepository::getFileFromEntityByNameBuilder($entity, $field)
@@ -190,7 +224,9 @@ trait SyncsAttachedPhotos
      * link) would stay off the site. The link is revived here instead.
      *
      * Kanvas still wins the field: an upload made since the earlier check is looked for again in the
-     * transaction that revives, so the two are never live together.
+     * transaction that revives. AttachFilesystemAction takes no lock this could share, so an upload
+     * landing after that check can still end up live beside the revived link; the next sync sees
+     * both and detaches the mirror's.
      */
     protected function reviveDeletedLink(Model $entity, string $field, string $url): bool
     {
