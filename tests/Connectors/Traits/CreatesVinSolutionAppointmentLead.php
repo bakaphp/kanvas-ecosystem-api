@@ -61,7 +61,7 @@ trait CreatesVinSolutionAppointmentLead
     protected function vinSolutionSessionReturning(string $token = 'token-xyz'): SessionTokenService
     {
         $session = Mockery::mock(SessionTokenService::class);
-        $session->shouldReceive('getAccessToken')->andReturn($token);
+        $session->shouldReceive('withAccessToken')->andReturnUsing(fn (callable $call) => $call($token));
 
         return $session;
     }
