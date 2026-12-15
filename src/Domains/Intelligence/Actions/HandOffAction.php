@@ -77,6 +77,10 @@ class HandOffAction
         }
 
         $leadOwner = $this->getLeadOwner();
+        LeadHandOffNotification::query()
+            ->where('leads_id', $this->lead->getKey())
+            ->where('sequence', $claimedSequence)
+            ->update(['assigned_users_id' => $leadOwner->getKey()]);
         $handOffUserRole = $this->getHandOffUserRole($handOffType);
 
         $this->fireHandOffWorkflow($handOffType);
@@ -399,6 +403,8 @@ class HandOffAction
                 'leads_id' => $this->lead->getKey(),
                 'sequence' => $sequence,
                 'handoff_type' => $handOffType->value,
+                'reason' => Str::trimToNull($this->params['reason_code'] ?? null),
+                'summary' => Str::trimToNull($this->params['conversation_summary'] ?? null),
                 'created_at' => now(),
             ]);
 

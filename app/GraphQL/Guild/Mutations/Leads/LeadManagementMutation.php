@@ -152,6 +152,22 @@ class LeadManagementMutation
         return $lead->firstOrFail()->restoreRecord();
     }
 
+    public function markAsTest(mixed $root, array $req): ModelsLead
+    {
+        $user = auth()->user();
+        $lead = $this->getLeadById(
+            (int) $req['id'],
+            $user,
+            $user->getCurrentBranch(),
+            app(Apps::class)
+        );
+
+        $lead->is_test = (bool) $req['is_test'];
+        $lead->saveOrFail();
+
+        return $lead;
+    }
+
     public function attachFile(mixed $root, array $request): ModelsLead
     {
         $app = app(Apps::class);

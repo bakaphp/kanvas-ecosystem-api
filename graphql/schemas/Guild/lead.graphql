@@ -19,6 +19,7 @@ type Lead {
     phone: String
     description: String
     reason_lost: String
+    is_test: Boolean!
     pipeline: LeadPipeline @belongsTo(relation: "pipeline")
     stage: LeadPipelineStage @belongsTo(relation: "stage")
     participants: [LeadsParticipants!]! @hasMany(relation: "participants")
@@ -212,6 +213,12 @@ extend type Mutation @guard {
     restoreLead(id: ID!): Boolean
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\LeadManagementMutation@restore"
+        )
+    "Flags a lead as test data so it drops out of every AI operations metric."
+    markLeadAsTest(id: ID!, is_test: Boolean!): Lead!
+        @guardByAdmin
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\LeadManagementMutation@markAsTest"
         )
     addLeadParticipant(input: LeadsParticipantsInput!): Boolean!
         @field(

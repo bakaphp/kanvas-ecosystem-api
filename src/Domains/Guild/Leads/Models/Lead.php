@@ -130,6 +130,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     {
         return [
             'closed_at' => 'datetime',
+            'is_test' => 'boolean',
         ];
     }
 
@@ -408,6 +409,11 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function isOpen(): bool
     {
         return $this->hasOpenLeadStatus();
+    }
+
+    public function scopeNotTest(Builder $query): Builder
+    {
+        return $query->where('leads.is_test', false);
     }
 
     public function scopeIsOpen(Builder $query, CompanyInterface|CompanyScope|null $company = null): Builder
