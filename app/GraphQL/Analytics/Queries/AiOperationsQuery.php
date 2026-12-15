@@ -110,6 +110,7 @@ class AiOperationsQuery
         $perPage = max(1, min(100, (int) ($args['first'] ?? 25)));
         $page = array_slice($handoffs, (max(1, (int) ($args['page'] ?? 1)) - 1) * $perPage, $perPage, true);
 
+        $leads = Lead::query()->whereIn('id', array_keys($page) ?: [0])->get()->keyBy('id');
         $assignees = Users::query()
             ->whereIn('id', array_filter(array_column($page, 'assigned_users_id')) ?: [0])
             ->get()
@@ -118,7 +119,7 @@ class AiOperationsQuery
         $rows = [];
         foreach ($page as $leadId => $row) {
             $rows[] = [
-                'lead' => $cohorts->lead($leadId),
+                'lead' => $leads[$leadId],
                 'handoff_type' => $row['handoff_type'],
                 'handed_off_at' => $row['at'],
                 'notifications_sent' => $row['notifications_sent'],

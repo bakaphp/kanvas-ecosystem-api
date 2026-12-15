@@ -14,6 +14,7 @@ use Kanvas\Analytics\DataTransferObject\AnalyticsRequest;
 use Kanvas\Analytics\Enums\AiOperationsMetricEnum;
 use Kanvas\Analytics\Enums\AiOperationsSegmentEnum;
 use Kanvas\Analytics\Enums\AnalyticsBucketEnum;
+use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Companies\Enums\ConfigurationEnum;
@@ -152,6 +153,27 @@ final class AiOperationsOverviewTest extends TestCase
         $this->assertArrayNotHasKey($theirs->getId(), $worked);
         $this->assertArrayNotHasKey($this->leads['G']->getId(), $worked, 'G is a test lead');
         $this->assertCount(4, $worked);
+    }
+
+    public function testAnAppKeyNeverWidensTheLeadsToAnotherCompany(): void
+    {
+        $other = Companies::factory()->create(['users_id' => $this->rep->getId()]);
+        $other->associateApp($this->kanvasApp);
+        $theirs = $this->lead('2026-12-15 14:00:00', $other);
+        $this->send($theirs, $this->sms, '2026-12-15 15:00:00', $other);
+
+        app()->instance(AppKey::class, $this->kanvasApp->keys()->first());
+
+        try {
+            $worked = $this->cohorts()->worked();
+            $tests = $this->cohorts()->testLeads();
+        } finally {
+            app()->forgetInstance(AppKey::class);
+        }
+
+        $this->assertArrayNotHasKey($theirs->getId(), $worked);
+        $this->assertCount(4, $worked);
+        $this->assertCount(1, $tests);
     }
 
     public function testTheOwnerFilterNarrowsEveryNumber(): void

@@ -39,7 +39,6 @@ use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
 final class AiOperationsCohorts
 {
     public const string LEDGER_STARTS = '2026-10-13';
-    public const string RECORDING_STARTS = '2026-12-15';
 
     private const int CHUNK = 2000;
 
@@ -70,7 +69,8 @@ final class AiOperationsCohorts
     {
         return Lead::query()
             ->fromApp($this->app)
-            ->fromCompany($this->company)
+            // The id: a model under an app key with no branch widens to every company.
+            ->fromCompany($this->company->getId())
             ->notDeleted()
             ->notTest()
             ->when($this->ownerId !== null, fn (Builder $q) => $q->where('leads.leads_owner_id', $this->ownerId))
@@ -102,6 +102,14 @@ final class AiOperationsCohorts
         $this->hours ??= new BusinessHours($this->company, $this->request->timezone);
 
         return $this->hours->hasSchedule() ? $this->hours : null;
+    }
+
+    /**
+     * The day `events.booked_by_ai` and the handoff reason columns went live; set at release.
+     */
+    public static function recordingStarts(): string
+    {
+        return (string) config('kanvas.ai_operations.recorded_from');
     }
 
     public function startsBefore(string $date): bool
@@ -160,6 +168,12 @@ final class AiOperationsCohorts
                 ->where('apps_id', $this->app->getId())
                 ->where('companies_id', $this->company->getId())
                 ->where('is_deleted', 0)
+                // No index on message_id: the tenant + created_at index narrows it first. A delivery is
+                // made at the send, so a day either side of the range holds every one of these.
+                ->whereBetween('created_at', [
+                    $this->range()[0]->copy()->subDay(),
+                    $this->range()[1]->copy()->addDay(),
+                ])
                 ->whereIn('message_id', $chunk)
                 ->get(['message_id', 'status', 'delivered_at', 'opened_at', 'bounced_at']);
 
@@ -395,7 +409,7 @@ final class AiOperationsCohorts
         return $this->createdInRange(
             Lead::query()
                 ->fromApp($this->app)
-                ->fromCompany($this->company)
+                ->fromCompany($this->company->getId())
                 ->notDeleted()
                 ->where('leads.is_test', true)
                 ->when($this->ownerId !== null, fn (Builder $q) => $q->where('leads.leads_owner_id', $this->ownerId))
@@ -419,7 +433,7 @@ final class AiOperationsCohorts
         foreach (array_chunk($missing, self::CHUNK) as $chunk) {
             $this->leadScope()
                 ->whereIn('leads.id', $chunk)
-                ->with(['source:id,name'])
+                ->with(['source'])
                 ->get(['id', 'people_id', 'title', 'leads_owner_id', 'leads_sources_id', 'created_at', 'closed_at'])
                 ->each(function (Lead $lead): void {
                     $this->leads[(int) $lead->getId()] = $lead;
@@ -482,7 +496,7 @@ final class AiOperationsCohorts
 
         $linked = [];
         foreach ($messages->pluck('id')->chunk(self::CHUNK) as $chunk) {
-            DB::connection((new Message())->getConnectionName())
+            DB::connection(new Message()->getConnectionName())
                 ->table('app_module_message')
                 ->where('system_modules', Lead::class)
                 ->whereIn('message_id', $chunk->all())

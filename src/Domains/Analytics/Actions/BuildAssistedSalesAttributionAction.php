@@ -95,7 +95,8 @@ class BuildAssistedSalesAttributionAction
     {
         $query = Lead::query()
             ->fromApp($this->app)
-            ->fromCompany($this->company)
+            // The id: a model under an app key with no branch widens to every company.
+            ->fromCompany($this->company->getId())
             ->notDeleted()
             ->notTest()
             ->whereBetween(
@@ -320,7 +321,8 @@ class BuildAssistedSalesAttributionAction
     {
         $engagements = Engagement::query()
             ->fromApp($this->app)
-            ->fromCompany($this->company)
+            // The id: a model under an app key with no branch widens to every company.
+            ->fromCompany($this->company->getId())
             ->notDeleted()
             ->whereIn('leads_id', $leads->pluck('id')->all())
             ->with(['stage:id,slug', 'companyAction:id,actions_id', 'companyAction.action:id,slug'])

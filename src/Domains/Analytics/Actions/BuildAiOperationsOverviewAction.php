@@ -170,14 +170,14 @@ class BuildAiOperationsOverviewAction
      */
     private function appointments(array $appointments): array
     {
-        if ($this->cohorts->endsBefore(AiOperationsCohorts::RECORDING_STARTS)) {
-            $none = self::unknown('AI bookings are recorded from ' . AiOperationsCohorts::RECORDING_STARTS . '.');
+        if ($this->cohorts->endsBefore(AiOperationsCohorts::recordingStarts())) {
+            $none = self::unknown('AI bookings are recorded from ' . AiOperationsCohorts::recordingStarts() . '.');
 
             return ['total' => $none, 'during_hours' => $none, 'after_hours' => $none];
         }
 
-        $reason = $this->cohorts->startsBefore(AiOperationsCohorts::RECORDING_STARTS)
-            ? 'Counted from ' . AiOperationsCohorts::RECORDING_STARTS . '; earlier AI bookings were not recorded.'
+        $reason = $this->cohorts->startsBefore(AiOperationsCohorts::recordingStarts())
+            ? 'Counted from ' . AiOperationsCohorts::recordingStarts() . '; earlier AI bookings were not recorded.'
             : null;
 
         $split = $this->hoursSplit($appointments);
@@ -282,8 +282,12 @@ class BuildAiOperationsOverviewAction
      * @param list<array{lead_id: int, at: Carbon, during_hours: bool|null}> $appointments
      * @return list<array<string, mixed>>
      */
-    private function bySource(array $worked, array $engaged, array $handoffs, array $appointments): array
-    {
+    private function bySource(
+        array $worked,
+        array $engaged,
+        array $handoffs,
+        array $appointments
+    ): array {
         $c = $this->cohorts;
         $incoming = array_keys($c->incoming());
         $c->loadLeads($incoming);
