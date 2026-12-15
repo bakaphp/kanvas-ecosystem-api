@@ -234,6 +234,7 @@ extend type Query @guard {
         where: _
             @whereConditions(
                 columns: [
+                    "id"
                     "order_number"
                     "order_type"
                     "status"
