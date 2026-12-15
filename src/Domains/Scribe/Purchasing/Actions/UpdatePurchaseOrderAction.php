@@ -44,6 +44,15 @@ class UpdatePurchaseOrderAction
                 );
             }
 
+            $firstAttachment = $this->data->changes('sales_order_id') && $order->sales_order_id === null;
+
+            if ($firstAttachment || $this->data->changes('lines')) {
+                $this->assertSaleStillOpen(
+                    $order->sales_order_id !== null ? (int) $order->sales_order_id : $this->data->sales_order?->getId(),
+                    $this->data->changes('lines') ? $this->data->lines : []
+                );
+            }
+
             $order->forceFill($this->data->sent([
                 'currency' => $this->data->currency,
                 'order_date' => $this->data->order_date,

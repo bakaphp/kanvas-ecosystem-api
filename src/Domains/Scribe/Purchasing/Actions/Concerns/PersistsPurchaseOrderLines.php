@@ -8,6 +8,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrder as PurchaseOrderData;
 use Kanvas\Scribe\Purchasing\DataTransferObject\PurchaseOrderLine as PurchaseOrderLineData;
 use Kanvas\Scribe\Purchasing\Models\PurchaseOrder;
+use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 
 trait PersistsPurchaseOrderLines
 {
@@ -40,6 +41,31 @@ trait PersistsPurchaseOrderLines
             $data->lines
         ));
         $order->saveOrFail();
+    }
+
+    /**
+     * Re-reads the sale under its own row lock, so a cancellation or a removed line that committed after the DTO was
+     * built is caught.
+     *
+     * @param list<PurchaseOrderLineData> $lines
+     */
+    private function assertSaleStillOpen(?int $saleId, array $lines = []): void
+    {
+        if ($saleId === null) {
+            return;
+        }
+
+        $sale = SalesOrder::query()->whereKey($saleId)->lockForUpdate()->firstOrFail();
+        PurchaseOrderData::assertOpen($sale);
+
+        $linked = array_unique(array_filter(array_map(
+            static fn (PurchaseOrderLineData $line): ?int => $line->sales_order_line_id,
+            $lines
+        )));
+
+        if ($linked !== [] && $sale->lines()->whereIn('id', $linked)->count() !== count($linked)) {
+            throw new ValidationException('A line names a sales order line that is not on the sales order.');
+        }
     }
 
     private function assertLines(PurchaseOrderData $data): void

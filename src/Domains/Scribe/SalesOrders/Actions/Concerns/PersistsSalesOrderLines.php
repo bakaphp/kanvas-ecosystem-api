@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\SalesOrders\Actions\Concerns;
 
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderLine;
 use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrder as SalesOrderData;
 use Kanvas\Scribe\SalesOrders\DataTransferObject\SalesOrderLine as SalesOrderLineData;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
@@ -16,6 +17,8 @@ trait PersistsSalesOrderLines
      */
     private function persistLines(SalesOrder $order, SalesOrderData $data): void
     {
+        PurchaseOrderLine::assertSaleLinesFree(array_map('intval', $order->lines()->pluck('id')->all()));
+
         $order->lines()->delete();
 
         foreach (array_values($data->lines) as $index => $line) {
