@@ -125,7 +125,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     {
         return [
             'closed_at' => 'datetime',
-            'is_test' => 'boolean',
         ];
     }
 
@@ -276,6 +275,15 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
      * Without this, Eloquent sends integer bindings against a char column,
      * which prevents MySQL from using indexes (full table scan on 400k rows).
      */
+    /**
+     * A lead created in this request has no `is_test` attribute until it is re-read, and the
+     * GraphQL field is non-null.
+     */
+    public function getIsTestAttribute(mixed $value): bool
+    {
+        return (bool) $value;
+    }
+
     public function getStringIdAttribute(): string
     {
         return (string) $this->id;

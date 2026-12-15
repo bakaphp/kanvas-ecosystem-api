@@ -410,6 +410,33 @@ final class CommunicationReportsTest extends TestCase
         $this->assertNull($campaign['recipients']['data'][0]['delivery']);
     }
 
+    public function testSendsAreNarrowedToWhoTheyWereRecordedAsComingFrom(): void
+    {
+        $person = $this->personWithCellphone('+18095550616');
+        $byRep = $this->communication()
+            ->send($person, 'From the rep', channels: ['sms'], from: Sender::user(auth()->user()))
+            ->delivery(ChannelTypeEnum::SMS);
+        $byRep->forceFill(['created_at' => Carbon::parse('2031-03-10 12:00:00')])->saveOrFail();
+        $this->sendOn($person, '2031-03-10 12:00:00');
+
+        $query = '
+            query ($people: ID, $sender: String) {
+                communicationDeliveries(people_id: $people, sender_type: $sender) { data { id } }
+                communicationStats(people_id: $people, sender_type: $sender, from: "2031-03-01", to: "2031-03-31") { total }
+            }';
+
+        $rep = $this->graphQL($query, ['people' => $person->getId(), 'sender' => 'user'])->assertSuccessful();
+        $this->assertSame([(string) $byRep->getId()], array_column($rep->json('data.communicationDeliveries.data'), 'id'));
+        $this->assertSame(1, $rep->json('data.communicationStats.total'));
+
+        $ai = $this->graphQL($query, ['people' => $person->getId(), 'sender' => 'agent'])->assertSuccessful();
+        $this->assertSame([], $ai->json('data.communicationDeliveries.data'));
+        $this->assertSame(0, $ai->json('data.communicationStats.total'));
+
+        $this->graphQL($query, ['people' => $person->getId(), 'sender' => 'robot'])
+            ->assertGraphQLErrorMessage('Unknown sender_type robot. Use agent or user.');
+    }
+
     public function testTheBackfillRebuildsOutcomesAndCampaignsFromWhatIsStored(): void
     {
         $person = $this->personWithCellphone('+18095550609');

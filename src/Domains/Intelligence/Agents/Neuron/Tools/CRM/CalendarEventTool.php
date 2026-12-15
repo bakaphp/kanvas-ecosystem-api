@@ -329,7 +329,6 @@ class CalendarEventTool extends Tool
                             ],
                         ]
                     )->execute();
-                    $event->forceFill(['booked_by_ai' => true])->saveQuietly();
                 } catch (ValidationException $e) {
                     return $this->withOutcome(ToolOutcomeEnum::INVALID_ARGS, [
                         'status' => 'error',
@@ -343,6 +342,13 @@ class CalendarEventTool extends Tool
                         'message' => 'Failed to create event: ' . $e->getMessage(),
                         'hint' => 'The Event domain may need default Theme/ThemeArea/EventStatus/EventType/EventCategory/EventClass rows configured for this company.',
                     ]);
+                }
+
+                // Outside the booking's try: the event exists, so a failed stamp must not tell the agent to book again.
+                try {
+                    $event->forceFill(['booked_by_ai' => true])->saveQuietly();
+                } catch (Throwable $e) {
+                    report($e);
                 }
 
                 return $this->appointmentSaved([
