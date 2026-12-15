@@ -188,6 +188,34 @@ final class SyncsAttachedPhotosTest extends TestCase
         $this->assertSame(['photo' => 101], $this->attachedMedia());
     }
 
+    /** The record alone must not keep a photo off the site once its link is gone. */
+    public function testAPhotoWhoseLinkWasLostIsAttachedAgain(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $this->version->getFileByName('photo')->softDelete();
+
+        $this->syncer->sync($this->version, $this->photo(101));
+
+        $this->assertSame($this->photo(101)['photo']['url'], $this->version->getFileByName('photo')?->url);
+        $this->assertSame(['photo' => 101], $this->attachedMedia());
+    }
+
+    /**
+     * The newest photo removed at the source brings the earlier one back. Its link was soft-deleted
+     * when it was replaced, and AttachFilesystemAction finds that row but does not save it revived.
+     */
+    public function testAnEarlierPhotoComesBackWhenTheNewerOneIsRemoved(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $this->syncer->sync($this->version, $this->photo(102));
+
+        $this->syncer->sync($this->version, $this->photo(101));
+
+        $this->assertSame($this->photo(101)['photo']['url'], $this->version->getFileByName('photo')?->url);
+        $this->assertCount(1, $this->version->getFiles());
+        $this->assertSame(['photo' => 101], $this->attachedMedia());
+    }
+
     /** A row written before urls were recorded holds only the media id and must still be read. */
     public function testALegacyMediaIdOnlyEntryIsNotReattached(): void
     {

@@ -5,12 +5,15 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\BrushCrazy\Concerns;
 
 use Baka\Contracts\AppInterface;
+use Baka\Enums\StateEnums;
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Connectors\BrushCrazy\Enums\ConfigurationEnum;
 use Kanvas\Connectors\BrushCrazy\Enums\CustomFieldEnum;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
+use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 
 /**
  * For any model with HasFilesystemTrait and custom fields (Event themes and versions, Inventory
@@ -44,11 +47,21 @@ trait SyncsAttachedPhotos
      * mirror's photo is attached once the Kanvas one is gone. The field name stays `photo`: the site
      * reads `files` without filtering on it, and renaming would orphan every photo already attached.
      *
+     * The record is checked against the live links: one whose link is gone is attached again, so a
+     * lost link cannot keep a photo off the site for good.
+     *
      * @param  array<string, array{media_id: int, url: string}>  $files  field name => photo
      */
     protected function syncPhotos(Model $entity, array $files): void
     {
         $attached = $this->attachedPhotos($entity);
+        $live = $this->livePhotoLinks($entity);
+
+        foreach ($attached as $field => $photo) {
+            if ($photo['url'] !== null && ! isset($live[$field . "\0" . $photo['url']])) {
+                unset($attached[$field]);
+            }
+        }
 
         $mediaIds = fn (array $photos) => array_map(fn (array $photo) => $photo['media_id'], $photos);
 
@@ -87,6 +100,13 @@ trait SyncsAttachedPhotos
                 }
 
                 $entity->addFileFromUrl($file['url'], (string) $field, $entity->app);
+
+                // Left unrecorded when it did not take, so the next sync tries again.
+                if (! $this->hasLivePhoto($entity, (string) $field, $file['url'])
+                    && ! $this->reviveDeletedLink($entity, (string) $field, $file['url'])) {
+                    continue;
+                }
+
                 $attached[$field] = ['media_id' => $file['media_id'], 'url' => $file['url']];
             }
         } finally {
@@ -128,6 +148,71 @@ trait SyncsAttachedPhotos
         return FilesystemEntitiesRepository::getFileFromEntityByNameBuilder($entity, $field)
             ->where('filesystem.url', '!=', $url)
             ->exists();
+    }
+
+    /**
+     * Every live link of the entity, keyed "field\0url", read once per sync.
+     *
+     * @return array<string, true>
+     */
+    protected function livePhotoLinks(Model $entity): array
+    {
+        $links = [];
+
+        $this->linksOf($entity)
+            ->where('filesystem_entities.is_deleted', StateEnums::NO->getValue())
+            ->get(['filesystem_entities.field_name', 'filesystem.url'])
+            ->each(function (FilesystemEntities $link) use (&$links) {
+                $links[$link->field_name . "\0" . $link->url] = true;
+            });
+
+        return $links;
+    }
+
+    protected function hasLivePhoto(Model $entity, string $field, string $url): bool
+    {
+        return FilesystemEntitiesRepository::getFileFromEntityByNameBuilder($entity, $field)
+            ->where('filesystem.url', $url)
+            ->exists();
+    }
+
+    /**
+     * AttachFilesystemAction reuses a soft-deleted link to the same file but returns it without
+     * saving it revived, so a photo that comes back (the newer one removed at the source, a lost
+     * link) would stay off the site. The link is revived here instead.
+     */
+    protected function reviveDeletedLink(Model $entity, string $field, string $url): bool
+    {
+        $link = $this->linksOf($entity)
+            ->where('filesystem_entities.is_deleted', StateEnums::YES->getValue())
+            ->where('filesystem.url', $url)
+            ->orderByDesc('filesystem_entities.id')
+            ->first(['filesystem_entities.*']);
+
+        if ($link === null) {
+            return false;
+        }
+
+        $link->is_deleted = StateEnums::NO->getValue();
+        $link->field_name = $field;
+        $link->saveOrFail();
+
+        return true;
+    }
+
+    /**
+     * The entity's links joined to their live files, deleted links included.
+     *
+     * @return Builder<FilesystemEntities>
+     */
+    protected function linksOf(Model $entity): Builder
+    {
+        $systemModule = SystemModulesRepository::getByModelName($entity::class, $entity->app);
+
+        return FilesystemEntities::join('filesystem', 'filesystem.id', '=', 'filesystem_entities.filesystem_id')
+            ->where('filesystem_entities.entity_id', $entity->getKey())
+            ->where('filesystem_entities.system_modules_id', $systemModule->getKey())
+            ->where('filesystem.is_deleted', StateEnums::NO->getValue());
     }
 
     protected function detachPhoto(Model $entity, string $field, ?string $url): void
