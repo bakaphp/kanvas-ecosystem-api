@@ -16,7 +16,7 @@ use NeuronAI\Tools\ToolProperty;
 use Override;
 
 /**
- * Lists OPEN leads (status < 2) with little recent movement so the agent can propose who to
+ * Lists open leads (named open status) with little recent movement so the agent can propose who to
  * follow up on. "Movement" is proxied by leads.updated_at — the last time the lead record itself
  * changed (edit, disposition, stage move). The last follow-up touch and its count are surfaced per
  * lead so the agent can tell "no update in 12 days AND we never followed up" from "old update but
@@ -34,7 +34,10 @@ class ListStaleLeadsTool extends Tool
         . 'can summarize who needs a follow-up. Returns each lead\'s contact, owner, pipeline stage, days '
         . 'since last update, follow-up count and last follow-up date, and whether it was handed off to a '
         . 'human. Use this for "which leads are cold", "who should I follow up with", or "open leads with '
-        . 'no movement". Filter by owner name/email to scope to one rep\'s pipeline.';
+        . 'no movement". Filter by owner name/email to scope to one rep\'s pipeline. Leads idle longer than '
+        . 'max_idle_days (default 90) are left out as abandoned; raise it only when asked for older leads.';
+
+    private const int DEFAULT_MAX_IDLE_DAYS = 90;
 
     /**
      * @return array<int, ToolProperty>
@@ -47,6 +50,13 @@ class ListStaleLeadsTool extends Tool
                 name: 'idle_days',
                 type: PropertyType::INTEGER,
                 description: 'Only include leads with no update in at least this many days. Defaults to 7.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'max_idle_days',
+                type: PropertyType::INTEGER,
+                description: 'Leave out leads with no update in more than this many days (long-abandoned leads). '
+                    . 'Defaults to 90. Raise it when the user asks for older leads.',
                 required: false,
             ),
             new ToolProperty(
@@ -73,14 +83,18 @@ class ListStaleLeadsTool extends Tool
         ?string $owner = null,
         ?int $limit = null,
         ?int $tenant_company_id = null,
+        ?int $max_idle_days = null,
     ): array {
         if (($refusal = $this->narrowReadScope($tenant_company_id)) !== null) {
             return $refusal;
         }
 
         $idleDays = max(0, $idle_days ?? 7);
+        $maxIdleDays = max($idleDays, $max_idle_days ?? self::DEFAULT_MAX_IDLE_DAYS);
         $limit = max(1, min(100, $limit ?? 25));
-        $cutoff = Carbon::now()->subDays($idleDays);
+        $now = Carbon::now();
+        $cutoff = $now->copy()->subDays($idleDays);
+        $oldest = $now->copy()->subDays($maxIdleDays);
 
         $scope = $this->auditedReadScope();
 
@@ -89,7 +103,7 @@ class ListStaleLeadsTool extends Tool
             ->fromCompany($scope)
             ->notDeleted()
             ->hasOpenLeadStatus($scope)
-            ->where('updated_at', '<=', $cutoff)
+            ->whereBetween('updated_at', [$oldest, $cutoff])
             ->when($owner !== null && $owner !== '', function ($q) use ($owner): void {
                 // owner is a Users relation on the `ecosystem` connection — resolve ids first
                 // instead of whereHas(), which would try to join `users` on the `crm` connection.
@@ -108,11 +122,10 @@ class ListStaleLeadsTool extends Tool
             ->limit($limit)
             ->get();
 
-        $now = Carbon::now();
-
         return [
             'count' => $leads->count(),
             'idle_days_threshold' => $idleDays,
+            'max_idle_days' => $maxIdleDays,
             'leads' => $leads->map(function (Lead $lead) use ($now): array {
                 $lastFollowUp = $lead->getFollowUpLastAt();
 
