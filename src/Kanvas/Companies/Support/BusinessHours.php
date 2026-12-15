@@ -77,11 +77,7 @@ final class BusinessHours
     {
         $local = $this->local($at);
 
-        if ($honourHolidays && $this->holidayOn($local)['is_observed_holiday']) {
-            return false;
-        }
-
-        if (! $this->isWorkingDay($local)) {
+        if (! $this->isWorkingDay($local) || ($honourHolidays && $this->holidayOn($local)['is_observed_holiday'])) {
             return false;
         }
 
@@ -120,8 +116,9 @@ final class BusinessHours
     }
 
     /**
+     * `is_observed_holiday` means the company is closed for it.
+     *
      * @return array{is_holiday: bool, is_observed_holiday: bool, holiday_name: string|null}
-     *                                                                                      `is_observed_holiday` means the company is closed for it
      */
     public function holidayOn(Carbon $at): array
     {
@@ -155,8 +152,7 @@ final class BusinessHours
         $local = $this->local($at);
         [$todayOpen, $todayClose] = $this->openCloseOn($local);
 
-        if (! $this->holidayOn($local)['is_observed_holiday']
-            && $this->isWorkingDay($local)
+        if ($this->isOpenDay($local)
             && $todayOpen !== null
             && $todayClose !== null
             && $local->lt($todayOpen)) {
@@ -166,7 +162,7 @@ final class BusinessHours
         $cursor = $local->copy()->addDay();
 
         for ($i = 0; $i < 14; $i++) {
-            if (! $this->holidayOn($cursor)['is_observed_holiday'] && $this->isWorkingDay($cursor)) {
+            if ($this->isOpenDay($cursor)) {
                 [$open, $close] = $this->openCloseOn($cursor);
 
                 if ($open !== null && $close !== null) {
@@ -178,6 +174,33 @@ final class BusinessHours
         }
 
         return $local;
+    }
+
+    /**
+     * What the work-hours tools tell an agent about `$now`.
+     *
+     * @return array{status: string, weekday: string, opens_at_local: string, closes_at_local: string, next_open_iso: string, next_open_human: string, current_time: string}
+     */
+    public function statusAt(Carbon $now): array
+    {
+        $local = $this->local($now);
+        [$opensAt, $closesAt] = $this->openCloseOn($local);
+        $nextOpen = $this->nextOpenAfter($local);
+
+        return [
+            'status' => $this->isOpenAt($local) ? 'work_hours' : 'after_hours',
+            'weekday' => $local->englishDayOfWeek,
+            'opens_at_local' => $opensAt?->format('H:i') ?? '',
+            'closes_at_local' => $closesAt?->format('H:i') ?? '',
+            'next_open_iso' => $nextOpen->toIso8601String(),
+            'next_open_human' => $nextOpen->format('l jS \\a\\t h:i A'),
+            'current_time' => $local->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    private function isOpenDay(Carbon $local): bool
+    {
+        return $this->isWorkingDay($local) && ! $this->holidayOn($local)['is_observed_holiday'];
     }
 
     private function isWorkingDay(Carbon $local): bool
@@ -214,7 +237,7 @@ final class BusinessHours
     {
         $keys = array_map(fn (mixed $key): string => $this->normalizeDayName((string) $key), array_keys($hours));
 
-        return count(array_intersect($keys, self::DAY_NAMES)) >= 4;
+        return array_intersect($keys, self::DAY_NAMES) !== [];
     }
 
     /**

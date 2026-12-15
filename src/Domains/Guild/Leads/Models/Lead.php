@@ -271,11 +271,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     }
 
     /**
-     * Cast id to string for cross-database relationships where entity_id is char(50).
-     * Without this, Eloquent sends integer bindings against a char column,
-     * which prevents MySQL from using indexes (full table scan on 400k rows).
-     */
-    /**
      * A lead created in this request has no `is_test` attribute until it is re-read, and the
      * GraphQL field is non-null.
      */
@@ -284,6 +279,11 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         return (bool) $value;
     }
 
+    /**
+     * Cast id to string for cross-database relationships where entity_id is char(50).
+     * Without this, Eloquent sends integer bindings against a char column,
+     * which prevents MySQL from using indexes (full table scan on 400k rows).
+     */
     public function getStringIdAttribute(): string
     {
         return (string) $this->id;

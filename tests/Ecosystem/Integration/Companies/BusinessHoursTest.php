@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ecosystem\Integration\Companies;
 
 use Carbon\Carbon;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\BusinessHours;
@@ -12,6 +13,8 @@ use Tests\TestCase;
 
 final class BusinessHoursTest extends TestCase
 {
+    use DatabaseTransactions;
+
     private Companies $company;
 
     protected function setUp(): void
@@ -84,6 +87,21 @@ final class BusinessHoursTest extends TestCase
 
         $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-10 19:00:00', 'America/New_York')));
         $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-10 07:59:00', 'America/New_York')));
+    }
+
+    public function testAShortWeeklyMapKeepsItsClosedDays(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'Monday' => '09:00 - 17:00',
+            'Sunday' => 'closed',
+        ]);
+
+        $hours = new BusinessHours($this->company);
+
+        // Sunday 2026-01-11 and Tuesday 2026-01-13 at noon in New York.
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-11 17:00:00', 'UTC')));
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-13 17:00:00', 'UTC')));
+        $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-12 17:00:00', 'UTC')));
     }
 
     public function testNoScheduleIsNeverOpen(): void

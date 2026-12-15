@@ -16,7 +16,8 @@ use Kanvas\Users\Models\Users;
 class BuildAiOperationsOverviewAction
 {
     public const string NOT_RECORDED_OUTCOME = 'Whether a handoff was worked is not recorded yet.';
-    public const string NOT_RECORDED_PHONE = 'Call requests and acquired phone numbers are not recorded on a handoff yet.';
+    public const string NOT_RECORDED_PHONE
+        = 'Call requests and acquired phone numbers are not recorded on a handoff yet.';
     public const string NOT_RECORDED_GROSS = 'Sale gross is not recorded on a lead yet.';
     public const string NO_SCHEDULE = 'The company has no business hours set, so the hours split is unknown.';
 
@@ -57,7 +58,7 @@ class BuildAiOperationsOverviewAction
             'ai_appointments' => $this->appointments($appointments),
             'handoffs' => [
                 'total' => count($handoffs),
-                'by_type' => $this->countBy(array_column($handoffs, 'handoff_type')),
+                'by_type' => self::countBy(array_column($handoffs, 'handoff_type')),
                 'phone_call_requests' => self::unknown(self::NOT_RECORDED_PHONE),
                 'acquired_phone_numbers' => self::unknown(self::NOT_RECORDED_PHONE),
                 'awaiting_sales_response' => self::unknown(self::NOT_RECORDED_OUTCOME),
@@ -129,10 +130,7 @@ class BuildAiOperationsOverviewAction
         $delivered = count(array_filter($recorded, static fn (array $d): bool => $d['delivered']));
         $opened = count(array_filter($recorded, static fn (array $d): bool => $d['opened']));
         $bounced = count(array_filter($recorded, static fn (array $d): bool => $d['bounced']));
-        $ledger = $this->fromLedger(0);
-        $rate = static fn (?float $value): array => $ledger['value'] === null
-            ? $ledger
-            : ['value' => $value, 'reason' => $ledger['reason']];
+        $rate = fn (?float $value): array => $this->fromLedger($value);
 
         return [
             'sent' => count($emails),
@@ -170,23 +168,18 @@ class BuildAiOperationsOverviewAction
      */
     private function appointments(array $appointments): array
     {
-        if ($this->cohorts->endsBefore(AiOperationsCohorts::recordingStarts())) {
-            $none = self::unknown('AI bookings are recorded from ' . AiOperationsCohorts::recordingStarts() . '.');
-
-            return ['total' => $none, 'during_hours' => $none, 'after_hours' => $none];
-        }
-
-        $reason = $this->cohorts->startsBefore(AiOperationsCohorts::recordingStarts())
-            ? 'Counted from ' . AiOperationsCohorts::recordingStarts() . '; earlier AI bookings were not recorded.'
-            : null;
-
+        $recorded = fn (int|float|null $value): array => $this->recordedSince(
+            AiOperationsCohorts::recordingStarts(),
+            'AI bookings',
+            $value
+        );
         $split = $this->hoursSplit($appointments);
         $partial = static fn (array $metric): array => $metric['value'] === null
             ? $metric
-            : ['value' => $metric['value'], 'reason' => $reason];
+            : $recorded($metric['value']);
 
         return [
-            'total' => ['value' => count($appointments), 'reason' => $reason],
+            'total' => $recorded(count($appointments)),
             'during_hours' => $partial($split['during_hours']),
             'after_hours' => $partial($split['after_hours']),
         ];
@@ -328,18 +321,29 @@ class BuildAiOperationsOverviewAction
     }
 
     /**
-     * @return array{value: int|null, reason: string|null}
+     * @return array{value: int|float|null, reason: string|null}
      */
-    private function fromLedger(int $count): array
+    private function fromLedger(int|float|null $value): array
     {
-        if ($this->cohorts->endsBefore(AiOperationsCohorts::LEDGER_STARTS)) {
-            return self::unknown('Send outcomes are recorded from ' . AiOperationsCohorts::LEDGER_STARTS . '.');
+        return $this->recordedSince(AiOperationsCohorts::LEDGER_STARTS, 'Send outcomes', $value);
+    }
+
+    /**
+     * A number over data first recorded on `$since`: unknown for a range that ends before it, and
+     * flagged partial for one that starts before it.
+     *
+     * @return array{value: int|float|null, reason: string|null}
+     */
+    private function recordedSince(string $since, string $what, int|float|null $value): array
+    {
+        if ($this->cohorts->endsBefore($since)) {
+            return self::unknown($what . ' are recorded from ' . $since . '.');
         }
 
         return [
-            'value' => $count,
-            'reason' => $this->cohorts->startsBefore(AiOperationsCohorts::LEDGER_STARTS)
-                ? 'Send outcomes before ' . AiOperationsCohorts::LEDGER_STARTS . ' were not recorded.'
+            'value' => $value,
+            'reason' => $this->cohorts->startsBefore($since)
+                ? $what . ' before ' . $since . ' were not recorded.'
                 : null,
         ];
     }
@@ -348,7 +352,7 @@ class BuildAiOperationsOverviewAction
      * @param list<string> $values
      * @return list<array{name: string, key: string, count: int}>
      */
-    private function countBy(array $values): array
+    public static function countBy(array $values): array
     {
         $counts = array_count_values($values);
         arsort($counts);

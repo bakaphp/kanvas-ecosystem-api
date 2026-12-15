@@ -33,7 +33,7 @@ class AiOperationsQuery
     public function attribution(mixed $root, array $args): array
     {
         $ctx = $this->actingContext();
-        $company = Companies::getById($ctx->company->getId());
+        $company = $this->company();
         $perPage = max(1, min(100, (int) ($args['first'] ?? 25)));
 
         $result = new BuildAssistedSalesAttributionAction(
@@ -70,7 +70,7 @@ class AiOperationsQuery
     public function leaderboard(mixed $root, array $args): array
     {
         $ctx = $this->actingContext();
-        $company = Companies::getById($ctx->company->getId());
+        $company = $this->company();
 
         $result = new BuildEngagementLeaderboardAction(
             app: $ctx->app,
@@ -129,16 +129,9 @@ class AiOperationsQuery
             ];
         }
 
-        $byType = array_count_values(array_column($handoffs, 'handoff_type'));
-        arsort($byType);
-
         return [
             'total' => count($handoffs),
-            'by_type' => array_map(
-                static fn (string $key, int $count): array => ['name' => $key, 'key' => $key, 'count' => $count],
-                array_keys($byType),
-                array_values($byType)
-            ),
+            'by_type' => BuildAiOperationsOverviewAction::countBy(array_column($handoffs, 'handoff_type')),
             'rows' => $rows,
         ];
     }
@@ -169,12 +162,20 @@ class AiOperationsQuery
     }
 
     /**
+     * The actions read settings and hours off the concrete model, not the acting-context interface.
+     */
+    private function company(): Companies
+    {
+        return Companies::getById($this->actingContext()->company->getId());
+    }
+
+    /**
      * @param array<string, mixed> $args
      */
     private function cohorts(array $args): AiOperationsCohorts
     {
         $ctx = $this->actingContext();
-        $company = Companies::getById($ctx->company->getId());
+        $company = $this->company();
 
         return new AiOperationsCohorts(
             app: $ctx->app,

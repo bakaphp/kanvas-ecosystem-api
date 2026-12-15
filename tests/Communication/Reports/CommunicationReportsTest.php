@@ -426,7 +426,10 @@ final class CommunicationReportsTest extends TestCase
             }';
 
         $rep = $this->graphQL($query, ['people' => $person->getId(), 'sender' => 'user'])->assertSuccessful();
-        $this->assertSame([(string) $byRep->getId()], array_column($rep->json('data.communicationDeliveries.data'), 'id'));
+        $this->assertSame(
+            [(string) $byRep->getId()],
+            array_column($rep->json('data.communicationDeliveries.data'), 'id')
+        );
         $this->assertSame(1, $rep->json('data.communicationStats.total'));
 
         $ai = $this->graphQL($query, ['people' => $person->getId(), 'sender' => 'agent'])->assertSuccessful();

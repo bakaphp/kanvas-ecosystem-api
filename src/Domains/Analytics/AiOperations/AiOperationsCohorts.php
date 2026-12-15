@@ -67,14 +67,7 @@ final class AiOperationsCohorts
 
     public function leadScope(): Builder
     {
-        return Lead::query()
-            ->fromApp($this->app)
-            // The id: a model under an app key with no branch widens to every company.
-            ->fromCompany($this->company->getId())
-            ->notDeleted()
-            ->notTest()
-            ->when($this->ownerId !== null, fn (Builder $q) => $q->where('leads.leads_owner_id', $this->ownerId))
-            ->when($this->sourceId !== null, fn (Builder $q) => $q->where('leads.leads_sources_id', $this->sourceId));
+        return $this->filteredLeads()->notTest();
     }
 
     /**
@@ -178,9 +171,7 @@ final class AiOperationsCohorts
                 ->get(['message_id', 'status', 'delivered_at', 'opened_at', 'bounced_at']);
 
             foreach ($rows as $row) {
-                $status = $row->status instanceof DeliveryStatusEnum
-                    ? $row->status
-                    : DeliveryStatusEnum::tryFrom((string) $row->status);
+                $status = $row->status;
                 $this->deliveries[(int) $row->message_id] = [
                     'status' => (string) $status?->value,
                     'delivered' => $row->delivered_at !== null
@@ -258,9 +249,9 @@ final class AiOperationsCohorts
             ->get(['messages.id', 'messages.people_id', 'messages.message_types_id', 'messages.created_at'])
             ->sortBy('created_at');
 
-        $optedOut = $this->optedOutPeople(
+        $optedOut = array_flip($this->optedOutPeople(
             array_map(fn (int $id) => (int) $this->lead($id)?->people_id, array_keys($worked))
-        );
+        ));
         $hours = $this->businessHours();
         $engaged = [];
 
@@ -271,7 +262,7 @@ final class AiOperationsCohorts
 
             if (isset($engaged[$leadId])
                 || $at->lte($worked[$leadId])
-                || in_array((int) $this->lead($leadId)?->people_id, $optedOut, true)) {
+                || isset($optedOut[(int) $this->lead($leadId)?->people_id])) {
                 continue;
             }
 
@@ -347,12 +338,12 @@ final class AiOperationsCohorts
             ->whereBetween('created_at', $this->range())
             ->get(['id', 'resources_id', 'created_at']);
 
-        $inScope = $this->loadLeads($events->pluck('resources_id')->map(fn ($id) => (int) $id)->all());
+        $inScope = array_flip($this->loadLeads($events->pluck('resources_id')->map(fn ($id) => (int) $id)->all()));
         $hours = $this->businessHours();
         $appointments = [];
 
         foreach ($events as $event) {
-            if (! in_array((int) $event->resources_id, $inScope, true)) {
+            if (! isset($inScope[(int) $event->resources_id])) {
                 continue;
             }
 
@@ -381,11 +372,13 @@ final class AiOperationsCohorts
         )->execute();
 
         $assisted = array_filter($result['lead_rows'], static fn (array $row): bool => $row['assisted_by_ai']);
-        $inScope = $this->loadLeads(array_map(static fn (array $row): int => (int) $row['lead_id'], $assisted));
+        $inScope = array_flip(
+            $this->loadLeads(array_map(static fn (array $row): int => (int) $row['lead_id'], $assisted))
+        );
         $leads = [];
 
         foreach ($assisted as $row) {
-            if (in_array((int) $row['lead_id'], $inScope, true)) {
+            if (isset($inScope[(int) $row['lead_id']])) {
                 $leads[(int) $row['lead_id']] = $this->lead((int) $row['lead_id'])?->closed_at ?? Carbon::now();
             }
         }
@@ -406,18 +399,7 @@ final class AiOperationsCohorts
      */
     public function testLeads(): array
     {
-        return $this->createdInRange(
-            Lead::query()
-                ->fromApp($this->app)
-                ->fromCompany($this->company->getId())
-                ->notDeleted()
-                ->where('leads.is_test', true)
-                ->when($this->ownerId !== null, fn (Builder $q) => $q->where('leads.leads_owner_id', $this->ownerId))
-                ->when(
-                    $this->sourceId !== null,
-                    fn (Builder $q) => $q->where('leads.leads_sources_id', $this->sourceId)
-                )
-        );
+        return $this->createdInRange($this->filteredLeads()->where('leads.is_test', true));
     }
 
     /**
@@ -453,6 +435,22 @@ final class AiOperationsCohorts
         return in_array($messageTypeId, $this->emailTypeIds, true) ? 'email' : 'messaging';
     }
 
+    private function tenantLeads(): Builder
+    {
+        return Lead::query()
+            ->fromApp($this->app)
+            // The id: a model under an app key with no branch widens to every company.
+            ->fromCompany($this->company->getId())
+            ->notDeleted();
+    }
+
+    private function filteredLeads(): Builder
+    {
+        return $this->tenantLeads()
+            ->when($this->ownerId !== null, fn (Builder $q) => $q->where('leads.leads_owner_id', $this->ownerId))
+            ->when($this->sourceId !== null, fn (Builder $q) => $q->where('leads.leads_sources_id', $this->sourceId));
+    }
+
     /**
      * @return array<int, Carbon>
      */
@@ -485,7 +483,7 @@ final class AiOperationsCohorts
      * created by then, else the oldest).
      *
      * @param Collection<int, Message> $messages
-     * @param list<int>|null $onlyLeads restrict to these leads (already loaded)
+     * @param list<int>|null $onlyLeads keep only messages that land on these leads (already loaded)
      * @return array<int, int>
      */
     private function resolveLeads(Collection $messages, ?array $onlyLeads = null): array
@@ -509,10 +507,11 @@ final class AiOperationsCohorts
 
         $peopleIds = $messages->whereNotIn('id', array_keys($linked))->pluck('people_id')->filter()->unique()->all();
         $leadsByPerson = [];
+        // Pick the person's lead among all of the company's, then apply the filters to the pick: a
+        // filter applied first would hand a test or other-owner lead's activity to a sibling lead.
         foreach (array_chunk(array_values($peopleIds), self::CHUNK) as $chunk) {
-            $this->leadScope()
+            $this->tenantLeads()
                 ->whereIn('leads.people_id', $chunk)
-                ->when($onlyLeads !== null, fn (Builder $q) => $q->whereIn('leads.id', $onlyLeads))
                 ->orderBy('leads.created_at')
                 ->get(['id', 'people_id', 'created_at'])
                 ->each(function (Lead $lead) use (&$leadsByPerson): void {
@@ -527,7 +526,7 @@ final class AiOperationsCohorts
                 array_merge([], ...array_values($leadsByPerson))
             ),
         ]));
-        $inScope = $onlyLeads ?? $this->loadLeads($candidates);
+        $inScope = array_flip($onlyLeads ?? $this->loadLeads($candidates));
         $resolved = [];
 
         foreach ($messages as $message) {
@@ -536,7 +535,7 @@ final class AiOperationsCohorts
                 Carbon::parse((string) $message->created_at)
             );
 
-            if ($leadId !== null && in_array($leadId, $inScope, true)) {
+            if ($leadId !== null && isset($inScope[$leadId])) {
                 $resolved[(int) $message->id] = $leadId;
             }
         }

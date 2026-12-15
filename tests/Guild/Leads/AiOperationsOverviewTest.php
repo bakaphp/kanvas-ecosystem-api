@@ -118,7 +118,10 @@ final class AiOperationsOverviewTest extends TestCase
 
         $this->assertSame(2, $overview['handoffs']['total']);
         $this->assertNull($overview['handoffs']['worked']['value']);
-        $this->assertSame(BuildAiOperationsOverviewAction::NOT_RECORDED_OUTCOME, $overview['handoffs']['worked']['reason']);
+        $this->assertSame(
+            BuildAiOperationsOverviewAction::NOT_RECORDED_OUTCOME,
+            $overview['handoffs']['worked']['reason']
+        );
 
         $this->assertSame(1, $overview['ai_appointments']['total']['value']);
         $this->assertSame(1, $overview['assisted_sales']['count']);
@@ -174,6 +177,18 @@ final class AiOperationsOverviewTest extends TestCase
         $this->assertArrayNotHasKey($theirs->getId(), $worked);
         $this->assertCount(4, $worked);
         $this->assertCount(1, $tests);
+    }
+
+    public function testAnUnlinkedSendOnATestLeadIsNotHandedToThePersonsOlderLead(): void
+    {
+        $real = $this->lead('2026-11-20 14:00:00');
+        $test = $this->lead('2026-12-15 14:00:00');
+        Lead::query()->whereKey($test->getId())->update(['is_test' => true, 'people_id' => $real->people_id]);
+        $test->refresh();
+
+        $this->send($test, $this->sms, '2026-12-16 15:00:00', linked: false);
+
+        $this->assertArrayNotHasKey($real->getId(), $this->cohorts()->worked());
     }
 
     public function testTheOwnerFilterNarrowsEveryNumber(): void
@@ -307,7 +322,8 @@ final class AiOperationsOverviewTest extends TestCase
         MessageType $type,
         string $at,
         ?Companies $company = null,
-        ?string $reply = null
+        ?string $reply = null,
+        bool $linked = true
     ): Message {
         $company ??= $this->company;
         $message = Message::factory()->create([
@@ -316,9 +332,15 @@ final class AiOperationsOverviewTest extends TestCase
             'users_id' => $this->rep->getId(),
             'people_id' => $lead->people_id,
             'message_types_id' => $type->getId(),
-            'message' => $reply === null ? ['from_me' => true, 'from_ia' => true] : ['from_me' => false, 'text' => $reply],
+            'message' => $reply === null
+                ? ['from_me' => true, 'from_ia' => true]
+                : ['from_me' => false, 'text' => $reply],
         ]);
         Message::query()->whereKey($message->getId())->update(['created_at' => Carbon::parse($at, 'UTC')]);
+
+        if (! $linked) {
+            return $message;
+        }
 
         AppModuleMessage::create([
             'message_id' => $message->getId(),
