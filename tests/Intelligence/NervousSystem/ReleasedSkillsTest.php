@@ -60,6 +60,15 @@ final class ReleasedSkillsTest extends TestCase
         $this->assertSame(['neuron', 'laravel'], $skill->frameworks);
     }
 
+    public function testReleasedSkillToolNamesAreInstalledFromFrontMatter(): void
+    {
+        $name = $this->release(tools: ['Read People', 'Update People']);
+
+        $skill = new InstallReleasedSkillAction($this->app(), $name)->execute();
+
+        $this->assertSame(['Read People', 'Update People'], $skill->declaredTools());
+    }
+
     public function testInstallingAnUnchangedSkillAgainChangesNothing(): void
     {
         $name = $this->release();
@@ -228,19 +237,22 @@ final class ReleasedSkillsTest extends TestCase
 
     /**
      * @param array<string, string> $files
+     * @param list<string> $tools
      */
     private function release(
         ?string $name = null,
         string $instructions = 'Confirm the product, then check stock.',
-        array $files = []
+        array $files = [],
+        array $tools = [],
     ): string {
         $name ??= 'released-' . uniqid();
         $directory = $this->folder . '/' . $name;
         File::ensureDirectoryExists($directory);
-        File::put(
-            $directory . '/SKILL.md',
-            "---\nname: {$name}\ndescription: How to answer a quote request.\n---\n{$instructions}\n"
-        );
+        $frontMatter = "---\nname: {$name}\ndescription: How to answer a quote request.\n";
+        if ($tools !== []) {
+            $frontMatter .= 'tools: [' . implode(', ', array_map(static fn (string $tool): string => '"' . $tool . '"', $tools)) . "]\n";
+        }
+        File::put($directory . '/SKILL.md', $frontMatter . "---\n{$instructions}\n");
         foreach ($files as $path => $content) {
             File::ensureDirectoryExists(dirname($directory . '/' . $path));
             File::put($directory . '/' . $path, $content);

@@ -7,6 +7,7 @@ namespace Tests\Intelligence\NervousSystem;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
@@ -20,8 +21,10 @@ use Kanvas\NervousSystem\Capability\DataTransferObject\Skill as SkillData;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\AgentSkill;
 use Kanvas\NervousSystem\Capability\Models\Skill;
+use Kanvas\NervousSystem\Capability\Models\Tool;
 use Kanvas\NervousSystem\Capability\Services\AgentSkillService;
 use Kanvas\NervousSystem\Capability\Services\CapabilityProvider;
+use Mockery;
 use Tests\TestCase;
 
 final class AgentSkillsTest extends TestCase
@@ -265,6 +268,62 @@ final class AgentSkillsTest extends TestCase
         $this->assertSame(1, $live);
     }
 
+    public function testGrantingASkillEnablesItsDeclaredTools(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool('Read People');
+        $skill = $this->createSkill(tools: ['Read People']);
+
+        new GrantSkillToAgentAction($agent, $skill)->execute();
+
+        $this->assertTrue($agent->selectedTools()->whereKey($tool->getId())->exists());
+        $this->assertDatabaseHas('nervous_system_agent_tools', [
+            'agent_id' => $agent->getId(),
+            'tool_id' => $tool->getId(),
+            'is_active' => true,
+            'is_deleted' => false,
+        ], 'intelligence');
+    }
+
+    public function testUnknownDeclaredToolsAreLoggedWithoutFailingTheSkillGrant(): void
+    {
+        Log::spy();
+        $agent = $this->createAgent();
+        $tool = $this->createTool('Read People');
+        $missingName = 'Missing Tool ' . uniqid();
+        $skill = $this->createSkill(tools: ['Read People', $missingName]);
+
+        $grant = new GrantSkillToAgentAction($agent, $skill)->execute();
+
+        $this->assertTrue($grant->exists);
+        $this->assertTrue($agent->selectedTools()->whereKey($tool->getId())->exists());
+        Log::shouldHaveReceived('warning')->with(
+            'A skill declares tools that are unavailable to its agent.',
+            Mockery::on(fn (array $context): bool => in_array($missingName, $context['tool_names'], true)),
+        );
+    }
+
+    public function testGrantingASkillWithoutDeclaredToolsDoesNotChangeTheAgentsTools(): void
+    {
+        $agent = $this->createAgent();
+        $this->createTool('Read People');
+
+        new GrantSkillToAgentAction($agent, $this->createSkill())->execute();
+
+        $this->assertSame(0, $agent->selectedTools()->count());
+    }
+
+    public function testRevokingASkillLeavesItsToolsEnabled(): void
+    {
+        $agent = $this->createAgent();
+        $tool = $this->createTool('Read People');
+        $grant = new GrantSkillToAgentAction($agent, $this->createSkill(tools: ['Read People']))->execute();
+
+        new RevokeSkillFromAgentAction($grant)->execute();
+
+        $this->assertTrue($agent->selectedTools()->whereKey($tool->getId())->exists());
+    }
+
     public function testGrantedSkillsReachTheAgentAsLoadableSkills(): void
     {
         $agent = $this->createAgent();
@@ -364,6 +423,7 @@ final class AgentSkillsTest extends TestCase
     /**
      * @param array<string, string> $files
      * @param list<string> $frameworks
+     * @param list<string> $tools
      */
     private function createSkill(
         ?string $name = null,
@@ -372,17 +432,34 @@ final class AgentSkillsTest extends TestCase
         array $files = [],
         array $frameworks = ['neuron', 'laravel'],
         ?Companies $company = null,
+        array $tools = [],
     ): Skill {
+        $definition = $instructions === null ? null : ['instructions' => $instructions, 'files' => $files];
+        if ($definition !== null && $tools !== []) {
+            $definition['tools'] = $tools;
+        }
+
         return new CreateSkillAction(
             new SkillData(
                 app: $this->app(),
                 name: $name ?? $this->uniqueName(),
                 frameworks: $frameworks,
                 description: $description,
-                definition: $instructions === null ? null : ['instructions' => $instructions, 'files' => $files],
+                definition: $definition,
                 company: $company,
             ),
         )->execute();
+    }
+
+    private function createTool(string $name): Tool
+    {
+        return Tool::create([
+            'apps_id' => $this->app()->getId(),
+            'name' => $name,
+            'frameworks' => ['neuron'],
+            'is_active' => true,
+            'is_deleted' => false,
+        ]);
     }
 
     private function createAgent(): Agent

@@ -101,7 +101,26 @@ class Skill extends Data
             $this->refuse('Skill instructions are at most %d characters; split a longer procedure into files.', SkillModel::MAX_INSTRUCTIONS_LENGTH);
         }
 
+        $this->validateTools();
         $this->validateFiles(mb_strlen($instructions));
+    }
+
+    private function validateTools(): void
+    {
+        $tools = $this->definition['tools'] ?? [];
+        if (! is_array($tools) || ! array_is_list($tools)) {
+            $this->refuse('A skill tools list must be a list of tool names.');
+        }
+
+        if (count($tools) > SkillModel::MAX_TOOLS) {
+            $this->refuse('A skill declares at most %d tools.', SkillModel::MAX_TOOLS);
+        }
+
+        foreach ($tools as $tool) {
+            if (! is_string($tool) || trim($tool) === '' || mb_strlen($tool) > 128) {
+                $this->refuse('A skill tool name must be a non-empty string of at most 128 characters.');
+            }
+        }
     }
 
     private function validateFrameworks(): void
