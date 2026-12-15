@@ -6,7 +6,6 @@ namespace Kanvas\Analytics\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\AiOperations\AiOperationsCohorts;
 use Kanvas\Analytics\Enums\AiOperationsMetricEnum;
 use Kanvas\Analytics\Enums\AiOperationsSegmentEnum;
@@ -254,7 +253,8 @@ class BuildAiOperationsConversationsAction
             ->where('app_module_message.system_modules', Lead::class)
             ->whereIn('app_module_message.entity_id', array_keys($leads))
             ->groupBy('app_module_message.entity_id')
-            ->pluck(DB::raw('MAX(messages.id)'), 'app_module_message.entity_id')
+            ->selectRaw('app_module_message.entity_id as lead_id, MAX(messages.id) as last_id')
+            ->pluck('last_id', 'lead_id')
             ->all();
 
         $peopleIds = array_values(array_filter(array_map(
@@ -264,7 +264,8 @@ class BuildAiOperationsConversationsAction
         $byPerson = $peopleIds === [] ? [] : $base()
             ->whereIn('messages.people_id', $peopleIds)
             ->groupBy('messages.people_id')
-            ->pluck(DB::raw('MAX(messages.id)'), 'messages.people_id')
+            ->selectRaw('messages.people_id as person_id, MAX(messages.id) as last_id')
+            ->pluck('last_id', 'person_id')
             ->all();
 
         $newest = [];
