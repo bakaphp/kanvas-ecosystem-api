@@ -30,6 +30,9 @@ use Kanvas\Guild\Leads\SingleActiveLead\Enums\LeadContextEnum;
 use Kanvas\Guild\Leads\SingleActiveLead\Jobs\ReconcilePeopleActiveLeadsJob;
 use Kanvas\Guild\Leads\SingleActiveLead\PeopleAiSettings;
 use Kanvas\Guild\Leads\SingleActiveLead\Services\CurrentLeadResolver;
+use Kanvas\Intelligence\Agents\Actions\BaseAgentChannelReplyAction;
+use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
@@ -542,6 +545,119 @@ final class SingleActiveLeadTest extends TestCase
             ],
         ]);
         $this->assertTrue($lead->refresh()->isAiMuted());
+    }
+
+    public function testOldMessageMustRespectCurrentOff(): void
+    {
+        $person = $this->person();
+        $old = $this->lead($person);
+        new SyncPeopleLeadSettingsAction($person)->execute();
+        $this->setStatus($old, 'Closed Not Sold');
+        $current = $this->lead($person);
+        new ApplyAiModeAction($current, TriggersEnum::MANUAL_OFF->value)->execute();
+        $this->assertTrue($person->isAiMuted());
+        $this->assertTrue($person->isAiMuted($old->refresh()));
+
+        $message = $this->createStub(Message::class);
+        $message->method('preferredEntity')->willReturn($old);
+        $this->expectException(AgentReplySkippedException::class);
+        $this->expectExceptionMessage('Ai Agent Off for this lead');
+        new BaseAgentChannelReplyAction(new Channel(), $message, new Agent());
+    }
+
+    public function testFirstNoLeadShouldUseNoLeadDefault(): void
+    {
+        $person = $this->person();
+        $this->company()->set(ConfigurationEnum::NO_LEAD_AI_MODE->value, IntelligenceModeEnum::IDLE->value);
+
+        try {
+            new SyncPeopleLeadSettingsAction($person)->execute();
+            new SyncPeopleLeadSettingsAction($person)->execute();
+            $this->assertTrue($person->isAiMuted());
+        } finally {
+            $this->company()->del(ConfigurationEnum::NO_LEAD_AI_MODE->value);
+        }
+    }
+
+    public function testDisabledKeepsLegacySoldMode(): void
+    {
+        $this->company()->del(ConfigurationEnum::SINGLE_ACTIVE_LEAD->value);
+        $person = $this->person();
+        $lead = $this->lead($person, 'Closed Sold');
+        $this->assertSame(IntelligenceModeEnum::SUPPORT, $lead->resolveAiMode(true));
+    }
+
+    public function testCrmHeldDuplicateIsRefreshed(): void
+    {
+        config(['guild.lead_status_sources' => [FakeLeadStatusSource::class]]);
+        Queue::fake();
+        $person = $this->person();
+        $this->lead($person);
+        new SyncPeopleLeadSettingsAction($person)->execute();
+        $held = $this->lead($person, 'Duplicate');
+        new SyncPeopleLeadSettingsAction($person)->execute();
+        Queue::assertPushed(ReconcilePeopleActiveLeadsJob::class);
+        FakeLeadStatusSource::$closesOnRefresh = [$held->getId()];
+        $job = new ReconcilePeopleActiveLeadsJob($this->app(), $person);
+        $job->withFakeQueueInteractions()->handle();
+
+        $job->assertNotReleased();
+        $this->assertSame('Closed Not Sold', $held->refresh()->status()->firstOrFail()->name);
+    }
+
+    public function testUnsettledCrmShouldBeCheckedAgain(): void
+    {
+        config(['guild.lead_status_sources' => [FakeLeadStatusSource::class]]);
+        Queue::fake();
+        $person = $this->person();
+        $this->lead($person);
+        new SyncPeopleLeadSettingsAction($person)->execute();
+        $this->lead($person);
+        new SyncPeopleLeadSettingsAction($person)->execute();
+        Queue::assertPushed(ReconcilePeopleActiveLeadsJob::class, 1);
+        $job = new ReconcilePeopleActiveLeadsJob($this->app(), $person);
+        $job->withFakeQueueInteractions()->handle();
+        new SyncPeopleLeadSettingsAction($person)->execute();
+        $job->assertReleased($job->backoff);
+        Queue::assertPushed(ReconcilePeopleActiveLeadsJob::class, 1);
+
+        $job->withFakeQueueInteractions();
+        $job->job->attempts = $job->tries;
+        $job->handle();
+        $job->assertNotReleased();
+    }
+
+    public function testDuplicateStatusPrefersTheLeadsTenant(): void
+    {
+        $appId = $this->app()->getId();
+        $companyId = $this->company()->getId();
+        LeadStatus::create([
+            'apps_id' => $appId,
+            'companies_id' => $companyId + 1000000,
+            'name' => Lead::DUPLICATE_STATUS_NAME,
+        ]);
+        $own = $this->leadStatus(Lead::DUPLICATE_STATUS_NAME);
+        $lead = $this->lead($this->person());
+        $lead->setDuplicate();
+
+        $this->assertSame($own->getId(), $lead->leads_status_id);
+    }
+
+    public function testFirstNoLeadSyncPreservesAnExistingChoice(): void
+    {
+        $person = $this->person();
+        $this->company()->del(ConfigurationEnum::SINGLE_ACTIVE_LEAD->value);
+        new ApplyAiModeAction($person, TriggersEnum::MANUAL_OFF->value)->execute();
+        $this->company()->set(ConfigurationEnum::SINGLE_ACTIVE_LEAD->value, true);
+        $this->company()->set(ConfigurationEnum::NO_LEAD_AI_MODE->value, IntelligenceModeEnum::SUPPORT->value);
+
+        try {
+            new SyncPeopleLeadSettingsAction($person)->execute();
+            $this->assertTrue($person->isAiMuted());
+            $this->assertTrue(new PeopleAiSettings($person)->isManual());
+        } finally {
+            $this->company()->del(ConfigurationEnum::NO_LEAD_AI_MODE->value);
+        }
     }
 
     private function app(): Apps

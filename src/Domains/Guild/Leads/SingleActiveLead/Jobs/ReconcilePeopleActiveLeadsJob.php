@@ -13,9 +13,12 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Models\People;
-use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\SingleActiveLead\Actions\SyncPeopleLeadSettingsAction;
+use Kanvas\Guild\Leads\SingleActiveLead\Enums\LeadContextEnum;
+use Kanvas\Guild\Leads\SingleActiveLead\Services\CurrentLeadResolver;
 use Kanvas\Guild\Leads\SingleActiveLead\Services\LeadStatusSources;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Throwable;
 
 /**
@@ -52,9 +55,18 @@ final class ReconcilePeopleActiveLeadsJob implements ShouldQueue, ShouldBeUnique
     {
         $this->overwriteAppService($this->app);
 
-        $failure = null;
+        if (! SingleActiveLead::isEnabledFor($this->people)) {
+            return;
+        }
 
-        foreach (LeadsRepository::getPeopleOpenLeads($this->people)->get() as $lead) {
+        $current = new CurrentLeadResolver()->resolve($this->people);
+        $leads = $current->held->all();
+        if ($current->context === LeadContextEnum::OPEN) {
+            $leads[] = $current->lead;
+        }
+
+        $failure = null;
+        foreach ($leads as $lead) {
             try {
                 LeadStatusSources::for($lead)?->refresh($lead);
             } catch (Throwable $e) {
@@ -62,12 +74,19 @@ final class ReconcilePeopleActiveLeadsJob implements ShouldQueue, ShouldBeUnique
             }
         }
 
-        new SyncPeopleLeadSettingsAction($this->people->refresh())->execute();
+        $updated = new SyncPeopleLeadSettingsAction($this->people->refresh())->execute();
 
         // One lead the CRM could not answer for does not stop the others, but the job is retried: the
         // held lead is already announced, so nothing else would ask the CRM again.
         if ($failure !== null) {
             throw $failure;
+        }
+
+        // A successful pull can precede the CRM's final decision. The stamp prevents a second dispatch.
+        if ($this->attempts() < $this->tries && $updated?->held->contains(
+            fn (Lead $lead): bool => LeadStatusSources::for($lead) !== null
+        )) {
+            $this->release($this->backoff);
         }
     }
 }

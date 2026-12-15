@@ -36,6 +36,7 @@ use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Guild\LeadSubSources\Models\LeadSubSource;
 use Kanvas\Guild\Models\BaseModel;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -561,7 +562,14 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
 
     public function setDuplicate(): self
     {
-        $duplicate = LeadStatus::where('name', self::DUPLICATE_STATUS_NAME)->first();
+        $duplicate = LeadStatus::query()
+            ->where('name', self::DUPLICATE_STATUS_NAME)
+            ->where('is_deleted', 0)
+            ->whereIn('apps_id', [0, $this->apps_id])
+            ->whereIn('companies_id', [0, $this->companies_id])
+            ->orderByDesc('companies_id')
+            ->orderByDesc('apps_id')
+            ->first();
 
         if ($duplicate) {
             $this->leads_status_id = $duplicate->getId();
@@ -1072,7 +1080,9 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         }
 
         $configurationService = new LeadConfigurationService();
-        $closedMode = $configurationService->closedAiModeDefault($this);
+        $closedMode = SingleActiveLead::isEnabledFor($this)
+            ? $configurationService->closedAiModeDefault($this)
+            : null;
 
         if ($closedMode !== null) {
             return IntelligenceModeEnum::tryFrom($closedMode);

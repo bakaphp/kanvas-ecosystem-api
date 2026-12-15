@@ -1263,7 +1263,7 @@ class People extends BaseModel implements ExposesTemplateData
     public function isAiMuted(?Lead $lead = null): bool
     {
         if (SingleActiveLead::isEnabledFor($this)) {
-            return $this->isAiMutedAsTheOwner($lead);
+            return $this->isAiMutedAsTheOwner();
         }
 
         $lead ??= LeadsRepository::getPeopleActiveLead($this);
@@ -1281,9 +1281,14 @@ class People extends BaseModel implements ExposesTemplateData
      * lead answers. A co-buyer with no lead of their own follows the lead they are on, so a deal
      * switched off stays off for everyone on it. With no lead at all, the person's own mode decides.
      */
-    private function isAiMutedAsTheOwner(?Lead $lead): bool
+    private function isAiMutedAsTheOwner(): bool
     {
-        $lead ??= new CurrentLeadResolver()->resolve($this)->lead
+        // A message can still reference an earlier deal after the customer switches leads.
+        if ($this->get(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value) && $this->getAiMode()?->isOff()) {
+            return true;
+        }
+
+        $lead = new CurrentLeadResolver()->resolve($this)->lead
             ?? LeadsRepository::getPeopleParticipantActiveLead($this);
 
         if ($lead !== null) {

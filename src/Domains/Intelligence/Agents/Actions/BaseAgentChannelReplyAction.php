@@ -19,6 +19,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Guild\Leads\SingleActiveLead\Actions\SyncPeopleLeadSettingsAction;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentReply;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
@@ -96,12 +97,12 @@ class BaseAgentChannelReplyAction
         }
 
         if ($this->respectsLeadAiMode) {
-            // A conversation's session can be the person's, with the lead only on the message. The
-            // mode is applied to both (ApplyAiModeAction), and off on either one silences the turn.
             $messageLead = $lead instanceof Lead ? $lead : $this->message->entity(Lead::class);
-            $this->syncPersonSettings($lead instanceof People ? $lead : $messageLead?->people);
+            $person = $lead instanceof People ? $lead : $messageLead?->people;
+            $this->syncPersonSettings($person);
             $isAiMuted = match (true) {
                 $lead instanceof People => $lead->isAiMuted($messageLead),
+                $person !== null && SingleActiveLead::isEnabledFor($person) => $person->isAiMuted(),
                 $messageLead instanceof Lead => $messageLead->isAiMuted(),
                 default => IntelligenceModeEnum::tryFrom((string) $lead->get('ai_mode'))?->isOff() ?? false,
             };

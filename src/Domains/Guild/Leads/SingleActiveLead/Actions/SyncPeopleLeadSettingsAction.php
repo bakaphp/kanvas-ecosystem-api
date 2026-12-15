@@ -116,8 +116,10 @@ final class SyncPeopleLeadSettingsAction
 
         if ($previous === null) {
             match (true) {
-                $current->lead === null, $doNotContact => null,
-                PeopleAiSettings::leadCarriesSettings($current->lead) => $settings->adoptFrom($current->lead),
+                $doNotContact => null,
+                $current->lead === null && ($settings->aiMode() !== null || $settings->isManual()) => null,
+                $current->lead !== null && PeopleAiSettings::leadCarriesSettings($current->lead)
+                    => $settings->adoptFrom($current->lead),
                 default => $settings->applyDefaults(...$this->defaultsFor($current)),
             };
             $stamp = AiSettingsStamp::for($current);
