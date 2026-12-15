@@ -219,9 +219,9 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   it is never changed or cleared. Only an open sale is bought for (`SalesOrderStatusEnum::canBeBoughtFor()`:
   received, confirmed or accepted; a returned one waits for Commercial), on create, when a sale is attached and
   whenever an edit replaces the lines of an order that has a sale. Per line, `sales_order_line_id` must be a line of
-  that sale. One sale can have several orders, for example one per vendor (`SalesOrder::purchaseOrders()`). Known
-  gap: nothing adds up what the orders together buy against what a sale line asks for, so they can order more than
-  the sale. The AP agent drives them with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
+  that sale. One sale can have several orders, for example one per vendor (`SalesOrder::purchaseOrders()`). A sale
+  line reports what the orders not cancelled buy for it as `ordered_qty`; nothing refuses an order that buys more
+  than the sale asks, so the screen compares it with `quantity` and warns. The AP agent drives them with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
   `createScribePurchaseOrder`, `updateScribePurchaseOrder` and `cancelScribePurchaseOrder`. Approval runs on the
   generic approvals engine: `SubmitPurchaseOrderForApprovalAction` opens an `approve_purchase_order` request with the
   vendor's approvers (it refuses when the company has no policy, which `SeedScribeApprovalPoliciesAction` now seeds

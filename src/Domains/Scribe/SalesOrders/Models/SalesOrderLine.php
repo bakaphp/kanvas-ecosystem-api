@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\SalesOrders\Models;
 
 use Baka\Casts\Json;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model as EloquentModel;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Scribe\Purchasing\Enums\PurchaseOrderStatusEnum;
+use Kanvas\Scribe\Purchasing\Models\PurchaseOrderLine;
 
 /**
  * A line of a sales order, replaced as a whole when the order is edited.
@@ -46,5 +50,13 @@ class SalesOrderLine extends EloquentModel
     public function variant(): BelongsTo
     {
         return $this->belongsTo(Variants::class, 'inventory_variant_id', 'id');
+    }
+
+    public function activePurchaseOrderLines(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderLine::class, 'sales_order_line_id', 'id')->whereHas(
+            'purchaseOrder',
+            fn (Builder $order) => $order->where('document_status', '!=', PurchaseOrderStatusEnum::CANCELLED->value)
+        );
     }
 }

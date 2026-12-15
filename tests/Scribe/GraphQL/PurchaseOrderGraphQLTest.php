@@ -123,6 +123,43 @@ class PurchaseOrderGraphQLTest extends ScribeTestCase
             ->assertJsonPath('data.scribeSalesOrders.data.0.purchase_orders.0.id', $created['id']);
     }
 
+    public function test_a_sale_line_reports_what_the_orders_not_cancelled_buy_for_it(): void
+    {
+        $sale = $this->createAcceptedSalesOrder($this->seedTestOrganization('Graph Coverage Customer'))->load('lines');
+        [$bought, $untouched] = [$sale->lines[0], $sale->lines[1]];
+        $buy = fn (string $vendor, int $quantity): array => $this->graphQL(self::CREATE, ['input' => [
+            'vendor_id' => $this->seedTestOrganization($vendor)->getId(),
+            'sales_order_id' => $sale->id,
+            'currency' => 'USD',
+            'lines' => [[
+                'description' => 'Pallet of rice',
+                'quantity' => $quantity,
+                'unit_cost' => 15,
+                'sales_order_line_id' => $bought->id,
+            ]],
+        ]])->assertSuccessful()->json('data.createScribePurchaseOrder');
+        $buy('Graph Coverage Vendor One', 3);
+        $buy('Graph Coverage Vendor Two', 4);
+        $cancelled = $buy('Graph Coverage Vendor Three', 5);
+        $this->graphQL(
+            'mutation ($id: ID!) { cancelScribePurchaseOrder(id: $id) { id } }',
+            ['id' => $cancelled['id']]
+        )->assertSuccessful();
+
+        $lines = $this->graphQL('
+            query ($number: Mixed) {
+                scribeSalesOrders(where: { column: ORDER_NUMBER, value: $number }) {
+                    data { lines { id ordered_qty } }
+                }
+            }', ['number' => $sale->order_number])
+            ->assertSuccessful()
+            ->json('data.scribeSalesOrders.data.0.lines');
+        $byId = array_column($lines, 'ordered_qty', 'id');
+
+        $this->assertEquals(7, $byId[(string) $bought->id]);
+        $this->assertNull($byId[(string) $untouched->id]);
+    }
+
     public function test_a_draft_takes_a_sale_through_the_api_and_a_sale_already_set_stays(): void
     {
         $sale = $this->createAcceptedSalesOrder($this->seedTestOrganization('Graph Late Sale Customer'));

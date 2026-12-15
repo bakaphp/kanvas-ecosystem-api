@@ -118,6 +118,8 @@ type ScribeSalesOrderLine {
     variant: Variant @belongsTo(relation: "variant")
     "From the PO intake: the line as the customer wrote it, pack size, price asked, stock and flags."
     match: Mixed
+    "Quantity that the purchase orders not cancelled buy for this line, all vendors together. Empty when none does; above quantity means the line is over-ordered."
+    ordered_qty: Float @aggregate(relation: "activePurchaseOrderLines", function: SUM, column: "order_qty")
 }
 
 type ScribeCustomerPoIntake {
