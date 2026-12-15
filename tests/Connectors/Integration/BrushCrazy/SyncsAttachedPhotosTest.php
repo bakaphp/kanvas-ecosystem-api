@@ -200,6 +200,16 @@ final class SyncsAttachedPhotosTest extends TestCase
         $this->assertSame(['photo' => 101], $this->attachedMedia());
     }
 
+    public function testARecordWhoseLinkAndSourcePhotoAreBothGoneIsForgotten(): void
+    {
+        $this->syncer->sync($this->version, $this->photo(101));
+        $this->version->getFileByName('photo')->softDelete();
+
+        $this->syncer->sync($this->version, []);
+
+        $this->assertNull($this->version->get(CustomFieldEnum::BRUSHCRAZY_ATTACHED_MEDIA->value));
+    }
+
     /**
      * The newest photo removed at the source brings the earlier one back. Its link was soft-deleted
      * when it was replaced, and AttachFilesystemAction finds that row but does not save it revived.

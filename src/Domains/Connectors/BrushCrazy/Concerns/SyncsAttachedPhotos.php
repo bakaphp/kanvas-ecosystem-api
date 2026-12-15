@@ -9,6 +9,7 @@ use Baka\Enums\StateEnums;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\BrushCrazy\Enums\ConfigurationEnum;
 use Kanvas\Connectors\BrushCrazy\Enums\CustomFieldEnum;
 use Kanvas\Filesystem\Models\FilesystemEntities;
@@ -56,16 +57,23 @@ trait SyncsAttachedPhotos
     {
         $attached = $this->attachedPhotos($entity);
         $live = $this->livePhotoLinks($entity);
+        $stale = false;
 
         foreach ($attached as $field => $photo) {
             if ($photo['url'] !== null && ! isset($live[$field . "\0" . $photo['url']])) {
                 unset($attached[$field]);
+                $stale = true;
             }
         }
 
         $mediaIds = fn (array $photos) => array_map(fn (array $photo) => $photo['media_id'], $photos);
 
         if ($mediaIds($attached) == $mediaIds($files)) {
+            // An entry whose link is gone is still dropped from the record.
+            if ($stale) {
+                $this->rememberPhotos($entity, $attached);
+            }
+
             return;
         }
 
@@ -180,24 +188,38 @@ trait SyncsAttachedPhotos
      * AttachFilesystemAction reuses a soft-deleted link to the same file but returns it without
      * saving it revived, so a photo that comes back (the newer one removed at the source, a lost
      * link) would stay off the site. The link is revived here instead.
+     *
+     * Kanvas still wins the field: an upload made since the earlier check is looked for again in the
+     * transaction that revives, so the two are never live together.
      */
     protected function reviveDeletedLink(Model $entity, string $field, string $url): bool
     {
-        $link = $this->linksOf($entity)
-            ->where('filesystem_entities.is_deleted', StateEnums::YES->getValue())
-            ->where('filesystem.url', $url)
-            ->orderByDesc('filesystem_entities.id')
-            ->first(['filesystem_entities.*']);
+        $revived = DB::connection('ecosystem')->transaction(function () use ($entity, $field, $url): bool {
+            $link = $this->linksOf($entity)
+                ->where('filesystem_entities.is_deleted', StateEnums::YES->getValue())
+                ->where('filesystem.url', $url)
+                ->orderByDesc('filesystem_entities.id')
+                ->lockForUpdate()
+                ->first(['filesystem_entities.*']);
 
-        if ($link === null) {
-            return false;
+            if ($link === null || $this->hasKanvasPhoto($entity, $field, $url)) {
+                return false;
+            }
+
+            $link->is_deleted = StateEnums::NO->getValue();
+            $link->field_name = $field;
+            $link->saveOrFail();
+
+            return true;
+        });
+
+        // The link observer drops the cached `files` only when a link is deleted, and the attach
+        // cleared it before this revival.
+        if ($revived && method_exists($entity, 'clearLightHouseCacheJob')) {
+            $entity->clearLightHouseCacheJob();
         }
 
-        $link->is_deleted = StateEnums::NO->getValue();
-        $link->field_name = $field;
-        $link->saveOrFail();
-
-        return true;
+        return $revived;
     }
 
     /**

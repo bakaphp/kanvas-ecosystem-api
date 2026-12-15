@@ -79,7 +79,10 @@ class SyncStudioProfileFromBrushCrazyAction
             $this->client()->table('pos_settings')->whereNull('deleted_at')->orderBy('id')->get()->all()
         );
 
-        $this->syncPhotos($this->company(), $this->photos($studio, $content, $slides));
+        // Without a base URL there is nothing to point at; the company's photos are left as they are.
+        if (self::mediaBaseUrlOf($this->app) !== null) {
+            $this->syncPhotos($this->company(), $this->photos($studio, $content, $slides));
+        }
 
         return true;
     }
