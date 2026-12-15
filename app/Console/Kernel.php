@@ -18,6 +18,7 @@ use App\Console\Commands\Connectors\Notifications\MailCaddieLabCommand;
 use App\Console\Commands\Connectors\OpenClaw\CollectAgentTelemetryCommand;
 use App\Console\Commands\Connectors\SalesAssist\Supervisor\DispatchSupervisorReviewsCommand;
 use App\Console\Commands\Connectors\SalesAssist\Supervisor\SendSupervisorDigestCommand;
+use App\Console\Commands\Connectors\VinSolution\CheckSessionHealthCommand;
 use App\Console\Commands\Connectors\WebPos\PullWebPosReceivedEcfsCommand;
 use App\Console\Commands\CustomerSuccess\Schedules\CustomerSuccessSchedule;
 use App\Console\Commands\Ecosystem\Companies\FlagOverdueCorporateApplicationsCommand;
@@ -92,6 +93,8 @@ class Kernel extends ConsoleKernel
         $schedule->command(AlertUnverifiedDeliveryOrdersCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(PollDhlTrackingCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(ReconcileHubSpotCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
+        $schedule->command(CheckSessionHealthCommand::class)->everyThirtyMinutes()->withoutOverlapping(30)->onOneServer()
+            ->runInBackground();
         $schedule->command(ExpireApprovalRequestsCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(FlagOverdueCorporateApplicationsCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         // Hourly matches the descriptor cache's soft TTL, so a company's first turn of the day is warm
