@@ -12,6 +12,7 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Enums\LeadTimelineEventEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
@@ -26,9 +27,13 @@ class LeadTimelineService
     ) {
     }
 
+    /**
+     * Single Active Lead tells its story through these events, so it turns them on.
+     */
     public function isEnabled(): bool
     {
-        return (bool) $this->lead->company->get(ConfigurationEnum::LEAD_TIMELINE_EVENTS_ENABLED->value, false);
+        return (bool) $this->lead->company->get(ConfigurationEnum::LEAD_TIMELINE_EVENTS_ENABLED->value, false)
+            || SingleActiveLead::isEnabledFor($this->lead);
     }
 
     /**
@@ -75,15 +80,17 @@ class LeadTimelineService
     }
 
     /**
-     * Opening happens once per lead; closing and reopening can repeat, so they carry the moment they happened.
+     * An event that can repeat carries the moment it happened; one written for a single person
+     * carries that person too.
      */
-    public function slugFor(LeadTimelineEventEnum $event, ?Carbon $at = null): string
+    public function slugFor(LeadTimelineEventEnum $event, ?Carbon $at = null, ?People $people = null): string
     {
-        $moment = $event === LeadTimelineEventEnum::OPENED
+        $moment = $event->happensOnce()
             ? ''
             : '-' . ($at ?? Carbon::now())->getTimestamp();
+        $person = $people !== null ? '-p' . $people->getId() : '';
 
-        return $this->slugPrefix() . Str::after($event->value, '.') . $moment;
+        return $this->slugPrefix() . Str::after($event->value, '.') . $moment . $person;
     }
 
     public function find(string $slug): ?Message

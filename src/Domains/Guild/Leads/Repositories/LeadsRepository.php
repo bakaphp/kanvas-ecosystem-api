@@ -9,6 +9,7 @@ use Baka\Enums\StateEnums;
 use Baka\Traits\SearchableTrait;
 use Illuminate\Contracts\Database\Query\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Guild\Customers\Models\People;
@@ -102,6 +103,65 @@ class LeadsRepository
     {
         /** @psalm-suppress LessSpecificReturnStatement */
         return self::getPeopleClosedLeads($people)->first();
+    }
+
+    /**
+     * Open by the status row's `is_open`, the authoritative test (Lead::isOpen()), not the name list
+     * getPeopleActiveLeads() still uses. A Duplicate is a held submission, never an open lead.
+     */
+    public static function getPeopleOpenLeads(People $people): Builder
+    {
+        return self::leadsForPeople($people)
+                        ->isOpen($people->company)
+                        ->whereDoesntHave('status', fn ($query) => $query->where('name', Lead::DUPLICATE_STATUS_NAME))
+                        ->orderBy('id', 'desc');
+    }
+
+    /**
+     * A Duplicate is a submission held behind the current lead, not a closed opportunity, so it never
+     * stands for the person's last lead. A lead with no `closed_at` closed before the column was
+     * stamped, longer ago than any window; `updated_at` would let any later edit bring it back.
+     */
+    public static function getPeopleLatestClosedLeadSince(People $people, Carbon $since): ?Lead
+    {
+        /** @psalm-suppress LessSpecificReturnStatement */
+        return self::leadsForPeople($people)
+                        ->hasClosedLeadStatus($people->company)
+                        ->whereDoesntHave('status', fn ($query) => $query->where('name', Lead::DUPLICATE_STATUS_NAME))
+                        ->where('closed_at', '>=', $since)
+                        ->orderBy('closed_at', 'desc')
+                        ->orderBy('id', 'desc')
+                        ->first();
+    }
+
+    /**
+     * Submissions held as Duplicate after the given lead, newest first.
+     */
+    public static function getPeopleDuplicateLeadsAfter(People $people, Lead $lead): Builder
+    {
+        return self::leadsForPeople($people)
+                        ->where('id', '>', $lead->getId())
+                        ->whereHas('status', fn ($query) => $query->where('name', Lead::DUPLICATE_STATUS_NAME))
+                        ->orderBy('id', 'desc');
+    }
+
+    /**
+     * The newest active lead the person is a co-buyer on, never one they are the customer of.
+     */
+    public static function getPeopleParticipantActiveLead(People $people): ?Lead
+    {
+        /** @psalm-suppress LessSpecificReturnStatement */
+        return Lead::fromApp($people->app)
+                    ->fromCompany($people->company)
+                    ->notDeleted()
+                    ->where('people_id', '!=', $people->getId())
+                    ->whereHas(
+                        'participants',
+                        fn ($query) => $query->where('peoples_id', $people->getId())->where('is_deleted', 0)
+                    )
+                    ->isOpen($people->company)
+                    ->orderBy('id', 'desc')
+                    ->first();
     }
 
     /**

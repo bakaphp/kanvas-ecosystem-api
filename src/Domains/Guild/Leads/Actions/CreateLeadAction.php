@@ -17,6 +17,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Guild\Organizations\Actions\CreateOrganizationAction;
 use Kanvas\Guild\Organizations\DataTransferObject\Organization;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
@@ -80,6 +81,8 @@ class CreateLeadAction
 
             if ($this->company->get(FlagEnum::COMPANY_CANT_HAVE_MULTIPLE_OPEN_LEADS->value)) {
                 $this->checkIfLeadExist($newLead, $people);
+            } elseif (SingleActiveLead::isEnabledFor($newLead)) {
+                $this->holdBehindActiveLead($newLead, $people);
             }
 
             if ($this->leadData->organization instanceof Organization) {
@@ -132,6 +135,17 @@ class CreateLeadAction
 
             return $newLead;
         }, 5);
+    }
+
+    /**
+     * A person has one current lead: a second submission waits as Duplicate until it closes. A lead
+     * from a CRM is held only for a moment: the sync that created it writes the CRM's status over this.
+     */
+    protected function holdBehindActiveLead(Lead $lead, People $people): void
+    {
+        if (LeadsRepository::getPeopleOpenLeads($people)->lockForUpdate()->exists()) {
+            $lead->setDuplicate();
+        }
     }
 
     protected function checkIfLeadExist(Lead $lead, People $people): void

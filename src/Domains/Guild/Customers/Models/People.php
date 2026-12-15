@@ -43,6 +43,8 @@ use Kanvas\Guild\Customers\Observers\PeopleObserver;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\SingleActiveLead\Services\CurrentLeadResolver;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Guild\Models\BaseModel;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
@@ -1260,6 +1262,10 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function isAiMuted(?Lead $lead = null): bool
     {
+        if (SingleActiveLead::isEnabledFor($this)) {
+            return $this->isAiMutedAsTheOwner($lead);
+        }
+
         $lead ??= LeadsRepository::getPeopleActiveLead($this);
 
         if ($lead?->isAiMuted()) {
@@ -1268,6 +1274,23 @@ class People extends BaseModel implements ExposesTemplateData
 
         return (bool) $this->get(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value)
             && ($this->getAiMode()?->isOff() ?? false);
+    }
+
+    /**
+     * Single Active Lead: the person's settings are written through to their current lead, so that
+     * lead answers. A co-buyer with no lead of their own follows the lead they are on, so a deal
+     * switched off stays off for everyone on it. With no lead at all, the person's own mode decides.
+     */
+    private function isAiMutedAsTheOwner(?Lead $lead): bool
+    {
+        $lead ??= new CurrentLeadResolver()->resolve($this)->lead
+            ?? LeadsRepository::getPeopleParticipantActiveLead($this);
+
+        if ($lead !== null) {
+            return $lead->isAiMuted();
+        }
+
+        return $this->getAiMode()?->isOff() ?? false;
     }
 
     /**

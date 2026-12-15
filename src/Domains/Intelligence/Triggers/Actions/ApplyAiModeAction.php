@@ -5,12 +5,17 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Triggers\Actions;
 
 use Exception;
-use InvalidArgumentException;
+use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Events\PeopleUpdateEvent;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\SingleActiveLead\Actions\SyncPeopleLeadSettingsAction;
+use Kanvas\Guild\Leads\SingleActiveLead\CurrentLead;
+use Kanvas\Guild\Leads\SingleActiveLead\PeopleAiSettings;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpValueEnum;
@@ -29,6 +34,7 @@ class ApplyAiModeAction
 {
     protected ?Lead $lead;
     protected ?People $people;
+    protected bool $notesOnPerson = false;
 
     /**
      * @param Lead|People $entity a person stands for their active lead; one with no active lead
@@ -44,6 +50,10 @@ class ApplyAiModeAction
 
     public function execute(): array
     {
+        if ($this->people !== null && SingleActiveLead::isEnabledFor($this->people)) {
+            return $this->applyToPerson();
+        }
+
         if ($this->lead === null) {
             return $this->applyToPeopleWithoutLead();
         }
@@ -69,6 +79,115 @@ class ApplyAiModeAction
             $this->logFollowUpChangeNote($currentFollowUp);
         }
 
+        return $this->result(
+            $previousMode,
+            $previousFollowUp,
+            $currentMode,
+            $currentFollowUp
+        );
+    }
+
+    /**
+     * Single Active Lead: the settings are the person's. A lead's own life (new, closed, sold) only
+     * asks whether the person's current lead changed. A choice lands on the person and their current
+     * lead, whichever lead it was made from, and is noted on the person.
+     */
+    protected function applyToPerson(): array
+    {
+        $settings = new PeopleAiSettings($this->people);
+        $previous = $settings->snapshot();
+        $trigger = TriggersEnum::tryFrom($this->triggerType);
+        $sync = new SyncPeopleLeadSettingsAction($this->people);
+
+        $isFollowUpChoice = in_array($trigger, [
+            TriggersEnum::FOLLOW_UP_ON,
+            TriggersEnum::FOLLOW_UP_OFF,
+        ], true);
+
+        if (! $trigger?->isManual() && ! $isFollowUpChoice) {
+            $sync->execute();
+
+            return $this->personResult($previous, $settings);
+        }
+
+        // Under the sync's lock: a sync landing between the two could reset the settings for a new
+        // lead, and this choice would then copy the old lead's values back over them. The snapshot is
+        // retaken there too, so a change that landed while waiting is what this one is compared with.
+        $result = null;
+        $sync->execute(function (CurrentLead $current) use ($trigger, $settings, &$result): void {
+            $result = $this->applyChoice(
+                $current,
+                $trigger,
+                $settings,
+                $settings->snapshot()
+            );
+        });
+
+        return $result ?? $this->personResult($previous, $settings);
+    }
+
+    /**
+     * @param array{ai_mode: string|null, follow_up: bool|null, was_manual: bool} $previous
+     */
+    protected function applyChoice(
+        CurrentLead $current,
+        TriggersEnum $trigger,
+        PeopleAiSettings $settings,
+        array $previous
+    ): array {
+        $this->notesOnPerson = true;
+        $this->lead = $current->lead;
+
+        if ($this->lead === null) {
+            $result = $this->applyToPeopleWithoutLead();
+
+            if ($result['changed']) {
+                $this->logModeChangeNote((string) $result['mods_current']['ai_mode']);
+            }
+
+            PeopleUpdateEvent::dispatch($this->people);
+
+            return $result;
+        }
+
+        $this->applyTrigger();
+        $settings->adoptFrom($this->lead);
+        $settings->mirrorOnto($current);
+
+        $result = $this->personResult($previous, $settings);
+
+        if ($result['changed'] && $trigger->isManual()) {
+            $this->logModeChangeNote((string) $settings->aiMode());
+        }
+
+        if ($previous['follow_up'] !== $settings->followUp()) {
+            $this->logFollowUpChangeNote($settings->followUp());
+        }
+
+        PeopleUpdateEvent::dispatch($this->people);
+
+        return $result;
+    }
+
+    /**
+     * @param array{ai_mode: string|null, follow_up: bool|null, was_manual: bool} $previous
+     */
+    protected function personResult(array $previous, PeopleAiSettings $settings): array
+    {
+        return $this->result(
+            $previous['ai_mode'],
+            $previous['follow_up'],
+            $settings->aiMode(),
+            $settings->followUp()
+        );
+    }
+
+    protected function result(
+        mixed $previousMode,
+        mixed $previousFollowUp,
+        mixed $currentMode,
+        mixed $currentFollowUp
+    ): array {
         return [
             'changed' => $currentMode !== $previousMode,
             'mods_previous' => [
@@ -98,17 +217,12 @@ class ApplyAiModeAction
 
         $currentMode = $manualMode?->value ?? $previousMode;
 
-        return [
-            'changed' => $currentMode !== $previousMode,
-            'mods_previous' => [
-                'ai_mode' => $previousMode,
-                'ai_follow_up' => null,
-            ],
-            'mods_current' => [
-                'ai_mode' => $currentMode,
-                'ai_follow_up' => null,
-            ],
-        ];
+        return $this->result(
+            previousMode: $previousMode,
+            previousFollowUp: null,
+            currentMode: $currentMode,
+            currentFollowUp: null,
+        );
     }
 
     /**
@@ -169,33 +283,20 @@ class ApplyAiModeAction
 
     public function closeLead(): void
     {
-        $leadType = $this->lead->type()->first();
-        $configService = new LeadConfigurationService();
-        $aiFollowUpKey = $configService->getFollowUpModeKey($this->lead);
-
-        $leadTypeConfig = $leadType?->config ?? [];
-        $followUpDefaultKey = $configService->getFollowUpClosedNotSoldDefaultKey($this->lead);
-
-        $followUpRawValue = $leadTypeConfig[$followUpDefaultKey] ?? $this->lead->company->get($aiFollowUpKey);
-
-        if ($followUpRawValue !== null) {
-            $this->setFollowUp(FollowUpValueEnum::from($followUpRawValue));
-        }
+        $this->applyDefaultFollowUp(new LeadConfigurationService()->getFollowUpClosedNotSoldDefaultKey($this->lead));
     }
 
     public function soldLead(): void
     {
-        $leadType = $this->lead->type()->first();
-        $configService = new LeadConfigurationService();
-        $aiFollowUpKey = $configService->getFollowUpModeKey($this->lead);
+        $this->applyDefaultFollowUp(new LeadConfigurationService()->getFollowUpClosedSoldDefaultKey($this->lead));
+    }
 
-        $leadTypeConfig = $leadType?->config ?? [];
-        $followUpDefaultKey = $configService->getFollowUpClosedSoldDefaultKey($this->lead);
+    protected function applyDefaultFollowUp(string $defaultKey): void
+    {
+        $followUp = new LeadConfigurationService()->defaultFollowUp($this->lead, $defaultKey);
 
-        $followUpRawValue = $leadTypeConfig[$followUpDefaultKey] ?? $this->lead->company->get($aiFollowUpKey);
-
-        if ($followUpRawValue !== null) {
-            $this->setFollowUp(FollowUpValueEnum::from($followUpRawValue));
+        if ($followUp !== null) {
+            $this->setFollowUp($followUp);
         }
     }
 
@@ -208,21 +309,9 @@ class ApplyAiModeAction
             return;
         }
 
-        $leadType = $this->lead->type()->first();
-        $aiFollowUpKey = $configService->getFollowUpModeKey($this->lead);
-
-        $isOpen = $this->isCompanyWithinWorkingHours();
-
-        $leadTypeConfig = $leadType?->config ?? [];
-        $aiModeDefaultKey = $configService->getAiModeDefaultKey($this->lead, $isOpen);
-        $followUpDefaultKey = $configService->getFollowUpActiveDefaultKey($this->lead);
-
-        $aiModeValue = $leadTypeConfig[$aiModeDefaultKey] ?? $this->lead->company->get($aiModeKey) ?? null;
-        $followUpRawValue = $leadTypeConfig[$followUpDefaultKey] ?? $this->lead->company->get($aiFollowUpKey);
-
-        if ($followUpRawValue !== null) {
-            $this->setFollowUp(FollowUpValueEnum::from($followUpRawValue));
-        }
+        $isOpen = $configService->isWithinWorkingHours($this->lead->company);
+        $aiModeValue = $configService->defaultAiMode($this->lead, $isOpen);
+        $this->applyDefaultFollowUp($configService->getFollowUpActiveDefaultKey($this->lead));
 
         if ($aiModeValue !== null) {
             $this->setMode($aiModeValue);
@@ -234,15 +323,6 @@ class ApplyAiModeAction
             'closed-not-sold' => $this->closeLead(),
             default => null,
         };
-    }
-
-    protected function isCompanyWithinWorkingHours(): bool
-    {
-        try {
-            return $this->lead->company->isWithinWorkingHours(now());
-        } catch (InvalidArgumentException $e) {
-            return true;
-        }
     }
 
     protected function applyManualOff(): void
@@ -271,7 +351,6 @@ class ApplyAiModeAction
         $aiModeKey = new LeadConfigurationService()->getAiModeKey($this->lead);
 
         $this->lead->set($aiModeKey, $aiMode);
-        // $this->lead->set(LeadConfigurationEnum::AI_MODE->value, $aiMode);
     }
 
     /**
@@ -298,7 +377,7 @@ class ApplyAiModeAction
 
     protected function logModeChangeNote(string $newMode): void
     {
-        $agentName = $this->lead->aiSession()->with('agent.user')->first()?->agent?->user?->firstname ?? 'Sally';
+        $agentName = $this->lead?->aiSession()->with('agent.user')->first()?->agent?->user?->firstname ?? 'Sally';
 
         $this->logSystemNote($agentName . ' Mode set to ' . $newMode);
     }
@@ -311,6 +390,12 @@ class ApplyAiModeAction
 
     protected function logSystemNote(string $noteContent): void
     {
+        if ($this->notesOnPerson) {
+            new RecordPeopleNoteAction($this->people)->recordAiControl($noteContent);
+
+            return;
+        }
+
         new RecordLeadNoteAction($this->lead)->recordAiControl($noteContent);
     }
 }

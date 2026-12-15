@@ -22,6 +22,9 @@ type People {
     first_message_at: DateTime
     last_message_at: DateTime
     active_leads_count: Int!
+    "One current lead and AI settings owned by the person. Read it to draw the header; reading it also brings it up to date."
+    leadState: PeopleLeadState!
+        @field(resolver: "App\\GraphQL\\Guild\\Queries\\Peoples\\PeopleLeadStateQuery")
     photo: Filesystem @method(name: "getPhoto")
     employment_history: [PeopleEmploymentHistory!]
         @hasMany(relation: "employmentHistory")
@@ -55,6 +58,47 @@ type People {
             builder: "App\\GraphQL\\Social\\Queries\\Tags\\TagsQueries@getTagsBuilder"
         )
 }
+enum LeadContext {
+    NO_LEAD @enum(value: "no_lead")
+    OPEN @enum(value: "open")
+    CLOSED_SOLD @enum(value: "closed_sold")
+    CLOSED_NOT_SOLD @enum(value: "closed_not_sold")
+}
+
+enum AiSettingsSource {
+    DEFAULT @enum(value: "default")
+    MANUAL @enum(value: "manual")
+}
+
+type PeopleLeadState {
+    "False: the app keeps AI settings on each lead. Draw the screen as before."
+    singleActiveLead: Boolean!
+    context: LeadContext!
+    "Null for NO_LEAD."
+    currentLead: Lead
+    "Open leads waiting behind the current one, newest first. Usually empty."
+    heldLeads: [Lead!]!
+    "A co-buyer with no lead of their own follows the lead they are on: its AI settings apply to them."
+    followingLead: Lead
+    aiSettings: PeopleAiSettings!
+}
+
+type PeopleAiSettings {
+    aiMode: String
+    followUp: Boolean
+    source: AiSettingsSource!
+    "The lead these settings were set for; null for NO_LEAD."
+    setForLead: Lead
+    "When the dealer's defaults were last applied or adopted."
+    setAt: DateTime
+}
+
+input PeopleAiSettingsInput {
+    "FULL_ON, SUPPORT or OFF."
+    ai_mode: String
+    follow_up: Boolean
+}
+
 type PeopleSubscription {
     id: ID!
     subscription_type: String!
@@ -308,6 +352,11 @@ extend type Query @guard {
 }
 
 extend type Mutation @guard {
+    "Set a customer's AI Mode and/or Follow-Up, with or without a lead."
+    setPeopleAiSettings(people_id: ID!, input: PeopleAiSettingsInput!): PeopleLeadState!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiSettingsMutation@set"
+        )
     createPeople(input: PeopleInput!): People
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleManagementMutation@create"

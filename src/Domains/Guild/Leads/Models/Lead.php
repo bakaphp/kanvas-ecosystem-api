@@ -17,7 +17,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
-use InvalidArgumentException;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
 use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Apps\Models\AppKey;
@@ -111,6 +110,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use TracksClosedAt;
 
     public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
+    public const string DUPLICATE_STATUS_NAME = 'Duplicate';
 
     protected $observables = [
         'softDeleting',
@@ -418,8 +418,10 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         );
     }
 
-    public function scopeHasClosedLeadStatus(Builder $query, CompanyInterface|CompanyScope|null $company = null): Builder
-    {
+    public function scopeHasClosedLeadStatus(
+        Builder $query,
+        CompanyInterface|CompanyScope|null $company = null
+    ): Builder {
         return self::constrainOpenStatus(
             $query,
             'leads_status_id',
@@ -559,7 +561,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
 
     public function setDuplicate(): self
     {
-        $duplicate = LeadStatus::where('name', 'Duplicate')->first();
+        $duplicate = LeadStatus::where('name', self::DUPLICATE_STATUS_NAME)->first();
 
         if ($duplicate) {
             $this->leads_status_id = $duplicate->getId();
@@ -1069,15 +1071,14 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
             return IntelligenceModeEnum::tryFrom((string) $storedMode);
         }
 
-        if ($isWithinWorkingHours === null) {
-            try {
-                $isWithinWorkingHours = $this->company->isWithinWorkingHours(now());
-            } catch (InvalidArgumentException) {
-                $isWithinWorkingHours = true;
-            }
+        $configurationService = new LeadConfigurationService();
+        $closedMode = $configurationService->closedAiModeDefault($this);
+
+        if ($closedMode !== null) {
+            return IntelligenceModeEnum::tryFrom($closedMode);
         }
 
-        $configurationService = new LeadConfigurationService();
+        $isWithinWorkingHours ??= $configurationService->isWithinWorkingHours($this->company);
         $defaultKey = $configurationService->getAiModeDefaultKey($this, $isWithinWorkingHours);
         $leadTypeConfig = $this->type()->first()?->config ?? [];
         $resolvedMode = $leadTypeConfig[$defaultKey]

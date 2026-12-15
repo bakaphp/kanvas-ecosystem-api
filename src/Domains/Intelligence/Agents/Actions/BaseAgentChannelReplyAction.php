@@ -18,6 +18,7 @@ use Kanvas\Guild\Leads\Actions\Communication\MarkLeadMessagesAsRespondedAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
+use Kanvas\Guild\Leads\SingleActiveLead\Actions\SyncPeopleLeadSettingsAction;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentReply;
 use Kanvas\Intelligence\Agents\DataTransferObject\AgentSendDecision;
@@ -98,6 +99,7 @@ class BaseAgentChannelReplyAction
             // A conversation's session can be the person's, with the lead only on the message. The
             // mode is applied to both (ApplyAiModeAction), and off on either one silences the turn.
             $messageLead = $lead instanceof Lead ? $lead : $this->message->entity(Lead::class);
+            $this->syncPersonSettings($lead instanceof People ? $lead : $messageLead?->people);
             $isAiMuted = match (true) {
                 $lead instanceof People => $lead->isAiMuted($messageLead),
                 $messageLead instanceof Lead => $messageLead->isAiMuted(),
@@ -395,6 +397,23 @@ class BaseAgentChannelReplyAction
             } catch (Throwable $e) {
                 report($e);
             }
+        }
+    }
+
+    /**
+     * A CRM can close the current lead between two messages without anything in Kanvas noticing, so
+     * the person's settings are brought up to date before the mute check reads them. Never blocks a reply.
+     */
+    private function syncPersonSettings(?People $people): void
+    {
+        if ($people === null) {
+            return;
+        }
+
+        try {
+            new SyncPeopleLeadSettingsAction($people)->execute();
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

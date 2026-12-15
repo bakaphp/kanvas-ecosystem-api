@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Actions\Timeline;
 
 use Illuminate\Support\Carbon;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Enums\LeadTimelineEventEnum;
@@ -23,10 +24,17 @@ use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
  */
 final class WriteLeadEventMessageAction
 {
+    /**
+     * @param array<string, mixed> $payload stored next to the event's content, for the client to draw
+     * @param People|null $onlyFor the one person the event is about (a settings reset); null files it for
+     *                            everyone on the lead
+     */
     public function __construct(
         private readonly Lead $lead,
         private readonly LeadTimelineEventEnum $event,
         private readonly ?Carbon $at = null,
+        private readonly array $payload = [],
+        private readonly ?People $onlyFor = null,
     ) {
     }
 
@@ -38,7 +46,7 @@ final class WriteLeadEventMessageAction
             return null;
         }
 
-        $slug = $timeline->slugFor($this->event, $this->at);
+        $slug = $timeline->slugFor($this->event, $this->at, $this->onlyFor);
         $message = $timeline->find($slug) ?? $this->create($slug);
 
         if ($message === null) {
@@ -47,7 +55,7 @@ final class WriteLeadEventMessageAction
 
         $channels = new PeopleChannelService();
 
-        foreach ($timeline->people() as $people) {
+        foreach ($this->onlyFor !== null ? [$this->onlyFor] : $timeline->people() as $people) {
             $channels->placeOnPersonChannel($message, $people);
         }
 
@@ -72,7 +80,11 @@ final class WriteLeadEventMessageAction
                 name: 'Lead event',
                 isPublic: true,
             ),
-            message: ['content' => $this->event->label(), 'event' => $this->event->value],
+            message: [
+                'content' => $this->event->label(),
+                'event' => $this->event->value,
+                ...$this->payload,
+            ],
             slug: $slug,
         ));
         $create->runWorkflow = false;

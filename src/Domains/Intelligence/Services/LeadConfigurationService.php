@@ -7,11 +7,14 @@ namespace Kanvas\Intelligence\Services;
 use Baka\Contracts\CompanyInterface;
 use Carbon\Exceptions\InvalidFormatException;
 use Illuminate\Support\Carbon;
+use InvalidArgumentException;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\FollowUp\Enums\FollowUpValueEnum;
 
 class LeadConfigurationService
 {
@@ -90,6 +93,66 @@ class LeadConfigurationService
         $suffix = $isOpen ? 'ai_mode_open_default' : 'ai_mode_closed_default';
 
         return $this->findConfigKeyBySuffix($lead, $suffix);
+    }
+
+    /**
+     * A company whose working hours cannot be read counts as open, so a bad schedule never silences it.
+     */
+    public function isWithinWorkingHours(Companies $company): bool
+    {
+        try {
+            return $company->isWithinWorkingHours(Carbon::now());
+        } catch (InvalidArgumentException) {
+            return true;
+        }
+    }
+
+    public function defaultAiMode(Lead $lead, bool $isWithinWorkingHours): ?string
+    {
+        $leadTypeConfig = $lead->type()->first()?->config ?? [];
+        $mode = $leadTypeConfig[$this->getAiModeDefaultKey($lead, $isWithinWorkingHours)]
+            ?? $lead->company->get($this->getAiModeKey($lead));
+
+        return $mode === null ? null : (string) $mode;
+    }
+
+    /**
+     * The mode a lead type sets for a lead once it is sold or lost. Optional: a lead type without
+     * one keeps the working-hours default, as before. Status is read only when the key exists.
+     */
+    public function closedAiModeDefault(Lead $lead): ?string
+    {
+        $leadTypeConfig = $lead->type()->first()?->config ?? [];
+        $soldKey = $this->configKeyBySuffix($leadTypeConfig, 'ai_mode_lead_sold_default');
+        $notSoldKey = $this->configKeyBySuffix($leadTypeConfig, 'ai_mode_lead_cns_default');
+
+        if (! isset($leadTypeConfig[$soldKey]) && ! isset($leadTypeConfig[$notSoldKey])) {
+            return null;
+        }
+
+        // The sold / not-sold tests read names ("Open" reads as not sold), so the open test comes first.
+        if ($lead->status()->doesntExist() || $lead->isOpen()) {
+            return null;
+        }
+
+        $key = match ($this->getStatusSuffix($lead)) {
+            'closed-sold' => $soldKey,
+            'closed-not-sold' => $notSoldKey,
+            default => null,
+        };
+
+        return $key !== null && isset($leadTypeConfig[$key]) ? (string) $leadTypeConfig[$key] : null;
+    }
+
+    /**
+     * @param string $defaultKey one of the lead type's follow-up default keys
+     */
+    public function defaultFollowUp(Lead $lead, string $defaultKey): ?FollowUpValueEnum
+    {
+        $leadTypeConfig = $lead->type()->first()?->config ?? [];
+        $raw = $leadTypeConfig[$defaultKey] ?? $lead->company->get($this->getFollowUpModeKey($lead));
+
+        return $raw === null ? null : FollowUpValueEnum::from($raw);
     }
 
     public function getFollowUpDefaultKey(Lead $lead): string

@@ -19,6 +19,8 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Services\LeadTimelineService;
+use Kanvas\Guild\Leads\SingleActiveLead\Actions\SyncPeopleLeadSettingsAction;
+use Kanvas\Guild\Leads\SingleActiveLead\SingleActiveLead;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Intelligence\FollowUp\Actions\WriteLeadStageChangeThreadMessageAction;
 use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
@@ -198,7 +200,7 @@ class LeadObserver
             SummarizeLeadConversationJob::dispatchIfEligible($lead);
 
             if ($this->movedToClosedStatus($lead)) {
-                new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
+                $this->applyClosedLeadSettings($lead);
             }
         }
 
@@ -220,6 +222,26 @@ class LeadObserver
             $this->moveAppointmentsToTheNewOwner($lead);
         }
         //$lead->clearLightHouseCacheJob();
+    }
+
+    /**
+     * With Single Active Lead a closing is not a choice to stop following up: it asks whether the
+     * person's current lead changed, and the dealer's closed defaults decide the rest. A sync that fails
+     * must not fail the status change the CRM just made.
+     */
+    private function applyClosedLeadSettings(Lead $lead): void
+    {
+        if ($lead->people !== null && SingleActiveLead::isEnabledFor($lead)) {
+            try {
+                new SyncPeopleLeadSettingsAction($lead->people)->execute();
+            } catch (Throwable $e) {
+                report($e);
+            }
+
+            return;
+        }
+
+        new ApplyAiModeAction($lead, TriggersEnum::FOLLOW_UP_OFF->value)->execute();
     }
 
     /**

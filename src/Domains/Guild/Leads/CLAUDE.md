@@ -137,3 +137,26 @@ purpose; keep the names the same in both.
 When `guild_lead_timeline_events_enabled` is on for the company, `LeadObserver` writes a `lead-event` message (`lead.opened` / `lead.closed` / `lead.reopened`) through [`WriteLeadEventMessageAction`](Actions/Timeline/WriteLeadEventMessageAction.php). The message carries only the event name and a link to the lead (`addEntity($lead)`): never title, status or role, the app reads those from the lead when it draws the event.
 
 It is filed on the buyer's and every co-buyer's `people-channel-{id}` with `PeopleChannelService::placeOnPersonChannel` (raw attach). A co-buyer added later gets the lead's existing events from `LeadParticipantObserver::created`, not from `AddLeadParticipantAction`: the CRM pulls add co-buyers with `Lead::addCoBuyerParticipant()`, which never runs that action. Do not use `attachMessageToPeopleChannel` or `Channel::addMessage` for it: the first links the message to the person (the lead link would become ambiguous), the second moves `last_message_id` and broadcasts. The verb is in `NOT_CONVERSATION_VERBS` / `INTERNAL_VERBS`, so events stay out of the lead summary and the agent history. Slugs are `lead-event-{id}-opened` and `lead-event-{id}-closed-{ts}` / `-reopened-{ts}`, which is what makes `kanvas-guild:backfill-lead-timeline` idempotent.
+
+## Single Active Lead: AI settings owned by the person
+
+Off unless `guild_single_active_lead` is on (company, then app). Some apps legitimately work several leads per
+customer, so with it off nothing in [`SingleActiveLead/`](SingleActiveLead/) runs and every lead keeps its own settings.
+
+- **One answer to "which lead is current":** `CurrentLeadResolver`. It is sticky: the lead the settings were stamped
+  for stays current while it is open. Then comes the newest open lead, then the latest lead closed in the last 30
+  days. Older history counts as no lead. "Open" is the status row's `is_open`, never the `active`/`created` name
+  list `getPeopleActiveLeads()` still uses: Reynolds' "Open" fails that list, and so would a promotion to a default
+  status named "New".
+- **The defaults move only when the stamp changes.** The stamp is `guild_ai_settings_stamp` on the person (lead and
+  context). `SyncPeopleLeadSettingsAction` compares it with the resolver, and only a difference resets the settings
+  to the context's defaults. A manual change never writes the stamp. A person with no stamp adopts what their lead
+  carries, silently, so turning the switch on changes nobody's mode.
+- **Readers still read the lead.** `PeopleAiSettings::mirrorOnto()` writes the person's values through to the
+  current lead. Held leads get the mode, with follow-up off. Don't add a second reader path.
+- **Which lead stays open is the CRM's call** when a `LeadStatusSource` in `config/guild.php` manages the lead: the
+  CRM is asked again (`ReconcilePeopleActiveLeadsJob`). Only apps with no CRM hold a submission as Duplicate and
+  promote the newest one (`PromoteHeldLeadAction`).
+- Notes go on the person, timeline events go on the person's channel, and a reset dispatches `PeopleUpdateEvent`
+  (`$people->set()` alone broadcasts nothing). Frontend contract: `docs/guild/single-active-lead-frontend-handoff.md`
+  (gitignored planning surface).
