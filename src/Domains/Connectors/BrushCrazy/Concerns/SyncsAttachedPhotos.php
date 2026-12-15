@@ -9,6 +9,7 @@ use Baka\Enums\StateEnums;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Connectors\BrushCrazy\Enums\ConfigurationEnum;
 use Kanvas\Connectors\BrushCrazy\Enums\CustomFieldEnum;
@@ -54,9 +55,22 @@ trait SyncsAttachedPhotos
      * a live link the mirror does not know it owns. A recorded photo that ended up live next to a
      * Kanvas upload under the same field (an upload racing the attach) is detached, so Kanvas wins.
      *
+     * The webhook and the incremental pull can sync the same entity at once; a record written ahead
+     * of its link reads as stale to the other one, which would drop it and orphan the link. One sync
+     * per entity runs at a time.
+     *
      * @param  array<string, array{media_id: int, url: string}>  $files  field name => photo
      */
     protected function syncPhotos(Model $entity, array $files): void
+    {
+        Cache::lock('brushcrazy:photos:' . $entity->getTable() . ':' . $entity->getKey(), 120)
+            ->block(30, fn () => $this->reconcilePhotos($entity, $files));
+    }
+
+    /**
+     * @param  array<string, array{media_id: int, url: string}>  $files
+     */
+    private function reconcilePhotos(Model $entity, array $files): void
     {
         $attached = $this->attachedPhotos($entity);
         $live = $this->livePhotoLinks($entity);
@@ -265,7 +279,24 @@ trait SyncsAttachedPhotos
         FilesystemEntitiesRepository::getFileFromEntityByNameBuilder($entity, $field)
             ->where('filesystem.url', $url)
             ->get()
-            ->each(fn (FilesystemEntities $link) => $link->softDelete());
+            ->each(fn (FilesystemEntities $link) => $this->detachLink($link));
+    }
+
+    /**
+     * A Kanvas upload repoints the field's live link at its own file, so the row is read again under
+     * a lock and left alone once it no longer points at the mirror's file.
+     */
+    protected function detachLink(FilesystemEntities $link): void
+    {
+        DB::connection('ecosystem')->transaction(function () use ($link): void {
+            FilesystemEntities::query()
+                ->whereKey($link->getKey())
+                ->where('filesystem_id', $link->filesystem_id)
+                ->where('is_deleted', StateEnums::NO->getValue())
+                ->lockForUpdate()
+                ->first()
+                ?->softDelete();
+        });
     }
 
     /**
