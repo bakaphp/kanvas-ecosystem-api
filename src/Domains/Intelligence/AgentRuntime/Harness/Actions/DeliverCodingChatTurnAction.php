@@ -13,6 +13,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\WatchCodingChatJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Throwable;
 
@@ -106,9 +107,14 @@ class DeliverCodingChatTurnAction
 
         $this->close(
             $failed ? HarnessStatusEnum::FAILED : HarnessStatusEnum::COMPLETED,
-            $failed ? 'The factory run failed: ' . (string) $this->tick->error : null,
+            $failed ? $this->whyItFailed((string) $this->tick->error) : null,
             $reply !== null ? Str::trimToNull(str_replace(AgentTaskSession::RUN_FINISHED_MARKER, '', $reply)) : null,
         );
+    }
+
+    private function whyItFailed(string $error): string
+    {
+        return ProviderRefusal::in($error) ? ProviderRefusal::reason($error) : 'The factory run failed: ' . $error;
     }
 
     private function close(HarnessStatusEnum $status, ?string $reason, ?string $reply): void

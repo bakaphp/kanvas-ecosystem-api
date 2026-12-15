@@ -404,6 +404,13 @@ Things that bite:
   them. A `Repo:` line on a task for an agent in Kanvas is refused with "drop the line, use
   `ask_repository`", and the brief guard (`TaskDirectives::keepBrief()`) applies only to a task a factory agent
   works, so that line can be removed.
+- **A provider's content filter is the person's call** (`ProviderRefusal`). A run the model provider stops
+  with its filter blocks its step with a reason that says nothing is wrong with the work; the plan's outcome
+  wake tells the orchestrator to explain it, recommend continue or skip from what the person asked for, and
+  wait for their answer, never retrying, skipping or rewording on its own. A step sent back after a run
+  stopped is told where that run's uncommitted work is (the factory's stash, named after the run), so it
+  carries on instead of starting over. A queued "task is now blocked" forward that arrives after the task
+  moved on is dropped (`WakeAgentForPlanJob` carries the state it reports): one read as the retry failing.
 - **The same ask is never a second fix.** While an app has fixes open, `start_factory_fix` opens nothing
   and lists them; the orchestrator then passes `continues_plan_id` (the same change asked again, in any
   words) or `new_change: true` (a different one). Continuing leaves a fix at work alone and sends a blocked

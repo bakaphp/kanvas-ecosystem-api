@@ -46,6 +46,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Services\CheckoutHolderNotice;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\HeldChatMessages;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskRunBoard;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
@@ -635,6 +636,80 @@ class CodingChatTest extends TestCase
             'resuming the task must not start the same work in the factory again'
         );
         Queue::assertPushed(WakeAgentForPlanJob::class);
+    }
+
+    /**
+     * A provider's content filter stopped a run mid-ticket: the step blocks for the person to decide, and a
+     * step sent back starts from the work the stopped run left, which the factory saved under the run's id.
+     */
+    public function testARunTheProviderRefusesWaitsForThePersonAndItsRetryPicksUpItsSavedWork(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $task = $this->factoryTask($builder, 'Ticket 9 logic and landing');
+        $run = $this->startFactoryRun($task);
+        $run->branch = 'ticket/9-record-opinions';
+        $run->saveOrFail();
+
+        $this->finishTurn(
+            $run,
+            HarnessStatusEnum::FAILED,
+            null,
+            error: 'provider.content-filter (HTTP 200): Output data may contain inappropriate content.',
+        );
+        new RunTaskWorkerJob($task->refresh(), 'The factory run stopped.')->handle();
+
+        $task->refresh();
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $task->status);
+        $this->assertTrue(ProviderRefusal::blocked($task->blocked_reason), (string) $task->blocked_reason);
+        $this->assertStringContainsString('the person decides whether to continue', (string) $task->blocked_reason);
+
+        $task->status = TaskStatusEnum::PENDING->value;
+        $task->saveOrFail();
+        new RunTaskWorkerJob($task->refresh())->handle();
+
+        Queue::assertPushed(
+            LaunchCodingChatJob::class,
+            fn (LaunchCodingChatJob $job): bool => str_contains(
+                $job->instruction,
+                'git stash "factory: left uncommitted by task run ' . $run->uuid . ' on ticket/9-record-opinions"'
+            )
+        );
+    }
+
+    /** "Blocked" forwarded after the step was already sent back read as the retry failing, and it was blocked again. */
+    public function testATaskStateTheTaskAlreadyLeftIsNotForwardedToWhoeverAskedForThePlan(): void
+    {
+        Queue::fake();
+        $builder = $this->factoryAgent();
+        $task = $this->factoryTask($builder, 'Ticket 9 logic and landing', inProject: true);
+        $plan = $task->plan;
+        $plan->created_by_agent_id = $plan->agent_id;
+        $plan->agent_id = $builder->getId();
+        $plan->saveOrFail();
+        $task->status = TaskStatusEnum::PENDING->value;
+        $task->saveOrFail();
+
+        $stale = new WakeAgentForPlanJob(
+            $plan->refresh(),
+            WakeAgentForPlanJob::REASON_TASK_COMPLETED,
+            'Task ' . $task->getId() . ' is now blocked.',
+            taskId: $task->getId(),
+            taskStatus: TaskStatusEnum::BLOCKED->value,
+        );
+        $stale->handle();
+
+        Queue::assertNotPushed(WakeAgentForProjectJob::class);
+
+        new WakeAgentForPlanJob(
+            $plan,
+            WakeAgentForPlanJob::REASON_TASK_COMPLETED,
+            'Task ' . $task->getId() . ' is now pending.',
+            taskId: $task->getId(),
+            taskStatus: TaskStatusEnum::PENDING->value,
+        )->handle();
+
+        Queue::assertPushed(WakeAgentForProjectJob::class);
     }
 
     /** A turn that ends mid-work ("Now restart both apps") is not a finished ticket, so the run is told to carry on. */

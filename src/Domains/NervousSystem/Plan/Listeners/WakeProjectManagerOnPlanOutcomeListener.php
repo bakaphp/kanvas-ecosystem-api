@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartAppUploadAfterReleaseAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -321,6 +322,9 @@ class WakeProjectManagerOnPlanOutcomeListener
             );
         }
 
+        $refused = $plan->status === PlanStatusEnum::BLOCKED->value
+            && ProviderRefusal::blocked($this->blockedReasonOf($plan));
+
         return sprintf(
             'Plan %d ("%s") is now %s, worked by %s.',
             $plan->getId(),
@@ -328,6 +332,6 @@ class WakeProjectManagerOnPlanOutcomeListener
             (string) $plan->status,
             $plan->agent?->name ?? 'an assignee',
         ) . ' Read it with read_plan_activity before you report anything about it — the result and any '
-            . 'blocker are recorded on its tasks.';
+            . 'blocker are recorded on its tasks.' . ($refused ? ' ' . ProviderRefusal::ASK : '');
     }
 }

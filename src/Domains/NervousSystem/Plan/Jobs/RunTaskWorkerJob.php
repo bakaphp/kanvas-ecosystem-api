@@ -17,6 +17,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
@@ -306,7 +307,7 @@ class RunTaskWorkerJob implements ShouldQueue
                     agent: $agent,
                     chat: $this->workerSession(),
                     repo: $repo,
-                    instruction: $this->factoryBrief($agent),
+                    instruction: $this->factoryBrief($agent, $repo),
                     requestedBy: $owner,
                     parentTask: $this->task,
                 )->execute();
@@ -339,7 +340,7 @@ class RunTaskWorkerJob implements ShouldQueue
      * The brief for a coding agent that has none of the board tools `brief()` talks about, and nobody
      * to ask but its teammates on the app: everything it needs to finish or to say clearly that it could not.
      */
-    private function factoryBrief(Agent $agent): string
+    private function factoryBrief(Agent $agent, string $repo): string
     {
         $plan = $this->task->plan;
 
@@ -350,6 +351,7 @@ class RunTaskWorkerJob implements ShouldQueue
             . ($plan->agent?->name ?? 'the team') . '. You are working unattended: nobody will answer a '
             . 'question, so do not ask one. The task\'s instructions count as the person\'s request.',
             $plan->project !== null ? FactoryColleagues::howToAsk($plan->project, $agent) : null,
+            $this->savedWorkOfAStoppedRun($repo),
             'Task: ' . $this->task->title,
             Str::trimToNull((string) $this->task->description) !== null ? 'Detail: ' . $this->task->description : null,
             // Every factory task, whoever wrote it: the repository's own rules decide how a change is made and
@@ -382,6 +384,29 @@ class RunTaskWorkerJob implements ShouldQueue
             . 'line that says exactly ' . AgentTaskSession::RUN_FINISHED_MARKER . '. A reply without it is read '
             . 'as stopping midway, and you are asked to carry on.',
         ]));
+    }
+
+    /**
+     * The factory stashes what a stopped task run left uncommitted, under the run's id, and never hands it to
+     * the next run on its own: a step sent back after its run was stopped started over without it.
+     */
+    private function savedWorkOfAStoppedRun(string $repo): ?string
+    {
+        $stopped = AgentTaskSession::query()
+            ->whereIn('task_id', $this->task->children()->pluck('id'))
+            ->where('repo_slug', $repo)
+            ->whereIn('status', [HarnessStatusEnum::FAILED->value, HarnessStatusEnum::CANCELLED->value])
+            ->latest('id')
+            ->first();
+
+        if (! $stopped instanceof AgentTaskSession) {
+            return null;
+        }
+
+        return 'An earlier run of this task stopped before it finished. What it left uncommitted is saved as the '
+            . 'git stash "factory: left uncommitted by task run ' . $stopped->uuid . ' on ' . $stopped->branch
+            . '": find it with `git stash list` and, if it is there, `git stash apply` it before anything else '
+            . 'and carry on from where that run stopped instead of redoing its work. Leave the stash in the list.';
     }
 
     private function resumeBrief(): string

@@ -86,10 +86,16 @@ class WakeAgentForPlanJob implements ShouldQueue
     /** Enough to see a board, short of pasting a long plan into every wake. */
     private const int INVENTORY_LIMIT = 30;
 
+    /**
+     * @param ?string $taskStatus the status `$userMessage` reports for task `$taskId`, so a copy that arrives
+     *                            after the task moved on is not forwarded as news
+     */
     public function __construct(
         public readonly Plan $plan,
         public readonly string $reason,
         public readonly ?string $userMessage = null,
+        public readonly ?int $taskId = null,
+        public readonly ?string $taskStatus = null,
     ) {
     }
 
@@ -234,6 +240,12 @@ class WakeAgentForPlanJob implements ShouldQueue
             return;
         }
 
+        // Queued, this can arrive after the creator already acted on it: "blocked" landing after the step was
+        // sent back read as the retry failing, and the creator blocked a step that had not run again.
+        if ($this->reportsAStateTheTaskLeft()) {
+            return;
+        }
+
         WakeAgentForProjectJob::dispatch(
             $project,
             WakeAgentForProjectJob::REASON_PLAN_OUTCOME,
@@ -247,6 +259,17 @@ class WakeAgentForPlanJob implements ShouldQueue
             ),
             wakeAgent: $creator,
         );
+    }
+
+    private function reportsAStateTheTaskLeft(): bool
+    {
+        if ($this->taskId === null || $this->taskStatus === null) {
+            return false;
+        }
+
+        $now = Task::query()->whereKey($this->taskId)->value('status');
+
+        return $now !== null && $now !== $this->taskStatus;
     }
 
     /**
