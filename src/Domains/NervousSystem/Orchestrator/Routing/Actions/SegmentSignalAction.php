@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 
 use Illuminate\Support\Str;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
-use Laravel\Ai\Enums\Lab;
-use Laravel\Ai\Responses\StructuredAgentResponse;
-
-use function Laravel\Ai\agent;
+use RuntimeException;
 
 /**
  * Fan-out: split one signal into the DISTINCT topics it covers so each can be routed
@@ -28,7 +28,7 @@ class SegmentSignalAction
 
     public function __construct(
         private readonly InboundSignal $signal,
-        private readonly string $model = 'gemini-3.1-flash-lite',
+        private readonly Apps $app,
     ) {
     }
 
@@ -41,9 +41,8 @@ class SegmentSignalAction
             return [$this->signal];
         }
 
-        /** @var StructuredAgentResponse $response */
-        $response = agent(
-            schema: fn ($schema): array => [
+        $read = StructuredRead::of(
+            fn ($schema): array => [
                 'segments' => $schema->array()
                     ->description('Each DISTINCT topic/workstream the signal covers. ONE segment for a '
                         . 'single-topic signal; several ONLY when clearly separate initiatives are discussed.')
@@ -56,12 +55,19 @@ class SegmentSignalAction
                             ->required(),
                     ])),
             ],
-        )->prompt(
-            $this->buildPrompt(),
-            provider: Lab::Gemini,
-            model: $this->model,
-            timeout: 220,
+            $this->app,
         );
+
+        try {
+            $response = $read->promptOn(
+                AgentProviderService::llmForApp($this->app, AgentProviderService::LIGHT_GEMINI_MODEL),
+                $this->buildPrompt(),
+                timeout: 220,
+            );
+        } catch (RuntimeException) {
+            // Cut off at the output limit: a partial segment list would drop topics, the whole signal drops none.
+            return [$this->signal];
+        }
 
         return $this->normalize($response->structured);
     }

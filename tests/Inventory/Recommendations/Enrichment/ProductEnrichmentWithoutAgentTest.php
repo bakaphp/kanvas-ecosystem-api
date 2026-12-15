@@ -13,6 +13,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
+use Kanvas\Intelligence\Agents\Services\BedrockClientService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Inventory\Products\Actions\CreateProductAction;
 use Kanvas\Inventory\Products\DataTransferObject\Product;
@@ -72,6 +73,44 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
         ProductEnrichmentAgent::assertPrompted(
             fn ($prompt): bool => $prompt->provider->name() === Lab::Gemini->value
                 && $prompt->model === ProductEnrichmentAgent::DEFAULT_MODEL,
+        );
+    }
+
+    /**
+     * An app that names no provider runs on the platform default (Bedrock), and the Gemini default model
+     * is not sent there: the app's Bedrock model runs instead.
+     */
+    public function testAnAppWithNoProviderEnrichesOnBedrockWithItsBedrockModel(): void
+    {
+        $product = $this->makeProduct();
+        $this->useProvider($product->app, null);
+
+        ProductEnrichmentAgent::fake([$this->structuredResponse()]);
+
+        new EnrichProductAction($product)->execute();
+
+        ProductEnrichmentAgent::assertPrompted(
+            fn ($prompt): bool => $prompt->provider->name() === Lab::Bedrock->value
+                && $prompt->model === BedrockClientService::defaultModel(),
+        );
+    }
+
+    /**
+     * The agent-less path binds only a Gemini or Bedrock key, so an app on another provider must not run
+     * there with no key or URL.
+     */
+    public function testAnAppOnAProviderThisPathCannotAuthenticateRunsOnThePlatformDefault(): void
+    {
+        $product = $this->makeProduct();
+        $this->useProvider($product->app, AgentLlmProviderEnum::OPENAI_LIKE->value);
+
+        ProductEnrichmentAgent::fake([$this->structuredResponse()]);
+
+        new EnrichProductAction($product)->execute();
+
+        ProductEnrichmentAgent::assertPrompted(
+            fn ($prompt): bool => $prompt->provider->name() === Lab::Bedrock->value
+                && $prompt->model === BedrockClientService::defaultModel(),
         );
     }
 
@@ -218,8 +257,29 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
         );
     }
 
+    private function useProvider(Apps $app, ?string $provider): void
+    {
+        $this->rememberAppSettings(
+            IntelligenceConfigurationEnum::AI_PROVIDER->value,
+            IntelligenceConfigurationEnum::AI_PROVIDER_MODEL->value,
+        );
+        $app->del(IntelligenceConfigurationEnum::AI_PROVIDER_MODEL->value);
+
+        if ($provider === null) {
+            $app->del(IntelligenceConfigurationEnum::AI_PROVIDER->value);
+
+            return;
+        }
+
+        $app->set(IntelligenceConfigurationEnum::AI_PROVIDER->value, $provider);
+    }
+
+    /**
+     * The enrichment model settings are Gemini ids, which only a Gemini app runs.
+     */
     private function useModel(Apps $app, string $model): void
     {
+        $this->useProvider($app, AgentLlmProviderEnum::GEMINI->value);
         $this->rememberAppSettings(ConfigurationEnum::ENRICHMENT_MODEL->value);
         $app->set(ConfigurationEnum::ENRICHMENT_MODEL->value, $model);
     }
@@ -245,6 +305,7 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
             ConfigurationEnum::SEMANTIC_PROFILE_STRATEGY->value,
         );
         $app->set(ConfigurationEnum::ENRICHMENT_MODEL->value, ProductEnrichmentAgent::DEFAULT_MODEL);
+        $this->useProvider($app, AgentLlmProviderEnum::GEMINI->value);
         $app->set(ConfigurationEnum::SEMANTIC_PROFILE_STRATEGY->value, SemanticProfileStrategyEnum::GENERIC->value);
 
         return new CreateProductAction(

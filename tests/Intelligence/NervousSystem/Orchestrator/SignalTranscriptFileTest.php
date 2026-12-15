@@ -22,6 +22,7 @@ use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Laravel\Ai\StructuredAnonymousAgent;
 use Tests\Intelligence\NervousSystem\Orchestrator\Concerns\MakesMeetingRoutingFixtures;
 use Tests\TestCase;
@@ -122,11 +123,13 @@ class SignalTranscriptFileTest extends TestCase
         $beta = $this->project('Beta');
         $receiver = $this->receiver();
 
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             ['segments' => [
                 ['title' => 'Acme launch', 'content' => 'Acme rollout ships Friday; design owns the banner.'],
                 ['title' => 'Beta pricing', 'content' => 'Beta pricing tiers need finance sign-off next week.'],
             ]],
+        ]);
+        StructuredAnonymousAgent::fake([
             ['candidate' => 'project:' . $acme->id, 'confidence' => 0.9, 'reason' => 'Acme topic'],
             ['candidate' => 'project:' . $beta->id, 'confidence' => 0.9, 'reason' => 'Beta topic'],
         ]);

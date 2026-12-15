@@ -14,7 +14,9 @@ return [
     |
     */
 
-    'default' => 'gemini',
+    // Also what an agent runs on when its app names no provider (AgentProviderService::defaultProvider()).
+    // Images, audio and transcription stay on Gemini: Bedrock does not do them for us.
+    'default' => env('AI_DEFAULT_PROVIDER', 'bedrock'),
     'default_for_images' => 'gemini',
     'default_for_audio' => 'gemini',
     'default_for_transcription' => 'gemini',

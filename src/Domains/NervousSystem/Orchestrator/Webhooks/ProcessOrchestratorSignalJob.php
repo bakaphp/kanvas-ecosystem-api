@@ -107,7 +107,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         }
 
         // Split multi-topic signals so each project receives only its relevant segments.
-        $segments = new SegmentSignalAction($signal)->execute();
+        $segments = new SegmentSignalAction($signal, $this->receiver->app)->execute();
         if (count($segments) === 1) {
             return $this->route($segments[0], $candidates);
         }
@@ -195,7 +195,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
      */
     private function decide(InboundSignal $signal, array $candidates, array $records = []): RoutingDecision
     {
-        $decision = new RouteSignalAction($signal)->execute($candidates, $records);
+        $decision = new RouteSignalAction($signal, $this->receiver->app)->execute($candidates, $records);
 
         if ($this->internalOnly && $decision->outcome === RoutingOutcomeEnum::TRIAGE) {
             return RoutingDecision::drop(sprintf('Internal %s, no project match.', $signal->kind->noun()));

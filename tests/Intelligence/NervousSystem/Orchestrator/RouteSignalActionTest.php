@@ -83,7 +83,7 @@ class RouteSignalActionTest extends TestCase
         new AddProjectMemberAction(project: $acme, role: ProjectMemberRoleEnum::CONTRIBUTOR, user: $member)->execute();
 
         // No LLM fake set — a sole member match must not call the classifier.
-        $decision = new RouteSignalAction($this->signal(['greg@acme.io']))->execute([$acme]);
+        $decision = new RouteSignalAction($this->signal(['greg@acme.io']), app(Apps::class))->execute([$acme]);
 
         $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
         $this->assertSame((int) $acme->id, (int) $decision->project()?->id);
@@ -101,7 +101,7 @@ class RouteSignalActionTest extends TestCase
             'reason' => 'clearly Globex',
         ]]);
 
-        $decision = new RouteSignalAction($this->signal())->execute([$acme, $globex]);
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme, $globex]);
 
         $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
         $this->assertSame((int) $globex->id, (int) $decision->project()?->id);
@@ -118,7 +118,7 @@ class RouteSignalActionTest extends TestCase
             'reason' => 'probably Acme',
         ]]);
 
-        $decision = new RouteSignalAction($this->signal())->execute([$acme]);
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme]);
 
         $this->assertSame(RoutingOutcomeEnum::APPROVAL, $decision->outcome);
         $this->assertSame((int) $acme->id, (int) $decision->project()?->id);
@@ -135,7 +135,7 @@ class RouteSignalActionTest extends TestCase
             'reason' => 'weak guess',
         ]]);
 
-        $decision = new RouteSignalAction($this->signal())->execute([$acme]);
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme]);
 
         $this->assertSame(RoutingOutcomeEnum::TRIAGE, $decision->outcome);
         $this->assertNull($decision->target);
@@ -152,14 +152,14 @@ class RouteSignalActionTest extends TestCase
             'reason' => 'internal FYI',
         ]]);
 
-        $decision = new RouteSignalAction($this->signal())->execute([$acme]);
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme]);
 
         $this->assertSame(RoutingOutcomeEnum::DROP, $decision->outcome);
     }
 
     public function testNoCandidatesDrops(): void
     {
-        $decision = new RouteSignalAction($this->signal())->execute([]);
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([]);
 
         $this->assertSame(RoutingOutcomeEnum::DROP, $decision->outcome);
     }
@@ -176,7 +176,7 @@ class RouteSignalActionTest extends TestCase
         $lead = $this->lead($company, $this->person($company, $this->uniqueEmail()));
 
         // No LLM fake — one record and no member match forwards on the attendee alone.
-        $decision = new RouteSignalAction($this->signal())->execute([$acme], [RoutingCandidate::forLead($lead)]);
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([$acme], [RoutingCandidate::forLead($lead)]);
 
         $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
         $this->assertSame('lead:' . $lead->getId(), $decision->target?->key());
@@ -201,7 +201,7 @@ class RouteSignalActionTest extends TestCase
             'reason' => 'Implementation status call.',
         ]]);
 
-        $decision = new RouteSignalAction($this->signal(['pm@acme.io']))->execute([$acme], [RoutingCandidate::forLead($lead)]);
+        $decision = new RouteSignalAction($this->signal(['pm@acme.io']), app(Apps::class))->execute([$acme], [RoutingCandidate::forLead($lead)]);
 
         // A mid confidence still forwards: every candidate here is backed by an attendee.
         $this->assertSame(RoutingOutcomeEnum::FORWARD, $decision->outcome);
@@ -220,7 +220,7 @@ class RouteSignalActionTest extends TestCase
             'reason' => 'Unclear.',
         ]]);
 
-        $decision = new RouteSignalAction($this->signal())->execute([], [
+        $decision = new RouteSignalAction($this->signal(), app(Apps::class))->execute([], [
             RoutingCandidate::forLead($lead),
             RoutingCandidate::forOrganization($organization),
         ]);

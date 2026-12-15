@@ -151,6 +151,7 @@ final class KanvasLlmTest extends TestCase
         config(['ai.providers.bedrock.models.text.fallback' => 'global.amazon.nova-2-lite-v1:0']);
 
         try {
+            $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::GEMINI->value);
             $this->assertNull(AgentProviderService::llmForApp($app)->fallback, 'A Gemini app names no fallback.');
 
             $app->set(ConfigurationEnum::AI_FALLBACK_PROVIDER->value, AgentLlmProviderEnum::BEDROCK->value);
