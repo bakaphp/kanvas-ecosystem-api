@@ -329,6 +329,7 @@ class CalendarEventTool extends Tool
                             ],
                         ]
                     )->execute();
+                    $event->forceFill(['booked_by_ai' => true])->saveQuietly();
                 } catch (ValidationException $e) {
                     return $this->withOutcome(ToolOutcomeEnum::INVALID_ARGS, [
                         'status' => 'error',
