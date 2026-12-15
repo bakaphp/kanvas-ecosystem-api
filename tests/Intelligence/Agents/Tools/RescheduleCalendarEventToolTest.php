@@ -36,6 +36,8 @@ class RescheduleCalendarEventToolTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'crm', 'event'];
+
     public function setUp(): void
     {
         parent::setUp();

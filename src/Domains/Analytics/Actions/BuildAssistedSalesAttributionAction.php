@@ -76,6 +76,7 @@ class BuildAssistedSalesAttributionAction
 
         $leads = $this->populationQuery()
             ->orderBy($this->population->dateColumn())
+            ->orderBy('leads.id')
             ->with(['status:id,name', 'type:id,name'])
             ->get(['id', 'title', 'people_id', 'created_at', 'closed_at', 'leads_status_id', 'leads_types_id']);
 

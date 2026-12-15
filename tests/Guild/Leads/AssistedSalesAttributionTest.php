@@ -329,9 +329,8 @@ class AssistedSalesAttributionTest extends TestCase
 
         $this->assertSame(3, $page['sold']);
         $this->assertSame(3, $page['total_rows']);
-        // Every lead closed in the same frozen second, so which one lands on page 2 is not fixed.
-        $this->assertCount(1, $page['lead_rows']);
-        $this->assertContains($page['lead_rows'][0]['lead_id'], array_map(fn (Lead $lead) => $lead->getId(), $sold));
+        // Every lead closed in the same frozen second: the id breaks the tie, so page 2 is fixed.
+        $this->assertSame([$sold[2]->getId()], array_column($page['lead_rows'], 'lead_id'));
         $this->assertFalse($page['lead_rows_truncated']);
     }
 

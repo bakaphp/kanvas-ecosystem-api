@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Companies\Support;
 
 use Carbon\Carbon;
+use Carbon\Exceptions\InvalidFormatException;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Yasumi\Yasumi;
@@ -44,7 +45,7 @@ final class BusinessHours
 
         if ($this->looksLikeWeeklyMap($hours)) {
             $this->weeklyHours = $hours;
-        } elseif ($hours !== []) {
+        } elseif (isset($hours['opens_at_local']) || isset($hours['closes_at_local'])) {
             $this->simpleHours = $hours;
         }
 
@@ -73,17 +74,35 @@ final class BusinessHours
         return $at->copy()->setTimezone($this->timezone);
     }
 
+    /**
+     * A window that closes at or before it opens ("22:00 - 02:00") runs past midnight, so the
+     * previous day's window is asked too. A day's holiday and working-day rules follow the day the
+     * window opened.
+     */
     public function isOpenAt(Carbon $at, bool $honourHolidays = true): bool
     {
         $local = $this->local($at);
 
-        if (! $this->isWorkingDay($local) || ($honourHolidays && $this->holidayOn($local)['is_observed_holiday'])) {
-            return false;
+        foreach ([$local, $local->copy()->subDay()] as $day) {
+            if (! $this->isWorkingDay($day) || ($honourHolidays && $this->holidayOn($day)['is_observed_holiday'])) {
+                continue;
+            }
+
+            [$opensAt, $closesAt] = $this->openCloseOn($day);
+            if ($opensAt === null || $closesAt === null) {
+                continue;
+            }
+
+            if ($closesAt->lte($opensAt)) {
+                $closesAt = $closesAt->copy()->addDay();
+            }
+
+            if ($local->gte($opensAt) && $local->lte($closesAt)) {
+                return true;
+            }
         }
 
-        [$opensAt, $closesAt] = $this->openCloseOn($local);
-
-        return $opensAt !== null && $closesAt !== null && $local->between($opensAt, $closesAt, true);
+        return false;
     }
 
     /**
@@ -241,9 +260,11 @@ final class BusinessHours
     }
 
     /**
-     * Settings carry "09:00", "9:00 AM" and "08:00:00" alike; a bare hour ("9") reads as 9:00.
+     * Settings carry "09:00", "9:00 AM" and "08:00:00" alike; a bare hour ("9") reads as 9:00. A
+     * time that cannot be read leaves that day without a window (closed) rather than throwing into
+     * the agents' tools and the dashboard.
      */
-    private function makeTime(Carbon $local, string $time): Carbon
+    private function makeTime(Carbon $local, string $time): ?Carbon
     {
         $time = trim($time);
         $time = match (true) {
@@ -252,6 +273,10 @@ final class BusinessHours
             default => $time,
         };
 
-        return Carbon::parse($local->format('Y-m-d') . ' ' . $time, $this->timezone);
+        try {
+            return Carbon::parse($local->format('Y-m-d') . ' ' . $time, $this->timezone);
+        } catch (InvalidFormatException) {
+            return null;
+        }
     }
 }

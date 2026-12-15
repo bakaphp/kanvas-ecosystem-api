@@ -6,6 +6,7 @@ namespace Kanvas\Analytics\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\AiOperations\AiOperationsCohorts;
 use Kanvas\Analytics\Enums\AiOperationsMetricEnum;
 use Kanvas\Analytics\Enums\AiOperationsSegmentEnum;
@@ -212,12 +213,24 @@ class BuildAiOperationsConversationsAction
     }
 
     /**
+     * The hours segment is applied to each booking before keeping the newest per lead: a lead with a
+     * daytime and an evening booking belongs to both splits, as the overview counts it.
+     *
      * @return array<int, array{at: Carbon, attributes: array<string, mixed>}> lead id => newest AI booking
      */
     private function appointments(): array
     {
+        $wantDuring = match ($this->segment) {
+            AiOperationsSegmentEnum::DURING_HOURS => true,
+            AiOperationsSegmentEnum::AFTER_HOURS => false,
+            default => null,
+        };
         $rows = [];
         foreach ($this->cohorts->aiAppointments() as $appointment) {
+            if ($wantDuring !== null && $appointment['during_hours'] !== $wantDuring) {
+                continue;
+            }
+
             $leadId = $appointment['lead_id'];
             if (! isset($rows[$leadId]) || $appointment['at']->gt($rows[$leadId]['at'])) {
                 $rows[$leadId] = ['at' => $appointment['at'], 'attributes' => $appointment];
@@ -261,8 +274,15 @@ class BuildAiOperationsConversationsAction
             static fn (Lead $lead): int => (int) $lead->people_id,
             $leads
         )));
+        // A message linked to a lead belongs to that lead only, never to its person's other leads.
         $byPerson = $peopleIds === [] ? [] : $base()
             ->whereIn('messages.people_id', $peopleIds)
+            ->whereNotExists(
+                fn ($q) => $q->select(DB::raw(1))
+                    ->from('app_module_message')
+                    ->whereColumn('app_module_message.message_id', 'messages.id')
+                    ->where('app_module_message.system_modules', Lead::class)
+            )
             ->groupBy('messages.people_id')
             ->selectRaw('messages.people_id as person_id, MAX(messages.id) as last_id')
             ->pluck('last_id', 'person_id')

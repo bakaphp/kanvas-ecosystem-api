@@ -139,7 +139,7 @@ type LeadHandoffRow {
     handoff_type: String!
     "The lead's first notification in the range."
     handed_off_at: DateTime!
-    "Every notification sent for the lead, resends included."
+    "Notification slots claimed for the lead, resends included. A send that failed after its claim still counts."
     notifications_sent: Int!
     "Recorded from 2026-12-15; null before, and null when the caller gave no reason code."
     reason: String

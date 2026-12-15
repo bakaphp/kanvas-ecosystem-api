@@ -161,10 +161,11 @@ final class AiOperationsCohorts
                 ->where('apps_id', $this->app->getId())
                 ->where('companies_id', $this->company->getId())
                 ->where('is_deleted', 0)
-                // No index on message_id: the tenant + created_at index narrows it first. A delivery is
-                // made at the send, so a day either side of the range holds every one of these.
+                // No index on message_id: the tenant + created_at index narrows it first. A retried
+                // delivery keeps its first created_at while its message is dated on the retry.
+                // shortcut: a retry over 30 days late loses its outcome; index message_id if that matters.
                 ->whereBetween('created_at', [
-                    $this->range()[0]->copy()->subDay(),
+                    $this->range()[0]->copy()->subDays(30),
                     $this->range()[1]->copy()->addDay(),
                 ])
                 ->whereIn('message_id', $chunk)
@@ -278,7 +279,8 @@ final class AiOperationsCohorts
 
     /**
      * One row per lead whose first-ever handoff notification falls in the range; a resend of an
-     * older handoff adds nothing.
+     * older handoff adds nothing. A lead whose first handoff predates the claim rows starts at
+     * sequence 2 on its first resend: its handoff date is unknown, so it is left out.
      *
      * @return array<int, array{at: Carbon, handoff_type: string, notifications_sent: int, reason: ?string, summary: ?string, assigned_users_id: ?int}>
      */
@@ -290,6 +292,7 @@ final class AiOperationsCohorts
             ->whereIn('leads_id', $this->leadScope()->select('leads.id'))
             ->groupBy('leads_id')
             ->havingBetween('first_at', $this->range())
+            ->havingRaw('MIN(sequence) = 1')
             ->get(['leads_id', DB::raw('MIN(created_at) as first_at'), DB::raw('COUNT(*) as sent')]);
 
         if ($firsts->isEmpty()) {

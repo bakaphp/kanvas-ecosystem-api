@@ -21,7 +21,7 @@ final class AiOperationsQueryTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'ecosystem', 'crm'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'crm', 'social'];
 
     private const string RANGE = '$from: Date!, $to: Date!';
 
