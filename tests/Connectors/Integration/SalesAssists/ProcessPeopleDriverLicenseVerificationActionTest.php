@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\SalesAssists;
 
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\SalesAssist\Actions\ProcessPeopleDriverLicenseVerificationAction;
 use Kanvas\Guild\Customers\Models\People;
@@ -24,7 +25,7 @@ class ProcessPeopleDriverLicenseVerificationActionTest extends TestCase
 
     public function testIntellicheckResponseFromPeopleCustomFieldPopulatesIdVerification(): void
     {
-        $lead = $this->makeLeadWithCompanyManager();
+        $lead = $this->makeLead();
         $people = $lead->people;
         $people->set('intellicheckResponse', $this->blurryBackImageIntellicheckResponse());
 
@@ -41,7 +42,7 @@ class ProcessPeopleDriverLicenseVerificationActionTest extends TestCase
 
     public function testReturnsEarlyWhenNoDriverLicenseImage(): void
     {
-        $lead = $this->makeLeadWithCompanyManager();
+        $lead = $this->makeLead();
         $people = $lead->people;
 
         $result = new ProcessPeopleDriverLicenseVerificationAction($people, [], $lead)->execute();
@@ -50,9 +51,35 @@ class ProcessPeopleDriverLicenseVerificationActionTest extends TestCase
         $this->assertSame([], $result['results']);
     }
 
+    /**
+     * Regression: a co-buyer scan fires the ID-verification verb for the person as well, which owns the
+     * report and the manager email.
+     */
+    public function testIntellicheckResponseNeitherRendersAReportNorEmailsManagers(): void
+    {
+        Notification::fake();
+
+        $lead = $this->makeLead();
+        $people = $lead->people;
+        $people->set('intellicheckResponse', $this->blurryBackImageIntellicheckResponse());
+        // A manager to email, or a stray report would go to nobody and the assertion could not see it.
+        $lead->company->set('company_manager', [auth()->user()->getId()]);
+
+        try {
+            $result = new ProcessPeopleDriverLicenseVerificationAction(people: $people, lead: $lead)->execute();
+        } finally {
+            $lead->company->del('company_manager');
+        }
+
+        $this->assertTrue($result['success']);
+        $this->assertNotNull($result['idVerificationReport']);
+        Notification::assertNothingSent();
+        $this->assertNull($lead->fresh()->getFileByName('id-verification'));
+    }
+
     public function testFailedIdcheckMarksIntelicheckFalse(): void
     {
-        $lead = $this->makeLeadWithCompanyManager();
+        $lead = $this->makeLead();
         $people = $lead->people;
         $people->set('intellicheckResponse', $this->blurryBackImageIntellicheckResponse());
 
@@ -66,21 +93,16 @@ class ProcessPeopleDriverLicenseVerificationActionTest extends TestCase
         );
     }
 
-    private function makeLeadWithCompanyManager(): Lead
+    private function makeLead(): Lead
     {
         $app = app(Apps::class);
         $user = auth()->user();
         $company = $user->getCurrentCompany();
 
-        $lead = Lead::factory()
+        return Lead::factory()
             ->withAppId($app->getId())
             ->withCompanyId($company->getId())
             ->create();
-
-        // sendVerificationNotification reads company_manager as an array of user ids
-        $lead->company->set('company_manager', []);
-
-        return $lead;
     }
 
     private function makePeopleWithoutLead(): People
