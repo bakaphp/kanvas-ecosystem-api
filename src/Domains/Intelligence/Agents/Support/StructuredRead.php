@@ -6,11 +6,11 @@ namespace Kanvas\Intelligence\Agents\Support;
 
 use Closure;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Laravel\Ai\Responses\Data\FinishReason;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Laravel\Ai\StructuredAnonymousAgent;
-use RuntimeException;
 
 /**
  * A one-shot structured call whose answer can be long: every line of a purchase order, every movement of a
@@ -57,7 +57,7 @@ final class StructuredRead extends StructuredAnonymousAgent
      *
      * @param array<int, mixed> $attachments
      *
-     * @throws RuntimeException when the answer was cut off at the output limit
+     * @throws StructuredReadCutOffException when the answer was cut off at the output limit
      */
     public function promptOn(
         KanvasLlm $llm,
@@ -77,15 +77,12 @@ final class StructuredRead extends StructuredAnonymousAgent
     }
 
     /**
-     * @throws RuntimeException when the answer was cut off at the output limit
+     * @throws StructuredReadCutOffException when the answer was cut off at the output limit
      */
     public function complete(StructuredAgentResponse $response): StructuredAgentResponse
     {
         if ($response->steps->last()?->finishReason === FinishReason::Length) {
-            throw new RuntimeException(
-                "The answer was cut off at the output limit of {$this->maxOutputTokens} tokens: "
-                . 'the document is too long to read in one call.'
-            );
+            throw new StructuredReadCutOffException($this->maxOutputTokens);
         }
 
         return $response;

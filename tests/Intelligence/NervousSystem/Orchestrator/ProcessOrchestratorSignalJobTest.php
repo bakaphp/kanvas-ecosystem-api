@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
@@ -128,6 +129,44 @@ class ProcessOrchestratorSignalJobTest extends TestCase
         $this->assertDatabaseHas('nervous_system_events', [
             'event_type' => 'orchestrator.signal.routed',
             'source_entity_id' => $beta->id,
+        ], 'intelligence');
+    }
+
+    public function testASegmentationCutOffRoutesTheWholeSignalAndSaysSo(): void
+    {
+        Bus::fake([WakeAgentForProjectJob::class]);
+
+        [$app, $company, $user] = $this->context();
+        $acme = $this->makeProject($app, $company, $user, 'Acme');
+        $this->makeProject($app, $company, $user, 'Beta');
+
+        $receiver = $this->orchestratorReceiver($app, $company, $user, ['signal_source' => 'read_ai']);
+
+        StructuredRead::fake(fn () => throw new StructuredReadCutOffException(StructuredRead::MAX_OUTPUT_TOKENS));
+        StructuredAnonymousAgent::fake([
+            ['candidate' => 'project:' . $acme->id, 'confidence' => 0.9, 'reason' => 'Acme topic'],
+        ]);
+
+        $payload = [
+            'session_id' => 'sess_cut_off',
+            'title' => 'Leadership sync',
+            'participants' => [['name' => 'Exec', 'email' => 'exec@nomatch.io']],
+            'transcript' => ['speaker_blocks' => [[
+                'speaker' => ['name' => 'Exec'],
+                'words' => str_repeat('We covered two separate initiatives across the leadership sync today. ', 40),
+            ]]],
+        ];
+
+        $result = new ProcessOrchestratorSignalJob($this->callFor($receiver, $payload))->execute();
+
+        $this->assertNotSame('fan_out', $result['status']);
+        $this->assertDatabaseHas('nervous_system_events', [
+            'event_type' => 'orchestrator.signal.segmentation_cut_off',
+            'apps_id' => $app->getId(),
+        ], 'intelligence');
+        $this->assertDatabaseHas('nervous_system_events', [
+            'event_type' => 'orchestrator.signal.routed',
+            'source_entity_id' => $acme->id,
         ], 'intelligence');
     }
 
