@@ -407,8 +407,8 @@ class AgentProviderService
     /**
      * What reads a document line by line: Claude Sonnet on Bedrock unless the app names another provider
      * (`ConfigurationEnum::DOCUMENT_READ_PROVIDER`, `default` for the app's own), then the app's fallback.
-     * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`,
-     * and Gemini when that provider is the Bedrock default.
+     * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`.
+     * An app that chose no provider and has no Bedrock key reads on Gemini, not on the Bedrock default.
      */
     public static function documentReadLlm(Apps $app, ?string $model = null): KanvasLlm
     {
@@ -416,19 +416,19 @@ class AgentProviderService
         $model = Str::trimToNull($model)
             ?? Str::trimToNull((string) $app->get(ConfigurationEnum::DOCUMENT_READ_MODEL->value));
 
-        if ($setting === self::APP_PROVIDER) {
-            return self::llmForApp($app, $model);
-        }
-
-        if ($setting === null && ! self::hasBedrockKey($app)) {
+        if ($setting === self::APP_PROVIDER || ($setting === null && ! self::hasBedrockKey($app))) {
             $llm = self::llmForApp($app, $model);
-            if ($llm->name !== AgentLlmProviderEnum::BEDROCK) {
+            $onTheBedrockDefaultWithNoKey = $llm->name === AgentLlmProviderEnum::BEDROCK
+                && Str::trimToNull((string) $app->get(ConfigurationEnum::AI_PROVIDER->value)) === null
+                && ! self::hasBedrockKey($app);
+
+            if (! $onTheBedrockDefaultWithNoKey) {
                 return $llm;
             }
 
-            // An app with no provider of its own is on the Bedrock default, which nothing here can call.
+            // The app chose no provider, and the Bedrock default it inherited has no key to call it with.
             $setting = AgentLlmProviderEnum::GEMINI->value;
-            $model = str_starts_with((string) $model, 'gemini') ? $model : null;
+            $model = self::isGeminiModel($model) ? $model : null;
         }
 
         $provider = AgentLlmProviderEnum::tryFrom((string) $setting) ?? AgentLlmProviderEnum::BEDROCK;
@@ -637,7 +637,8 @@ class AgentProviderService
 
     /**
      * The app's model belongs to the app's provider: an agent on another one (a selected config, a
-     * fallback) must not inherit it. A Gemini id names its provider, so it still serves a Gemini agent.
+     * fallback) must not inherit it. Gemini takes only a Gemini id whatever the app's provider says, so a
+     * Bedrock model saved on the Bedrock default is not sent to Gemini when the default goes back to it.
      *
      * @param array{provider: ?string, model: ?string} $source
      */
@@ -645,8 +646,9 @@ class AgentProviderService
     {
         $provider = self::providerFrom($source);
         $appModel = Str::trimToNull((string) $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value));
-        $appModelFits = self::providerFrom(['provider' => $app->get(ConfigurationEnum::AI_PROVIDER->value)]) === $provider
-            || ($provider === AgentLlmProviderEnum::GEMINI && str_starts_with((string) $appModel, 'gemini'));
+        $appModelFits = $provider === AgentLlmProviderEnum::GEMINI
+            ? self::isGeminiModel($appModel)
+            : self::providerFrom(['provider' => $app->get(ConfigurationEnum::AI_PROVIDER->value)]) === $provider;
         $appModel = $appModelFits ? $appModel : null;
 
         if ($provider === AgentLlmProviderEnum::BEDROCK) {
@@ -671,6 +673,11 @@ class AgentProviderService
         }
     }
 
+    private static function isGeminiModel(?string $model): bool
+    {
+        return str_starts_with((string) $model, 'gemini');
+    }
+
     private static function geminiModel(Apps $app): string
     {
         return (string) ($app->get(ConfigurationEnum::GEMINI_MODEL->value) ?? self::DEFAULT_GEMINI_MODEL);
@@ -692,7 +699,7 @@ class AgentProviderService
     {
         $model = is_string($model) ? Str::trimToNull($model) : null;
 
-        return $model === null || str_starts_with($model, 'gemini')
+        return $model === null || self::isGeminiModel($model)
             ? null
             : $model;
     }

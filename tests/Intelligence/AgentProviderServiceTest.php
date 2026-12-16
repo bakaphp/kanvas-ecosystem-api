@@ -461,6 +461,18 @@ final class AgentProviderServiceTest extends TestCase
         $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::defaultProvider());
     }
 
+    /** Switching the platform back to Gemini must not send a Bedrock model saved while on the Bedrock default. */
+    public function testRollingTheDefaultBackToGeminiDropsABedrockModelTheAppSaved(): void
+    {
+        $app = app(Apps::class);
+        $app->del(ConfigurationEnum::AI_PROVIDER->value);
+        $app->del(ConfigurationEnum::GEMINI_MODEL->value);
+        $app->set(ConfigurationEnum::AI_PROVIDER_MODEL->value, 'global.anthropic.claude-opus-5-5');
+        config(['ai.default' => AgentLlmProviderEnum::GEMINI->value]);
+
+        $this->assertSame(AgentProviderService::DEFAULT_GEMINI_MODEL, AgentProviderService::llmForApp($app)->model);
+    }
+
     public function testAGeminiAgentInABedrockAppIsNotSentTheAppsBedrockModel(): void
     {
         $app = app(Apps::class);

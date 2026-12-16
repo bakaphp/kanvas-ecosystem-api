@@ -62,6 +62,26 @@ final class DocumentReadLlmTest extends TestCase
         $this->assertStringStartsWith('gemini', $llm->model);
     }
 
+    public function testWithNoBedrockKeyAnAppThatChoseBedrockStaysOnIt(): void
+    {
+        config(['ai.providers.bedrock.key' => null]);
+        $app = InMemorySettingsApp::withSettings([
+            ConfigurationEnum::AI_PROVIDER->value => AgentLlmProviderEnum::BEDROCK->value,
+        ]);
+
+        $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::documentReadLlm($app)->name);
+    }
+
+    public function testTheAppsOwnProviderSettingNeverReadsOnABedrockDefaultWithNoKey(): void
+    {
+        config(['ai.providers.bedrock.key' => null, 'ai.default' => AgentLlmProviderEnum::BEDROCK->value]);
+        $app = InMemorySettingsApp::withSettings([
+            ConfigurationEnum::DOCUMENT_READ_PROVIDER->value => AgentProviderService::APP_PROVIDER,
+        ]);
+
+        $this->assertSame(AgentLlmProviderEnum::GEMINI, AgentProviderService::documentReadLlm($app)->name);
+    }
+
     public function testDefaultIsTheAppsOwnProviderAndModel(): void
     {
         $app = InMemorySettingsApp::withSettings([
