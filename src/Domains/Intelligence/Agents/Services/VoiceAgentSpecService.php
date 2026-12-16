@@ -168,7 +168,10 @@ class VoiceAgentSpecService
         )) . ')(?![A-Za-z0-9_])/';
 
         $sentences = preg_split('/(?<=[.!?])\s+/', trim($description)) ?: [];
-        $kept = array_filter($sentences, static fn (string $sentence): bool => preg_match($pattern, $sentence) !== 1);
+        $kept = array_filter(
+            $sentences,
+            static fn (string $sentence): bool => preg_match($pattern, $sentence) !== 1,
+        );
 
         return implode(' ', $kept);
     }
@@ -189,7 +192,10 @@ class VoiceAgentSpecService
             ->pluck('handler');
 
         foreach ($handlerClasses as $handlerClass) {
-            if (! is_string($handlerClass) || ! class_exists($handlerClass) || ! is_subclass_of($handlerClass, NeuronTool::class)) {
+            $isNeuronTool = is_string($handlerClass)
+                && class_exists($handlerClass)
+                && is_subclass_of($handlerClass, NeuronTool::class);
+            if (! $isNeuronTool) {
                 continue;
             }
             $name = new ReflectionClass($handlerClass)->getDefaultProperties()['name'] ?? null;
