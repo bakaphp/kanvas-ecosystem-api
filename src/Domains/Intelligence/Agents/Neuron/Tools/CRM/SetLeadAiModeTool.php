@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
-use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsLeadOwnerForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
-use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -144,11 +142,11 @@ class SetLeadAiModeTool extends Tool implements RequiresSystemAgent
      */
     private function pinnedMode(Lead $lead): ?IntelligenceModeEnum
     {
-        if (! (bool) $lead->get(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value)) {
+        if (! $lead->isAiModeManual()) {
             return null;
         }
 
-        return IntelligenceModeEnum::tryFrom((string) $lead->get(ConfigurationEnum::AI_MODE->value));
+        return IntelligenceModeEnum::tryFrom((string) $lead->getAiModeValue());
     }
 
     /**

@@ -84,7 +84,7 @@ class ZohoPullLeadActivity extends KanvasActivity implements WorkflowActivityInt
 
             new ApplyLeadClosingStatusAction($lead)->execute();
 
-            if ($lead->get('ai_mode') === null) {
+            if ($lead->getAiModeValue() === null) {
                 $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
             }
         } catch (Throwable $e) {

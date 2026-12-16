@@ -71,6 +71,9 @@ return [
             [
                 ...explode(',', (string) env('NERVOUS_SYSTEM_PRESERVE_EVENT_TYPES', 'people.enriched,people.email_validated,agent.knowledge.saved')),
                 'scribe.invoice.amended',
+                // A person's lead and AI-setting history, read long after the fact (PeopleAiStateService).
+                'people.lead.changed',
+                'people.ai.state.changed',
             ],
         )))),
     ],
