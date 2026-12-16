@@ -22,7 +22,7 @@ use Override;
  *
  * Drafts have no number until issued, so lookups also accept the ids returned by other tools and cards.
  */
-#[AgentTool(name: 'Find Invoice', category: 'accounting')]
+#[AgentTool(name: 'Find Invoice', category: 'accounting', readOnly: true)]
 class FindInvoiceTool extends Tool
 {
     use FindsTenantRecordForTool;

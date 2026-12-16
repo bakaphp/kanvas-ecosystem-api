@@ -18,7 +18,7 @@ use Override;
  * A readable sample of detected people changes for the agent to talk about. For the full
  * downloadable list use export_changes. Scoped to the agent's current company.
  */
-#[AgentTool(name: 'List Changes', category: 'crm')]
+#[AgentTool(name: 'List Changes', category: 'crm', readOnly: true)]
 class ListChangesTool extends Tool
 {
     use HasKanvasContext;

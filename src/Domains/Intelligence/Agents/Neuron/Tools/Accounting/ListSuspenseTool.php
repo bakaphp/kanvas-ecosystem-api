@@ -13,7 +13,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'List Suspense', category: 'accounting')]
+#[AgentTool(name: 'List Suspense', category: 'accounting', readOnly: true)]
 class ListSuspenseTool extends Tool
 {
     use HasKanvasContext;

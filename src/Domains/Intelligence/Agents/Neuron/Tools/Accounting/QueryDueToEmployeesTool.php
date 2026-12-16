@@ -13,7 +13,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Query Due To Employees', category: 'accounting')]
+#[AgentTool(name: 'Query Due To Employees', category: 'accounting', readOnly: true)]
 class QueryDueToEmployeesTool extends Tool
 {
     use HasKanvasContext;

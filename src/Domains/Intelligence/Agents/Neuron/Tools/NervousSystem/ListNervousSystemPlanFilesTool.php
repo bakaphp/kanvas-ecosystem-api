@@ -22,7 +22,7 @@ use Override;
  * conclude nothing was delivered. The roll-up is what makes "did this produce the artifact it
  * claims?" answerable from evidence rather than from prose.
  */
-#[AgentTool(name: 'List Plan Files', category: 'nervous_system')]
+#[AgentTool(name: 'List Plan Files', category: 'nervous_system', readOnly: true)]
 class ListNervousSystemPlanFilesTool extends Tool
 {
     use HasKanvasContext;

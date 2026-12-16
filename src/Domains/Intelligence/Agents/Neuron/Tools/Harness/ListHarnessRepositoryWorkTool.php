@@ -23,7 +23,7 @@ use Override;
  * flight from anyone — other agents, other people. Without it two jobs get dispatched at the same area
  * and collide, and the second only finds out at merge time.
  */
-#[AgentTool(name: 'List Coding Repository Open Work', category: 'coding')]
+#[AgentTool(name: 'List Coding Repository Open Work', category: 'coding', readOnly: true)]
 class ListHarnessRepositoryWorkTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

@@ -24,7 +24,7 @@ use Override;
  * actually have is "where is this handled", and a filename cannot answer it. Without this the agent
  * guesses a path, reads the wrong file, and writes a brief against code that is not there.
  */
-#[AgentTool(name: 'Search Coding Repository Code', category: 'coding')]
+#[AgentTool(name: 'Search Coding Repository Code', category: 'coding', readOnly: true)]
 class SearchHarnessRepositoryCodeTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;
