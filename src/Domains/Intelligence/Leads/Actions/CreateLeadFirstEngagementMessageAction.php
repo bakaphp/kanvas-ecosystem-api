@@ -8,8 +8,8 @@ use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Connectors\VoiceBridge\Enums\ConfigurationEnum as VoiceBridgeConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Enums\AgentEnum;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\AiException;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use RuntimeException;
@@ -101,6 +101,8 @@ class CreateLeadFirstEngagementMessageAction
 
     public function callAi(string $prompt): StructuredAgentResponse
     {
+        $llm = AgentProviderService::llm($this->agent);
+
         /** @var StructuredAgentResponse $response */
         $response = agent(
             schema: fn ($schema) => [
@@ -109,8 +111,8 @@ class CreateLeadFirstEngagementMessageAction
             ],
         )->prompt(
             $prompt,
-            provider: Lab::Gemini,
-            model: 'gemini-3.8-flash',
+            provider: $llm->provider(),
+            model: $llm->model,
             timeout: 220,
         );
 

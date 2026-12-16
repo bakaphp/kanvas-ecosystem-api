@@ -121,9 +121,15 @@ final readonly class KanvasLlm
     private function buildConfig(array $own): array
     {
         $lab = $this->name->lab();
+        $platform = (array) config("ai.providers.{$lab->value}");
+
+        // The platform's key is for the platform's endpoint, never for a URL the tenant chose.
+        if (isset($own['url']) && ! isset($own['key'])) {
+            unset($platform['key']);
+        }
 
         return [
-            ...(array) config("ai.providers.{$lab->value}"),
+            ...$platform,
             'driver' => $lab->value,
             ...$own,
         ];

@@ -46,6 +46,33 @@ final class KanvasLlmTest extends TestCase
         $this->assertSame($platformKey, Config::get('ai.providers.bedrock.key'));
     }
 
+    public function testThePlatformKeyNeverTravelsToAUrlTheTenantChose(): void
+    {
+        Config::set('ai.providers.ollama.key', 'platform-ollama-key');
+
+        $ownUrl = new KanvasLlm(name: AgentLlmProviderEnum::OLLAMA, model: 'qwen3.5:4b', baseUri: 'https://ollama.tenant.test');
+        $ownUrlAndKey = new KanvasLlm(
+            name: AgentLlmProviderEnum::OLLAMA,
+            model: 'qwen3.5:4b',
+            key: 'tenant-ollama-key',
+            baseUri: 'https://ollama.tenant.test',
+        );
+
+        $built = app(AiManager::class)->getInstanceConfig($ownUrl->provider());
+        $this->assertSame('https://ollama.tenant.test', $built['url']);
+        $this->assertArrayNotHasKey('key', $built);
+        $this->assertSame('tenant-ollama-key', app(AiManager::class)->getInstanceConfig($ownUrlAndKey->provider())['key']);
+    }
+
+    /** A provider with no model set runs its own default, never a Gemini id it cannot serve. */
+    public function testAProviderWithNoModelRunsItsOwnDefault(): void
+    {
+        $llm = AgentProviderService::llm($this->agentOn(AgentLlmProviderEnum::OPENAI, apiKey: 'tenant-openai-key'));
+
+        $this->assertSame(app(AiManager::class)->textProvider('openai')->defaultTextModel(), $llm->model);
+        $this->assertStringStartsNotWith('gemini', $llm->model);
+    }
+
     public function testWithNothingOfTheTenantsOwnItIsThePlatformProvider(): void
     {
         $llm = AgentProviderService::llm($this->agentOn(AgentLlmProviderEnum::BEDROCK));
@@ -151,6 +178,7 @@ final class KanvasLlmTest extends TestCase
         config(['ai.providers.bedrock.models.text.fallback' => 'global.amazon.nova-2-lite-v1:0']);
 
         try {
+            $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::GEMINI->value);
             $this->assertNull(AgentProviderService::llmForApp($app)->fallback, 'A Gemini app names no fallback.');
 
             $app->set(ConfigurationEnum::AI_FALLBACK_PROVIDER->value, AgentLlmProviderEnum::BEDROCK->value);
