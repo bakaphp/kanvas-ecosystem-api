@@ -84,7 +84,8 @@ class ZohoPullLeadActivity extends KanvasActivity implements WorkflowActivityInt
 
             new ApplyLeadClosingStatusAction($lead)->execute();
 
-            if ($lead->getAiModeValue() === null) {
+            // Creating the lead gives a person who owns the AI settings a mode, so theirs is never null.
+            if ($lead->peopleAiState() !== null || $lead->getAiModeValue() === null) {
                 $lead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
             }
         } catch (Throwable $e) {

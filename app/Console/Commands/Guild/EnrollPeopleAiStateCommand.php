@@ -13,9 +13,10 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 
 /**
- * Run for a company right before `guild_people_owned_ai_state` goes on for its app, and once more
- * right after: every person gets their AI state from their current lead, and a person already
- * enrolled has their current lead re-checked, since lead changes are not followed while the app is off.
+ * Run for a company once `guild_people_owned_ai_state` is on for its app: every person gets their AI
+ * state from their current lead, and a person already enrolled has their current lead re-checked.
+ * It writes only with the setting on: a mode a rep picks on a lead while it is off stays on that
+ * lead, and a person enrolled before then would never get it.
  */
 class EnrollPeopleAiStateCommand extends Command
 {
@@ -36,6 +37,12 @@ class EnrollPeopleAiStateCommand extends Command
         $company = Companies::getById((int) $this->argument('companies_id'));
         $service = new PeopleAiStateService();
         $dryRun = (bool) $this->option('dry-run');
+
+        if (! $dryRun && ! $service->isEnabled($app)) {
+            $this->error('Turn ' . PeopleAiStateService::FLAG . ' on for the app first, or use --dry-run.');
+
+            return self::FAILURE;
+        }
 
         foreach ([PeopleAiStateService::CLOSED_DEFAULTS, PeopleAiStateService::NO_LEAD_DEFAULTS] as $setting) {
             if ($company->get($setting) === null) {

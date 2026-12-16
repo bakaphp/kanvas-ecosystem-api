@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Guild\Integration;
 
+use Baka\Contracts\AppInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Queue;
@@ -11,6 +12,7 @@ use Illuminate\Support\Facades\Redis;
 use InvalidArgumentException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Zoho\Workflows\ZohoPullLeadActivity;
 use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactAction;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
 use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
@@ -23,6 +25,7 @@ use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
@@ -34,8 +37,10 @@ use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
+use Tests\Workflow\Support\WatchesWorkflowEvents;
 use UnexpectedValueException;
 
 /**
@@ -45,6 +50,7 @@ use UnexpectedValueException;
 final class PeopleAiStateTest extends TestCase
 {
     use DatabaseTransactions;
+    use WatchesWorkflowEvents;
 
     protected array $connectionsToTransact = [
         'mysql',
@@ -52,6 +58,7 @@ final class PeopleAiStateTest extends TestCase
         'ecosystem',
         'social',
         'intelligence',
+        'workflow',
     ];
 
     private const string MUTATION = 'mutation ($id: ID!, $input: PeopleAiStateInput!) {
@@ -429,7 +436,37 @@ final class PeopleAiStateTest extends TestCase
         new SetLeadFollowUpPlanAction($other, $plan, auth()->user())->execute();
     }
 
-    public function testTheEnrollCommandNeedsTheCompanyDefaultsAndWritesNothingOnADryRun(): void
+    /**
+     * Creating the lead already gave the person a mode, so "has no mode yet" can no longer be what
+     * decides whether a lead new to Kanvas says so.
+     */
+    public function testALeadPulledFromZohoStillAnnouncesItselfAsNew(): void
+    {
+        $aiTrigger = $this->watchWorkflowEvent(WorkflowEnum::TRIGGER_AI->value, Lead::class);
+        $lead = $this->openLead();
+        $activity = new class ($lead) extends ZohoPullLeadActivity {
+            public function __construct(private Lead $lead)
+            {
+            }
+
+            protected function syncLeadFromZoho(
+                AppInterface $app,
+                Companies $company,
+                LeadReceiver $receiver,
+                string $zohoLeadId
+            ): ?Lead {
+                return $this->lead;
+            }
+        };
+
+        $activity->execute($lead, $this->kanvasApp, ['entity_id' => 'zoho-' . $lead->getId()]);
+
+        $trigger = $this->firedWith($aiTrigger);
+        $this->assertCount(1, $trigger);
+        $this->assertSame(TriggersEnum::NEW_LEAD->value, $trigger->first()['trigger_type']);
+    }
+
+    public function testTheEnrollCommandNeedsTheDefaultsAndTheSettingAndWritesNothingOnADryRun(): void
     {
         $company = Companies::factory()->create();
         $person = PeopleFactory::new()
@@ -449,6 +486,13 @@ final class PeopleAiStateTest extends TestCase
             ->assertSuccessful();
         $this->assertNull($this->service->stored($person));
 
+        $this->setting($this->kanvasApp, PeopleAiStateService::FLAG, false);
+        $this->artisan('kanvas-guild:enroll-people-ai-state', $arguments)->assertFailed();
+        $this->artisan('kanvas-guild:enroll-people-ai-state', [...$arguments, '--dry-run' => true])
+            ->assertSuccessful();
+        $this->assertNull($this->service->stored($person), 'a state written with the setting off misses later choices');
+
+        $this->setting($this->kanvasApp, PeopleAiStateService::FLAG, true);
         $this->artisan('kanvas-guild:enroll-people-ai-state', $arguments)->assertSuccessful();
         $this->assertSame(IntelligenceModeEnum::SUPPORT, $this->service->stored($person)->aiMode);
     }

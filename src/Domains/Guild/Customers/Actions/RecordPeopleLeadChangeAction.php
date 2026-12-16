@@ -34,8 +34,9 @@ final class RecordPeopleLeadChangeAction
             $this->lead->app
         );
 
+        // One at a time: on a reassignment, a person whose state is busy must not cost the other their re-check.
         foreach ($people as $person) {
-            $this->recordFor($person);
+            rescue(fn () => $this->recordFor($person));
         }
     }
 
