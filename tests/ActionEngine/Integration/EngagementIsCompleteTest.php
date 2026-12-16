@@ -9,10 +9,6 @@ use Kanvas\ActionEngine\Pipelines\Models\PipelineStage;
 use Mockery;
 use Tests\TestCase;
 
-/**
- * Children are a journal of visits (attempts): every open adds an entry that stays opened, and a
- * completed action has one submitted entry. The parent is complete once any entry is submitted.
- */
 final class EngagementIsCompleteTest extends TestCase
 {
     public function testCompleteWhenOneEntryIsSubmittedAmongOpenedOnes(): void
