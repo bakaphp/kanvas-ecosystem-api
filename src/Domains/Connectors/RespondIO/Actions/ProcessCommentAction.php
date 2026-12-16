@@ -25,6 +25,10 @@ class ProcessCommentAction extends BaseRespondIOAction
         /** @var string $eventId */
         $eventId = $this->payload['event_id'] ?? Str::uuid()->toString();
 
+        if (str_starts_with($text, PushLeadAction::COMMENT_PREFIX)) {
+            return ['skipped' => 'A lead note Kanvas pushed as a comment; it is on the lead already.'];
+        }
+
         $identifier = $this->contactIdentifier();
 
         if ($identifier === null) {

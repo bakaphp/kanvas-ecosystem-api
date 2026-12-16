@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Kanvas\Communication\Connections\Services\CommunicationReceivers;
 use Kanvas\Communication\Webhooks\ProcessCommunicationWebhookJob;
+use Kanvas\Connectors\RespondIO\Actions\PushLeadAction;
 use Kanvas\Connectors\RespondIO\Handlers\RespondIOHandler;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Workflow\Actions\ProcessWebhookAttemptAction;
@@ -188,6 +189,26 @@ final class RespondIOWebhookEventsTest extends TestCase
         $this->assertArrayHasKey('result', $result);
         $this->assertArrayHasKey('notes_channel_id', $result['result']);
         $this->assertArrayHasKey('lead_id', $result['result']);
+    }
+
+    /**
+     * A lead note pushed as a comment comes back as comment.created; filing it would duplicate the note.
+     */
+    public function testACommentPushedFromKanvasIsNotFiledAgain(): void
+    {
+        $phone = '+60123456791';
+
+        $this->dispatchWebhookJob($this->buildIncomingMessagePayload($phone, 'Customer message'));
+
+        $result = $this->dispatchWebhookJob([
+            'text' => PushLeadAction::COMMENT_PREFIX . 'Called, asked to be reached after six',
+            'contact' => $this->buildContact($phone),
+            'event_id' => Str::uuid()->toString(),
+            'event_type' => 'comment.created',
+        ]);
+
+        $this->assertArrayHasKey('skipped', $result['result']);
+        $this->assertArrayNotHasKey('message_id', $result['result']);
     }
 
     public function testProcessConversationOpened(): void
