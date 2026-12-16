@@ -128,20 +128,7 @@ class LeadObserver
         }
 
         if ($lead->user) {
-            (
-                new CreateChannelAction(
-                    new Channel(
-                        $lead->app,
-                        $lead->company,
-                        $lead->user,
-                        (string)$lead->getKey(),
-                        Lead::class,
-                        ChannelNameEnum::DEFAULT->value,
-                        ! empty($lead->description) ? $lead->description : (string) $lead->uuid,
-                        (string) $lead->uuid
-                    )
-                )
-            )->execute();
+            $lead->findOrCreateDefaultChannel();
 
             $aiNotesChannel = $lead->company->get('enable_ai_notes_channel', false);
 

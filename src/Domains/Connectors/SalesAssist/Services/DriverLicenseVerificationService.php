@@ -252,10 +252,7 @@ class DriverLicenseVerificationService
         $message->set('people_id', $people->id);
         $message->saveOrFail();
 
-        $lead->socialChannels->first()->addMessage(
-            $message,
-            $lead->user
-        );
+        $lead->addToDefaultChannel($message, $lead->user);
 
         $engagement = Engagement::firstOrCreate([
             'companies_id' => $lead->company->getId(),

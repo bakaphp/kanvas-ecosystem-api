@@ -28,6 +28,7 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Events\Contracts\EventResourceInterface;
 use Kanvas\Guild\Agents\Models\Agent;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
@@ -97,6 +98,7 @@ use Throwable;
 class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext, EngageableInterface
 {
     use HasAdminLink;
+    use HasDefaultChannel;
     use UuidTrait;
     use DynamicSearchableTrait {
         search as public traitSearch;
