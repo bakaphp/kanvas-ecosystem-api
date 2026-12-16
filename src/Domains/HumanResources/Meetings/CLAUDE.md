@@ -24,6 +24,23 @@ A meeting recorded by the desktop (Electron) client: one audio recording, N tran
   that do not hash to the `sha256` the client sent. The request is capped at 512 MB (Octane's
   `package_max_length`). `AttachMeetingRecordingAction` is internal: it trusts the disk and key it is
   given, so no mutation takes them from a client.
+- **A long recording arrives in parts** (`startMeetingRecordingUpload` → `uploadMeetingRecordingPart`
+  per part → `completeMeetingRecordingUpload`), sent while the meeting is still going, so no request
+  carries the whole file and the 512 MB cap does not apply. One upload per meeting
+  (`meeting_recording_uploads`); starting again answers with it and how many parts arrived. A part is
+  idempotent on its index and `sha256`, at most 16 MB, and stored on the disk next to where the file
+  will go, so any API replica can take the next one. Completing names the number of parts and is
+  refused while one is missing; `AssembleMeetingRecordingJob` (queue `meeting-recordings`) then
+  streams them in order into one file, hashes it, attaches it as the meeting's recording and deletes
+  the parts only after that. A failed join keeps the parts and the next complete retries it; a failed
+  upload takes parts again, and a part sent once more has its file written back. The join checks every
+  part against its `sha256`, takes only the parts the client completed with, and a job that finds the
+  join held by another worker is released to come back. The part's row is written before its file, so
+  of two requests for one index only the winner's bytes reach the disk. While an upload in parts is
+  open or joining, `uploadMeetingRecording` is refused for that meeting.
+  `config/meetings.php` `recording_upload` caps the parts and the total size.
+- **A recording may be `video/webm`** (a screen recording with its audio). The transcript reads the
+  audio track only (`-vn`).
 - **Transcript versions are numbered under a lock on the meeting row** (`CreateMeetingTranscriptAction`).
 - **Speakers outlive a re-store.** `StoreMeetingTranscriptSegmentsAction` replaces segments but matches
   speakers by `(source_key, provider_label)`, so a `display_name` the user confirmed is kept.
@@ -112,11 +129,12 @@ mutation do not: only the server's own run does.
 - Both agents share `Agents/Concerns/RunsSingleTurn`: one message in, one reply out, no tools, memory
   or stored history, provider handed in by the caller.
 
-One worker, `meeting-queue`, consumes `meeting-transcripts,meeting-notes` in the three compose files:
-the volume is one job of each per recorded meeting.
+One worker, `meeting-queue`, consumes `meeting-transcripts,meeting-notes,meeting-recordings` in the
+three compose files: the volume is one job of each per recorded meeting.
 
 ## Not built yet
 
-A direct-to-storage (presigned) upload for recordings over 512 MB, a GraphQL mutation to re-run a
+Purging uploads that were started and never completed, playing a recording back (no download URL is
+exposed), a GraphQL mutation to re-run a
 transcript or its notes, usage/cost recording for either agent, audio purge
 (`purged_at`) and deleting a meeting. The actions here are what those jobs should call.

@@ -237,7 +237,7 @@ services:
             - "sh"
             - "-c"
             - "php artisan config:cache && exec php artisan queue:work
-              --queue=meeting-transcripts,meeting-notes --tries=1 --timeout=3750"
+              --queue=meeting-transcripts,meeting-notes,meeting-recordings --tries=1 --timeout=3750"
     scheduled-actions-queue:
         <<: *common-queue-settings
         container_name: scheduled-actions-queue

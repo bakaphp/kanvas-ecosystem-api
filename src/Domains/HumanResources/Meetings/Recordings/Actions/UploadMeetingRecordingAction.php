@@ -9,7 +9,9 @@ use Illuminate\Support\Facades\Storage;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\HumanResources\Meetings\Models\Meeting;
 use Kanvas\HumanResources\Meetings\Recordings\DataTransferObject\MeetingRecording as MeetingRecordingData;
+use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
 use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecording;
+use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
 use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
 use Throwable;
 
@@ -44,6 +46,10 @@ class UploadMeetingRecordingAction
 
         if ($existing !== null) {
             throw new ValidationException('Meeting ' . $this->meeting->getId() . ' already has a recording');
+        }
+
+        if ($this->hasUploadInParts()) {
+            throw new ValidationException('Meeting ' . $this->meeting->getId() . ' is receiving its recording in parts');
         }
 
         if (hash_file('sha256', $this->file->getRealPath()) !== $sha256) {
@@ -87,5 +93,16 @@ class UploadMeetingRecordingAction
         }
 
         return $recording;
+    }
+
+    /**
+     * A failed upload in parts does not count: sending the whole file is then a way out.
+     */
+    protected function hasUploadInParts(): bool
+    {
+        return MeetingRecordingUpload::query()
+            ->where('meetings_id', $this->meeting->getId())
+            ->whereIn('status', [RecordingUploadStatusEnum::OPEN->value, RecordingUploadStatusEnum::ASSEMBLING->value])
+            ->exists();
     }
 }

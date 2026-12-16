@@ -209,8 +209,12 @@ class MeetingGraphQLTest extends TestCase
         $this->attachRecording($meeting['id'], ['sha256' => hash('sha256', 'another file')] + $input);
     }
 
-    private function uploadRecording(string $meetingId, string $content, ?string $sha256 = null): TestResponse
-    {
+    private function uploadRecording(
+        string $meetingId,
+        string $content,
+        ?string $sha256 = null,
+        string $mimeType = 'audio/webm'
+    ): TestResponse {
         return $this->multipartGraphQL(
             [
                 'query' => '
@@ -225,7 +229,7 @@ class MeetingGraphQLTest extends TestCase
                     'meetingId' => $meetingId,
                     'file' => null,
                     'input' => [
-                        'mime_type' => 'audio/webm',
+                        'mime_type' => $mimeType,
                         'sha256' => $sha256 ?? hash('sha256', $content),
                         'duration_ms' => 61000,
                         'channel_map' => ['0' => 'microphone', '1' => 'system'],
@@ -286,6 +290,29 @@ class MeetingGraphQLTest extends TestCase
         $this->uploadRecording((string) $theirs->getId(), 'audio bytes')
             ->assertGraphQLErrorMessage('No meeting found with ID ' . $theirs->getId());
         $this->assertCount(1, Storage::disk($disk)->allFiles());
+    }
+
+    public function testUploadRecordingTakesAScreenRecordingAndRefusesOtherTypes(): void
+    {
+        // multipartGraphQL file uploads hang with concurrent paratest workers (see FilesystemTest).
+        if (getenv('TEST_TOKEN') !== false) {
+            $this->markTestSkipped('Upload test skipped under paratest');
+        }
+
+        Storage::fake((string) config('filesystems.default'));
+        Bus::fake([TranscribeMeetingJob::class]);
+        $meeting = $this->createMeeting();
+
+        $this->uploadRecording($meeting['id'], 'mp4 bytes', mimeType: 'video/mp4')
+            ->assertGraphQLValidationKeys(['input.mime_type']);
+
+        $recording = $this->uploadRecording($meeting['id'], 'video bytes', mimeType: 'video/webm')
+            ->assertSuccessful()
+            ->json('data.uploadMeetingRecording');
+
+        $this->assertSame('video/webm', $recording['mime_type']);
+        $this->assertSame('UPLOADED', $recording['meeting']['status']);
+        Bus::assertDispatched(TranscribeMeetingJob::class);
     }
 
     public function testTranscriptVersionsIncrementAndSegmentsCompleteTheMeeting(): void

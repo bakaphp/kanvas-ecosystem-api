@@ -18,6 +18,34 @@ enum MeetingNoteKind {
     ENHANCED @enum(value: "enhanced")
 }
 
+enum MeetingRecordingUploadStatus {
+    OPEN @enum(value: "open")
+    ASSEMBLING @enum(value: "assembling")
+    COMPLETED @enum(value: "completed")
+    FAILED @enum(value: "failed")
+}
+
+# A recording that arrives in numbered parts while the meeting is still going.
+type MeetingRecordingUpload {
+    id: ID!
+    uuid: String!
+    status: MeetingRecordingUploadStatus!
+    mime_type: String!
+    parts_received: Int! @method(name: "partsReceived")
+    size_bytes: Float! @method(name: "sizeBytes")
+    error_code: String
+    meeting: Meeting! @belongsTo(relation: "meeting")
+    created_at: DateTime!
+    completed_at: DateTime
+}
+
+input MeetingRecordingUploadCompleteInput {
+    # How many parts the recording has: indexes 0 to parts - 1 must all have arrived.
+    parts: Int! @rules(apply: ["integer", "min:1"])
+    duration_ms: Float @rules(apply: ["integer", "min:0"])
+    channel_map: Mixed
+}
+
 type Meeting {
     id: ID!
     uuid: String!
@@ -113,7 +141,8 @@ input UpdateMeetingInput {
 
 # The server stores the file and mints its storage key; the size is read from the file itself.
 input MeetingRecordingUploadInput {
-    mime_type: String! @rules(apply: ["in:audio/webm"])
+    # video/webm is a screen recording with its audio: the transcript reads the audio track only.
+    mime_type: String! @rules(apply: ["in:audio/webm,video/webm"])
     sha256: String! @rules(apply: ["regex:/^[A-Fa-f0-9]{64}$/"])
     duration_ms: Float @rules(apply: ["integer", "min:0"])
     channel_map: Mixed
@@ -159,6 +188,26 @@ extend type Mutation @guard {
         input: MeetingRecordingUploadInput!
     ): MeetingRecording!
         @field(resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingMutation@uploadRecording")
+    # A long recording is sent in parts instead: start, one call per part, complete. Starting again
+    # answers with the upload the meeting already has, parts_received included.
+    startMeetingRecordingUpload(
+        meeting_id: ID!
+        mime_type: String! @rules(apply: ["in:audio/webm,video/webm"])
+    ): MeetingRecordingUpload!
+        @field(resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingRecordingUploadMutation@start")
+    uploadMeetingRecordingPart(
+        upload_id: ID!
+        index: Int! @rules(apply: ["integer", "min:0"])
+        # 16 MB a part.
+        file: Upload! @rules(apply: ["file", "max:16384"])
+        sha256: String! @rules(apply: ["regex:/^[A-Fa-f0-9]{64}$/"])
+    ): MeetingRecordingUpload!
+        @field(resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingRecordingUploadMutation@part")
+    completeMeetingRecordingUpload(
+        upload_id: ID!
+        input: MeetingRecordingUploadCompleteInput!
+    ): MeetingRecordingUpload!
+        @field(resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingRecordingUploadMutation@complete")
     createMeetingTranscript(meeting_id: ID!, input: MeetingTranscriptInput!): MeetingTranscript!
         @field(resolver: "App\\GraphQL\\HumanResources\\Mutations\\Meeting\\MeetingTranscriptMutation@create")
     updateMeetingTranscriptStatus(id: ID!, input: MeetingTranscriptStatusInput!): MeetingTranscript!
