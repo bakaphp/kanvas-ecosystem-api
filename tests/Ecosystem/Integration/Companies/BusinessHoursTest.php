@@ -130,6 +130,20 @@ final class BusinessHoursTest extends TestCase
         $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-07 12:00:00', 'America/New_York')));
     }
 
+    public function testAWindowPastMidnightClosesOnTimeAfterTheClocksSpringForward(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'opens_at_local' => '22:00',
+            'closes_at_local' => '02:00',
+        ]);
+
+        $hours = new BusinessHours($this->company);
+
+        // New York skips 02:00 on Sunday 2026-03-08; Sunday night's window still ends Monday 02:00.
+        $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-03-09 01:30:00', 'America/New_York')));
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-03-09 02:30:00', 'America/New_York')));
+    }
+
     public function testAnUnreadableTimeClosesTheDayInsteadOfThrowing(): void
     {
         $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [

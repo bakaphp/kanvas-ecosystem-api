@@ -188,6 +188,34 @@ final class AiOperationsOverviewTest extends TestCase
         $this->assertCount(1, $tests);
     }
 
+    public function testADrillDownNeverListsOrPreviewsAnotherCompanysActivity(): void
+    {
+        $other = Companies::factory()->create(['users_id' => $this->rep->getId()]);
+        $other->associateApp($this->kanvasApp);
+        $theirs = $this->lead('2026-12-15 14:00:00', $other);
+        $this->send($theirs, $this->sms, '2026-12-15 15:00:00', $other);
+        // The newest message of all is on one of our leads' person, but in the other company.
+        $foreign = $this->send($this->leads['F'], $this->sms, '2026-12-20 15:00:00', $other, linked: false);
+
+        app()->instance(AppKey::class, $this->kanvasApp->keys()->first());
+
+        try {
+            $page = new BuildAiOperationsConversationsAction(
+                cohorts: $this->cohorts(),
+                metric: AiOperationsMetricEnum::LEADS_WORKED,
+                perPage: 100,
+            )->execute();
+        } finally {
+            app()->forgetInstance(AppKey::class);
+        }
+
+        $this->assertSame(4, $page['total']);
+        $leadIds = array_map(fn (array $row) => $row['lead']->getId(), $page['data']);
+        $previewIds = array_map(fn (array $row) => $row['last_message']['id'] ?? null, $page['data']);
+        $this->assertNotContains($theirs->getId(), $leadIds);
+        $this->assertNotContains($foreign->getId(), $previewIds);
+    }
+
     public function testAnUnlinkedSendOnATestLeadIsNotHandedToThePersonsOlderLead(): void
     {
         $real = $this->lead('2026-11-20 14:00:00');

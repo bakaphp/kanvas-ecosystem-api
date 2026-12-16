@@ -93,10 +93,6 @@ final class BusinessHours
                 continue;
             }
 
-            if ($closesAt->lte($opensAt)) {
-                $closesAt = $closesAt->copy()->addDay();
-            }
-
             if ($local->gte($opensAt) && $local->lte($closesAt)) {
                 return true;
             }
@@ -113,10 +109,11 @@ final class BusinessHours
         $local = $this->local($at);
 
         if ($this->simpleHours !== null) {
-            return [
-                $this->makeTime($local, (string) ($this->simpleHours['opens_at_local'] ?? '09:00:00')),
-                $this->makeTime($local, (string) ($this->simpleHours['closes_at_local'] ?? '21:00:00')),
-            ];
+            return $this->window(
+                $local,
+                (string) ($this->simpleHours['opens_at_local'] ?? '09:00:00'),
+                (string) ($this->simpleHours['closes_at_local'] ?? '21:00:00'),
+            );
         }
 
         if ($this->weeklyHours === null) {
@@ -131,7 +128,26 @@ final class BusinessHours
 
         [$open, $close] = array_map('trim', explode('-', $hours, 2));
 
-        return [$this->makeTime($local, $open), $this->makeTime($local, $close)];
+        return $this->window($local, $open, $close);
+    }
+
+    /**
+     * A close at or before the open ("22:00 - 02:00") is on the next date. It is parsed on that
+     * date, not shifted a day after parsing: on a spring-forward night 02:00 reads as 03:00, and a
+     * shifted 03:00 would keep the next night open an hour late.
+     *
+     * @return array{0: Carbon|null, 1: Carbon|null}
+     */
+    private function window(Carbon $local, string $open, string $close): array
+    {
+        $opensAt = $this->makeTime($local, $open);
+        $closesAt = $this->makeTime($local, $close);
+
+        if ($opensAt !== null && $closesAt !== null && $closesAt->lte($opensAt)) {
+            $closesAt = $this->makeTime($local->copy()->addDay(), $close);
+        }
+
+        return [$opensAt, $closesAt];
     }
 
     /**
