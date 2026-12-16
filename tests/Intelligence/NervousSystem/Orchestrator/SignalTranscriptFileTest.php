@@ -12,6 +12,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Intelligence\Agents\Jobs\WakeAgentInSessionJob;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesManagerAgent;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\NervousSystem\Project\Actions\AddProjectMemberAction;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
@@ -122,11 +123,13 @@ class SignalTranscriptFileTest extends TestCase
         $beta = $this->project('Beta');
         $receiver = $this->receiver();
 
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             ['segments' => [
                 ['title' => 'Acme launch', 'content' => 'Acme rollout ships Friday; design owns the banner.'],
                 ['title' => 'Beta pricing', 'content' => 'Beta pricing tiers need finance sign-off next week.'],
             ]],
+        ]);
+        StructuredAnonymousAgent::fake([
             ['candidate' => 'project:' . $acme->id, 'confidence' => 0.9, 'reason' => 'Acme topic'],
             ['candidate' => 'project:' . $beta->id, 'confidence' => 0.9, 'reason' => 'Beta topic'],
         ]);

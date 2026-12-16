@@ -175,7 +175,7 @@ class PullLeadActivity extends KanvasActivity implements WorkflowActivityInterfa
 
                 new ApplyLeadClosingStatusAction($resolvedLead)->execute();
 
-                if ($resolvedLead->get('ai_mode') == null) {
+                if ($resolvedLead->getAiModeValue() == null) {
                     $resolvedLead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
                 }
             }

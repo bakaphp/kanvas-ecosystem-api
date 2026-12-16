@@ -7,6 +7,8 @@ namespace Kanvas\Intelligence\FollowUp\Actions;
 use Carbon\CarbonInterface;
 use Carbon\CarbonInterval;
 use Illuminate\Support\Carbon;
+use InvalidArgumentException;
+use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
@@ -23,12 +25,21 @@ use Kanvas\Users\Models\Users;
  */
 final class SetLeadFollowUpPlanAction
 {
-    public function __construct(private readonly Lead $lead, private readonly ManualFollowUpPlan $plan, private readonly Users $setBy)
-    {
+    public function __construct(
+        private readonly Lead $lead,
+        private readonly ManualFollowUpPlan $plan,
+        private readonly Users $setBy
+    ) {
     }
 
     public function execute(): ManualFollowUpPlan
     {
+        // Follow-up runs on the person's current lead only: a plan saved on another one would never send.
+        $peopleAiState = $this->lead->peopleAiState();
+        if ($peopleAiState !== null && $peopleAiState->currentLeadId !== $this->lead->getId()) {
+            throw new InvalidArgumentException('Set the follow-up plan on the customer\'s current lead.');
+        }
+
         // Read before any reset: the stage has been waiting since the lead entered it (a replaced plan
         // already tracks that), not since now. A lead that never changed stage has no entry time.
         $stageClockAt = $this->lead->getFollowUpPlan()?->stageClock()
@@ -48,7 +59,14 @@ final class SetLeadFollowUpPlanAction
 
         // Absent `ai_follow_up` already counts as on for the engine, so only an explicit off is a change.
         $followUpTurnedOn = new LeadFollowUpEligibilityService()->aiFollowUpDisabled($this->lead);
-        if ($followUpTurnedOn) {
+        if ($followUpTurnedOn && $peopleAiState !== null) {
+            new UpdatePeopleAiStateAction(
+                people: $this->lead->people,
+                followUp: true,
+                actor: $this->setBy,
+                followUpLead: $this->lead,
+            )->execute();
+        } elseif ($followUpTurnedOn) {
             $this->lead->set(IntelligenceModeEnum::AI_FOLLOW_UP->value, FollowUpTypeEnum::LEAD_FOLLOW_UP->value);
         }
 

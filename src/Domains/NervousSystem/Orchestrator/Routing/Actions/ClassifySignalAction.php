@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Orchestrator\Routing\Actions;
 
 use Illuminate\Support\Str;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\RoutingCandidate;
 use Kanvas\NervousSystem\Orchestrator\Routing\DataTransferObject\SignalClassification;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 
 use function Laravel\Ai\agent;
@@ -28,7 +29,7 @@ class ClassifySignalAction
 
     public function __construct(
         private readonly InboundSignal $signal,
-        private readonly string $model = 'gemini-3.1-flash-lite'
+        private readonly Apps $app,
     ) {
     }
 
@@ -40,6 +41,8 @@ class ClassifySignalAction
         if ($candidates === []) {
             return SignalClassification::none('No candidates.');
         }
+
+        $llm = AgentProviderService::llmForApp($this->app, AgentProviderService::LIGHT_GEMINI_MODEL);
 
         /** @var StructuredAgentResponse $response */
         $response = agent(
@@ -58,8 +61,7 @@ class ClassifySignalAction
             ],
         )->prompt(
             $this->buildPrompt($candidates),
-            provider: Lab::Gemini,
-            model: $this->model,
+            provider: $llm->providers(),
             timeout: 220,
         );
 

@@ -109,6 +109,7 @@ final class NeuronResponderProviderFallbackTest extends TestCase
                 ->withCompanyId(0)
                 ->create(['config' => []]);
 
+            $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::GEMINI->value);
             $this->assertNull(AgentProviderService::appFallbackProvider($agent), 'A Gemini app gains no fallback.');
 
             $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::BEDROCK->value);

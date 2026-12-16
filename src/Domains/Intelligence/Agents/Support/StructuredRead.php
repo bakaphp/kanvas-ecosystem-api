@@ -6,11 +6,11 @@ namespace Kanvas\Intelligence\Agents\Support;
 
 use Closure;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Laravel\Ai\Responses\Data\FinishReason;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Laravel\Ai\StructuredAnonymousAgent;
-use RuntimeException;
 
 /**
  * A one-shot structured call whose answer can be long: every line of a purchase order, every movement of a
@@ -22,7 +22,10 @@ use RuntimeException;
  */
 final class StructuredRead extends StructuredAnonymousAgent
 {
-    /** Claude and Nova on Bedrock take it as is, and it is under Gemini's ceiling. A PO line is ~90 tokens. */
+    /**
+     * Claude and Nova 2 on Bedrock take it as is, and it is under Gemini's ceiling. Nova 1 stops at 10,000:
+     * an app on it sets its own. A PO line is ~90 tokens.
+     */
     public const int MAX_OUTPUT_TOKENS = 32_000;
 
     private int $maxOutputTokens = self::MAX_OUTPUT_TOKENS;
@@ -54,7 +57,7 @@ final class StructuredRead extends StructuredAnonymousAgent
      *
      * @param array<int, mixed> $attachments
      *
-     * @throws RuntimeException when the answer was cut off at the output limit
+     * @throws StructuredReadCutOffException when the answer was cut off at the output limit
      */
     public function promptOn(
         KanvasLlm $llm,
@@ -74,15 +77,12 @@ final class StructuredRead extends StructuredAnonymousAgent
     }
 
     /**
-     * @throws RuntimeException when the answer was cut off at the output limit
+     * @throws StructuredReadCutOffException when the answer was cut off at the output limit
      */
     public function complete(StructuredAgentResponse $response): StructuredAgentResponse
     {
         if ($response->steps->last()?->finishReason === FinishReason::Length) {
-            throw new RuntimeException(
-                "The answer was cut off at the output limit of {$this->maxOutputTokens} tokens: "
-                . 'the document is too long to read in one call.'
-            );
+            throw new StructuredReadCutOffException($this->maxOutputTokens);
         }
 
         return $response;

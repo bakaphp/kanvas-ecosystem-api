@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
@@ -15,7 +17,7 @@ use Kanvas\Workflow\KanvasActivity;
 #[WorkflowAction(
     name: 'Set Lead AI Mode Off If Email Only',
     description: 'Turns the agent off for a lead that only left an email address, so it is not pursued on a '
-        . 'channel it never gave. Writes a flag on the lead.',
+        . 'channel it never gave. Writes a flag on the lead, or on the customer once they own the AI settings.',
 )]
 class SetLeadAiModeOffIfEmailOnlyActivity extends KanvasActivity
 {
@@ -44,7 +46,11 @@ class SetLeadAiModeOffIfEmailOnlyActivity extends KanvasActivity
                 $hasCellPhone = $people->getCellPhones()->isNotEmpty();
 
                 if ($hasEmail && ! $hasPhone && ! $hasCellPhone) {
-                    $lead->set(ConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::IDLE->value);
+                    if (new PeopleAiStateService()->isEnabled($lead->app)) {
+                        new UpdatePeopleAiStateAction($people, aiMode: IntelligenceModeEnum::IDLE)->execute();
+                    } else {
+                        $lead->set(ConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::IDLE->value);
+                    }
 
                     return [
                         'success' => true,

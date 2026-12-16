@@ -7,8 +7,10 @@ namespace Kanvas\Intelligence\Agents\Laravel\Concerns;
 use Baka\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\KanvasLlm;
 use Laravel\Ai\Enums\Lab;
 use Override;
 
@@ -16,11 +18,13 @@ use Override;
  * A one-shot structured call that needs no Agent row. An Agent row, when one exists, still wins
  * (prompt, provider, model edited from the agents UI). Without one, the company (then app) setting
  * named by llmConfigSettingKey() may point at any of the tenant's LLM configs, so a cheaper model
- * needs no Agent row; the app setting named by modelSettingKey() picks a Gemini model on the
- * tenant's own key; defaultModel() is the floor.
+ * needs no Agent row. Otherwise it runs on the app's provider (AgentProviderService::llmForApp()),
+ * with the model named by modelSettingKey(), then defaultModel(), as the task's choice.
  */
 trait ResolvesTenantLlmWithoutAgent
 {
+    private const array KEYED_PROVIDERS = [AgentLlmProviderEnum::GEMINI, AgentLlmProviderEnum::BEDROCK];
+
     private ?AgentLlmConfig $tenantLlmConfig = null;
     private bool $tenantLlmConfigResolved = false;
 
@@ -60,14 +64,46 @@ trait ResolvesTenantLlmWithoutAgent
     #[Override]
     protected function getProvider(): ?Lab
     {
-        return parent::getProvider() ?? Lab::Gemini;
+        return parent::getProvider()
+            ?? $this->appLlm()?->name->lab()
+            ?? AgentProviderService::defaultProvider()->lab();
     }
 
     #[Override]
     protected function getModel(): ?string
     {
+        $selected = $this->agentRecord === null ? $this->selectedLlmConfig() : null;
+        if ($selected !== null && $this->app !== null) {
+            return AgentProviderService::llmForConfig($selected, $this->app, $selected->model ?? $this->taskModel())->model;
+        }
+
         return parent::getModel()
-            ?? Str::trimToNull((string) $this->app?->get($this->modelSettingKey()))
+            ?? $this->appLlm()?->model
             ?? $this->defaultModel();
+    }
+
+    private function taskModel(): string
+    {
+        return Str::trimToNull((string) $this->app?->get($this->modelSettingKey())) ?? $this->defaultModel();
+    }
+
+    /**
+     * The app's own provider, with the app's model setting or defaultModel() as the task's choice: on
+     * Bedrock a Gemini id there is ignored and the app's Bedrock model runs instead. Only Gemini and
+     * Bedrock get the app's key on this path (applyTenantProviderCredentials()), so an app on any other
+     * provider runs on the platform default rather than on a provider with no key or URL.
+     */
+    private function appLlm(): ?KanvasLlm
+    {
+        if ($this->app === null) {
+            return null;
+        }
+
+        $model = $this->taskModel();
+        $llm = AgentProviderService::llmForApp($this->app, $model);
+
+        return in_array($llm->name, self::KEYED_PROVIDERS, true)
+            ? $llm
+            : AgentProviderService::defaultLlmForApp($this->app, $model);
     }
 }

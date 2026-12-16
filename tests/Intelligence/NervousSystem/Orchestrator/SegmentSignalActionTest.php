@@ -4,11 +4,12 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\NervousSystem\Orchestrator;
 
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SegmentSignalAction;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
-use Laravel\Ai\StructuredAnonymousAgent;
 use Tests\TestCase;
 
 class SegmentSignalActionTest extends TestCase
@@ -30,7 +31,7 @@ class SegmentSignalActionTest extends TestCase
     {
         $signal = $this->signal('Too short to be multi-topic.');
 
-        $segments = new SegmentSignalAction($signal)->execute();
+        $segments = new SegmentSignalAction($signal, app(Apps::class))->execute();
 
         $this->assertCount(1, $segments);
         $this->assertSame($signal, $segments[0]);
@@ -38,7 +39,7 @@ class SegmentSignalActionTest extends TestCase
 
     public function testSplitsLongSignalIntoDerivedSegments(): void
     {
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             ['segments' => [
                 ['title' => 'Topic A', 'content' => 'All about A.'],
                 ['title' => 'Topic B', 'content' => 'All about B.'],
@@ -47,7 +48,7 @@ class SegmentSignalActionTest extends TestCase
 
         $signal = $this->signal(str_repeat('Long multi-topic content here. ', 60));
 
-        $segments = new SegmentSignalAction($signal)->execute();
+        $segments = new SegmentSignalAction($signal, app(Apps::class))->execute();
 
         $this->assertCount(2, $segments);
         $this->assertSame('Topic A', $segments[0]->title);
@@ -59,13 +60,13 @@ class SegmentSignalActionTest extends TestCase
 
     public function testSingleSegmentResponseCollapsesToWholeSignal(): void
     {
-        StructuredAnonymousAgent::fake([
+        StructuredRead::fake([
             ['segments' => [['title' => 'Only', 'content' => 'One topic.']]],
         ]);
 
         $signal = $this->signal(str_repeat('Long single-topic content. ', 60));
 
-        $segments = new SegmentSignalAction($signal)->execute();
+        $segments = new SegmentSignalAction($signal, app(Apps::class))->execute();
 
         $this->assertCount(1, $segments);
         $this->assertSame($signal, $segments[0]);

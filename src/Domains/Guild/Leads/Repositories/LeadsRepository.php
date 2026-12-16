@@ -11,6 +11,7 @@ use Illuminate\Contracts\Database\Query\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\CompaniesBranches;
+use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
@@ -42,6 +43,40 @@ class LeadsRepository
                     ->fromCompany($people->company)
                     ->notDeleted()
                     ->where('people_id', $people->id);
+    }
+
+    /**
+     * The person's own leads that count for their AI settings: a co-buyer's seat on someone else's
+     * lead does not, and neither does a deleted or Duplicate lead.
+     */
+    public static function getPeopleOwnLeads(People $people): Builder
+    {
+        return self::leadsForPeople($people)
+                    ->whereDoesntHave('status', fn ($status) => $status->where('name', 'Duplicate'));
+    }
+
+    public static function getPeopleOpenLeads(People $people): Builder
+    {
+        return self::getPeopleOwnLeads($people)->hasOpenLeadStatus($people->company);
+    }
+
+    public static function getPeopleNewestOpenLead(People $people): ?Lead
+    {
+        return self::getPeopleOpenLeads($people)
+                    ->orderByDesc('created_at')
+                    ->orderByDesc('id')
+                    ->first();
+    }
+
+    /**
+     * The lead a person's AI settings follow (PeopleAiState): kept while it is open, so not always
+     * the newest one. Not getPeopleCurrentLead(), which guesses for a conversation that names no lead.
+     */
+    public static function getPeopleAiStateLead(People $people, PeopleAiState $state): ?Lead
+    {
+        return $state->currentLeadId === null
+            ? null
+            : self::getPeopleOwnLeads($people)->find($state->currentLeadId);
     }
 
     public static function getPastOpportunities(Lead $lead): Builder

@@ -12,10 +12,11 @@ use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
-use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Actions\EndLeadFollowUpPlanAction;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\FollowUpConfig;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
@@ -41,19 +42,19 @@ final class LeadFollowUpEligibilityService
     public function openLeads(Apps $app, Companies $company): Builder
     {
         return $this->openLeadsQuery($app, $company)
-            ->where(fn ($query) => $this->createdSinceStartDate($query, $company));
+            ->where(fn ($query) => $this->createdSinceStartDate($query, $app, $company));
     }
 
     /**
      * Leads in an enabled, non-terminal stage, plus every lead carrying a person's own plan whatever
-     * its stage or start date. Mirrors DispatchAppLeadFollowUpsJob's query; keep them in step.
+     * its stage or start date.
      */
     public function candidates(Apps $app, Companies $company): Builder
     {
         return $this->openLeadsQuery($app, $company)
             ->where(
                 fn ($query) => $query
-                    ->where(fn ($stage) => $this->inFollowUpStage($stage, $company))
+                    ->where(fn ($stage) => $this->inFollowUpStage($stage, $app, $company))
                     ->orWhereIn('id', $this->leadIdsWithField($company, ManualFollowUpPlan::ACTIVE_FIELD)),
             )
             ->with('stage');
@@ -181,7 +182,7 @@ final class LeadFollowUpEligibilityService
      */
     public function pausedReason(Lead $lead): ?string
     {
-        if ((bool) $lead->get(LeadConfigurationEnum::AI_MODE_IS_MANUAL->value)) {
+        if ($lead->isAiModeManual()) {
             return 'ai_mode_manual';
         }
 
@@ -243,7 +244,7 @@ final class LeadFollowUpEligibilityService
      */
     public function aiFollowUpDisabled(Lead $lead): bool
     {
-        return filled($lead->get(IntelligenceModeEnum::AI_FOLLOW_UP->value))
+        return filled($lead->getAiFollowUpValue())
             && ! $lead->isAiFollowUpEnabled();
     }
 
@@ -292,7 +293,7 @@ final class LeadFollowUpEligibilityService
             ->hasOpenLeadStatus($company);
     }
 
-    private function createdSinceStartDate(Builder $query, Companies $company): Builder
+    private function createdSinceStartDate(Builder $query, Apps $app, Companies $company): Builder
     {
         $startDate = new LeadConfigurationService()->getFollowUpStartDate($company);
 
@@ -301,14 +302,28 @@ final class LeadFollowUpEligibilityService
             fn ($q) => $q->where(
                 fn ($created) => $created
                     ->where('created_at', '>=', $startDate)
-                    ->orWhereIn('id', $this->leadIdsWithField($company, LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL->value)),
+                    ->orWhereIn('id', $this->leadIdsWithManualFollowUp($app, $company)),
             ),
         );
     }
 
-    private function inFollowUpStage(Builder $query, Companies $company): Builder
+    /**
+     * The pin is on the lead, or on the person once they own the settings.
+     *
+     * @return list<int>
+     */
+    private function leadIdsWithManualFollowUp(Apps $app, Companies $company): array
     {
-        return $this->createdSinceStartDate($query, $company)
+        $leadIds = $this->leadIdsWithField($company, LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL->value);
+
+        return new PeopleAiStateService()->isEnabled($app)
+            ? [...$leadIds, ...PeoplesRepository::getAiStateManualFollowUpLeadIds($company)]
+            : $leadIds;
+    }
+
+    private function inFollowUpStage(Builder $query, Apps $app, Companies $company): Builder
+    {
+        return $this->createdSinceStartDate($query, $app, $company)
             ->whereNotNull('pipeline_stage_id')
             ->whereHas(
                 'stage',
