@@ -28,6 +28,8 @@ class PushLeadAction
 
     private const int MAX_COMMENTS_PER_NOTE = 3;
 
+    public const string TRUNCATION_MARKER = ' […]';
+
     private const int MAX_NOTES = 10;
 
     private ?Client $client = null;
@@ -220,9 +222,15 @@ class PushLeadAction
             return 0;
         }
 
-        $chunks = mb_str_split($text, self::COMMENT_MAX_LENGTH - mb_strlen(self::COMMENT_PREFIX));
+        $chunkLength = self::COMMENT_MAX_LENGTH - mb_strlen(self::COMMENT_PREFIX);
+        $room = $chunkLength * self::MAX_COMMENTS_PER_NOTE;
 
-        foreach (array_slice($chunks, 0, self::MAX_COMMENTS_PER_NOTE) as $chunk) {
+        // Cut, but visibly: the whole note stays in Kanvas, and whoever reads the inbox knows to look there.
+        if (mb_strlen($text) > $room) {
+            $text = mb_substr($text, 0, $room - mb_strlen(self::TRUNCATION_MARKER)) . self::TRUNCATION_MARKER;
+        }
+
+        foreach (mb_str_split($text, $chunkLength) as $chunk) {
             $this->client()->addContactComment($this->identifier(), self::COMMENT_PREFIX . $chunk);
         }
 

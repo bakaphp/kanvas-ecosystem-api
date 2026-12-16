@@ -99,9 +99,10 @@ class ApplyAiModeAction
         $previous = new UpdatePeopleAiStateAction($this->people)->execute();
 
         $aiMode = $trigger?->manualMode();
+        // As on a lead (applyManualOff() / applyManualFullOn()), Off and Full On carry follow-up with them.
         $followUp = match ($trigger) {
-            TriggersEnum::FOLLOW_UP_ON => true,
-            TriggersEnum::FOLLOW_UP_OFF => false,
+            TriggersEnum::FOLLOW_UP_ON, TriggersEnum::MANUAL_FON => true,
+            TriggersEnum::FOLLOW_UP_OFF, TriggersEnum::MANUAL_OFF => false,
             default => null,
         };
 

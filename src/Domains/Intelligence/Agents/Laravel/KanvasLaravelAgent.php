@@ -22,6 +22,7 @@ use Kanvas\Intelligence\Agents\Models\AgentHistory;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Agents\Services\ModelContextWindowService;
+use Kanvas\Intelligence\Agents\Support\KanvasLlm;
 use Kanvas\Intelligence\Agents\Traits\HasEntityContext;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
@@ -237,26 +238,22 @@ abstract class KanvasLaravelAgent implements Agent, Conversational, HasTools, Ag
     }
 
     /**
-     * getInstanceConfig() defaults the driver only when the whole provider block is absent, so
-     * setting a key or URL also requires an explicit driver.
+     * The whole provider block is replaced with the one KanvasLlm builds, so both frameworks share
+     * one rule: a URL the tenant chose never receives the platform's key.
      */
     private function applySelectedConfigCredentials(AgentLlmConfig $config): Closure
     {
-        $driver = $config->providerEnum()->lab()->value;
+        $lab = $config->providerEnum()->lab();
+        $own = array_filter(
+            [
+                'key' => Str::trimToNull((string) $config->api_key),
+                'url' => Str::trimToNull((string) $config->base_uri),
+                'region' => Str::trimToNull((string) ($config->config['region'] ?? '')),
+            ],
+            fn (?string $value): bool => $value !== null,
+        );
 
-        $overrides = ["ai.providers.{$driver}.driver" => $driver];
-        if ($config->api_key !== null && $config->api_key !== '') {
-            $overrides["ai.providers.{$driver}.key"] = $config->api_key;
-        }
-        if ($config->base_uri !== null && $config->base_uri !== '') {
-            $overrides["ai.providers.{$driver}.url"] = $config->base_uri;
-        }
-        $region = Str::trimToNull((string) ($config->config['region'] ?? ''));
-        if ($region !== null) {
-            $overrides["ai.providers.{$driver}.region"] = $region;
-        }
-
-        return $this->overrideProviderConfig($overrides);
+        return $this->overrideProviderConfig(["ai.providers.{$lab->value}" => KanvasLlm::providerConfig($lab, $own)]);
     }
 
     private function overrideProviderConfig(array $overrides): Closure

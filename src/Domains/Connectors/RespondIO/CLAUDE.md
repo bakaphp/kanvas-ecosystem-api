@@ -118,7 +118,8 @@ After the contact:
    result), not a failed push.
 3. **Tags**, the lead's.
 4. **Notes as comments.** The lead's description once, then the notes-channel messages not sent yet
-   (the latest 10, 1000 characters a comment). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
+   (the latest 10, 1000 characters a comment, at most 3 comments a note; a longer note is cut and ends in
+   `PushLeadAction::TRUNCATION_MARKER`). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
    of the last one sent, which is what stops a retry or a second push from posting them again.
 
 A comment we post comes back as `comment.created`. Ours start with `PushLeadAction::COMMENT_PREFIX`,

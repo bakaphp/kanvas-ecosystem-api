@@ -293,6 +293,21 @@ final class PushLeadActionTest extends TestCase
         $this->assertLessThanOrEqual(1000, max($lengths));
     }
 
+    public function testANoteTooLongForThreeCommentsIsCutWithAMarker(): void
+    {
+        $lead = $this->leadWithContacts();
+        $this->addNote($lead, 'comment', str_repeat('a', 5000));
+        $this->fakeRespondIO();
+
+        new PushLeadAction($lead)->execute();
+
+        $comments = $this->postedComments();
+
+        $this->assertCount(3, $comments);
+        $this->assertLessThanOrEqual(1000, max(array_map(mb_strlen(...), $comments)));
+        $this->assertStringEndsWith(PushLeadAction::TRUNCATION_MARKER, end($comments));
+    }
+
     private function leadWithContacts(): Lead
     {
         $app = app(Apps::class);
