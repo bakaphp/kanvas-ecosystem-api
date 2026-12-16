@@ -18,14 +18,18 @@ use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 trait HasPeopleAiState
 {
     /**
-     * Null while the lead's own fields apply: the app is off, or the person was never enrolled.
+     * Null while the lead's own fields apply: the setting is off, or the person was never enrolled.
      */
     public function peopleAiState(): ?PeopleAiState
     {
         $service = new PeopleAiStateService();
 
-        // Asked of the lead's own app first, so an app that is off never loads the person.
-        return $service->isEnabled($this->app) && $this->people !== null ? $service->stored($this->people) : null;
+        // The setting is asked first, so a lead with it off never loads the person.
+        if (! $service->isEnabled($this->app, $this->company) || $this->people === null) {
+            return null;
+        }
+
+        return $service->stored($this->people);
     }
 
     public function getAiModeValue(): ?string

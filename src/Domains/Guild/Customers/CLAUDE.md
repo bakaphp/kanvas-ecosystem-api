@@ -143,9 +143,10 @@ services, and none of them failing is a reason to leave the person contactable.
 
 ## People-owned AI state (pilot)
 
-In an app with the `guild_people_owned_ai_state` setting on, AI Mode and Follow-Up belong to the
-person, not to each lead. With the setting off (the default), or for a person with no state yet,
-every lead keeps its own fields exactly as before.
+With the `guild_people_owned_ai_state` setting on, AI Mode and Follow-Up belong to the person, not to
+each lead. The setting is read from the company and from the app (`PeopleAiStateService::isEnabled()`):
+on a company it covers that company only, on the app it covers every company. With it off (the
+default), or for a person with no state yet, every lead keeps its own fields exactly as before.
 
 | Concern | Class |
 |---|---|
@@ -162,8 +163,8 @@ every lead keeps its own fields exactly as before.
 `isAiFollowUpManual()`) and `resolveAiMode()` / `isAiFollowUpEnabled()` answer from the person when
 they own the settings. The lead's own fields are no longer written for them, so a raw read is stale.
 
-**Write through `ApplyAiModeAction`, as before.** It hands the trigger to the person when the app is
-on. A mode picked by hand is the person's whatever lead it was picked on; a follow-up switch counts
+**Write through `ApplyAiModeAction`, as before.** It hands the trigger to the person when the setting
+is on. A mode picked by hand is the person's whatever lead it was picked on; a follow-up switch counts
 only on their current lead. Nothing is copied to leads.
 
 **`UpdatePeopleAiStateAction` with no settings is a re-check, safe to repeat.** It keeps the current
@@ -195,7 +196,7 @@ the state is saved first and stays valid when the ledger write fails.
 
 Rollout for a company: set the two default settings, run
 `kanvas-guild:enroll-people-ai-state {apps_id} {companies_id} --dry-run`, make the open leads of every
-person it lists agree, turn the app setting on, then run the command for real.
+person it lists agree, turn the setting on for the company, then run the command for real.
 
 - **The listed people are fixed by hand before the setting goes on.** Their open leads were pinned to
   different modes, and the command skips them so a person decides. Nothing else waits: with the

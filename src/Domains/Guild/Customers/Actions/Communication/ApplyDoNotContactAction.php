@@ -100,7 +100,7 @@ final class ApplyDoNotContactAction
         $contactsOptedOut = $this->people->optOutContactsOfTypes();
 
         $leadsFlagged = 0;
-        $ownsAiState = new PeopleAiStateService()->isEnabled($this->people->app);
+        $ownsAiState = new PeopleAiStateService()->isEnabled($this->people->app, $this->people->company);
 
         // The person-level flag above is what protects leads created AFTER this point; this loop
         // covers the ones that already exist, since every outbound guard reads the lead.
