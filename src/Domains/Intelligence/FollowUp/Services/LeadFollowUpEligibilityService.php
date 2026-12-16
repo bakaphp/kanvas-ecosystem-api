@@ -316,7 +316,7 @@ final class LeadFollowUpEligibilityService
     {
         $leadIds = $this->leadIdsWithField($company, LeadConfigurationEnum::AI_FOLLOW_UP_IS_MANUAL->value);
 
-        return new PeopleAiStateService()->isEnabled($app)
+        return new PeopleAiStateService()->isEnabled($app, $company)
             ? [...$leadIds, ...PeoplesRepository::getAiStateManualFollowUpLeadIds($company)]
             : $leadIds;
     }

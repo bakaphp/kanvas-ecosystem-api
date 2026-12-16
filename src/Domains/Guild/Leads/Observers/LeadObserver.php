@@ -328,7 +328,7 @@ class LeadObserver
      */
     private function recordPeopleLeadChange(Lead $lead, ?PeopleLeadChangeEnum $change = null): void
     {
-        if (! new PeopleAiStateService()->isEnabled($lead->app)) {
+        if (! new PeopleAiStateService()->isEnabled($lead->app, $lead->company)) {
             return;
         }
 

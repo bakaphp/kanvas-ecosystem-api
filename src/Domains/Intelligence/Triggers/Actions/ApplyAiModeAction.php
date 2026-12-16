@@ -45,7 +45,9 @@ class ApplyAiModeAction
 
     public function execute(): array
     {
-        if ($this->people !== null && new PeopleAiStateService()->isEnabled($this->people->app)) {
+        $people = $this->people;
+
+        if ($people !== null && new PeopleAiStateService()->isEnabled($people->app, $people->company)) {
             return $this->applyToPeopleAiState();
         }
 

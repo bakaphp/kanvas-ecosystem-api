@@ -28,9 +28,9 @@ class PeopleAiStateMutation
         $people = People::getByIdFromCompanyApp((int) $request['people_id'], $ctx->company, $ctx->app);
         $input = $request['input'];
 
-        if (! $service->isEnabled($ctx->app)) {
+        if (! $service->isEnabled($ctx->app, $ctx->company)) {
             throw ValidationException::withMessages([
-                'people_id' => 'AI settings are not kept on the customer in this app.',
+                'people_id' => 'AI settings are not kept on the customer in this company.',
             ]);
         }
 

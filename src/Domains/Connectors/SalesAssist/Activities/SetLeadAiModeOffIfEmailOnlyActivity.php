@@ -46,7 +46,7 @@ class SetLeadAiModeOffIfEmailOnlyActivity extends KanvasActivity
                 $hasCellPhone = $people->getCellPhones()->isNotEmpty();
 
                 if ($hasEmail && ! $hasPhone && ! $hasCellPhone) {
-                    if (new PeopleAiStateService()->isEnabled($lead->app)) {
+                    if (new PeopleAiStateService()->isEnabled($lead->app, $lead->company)) {
                         new UpdatePeopleAiStateAction($people, aiMode: IntelligenceModeEnum::IDLE)->execute();
                     } else {
                         $lead->set(ConfigurationEnum::AI_MODE->value, IntelligenceModeEnum::IDLE->value);
