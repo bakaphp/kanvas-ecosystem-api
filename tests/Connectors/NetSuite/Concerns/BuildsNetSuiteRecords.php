@@ -109,7 +109,8 @@ trait BuildsNetSuiteRecords
         string $salesOrderId,
         array $lines,
         ?float $total = null,
-        float $paid = 0.0
+        float $paid = 0.0,
+        float $discount = 0.0
     ): NetSuiteInvoice {
         $items = array_map(function (array $line): InvoiceItem {
             [$barcode, $description, $quantity, $rate] = $line;
@@ -123,7 +124,7 @@ trait BuildsNetSuiteRecords
 
             return $item;
         }, $lines);
-        $sum = array_sum(array_map(fn (InvoiceItem $item): float => $item->amount, $items));
+        $sum = array_sum(array_map(fn (InvoiceItem $item): float => $item->amount, $items)) - $discount;
 
         $invoice = new NetSuiteInvoice();
         $invoice->internalId = $internalId;
@@ -142,6 +143,12 @@ trait BuildsNetSuiteRecords
         $invoice->amountRemaining = ($total ?? $sum) - $paid;
         $invoice->itemList = new InvoiceItemList();
         $invoice->itemList->item = $items;
+        if ($discount > 0) {
+            $invoice->discountItem = new RecordRef();
+            $invoice->discountItem->name = 'Volume Discount';
+            $invoice->discountRate = '-5%';
+            $invoice->discountTotal = -$discount;
+        }
         $this->netsuite->soap->serve(RecordType::invoice, $invoice);
         $this->netsuiteTransactions[$tranId] = $invoice;
 
