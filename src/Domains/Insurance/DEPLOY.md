@@ -29,10 +29,11 @@ Nothing is seeded. Create one rule per row, filtered by the `insurance` order ty
 | `UploadInsuranceDocumentsActivity` | File attached to the order | Only if the insurer inspects (Universal) | Emission waits for documents |
 | `ReportInsurancePaymentActivity` | Order `after-payment-authorized` | Yes | Emit refuses to run |
 | `EmitInsurancePolicyActivity` | `status-transition` to `payment_reported` | Yes | No policy, hold never captured |
-| `InvoiceInsurancePolicyActivity` | `status-transition` to `emitted` | Only if the insurer invoices (Universal) | Policy is not invoiced |
 | `GenerateInsuranceCarnetActivity` | `status-transition` to `policy_active` | Yes | No carnet, no email |
 | `SendInsurancePolicyEmailActivity` | After the carnet | Yes | Customer is never emailed |
 | `SyncInsurancePolicyActivity` | Schedule | No | Pending emissions are not retried |
 | `CancelInsuranceOrderActivity` | `status-transition` to `cancelled` | Recommended | Hold stays until the bank expires it |
+
+The `Insurance Invoice Policy` action is gone: emission already records the first installment with Universal, and invoicing right after it added a second one. Delete any rule that still runs it before deploying.
 
 Full domain notes: [CLAUDE.md](CLAUDE.md).

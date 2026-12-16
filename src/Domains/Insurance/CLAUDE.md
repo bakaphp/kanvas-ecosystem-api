@@ -95,8 +95,7 @@ Whatever the origin, everything reads the order through `ReadInsuranceOrderActio
 | Push inspection documents | `UploadInsuranceDocumentsActivity` | attach-file |
 | Report the payment we took | `ReportInsurancePaymentActivity` | `after-payment-authorized` |
 | Emit the policy, capture the hold | `EmitInsurancePolicyActivity` | payment reported |
-| Invoice the policy | `InvoiceInsurancePolicyActivity` | policy emitted |
-| Build the PDF carnet | `GenerateInsuranceCarnetActivity` | policy invoiced (policy active) |
+| Build the PDF carnet | `GenerateInsuranceCarnetActivity` | policy active |
 | Email the policy and carnet | `SendInsurancePolicyEmailActivity` | carnet generated |
 | Poll the policy back | `SyncInsurancePolicyActivity` | schedule / status change |
 | Customer backs out | `CancelInsuranceOrderActivity` | order cancelled |
@@ -340,6 +339,10 @@ when the plan is not seeded/published) so the FE can build the plan line. Souk k
   when `politically_exposed`). Then it pushes the customer
   to the quote, re-reads it and compares the plan price (`ConfirmQuoteWithInsurerAction`, shared with `contractInsurancePlan`), and
   stamps QUOTED (`StampInsuranceQuoteAction` + `RecordInsuranceStatusAction`), plan id and the normalized `metadata.data` snapshot.
+- **"The order's user" is the buyer.** A corporate order is created with the app key, so `users_id` is not the buyer until the async
+  corporate owner rule (`AssignCorporateOrderOwnerAction`) runs, after this validation. When the order carries
+  `created_by_user_id` + `user_company_id` and that user belongs to that company (`ResolveCorporateOrderCreatorAction`), the vehicle,
+  the quote binding and the already-contracted check use that user; otherwise `users_id`.
 - **A failed validation cannot reject a committed order.** The activity sets `insurance_failure_reason` (customer-safe, canonical
   field names, never insurer text; the insurer's own text only goes in the workflow message), records `FAILED` (the order moves to
   the final `failed` status), releases any held payment and returns `failWorkflow`. Expected validation failures never throw or report. An unexpected throwable
@@ -371,7 +374,7 @@ once they exist). `GenerateInsuranceCarnetAction` runs `GenerateOrderReceiptActi
 `SendInsurancePolicyEmailAction` is the single sender, used by `SendInsurancePolicyEmailActivity` and the
 `sendInsurancePolicyEmail(order_id)` mutation (owner only; refused until the policy is active and the carnet exists).
 
-- Both activities need a workflow rule per environment: carnet after the policy is invoiced, email after the carnet.
+- Both activities need a workflow rule per environment: carnet once the policy is active, email after the carnet.
   A PDF failure is reported as a failed workflow step and never touches the insurance or order status.
 - `metadata.data.start_at` / `metadata.data.end_at` (ISO dates, the same keys parking orders use) are shown on the carnet when
   present and omitted otherwise. Only registered policies fill them today; emission will once Universal's real response is known.
@@ -395,7 +398,7 @@ field, so absence means bought through MoviPass. No new model: "Mis pólizas" is
 - **Idempotent.** `reference = insurance-registered-{variant id}-{policy number lowercased, non-alphanumerics stripped}`; a repeat for
   the same user, vehicle and policy number returns the existing order.
 - **No purchase flow.** No payment, quote, provider call or commission. Every purchase activity (`Attach`, `Report`, `UploadDocuments`,
-  `Emit`, `Invoice`, `Sync`, `Cancel`, `GenerateCarnet`, `SendPolicyEmail`) returns `skipped` for a registered order through
+  `Emit`, `Sync`, `Cancel`, `GenerateCarnet`, `SendPolicyEmail`) returns `skipped` for a registered order through
   `InsuranceOrderOriginEnum::isRegistered`; a new purchase-flow activity must start with the same guard. We generate no carnet: the user
   uploads their own.
 - **Documents** use the generic `attachFile` mutation on the order; there is no insurance upload path. Suggested `field_name` values:
@@ -451,8 +454,12 @@ code lives in its provider.
   `PUT` and into `metadata.data.payment_term`.
 - **Cart path.** `ReadInsuranceOrderAction` reads `metadata.data.payment_term` (an unknown value fails the order as invalid) and the
   `PUT` sends it; `assertPriceMatches` then rejects an item price that is not that term's amount.
-- **Default.** Annual. Charging one monthly installment of a twelve month policy leaves the rest uncollected until Universal
-  confirms who collects them, so do not change the default before that.
+- **Default.** Annual. A monthly or four-installment term charges only the first installment today: emission records it on
+  the insurer's side, and nothing charges or reports the later ones yet, so do not change the default before that exists.
+- **Later installments** (Universal, confirmed 2026-12-15): there is no schedule service, we compute it. Every installment costs
+  the chosen term's option amount; they are monthly from the policy start (12 for `monthly`, 4 for `four_monthly`). Each one we
+  collect is reported once with `PaymentReportProviderInterface::invoicePolicy()` (§4.6), with its exact amount and its own
+  authorization code. Never call it for the first installment: emission already recorded it and a call adds a second one.
 
 ## Policy expiry
 
