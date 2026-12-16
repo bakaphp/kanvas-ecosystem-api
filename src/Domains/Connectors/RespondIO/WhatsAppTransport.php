@@ -31,7 +31,7 @@ class WhatsAppTransport implements Transport
 {
     public const string MESSAGE_VERB = MessageTypeEnum::TEXT->value;
 
-    private const string VERB_PREFIX = 'respondio-';
+    public const string VERB_PREFIX = 'respondio-';
 
     #[Override]
     public function send(Delivery $delivery, Content $content): TransportResult

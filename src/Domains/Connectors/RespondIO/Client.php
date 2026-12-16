@@ -12,6 +12,7 @@ use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
 use Kanvas\Connectors\RespondIO\Enums\ConfigurationEnum;
+use Kanvas\Connectors\RespondIO\Exceptions\ContactNotReadyException;
 use Kanvas\Exceptions\ValidationException;
 
 /**
@@ -43,6 +44,15 @@ class Client
         }
 
         $this->bearerToken = $bearerToken;
+    }
+
+    public function get(string $path): array
+    {
+        $this->throttle('GET', $path);
+
+        return $this->handleResponse(
+            Http::withToken($this->bearerToken)->get($this->baseUrl . $path)
+        );
     }
 
     public function post(string $path, array $data = []): array
@@ -113,6 +123,27 @@ class Client
         return $this->post("/contact/create_or_update/{$identifier}", $data);
     }
 
+    public function getContact(string $identifier): array
+    {
+        return $this->get("/contact/{$identifier}");
+    }
+
+    /**
+     * @param string $stage a lifecycle stage as the workspace names it ("New Lead")
+     */
+    public function updateContactLifecycle(string $identifier, string $stage): array
+    {
+        return $this->post("/contact/{$identifier}/lifecycle/update", ['name' => $stage]);
+    }
+
+    /**
+     * @param string $text an internal comment, 1000 characters at most
+     */
+    public function addContactComment(string $identifier, string $text): array
+    {
+        return $this->post("/contact/{$identifier}/comment", ['text' => $text]);
+    }
+
     /**
      * @param array<string> $tags 1-10 tags, max 255 chars each
      */
@@ -134,7 +165,8 @@ class Client
 
     /**
      * Any answer that is not a success is a refusal, a rate limit included: the caller decides
-     * whether to try again, so nothing waits here.
+     * whether to try again, so nothing waits here. A 449 is thrown as its own type because it is
+     * the one answer that means "not yet" and not "no".
      */
     protected function handleResponse(Response $response): array
     {
@@ -147,11 +179,12 @@ class Client
         if (! $response->successful()) {
             /** @var array<string, mixed> $body */
             $body = $response->json() ?? [];
-            $errorMessage = (string) ($body['message'] ?? $body['error'] ?? 'Unknown error');
+            $errorMessage = 'Respond.io API error (' . $response->status() . '): '
+                . (string) ($body['message'] ?? $body['error'] ?? 'Unknown error');
 
-            throw new ValidationException(
-                'Respond.io API error (' . $response->status() . '): ' . $errorMessage
-            );
+            throw $response->status() === 449
+                ? new ContactNotReadyException($errorMessage)
+                : new ValidationException($errorMessage);
         }
 
         return $response->json() ?? [];

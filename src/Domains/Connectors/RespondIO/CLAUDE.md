@@ -93,3 +93,34 @@ same defaults as the other WhatsApp providers).
   notification, not a customer conversation).
 - `PushLeadAction` / `PushLeadActivity` push a lead to Respond.io: an external system, so it stays
   an activity.
+
+## Pushing a lead
+
+`create_or_update` answers 200 as soon as Respond.io has **accepted** a contact, not once it exists.
+Until it does, every other call on that contact answers **449** ("in the queue, try again in a few
+minutes"; the docs give no wait time). `Client` throws that as `ContactNotReadyException`, a
+`ValidationException` subclass, so a sender that only knows refusals still treats it as one.
+
+So a 449 anywhere in the push is not a failed push: `PushLeadAction::execute()` hands it to
+`CompleteLeadPushJob`, which runs the push again a minute later and keeps waiting (about half an hour
+in all) before it gives up. That covers the create call too, which answers 449 when a second push
+finds the contact still queued from the first. The job is unique per lead, because two retries at
+once would both see no note sent yet and post every comment twice. Every step is safe to repeat.
+After the contact:
+
+1. **Open the conversation.** First on purpose: an inbox only lists open conversations, so a contact
+   whose conversation was never opened looks to the people working it as if the lead never arrived,
+   and it is the call that answers 449 while the contact is not ready.
+2. **Lifecycle stage.** A contact made through the API has none, and the inbox's stage lists
+   ("New Lead") leave it out. Set to `New Lead` (Respond.io's own default first stage), or the rule's
+   `lifecycle_stage` param, and only when the contact has no stage: a returning customer is not sent
+   back to the start. A stage the workspace does not have is skipped (`lifecycle: null` in the run's
+   result), not a failed push.
+3. **Tags**, the lead's.
+4. **Notes as comments.** The lead's description once, then the notes-channel messages not sent yet
+   (the latest 10, 1000 characters a comment). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
+   of the last one sent, which is what stops a retry or a second push from posting them again.
+
+A comment we post comes back as `comment.created`. Ours start with `PushLeadAction::COMMENT_PREFIX`,
+and `ProcessCommentAction` drops those; notes that Respond.io filed (any `respondio-*` verb: its
+comments, its call summaries) are never pushed. Take either guard away and every push echoes a note back and forth.
