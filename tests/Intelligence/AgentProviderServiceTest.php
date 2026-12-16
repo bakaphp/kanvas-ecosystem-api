@@ -456,6 +456,24 @@ final class AgentProviderServiceTest extends TestCase
 
         config(['ai.default' => 'not-a-provider']);
         $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::defaultProvider());
+
+        config(['ai.default' => 'openai']);
+        $this->assertSame(AgentLlmProviderEnum::BEDROCK, AgentProviderService::defaultProvider());
+    }
+
+    public function testAGeminiAgentInABedrockAppIsNotSentTheAppsBedrockModel(): void
+    {
+        $app = app(Apps::class);
+        $app->set(ConfigurationEnum::AI_PROVIDER->value, AgentLlmProviderEnum::BEDROCK->value);
+        $app->set(ConfigurationEnum::AI_PROVIDER_MODEL->value, 'global.anthropic.claude-opus-5-5');
+        $app->del(ConfigurationEnum::GEMINI_MODEL->value);
+
+        $agent = AgentFactory::new()
+            ->withAppId($app->getId())
+            ->withCompanyId(0)
+            ->create(['config' => ['llm_provider' => AgentLlmProviderEnum::GEMINI->value]]);
+
+        $this->assertSame(AgentProviderService::DEFAULT_GEMINI_MODEL, AgentProviderService::resolveModel($agent));
     }
 
     public function testPassesConfiguredParametersToGemini(): void

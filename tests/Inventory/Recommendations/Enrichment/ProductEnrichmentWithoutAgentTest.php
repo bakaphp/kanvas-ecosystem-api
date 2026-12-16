@@ -82,6 +82,7 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
      */
     public function testAnAppWithNoProviderEnrichesOnBedrockWithItsBedrockModel(): void
     {
+        config(['ai.default' => AgentLlmProviderEnum::BEDROCK->value]);
         $product = $this->makeProduct();
         $this->useProvider($product->app, null);
 
@@ -101,6 +102,7 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
      */
     public function testAnAppOnAProviderThisPathCannotAuthenticateRunsOnThePlatformDefault(): void
     {
+        config(['ai.default' => AgentLlmProviderEnum::BEDROCK->value]);
         $product = $this->makeProduct();
         $this->useProvider($product->app, AgentLlmProviderEnum::OPENAI_LIKE->value);
 
@@ -156,6 +158,37 @@ class ProductEnrichmentWithoutAgentTest extends TestCase
             new EnrichProductAction($product)->execute();
 
             ProductEnrichmentAgent::assertPrompted(fn ($prompt): bool => $prompt->model === 'deepseek-chat');
+        } finally {
+            $product->company->del(ConfigurationEnum::ENRICHMENT_LLM_CONFIG->value);
+        }
+    }
+
+    /**
+     * A config that names no model runs its own provider's model: a Gemini config in an app on Bedrock
+     * must not be sent the app's Bedrock model.
+     */
+    public function testAGeminiLlmConfigWithNoModelRunsTheTasksGeminiModel(): void
+    {
+        $product = $this->makeProduct();
+        $this->useProvider($product->app, AgentLlmProviderEnum::BEDROCK->value);
+        $product->app->set(IntelligenceConfigurationEnum::AI_PROVIDER_MODEL->value, 'global.anthropic.claude-opus-5-5');
+        $config = AgentLlmConfig::factory()->create([
+            'apps_id' => $product->apps_id,
+            'companies_id' => $product->companies_id,
+            'provider' => AgentLlmProviderEnum::GEMINI->value,
+            'model' => null,
+        ]);
+        $product->company->set(ConfigurationEnum::ENRICHMENT_LLM_CONFIG->value, $config->getId());
+
+        try {
+            ProductEnrichmentAgent::fake([$this->structuredResponse()]);
+
+            new EnrichProductAction($product)->execute();
+
+            ProductEnrichmentAgent::assertPrompted(
+                fn ($prompt): bool => $prompt->provider->name() === Lab::Gemini->value
+                    && $prompt->model === ProductEnrichmentAgent::DEFAULT_MODEL,
+            );
         } finally {
             $product->company->del(ConfigurationEnum::ENRICHMENT_LLM_CONFIG->value);
         }

@@ -22,7 +22,10 @@ use RuntimeException;
  */
 final class StructuredRead extends StructuredAnonymousAgent
 {
-    /** Claude and Nova on Bedrock take it as is, and it is under Gemini's ceiling. A PO line is ~90 tokens. */
+    /**
+     * Claude and Nova 2 on Bedrock take it as is, and it is under Gemini's ceiling. Nova 1 stops at 10,000:
+     * an app on it sets its own. A PO line is ~90 tokens.
+     */
     public const int MAX_OUTPUT_TOKENS = 32_000;
 
     private int $maxOutputTokens = self::MAX_OUTPUT_TOKENS;

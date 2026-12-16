@@ -388,6 +388,12 @@ class AgentProviderService
     /**
      * The platform default provider (defaultProvider()) on the app's key, whatever the app's own provider.
      */
+    /** One of the tenant's LLM configs with no Agent row, a task's model choice applying as in llmForApp(). */
+    public static function llmForConfig(AgentLlmConfig $config, Apps $app, ?string $model = null): KanvasLlm
+    {
+        return self::llmFrom(self::sourceFromConfig($config), $app, $model);
+    }
+
     public static function defaultLlmForApp(Apps $app, ?string $model = null): KanvasLlm
     {
         $source = self::namedSource(self::defaultProvider()->value, null);
@@ -603,36 +609,38 @@ class AgentProviderService
 
     /**
      * What an app with no `kanvas-intelligence-ai-provider` of its own runs on: laravel/ai's `ai.default`,
-     * so a Neuron agent and a one-shot call with no provider agree. Bedrock unless AI_DEFAULT_PROVIDER says
-     * otherwise.
+     * so a Neuron agent and a one-shot call with no provider agree. Bedrock unless AI_DEFAULT_PROVIDER is
+     * gemini.
      */
     public static function defaultProvider(): AgentLlmProviderEnum
     {
-        return AgentLlmProviderEnum::tryFrom(strtolower((string) config('ai.default')))
-            ?? AgentLlmProviderEnum::BEDROCK;
+        $provider = AgentLlmProviderEnum::tryFrom(strtolower((string) config('ai.default')));
+
+        // Only these two have a platform key and a default model to run on with nothing configured.
+        return $provider === AgentLlmProviderEnum::GEMINI ? $provider : AgentLlmProviderEnum::BEDROCK;
     }
 
     /**
+     * The app's model belongs to the app's provider: an agent on another one (a selected config, a
+     * fallback) must not inherit it. A Gemini id names its provider, so it still serves a Gemini agent.
+     *
      * @param array{provider: ?string, model: ?string} $source
      */
     private static function modelFrom(array $source, Apps $app): string
     {
-        if (self::providerFrom($source) === AgentLlmProviderEnum::BEDROCK) {
-            // The app's model belongs to the app's provider: a Bedrock agent in an app on another one
-            // (a selected config, a fallback) must not inherit it.
-            $appProvider = self::providerFrom(['provider' => $app->get(ConfigurationEnum::AI_PROVIDER->value)]);
-            $appModel = $appProvider === AgentLlmProviderEnum::BEDROCK
-                ? $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value)
-                : null;
+        $provider = self::providerFrom($source);
+        $appModel = Str::trimToNull((string) $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value));
+        $appModelFits = self::providerFrom(['provider' => $app->get(ConfigurationEnum::AI_PROVIDER->value)]) === $provider
+            || ($provider === AgentLlmProviderEnum::GEMINI && str_starts_with((string) $appModel, 'gemini'));
+        $appModel = $appModelFits ? $appModel : null;
 
+        if ($provider === AgentLlmProviderEnum::BEDROCK) {
             return self::nonGeminiModel($source['model'] ?? null)
                 ?? self::nonGeminiModel($appModel)
                 ?? BedrockClientService::defaultModel();
         }
 
-        return (string) ($source['model']
-            ?? $app->get(ConfigurationEnum::AI_PROVIDER_MODEL->value)
-            ?? self::geminiModel($app));
+        return (string) ($source['model'] ?? $appModel ?? self::geminiModel($app));
     }
 
     private static function geminiModel(Apps $app): string

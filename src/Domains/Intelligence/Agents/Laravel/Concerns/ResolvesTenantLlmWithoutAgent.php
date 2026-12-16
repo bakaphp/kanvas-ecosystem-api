@@ -72,9 +72,19 @@ trait ResolvesTenantLlmWithoutAgent
     #[Override]
     protected function getModel(): ?string
     {
+        $selected = $this->agentRecord === null ? $this->selectedLlmConfig() : null;
+        if ($selected !== null && $this->app !== null) {
+            return AgentProviderService::llmForConfig($selected, $this->app, $selected->model ?? $this->taskModel())->model;
+        }
+
         return parent::getModel()
             ?? $this->appLlm()?->model
             ?? $this->defaultModel();
+    }
+
+    private function taskModel(): string
+    {
+        return Str::trimToNull((string) $this->app?->get($this->modelSettingKey())) ?? $this->defaultModel();
     }
 
     /**
@@ -89,7 +99,7 @@ trait ResolvesTenantLlmWithoutAgent
             return null;
         }
 
-        $model = Str::trimToNull((string) $this->app->get($this->modelSettingKey())) ?? $this->defaultModel();
+        $model = $this->taskModel();
         $llm = AgentProviderService::llmForApp($this->app, $model);
 
         return in_array($llm->name, self::KEYED_PROVIDERS, true)
