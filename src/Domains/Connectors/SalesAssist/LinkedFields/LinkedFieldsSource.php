@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
+use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
+use Kanvas\Connectors\SalesAssist\Services\VehicleVinService;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Leads\Models\Lead;
 
@@ -21,10 +23,23 @@ class LinkedFieldsSource
      */
     public const string SIGN_DOCS_FIELD = 'prefill-sign-docs';
 
+    /**
+     * A saved vehicle section describes the car whose VIN it holds. Once the CRM holds a different car,
+     * what staff typed for the old one is dropped and the CRM's car fills the section; the same car
+     * keeps the typed values.
+     */
+    private const array VEHICLE_SECTIONS = [
+        'lead.vehicle-info.' => LeadCustomFieldEnum::VEHICLE_OF_INTEREST,
+        'lead.trade-in.' => LeadCustomFieldEnum::TRADE_IN,
+    ];
+
     private ?array $pdfForm = null;
     private ?array $prefill = null;
     private ?array $signDocs = null;
     private array $messages = [];
+
+    /** @var array<string, string|null> */
+    private array $crmVins = [];
 
     /** @var array<string, AppsCustomFields|null> */
     private array $latestFields = [];
@@ -40,9 +55,12 @@ class LinkedFieldsSource
      */
     public function pdf(string $key): mixed
     {
-        $this->pdfForm ??= $this->latestValues(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
+        return $this->pdfForm()[$key] ?? null;
+    }
 
-        return $this->pdfForm[$key] ?? null;
+    private function pdfForm(): array
+    {
+        return $this->pdfForm ??= $this->latestValues(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
     }
 
     /**
@@ -66,7 +84,36 @@ class LinkedFieldsSource
     {
         $value = $this->latestField($name)?->value;
 
-        return is_array($value) ? $value : [];
+        return is_array($value) ? $this->withoutReplacedVehicles($value) : [];
+    }
+
+    private function withoutReplacedVehicles(array $values): array
+    {
+        foreach (self::VEHICLE_SECTIONS as $prefix => $field) {
+            $savedVin = VehicleVinService::fromVehicle(['vin' => $values[$prefix . 'vin'] ?? null]);
+            $crmVin = $this->crmVin($field);
+
+            if ($savedVin === null || $crmVin === null || $savedVin === $crmVin) {
+                continue;
+            }
+
+            $values = array_filter(
+                $values,
+                fn (int|string $key): bool => ! str_starts_with((string) $key, $prefix),
+                ARRAY_FILTER_USE_KEY
+            );
+        }
+
+        return $values;
+    }
+
+    private function crmVin(LeadCustomFieldEnum $field): ?string
+    {
+        if (! array_key_exists($field->value, $this->crmVins)) {
+            $this->crmVins[$field->value] = VehicleVinService::fromVehicle($this->arrayField($field->value));
+        }
+
+        return $this->crmVins[$field->value];
     }
 
     /**
@@ -82,13 +129,13 @@ class LinkedFieldsSource
 
         $editorRow = $this->latestField(ActionEnum::ELECTRONIC_DOCUMENTS_CUSTOM_FIELD->value);
         $signDocsRow = $this->latestField(self::SIGN_DOCS_FIELD);
-        $editor = $editorRow?->value;
+        $editor = is_array($editorRow?->value) ? $this->pdfForm() : null;
 
         if ($editorRow !== null && $signDocsRow !== null && $signDocsRow->updated_at > $editorRow->updated_at) {
-            return $this->prefill = [...(array) $editor, ...$this->signDocs()];
+            return $this->prefill = [...($editor ?? []), ...$this->signDocs()];
         }
 
-        return $this->prefill = is_array($editor) ? $editor : $this->signDocs();
+        return $this->prefill = $editor ?? $this->signDocs();
     }
 
     public function signDocs(): array
