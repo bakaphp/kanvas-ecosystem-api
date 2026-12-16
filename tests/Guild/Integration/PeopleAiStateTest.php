@@ -276,6 +276,22 @@ final class PeopleAiStateTest extends TestCase
         $this->assertNull($other->get(IntelligenceConfigurationEnum::AI_MODE->value), 'nothing is copied to the lead');
     }
 
+    public function testTurningTheAiOffOrFullOnCarriesFollowUpWithIt(): void
+    {
+        $lead = $this->openLead();
+        $this->update(followUp: true);
+
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_OFF->value)->execute();
+        $state = $this->people->aiState();
+        $this->assertSame(IntelligenceModeEnum::IDLE, $state->aiMode);
+        $this->assertFalse($state->followUp);
+
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_FON->value)->execute();
+        $state = $this->people->aiState();
+        $this->assertSame(IntelligenceModeEnum::FULL_ON, $state->aiMode);
+        $this->assertTrue($state->followUp);
+    }
+
     public function testAModeNobodyPickedStillFollowsTheLeadTypeByWorkingHours(): void
     {
         $type = LeadType::firstOrCreate(
