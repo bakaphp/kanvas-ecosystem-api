@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Kanvas\Intelligence\Agents\Actions\RequestAgentApprovalAction;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
@@ -107,7 +108,22 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         }
 
         // Split multi-topic signals so each project receives only its relevant segments.
-        $segments = new SegmentSignalAction($signal)->execute();
+        try {
+            $segments = new SegmentSignalAction($signal, $this->receiver->app)->execute();
+        } catch (StructuredReadCutOffException $e) {
+            // A partial segment list would drop topics, so the signal goes whole; the event says its
+            // topics were not routed one by one.
+            $this->emit(
+                eventType: 'orchestrator.signal.segmentation_cut_off',
+                signal: $signal,
+                decision: null,
+                entity: null,
+                extra: ['reason' => $e->getMessage()],
+            );
+
+            return $this->route($signal, $candidates);
+        }
+
         if (count($segments) === 1) {
             return $this->route($segments[0], $candidates);
         }
@@ -195,7 +211,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
      */
     private function decide(InboundSignal $signal, array $candidates, array $records = []): RoutingDecision
     {
-        $decision = new RouteSignalAction($signal)->execute($candidates, $records);
+        $decision = new RouteSignalAction($signal, $this->receiver->app)->execute($candidates, $records);
 
         if ($this->internalOnly && $decision->outcome === RoutingOutcomeEnum::TRIAGE) {
             return RoutingDecision::drop(sprintf('Internal %s, no project match.', $signal->kind->noun()));
@@ -600,7 +616,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     private function emit(
         string $eventType,
         InboundSignal $signal,
-        RoutingDecision $decision,
+        ?RoutingDecision $decision,
         ?Model $entity,
         array $extra,
     ): void {
@@ -623,8 +639,8 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
                         'kind' => $signal->kind->value,
                         'external_id' => $signal->externalId,
                         'title' => $signal->title,
-                        'reason' => $decision->reason,
-                        'target' => $decision->target?->key(),
+                        'reason' => $decision?->reason,
+                        'target' => $decision?->target?->key(),
                         'signed' => $signal->source->adapter()->isSigned($this->receiver->company),
                     ],
                 ),

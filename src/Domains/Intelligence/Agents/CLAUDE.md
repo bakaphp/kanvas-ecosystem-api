@@ -1167,8 +1167,34 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   "Document format is required". Neuron (`AttachmentDescriptionService`), laravel/ai chat and the Scribe
   inbox all use it.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
-  ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
-  converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+  `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the converted references.
+  `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+
+### The platform default is Bedrock; what stays on Gemini on purpose
+
+An app with no `kanvas-intelligence-ai-provider` runs on `AgentProviderService::defaultProvider()`, which is
+laravel/ai's `ai.default` (env `AI_DEFAULT_PROVIDER`, **`bedrock`**). Neuron agents, `llm()` / `llmForApp()`,
+an `AgentLlmConfig` row with an unknown provider and the agent-less structured agents
+(`ResolvesTenantLlmWithoutAgent`) all fall back to it. Set the app setting to `gemini` to keep one app on
+Gemini. On Bedrock the agent runs on the app's `BEDROCK_KEY`, else the platform `AWS_BEARER_TOKEN_BEDROCK`;
+the Gemini trial key (`TrialLlmService`) applies only to an app set to Gemini.
+
+A task that wants a cheap model still passes `LIGHT_GEMINI_MODEL` as its choice
+(`llm($agent, AgentProviderService::LIGHT_GEMINI_MODEL)`): a Gemini app gets Flash-Lite, a Bedrock app ignores
+the id and runs its own model.
+
+**Never write `provider: Lab::Gemini` in new code.** The only calls left pinned to Gemini are the ones Bedrock
+cannot serve, or that are not agents:
+
+| Stays on Gemini | Why |
+|---|---|
+| `ai.default_for_images` / `_audio` / `_transcription`, PromptMine (image/video generation, its tagging and model wizard), `CleanScrapperImageCommand`, `GeminiTagService` | image/video generation and the PromptMine product run on Gemini's own models |
+| `AgentProviderService::audioProvider()` | a voice note goes to Gemini when the agent's own model cannot hear (`BEDROCK_AUDIO_MODELS`) |
+| `LaravelAiKnowledgeEmbedder` (`gemini-embedding-2`) | another embedder changes the vector dimension; every knowledge chunk would need re-embedding |
+| `VoiceAgentSpecService` (no voice LLM config) | the voice runtime holds its own provider keys and speaks Gemini; give the agent a voice LLM config to move it |
+| `LicensePlateExtractor` `GeminiDriver` | one driver among several, chosen by `ProviderEnum` |
+| Hermes / OpenClaw / AgentRuntime compose builders | container runtime config, not a Kanvas model call |
+| `SetsGeminiThinkingLevel`, `withGeminiThinking()` | only act when the provider already is Gemini |
 - **Never write a Gemini id in a call.** Google retires an id by rerouting it to a smaller model or shutting
   it down, and nothing fails loudly. A call that must name a small model of its own (a chat title, a slug)
   passes `AgentProviderService::LIGHT_GEMINI_MODEL`; a floor for the platform default is

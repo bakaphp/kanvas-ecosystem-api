@@ -66,13 +66,19 @@ final class CallRequestLog
     }
 
     /**
-     * The request on `$localDate` (Y-m-d, company time) that is under way or reached the person, if
-     * any. Unanswered, busy and failed calls don't count: those can be tried again the same day.
+     * The latest request on `$localDate` (Y-m-d, company time) once `$limit` requests that day are
+     * under way or reached the person; null while fewer are, and always with a limit of 0 (no
+     * limit). Unanswered, busy and failed calls don't count: those can be tried again the same day.
      *
      * @return array<string, mixed>|null
      */
-    public function reachedOn(string $localDate): ?array
+    public function reachedOn(string $localDate, int $limit = 1): ?array
     {
+        if ($limit <= 0) {
+            return null;
+        }
+
+        $reached = [];
         foreach ($this->entries() as $entry) {
             $status = $entry['status'] ?? null;
             if (($entry['date'] ?? null) !== $localDate || ! in_array($status, self::REACHED, true)) {
@@ -82,10 +88,11 @@ final class CallRequestLog
                 continue;
             }
 
-            return $entry;
+            $reached[] = $entry;
         }
 
-        return null;
+        // Newest first: the first is the latest.
+        return count($reached) >= $limit ? $reached[0] : null;
     }
 
     /**
