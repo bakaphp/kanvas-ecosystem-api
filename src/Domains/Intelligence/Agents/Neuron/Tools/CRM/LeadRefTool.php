@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
+use Baka\Support\Str;
 use Carbon\Carbon;
 use Kanvas\Connectors\SalesAssist\Actions\AssignDealerTagToLeadAction;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Event\Events\Services\ResourceAppointmentService;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadLinkService;
@@ -34,6 +36,8 @@ class LeadRefTool extends Tool
         returning customer (use get_past_opportunities for the details of a returning one).
         `links`, present only when the company configured its own lead links, holds each one by name already filled
         in for this lead and shortened.
+        `owner.phone`, present only when the company lets its agents give it out, is the direct number of the
+        person the lead is assigned to.
         Call this once at the start of the conversation to know who you are talking to. Do not call it again.';
 
     #[Override]
@@ -78,6 +82,7 @@ class LeadRefTool extends Tool
                 'name' => trim($lead->owner->firstname . ' ' . $lead->owner->lastname),
                 'email' => $lead->owner->email,
                 ...array_filter(['calendar_link' => LeadLinkService::ownerCalendarLink($lead)]),
+                ...array_filter(['phone' => $this->ownerPhoneOf($lead)]),
             ] : null,
             'vehicle_interest' => $lead->get(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value),
             'vehicle_trade_in' => $lead->get(LeadCustomFieldEnum::TRADE_IN->value),
@@ -150,6 +155,19 @@ class LeadRefTool extends Tool
             'customer_type' => $count === 0 ? 'new' : 'returning',
             'past_opportunities_count' => $count,
         ];
+    }
+
+    /**
+     * A rep's number reaches the customer only when the company opted in. The office line goes first:
+     * the cell is often a personal one, kept on the user for their own notifications.
+     */
+    private function ownerPhoneOf(Lead $lead): ?string
+    {
+        if (! $lead->company?->getBool(LeadConfigurationEnum::AGENT_SHARES_OWNER_PHONE->value)) {
+            return null;
+        }
+
+        return Str::trimToNull($lead->owner?->phone_number) ?? Str::trimToNull($lead->owner?->cell_phone_number);
     }
 
     /**
