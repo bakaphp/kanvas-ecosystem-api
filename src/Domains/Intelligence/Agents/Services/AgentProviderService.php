@@ -407,7 +407,8 @@ class AgentProviderService
     /**
      * What reads a document line by line: Claude Sonnet on Bedrock unless the app names another provider
      * (`ConfigurationEnum::DOCUMENT_READ_PROVIDER`, `default` for the app's own), then the app's fallback.
-     * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`.
+     * With no Bedrock key to call it with, the app's own provider reads, as if the setting said `default`,
+     * and Gemini when that provider is the Bedrock default.
      */
     public static function documentReadLlm(Apps $app, ?string $model = null): KanvasLlm
     {
@@ -415,8 +416,19 @@ class AgentProviderService
         $model = Str::trimToNull($model)
             ?? Str::trimToNull((string) $app->get(ConfigurationEnum::DOCUMENT_READ_MODEL->value));
 
-        if ($setting === self::APP_PROVIDER || ($setting === null && ! self::hasBedrockKey($app))) {
+        if ($setting === self::APP_PROVIDER) {
             return self::llmForApp($app, $model);
+        }
+
+        if ($setting === null && ! self::hasBedrockKey($app)) {
+            $llm = self::llmForApp($app, $model);
+            if ($llm->name !== AgentLlmProviderEnum::BEDROCK) {
+                return $llm;
+            }
+
+            // An app with no provider of its own is on the Bedrock default, which nothing here can call.
+            $setting = AgentLlmProviderEnum::GEMINI->value;
+            $model = str_starts_with((string) $model, 'gemini') ? $model : null;
         }
 
         $provider = AgentLlmProviderEnum::tryFrom((string) $setting) ?? AgentLlmProviderEnum::BEDROCK;
