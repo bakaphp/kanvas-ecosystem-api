@@ -86,7 +86,7 @@ final class EngagementRealtimeNotificationTest extends TestCase
         $this->assertSame('Get docs submitted', $payload['content']);
         $this->assertSame('Submitted - Get-docs', $payload['title']);
         $this->assertSame(trim((string) $this->lead->people->name), $payload['lead']);
-        $this->assertSame(trim($user->firstname . ' ' . $user->lastname), $payload['user']);
+        $this->assertSame($user->fullName(), $payload['user']);
         $this->assertSame(
             (int) $user->getAppProfile($this->currentApp)->unread_notifications_count,
             $payload['total']

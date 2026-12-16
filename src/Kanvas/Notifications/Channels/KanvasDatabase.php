@@ -4,11 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Notifications\Channels;
 
-use Baka\Users\Contracts\UserInterface;
 use Illuminate\Notifications\Notification;
 use Kanvas\Notifications\Actions\CreateNotificationAction;
 use Kanvas\Notifications\DataTransferObject\Notifications as NotificationsDto;
 use Kanvas\Notifications\Interfaces\SendsRealtimeNotification;
+use Kanvas\Users\Models\Users;
 use Throwable;
 
 class KanvasDatabase
@@ -19,7 +19,7 @@ class KanvasDatabase
         $dto = NotificationsDto::from($message);
         $stored = new CreateNotificationAction($dto)->execute();
 
-        if (! $notification instanceof SendsRealtimeNotification || ! $notifiable instanceof UserInterface) {
+        if (! $notification instanceof SendsRealtimeNotification || ! $notifiable instanceof Users) {
             return;
         }
 

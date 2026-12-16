@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\ActionEngine\Engagements\Notifications;
 
-use Baka\Users\Contracts\UserInterface;
 use Illuminate\Notifications\Slack\SlackMessage;
 use Kanvas\ActionEngine\Actions\Enums\ActionEnum;
 use Kanvas\ActionEngine\Engagements\Actions\MessageNotificationTextAction;
@@ -15,6 +14,7 @@ use Kanvas\Notifications\Events\RealtimeNotificationEvent;
 use Kanvas\Notifications\Interfaces\SendsRealtimeNotification;
 use Kanvas\Notifications\Models\Notifications;
 use Kanvas\Notifications\Notification;
+use Kanvas\Users\Models\Users;
 
 /**
  * The realtime half is the legacy SalesAssist API's ActionNotification push, which the extension
@@ -55,7 +55,7 @@ class EngagementStatusChangedNotification extends Notification implements SendsR
         return $this;
     }
 
-    public function toRealtime(UserInterface $notifiable, Notifications $stored): array
+    public function toRealtime(Users $notifiable, Notifications $stored): array
     {
         /** @var Engagement $engagement */
         $engagement = $this->entity;
@@ -72,7 +72,7 @@ class EngagementStatusChangedNotification extends Notification implements SendsR
 
         // The stage the notification was raised for, not the message's current one: an "opened"
         // notification sent after the customer already submitted must not raise the banner.
-        $message = [...(array) $engagement->message?->message, 'status' => $this->data['status'] ?? null];
+        $message = [...$engagement->message?->getMessage() ?? [], 'status' => $this->data['status'] ?? null];
         if ($this->leadBanner && ActionEnum::isReadyToImport($message)) {
             $events[] = new RealtimeNotificationEvent(
                 $channel . '-lead-' . $lead->getId(),
@@ -92,7 +92,7 @@ class EngagementStatusChangedNotification extends Notification implements SendsR
         return $lead->companies_branches_id ?: (int) $lead->company?->defaultBranch?->getId();
     }
 
-    protected function realtimePayload(UserInterface $notifiable, Notifications $stored, Engagement $engagement): array
+    protected function realtimePayload(Users $notifiable, Notifications $stored, Engagement $engagement): array
     {
         return [
             'total' => (int) $notifiable->getAppProfile($this->app)->unread_notifications_count,
@@ -100,7 +100,7 @@ class EngagementStatusChangedNotification extends Notification implements SendsR
             'notification_type_key' => $this->getType()->key,
             'content' => $this->data['messageText'] ?? $stored->content,
             'title' => $this->data['subject'] ?? '',
-            'user' => trim($notifiable->firstname . ' ' . $notifiable->lastname),
+            'user' => $notifiable->fullName(),
             'id' => $stored->getId(),
             'created_at' => (string) $stored->created_at,
             'lead' => new MessageNotificationTextAction($engagement)->contact(),
