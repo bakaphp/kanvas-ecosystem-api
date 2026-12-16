@@ -25,7 +25,6 @@ use Kanvas\Connectors\Credit700\Support\Setup;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\DataTransferObject\Address as AddressData;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
@@ -260,9 +259,8 @@ class CreateCreditScoreFromLeadActivity extends KanvasActivity
 
     protected function distributeMessages(Lead $lead, Message $parentMessage, Message $childMessage): void
     {
-        $channels = new LeadChannelService();
-        $channels->addToDefaultChannel($parentMessage, $lead);
-        $channels->addToDefaultChannel($childMessage, $lead);
+        $lead->addToDefaultChannel($parentMessage);
+        $lead->addToDefaultChannel($childMessage);
     }
 
     protected function createEngagements(Lead $lead, Apps $app, $parentMessage, $childMessage, $message): void

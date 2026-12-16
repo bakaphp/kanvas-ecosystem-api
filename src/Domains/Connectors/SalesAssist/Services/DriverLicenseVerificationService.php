@@ -27,7 +27,6 @@ use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
 use Kanvas\Guild\Customers\DataTransferObject\People as PeopleDataInput;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
@@ -253,7 +252,7 @@ class DriverLicenseVerificationService
         $message->set('people_id', $people->id);
         $message->saveOrFail();
 
-        new LeadChannelService()->addToDefaultChannel($message, $lead, $lead->user);
+        $lead->addToDefaultChannel($message, $lead->user);
 
         $engagement = Engagement::firstOrCreate([
             'companies_id' => $lead->company->getId(),

@@ -56,7 +56,7 @@ final class LeadDefaultChannelTest extends TestCase
         $contactChannel = $this->makeContactChannel($lead);
         $message = $this->makeMessage($lead);
 
-        $channel = new LeadChannelService()->addToDefaultChannel($message, $lead, $lead->user);
+        $channel = $lead->addToDefaultChannel($message, $lead->user);
 
         $this->assertSame((string) $lead->uuid, $channel->slug);
         $this->assertNotSame($contactChannel->getId(), $channel->getId());
@@ -69,10 +69,9 @@ final class LeadDefaultChannelTest extends TestCase
     {
         $lead = $this->makeLead();
         $message = $this->makeMessage($lead);
-        $service = new LeadChannelService();
 
-        $service->addToDefaultChannel($message, $lead);
-        $channel = $service->addToDefaultChannel($message, $lead);
+        $lead->addToDefaultChannel($message);
+        $channel = $lead->addToDefaultChannel($message);
 
         $this->assertSame(1, $channel->messages()->whereKey($message->getId())->count());
         $this->assertSame(1, $this->defaultChannels($lead)->count());

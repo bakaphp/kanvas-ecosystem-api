@@ -16,7 +16,6 @@ use Kanvas\Connectors\Ofac\Client;
 use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Messages\Models\Message;
 
 class OfacClientScreeningAction
@@ -135,7 +134,7 @@ class OfacClientScreeningAction
      */
     protected function createEngagement(): Engagement
     {
-        new LeadChannelService()->addToDefaultChannel($this->message, $this->lead, $this->message->user);
+        $this->lead->addToDefaultChannel($this->message, $this->message->user);
 
         // Get pipeline and stage for SUBMITTED status
         $pipeline = Pipeline::getBySlug('ofac', $this->app, $this->lead->company);

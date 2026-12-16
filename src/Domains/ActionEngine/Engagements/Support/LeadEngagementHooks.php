@@ -15,7 +15,6 @@ use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Channels\Models\Channel as ChannelModel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
@@ -168,6 +167,6 @@ class LeadEngagementHooks
 
     public function addToChannel(Message $message, Users $user): ChannelModel
     {
-        return new LeadChannelService()->addToDefaultChannel($message, $this->lead, $user);
+        return $this->lead->addToDefaultChannel($message, $user);
     }
 }
