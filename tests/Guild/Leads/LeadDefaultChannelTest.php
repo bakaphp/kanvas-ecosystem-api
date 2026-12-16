@@ -6,7 +6,6 @@ namespace Tests\Guild\Leads;
 
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppEnums;
@@ -19,11 +18,13 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
+use Tests\Guild\Concerns\RemovesLeadChannels;
 use Tests\TestCase;
 
 final class LeadDefaultChannelTest extends TestCase
 {
     use DatabaseTransactions;
+    use RemovesLeadChannels;
 
     protected $connectionsToTransact = [null, 'crm', 'social'];
 
@@ -130,15 +131,6 @@ final class LeadDefaultChannelTest extends TestCase
     private function defaultChannels(Lead $lead): HasMany
     {
         return $lead->socialChannels()->where('slug', (string) $lead->uuid);
-    }
-
-    private function removeChannels(Lead $lead): void
-    {
-        DB::connection('social')
-            ->table('channels')
-            ->where('entity_namespace', Lead::class)
-            ->where('entity_id', (string) $lead->getId())
-            ->delete();
     }
 
     /** A contact channel unless the attributes say otherwise. */

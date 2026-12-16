@@ -13,18 +13,14 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 
 /**
- * The channel an entity is given when it is created, the one its page reads reports and files from.
- * Its slug is the entity's uuid. Contact channels belong to the same entity and can be older, so
- * "the entity's first channel" is not a way to find it.
+ * The channel an entity gets when it is created; its page reads reports and files from it. Contact
+ * channels belong to the same entity and can be older, so "the first channel" does not find it.
  *
- * `self::class` inside a trait resolves to the using model, so each one owns its own channel.
+ * `self::class` in a trait is the using model, so each one owns its own channel.
  */
 trait HasDefaultChannel
 {
-    /**
-     * Readers and writers both come through here, so a report is never filed where the page does not
-     * look. An entity kept from the legacy app has its channel under app 0, hence no app filter.
-     */
+    /** An entity kept from the legacy app has its channel under app 0, hence no app filter. */
     public function findDefaultChannel(): ?Channel
     {
         return $this->socialChannels()

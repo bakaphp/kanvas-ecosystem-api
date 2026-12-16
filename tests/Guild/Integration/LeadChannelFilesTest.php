@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Tests\Guild\Integration;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Kanvas\ActionEngine\Actions\Models\Action;
@@ -34,6 +33,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use PHPUnit\Framework\Attributes\Group;
+use Tests\Guild\Concerns\RemovesLeadChannels;
 use Tests\TestCase;
 
 /**
@@ -44,6 +44,7 @@ use Tests\TestCase;
 final class LeadChannelFilesTest extends TestCase
 {
     use DatabaseTransactions;
+    use RemovesLeadChannels;
 
     protected $connectionsToTransact = [null, 'crm', 'social', 'action_engine'];
 
@@ -151,11 +152,8 @@ final class LeadChannelFilesTest extends TestCase
         $this->removeChannels($lead);
         $contactChannel = $this->makeChannel($lead, 'email-jane-dot-doe-at-example-dot-com');
 
-        $engagement = new DriverLicenseVerificationService(
-            app(Apps::class),
-            $lead->company,
-            auth()->user()
-        )->createEngagement($lead, $lead->people);
+        $engagement = new DriverLicenseVerificationService(app(Apps::class), $lead->company, auth()->user())
+            ->createEngagement($lead, $lead->people);
 
         $engagementChannel = $lead->socialChannels()->where('slug', (string) $lead->uuid)->firstOrFail();
 
@@ -456,16 +454,6 @@ final class LeadChannelFilesTest extends TestCase
         ))->execute();
 
         return $lead;
-    }
-
-    /** Hard delete: CreateChannelAction would hand a soft-deleted default channel straight back. */
-    private function removeChannels(Lead $lead): void
-    {
-        DB::connection('social')
-            ->table('channels')
-            ->where('entity_namespace', Lead::class)
-            ->where('entity_id', (string) $lead->getId())
-            ->delete();
     }
 
     private function makePeople(Lead $lead, string $name): People
