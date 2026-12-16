@@ -15,9 +15,9 @@ use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
-use Kanvas\Social\Channels\Actions\CreateChannelAction;
-use Kanvas\Social\Channels\DataTransferObject\Channel;
+use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Channels\Models\Channel as ChannelModel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -166,19 +166,8 @@ class LeadEngagementHooks
         new AttachUploadedFilesToLeadAction($this->lead, $this->engagementData->data)->execute();
     }
 
-    public function channel(): ChannelModel
+    public function addToChannel(Message $message, Users $user): ChannelModel
     {
-        $leadUuid = (string) $this->lead->uuid;
-
-        return new CreateChannelAction(new Channel(
-            apps: $this->engagementData->app,
-            companies: $this->lead->company,
-            users: $this->lead->user,
-            entity_id: $this->lead->getId(),
-            entity_namespace: Lead::class,
-            name: $leadUuid,
-            slug: $leadUuid,
-            description: $leadUuid,
-        ))->execute();
+        return new LeadChannelService()->addToDefaultChannel($message, $this->lead, $user);
     }
 }

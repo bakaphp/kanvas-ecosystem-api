@@ -22,17 +22,14 @@ use Kanvas\Connectors\Credit700\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Credit700\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Credit700\Services\CreditScoreService;
 use Kanvas\Connectors\Credit700\Support\Setup;
-use Kanvas\Enums\AppEnums;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\DataTransferObject\Address as AddressData;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Social\Channels\Models\Channel;
-use Kanvas\Social\Channels\Services\DistributionMessageService;
+use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
-use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
@@ -113,7 +110,7 @@ class CreateCreditScoreFromLeadActivity extends KanvasActivity
                     $parentMessage
                 );
 
-                $this->distributeMessages($lead, $app, $parentMessage, $childMessage);
+                $this->distributeMessages($lead, $parentMessage, $childMessage);
                 $this->createEngagements($lead, $app, $parentMessage, $childMessage, $engagement->message);
 
                 if (! empty($creditApplicant['iframe_url']) && $lead->get('checklist_upload')) {
@@ -261,16 +258,11 @@ class CreateCreditScoreFromLeadActivity extends KanvasActivity
         return $childMessage;
     }
 
-    protected function distributeMessages(Lead $lead, Apps $app, $parentMessage, $childMessage): void
+    protected function distributeMessages(Lead $lead, Message $parentMessage, Message $childMessage): void
     {
-        $leadChannel = Channel::query()
-            ->whereIn('apps_id', [$app->getId(), AppEnums::LEGACY_APP_ID->getValue()])
-            ->where('entity_id', $lead->getId())
-            ->whereIn('entity_namespace', [Lead::class, SystemModules::getLegacyNamespace(Lead::class)])
-            ->firstOrFail();
-
-        DistributionMessageService::sentToChannelFeed($leadChannel, $parentMessage);
-        DistributionMessageService::sentToChannelFeed($leadChannel, $childMessage);
+        $channels = new LeadChannelService();
+        $channels->addToDefaultChannel($parentMessage, $lead);
+        $channels->addToDefaultChannel($childMessage, $lead);
     }
 
     protected function createEngagements(Lead $lead, Apps $app, $parentMessage, $childMessage, $message): void

@@ -96,7 +96,7 @@ class LeadChannelFilesService
 
     /**
      * Engagement messages always land on the channel whose slug is the lead uuid
-     * (CreateEngagementAction::createOrGetChannel). Contact channels (email-*, twilio-*, ai-assist-*)
+     * (LeadChannelService::addToDefaultChannel). Contact channels (email-*, twilio-*, ai-assist-*)
      * share the same entity and can be created before it, so first() is not a stable pick.
      */
     protected function getEngagementChannel(): ?Channel

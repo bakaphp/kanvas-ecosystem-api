@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Guild\Integration;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Kanvas\ActionEngine\Actions\Models\Action;
@@ -14,6 +15,7 @@ use Kanvas\ActionEngine\Pipelines\Models\Pipeline;
 use Kanvas\ActionEngine\Pipelines\Models\PipelineStage;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
+use Kanvas\Connectors\SalesAssist\Services\DriverLicenseVerificationService;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Guild\Customers\Models\People;
@@ -137,6 +139,28 @@ final class LeadChannelFilesTest extends TestCase
 
         $this->assertSame('ID Verification', $group['action']);
         $this->assertCount(1, $group['files']);
+    }
+
+    /**
+     * This service reads the uuid channel only, so a scan filed on "the lead's first channel" is lost
+     * on a lead whose contact channel is older.
+     */
+    public function testTheShowroomIdCheckIsFiledOnTheChannelThisServiceReads(): void
+    {
+        $lead = $this->makeLead();
+        $this->removeChannels($lead);
+        $contactChannel = $this->makeChannel($lead, 'email-jane-dot-doe-at-example-dot-com');
+
+        $engagement = new DriverLicenseVerificationService(
+            app(Apps::class),
+            $lead->company,
+            auth()->user()
+        )->createEngagement($lead, $lead->people);
+
+        $engagementChannel = $lead->socialChannels()->where('slug', (string) $lead->uuid)->firstOrFail();
+
+        $this->assertTrue($engagementChannel->messages()->whereKey($engagement->message_id)->exists());
+        $this->assertFalse($contactChannel->messages()->whereKey($engagement->message_id)->exists());
     }
 
     public function testMainBuyerEngagementHasNoParticipantSuffix(): void
@@ -432,6 +456,16 @@ final class LeadChannelFilesTest extends TestCase
         ))->execute();
 
         return $lead;
+    }
+
+    /** Hard delete: CreateChannelAction would hand a soft-deleted default channel straight back. */
+    private function removeChannels(Lead $lead): void
+    {
+        DB::connection('social')
+            ->table('channels')
+            ->where('entity_namespace', Lead::class)
+            ->where('entity_id', (string) $lead->getId())
+            ->delete();
     }
 
     private function makePeople(Lead $lead, string $name): People
