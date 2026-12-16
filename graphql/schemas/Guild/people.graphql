@@ -1,6 +1,30 @@
+enum PeopleAiMode {
+    FULL_ON
+    SUPPORT
+    APPROVAL
+    IDLE
+}
+
+"AI Mode and Follow-Up owned by the person. Null on People.aiState while each lead keeps its own."
+type PeopleAiState {
+    revision: Int!
+    context: String!
+    "The mode in effect right now: IDLE for a do-not-contact person, the lead type's open or closed hours default when nobody picked one."
+    aiMode: PeopleAiMode!
+    followUp: Boolean!
+    currentLead: Lead
+}
+
+input PeopleAiStateInput {
+    ai_mode: PeopleAiMode
+    follow_up: Boolean
+}
+
 type People {
     id: ID!
     uuid: String!
+    aiState: PeopleAiState
+        @field(resolver: "App\\GraphQL\\Guild\\Queries\\PeopleAiStateQuery@get")
     company: Company! @belongsTo
     user: User! @belongsTo
     name: String! @method(name: "getName")
@@ -319,6 +343,10 @@ extend type Mutation @guard {
     unFollowPeople(input: FollowInput!): Boolean
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleFollowerMutation@unFollow"
+        )
+    updatePeopleAiState(people_id: ID!, input: PeopleAiStateInput!): PeopleAiState!
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiStateMutation@update"
         )
     updatePeople(id: ID!, input: PeopleInput!): People
         @field(

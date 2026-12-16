@@ -9,7 +9,10 @@ use Illuminate\Support\Carbon;
 use Kanvas\Event\Events\Actions\TransferUpcomingAppointmentsAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleByEmailAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
+use Kanvas\Guild\Customers\Actions\RecordPeopleLeadChangeAction;
+use Kanvas\Guild\Customers\Enums\PeopleLeadChangeEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Actions\Timeline\WriteLeadEventMessageAction;
 use Kanvas\Guild\Leads\Enums\LeadTimelineEventEnum;
 use Kanvas\Guild\Leads\Events\LeadCompanyUpdateEvent;
@@ -174,6 +177,7 @@ class LeadObserver
             $this->recordTimelineEvent($lead, $event, $at);
         }
 
+        $this->recordPeopleLeadChange($lead, PeopleLeadChangeEnum::CREATED);
         KnowledgeIndexRequested::dispatchIfEnabled($lead);
         //$lead->clearLightHouseCacheJob();
     }
@@ -193,6 +197,8 @@ class LeadObserver
                 $lead->closed_at,
             );
         }
+
+        $this->recordPeopleLeadChange($lead);
 
         if ($lead->wasChanged('leads_status_id')) {
             SummarizeLeadConversationJob::dispatchIfEligible($lead);
@@ -263,6 +269,8 @@ class LeadObserver
             $this->adjustActiveLeadsCount((int) $lead->people_id, -1);
         }
 
+        $this->recordPeopleLeadChange($lead, PeopleLeadChangeEnum::REMOVED);
+
         //delete social channel related to this lead
         $channel = $lead->getSocialChannel();
 
@@ -324,6 +332,31 @@ class LeadObserver
         if ($isCounted && $currentPeopleId !== null) {
             $this->adjustActiveLeadsCount($currentPeopleId, +1);
         }
+    }
+
+    /**
+     * After commit, so a person's state never points at a lead whose transaction rolled back. A
+     * failure here is reported and not thrown: the lead is already saved, and the next lead event
+     * or AI trigger re-checks the person. With no change named, the update itself is read for one.
+     */
+    private function recordPeopleLeadChange(Lead $lead, ?PeopleLeadChangeEnum $change = null): void
+    {
+        if (! new PeopleAiStateService()->isEnabled($lead->app)) {
+            return;
+        }
+
+        $change ??= PeopleLeadChangeEnum::fromUpdatedLead($lead);
+        if ($change === null) {
+            return;
+        }
+
+        $previousPeopleId = $change === PeopleLeadChangeEnum::REASSIGNED
+            ? (int) $lead->getOriginal('people_id')
+            : null;
+
+        $lead->getConnection()->afterCommit(
+            fn () => rescue(fn () => new RecordPeopleLeadChangeAction($lead, $change, $previousPeopleId)->execute())
+        );
     }
 
     /**

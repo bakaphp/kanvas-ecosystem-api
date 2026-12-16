@@ -6,7 +6,6 @@ namespace Kanvas\Connectors\ElevenLabs\Webhooks;
 
 use Baka\Support\Str;
 use Kanvas\ActionEngine\Engagements\Traits\GeneratesChecklistEngagementUrls;
-use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Tools\LeadIntentTool;
@@ -101,7 +100,7 @@ class ProcessElevenLabsAgentWebhookJob extends ProcessElevenLabsWebhookJob
                 'pipeline' => $lead->pipeline?->name,
                 'stage' => $lead->stage?->name,
                 'current_date' => $currentDate,
-                'ai_mode' => $lead->get(ConfigurationEnum::AI_MODE->value),
+                'ai_mode' => $lead->getAiModeValue(),
                 'owner' => $lead->owner ? trim((string) $lead->owner->firstname . ' ' . (string) $lead->owner->lastname) : null,
             ],
             'checklist' => $checkList,

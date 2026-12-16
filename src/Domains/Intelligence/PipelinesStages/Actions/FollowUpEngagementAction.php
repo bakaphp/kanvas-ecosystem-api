@@ -21,7 +21,6 @@ use Kanvas\Intelligence\FollowUp\Models\FollowUp;
 use Kanvas\Intelligence\FollowUp\Models\FollowUpLog;
 use Kanvas\Intelligence\FollowUp\Repositories\FollowUpRepository;
 use Kanvas\Intelligence\PipelinesStages\Contracts\FollowUpTimeGateOverridable;
-use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\CompanyWorkHoursTool;
 use Kanvas\Services\DailyReportService;
@@ -63,20 +62,16 @@ final class FollowUpEngagementAction implements FollowUpTimeGateOverridable
         ?FollowUpLog $log = null,
     ) {
         $this->log = $log;
-        $configService = new LeadConfigurationService();
 
         if (! $lead->isAiFollowUpEnabled()) {
             throw new FollowUpException('ai_follow_up is not enabled for this lead');
         }
 
-        $followUpKey = $configService->getFollowUpModeKey($lead);
-        $followUpValue = $lead->get($followUpKey);
+        $aiFollowUpType = $lead->getAiFollowUpValue();
 
-        if ($followUpValue == FollowUpValueEnum::OFF()->value) {
+        if ($aiFollowUpType == FollowUpValueEnum::OFF()->value) {
             throw new FollowUpException('Follow up is disabled for this lead type');
         }
-
-        $aiFollowUpType = $this->lead->get(IntelligenceModeEnum::AI_FOLLOW_UP->value);
 
         // @todo: create new logic for old field IntelligenceModeEnum::DEFAULT_AI_FOLLOW_UP_TYPE
         if (! $aiFollowUpType) {

@@ -34,12 +34,14 @@ use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
 use Kanvas\Guild\Concerns\HasNotesChannel;
 use Kanvas\Guild\Customers\DataTransferObject\Address as DataTransferObjectAddress;
 use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
+use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactValidationStatusEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
@@ -1249,7 +1251,19 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function getAiMode(): ?IntelligenceModeEnum
     {
+        if ($state = $this->aiState()) {
+            return new PeopleAiStateService()->effectiveMode($state, $this);
+        }
+
         return IntelligenceModeEnum::tryFrom((string) $this->get(IntelligenceConfigurationEnum::AI_MODE->value));
+    }
+
+    /**
+     * Null while each lead still keeps its own settings: the app is off, or the person was never enrolled.
+     */
+    public function aiState(): ?PeopleAiState
+    {
+        return new PeopleAiStateService()->read($this);
     }
 
     /**
@@ -1260,6 +1274,10 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function isAiMuted(?Lead $lead = null): bool
     {
+        if ($state = $this->aiState()) {
+            return new PeopleAiStateService()->effectiveMode($state, $this, $lead)->isOff();
+        }
+
         $lead ??= LeadsRepository::getPeopleActiveLead($this);
 
         if ($lead?->isAiMuted()) {
