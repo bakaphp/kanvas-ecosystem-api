@@ -187,7 +187,7 @@ class PurchaseOrder extends Data
         return $salesOrder;
     }
 
-    private static function assertOpen(SalesOrder $salesOrder): void
+    public static function assertOpen(SalesOrder $salesOrder): void
     {
         if (! $salesOrder->document_status->canBeBoughtFor()) {
             throw new ValidationException(

@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Triggers\Actions;
 
 use Exception;
-use InvalidArgumentException;
+use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -35,7 +36,7 @@ class ApplyAiModeAction
      *                            keeps the mode on their own record
      */
     public function __construct(
-        Lead|People $entity,
+        protected Lead|People $entity,
         protected int $triggerType,
     ) {
         $this->lead = $entity instanceof Lead ? $entity : LeadsRepository::getPeopleActiveLead($entity);
@@ -44,6 +45,10 @@ class ApplyAiModeAction
 
     public function execute(): array
     {
+        if ($this->people !== null && new PeopleAiStateService()->isEnabled($this->people->app)) {
+            return $this->applyToPeopleAiState();
+        }
+
         if ($this->lead === null) {
             return $this->applyToPeopleWithoutLead();
         }
@@ -78,6 +83,46 @@ class ApplyAiModeAction
             'mods_current' => [
                 'ai_mode' => $currentMode,
                 'ai_follow_up' => $currentFollowUp,
+            ],
+        ];
+    }
+
+    /**
+     * The person owns the settings, so nothing is written on the lead. A mode picked by hand is the
+     * person's whatever lead it was picked on. A follow-up switch flipped on a lead counts only when
+     * that lead is their current one, the one follow-up runs on. Every other trigger (new lead,
+     * closed, sold) has already been answered by the re-check of which lead is current.
+     */
+    protected function applyToPeopleAiState(): array
+    {
+        $trigger = TriggersEnum::tryFrom($this->triggerType);
+        $previous = new UpdatePeopleAiStateAction($this->people)->execute();
+
+        $aiMode = $trigger?->manualMode();
+        $followUp = match ($trigger) {
+            TriggersEnum::FOLLOW_UP_ON => true,
+            TriggersEnum::FOLLOW_UP_OFF => false,
+            default => null,
+        };
+
+        $current = $aiMode === null && $followUp === null
+            ? $previous
+            : new UpdatePeopleAiStateAction(
+                people: $this->people,
+                aiMode: $aiMode,
+                followUp: $followUp,
+                followUpLead: $this->entity instanceof Lead ? $this->entity : null,
+            )->execute();
+
+        return [
+            'changed' => $current->aiMode !== $previous->aiMode,
+            'mods_previous' => [
+                'ai_mode' => $previous->aiMode->value,
+                'ai_follow_up' => (int) $previous->followUp,
+            ],
+            'mods_current' => [
+                'ai_mode' => $current->aiMode->value,
+                'ai_follow_up' => (int) $current->followUp,
             ],
         ];
     }
@@ -208,17 +253,8 @@ class ApplyAiModeAction
             return;
         }
 
-        $leadType = $this->lead->type()->first();
-        $aiFollowUpKey = $configService->getFollowUpModeKey($this->lead);
-
-        $isOpen = $this->isCompanyWithinWorkingHours();
-
-        $leadTypeConfig = $leadType?->config ?? [];
-        $aiModeDefaultKey = $configService->getAiModeDefaultKey($this->lead, $isOpen);
-        $followUpDefaultKey = $configService->getFollowUpActiveDefaultKey($this->lead);
-
-        $aiModeValue = $leadTypeConfig[$aiModeDefaultKey] ?? $this->lead->company->get($aiModeKey) ?? null;
-        $followUpRawValue = $leadTypeConfig[$followUpDefaultKey] ?? $this->lead->company->get($aiFollowUpKey);
+        $isOpen = $configService->isWithinWorkingHours($this->lead);
+        [$aiModeValue, $followUpRawValue] = $configService->newLeadDefaults($this->lead, $isOpen);
 
         if ($followUpRawValue !== null) {
             $this->setFollowUp(FollowUpValueEnum::from($followUpRawValue));
@@ -234,15 +270,6 @@ class ApplyAiModeAction
             'closed-not-sold' => $this->closeLead(),
             default => null,
         };
-    }
-
-    protected function isCompanyWithinWorkingHours(): bool
-    {
-        try {
-            return $this->lead->company->isWithinWorkingHours(now());
-        } catch (InvalidArgumentException $e) {
-            return true;
-        }
     }
 
     protected function applyManualOff(): void

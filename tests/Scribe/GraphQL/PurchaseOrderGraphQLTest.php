@@ -86,6 +86,14 @@ class PurchaseOrderGraphQLTest extends ScribeTestCase
             }', ['number' => $created['order_number']])
             ->assertSuccessful()
             ->assertJsonFragment(['id' => $created['id']]);
+
+        $this->graphQL('
+            query ($id: Mixed) {
+                scribePurchaseOrders(where: { column: ID, value: $id }) { data { id } }
+            }', ['id' => $created['id']])
+            ->assertSuccessful()
+            ->assertJsonCount(1, 'data.scribePurchaseOrders.data')
+            ->assertJsonPath('data.scribePurchaseOrders.data.0.id', $created['id']);
     }
 
     public function test_an_order_bought_for_a_sale_is_read_back_from_both_sides(): void
