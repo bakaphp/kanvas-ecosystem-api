@@ -21,7 +21,6 @@ use Kanvas\Guild\Leads\Jobs\SummarizeLeadConversationJob;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\LeadTimelineService;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Intelligence\FollowUp\Actions\WriteLeadStageChangeThreadMessageAction;
@@ -129,7 +128,7 @@ class LeadObserver
         }
 
         if ($lead->user) {
-            new LeadChannelService()->findOrCreateDefaultChannel($lead);
+            $lead->findOrCreateDefaultChannel();
 
             $aiNotesChannel = $lead->company->get('enable_ai_notes_channel', false);
 

@@ -10,7 +10,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -38,7 +37,7 @@ final class LeadDefaultChannelTest extends TestCase
         $lead = $this->makeLead();
         $createdWithTheLead = $this->defaultChannels($lead)->firstOrFail();
 
-        $channel = new LeadChannelService()->findOrCreateDefaultChannel($lead);
+        $channel = $lead->findOrCreateDefaultChannel();
 
         $this->assertSame($createdWithTheLead->getId(), $channel->getId());
         $this->assertSame(ChannelNameEnum::DEFAULT->value, $channel->name);

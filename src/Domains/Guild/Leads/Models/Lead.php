@@ -323,6 +323,11 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
             ->where('slug', $this->uuid);
     }
 
+    public function findOrCreateDefaultChannel(): Channel
+    {
+        return new LeadChannelService()->findOrCreateDefaultChannel($this);
+    }
+
     public function addToDefaultChannel(Message $message, ?Users $user = null): Channel
     {
         return new LeadChannelService()->addToDefaultChannel($message, $this, $user);
