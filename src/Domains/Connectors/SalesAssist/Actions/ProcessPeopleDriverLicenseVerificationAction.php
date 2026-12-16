@@ -7,22 +7,17 @@ namespace Kanvas\Connectors\SalesAssist\Actions;
 use Carbon\Carbon;
 use Exception;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Notification;
-use Kanvas\Companies\Services\CompanyManagerService;
 use Kanvas\Connectors\Intellicheck\Services\IdVerificationService;
 use Kanvas\Connectors\SalesAssist\Services\DriverLicenseVerificationService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
-use Kanvas\Notifications\Templates\Blank;
-use Kanvas\Social\Messages\Models\Message;
 
 class ProcessPeopleDriverLicenseVerificationAction
 {
     protected ?array $idVerificationReport = null;
     protected ?array $intellicheckResponse = null;
     protected ?DriverLicenseVerificationService $service = null;
-    protected ?Message $engagementMessage = null;
 
     public function __construct(
         protected People $people,
@@ -62,16 +57,7 @@ class ProcessPeopleDriverLicenseVerificationAction
                 );
                 $this->getService()->setIdVerificationReport($this->idVerificationReport);
 
-                $idVerificationData = [
-                    'intelicheck' => $this->idVerificationReport['status'] == 'green' || $this->idVerificationReport['status'] == 'flag' ? true : false,
-                    'status' => $this->idVerificationReport['status'],
-                    'message' => $this->idVerificationReport['message'],
-                    'scandit' => $this->idVerificationReport['status'] == 'green' || $this->idVerificationReport['status'] == 'flag' ? true : false,
-                    'expired' => $this->idVerificationReport['status'] == 'flag' ? true : false,
-                    'ocMatch' => $this->idVerificationReport['ocMatch'] ?? false,
-                    'intellicheck_workflow_response' => $this->idVerificationReport['status'] === 'green' ? 'passed' : $this->idVerificationReport['status'],
-                    'intellicheckResponse' => $this->idVerificationReport['status'] === 'green' ? 'passed' : $this->idVerificationReport['status'],
-                ];
+                $idVerificationData = IdVerificationService::toIdVerificationField($this->idVerificationReport);
 
                 $this->people->set('id_verification', $idVerificationData);
             }
@@ -90,17 +76,6 @@ class ProcessPeopleDriverLicenseVerificationAction
 
             if (is_array($driverLicenseData) && $hasMainDriverLicense) {
                 $this->validateExpirationDate($this->people, $driverLicenseData, $idVerificationData);
-            }
-
-            if ($this->intellicheckResponse !== null && $this->idVerificationReport !== null) {
-                $this->sendVerificationNotification();
-                $this->getService()->generateIdVerificationPdf(
-                    $lead,
-                    $this->people,
-                    $this->idVerificationReport,
-                    $this->intellicheckResponse,
-                    $this->engagementMessage
-                );
             }
 
             $this->cleanupTemporaryData();
@@ -153,7 +128,6 @@ class ProcessPeopleDriverLicenseVerificationAction
 
         $engagement = $this->getService()->createEngagement($lead, $this->people);
         $message = $engagement->message;
-        $this->engagementMessage = $message;
 
         $isExpired = $this->validateExpirationDate($this->people, $driverLicenseData, $idVerificationData);
         $this->getService()->processDriverLicenseImages($message, $driverLicenseImage, $isIdValid, $isExpired);
@@ -195,29 +169,6 @@ class ProcessPeopleDriverLicenseVerificationAction
         }
 
         return $isExpired;
-    }
-
-    protected function sendVerificationNotification(): void
-    {
-        $usersToNotify = new CompanyManagerService($this->people->company, $this->people->app)->getManagers();
-
-        $notification = new Blank(
-            'id-verification-report',
-            [
-                'message' => $this->idVerificationReport['message'],
-                'status' => $this->idVerificationReport['status'],
-                'flags' => $this->idVerificationReport['flags'],
-                'failures' => $this->idVerificationReport['failures'],
-                'results' => $this->idVerificationReport['results'],
-                'isShowRoom' => true,
-                'verificationData' => $this->intellicheckResponse,
-            ],
-            ['mail'],
-            $this->people,
-        );
-
-        $notification->setSubject($this->people->name . ' - ID Verification Report');
-        Notification::send($usersToNotify, $notification);
     }
 
     protected function cleanupTemporaryData(): void
