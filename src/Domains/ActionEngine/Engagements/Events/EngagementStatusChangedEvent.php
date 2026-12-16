@@ -11,6 +11,7 @@ use Illuminate\Foundation\Events\Dispatchable;
 use Kanvas\ActionEngine\Engagements\Actions\MessageNotificationTextAction;
 use Kanvas\ActionEngine\Engagements\Models\Engagement;
 use Kanvas\ActionEngine\Engagements\Notifications\EngagementStatusChangedNotification;
+use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Social\Messages\Models\Message;
@@ -113,10 +114,11 @@ class EngagementStatusChangedEvent implements ShouldBroadcast
         $notification = new EngagementStatusChangedNotification(
             $this->engagement,
             [
-            'messageText' => $messageText,
-            'action' => $this->action,
-            'subject' => 'Opened - ' . ucfirst($this->action),
-        ]
+                'messageText' => $messageText,
+                'action' => $this->action,
+                'status' => ActionStatusEnum::OPEN->value,
+                'subject' => 'Opened - ' . ucfirst($this->action),
+            ]
         );
 
         new NotifyLeadStakeholdersService(
@@ -138,6 +140,7 @@ class EngagementStatusChangedEvent implements ShouldBroadcast
             [
                 'messageText' => $messageText,
                 'action' => $this->action,
+                'status' => ActionStatusEnum::SUBMITTED->value,
                 'subject' => 'Submitted - ' . ucfirst($this->action),
             ]
         );
@@ -148,7 +151,8 @@ class EngagementStatusChangedEvent implements ShouldBroadcast
         if (is_array($this->message->message) && ! empty($this->message->message)) {
             $messageArray = $this->message->message;
             if (in_array($messageArray['verb'] ?? '', $notificationImport, true)) {
-                $importText = $this->lead->getFullName() . ' ' . ($messageArray['text'] ?? '') . ' is ready to be imported into eLead.';
+                $importText = $this->lead->people?->getDisplayName()
+                    . ' ' . ($messageArray['text'] ?? '') . ' is ready to be imported into eLead.';
 
                 $notification = new EngagementStatusChangedNotification(
                     $this->engagement,
@@ -158,6 +162,8 @@ class EngagementStatusChangedEvent implements ShouldBroadcast
                         'subject' => 'Reader to Import - ' . ucfirst($this->action),
                     ]
                 );
+                // The submitted notification above already raised the banner; this one only counts.
+                $notification->withoutLeadBanner();
 
                 new NotifyLeadStakeholdersService(
                     $this->lead,

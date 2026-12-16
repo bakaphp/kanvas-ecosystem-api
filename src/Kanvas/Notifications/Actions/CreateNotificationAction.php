@@ -14,10 +14,12 @@ class CreateNotificationAction
     ) {
     }
 
-    public function execute(): void
+    public function execute(): NotificationsModel
     {
         $notification = new NotificationsModel();
         $notification->fill($this->dto->toArray());
         $notification->saveOrFail();
+
+        return $notification;
     }
 }
