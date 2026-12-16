@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Collection;
+use InvalidArgumentException;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
@@ -26,6 +27,8 @@ use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOpenAILike;
 use Kanvas\Intelligence\Agents\Neuron\Providers\KanvasOpenAIResponses;
 use Kanvas\Intelligence\Agents\Support\KanvasLlm;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Laravel\Ai\Ai;
+use LogicException;
 use NeuronAI\HttpClient\Guzzle\GuzzleHttpClient;
 use NeuronAI\Providers\AIProviderInterface;
 
@@ -640,7 +643,20 @@ class AgentProviderService
                 ?? BedrockClientService::defaultModel();
         }
 
-        return (string) ($source['model'] ?? $appModel ?? self::geminiModel($app));
+        return (string) ($source['model']
+            ?? $appModel
+            ?? ($provider === AgentLlmProviderEnum::GEMINI ? null : self::labDefaultModel($provider))
+            ?? self::geminiModel($app));
+    }
+
+    /** An OpenAI-compatible endpoint has no default of its own: it needs its model set. */
+    private static function labDefaultModel(AgentLlmProviderEnum $provider): ?string
+    {
+        try {
+            return Ai::textProvider($provider->lab()->value)->defaultTextModel();
+        } catch (InvalidArgumentException|LogicException) {
+            return null;
+        }
     }
 
     private static function geminiModel(Apps $app): string
