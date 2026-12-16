@@ -13,7 +13,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 
 /**
- * Run for a company once `guild_people_owned_ai_state` is on for its app: every person gets their AI
+ * Run for a company once `guild_people_owned_ai_state` is on for it or its app: every person gets their AI
  * state from their current lead, and a person already enrolled has their current lead re-checked.
  * It writes only with the setting on: a mode a rep picks on a lead while it is off stays on that
  * lead, and a person enrolled before then would never get it.
@@ -38,8 +38,8 @@ class EnrollPeopleAiStateCommand extends Command
         $service = new PeopleAiStateService();
         $dryRun = (bool) $this->option('dry-run');
 
-        if (! $dryRun && ! $service->isEnabled($app)) {
-            $this->error('Turn ' . PeopleAiStateService::FLAG . ' on for the app first, or use --dry-run.');
+        if (! $dryRun && ! $service->isEnabled($app, $company)) {
+            $this->error('Turn ' . PeopleAiStateService::FLAG . ' on for the company or its app, or use --dry-run.');
 
             return self::FAILURE;
         }

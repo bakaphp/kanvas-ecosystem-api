@@ -1259,7 +1259,7 @@ class People extends BaseModel implements ExposesTemplateData
     }
 
     /**
-     * Null while each lead still keeps its own settings: the app is off, or the person was never enrolled.
+     * Null while each lead still keeps its own settings: the setting is off, or the person was never enrolled.
      */
     public function aiState(): ?PeopleAiState
     {

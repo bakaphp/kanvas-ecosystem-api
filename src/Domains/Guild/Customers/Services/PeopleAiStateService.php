@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Services;
 
+use Baka\Contracts\CompanyInterface;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
@@ -17,9 +18,9 @@ use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 
 /**
- * AI Mode and Follow-Up owned by the person instead of each lead, for apps with the
- * `guild_people_owned_ai_state` setting. Reads go through read(); the only writer is
- * UpdatePeopleAiStateAction.
+ * AI Mode and Follow-Up owned by the person instead of each lead, where the
+ * `guild_people_owned_ai_state` setting is on: for one company, or for every company of an app.
+ * Reads go through read(); the only writer is UpdatePeopleAiStateAction.
  */
 final class PeopleAiStateService
 {
@@ -32,17 +33,17 @@ final class PeopleAiStateService
     public const string CLOSED_DEFAULTS = 'guild_ai_state_closed_defaults';
     public const string NO_LEAD_DEFAULTS = 'guild_ai_state_no_lead_defaults';
 
-    public function isEnabled(Apps $app): bool
+    public function isEnabled(Apps $app, CompanyInterface $company): bool
     {
-        return $app->getBool(self::FLAG);
+        return $app->getBool(self::FLAG) || $company->getBool(self::FLAG);
     }
 
     /**
-     * Null means the lead's own fields still apply: the app is off, or the person was never enrolled.
+     * Null means the lead's own fields still apply: the setting is off, or the person was never enrolled.
      */
     public function read(People $people): ?PeopleAiState
     {
-        return $this->isEnabled($people->app) ? $this->stored($people) : null;
+        return $this->isEnabled($people->app, $people->company) ? $this->stored($people) : null;
     }
 
     public function stored(People $people): ?PeopleAiState

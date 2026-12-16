@@ -44,7 +44,7 @@ use Tests\Workflow\Support\WatchesWorkflowEvents;
 use UnexpectedValueException;
 
 /**
- * Serial: the app setting that turns the feature on lives in Redis, which every paratest process shares.
+ * Serial: the setting that turns the feature on lives in Redis, which every paratest process shares.
  */
 #[Group('serial')]
 final class PeopleAiStateTest extends TestCase
@@ -110,6 +110,40 @@ final class PeopleAiStateTest extends TestCase
         $this->assertSame($lead->getId(), $state->currentLeadId);
         $this->assertSame(IntelligenceModeEnum::SUPPORT, $state->aiMode, 'a hand-picked mode survives enrollment');
         $this->assertTrue($state->aiModeManual);
+    }
+
+    public function testACompanyTurnsTheSettingOnForItselfWithTheAppOff(): void
+    {
+        $this->setting($this->kanvasApp, PeopleAiStateService::FLAG, false);
+        $this->setting($this->people->company, PeopleAiStateService::FLAG, true);
+
+        $lead = $this->openLead();
+        $this->assertSame($lead->getId(), $this->people->aiState()?->currentLeadId, 'a new lead enrolls the person');
+
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_SUPPORT->value)->execute();
+        $this->assertSame(IntelligenceModeEnum::SUPPORT, $this->people->aiState()->aiMode);
+        $this->assertNull($lead->get(IntelligenceConfigurationEnum::AI_MODE->value), 'nothing is copied to the lead');
+        $this->assertSame(IntelligenceModeEnum::SUPPORT, $lead->resolveAiMode(), 'the lead answers from the person');
+
+        $this->graphQL(self::MUTATION, ['id' => $this->people->getId(), 'input' => ['ai_mode' => 'IDLE']])
+            ->assertGraphQLErrorFree()
+            ->assertJsonPath('data.updatePeopleAiState.aiMode', 'IDLE');
+    }
+
+    public function testTheSettingOnAnotherCompanyLeavesThisOneOnTheLead(): void
+    {
+        $this->setting($this->kanvasApp, PeopleAiStateService::FLAG, false);
+        $other = Companies::factory()->create();
+        $this->setting($other, PeopleAiStateService::FLAG, true);
+
+        $this->assertTrue($this->service->isEnabled($this->kanvasApp, $other));
+        $this->assertFalse($this->service->isEnabled($this->kanvasApp, $this->people->company));
+
+        $lead = $this->openLead();
+        new ApplyAiModeAction($lead, TriggersEnum::MANUAL_SUPPORT->value)->execute();
+
+        $this->assertNull($this->service->stored($this->people), 'nobody is enrolled where the setting is off');
+        $this->assertSame(IntelligenceModeEnum::SUPPORT, $lead->resolveAiMode());
     }
 
     public function testANewLeadDoesNotMoveTheCurrentLeadOrTheSettings(): void
@@ -508,7 +542,7 @@ final class PeopleAiStateTest extends TestCase
             ->assertSuccessful();
         $this->assertNull($this->service->stored($person), 'a state written with the setting off misses later choices');
 
-        $this->setting($this->kanvasApp, PeopleAiStateService::FLAG, true);
+        $this->setting($company, PeopleAiStateService::FLAG, true);
         $this->artisan('kanvas-guild:enroll-people-ai-state', $arguments)->assertSuccessful();
         $this->assertSame(IntelligenceModeEnum::SUPPORT, $this->service->stored($person)->aiMode);
     }
@@ -568,12 +602,14 @@ final class PeopleAiStateTest extends TestCase
 
     /**
      * Settings are mirrored in Redis, which no transaction rolls back. The restore is registered
-     * once per key: the callbacks run oldest first, so a second one would undo the first.
+     * once per owner and key: the callbacks run oldest first, so a second one would undo the first.
      */
     private function setting(Apps|Companies $owner, string $key, mixed $value): void
     {
-        if (! in_array($key, $this->restoredSettings, true)) {
-            $this->restoredSettings[] = $key;
+        $restored = $owner::class . ':' . $owner->getId() . ':' . $key;
+
+        if (! in_array($restored, $this->restoredSettings, true)) {
+            $this->restoredSettings[] = $restored;
             $previous = $owner->get($key);
             $this->beforeApplicationDestroyed(
                 fn () => $previous === null ? $owner->del($key) : $owner->set($key, $previous)
