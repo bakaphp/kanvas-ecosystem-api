@@ -21,6 +21,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Event\Events\Concerns\HasEventResources;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Factories\DealFactory;
@@ -67,6 +68,7 @@ use Override;
 class Deal extends BaseModel implements ProvidesAgentContext
 {
     use HasAdminLink;
+    use HasDefaultChannel;
     use UuidTrait;
     use HasTagsTrait;
     use CanUseWorkflow;

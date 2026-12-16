@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
@@ -16,6 +17,7 @@ use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
+use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Tests\TestCase;
 
@@ -32,7 +34,7 @@ final class LeadDefaultChannelTest extends TestCase
         Queue::fake();
     }
 
-    public function testTheServiceReturnsTheChannelTheLeadWasCreatedWith(): void
+    public function testTheLeadReturnsTheChannelItWasCreatedWith(): void
     {
         $lead = $this->makeLead();
         $createdWithTheLead = $this->defaultChannels($lead)->firstOrFail();
@@ -47,12 +49,8 @@ final class LeadDefaultChannelTest extends TestCase
     public function testAReportLandsOnTheDefaultChannelNotTheLeadsFirstChannel(): void
     {
         $lead = $this->makeLead();
-        DB::connection('social')
-            ->table('channels')
-            ->where('entity_namespace', Lead::class)
-            ->where('entity_id', (string) $lead->getId())
-            ->delete();
-        $contactChannel = $this->makeContactChannel($lead);
+        $this->removeChannels($lead);
+        $contactChannel = $this->makeChannel($lead);
         $message = $this->makeMessage($lead);
 
         $channel = $lead->addToDefaultChannel($message, $lead->user);
@@ -76,6 +74,49 @@ final class LeadDefaultChannelTest extends TestCase
         $this->assertSame(1, $this->defaultChannels($lead)->count());
     }
 
+    /** A lead kept from the legacy app has its channel under app 0, and its files screen reads that one. */
+    public function testALegacyDefaultChannelIsReusedNotDuplicated(): void
+    {
+        $lead = $this->makeLead();
+        $this->removeChannels($lead);
+        $legacyChannel = $this->makeChannel($lead, [
+            'apps_id' => AppEnums::LEGACY_APP_ID->getValue(),
+            'entity_namespace' => SystemModules::getLegacyNamespace(Lead::class),
+            'slug' => (string) $lead->uuid,
+        ]);
+
+        $channel = $lead->addToDefaultChannel($this->makeMessage($lead));
+
+        $this->assertSame($legacyChannel->getId(), $channel->getId());
+        $this->assertSame(1, $this->defaultChannels($lead)->count());
+    }
+
+    /** Deleting a lead soft-deletes its channels and restoring it does not bring them back. */
+    public function testASoftDeletedDefaultChannelComesBackLive(): void
+    {
+        $lead = $this->makeLead();
+        $original = $this->defaultChannels($lead)->firstOrFail();
+        $lead->socialChannels()->update(['is_deleted' => 1]);
+
+        $channel = $lead->addToDefaultChannel($this->makeMessage($lead));
+
+        $this->assertSame($original->getId(), $channel->getId());
+        $this->assertSame($original->getId(), $lead->findDefaultChannel()?->getId());
+    }
+
+    public function testALiveDefaultChannelWinsOverADeletedOne(): void
+    {
+        $lead = $this->makeLead();
+        $deleted = $this->defaultChannels($lead)->firstOrFail();
+        $lead->socialChannels()->update(['is_deleted' => 1]);
+        $live = $this->makeChannel($lead, ['slug' => (string) $lead->uuid]);
+
+        $channel = $lead->addToDefaultChannel($this->makeMessage($lead));
+
+        $this->assertSame($live->getId(), $channel->getId());
+        $this->assertSame(1, (int) $deleted->fresh()->is_deleted);
+    }
+
     private function makeLead(): Lead
     {
         $user = auth()->user();
@@ -91,7 +132,17 @@ final class LeadDefaultChannelTest extends TestCase
         return $lead->socialChannels()->where('slug', (string) $lead->uuid);
     }
 
-    private function makeContactChannel(Lead $lead): Channel
+    private function removeChannels(Lead $lead): void
+    {
+        DB::connection('social')
+            ->table('channels')
+            ->where('entity_namespace', Lead::class)
+            ->where('entity_id', (string) $lead->getId())
+            ->delete();
+    }
+
+    /** A contact channel unless the attributes say otherwise. */
+    private function makeChannel(Lead $lead, array $attributes = []): Channel
     {
         return Channel::create([
             'apps_id' => (int) $lead->apps_id,
@@ -102,6 +153,7 @@ final class LeadDefaultChannelTest extends TestCase
             'entity_namespace' => Lead::class,
             'name' => 'email',
             'description' => 'email',
+            ...$attributes,
         ]);
     }
 

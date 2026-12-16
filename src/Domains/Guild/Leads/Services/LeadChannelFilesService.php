@@ -101,8 +101,7 @@ class LeadChannelFilesService
      */
     protected function getEngagementChannel(): ?Channel
     {
-        return $this->lead->socialChannels()->where('slug', (string) $this->lead->uuid)->first()
-            ?? $this->lead->socialChannels()->first();
+        return $this->lead->findDefaultChannel() ?? $this->lead->socialChannels()->first();
     }
 
     protected function formatMessageFileGroup(Message $message): array

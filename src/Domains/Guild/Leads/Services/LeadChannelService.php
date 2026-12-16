@@ -12,7 +12,6 @@ use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelDto;
-use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -26,39 +25,6 @@ use Kanvas\Users\Models\Users;
 class LeadChannelService
 {
     private const SLUG_PREFIX = 'lead-channel-';
-
-    /**
-     * The channel a lead is given when it is created, the one its page reads reports and files from.
-     * Its slug is the lead's uuid. Contact channels belong to the same lead and can be older, so
-     * "the lead's first channel" is not a way to find it.
-     */
-    public function findOrCreateDefaultChannel(Lead $lead): Channel
-    {
-        $dto = new ChannelDto(
-            apps: $lead->app,
-            companies: $lead->company,
-            users: $this->resolveOwnerUser($lead, $lead->company, $lead->user),
-            entity_id: (string) $lead->getKey(),
-            entity_namespace: Lead::class,
-            name: ChannelNameEnum::DEFAULT->value,
-            description: ! empty($lead->description) ? $lead->description : (string) $lead->uuid,
-            slug: (string) $lead->uuid,
-        );
-
-        return new CreateChannelAction($dto)->execute();
-    }
-
-    /**
-     * The one way a report on a lead (an engagement, an ID check, an OFAC screening, a credit score)
-     * reaches the lead's page.
-     */
-    public function addToDefaultChannel(Message $message, Lead $lead, ?Users $user = null): Channel
-    {
-        $channel = $this->findOrCreateDefaultChannel($lead);
-        $channel->addMessage($message, $user);
-
-        return $channel;
-    }
 
     public function findOrCreateForLead(
         Lead $lead,

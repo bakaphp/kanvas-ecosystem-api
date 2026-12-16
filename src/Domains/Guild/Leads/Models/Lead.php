@@ -28,6 +28,7 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Events\Contracts\EventResourceInterface;
 use Kanvas\Guild\Agents\Models\Agent;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
@@ -37,7 +38,6 @@ use Kanvas\Guild\Leads\Concerns\HasPeopleAiState;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
-use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
 use Kanvas\Guild\LeadSubSources\Models\LeadSubSource;
 use Kanvas\Guild\Models\BaseModel;
@@ -55,7 +55,6 @@ use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Follows\Traits\FollowersTrait;
-use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\Tags\Traits\HasTagsTrait;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\Users;
@@ -99,6 +98,7 @@ use Throwable;
 class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext, EngageableInterface
 {
     use HasAdminLink;
+    use HasDefaultChannel;
     use UuidTrait;
     use DynamicSearchableTrait {
         search as public traitSearch;
@@ -321,16 +321,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         return $this->hasOne(Channel::class, 'entity_id', 'string_id')
             ->where('entity_namespace', self::class)
             ->where('slug', $this->uuid);
-    }
-
-    public function findOrCreateDefaultChannel(): Channel
-    {
-        return new LeadChannelService()->findOrCreateDefaultChannel($this);
-    }
-
-    public function addToDefaultChannel(Message $message, ?Users $user = null): Channel
-    {
-        return new LeadChannelService()->addToDefaultChannel($message, $this, $user);
     }
 
     public function receiver(): BelongsTo
