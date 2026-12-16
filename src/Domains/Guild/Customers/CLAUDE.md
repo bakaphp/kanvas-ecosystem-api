@@ -194,9 +194,14 @@ History is two ledger event types, `people.lead.changed` and `people.ai.state.ch
 the state is saved first and stays valid when the ledger write fails.
 
 Rollout for a company: set the two default settings, run
-`kanvas-guild:enroll-people-ai-state {apps_id} {companies_id} --dry-run` (people whose open leads
-were pinned to different modes are listed and skipped), turn the app setting on, then run the command
-for real. It refuses to write while the setting is off: a mode a rep picks on a lead then stays on
-that lead, and a person enrolled earlier would come out of the switch with the AI on for a customer
-the rep had muted. Until the command reaches them, a person keeps their lead's own fields. Run again
-later, it re-checks the current lead of everyone already enrolled.
+`kanvas-guild:enroll-people-ai-state {apps_id} {companies_id} --dry-run`, make the open leads of every
+person it lists agree, turn the app setting on, then run the command for real.
+
+- **The listed people are fixed by hand before the setting goes on.** Their open leads were pinned to
+  different modes, and the command skips them so a person decides. Nothing else waits: with the
+  setting on, a new lead, a stop request or any AI trigger enrolls them from their newest open lead,
+  and an Off a rep picked on an older one is dropped without a word.
+- **The command refuses to write while the setting is off.** A mode a rep picks on a lead then stays
+  on that lead, and a person enrolled earlier would come out of the switch with the AI on for a
+  customer the rep had muted. Until the command reaches them, a person keeps their lead's own fields.
+- Run again later, it re-checks the current lead of everyone already enrolled.
