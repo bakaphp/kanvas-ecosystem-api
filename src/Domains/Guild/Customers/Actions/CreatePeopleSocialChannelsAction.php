@@ -5,13 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Customers\Actions;
 
 use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Throwable;
 
 /**
@@ -43,7 +43,8 @@ class CreatePeopleSocialChannelsAction
 
             $lead = $this->lead ?? LeadsRepository::getPeopleCurrentLead($this->people);
 
-            // The lead's channels need a lead; the person's WhatsApp conversation does not.
+            // The lead's channels need a lead; the person's WhatsApp conversation and their AI
+            // Assist channel do not.
             if ($lead === null) {
                 foreach ($this->people->contacts as $contact) {
                     new CreateSocialChannelForContactAction(
@@ -52,6 +53,13 @@ class CreatePeopleSocialChannelsAction
                         ['agent_id' => $defaultAgentId]
                     )->execute();
                 }
+
+                CreateAIAssistChannelAction::ifEnabled(
+                    $this->people,
+                    $this->people->app,
+                    [],
+                    $defaultAgentId
+                )?->execute();
 
                 return;
             }
@@ -105,7 +113,7 @@ class CreatePeopleSocialChannelsAction
     private function resolveSessionAgentId(Lead $lead): ?int
     {
         $agentId = $lead->aiSession()
-            ->where('canal_id', 'not like', SessionChannelService::createCanalId('ai-assist', '') . '%')
+            ->withoutAiAssist()
             ->latest('id')
             ->value('agents_id');
 

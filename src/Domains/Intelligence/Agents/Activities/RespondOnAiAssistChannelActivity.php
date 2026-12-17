@@ -22,7 +22,7 @@ use Kanvas\Workflow\KanvasActivity;
  */
 #[WorkflowAction(
     name: 'Agents Respond On AI Assist Channel',
-    description: 'The agent answers a teammate\'s message on a lead\'s AI Assist channel (runs on the channel '
+    description: 'The agent answers a teammate\'s message on a lead\'s or a person\'s AI Assist channel (runs on the channel '
         . 'updated event, param message, conditions from_human and the channel name)',
     requiredParams: ['message'],
 )]

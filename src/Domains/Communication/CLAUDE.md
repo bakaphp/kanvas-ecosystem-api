@@ -52,6 +52,15 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **AI Assist is on the lead and on the person.** A lead's channel is `ai-assist-{lead id}`, the
+  person's is `ai-assist-people-{people id}` (`PeopleAiAssistChannelService`), both opened by
+  `CreateAIAssistChannelAction` (a lead's opens the person's; a person with no lead gets theirs from
+  `CreatePeopleSocialChannelsAction`). Whatever is added to a lead's with `Channel::addMessage()` is
+  attached to the person's by `MirrorLeadAiAssistMessageToPersonListener`, by hand and without the
+  `updated` rule, so the assistant answers once. Nothing goes the other way: a message typed on the
+  person's channel stays there, and the assistant answers it about the person's newest open lead
+  (`AIAssistAgentResponderAction::leadInQuestion()`). A person's channel opened late starts with
+  what their leads' channels hold (`copyLeadsHistory()`).
 - **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
   person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
   lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows
