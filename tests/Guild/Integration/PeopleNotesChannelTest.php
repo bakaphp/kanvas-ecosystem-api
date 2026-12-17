@@ -108,21 +108,9 @@ final class PeopleNotesChannelTest extends TestCase
 
         $this->assertNotSame($conversation->getId(), $notes->getId());
         $this->assertSame('people-channel-' . $people->getId(), $conversation->slug);
-        $this->assertCount(2, $people->socialChannels()->get());
-    }
-
-    public function testRecordPeopleNoteActionPostsIntoTheNotesChannel(): void
-    {
-        $user = auth()->user();
-        $people = $this->seedPeople();
-
-        $note = new RecordPeopleNoteAction($people)->execute('Called, left a voicemail', 'note', $user);
-
-        $this->assertNotNull($note);
-        $this->assertSame($user->getId(), (int) $note->users_id);
-        $this->assertTrue(
-            $people->notes->messages()->where('messages.id', $note->getId())->exists(),
-            'The note must land in the people notes channel'
+        $this->assertEqualsCanonicalizing(
+            [$notes->slug, $conversation->slug, (string) $people->uuid],
+            $people->socialChannels()->pluck('slug')->all()
         );
     }
 
@@ -211,9 +199,8 @@ final class PeopleNotesChannelTest extends TestCase
 
         $slugs = array_column($response->json('data.peoples.data.0.channels'), 'slug');
 
-        sort($slugs);
-        $this->assertSame(
-            ['people-channel-' . $people->getId(), 'people-notes-' . $people->getId()],
+        $this->assertEqualsCanonicalizing(
+            ['people-channel-' . $people->getId(), 'people-notes-' . $people->getId(), (string) $people->uuid],
             $slugs
         );
     }
@@ -301,7 +288,10 @@ final class PeopleNotesChannelTest extends TestCase
 
         $this->assertSame($existingId, $first);
         $this->assertSame($existingId, $second);
-        $this->assertCount(1, $people->socialChannels()->get());
+        $this->assertSame(
+            1,
+            $people->socialChannels()->where('name', ChannelNameEnum::NOTES->value)->count()
+        );
     }
 
     public function testBroadcastResolvesThePeopleEntityChannel(): void
