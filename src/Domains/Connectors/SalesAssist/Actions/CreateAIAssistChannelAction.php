@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -19,11 +22,17 @@ use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\AiChatMessagePayload;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Kanvas\Users\Models\Users;
+use Throwable;
 
+/**
+ * Opens the AI Assist channel of a lead or of a person. A lead's brings the person's with it: what is
+ * said on the lead's channel is copied there (MirrorLeadAiAssistMessageToPersonListener).
+ */
 class CreateAIAssistChannelAction
 {
     public function __construct(
-        protected readonly Lead $lead,
+        protected readonly Lead|People $record,
         protected readonly Apps $app,
         protected readonly int $agentId,
     ) {
@@ -34,12 +43,12 @@ class CreateAIAssistChannelAction
      * Agent precedence: explicit workflow param, then the company's configured agent, then the fallback.
      */
     public static function ifEnabled(
-        Lead $lead,
+        Lead|People $record,
         Apps $app,
         array $params,
         int $fallbackAgentId
     ): ?self {
-        $enabled = (bool) ($lead->company->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
+        $enabled = (bool) ($record->company->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
             ?? $app->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
             ?? false);
 
@@ -48,22 +57,25 @@ class CreateAIAssistChannelAction
         }
 
         $agentId = $params['ai_assist_agent_id']
-            ?? $lead->company->get(ConfigurationEnum::AI_ASSIST_AGENT_ID->value)
+            ?? $record->company->get(ConfigurationEnum::AI_ASSIST_AGENT_ID->value)
             ?? $fallbackAgentId;
 
-        return new self($lead, $app, (int) $agentId);
+        return new self($record, $app, (int) $agentId);
     }
 
     public function execute(): array
     {
-        $slug = 'ai-assist-' . $this->lead->getId();
+        $owner = $this->owner();
+        $slug = $this->record instanceof People
+            ? new PeopleAiAssistChannelService()->slugFor($this->record)
+            : 'ai-assist-' . $this->record->getId();
 
         $channelDto = ChannelDto::from([
             'apps' => $this->app,
-            'companies' => $this->lead->company,
-            'users' => $this->lead->user,
-            'entity_id' => $this->lead->getId(),
-            'entity_namespace' => Lead::class,
+            'companies' => $this->record->company,
+            'users' => $owner,
+            'entity_id' => $this->record->getId(),
+            'entity_namespace' => $this->record::class,
             'name' => ChannelNameEnum::AI_ASSIST->value,
             'slug' => $slug,
         ]);
@@ -72,7 +84,13 @@ class CreateAIAssistChannelAction
 
         $channel->set(ConfigurationEnum::AGENT_CHANNEL_TYPE->value, 'AI_ASSIST');
 
-        if ($channel->wasRecentlyCreated) {
+        // Every time, not only on a new channel: a copy that failed is finished by the next opening.
+        if ($this->record instanceof People) {
+            new PeopleAiAssistChannelService()->copyLeadsHistory($this->record, $channel);
+        }
+
+        // A person's channel that starts with their leads' history has their greeting already.
+        if ($channel->wasRecentlyCreated && ! $channel->messages()->exists()) {
             $this->postGreetingMessage($channel);
         }
 
@@ -80,14 +98,23 @@ class CreateAIAssistChannelAction
             'agent' => Agent::getById($this->agentId),
             'channel' => $channel,
             'app' => $this->app,
-            'company' => $this->lead->company,
-            'entity_id' => $this->lead->getId(),
-            'entity_namespace' => Lead::class,
-            'user' => $this->lead->user->toArray(),
-            'canal_id' => 'ai-assist-' . $this->lead->getId(),
+            'company' => $this->record->company,
+            'entity_id' => $this->record->getId(),
+            'entity_namespace' => $this->record::class,
+            'user' => $owner->toArray(),
+            'canal_id' => $slug,
         ]);
 
         $session = new CreateSessionAction($sessionDto)->execute();
+
+        // The person's is an addition to the lead's: failing to open it leaves the lead's as it is.
+        if ($this->record instanceof Lead && $this->record->people !== null) {
+            try {
+                new self($this->record->people, $this->app, $this->agentId)->execute();
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        }
 
         return [
             'channel' => $channel,
@@ -97,23 +124,39 @@ class CreateAIAssistChannelAction
     }
 
     /**
+     * A person imported with no creator still gets the channel, filed under the company's agent user.
+     */
+    private function owner(): Users
+    {
+        $owner = $this->record->user ?? $this->record->company->getAiAgentUser();
+
+        if (! $owner instanceof Users) {
+            throw new ValidationException(
+                'No user to open the AI Assist channel of ' . $this->record::class . ' ' . $this->record->getId()
+            );
+        }
+
+        return $owner;
+    }
+
+    /**
      * Seed the freshly-created channel with an intro message so the user knows what this channel is for.
      * Company config wins over app config; if neither is set, nothing is posted.
      */
     private function postGreetingMessage(Channel $channel): void
     {
-        $greeting = $this->lead->company->get(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value)
+        $greeting = $this->record->company->get(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value)
             ?? $this->app->get(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value);
 
         if (empty($greeting)) {
             return;
         }
 
-        $user = $this->lead->company->getAiAgentUser() ?? $this->lead->user;
+        $user = $this->record->company->getAiAgentUser() ?? $this->owner();
 
         $messageInput = new MessageInput(
             app: $this->app,
-            company: $this->lead->company,
+            company: $this->record->company,
             user: $user,
             type: MessageTypeService::getOrCreate($this->app, LeadMessageTypeEnum::AI_ASSIST->value),
             message: AiChatMessagePayload::from([
@@ -131,10 +174,13 @@ class CreateAIAssistChannelAction
         $message = $createMessage->execute();
 
         $channel->addMessage($message);
-        $message->addEntity($this->lead);
 
-        if ($this->lead->people !== null) {
-            $message->addEntity($this->lead->people);
+        if ($this->record instanceof People) {
+            $message->addEntity($this->record);
+
+            return;
         }
+
+        $message->addLeadAndPerson($this->record);
     }
 }

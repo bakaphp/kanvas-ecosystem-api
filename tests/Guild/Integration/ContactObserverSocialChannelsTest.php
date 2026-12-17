@@ -12,9 +12,11 @@ use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigur
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Sessions\Models\Session as SessionModel;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Regions\Models\Regions;
@@ -196,6 +198,21 @@ final class ContactObserverSocialChannelsTest extends TestCase
         $contact = $people->addCellPhone($this->uniquePhone());
 
         $this->assertTrue($contact->exists);
+    }
+
+    public function testAPersonWithoutALeadGetsTheirAiAssistChannelWhenItIsOn(): void
+    {
+        $company = auth()->user()->getCurrentCompany();
+        $company->set(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+        $people = $this->createPerson();
+
+        try {
+            $people->addCellPhone($this->uniquePhone());
+
+            $this->assertNotNull(new PeopleAiAssistChannelService()->find($people));
+        } finally {
+            $company->del(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value);
+        }
     }
 
     public function testCellphoneOpensAWhatsAppChannelWhenTheIntegrationIsOn(): void
