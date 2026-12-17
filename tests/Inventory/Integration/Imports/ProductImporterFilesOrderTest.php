@@ -4,10 +4,17 @@ declare(strict_types=1);
 
 namespace Tests\Inventory\Integration\Imports;
 
+use App\GraphQL\Ecosystem\Queries\Filesystem\FilesystemQuery;
+use GraphQL\Type\Definition\ResolveInfo;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Inventory\Importer\Actions\ProductImporterAction;
 use Kanvas\Inventory\Importer\DataTransferObjects\ProductImporter;
 use Kanvas\Inventory\Products\Models\Products;
+use Kanvas\Inventory\Variants\Models\Variants;
+use Mockery;
+use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 use Tests\TestCase;
 use Throwable;
 
@@ -18,7 +25,11 @@ use Throwable;
  */
 final class ProductImporterFilesOrderTest extends TestCase
 {
+    use DatabaseTransactions;
     use ProductImportFixtures;
+
+    // Not `inventory`: CreateProductAction opens its own retryable transaction there.
+    protected $connectionsToTransact = [null, 'ecosystem'];
 
     public function testImportKeepsTheFeedPhotoOrderOnProductAndVariant(): void
     {
@@ -67,6 +78,7 @@ final class ProductImporterFilesOrderTest extends TestCase
 
         $this->assertTrue($failed, 'The import was expected to fail on the unknown product type.');
         $this->assertSame([$front, $side], $this->productUrls($product));
+        $this->assertSame([$front, $side], $this->variantUrls($product));
     }
 
     /**
@@ -132,18 +144,11 @@ final class ProductImporterFilesOrderTest extends TestCase
     }
 
     /**
-     * Read through each path the API and the cache use, so none can fall back to index order.
-     *
      * @return list<string>
      */
     private function productUrls(Products $product): array
     {
-        $fromRepository = $product->getFiles()->pluck('url')->all();
-
-        $this->assertSame($fromRepository, $product->files()->pluck('filesystem.url')->all());
-        $this->assertSame($fromRepository, $product->getFilesQueryBuilder()->pluck('url')->all());
-
-        return $fromRepository;
+        return $this->urlsFromEveryReadPath(Products::query()->whereKey($product->getId()));
     }
 
     /**
@@ -151,13 +156,32 @@ final class ProductImporterFilesOrderTest extends TestCase
      */
     private function variantUrls(Products $product): array
     {
-        $variant = $product->variants()->firstOrFail();
+        return $this->urlsFromEveryReadPath(Variants::query()->where('products_id', $product->getId()));
+    }
 
-        $this->assertSame(
-            $variant->getFiles()->pluck('url')->all(),
-            $variant->files()->pluck('filesystem.url')->all()
+    /**
+     * Read through each path the API and the cache use, so none can fall back to index order.
+     *
+     * @return list<string>
+     */
+    private function urlsFromEveryReadPath(Builder $entityQuery): array
+    {
+        $entity = (clone $entityQuery)->firstOrFail();
+        $urls = $entity->getFiles()->pluck('url')->all();
+
+        $resolved = new FilesystemQuery()->getFileByGraphType(
+            $entity,
+            [],
+            Mockery::mock(GraphQLContext::class),
+            Mockery::mock(ResolveInfo::class)
         );
+        $eagerLoaded = (clone $entityQuery)->with('filesForGraphType')->firstOrFail();
 
-        return $variant->getFiles()->pluck('url')->all();
+        $this->assertSame($urls, $entity->files()->pluck('filesystem.url')->all(), 'files() relation');
+        $this->assertSame($urls, $entity->getFilesQueryBuilder()->pluck('url')->all(), 'cache rebuild query');
+        $this->assertSame($urls, $resolved->pluck('url')->all(), 'GraphQL files resolver');
+        $this->assertSame($urls, $eagerLoaded->filesForGraphType->pluck('url')->all(), 'eager-loaded files');
+
+        return $urls;
     }
 }

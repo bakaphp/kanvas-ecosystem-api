@@ -6,6 +6,7 @@ namespace Kanvas\Inventory\Importer\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -26,6 +27,7 @@ use Kanvas\Inventory\Regions\Models\Regions;
 use Kanvas\Inventory\Status\Actions\CreateStatusAction;
 use Kanvas\Inventory\Status\DataTransferObject\Status;
 use Kanvas\Inventory\Status\Models\Status as ModelsStatus;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Warehouses\Actions\CreateWarehouseAction;
 use Kanvas\Inventory\Warehouses\DataTransferObject\Warehouses;
 use Kanvas\Regions\Models\Regions as KanvasRegions;
@@ -54,16 +56,30 @@ class ProductImporterAction
         $product = $this->importProduct();
 
         // File links live on the ecosystem connection, which the inventory rollback cannot undo:
-        // removing the photos a feed dropped waits until the rest of the import has committed.
-        if (! empty($this->importedProduct->files)) {
-            $product->overWriteFiles(
-                $this->importedProduct->files,
-                $product->app,
-                softDelete: true
-            );
+        // photos are replaced, and the ones a feed dropped removed, only once the import has committed.
+        $this->replaceFiles($product, $this->importedProduct->files);
+
+        foreach ($this->importedProduct->variants as $variant) {
+            $variantModel = isset($variant['sku'])
+                ? $product->variants()->where('sku', $variant['sku'])->first()
+                : null;
+
+            // An empty photo cell arrives as '' rather than [].
+            if ($variantModel !== null && is_array($variant['files'] ?? null)) {
+                $this->replaceFiles($variantModel, $variant['files']);
+            }
         }
 
         return $product;
+    }
+
+    private function replaceFiles(ProductsModel|Variants $entity, array $files): void
+    {
+        if ($files === []) {
+            return;
+        }
+
+        $entity->overWriteFiles($files, $this->product->app, softDelete: true);
     }
 
     protected function importProduct(): ProductsModel
@@ -82,7 +98,10 @@ class ProductImporterAction
                 'html_description' => $this->importedProduct->htmlDescription,
                 'warranty_terms' => $this->importedProduct->warrantyTerms,
                 'upc' => $this->importedProduct->upc,
-                'variants' => $this->importedProduct->variants,
+                'variants' => array_map(
+                    fn (array $variant) => Arr::except($variant, 'files'),
+                    $this->importedProduct->variants
+                ),
                 'status_id' => $status ? $status->getId() : null,
                 'is_published' => $this->importedProduct->isPublished,
                 'attributes' => $this->importedProduct->attributes,
