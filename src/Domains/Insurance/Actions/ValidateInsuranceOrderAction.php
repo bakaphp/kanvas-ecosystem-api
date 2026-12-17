@@ -156,7 +156,10 @@ class ValidateInsuranceOrderAction
         $contracted = Order::query()
             ->fromApp($this->order->app)
             ->where('id', '!=', $this->order->getId())
-            ->whereRaw("JSON_UNQUOTE(JSON_EXTRACT(metadata, '$.data.quote_number')) = ?", [$this->data->quoteNumber])
+            ->whereRaw(
+                "JSON_UNQUOTE(JSON_EXTRACT(IF(JSON_VALID(metadata), metadata, '{}'), '$.data.quote_number')) = ?",
+                [(string) $this->data->quoteNumber]
+            )
             ->get()
             ->contains(
                 fn (Order $other): bool => self::buyerOf($other) === $buyerId && $this->carriesLiveInsurance($other)
@@ -178,7 +181,19 @@ class ValidateInsuranceOrderAction
 
     private function buyerId(): int
     {
-        return $this->buyerId ??= self::buyerOf($this->order);
+        return $this->buyerId ??= $this->resolveBuyer();
+    }
+
+    private function resolveBuyer(): int
+    {
+        $creator = new ResolveCorporateOrderCreatorAction($this->order);
+
+        if ($creator->metadataValue(ResolveCorporateOrderCreatorAction::CREATOR_METADATA_KEY) === null) {
+            return (int) $this->order->users_id;
+        }
+
+        return $creator->execute()?->getId()
+            ?? throw new InsuranceValidationException('The buyer does not belong to this company');
     }
 
     private static function buyerOf(Order $order): int

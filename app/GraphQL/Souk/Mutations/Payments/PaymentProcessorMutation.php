@@ -176,6 +176,10 @@ class PaymentProcessorMutation
                 return ['success' => true, 'message' => 'Payment is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
             }
 
+            if ($payment->status === PaymentStatusEnum::AUTHORIZED->value) {
+                return ['success' => true, 'message' => 'Payment is already authorized', 'status' => PaymentStatusEnum::AUTHORIZED->value, 'data' => []];
+            }
+
             $order = $payment->payable ?? throw new RuntimeException('Order not found for this payment');
 
             if ($order->isPaid()) {
@@ -212,6 +216,10 @@ class PaymentProcessorMutation
 
             if ($order->isPaid()) {
                 return ['success' => true, 'message' => 'Order is already paid', 'status' => PaymentStatusEnum::PAID->value, 'data' => []];
+            }
+
+            if ($order->hasAuthorizedPayment()) {
+                return ['success' => true, 'message' => 'Order already has an authorized payment', 'status' => PaymentStatusEnum::AUTHORIZED->value, 'data' => []];
             }
 
             $payment = $this->findOrCreatePayment($cardData, $order, $app, $user);
