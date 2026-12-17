@@ -17,6 +17,7 @@ use Kanvas\ActionEngine\Engagements\Models\Engagement;
 use Kanvas\ActionEngine\Engagements\Notifications\EngagementStatusChangedNotification;
 use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\ActionEngine\Support\Setup;
+use Kanvas\Apps\Actions\SyncEmailTemplateAction;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -56,6 +57,8 @@ final class EngagementRealtimeNotificationTest extends TestCase
         $this->lead->saveOrFail();
 
         new Setup($this->currentApp, auth()->user(), $this->company)->run();
+        // The stored notification renders a template only a synced app has; a fresh database has none.
+        new SyncEmailTemplateAction($this->currentApp, auth()->user())->execute(overWrite: false);
     }
 
     public function testSubmittedImportReadyActionGoesToTheCompanyAndLeadChannels(): void
