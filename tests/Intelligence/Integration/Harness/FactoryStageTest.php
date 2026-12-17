@@ -887,6 +887,9 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('prod', $result['environment']);
         $this->assertStringContainsString('origin/' . FactoryStage::INTEGRATION_BRANCH, $text, 'the newest work runs');
         $this->assertStringContainsString('Change no code, commit nothing, push nothing', $text);
+        $this->assertStringContainsString('A command they asked for on the checkout is yours to run', $text);
+        $this->assertStringContainsString('`yarn install --frozen-lockfile`, `pod install` in `ios/`', $text);
+        $this->assertStringContainsString('put it back with `git checkout -- <file>`', $text);
         $this->assertFalse(FactoryStage::landsOnIntegration($text), 'nothing lands, so no next ticket is started');
         // One login for every environment typed the dev account into prod until the retries locked it.
         $this->assertStringContainsString('`Environment: prod` `{{secret:KANVAS_PROD_TEST_EMAIL}}`', $text);

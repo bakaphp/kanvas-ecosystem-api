@@ -124,6 +124,23 @@ final class FactoryOrchestratorAgentTest extends TestCase
         $this->assertStringContainsString('change the branch to', $branch->getDescription());
     }
 
+    public function testACommandOnTheMacIsAFactoryTask(): void
+    {
+        $agent = $this->factoryOrchestrator();
+        $handler = new FactoryOrchestratorAgent();
+        $instructions = $this->instructionsOf($handler, $agent);
+        $task = array_values(array_filter(
+            $this->toolsOf($handler, $agent),
+            fn (object $tool): bool => $tool->getName() === 'start_factory_task'
+        ))[0];
+
+        $this->assertStringContainsString('"reinstall node_modules and pods"', $instructions);
+        $this->assertStringContainsString('the person\'s exact words as request, in that same turn', $instructions);
+        $this->assertStringContainsString('Never answer that no tool can do it', $instructions);
+        $this->assertStringContainsString('run a command they ask for on the checkout', $task->getDescription());
+        $this->assertStringContainsString('never answer that no tool can do it', $task->getDescription());
+    }
+
     /** Tools for system agents only are given by the agent's type, so the type names this handler. */
     private function factoryOrchestrator(): Agent
     {

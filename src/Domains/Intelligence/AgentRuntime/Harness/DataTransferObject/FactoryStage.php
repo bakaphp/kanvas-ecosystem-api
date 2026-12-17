@@ -669,8 +669,12 @@ final readonly class FactoryStage
                 . 'platform they named) and leave it open; reach a '
                 . 'screen behind sign-in ' . self::ARGENT_LOGIN . '. A '
                 . 'Metro, simulator, emulator or adb problem is yours to fix with `.kanvas/device`, not to report.',
-            '3. Change no code, commit nothing, push nothing and open no pull request. If what they asked needs a '
-                . 'change, say what and where, and stop there: changes go through a ticket or a fix.',
+            '3. Change no code, commit nothing, push nothing and open no pull request. A command they asked for on '
+                . 'the checkout is yours to run: reinstall dependencies from the lockfile as it is (`yarn install '
+                . '--frozen-lockfile`, `pod install` in `ios/`, never `pod update`), clear Metro, Watchman or build '
+                . 'caches, rebuild, run a script of the app. When one rewrites a tracked file (a lockfile), put it '
+                . 'back with `git checkout -- <file>` and say so. If what they asked needs a change, say what and '
+                . 'where, and stop there: changes go through a ticket or a fix.',
             '4. Reply with what you did and what you saw, a screenshot of each screen you were asked about on each '
                 . 'platform, and every error, warning or crash, word for word.',
         ]);

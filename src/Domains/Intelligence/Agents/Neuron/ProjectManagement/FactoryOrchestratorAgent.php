@@ -172,6 +172,12 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               start_factory_release.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
               It changes nothing.
+            - A COMMAND ON THE MAC that changes no code ("reinstall node_modules and pods", "clear the cache",
+              "rebuild it", "run this script", "do it" after you said what it would take): start_factory_task with
+              the person's exact words as request, in that same turn. The builder runs it on the app's checkout
+              and reports back. Never answer that no tool can do it, and never only explain what was or was not
+              done before: when they ask for it, start it. A command that turns out to need a code change comes
+              back saying what, and that is a fix.
             - "change the branch to X", "switch to X", "put X on the Mac": start_factory_task with branch X, so
               the person can test that branch. The app's checkout on the Mac is switched to it and the app runs
               from it; the next factory step moves it back to its own branch. Never answer that you cannot

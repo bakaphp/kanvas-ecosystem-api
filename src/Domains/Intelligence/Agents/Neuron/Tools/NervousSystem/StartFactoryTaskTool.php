@@ -34,8 +34,10 @@ class StartFactoryTaskTool extends Tool implements RequiresSystemAgent
 
     protected ?string $description = 'Have the builder do a one-off job on an app\'s checkout on the factory Mac, '
         . 'outside the plan\'s tickets: run the app on iOS and Android, show or check a screen, take screenshots, '
-        . 'look at an error on a device, or switch the checkout to a branch the person wants to test (pass it as '
-        . 'branch). This is how you run an app: never answer that no tool can run it. It starts '
+        . 'look at an error on a device, switch the checkout to a branch the person wants to test (pass it as '
+        . 'branch), or run a command they ask for on the checkout (reinstall node_modules or pods, clear caches, '
+        . 'rebuild, run a script): pass their words as request. This is how you run an app or a command on the '
+        . 'Mac: never answer that no tool can do it. It starts '
         . 'from the app\'s newest work, changes no code and lands nothing; its reply (with screenshots) is the '
         . 'answer, and you are woken with it. It runs against the dev or prod the person last named in this chat, '
         . 'until they name another, or local only when they say local. When they never named one, ask "dev or '
