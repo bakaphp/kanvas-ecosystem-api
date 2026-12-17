@@ -33,7 +33,12 @@ class CopyLeadAiAssistMessageToPersonListener
 
         // Runs inside Channel::addMessage(), so it must never fail the write on the lead's channel.
         rescue(function () use ($event, $leadChannel): void {
-            $people = Lead::query()->notDeleted()->find((int) $leadChannel->entity_id)?->people;
+            // The lead of the channel's own company: a copy never lands in another company.
+            $people = Lead::query()
+                ->fromCompany((int) $leadChannel->companies_id)
+                ->notDeleted()
+                ->find((int) $leadChannel->entity_id)
+                ?->people;
 
             if ($people === null) {
                 return;
