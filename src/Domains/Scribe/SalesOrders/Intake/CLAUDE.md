@@ -54,6 +54,7 @@ Customer item codes a person taught the intake are remembered on that Organizati
   `ProcessAccountingPdfJob`, the classifier, the ingest log and its dedupe. On this mailbox:
   - A PDF or picture is read by the classifier, and its extraction is the PO. There is no second PDF reader.
   - A spreadsheet or CSV skips the classifier and is read by the column map.
+  - A spreadsheet (not CSV) header split over rows is folded into one first (`SplitHeaderRows`: "ORDER QTY").
   - A document that is not a `customer_po` is refused, never filed as a bill.
   - An email with nothing attached is the PO text (`ReceiveCustomerPoTextJob`).
 - **Agents.**

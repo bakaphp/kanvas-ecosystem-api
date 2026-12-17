@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Scribe\SalesOrders\Intake;
+
+use Kanvas\Scribe\SalesOrders\Intake\Services\SplitHeaderRows;
+use PHPUnit\Framework\TestCase;
+
+class SplitHeaderRowsTest extends TestCase
+{
+    public function testFoldsTwoHeaderRowsIntoOne(): void
+    {
+        $rows = [
+            ['VENDOR:', null, null, 'SHIP TO:'],
+            [],
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'MFG PART #', null, null, 'QTY', 'COST'],
+            ['A1', 'A1', '4511338002483', 'ONE', '3', '2.89'],
+            ['A2', 'A2', '4511338002506', 'TWO', '6', '3.14'],
+        ];
+
+        $collapsed = new SplitHeaderRows()->collapse($rows);
+
+        $this->assertCount(5, $collapsed);
+        $this->assertSame(['SKU', 'MFG PART #', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[2]);
+        $this->assertSame($rows[4], $collapsed[3]);
+    }
+
+    public function testLeavesASingleRowHeaderUntouched(): void
+    {
+        $rows = [
+            ['VENDOR:', null, 'SHIP TO:'],
+            [],
+            ['SKU', 'UPC', 'DESCRIPTION', 'QTY', 'COST'],
+            ['A1', '4511338002483', 'ONE', '3', '2.89'],
+            ['A2', '4511338002506', 'TWO', '6', '3.14'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
+
+    public function testNumbersARepeatedLabel(): void
+    {
+        $rows = [
+            ['QTY', 'QTY', 'ITEM'],
+            [null, null, 'NAME', 'PRICE', 'EA'],
+            ['3', '4', 'ONE', '2.89', 'EA'],
+        ];
+
+        $this->assertSame(['QTY', 'QTY (2)', 'ITEM NAME', 'PRICE', 'EA'], new SplitHeaderRows()->collapse($rows)[0]);
+    }
+
+    public function testIgnoresAPreambleRowThatHoldsTwoNumbers(): void
+    {
+        $rows = [
+            ['PO', '10001', 'ACCOUNT', '20002'],
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'MFG PART #', null, null, 'QTY', 'COST'],
+            ['A1', 'A1', '4511338002483', 'ONE', '3', '2.89'],
+            ['A2', 'A2', '4511338002506', 'TWO', '6', '3.14'],
+        ];
+
+        $collapsed = new SplitHeaderRows()->collapse($rows);
+
+        $this->assertSame($rows[0], $collapsed[0]);
+        $this->assertSame(['SKU', 'MFG PART #', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[1]);
+    }
+
+    public function testKeepsATwoCellPreambleOutOfTheHeader(): void
+    {
+        $rows = [
+            ['VENDOR:', 'ACME'],
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'MFG PART #', null, null, 'QTY', 'COST'],
+            ['A1', 'A1', '4511338002483', 'ONE', '3', '2.89'],
+            ['A2', 'A2', '4511338002506', 'TWO', '6', '3.14'],
+        ];
+
+        $collapsed = new SplitHeaderRows()->collapse($rows);
+
+        $this->assertSame($rows[0], $collapsed[0]);
+        $this->assertSame(['SKU', 'MFG PART #', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[1]);
+    }
+}

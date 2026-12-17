@@ -142,7 +142,7 @@ class CustomerPoParser
         $format = $this->extractor->formatOf($bytes);
 
         if (in_array($format, self::SPREADSHEET_FORMATS, true)) {
-            $rows = $this->extractor->firstSheetRows($bytes, $format);
+            $rows = new SplitHeaderRows($this->csv)->collapse($this->extractor->firstSheetRows($bytes, $format));
 
             return $rows === []
                 ? ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.')
