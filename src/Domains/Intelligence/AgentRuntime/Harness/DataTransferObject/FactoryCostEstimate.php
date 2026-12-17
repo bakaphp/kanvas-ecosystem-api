@@ -49,6 +49,14 @@ final readonly class FactoryCostEstimate
     }
 
     /**
+     * @param array<string, mixed> $stored a ticket plan's `input.factory_cost.estimate`
+     */
+    public static function storedTotalUsd(array $stored): float
+    {
+        return self::storedStepUsd($stored, 'total');
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function toArray(): array

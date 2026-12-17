@@ -7,6 +7,7 @@ namespace Kanvas\NervousSystem\Plan\Listeners;
 use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartAppUploadAfterReleaseAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryCost;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryCostEstimate;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\FactoryCostService;
@@ -274,7 +275,7 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         $estimate = FactoryCostService::storedEstimate($plan);
         $estimated = $estimate !== null
-            ? ' (estimate ' . FactoryCost::usdLabel((float) ($estimate['total_usd'] ?? 0.0)) . ')'
+            ? ' (estimate ' . FactoryCost::usdLabel(FactoryCostEstimate::storedTotalUsd($estimate)) . ')'
             : '';
 
         return ' Its runs on the factory Mac cost ' . $cost->line() . $estimated

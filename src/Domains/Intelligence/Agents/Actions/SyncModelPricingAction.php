@@ -24,7 +24,7 @@ class SyncModelPricingAction
     /**
      * OpenRouter's own catalogue, read on every sync for the models LiteLLM does not list. LiteLLM carries
      * only some of OpenRouter's dated snapshots, so a model the factory runs through OpenRouter
-     * (`deepseek/deepseek-v4.1-flash-1017`) had no rate and every run of it was recorded as $0.
+     * (`deepseek/deepseek-v4.1-flash-1017`) would have no rate and every run of it would count $0.
      */
     public const OPENROUTER_URL = 'https://openrouter.ai/api/v1/models';
 

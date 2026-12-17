@@ -28,7 +28,9 @@ enum FactoryBillingEnum: string
         return match (true) {
             $value === '' => null,
             str_contains($value, 'revenue') => self::REVENUECAT,
-            str_contains($value, 'kanvas'), str_contains($value, 'iap'), str_contains($value, 'native') => self::KANVAS_IAP,
+            str_contains($value, 'kanvas'),
+            str_contains($value, 'iap'),
+            str_contains($value, 'native') => self::KANVAS_IAP,
             default => self::tryFrom($value),
         };
     }

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
+use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryJobSizeEnum;
@@ -130,7 +131,7 @@ class StartFactoryTicketTool extends Tool implements RequiresSystemAgent
 
         $size = FactoryJobSizeEnum::fromArgument($job_size);
 
-        if ($size === null && trim((string) $job_size) !== '') {
+        if ($size === null && Str::trimToNull($job_size) !== null) {
             return $this->invalidArgs(
                 '"' . $job_size . '" is not a job size: use one of ' . FactoryJobSizeEnum::names() . '.',
                 guidance: 'Nothing was started. Use the size the approved plan gives this ticket.'

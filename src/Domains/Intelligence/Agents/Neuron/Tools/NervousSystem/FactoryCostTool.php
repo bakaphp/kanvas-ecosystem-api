@@ -104,8 +104,11 @@ class FactoryCostTool extends Tool implements RequiresSystemAgent
             }
         }
 
-        return $this->ok($payload, 'Spent is counted now, each run at its day\'s rate; the estimate uses today\'s rate. '
-            . 'Say both in dollars and tokens, and say "uncalibrated" when the estimate says so.');
+        return $this->ok(
+            $payload,
+            'Spent is counted now, each run at its day\'s rate; the estimate uses today\'s rate. Say both in '
+                . 'dollars and tokens, and say "uncalibrated" when the estimate says so.'
+        );
     }
 
     /**

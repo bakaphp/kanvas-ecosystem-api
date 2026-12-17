@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
+use Baka\Support\Money;
+
 /**
  * What runs on the factory Mac cost: their tokens as the runtime counted them and the dollars those come to at
  * the model's rate. Only the Mac's runs (design, logic, the backend reads they ask for), never a Kanvas agent's
@@ -48,7 +50,7 @@ final readonly class FactoryCost
 
     public static function usdLabel(float $usd): string
     {
-        return '$' . number_format($usd, 2);
+        return '$' . Money::format($usd);
     }
 
     public static function tokensLabel(int $tokens): string

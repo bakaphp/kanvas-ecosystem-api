@@ -128,7 +128,7 @@ class ModelPricingCalculator
      *
      * The middle step is for a runtime's own provider name: a run through OpenRouter records `kanvas-openrouter`,
      * and its model is also resold under other catalogues at several times the price (LiteLLM lists
-     * `deepseek/deepseek-v4.1-flash-1017` under "lyceum" as well), so "any row" was a coin toss between them.
+     * `deepseek/deepseek-v4.1-flash-1017` under "lyceum" as well), so "any row" would be a coin toss between them.
      */
     private function pick(Builder $rows, ?string $provider): ?ModelPricing
     {

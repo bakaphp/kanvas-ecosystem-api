@@ -116,8 +116,8 @@ class SetAppBillingTool extends Tool implements RequiresSystemAgent
 
         return $this->ok(
             ['billing' => $chosen->value, 'label' => $chosen->label()],
-            'Saved for good: every logic step of the app now says it. Tell the person in one line. A step that '
-                . 'was BLOCKED waiting for this choice goes back to its agent now.'
+            'Saved for good: every logic step started from now on says it. Tell the person in one line. A step '
+                . 'that is BLOCKED waiting for this choice does not move by itself: send it back to its agent now.'
         );
     }
 }

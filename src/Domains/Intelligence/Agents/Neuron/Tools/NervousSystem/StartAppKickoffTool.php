@@ -107,9 +107,9 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'monetization_url',
                 type: PropertyType::STRING,
-                description: 'The URL of the Monetization Plan file, exactly as list_task_files shows it on the research '
-                    . 'task, whether the person applied it or kept it for later. It is saved in the app as '
-                    . 'specs/monetization.md.',
+                description: 'The URL of the Monetization Plan file, exactly as list_task_files shows it on '
+                    . 'the research task, whether the person applied it or kept it for later. It is saved in the '
+                    . 'app as specs/monetization.md.',
                 required: false,
             ),
         ];

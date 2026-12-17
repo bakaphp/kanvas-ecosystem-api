@@ -93,7 +93,7 @@ class FactoryCostService
 
         $tickets = array_filter(
             $stages,
-            fn (array $row): bool => str_starts_with((string) $row['stage']->title, 'Ticket ')
+            fn (array $row): bool => str_starts_with((string) $row['stage']->title, FactoryStage::TICKET_TITLE)
         );
         $rest = array_reduce(
             array_diff_key($stages, $tickets),
@@ -107,7 +107,8 @@ class FactoryCostService
             $estimate = self::storedEstimate($row['stage']);
             $total = $total->plus($row['cost']);
             $lines[] = '- ' . $row['stage']->title . ': ' . $row['cost']->line() . ' (estimate '
-                . ($estimate !== null ? FactoryCost::usdLabel((float) ($estimate['total_usd'] ?? 0.0)) : 'none') . ')';
+                . ($estimate !== null ? FactoryCost::usdLabel(FactoryCostEstimate::storedTotalUsd($estimate)) : 'none')
+                . ')';
         }
 
         if ($rest->runs > 0) {
@@ -233,8 +234,8 @@ class FactoryCostService
     private function runsOf(Project $project): Builder
     {
         return AgentTaskSession::query()
-            ->where('apps_id', $project->apps_id)
-            ->where('companies_id', $project->companies_id)
+            ->fromApp((int) $project->apps_id)
+            ->fromCompany((int) $project->companies_id)
             ->whereIn('plan_id', Plan::query()->select('id')->where('project_id', $project->getId()));
     }
 
@@ -250,8 +251,8 @@ class FactoryCostService
         }
 
         return AgentTaskSession::query()
-            ->where('apps_id', $stage->apps_id)
-            ->where('companies_id', $stage->companies_id)
+            ->fromApp((int) $stage->apps_id)
+            ->fromCompany((int) $stage->companies_id)
             ->where(fn (Builder $query) => $query
                 ->whereIn('task_id', $steps)
                 ->orWhereIn('task_id', Task::query()->select('id')->whereIn('parent_task_id', $steps)))
@@ -269,7 +270,7 @@ class FactoryCostService
             ->fromApp($project->app)
             ->fromCompany($project->company)
             ->notDeleted()
-            ->where('title', 'like', 'Ticket %')
+            ->where('title', 'like', FactoryStage::TICKET_TITLE . '%')
             ->whereNotNull('input->' . self::PLAN_INPUT_KEY . '->job_size')
             ->whereHas('tasks', fn (Builder $tasks) => $tasks->whereNull('parent_task_id'))
             ->whereDoesntHave('tasks', $notDone)

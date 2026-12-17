@@ -36,6 +36,9 @@ final readonly class FactoryStage
 
     public const string RELEASE_TITLE = 'Release: ';
 
+    /** A ticket's plan is titled "Ticket <n>: <short name> (<repository>)". */
+    public const string TICKET_TITLE = 'Ticket ';
+
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
     private const string ON_INTEGRATION = 'Branch: ' . self::INTEGRATION_BRANCH;
@@ -367,12 +370,12 @@ final readonly class FactoryStage
 
         return new self(
             $project,
-            'Ticket ' . $number . ': ' . $shortName . ' (' . $repository . ')',
+            self::TICKET_TITLE . $number . ': ' . $shortName . ' (' . $repository . ')',
             ($needsDesign ? 'Design, then logic' : 'Logic') . ' on ' . $branch . ', landed on `' . self::INTEGRATION_BRANCH . '`.',
             $needsDesign
                 ? [new FactoryStep('Ticket ' . $number . ' design: ' . $shortName, $design, $designer), $shipStep]
                 : [$shipStep],
-            'Ticket ' . $number . ': %(' . Str::escapeLike($repository) . ')',
+            self::TICKET_TITLE . $number . ': %(' . Str::escapeLike($repository) . ')',
         );
     }
 
@@ -392,7 +395,7 @@ final readonly class FactoryStage
             ->fromCompany($project->company)
             ->notDeleted()
             ->where('status', '!=', PlanStatusEnum::CANCELLED->value)
-            ->where('title', 'like', 'Ticket %: % (' . Str::escapeLike($repository) . ')')
+            ->where('title', 'like', self::TICKET_TITLE . '%: % (' . Str::escapeLike($repository) . ')')
             ->pluck('title');
         $numbered = static fn (string $title): ?int => preg_match('/^Ticket (\d+): /', $title, $m) === 1
             ? (int) $m[1]
