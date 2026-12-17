@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryBillingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
 use Kanvas\Intelligence\Agents\Models\AgentConversation;
@@ -34,12 +35,17 @@ trait StartsFactoryStage
     /** A wake about a plan started from another wake: the person's chat is a few origins up at most. */
     private const int ORIGINS_FOLLOWED = 5;
 
+    /** "Kanvas IAP or RevenueCat?" → their answer, maybe with a word or two after it. */
+    private const int BILLING_NAMED_WITHIN_MESSAGES = 3;
+
     /**
      * `$repository` may be left out once the project knows its app's repository: the first stage that names
      * one records it, so the orchestrator never has to retype the folder name right. `$askedAgain` is what
      * the person typed for a stage they may ask for again: an open one that is blocked goes back to the builder.
+     * `$whenStarted` records what the stage settled, once it is on the board.
      *
      * @param Closure(Project, string): FactoryStage $build
+     * @param Closure(Project, Plan, bool): void|null $whenStarted given the plan and whether it was already there
      *
      * @return array<string, mixed>
      */
@@ -48,7 +54,8 @@ trait StartsFactoryStage
         ?string $repository,
         Closure $build,
         FactoryEnvironmentEnum $environment,
-        ?string $askedAgain = null
+        ?string $askedAgain = null,
+        ?Closure $whenStarted = null
     ): array {
         $project = $this->resolveProjectOrError($projectId);
 
@@ -85,6 +92,10 @@ trait StartsFactoryStage
         }
 
         FactoryProjectSettingEnum::rememberRepository($project, $repository);
+
+        if ($whenStarted !== null) {
+            $whenStarted($project, $plan, $action->reused());
+        }
 
         $steps = $plan->tasks()
             ->whereNull('parent_task_id')
@@ -206,6 +217,18 @@ trait StartsFactoryStage
             ?->limit(self::LOCAL_ASKED_WITHIN_MESSAGES)
             ->pluck('content')
             ->contains(fn (mixed $said): bool => FactoryEnvironmentEnum::saysLocal((string) $said));
+    }
+
+    /**
+     * How the app sells, as the person named it in their last few messages in this chat, never off the arguments:
+     * the choice is for good, so a model that picked one on its own would decide the app's billing forever.
+     */
+    protected function billingThePersonNamed(): ?FactoryBillingEnum
+    {
+        return $this->firstNamed(
+            $this->typedMessages()?->limit(self::BILLING_NAMED_WITHIN_MESSAGES)->pluck('content') ?? [],
+            FactoryBillingEnum::namedIn(...)
+        );
     }
 
     /**

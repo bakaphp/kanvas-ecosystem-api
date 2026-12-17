@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject;
 
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryBillingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
@@ -33,7 +34,10 @@ final readonly class FactoryStage
      */
     public const string INTEGRATION_BRANCH = 'factory/integration';
 
-    private const string RELEASE_TITLE = 'Release: ';
+    public const string RELEASE_TITLE = 'Release: ';
+
+    /** A ticket's plan is titled "Ticket <n>: <short name> (<repository>)". */
+    public const string TICKET_TITLE = 'Ticket ';
 
     private const string LANDING_PUSH = 'git push origin HEAD:' . self::INTEGRATION_BRANCH;
 
@@ -124,6 +128,9 @@ final readonly class FactoryStage
      * template's look. The design is drawn from the approved technical plan, not from the brief alone, so
      * the mockups and the tickets describe the same screens with the same data.
      *
+     * The Monetization Plan is written for every app, applied or kept for later, and lives in the app beside
+     * its other specs, so a later ticket that sells or locks something reads it there.
+     *
      * @param list<string> $designFiles the person's own design files, which win over the designer's choices
      */
     public static function kickoff(
@@ -134,7 +141,8 @@ final readonly class FactoryStage
         ?string $notes = null,
         ?string $briefUrl = null,
         ?string $planUrl = null,
-        array $designFiles = []
+        array $designFiles = [],
+        ?string $monetizationUrl = null
     ): self {
         $repository = self::folder($repository);
         $displayName = self::required($displayName, 'display name');
@@ -145,6 +153,9 @@ final readonly class FactoryStage
         $briefUrl = Str::trimToNull($briefUrl);
         $planUrl = Str::trimToNull($planUrl);
         $designFiles = array_map(fn (string $file): string => self::url($file, 'design file'), $designFiles);
+        $billing = FactoryProjectSettingEnum::billingFor($project);
+        $monetizationUrl = Str::trimToNull($monetizationUrl);
+        $monetizationUrl = $monetizationUrl !== null ? self::url($monetizationUrl, 'Monetization Plan') : null;
 
         if (($briefUrl === null) !== ($planUrl === null) || ($briefUrl === null && $designFiles !== [])) {
             throw new ValidationException(
@@ -179,14 +190,23 @@ final readonly class FactoryStage
             'Kickoff 2: configure ' . $displayName . '.',
             '- Display name: ' . $displayName,
             '- Bundle id: ' . $bundleId,
+            $billing !== null ? '- Billing: ' . $billing->builderBrief() : null,
             $notes !== null ? "- From the approved plan:\n" . TaskDirectives::neutralize($notes) : null,
             '',
             'Steps:',
-            '1. Read `CLAUDE.md` and all of `specs/`. ' . self::startFromIntegration(),
-            '2. Run `.kanvas/new-app identity --name "' . $displayName . '" --bundle ' . $bundleId . '`.',
-            '3. Follow `specs/workflows/new-project-kickoff.spec.md` from "Re-theme" on.',
-            '4. ' . self::APP_QA,
-            '5. ' . self::landOnIntegration(),
+            self::numbered([
+                'Read `CLAUDE.md` and all of `specs/`. ' . self::startFromIntegration(),
+                'Run `.kanvas/new-app identity --name "' . $displayName . '" --bundle ' . $bundleId . '`.',
+                $monetizationUrl !== null
+                    ? 'Save the approved Monetization Plan as the app\'s `specs/monetization.md`, exactly as written: '
+                        . '`curl -fsSL ' . $monetizationUrl . ' -o specs/monetization.md`. Link it from '
+                        . '`specs/README.md`. It says how the app charges and what is free or paid; change nothing '
+                        . 'in the app for it now, the tickets do that.'
+                    : null,
+                'Follow `specs/workflows/new-project-kickoff.spec.md` from "Re-theme" on.',
+                self::APP_QA,
+                self::landOnIntegration(),
+            ]),
         ], fn (?string $line): bool => $line !== null));
 
         $steps = [
@@ -344,18 +364,18 @@ final readonly class FactoryStage
         $ship = $lines . "\n\n" . $build
             . self::APP_QA . $designCheck . ' Save ' . ($needsDesign ? 'iOS and Android screenshots' : 'the test output')
             . ' with the QA report: the release pull request shows them. ' . self::landOnIntegration()
-            . ' ' . self::kanvasData('ticket') . $quoted;
+            . ' ' . self::kanvasData('ticket', $project) . $quoted;
 
         $shipStep = new FactoryStep('Ticket ' . $number . ' logic and landing: ' . $shortName, $ship, $builder);
 
         return new self(
             $project,
-            'Ticket ' . $number . ': ' . $shortName . ' (' . $repository . ')',
+            self::TICKET_TITLE . $number . ': ' . $shortName . ' (' . $repository . ')',
             ($needsDesign ? 'Design, then logic' : 'Logic') . ' on ' . $branch . ', landed on `' . self::INTEGRATION_BRANCH . '`.',
             $needsDesign
                 ? [new FactoryStep('Ticket ' . $number . ' design: ' . $shortName, $design, $designer), $shipStep]
                 : [$shipStep],
-            'Ticket ' . $number . ': %(' . Str::escapeLike($repository) . ')',
+            self::TICKET_TITLE . $number . ': %(' . Str::escapeLike($repository) . ')',
         );
     }
 
@@ -375,7 +395,7 @@ final readonly class FactoryStage
             ->fromCompany($project->company)
             ->notDeleted()
             ->where('status', '!=', PlanStatusEnum::CANCELLED->value)
-            ->where('title', 'like', 'Ticket %: % (' . Str::escapeLike($repository) . ')')
+            ->where('title', 'like', self::TICKET_TITLE . '%: % (' . Str::escapeLike($repository) . ')')
             ->pluck('title');
         $numbered = static fn (string $title): ?int => preg_match('/^Ticket (\d+): /', $title, $m) === 1
             ? (int) $m[1]
@@ -415,13 +435,15 @@ final readonly class FactoryStage
         Project $project,
         string $repository,
         ?string $notes = null,
-        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV
+        FactoryEnvironmentEnum $environment = FactoryEnvironmentEnum::DEV,
+        ?string $costs = null
     ): self {
         $repository = self::folder($repository);
         $builder = self::builder($project);
         self::assertBoardIsDone($project);
         $date = now()->toDateString();
         $notes = Str::trimToNull($notes);
+        $costs = Str::trimToNull($costs);
         $integration = self::INTEGRATION_BRANCH;
 
         $text = implode("\n", array_filter([
@@ -432,6 +454,10 @@ final readonly class FactoryStage
             'Release: test the unified app on `' . $integration . '` and open the one pull request of this stage, from '
                 . '`' . $integration . '` into `develop`.',
             $notes !== null ? "The tickets of this stage, from the orchestrator:\n" . TaskDirectives::neutralize($notes) : null,
+            $costs !== null
+                ? "What this stage cost on the factory Mac, each ticket estimated and actual, counted by Kanvas:\n"
+                    . TaskDirectives::neutralize($costs)
+                : null,
             '',
             'Steps:',
             '1. Read `CLAUDE.md` and the specs on commits, pull requests and the changelog. Run `git fetch origin` and '
@@ -459,7 +485,9 @@ final readonly class FactoryStage
                 . $integration . '` and open the pull request from it into `develop` following the app\'s specs: '
                 . 'Conventional Commits from `CLAUDE.md`, `specs/workflows/pull-request.spec.md` and the PR Description '
                 . 'Format of `specs/workflows/multi-app-pipeline.spec.md`. List every ticket with its QA report and '
-                . 'screenshots and the unified QA report. Wait for CI, fix what you broke, and mark it ready only when '
+                . 'screenshots and the unified QA report'
+                . ($costs !== null ? ', and the cost table above as it is, under "Cost"' : '')
+                . '. Wait for CI, fix what you broke, and mark it ready only when '
                 . 'every check is green. A person merges it.',
             '7. Reply with the pull request link, its CI state, whether it is draft or ready, and the unified QA result.',
         ], fn (?string $line): bool => $line !== null));
@@ -521,7 +549,7 @@ final readonly class FactoryStage
             . 'tests that cover it. ' . $kind->builderBrief() . ' If what they asked is not possible as stated, say '
             . 'why and what you did instead. ' . self::APP_QA . ' Save the test output, and screenshots of every '
             . 'screen the change touches on both platforms, with the QA report. ' . self::landOnIntegration() . ' '
-            . self::kanvasData('change');
+            . self::kanvasData('change', $project);
         $builderStep = new FactoryStep($title . ($designed ? ': logic' : ''), $build, self::builder($project));
         $designStep = new FactoryStep(
             $title . ($withLogic ? ': design' : ''),
@@ -775,10 +803,17 @@ final readonly class FactoryStage
             . 'ran and the QA report.';
     }
 
-    /** What the app keeps lives in Kanvas, and what Kanvas lacks is a person's to add, never the builder's. */
-    private static function kanvasData(string $work): string
+    /**
+     * What the app keeps lives in Kanvas, and what Kanvas lacks is a person's to add, never the builder's. How the
+     * app sells is said on every logic step: once chosen, so a purchase is never wired through the other library;
+     * before, so work that needs one waits for the person's choice instead of the builder making it for good.
+     */
+    private static function kanvasData(string $work, Project $project): string
     {
-        return 'The data comes from Kanvas, never hard-coded or dummy data: a new kind of thing the app keeps is a '
+        $billing = FactoryProjectSettingEnum::billingFor($project);
+
+        return ($billing?->builderBrief() ?? FactoryBillingEnum::notChosenBrief()) . ' '
+            . 'The data comes from Kanvas, never hard-coded or dummy data: a new kind of thing the app keeps is a '
             . 'Kanvas message with its own message type (createMessage, the messages query, attachFileToMessage, '
             . 'tags), a single value is a custom field. Never change kanvas-ecosystem-api yourself. When the Kanvas '
             . 'the app points at lacks something the ' . $work . ' needs (an API change not deployed yet, a message '
@@ -832,6 +867,20 @@ final readonly class FactoryStage
         }
 
         return $url;
+    }
+
+    /**
+     * @param list<?string> $steps a null step is left out and the rest keep counting
+     */
+    private static function numbered(array $steps): string
+    {
+        $steps = array_values(array_filter($steps, fn (?string $step): bool => $step !== null));
+
+        return implode("\n", array_map(
+            fn (int $index, string $step): string => ($index + 1) . '. ' . $step,
+            array_keys($steps),
+            $steps
+        ));
     }
 
     private static function required(string $value, string $label): string

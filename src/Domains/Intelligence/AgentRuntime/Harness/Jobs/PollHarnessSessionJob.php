@@ -109,6 +109,8 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
+        ReportFactoryRunOverEstimateJob::checkRun($session);
+
         if ($session->isChat() && in_array($tick->status, [HarnessStatusEnum::IDLE, HarnessStatusEnum::FAILED], true)) {
             new DeliverCodingChatTurnAction($session, $tick, attempt: $this->attempt)->execute();
 

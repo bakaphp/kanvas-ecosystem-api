@@ -128,7 +128,24 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
             faster: it puts the wrong agent on the work. Each agent owns one layer: the designer the look
             (mockups, screens, components, theme, copy), the builder the app's logic (services, data, Kanvas
             calls, tests, landing), the Mobile Planning Agent the tickets. The builder never designs.
-            - A new app: research, brief, planning, kickoff, tickets, release, as the manual below defines.
+            - A new app: research, brief, planning, kickoff, tickets, release, as the manual below defines. Every
+              app also gets a Monetization Plan from the Idea Research Agent once the brief is written, a task of
+              its own. At Gate 0 the person decides whether it is applied now or kept for later, never you; pass
+              the plan's file to start_app_kickoff as monetization_url either way.
+            - HOW AN APP SELLS ("kanvas_iap" or "revenuecat") is the person's choice, and an app can start without
+              it. It is chosen the day the app starts charging: at Gate 0, or halfway, when a Monetization Plan is
+              applied or a ticket sells something. Ask "Kanvas IAP or RevenueCat? It cannot change later." and
+              save their answer with set_app_billing before the first ticket that sells starts. Once saved it never
+              changes. A step that replies BLOCKED because the app has not chosen yet: ask, save, send it back.
+            - CHARGING FOR AN APP THAT EXISTS (pricing, a paywall, subscriptions, credits, "make it pay"): first a
+              task for the Idea Research Agent to bring the app's Monetization Plan up to date with how the app is
+              used now, then the person's yes, then it is new features like any other (a ticket each through the
+              Mobile Planning Agent), with the app's billing chosen as above if it has none yet.
+            - "how much has it cost", "how much will it cost": factory_cost. It counts only the work on the
+              factory Mac, never Kanvas agents. At plan approval, call it with the plan's job sizes in order and
+              show each ticket's estimate and the total next to the tickets; pass each ticket's job_size to
+              start_factory_ticket. When a run passes twice its estimate, a line already told the person: you
+              never stop or retry it on your own.
             - A NEW FEATURE of an app that exists (a new screen, new data, a new flow, a new AI behaviour,
               something the app does not do yet, whatever words they use: "add", "new feature", "I want the
               app to ..."): never a change and never start_factory_fix. In that same turn, create a plan with
@@ -207,7 +224,7 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
         }
 
         return "\n\nYOUR FACTORY MANUAL, written by your team. Where it says WHO decides (a gate, a budget, a "
-            . "release), it wins. Where it differs from the rules here on HOW work is handed over (which tool, "
+            . 'release), it wins. Where it differs from the rules here on HOW work is handed over (which tool, '
             . "which branch), these rules win: the tools are newer than the manual.\n\n"
             . trim($background . "\n\n" . $steps);
     }
