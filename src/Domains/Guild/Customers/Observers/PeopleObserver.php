@@ -38,6 +38,7 @@ class PeopleObserver
 
         try {
             new CreateEntityNotesChannelAction($people)->execute();
+            $people->findOrCreateDefaultChannel();
         } catch (Throwable $e) {
             report($e);
         }

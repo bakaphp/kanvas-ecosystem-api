@@ -239,7 +239,7 @@ final class PeopleAiStateTest extends TestCase
 
         $this->assertSame($state->revision, $this->update(aiMode: IntelligenceModeEnum::IDLE)->revision);
 
-        $notes = $this->people->notes->messages()
+        $notes = $this->people->findDefaultChannel()->messages()
             ->whereHas('messageType', fn ($query) => $query->where('verb', 'ai-control'))
             ->get();
         $this->assertCount(1, $notes);
@@ -259,7 +259,10 @@ final class PeopleAiStateTest extends TestCase
         $this->close($lead);
         $this->assertStringStartsWith(
             'System · No open lead',
-            data_get($this->people->notes->messages()->latest('id')->first()->message, 'content'),
+            data_get(
+                $this->people->findDefaultChannel()->messages()->latest('id')->first()->message,
+                'content'
+            ),
             'a change nobody made by hand is labelled in the note'
         );
     }

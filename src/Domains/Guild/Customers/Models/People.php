@@ -31,6 +31,7 @@ use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Participants\Models\Participant;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\HasNotesChannel;
 use Kanvas\Guild\Customers\DataTransferObject\Address as DataTransferObjectAddress;
 use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
@@ -97,6 +98,7 @@ class People extends BaseModel implements ExposesTemplateData
         search as public traitSearch;
     }
     use EmitsLedgerEventsForEntity;
+    use HasDefaultChannel;
     use HasEventResources;
     use HasLightHouseCache;
     use HasNotesChannel;

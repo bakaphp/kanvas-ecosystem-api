@@ -66,7 +66,7 @@ final class MailgunOpenEventsTest extends TestCase
             ->create();
         $delivery = $this->deliveryFor(null);
         $leadLinesBefore = ($lead->systemNotes ?? $lead->notes)->messages()->count();
-        $peopleLinesBefore = $lead->people->notes->messages()->count();
+        $peopleLinesBefore = $lead->people->findDefaultChannel()->messages()->count();
 
         $result = $this->deliver([
             'event-data' => [
@@ -85,7 +85,7 @@ final class MailgunOpenEventsTest extends TestCase
         $this->assertSame('Recorded', $result['message']);
         $this->assertSame('read', $delivery->fresh()->status->value);
         $this->assertSame($leadLinesBefore, ($lead->systemNotes ?? $lead->notes)->messages()->count());
-        $this->assertSame($peopleLinesBefore, $lead->people->notes->messages()->count());
+        $this->assertSame($peopleLinesBefore, $lead->people->findDefaultChannel()->messages()->count());
     }
 
     public function testAnOpenMailgunFlagsAsABotPrefetchRecordsNothing(): void
@@ -126,7 +126,7 @@ final class MailgunOpenEventsTest extends TestCase
     public function testAnOpenOfAnEmailWithNoDeliveryOnRecordIsIgnored(): void
     {
         $people = $this->seedPeople();
-        $before = $people->notes->messages()->count();
+        $before = $people->findDefaultChannel()->messages()->count();
 
         $result = $this->deliver([
             'event-data' => [
@@ -138,7 +138,7 @@ final class MailgunOpenEventsTest extends TestCase
         ]);
 
         $this->assertSame('Open matches no delivery or campaign recipient, nothing to record', $result['message']);
-        $this->assertSame($before, $people->notes->messages()->count());
+        $this->assertSame($before, $people->findDefaultChannel()->messages()->count());
     }
 
     public function testTheSameEventIdDeliveredTwiceIsRecordedOnce(): void
@@ -244,7 +244,7 @@ final class MailgunOpenEventsTest extends TestCase
 
         $this->assertSame($delivery->getId(), $result['delivery_id']);
         $this->assertSame('read', $delivery->fresh()->status->value);
-        $this->assertSame(0, $people->notes->messages()->count());
+        $this->assertSame(0, $people->findDefaultChannel()->messages()->count());
     }
 
     public function testAnOpenMarksTheEmailsDeliveryAndItsMessageRead(): void

@@ -398,7 +398,7 @@ final class PeopleClassificationTest extends TestCase
      */
     private function classificationNotes(People $people): SupportCollection
     {
-        return $people->refresh()->notes->messages()
+        return $people->findDefaultChannel()->messages()
             ->whereHas('tags', fn ($query) => $query->where('name', 'classification'))
             ->orderByDesc('messages.id')
             ->get()
