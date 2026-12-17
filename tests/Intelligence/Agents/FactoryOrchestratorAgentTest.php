@@ -99,6 +99,31 @@ final class FactoryOrchestratorAgentTest extends TestCase
         $this->assertStringContainsString('KANVAS_PROD_TEST_PASSWORD', $instructions);
     }
 
+    /**
+     * "Change the branch to X" was answered "I have no branch tool" while start_factory_task already took a
+     * branch: its wording only said "a branch to run".
+     */
+    public function testChangingTheBranchToTestItIsAFactoryTask(): void
+    {
+        $agent = $this->factoryOrchestrator();
+        $handler = new FactoryOrchestratorAgent();
+        $instructions = $this->instructionsOf($handler, $agent);
+        $task = array_values(array_filter(
+            $this->toolsOf($handler, $agent),
+            fn (object $tool): bool => $tool->getName() === 'start_factory_task'
+        ))[0];
+        $branch = array_values(array_filter(
+            $task->getProperties(),
+            fn (object $property): bool => $property->getName() === 'branch'
+        ))[0];
+
+        $this->assertStringContainsString('"change the branch to X"', $instructions);
+        $this->assertStringContainsString('start_factory_task with branch X', $instructions);
+        $this->assertStringContainsString('Never answer that you cannot', $instructions);
+        $this->assertStringContainsString('switch the checkout to a branch', $task->getDescription());
+        $this->assertStringContainsString('change the branch to', $branch->getDescription());
+    }
+
     /** Tools for system agents only are given by the agent's type, so the type names this handler. */
     private function factoryOrchestrator(): Agent
     {
