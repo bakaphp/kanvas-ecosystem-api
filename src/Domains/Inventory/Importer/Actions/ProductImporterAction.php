@@ -51,6 +51,23 @@ class ProductImporterAction
 
     public function execute(): ProductsModel
     {
+        $product = $this->importProduct();
+
+        // File links live on the ecosystem connection, which the inventory rollback cannot undo:
+        // removing the photos a feed dropped waits until the rest of the import has committed.
+        if (! empty($this->importedProduct->files)) {
+            $product->overWriteFiles(
+                $this->importedProduct->files,
+                $product->app,
+                softDelete: true
+            );
+        }
+
+        return $product;
+    }
+
+    protected function importProduct(): ProductsModel
+    {
         return DB::connection('inventory')->transaction(function () {
             $status = $this->createStatus();
 
@@ -78,10 +95,6 @@ class ProductImporterAction
 
             if (isset($this->importedProduct->customFields) && ! empty($this->importedProduct->customFields)) {
                 $this->product->setAllCustomFields($this->importedProduct->customFields);
-            }
-
-            if (! empty($this->importedProduct->files)) {
-                $this->product->overWriteFiles($this->importedProduct->files, $this->product->app);
             }
 
             $this->categories();
