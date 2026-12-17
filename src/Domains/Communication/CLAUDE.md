@@ -55,12 +55,18 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - **AI Assist is on the lead and on the person.** A lead's channel is `ai-assist-{lead id}`, the
   person's is `ai-assist-people-{people id}` (`PeopleAiAssistChannelService`), both opened by
   `CreateAIAssistChannelAction` (a lead's opens the person's; a person with no lead gets theirs from
-  `CreatePeopleSocialChannelsAction`). Whatever is added to a lead's with `Channel::addMessage()` is
-  attached to the person's by `MirrorLeadAiAssistMessageToPersonListener`, by hand and without the
-  `updated` rule, so the assistant answers once. Nothing goes the other way: a message typed on the
-  person's channel stays there, and the assistant answers it about the person's newest open lead
-  (`AIAssistAgentResponderAction::leadInQuestion()`). A person's channel opened late starts with
-  what their leads' channels hold (`copyLeadsHistory()`).
+  `CreatePeopleSocialChannelsAction`). Neither has a listener that answers: one workflow rule on the
+  channel's `updated` event runs `RespondOnAiAssistChannelActivity` for both. Whatever is added to a
+  lead's with `Channel::addMessage()` is copied to the person's by
+  `CopyLeadAiAssistMessageToPersonListener` with `Channel::attachMessage()`, which runs no rule, so
+  the assistant answers once. Nothing goes the other way: a message typed on the person's channel
+  stays there, is linked to the person (the assistant reads its history by record link, not by
+  channel) and is answered about the person's newest open lead
+  (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
+  each time the person's channel is opened (`copyLeadsHistory()`), never per message.
+- **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
+  way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
+  person conversation services and the AI Assist copy all go through it.
 - **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
   person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
   lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows

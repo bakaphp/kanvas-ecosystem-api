@@ -12,7 +12,6 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
-use Kanvas\Social\Messages\Models\Message;
 use Override;
 
 class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
@@ -25,7 +24,8 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
     #[Override]
     public function execute(array $params = []): array
     {
-        $lead = $this->leadInQuestion();
+        $lead = $this->currentLead();
+        $this->linkQuestionToPerson();
 
         $messageConversation = $this->message->message['content'];
 
@@ -43,14 +43,12 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
 
         $responseText = ChatHelper::extractTextFromResponse($responseContent);
 
-        $reply = $this->createMessage(
+        $this->createMessage(
             Str::markdown($responseText),
             'ai-assist',
             $this->message,
             $this->channel
         );
-
-        $this->fileUnderChannelRecord($reply);
 
         return [
             'message' => $messageConversation,
@@ -59,28 +57,28 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
     }
 
     /**
-     * A reply copies the records its question names. A question typed on a person's channel can name
-     * none, and its answer would then belong to nobody: it is the person's.
+     * On a person's channel the assistant reads its history by the person's record link, and a
+     * question typed there can name no record: unlinked, it would be missing from the next turn.
+     * The reply copies the question's links, so it is filed under the person too.
      */
-    protected function fileUnderChannelRecord(Message $reply): void
+    protected function linkQuestionToPerson(): void
     {
-        $record = $this->session?->entity();
+        $person = $this->session?->people();
 
-        if ($record instanceof People && $reply->entities()->isEmpty()) {
-            $reply->addEntity($record);
+        if ($person !== null) {
+            $this->message->addEntity($person);
         }
     }
 
     /**
-     * The lead the assistant works this turn. On a lead's channel, that lead. On a person's channel,
-     * the lead the message names, else the person's newest open lead, else none: the person has no lead.
+     * The lead this turn is about: the one the message names, else the channel's own record (a
+     * message on a lead's channel that names just the person is about that lead), else whatever the
+     * message names. A person stands for their newest open lead, and may have none.
      *
-     * @throws ValidationException when neither the message nor the channel says who it is about
+     * @throws ValidationException when neither the message nor the channel names a record
      */
-    protected function leadInQuestion(): ?Lead
+    protected function currentLead(): ?Lead
     {
-        // The lead the message names, then whose channel this is, and only then whatever else the
-        // message names: a message on a lead's channel that names just the person is about that lead.
         $entity = $this->message->entity(Lead::class)
             ?? $this->session?->entity()
             ?? $this->message->entity();

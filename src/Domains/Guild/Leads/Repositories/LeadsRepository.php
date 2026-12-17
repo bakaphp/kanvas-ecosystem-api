@@ -49,7 +49,7 @@ class LeadsRepository
      * Every lead the person owns, Duplicate ones too: what was said on a lead stays part of the
      * person's history after the lead is marked a duplicate.
      */
-    public static function getPeopleLeadsWithHistory(People $people): Builder
+    public static function getPeopleLeads(People $people): Builder
     {
         return self::leadsForPeople($people);
     }

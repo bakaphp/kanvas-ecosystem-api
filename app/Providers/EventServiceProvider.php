@@ -7,7 +7,6 @@ namespace App\Providers;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
 use Kanvas\Companies\Groups\Observers\CompaniesGroupsObserver;
 use Kanvas\Companies\Models\CompaniesGroups;
-use Kanvas\Connectors\SalesAssist\Listeners\MirrorLeadAiAssistMessageToPersonListener;
 use Kanvas\Connectors\ScrapperApi\Listeners\CartListener;
 use Kanvas\Guild\Customers\Listeners\UpdatePeopleMessageTimestampsListener;
 use Kanvas\Guild\Customers\Models\People;
@@ -20,6 +19,7 @@ use Kanvas\Guild\Leads\Observers\LeadObserver;
 use Kanvas\Intelligence\AgentRuntime\Events\AgentDeploymentStatusChanged;
 use Kanvas\Intelligence\AgentRuntime\Listeners\SendAgentDeploymentLifecycleEmailListener;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
+use Kanvas\Intelligence\Agents\Listeners\CopyLeadAiAssistMessageToPersonListener;
 use Kanvas\Intelligence\Agents\Listeners\RespondToAgentMentionListener;
 use Kanvas\Intelligence\Agents\Neuron\RAG\Listeners\QueueKnowledgeIndexListener;
 use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
@@ -105,7 +105,7 @@ class EventServiceProvider extends ServiceProvider
         ],
         ChannelMessageAttachedEvent::class => [
             WakePlanAgentOnChannelCommentListener::class,
-            MirrorLeadAiAssistMessageToPersonListener::class,
+            CopyLeadAiAssistMessageToPersonListener::class,
         ],
         KnowledgeIndexRequested::class => [
             QueueKnowledgeIndexListener::class,

@@ -39,7 +39,7 @@ class OpenCrmLeadChannelsAction
         }
 
         try {
-            $agentId = $this->sessionAgentId() ?? $this->defaultAgentId();
+            $agentId = $this->lead->conversationAgentId() ?? $this->defaultAgentId();
 
             if ($agentId === null) {
                 return [['code' => 'social_channels_skipped', 'field' => 'agent']];
@@ -71,22 +71,6 @@ class OpenCrmLeadChannelsAction
             $this->data->company->get($setting) ?? $this->data->app->get($setting),
             FILTER_VALIDATE_BOOL
         );
-    }
-
-    /**
-     * Sessions are keyed by agent: opening the channels with another agent than the one the lead already
-     * talks to would add a second session to each. The same lookup CreatePeopleSocialChannelsAction does.
-     */
-    private function sessionAgentId(): ?int
-    {
-        $agentId = $this->lead->aiSession()
-            ->withoutAiAssist()
-            ->latest('id')
-            ->value('agents_id');
-
-        return $agentId !== null && Agent::where('id', $agentId)->notDeleted()->exists()
-            ? (int) $agentId
-            : null;
     }
 
     /**
