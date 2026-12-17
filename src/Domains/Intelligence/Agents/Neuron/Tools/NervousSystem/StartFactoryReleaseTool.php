@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Services\FactoryCostService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -101,7 +102,8 @@ class StartFactoryReleaseTool extends Tool implements RequiresSystemAgent
                 $project,
                 $repository,
                 $notes,
-                $environment
+                $environment,
+                new FactoryCostService()->releaseTable($project),
             ),
             $environment,
         );

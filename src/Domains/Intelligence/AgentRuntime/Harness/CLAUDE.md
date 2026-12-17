@@ -445,6 +445,30 @@ Things that bite:
   (`StartAppUploadAfterReleaseAction`, from `WakeProjectManagerOnPlanOutcomeListener` when every step of a
   `Release:` plan is DONE): iOS and Android, on the release task's own `Environment:` line, reported to the
   conversation the release came from. A blocked release uploads nothing; a local one asks the person instead.
+- **How an app sells is chosen once, whenever the app starts charging** (`FactoryBillingEnum`: `kanvas_iap` =
+  expo-iap with Kanvas validating purchases, or `revenuecat`), kept on the project (`FactoryProjectSettingEnum::BILLING`,
+  `factory_billing`). An app starts without it; `set_app_billing` saves it at Gate 0 or halfway, only when the
+  person named that choice in their last three typed messages (`StartsFactoryStage::billingThePersonNamed()`,
+  never the model's argument alone), and refuses the other one forever after: what users bought lives in the store
+  under the library that sold it. Every logic step of a ticket or change says it (`kanvasData()`): the chosen
+  library, or, before a choice, that work needing a store purchase replies BLOCKED for the person instead of the
+  builder picking one. The kickoff's `monetization_url` saves Research's Monetization Plan as the app's
+  `specs/monetization.md`, applied or kept for later.
+- **What the Mac costs is counted from its runs, never typed** (`FactoryCostService`). A run is an
+  `agent_task_sessions` row on a "Factory run" plan of the app's project, its task a child of the stage's step,
+  so a project's spend is its runs and a ticket's is the runs under its steps; Kanvas agents' turns are not runs
+  and are never counted. Spend is priced when asked, each run at the rate of its day
+  (`ModelPricingCalculator::costOfPastRun()`, which falls back to the model's first known rate, since the price
+  table only learned OpenRouter's models later). `start_factory_ticket`'s `job_size` stores the job size and the
+  estimate under the plan's `input.factory_cost`; an estimate is the median first run of each step plus the median
+  of the retries after it, over the last 10 landed tickets of that size, priced at today's rate, "uncalibrated"
+  under 5. The landing wake carries the stage's cost and estimate, the release step gets the stage's table, and
+  `ReportFactoryRunOverEstimateJob` (from the poller) says once when a run passes twice its step's estimate,
+  without stopping it. `factory_cost` answers the person and sits beside `ask_repository`.
+- **The Mac's model is priced from OpenRouter's own catalogue.** LiteLLM lists only some of OpenRouter's dated
+  snapshots, and the sync read OpenRouter only when LiteLLM was down, so every factory run was recorded as $0 (and
+  the per-run cost cap never fired). `SyncModelPricingAction` now reads both every night: LiteLLM's row wins, and
+  OpenRouter fills the rest under provider `openrouter` and the run's own `vendor/model` id, with its cache price.
 - **Every step that works on an app reads its rules first** (`FactoryStage::READ_FIRST`: `CLAUDE.md`,
   `specs/README.md` and the specs the work touches), on tickets, fixes, one-off runs and uploads; kickoff,
   design and release name their own reading. A run starts with no memory of the app, and the factory's own

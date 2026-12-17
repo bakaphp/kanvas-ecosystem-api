@@ -16,6 +16,7 @@ use Kanvas\Connectors\OpenCode\Services\FactoryServeClient;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartFactoryStageAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryBillingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
@@ -29,6 +30,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\ProjectManagement\ProjectManagerAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SetAppBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
@@ -54,6 +56,7 @@ use Override;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
 use Tests\TestCase;
+use Tests\Traits\MakesFactoryProjects;
 use Tests\Traits\MakesPlans;
 use Tests\Traits\SwitchesAppSetting;
 
@@ -64,12 +67,11 @@ use Tests\Traits\SwitchesAppSetting;
 final class FactoryStageTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesFactoryProjects;
     use MakesPlans;
     use SwitchesAppSetting;
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
-
-    private Agent $orchestrator;
 
     public function testAKickoffRunsBothStepsOnTheMacInOrder(): void
     {
@@ -129,6 +131,88 @@ final class FactoryStageTest extends TestCase
         $this->assertStringContainsString('never a value the ticket cannot load', $text);
         $this->assertStringContainsString('`## Ticket <number>: <short name>`', $text);
         $this->assertStringContainsString('git push origin HEAD:factory/integration', $text);
+    }
+
+    /** An app starts without choosing how it sells; work that needs a purchase waits for the person's choice. */
+    public function testAnAppStartsWithoutBillingAndItsLogicWaitsForTheChoice(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject(billing: null);
+
+        $result = $this->kickoff()(
+            $project->getId(),
+            'example-app',
+            'Example App',
+            'com.example.app',
+            monetization_url: 'https://files.example.com/monetization-plan.md',
+        );
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertNull(FactoryProjectSettingEnum::billingFor($project));
+        [, $configure] = $this->stepsOf((int) $result['plan_id']);
+        $text = (string) $configure->description;
+        $this->assertStringContainsString(
+            '`curl -fsSL https://files.example.com/monetization-plan.md -o specs/monetization.md`',
+            $text
+        );
+        $this->assertStringNotContainsString('- Billing:', $text);
+        $this->assertMatchesRegularExpression('/^4\. Follow `specs\/workflows\/new-project-kickoff\.spec\.md`/m', $text);
+
+        $ticket = $this->ticket()(
+            project_id: $project->getId(),
+            ticket_number: 1,
+            short_name: 'paywall',
+            ticket: 'As a user I want to subscribe.',
+            environment: 'dev',
+        );
+        $this->assertTrue($ticket['success'], json_encode($ticket));
+        [, $logic] = $this->stepsOf((int) $ticket['plan_id']);
+        $this->assertStringContainsString(FactoryBillingEnum::notChosenBrief(), (string) $logic->description);
+    }
+
+    /**
+     * Chosen halfway, the day the app starts charging, only as the person typed it, and never changed after:
+     * what users bought lives in the store under the library that sold it.
+     */
+    public function testBillingIsSavedHalfwayOnlyAsThePersonChoseIt(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject(billing: null);
+
+        $modelsOwnPick = $this->billing($this->chatWhereThePersonSaid('Add a paywall to the app'))(
+            project_id: $project->getId(),
+            billing: 'revenuecat',
+        );
+        $this->assertFalse($modelsOwnPick['success'], json_encode($modelsOwnPick));
+        $this->assertNull(FactoryProjectSettingEnum::billingFor($project));
+
+        $answered = $this->chatOf([
+            ['user', 'Add a paywall to the app'],
+            ['assistant', 'Kanvas IAP or RevenueCat? It cannot change later.'],
+            ['user', 'RevenueCat'],
+        ]);
+        $saved = $this->billing($answered)(project_id: $project->getId(), billing: 'revenuecat');
+        $this->assertTrue($saved['success'], json_encode($saved));
+        $this->assertSame(FactoryBillingEnum::REVENUECAT, FactoryProjectSettingEnum::billingFor($project));
+
+        $ticket = $this->ticket()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 4,
+            short_name: 'paywall',
+            ticket: 'As a user I want to subscribe.',
+            environment: 'dev',
+        );
+        [, $logic] = $this->stepsOf((int) $ticket['plan_id']);
+        $this->assertStringContainsString('Never add expo-iap', (string) $logic->description);
+
+        $changed = $this->billing($this->chatWhereThePersonSaid('Use Kanvas IAP instead'))(
+            project_id: $project->getId(),
+            billing: 'kanvas_iap',
+        );
+        $this->assertFalse($changed['success'], json_encode($changed));
+        $this->assertStringContainsString('cannot change', (string) $changed['error']);
+        $this->assertSame(FactoryBillingEnum::REVENUECAT, FactoryProjectSettingEnum::billingFor($project));
     }
 
     /** The design is only worth having if each ticket is built against its own part of it and checked against it. */
@@ -1912,39 +1996,6 @@ final class FactoryStageTest extends TestCase
         $this->assertSame(0, Plan::query()->where('project_id', $project->getId())->count());
     }
 
-    /**
-     * @return array{0: Project, 1: Agent, 2: Agent}
-     */
-    private function factoryProject(): array
-    {
-        $builder = $this->factoryAgent();
-        $designer = $this->factoryAgent();
-        $user = static::$cachedUser;
-        $this->orchestrator = $this->makeAgent();
-
-        $project = new CreateProjectAction(
-            ProjectData::from(
-                app(Apps::class),
-                $user,
-                $user->getCurrentCompany(),
-                ['title' => 'Mobile Factory', 'agent_id' => $this->orchestrator->getId()],
-            ),
-        )->execute();
-        $project->set(FactoryProjectSettingEnum::BUILDER_AGENT->value, $builder->getId());
-        $project->set(FactoryProjectSettingEnum::DESIGNER_AGENT->value, $designer->getId());
-
-        return [$project, $builder, $designer];
-    }
-
-    private function factoryAgent(): Agent
-    {
-        $agent = $this->makeAgent();
-        $agent->update(['is_active' => true]);
-        $agent->set(CodingChatSettingEnum::MODE->value, true);
-
-        return $agent;
-    }
-
     private function kickoff(): StartAppKickoffTool
     {
         $user = static::$cachedUser;
@@ -2128,6 +2179,18 @@ final class FactoryStageTest extends TestCase
         $handler->setConfiguration($agent, user: static::$cachedUser);
 
         return $handler->instructions();
+    }
+
+    private function billing(Session $chat): SetAppBillingTool
+    {
+        $user = static::$cachedUser;
+
+        return new SetAppBillingTool($chat)->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        );
     }
 
     private function ticket(?Session $chat = null): StartFactoryTicketTool

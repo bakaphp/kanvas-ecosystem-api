@@ -6,8 +6,10 @@ namespace Kanvas\NervousSystem\Plan\Listeners;
 
 use Baka\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartAppUploadAfterReleaseAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryCost;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Services\FactoryCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
@@ -249,12 +251,34 @@ class WakeProjectManagerOnPlanOutcomeListener
 
         if ($change !== null) {
             return ' This ' . $change->noun() . ' landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the '
-                . 'person what changed and how it was tested. It starts no ticket.';
+                . 'person what changed and how it was tested. It starts no ticket.' . $this->costOnTheMac($plan);
         }
 
         return ' This factory stage landed on `' . FactoryStage::INTEGRATION_BRANCH . '`. Right away, without asking '
             . 'anyone: start the next ticket of the approved plan with start_factory_ticket, or, if this was the '
-            . 'last one, call start_factory_release with every ticket of the stage in notes.';
+            . 'last one, call start_factory_release with every ticket of the stage in notes.'
+            . $this->costOnTheMac($plan);
+    }
+
+    /**
+     * Counted here, from the runs themselves, so the orchestrator never has to add anything up: the person hears
+     * what each piece of work cost the moment it lands.
+     */
+    private function costOnTheMac(Plan $plan): string
+    {
+        $cost = new FactoryCostService()->ofStage($plan);
+
+        if ($cost->runs === 0) {
+            return '';
+        }
+
+        $estimate = FactoryCostService::storedEstimate($plan);
+        $estimated = $estimate !== null
+            ? ' (estimate ' . FactoryCost::usdLabel((float) ($estimate['total_usd'] ?? 0.0)) . ')'
+            : '';
+
+        return ' Its runs on the factory Mac cost ' . $cost->line() . $estimated
+            . ': tell the person that in the same message, in one line.';
     }
 
     /**

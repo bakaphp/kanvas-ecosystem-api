@@ -22,12 +22,19 @@ class SyncModelPricingAction
     public const LITELLM_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 
     /**
-     * Fallback: OpenRouter's normalized models endpoint.
+     * OpenRouter's own catalogue, read on every sync for the models LiteLLM does not list. LiteLLM carries
+     * only some of OpenRouter's dated snapshots, so a model the factory runs through OpenRouter
+     * (`deepseek/deepseek-v4.1-flash-1017`) had no rate and every run of it was recorded as $0.
      */
     public const OPENROUTER_URL = 'https://openrouter.ai/api/v1/models';
 
+    /** LiteLLM's own name for OpenRouter, so a model listed by both is one row whichever listed it. */
+    private const string OPENROUTER_PROVIDER = 'openrouter';
+
     /**
-     * @param  string|null  $upstreamJson  Optional pre-fetched JSON (for tests / dry-run)
+     * @param  string|null  $upstreamJson  Optional pre-fetched LiteLLM JSON (for tests / dry-run)
+     * @param  string|null  $openRouterJson  Optional pre-fetched OpenRouter JSON; with an injected LiteLLM
+     *                                       payload and none here, OpenRouter is not read
      * @return array{
      *   inserted: int,
      *   versioned: int,
@@ -36,16 +43,29 @@ class SyncModelPricingAction
      *   source: string,
      * }
      */
-    public function execute(?string $upstreamJson = null): array
+    public function execute(?string $upstreamJson = null, ?string $openRouterJson = null): array
     {
-        $upstream = $upstreamJson !== null
+        $liteLlm = $upstreamJson !== null
             ? ['json' => $upstreamJson, 'source' => 'injected']
-            : $this->fetchUpstream();
+            : $this->fetch(self::LITELLM_URL, 'litellm');
+        $openRouter = $openRouterJson !== null
+            ? ['json' => $openRouterJson, 'source' => 'openrouter']
+            : ($upstreamJson === null ? $this->fetch(self::OPENROUTER_URL, 'openrouter') : null);
 
-        $rows = $this->parseLiteLLM($upstream['json']);
+        if ($liteLlm === null && $openRouter === null) {
+            throw new RuntimeException('Both upstream pricing sources unavailable');
+        }
+
+        $rows = $this->withoutListed(
+            $liteLlm !== null ? $this->parseLiteLLM($liteLlm['json'], $liteLlm['source']) : [],
+            $openRouter !== null ? $this->parseOpenRouter($openRouter['json']) : [],
+        );
+
         if ($rows === []) {
             throw new RuntimeException('Upstream pricing payload contained zero usable rows');
         }
+
+        $source = implode('+', array_column(array_filter([$liteLlm, $openRouter]), 'source'));
 
         $today = Carbon::now()->toDateString();
         $yesterday = Carbon::now()->subDay()->toDateString();
@@ -65,7 +85,7 @@ class SyncModelPricingAction
                 ->first();
 
             if ($current === null) {
-                $this->insertRow($row, $today, $upstream['source']);
+                $this->insertRow($row, $today);
                 $inserted++;
 
                 continue;
@@ -85,7 +105,7 @@ class SyncModelPricingAction
                 ->where('id', $current->id)
                 ->update(['effective_until' => $yesterday, 'updated_at' => Carbon::now()]);
 
-            $this->insertRow($row, $today, $upstream['source']);
+            $this->insertRow($row, $today);
             $versioned++;
         }
 
@@ -94,40 +114,55 @@ class SyncModelPricingAction
             'versioned' => $versioned,
             'unchanged' => $unchanged,
             'skipped' => $skipped,
-            'source' => $upstream['source'],
+            'source' => $source,
         ];
     }
 
     /**
-     * @return array{json: string, source: string}
+     * @return array{json: string, source: string}|null
      */
-    private function fetchUpstream(): array
+    private function fetch(string $url, string $source): ?array
     {
         try {
-            $resp = Http::timeout(30)->get(self::LITELLM_URL);
+            $resp = Http::timeout(30)->get($url);
             if ($resp->ok() && $resp->body() !== '') {
-                return ['json' => $resp->body(), 'source' => 'litellm'];
+                return ['json' => $resp->body(), 'source' => $source];
             }
         } catch (Throwable $e) {
             captureException($e);
-            Log::warning('model-pricing-sync: LiteLLM fetch failed', ['error' => $e->getMessage()]);
+            Log::warning('model-pricing-sync: ' . $source . ' fetch failed', ['error' => $e->getMessage()]);
         }
 
-        try {
-            $resp = Http::timeout(30)->get(self::OPENROUTER_URL);
-            if ($resp->ok() && $resp->body() !== '') {
-                return ['json' => $this->normalizeOpenRouter($resp->body()), 'source' => 'openrouter'];
-            }
-        } catch (Throwable $e) {
-            captureException($e);
-            Log::warning('model-pricing-sync: OpenRouter fetch failed', ['error' => $e->getMessage()]);
-        }
-
-        throw new RuntimeException('Both upstream pricing sources unavailable');
+        return null;
     }
 
     /**
-     * @return array<int, array{
+     * LiteLLM's row wins where both list a model: it has been the source of every rate so far, and switching a
+     * model between sources would open a new priced period for a rounding difference.
+     *
+     * @param list<array<string, mixed>> $primary
+     * @param list<array<string, mixed>> $extra
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function withoutListed(array $primary, array $extra): array
+    {
+        $listed = array_flip(array_map(
+            fn (array $row): string => $row['provider'] . '|' . $row['model'],
+            $primary
+        ));
+
+        return [
+            ...$primary,
+            ...array_values(array_filter(
+                $extra,
+                fn (array $row): bool => ! isset($listed[$row['provider'] . '|' . $row['model']])
+            )),
+        ];
+    }
+
+    /**
+     * @return list<array{
      *   provider: string,
      *   model: string,
      *   input_per_million: float,
@@ -135,9 +170,10 @@ class SyncModelPricingAction
      *   max_input_tokens: ?int,
      *   cache_read_per_million: ?float,
      *   cache_write_per_million: ?float,
+     *   source: string,
      * }>
      */
-    private function parseLiteLLM(string $json): array
+    private function parseLiteLLM(string $json, string $source): array
     {
         $decoded = json_decode($json, true);
         if (! is_array($decoded)) {
@@ -172,6 +208,7 @@ class SyncModelPricingAction
                 'cache_write_per_million' => isset($entry['cache_creation_input_token_cost'])
                     ? (float) $entry['cache_creation_input_token_cost'] * 1_000_000
                     : null,
+                'source' => $source,
             ];
         }
 
@@ -179,36 +216,59 @@ class SyncModelPricingAction
     }
 
     /**
-     * Map OpenRouter's `{ data: [{ id, pricing: { prompt, completion } }] }`
-     * into LiteLLM's shape so the same parser handles both.
+     * OpenRouter's `{ data: [{ id: "vendor/model", pricing: { prompt, completion, input_cache_read,
+     * input_cache_write }, context_length }] }`, per token as strings. The model keeps its whole id, the
+     * one a run through OpenRouter records. A negative price is OpenRouter's "varies" (its auto router).
+     *
+     * @return list<array{
+     *   provider: string,
+     *   model: string,
+     *   input_per_million: float,
+     *   output_per_million: float,
+     *   max_input_tokens: ?int,
+     *   cache_read_per_million: ?float,
+     *   cache_write_per_million: ?float,
+     *   source: string,
+     * }>
      */
-    private function normalizeOpenRouter(string $json): string
+    private function parseOpenRouter(string $json): array
     {
         $decoded = json_decode($json, true);
         if (! is_array($decoded) || ! is_array($decoded['data'] ?? null)) {
-            return '{}';
+            return [];
         }
+
+        $perMillion = static fn (mixed $perToken): ?float => is_numeric($perToken) && (float) $perToken >= 0
+            ? (float) $perToken * 1_000_000
+            : null;
 
         $out = [];
         foreach ($decoded['data'] as $entry) {
             if (! is_array($entry) || ! is_array($entry['pricing'] ?? null)) {
                 continue;
             }
+
             $id = (string) ($entry['id'] ?? '');
-            if ($id === '' || ! str_contains($id, '/')) {
+            $input = $perMillion($entry['pricing']['prompt'] ?? null);
+            $output = $perMillion($entry['pricing']['completion'] ?? null);
+
+            if (! str_contains($id, '/') || $input === null || $output === null) {
                 continue;
             }
-            [$provider, $model] = explode('/', $id, 2);
 
-            $out[$id] = [
-                'litellm_provider' => $provider,
-                'input_cost_per_token' => (float) ($entry['pricing']['prompt'] ?? 0),
-                'output_cost_per_token' => (float) ($entry['pricing']['completion'] ?? 0),
+            $out[] = [
+                'provider' => self::OPENROUTER_PROVIDER,
+                'model' => $id,
+                'input_per_million' => $input,
+                'output_per_million' => $output,
                 'max_input_tokens' => isset($entry['context_length']) ? (int) $entry['context_length'] : null,
+                'cache_read_per_million' => $perMillion($entry['pricing']['input_cache_read'] ?? null),
+                'cache_write_per_million' => $perMillion($entry['pricing']['input_cache_write'] ?? null),
+                'source' => 'openrouter',
             ];
         }
 
-        return (string) json_encode($out);
+        return $out;
     }
 
     private function stripVendorPrefix(string $key, string $provider): string
@@ -230,9 +290,10 @@ class SyncModelPricingAction
      *   max_input_tokens: ?int,
      *   cache_read_per_million: ?float,
      *   cache_write_per_million: ?float,
+     *   source: string,
      * } $row
      */
-    private function insertRow(array $row, string $effectiveFrom, string $source): void
+    private function insertRow(array $row, string $effectiveFrom): void
     {
         DB::connection('intelligence')->table('model_pricing')->insert([
             'provider' => $row['provider'],
@@ -244,7 +305,7 @@ class SyncModelPricingAction
             'cache_write_per_million' => $row['cache_write_per_million'],
             'effective_from' => $effectiveFrom,
             'effective_until' => null,
-            'source' => $source,
+            'source' => $row['source'],
             'is_deleted' => 0,
             'created_at' => Carbon::now(),
             'updated_at' => Carbon::now(),

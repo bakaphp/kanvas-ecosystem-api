@@ -40,6 +40,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListNervousSystemPlans
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SetAppBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
@@ -562,6 +563,7 @@ class ProjectManagerAgent extends SystemUserAgent
                 new StartFactoryReleaseTool($this->session),
                 new StartFactoryTaskTool($this->session),
                 new StartFactoryUploadTool($this->session),
+                new SetAppBillingTool($this->session),
             ]));
             // A factory step that stops on a permission or a question is asked in this conversation; the
             // check tool is where both answer tools read the ids from.
