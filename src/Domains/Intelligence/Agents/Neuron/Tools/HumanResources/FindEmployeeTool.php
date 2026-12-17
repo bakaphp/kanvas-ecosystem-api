@@ -21,7 +21,7 @@ use Override;
  * "Alice" or "alice@acme.com" into the employee whose leave/profile you want to act on. Returns
  * candidates to disambiguate rather than a single guess.
  */
-#[AgentTool(name: 'Find Employee', category: 'human_resources')]
+#[AgentTool(name: 'Find Employee', category: 'human_resources', readOnly: true)]
 class FindEmployeeTool extends Tool
 {
     use HasKanvasContext;

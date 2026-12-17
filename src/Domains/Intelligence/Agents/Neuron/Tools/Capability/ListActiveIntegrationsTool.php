@@ -22,7 +22,7 @@ use Override;
  * Reads the tenant's own switched-on list rather than a registry, so a connector added later needs no
  * change here.
  */
-#[AgentTool(name: 'List Active Integrations', category: 'nervous_system')]
+#[AgentTool(name: 'List Active Integrations', category: 'nervous_system', readOnly: true)]
 class ListActiveIntegrationsTool extends Tool
 {
     use HasKanvasContext;

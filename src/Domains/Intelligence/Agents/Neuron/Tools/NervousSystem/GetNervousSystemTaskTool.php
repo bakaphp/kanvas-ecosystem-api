@@ -16,7 +16,7 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /** Read one task — including which plan and project it belongs to. */
-#[AgentTool(name: 'Get Task', category: 'nervous_system')]
+#[AgentTool(name: 'Get Task', category: 'nervous_system', readOnly: true)]
 class GetNervousSystemTaskTool extends Tool implements RequiresSystemAgent
 {
     use HasKanvasContext;

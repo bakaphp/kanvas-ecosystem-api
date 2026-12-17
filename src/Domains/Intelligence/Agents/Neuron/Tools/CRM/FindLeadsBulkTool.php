@@ -10,7 +10,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Override;
 
-#[AgentTool(name: 'Find Leads Bulk', category: 'crm')]
+#[AgentTool(name: 'Find Leads Bulk', category: 'crm', readOnly: true)]
 class FindLeadsBulkTool extends FindCrmRecordsBulkTool
 {
     protected string $name = 'find_leads_bulk';

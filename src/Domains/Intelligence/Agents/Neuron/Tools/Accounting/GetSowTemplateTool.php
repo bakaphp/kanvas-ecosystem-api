@@ -15,7 +15,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Get SOW Template', category: 'accounting')]
+#[AgentTool(name: 'Get SOW Template', category: 'accounting', readOnly: true)]
 class GetSowTemplateTool extends Tool
 {
     use HasKanvasContext;

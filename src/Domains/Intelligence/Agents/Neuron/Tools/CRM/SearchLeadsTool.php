@@ -29,7 +29,7 @@ use Override;
  * optional query, and a `total_matching` that ignores `limit`, since "how many" is the usual question
  * and paging 2,000 rows to count them is not an answer.
  */
-#[AgentTool(name: 'Search Leads', category: 'crm')]
+#[AgentTool(name: 'Search Leads', category: 'crm', readOnly: true)]
 class SearchLeadsTool extends Tool
 {
     use HasKanvasContext;

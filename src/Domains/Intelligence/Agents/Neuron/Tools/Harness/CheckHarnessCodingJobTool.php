@@ -25,7 +25,7 @@ use Throwable;
  * on lives only in the runtime, and an agent told it is blocked without being told what by cannot
  * unblock it.
  */
-#[AgentTool(name: 'Check Self-Hosted Coding Job', category: 'coding')]
+#[AgentTool(name: 'Check Self-Hosted Coding Job', category: 'coding', readOnly: true)]
 class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

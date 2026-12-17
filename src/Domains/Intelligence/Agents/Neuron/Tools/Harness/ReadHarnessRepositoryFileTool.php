@@ -27,7 +27,7 @@ use Override;
  * Reads through the API rather than a container, because the useful moment is before a workspace exists.
  * Truncated on purpose — this is for orienting, not for pulling a codebase into the context window.
  */
-#[AgentTool(name: 'Read Coding Repository File', category: 'coding')]
+#[AgentTool(name: 'Read Coding Repository File', category: 'coding', readOnly: true)]
 class ReadHarnessRepositoryFileTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

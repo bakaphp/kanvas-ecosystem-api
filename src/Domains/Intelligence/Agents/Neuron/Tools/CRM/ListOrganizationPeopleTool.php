@@ -17,7 +17,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'List Organization People', category: 'crm')]
+#[AgentTool(name: 'List Organization People', category: 'crm', readOnly: true)]
 class ListOrganizationPeopleTool extends Tool
 {
     use ExposesCustomFields;

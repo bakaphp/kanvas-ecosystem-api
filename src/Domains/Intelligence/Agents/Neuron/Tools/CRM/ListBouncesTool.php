@@ -16,7 +16,7 @@ use Override;
  * A readable sample of people with bad emails for the agent to talk about. For the full
  * downloadable list use export_bounces. Scoped to the agent's current company.
  */
-#[AgentTool(name: 'List Bounces', category: 'crm')]
+#[AgentTool(name: 'List Bounces', category: 'crm', readOnly: true)]
 class ListBouncesTool extends Tool
 {
     use HasKanvasContext;
