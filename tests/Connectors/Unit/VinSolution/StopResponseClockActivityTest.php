@@ -39,14 +39,14 @@ final class StopResponseClockActivityTest extends TestCase
         $this->assertSame(WorkflowEnum::AGENT_REACHED_OUT, $rule->trigger);
         $this->assertSame(Lead::class, $rule->model);
         $this->assertTrue($rule->isAsync);
-        $this->assertCount(4, $handler->defaultRules(), 'the SalesAssist rules stay beside it');
+        $this->assertCount(5, $handler->defaultRules(), 'the SalesAssist rules stay beside it');
     }
 
     public function testALeadVinSolutionsIsNotTimingIsLeftAlone(): void
     {
         $result = $this->activity()->execute($this->makeVinSolutionMappedLead(), app(Apps::class), []);
 
-        $this->assertSame('Not a lead VinSolutions is timing; nothing to stop', $result['message']);
+        $this->assertSame('Not a VinSolutions lead; no call to log', $result['message']);
         $this->assertTrue($result['skipped']);
     }
 
@@ -70,7 +70,7 @@ final class StopResponseClockActivityTest extends TestCase
         return new StopResponseClockActivity(
             0,
             now()->toDateTimeString(),
-            StoredWorkflow::make(),
+            new StoredWorkflow(),
             []
         );
     }
