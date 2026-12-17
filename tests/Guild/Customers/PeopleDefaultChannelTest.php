@@ -11,6 +11,7 @@ use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Tests\TestCase;
 
@@ -76,6 +77,19 @@ final class PeopleDefaultChannelTest extends TestCase
         $this->assertNotNull($channel);
         $this->assertTrue($channel->messages()->whereKey($note->getId())->exists());
         $this->assertSame(1, $people->socialChannels()->where('slug', (string) $people->uuid)->count());
+    }
+
+    public function testOnlyAPersonsDefaultChannelIsInternal(): void
+    {
+        $people = $this->seedPeople();
+        $lead = Lead::factory()
+            ->withAppId($people->apps_id)
+            ->withCompanyId($people->companies_id)
+            ->withPeopleId($people->getId())
+            ->create();
+
+        $this->assertTrue($people->findDefaultChannel()->isInternalChannel());
+        $this->assertFalse($lead->findOrCreateDefaultChannel()->isInternalChannel());
     }
 
     private function seedPeople(): People
