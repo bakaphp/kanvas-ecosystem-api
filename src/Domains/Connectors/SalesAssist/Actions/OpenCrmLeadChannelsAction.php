@@ -5,12 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Actions;
 
 use Kanvas\Connectors\SalesAssist\DataTransferObject\CrmLeadSync;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Enums\CrmLeadSyncSettingEnum;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Throwable;
 
 /**
@@ -40,7 +38,8 @@ class OpenCrmLeadChannelsAction
         }
 
         try {
-            $agentId = $this->sessionAgentId() ?? $this->defaultAgentId();
+            $agentId = $this->lead->conversationAgentId()
+                ?? Agent::query()->conversationDefaultOf($this->data->app, $this->data->company)->value('id');
 
             if ($agentId === null) {
                 return [['code' => 'social_channels_skipped', 'field' => 'agent']];
@@ -53,7 +52,7 @@ class OpenCrmLeadChannelsAction
                 $this->lead,
                 $this->lead->app,
                 [],
-                $agentId
+                (int) $agentId
             )->execute();
         } catch (Throwable $exception) {
             report($exception);
@@ -72,38 +71,5 @@ class OpenCrmLeadChannelsAction
             $this->data->company->get($setting) ?? $this->data->app->get($setting),
             FILTER_VALIDATE_BOOL
         );
-    }
-
-    /**
-     * Sessions are keyed by agent: opening the channels with another agent than the one the lead already
-     * talks to would add a second session to each. The same lookup CreatePeopleSocialChannelsAction does.
-     */
-    private function sessionAgentId(): ?int
-    {
-        $agentId = $this->lead->aiSession()
-            ->where('canal_id', 'not like', SessionChannelService::createCanalId('ai-assist', '') . '%')
-            ->latest('id')
-            ->value('agents_id');
-
-        return $agentId !== null && Agent::where('id', $agentId)->notDeleted()->exists()
-            ? (int) $agentId
-            : null;
-    }
-
-    /**
-     * The same lookup PullLeadActivity opens a lead's channels with.
-     */
-    private function defaultAgentId(): ?int
-    {
-        $agentName = $this->data->company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-            ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
-
-        $agentId = Agent::where('name', $agentName)
-            ->fromApp($this->data->app)
-            ->fromCompany($this->data->company)
-            ->notDeleted()
-            ->value('id');
-
-        return $agentId === null ? null : (int) $agentId;
     }
 }

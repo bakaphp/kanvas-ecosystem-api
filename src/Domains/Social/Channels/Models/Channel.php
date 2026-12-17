@@ -11,6 +11,7 @@ use Baka\Traits\MorphEntityDataTrait;
 use Baka\Traits\SlugTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
+use DateTimeInterface;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -124,16 +125,7 @@ class Channel extends BaseModel
         Message $message,
         ?UserInterface $user = null
     ): void {
-        $exists = $this->messages()
-                ->wherePivot('messages_id', $message->id)
-                ->exists();
-
-        if (! $exists) {
-            // Attach only if it doesn't already exist
-            $this->messages()->attach($message->id, [
-                'users_id' => $user ? $user->getId() : $message->users_id,
-            ]);
-        }
+        $this->attachMessage($message, $user?->getId());
 
         // Update last_message_id regardless
         $this->last_message_id = $message->id;
@@ -157,6 +149,29 @@ class Channel extends BaseModel
         if ($message->isBroadcastable()) {
             ChannelMessageCreatedEvent::dispatch($this, $message);
         }
+    }
+
+    /**
+     * On the channel without being posted to it: no rule runs, nothing is announced and the last
+     * message stays. A message written somewhere else is filed on a second channel this way.
+     *
+     * @return bool false when the message was on the channel already
+     */
+    public function attachMessage(
+        Message $message,
+        ?int $usersId = null,
+        ?DateTimeInterface $attachedAt = null
+    ): bool {
+        if ($this->messages()->where('messages.id', $message->getId())->exists()) {
+            return false;
+        }
+
+        $this->messages()->attach($message->getId(), [
+            'users_id' => $usersId ?? $message->users_id,
+            ...($attachedAt !== null ? ['created_at' => $attachedAt, 'updated_at' => $attachedAt] : []),
+        ]);
+
+        return true;
     }
 
     /**

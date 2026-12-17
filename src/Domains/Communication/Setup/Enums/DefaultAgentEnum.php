@@ -42,17 +42,8 @@ enum DefaultAgentEnum: string
             ->exists();
     }
 
-    /**
-     * The company's own agent of that name, never the app's template.
-     */
     public static function named(Apps $app, Companies $company, string $name): ?Agent
     {
-        return Agent::query()
-            ->fromApp($app)
-            ->fromCompany($company->getId())
-            ->where('name', $name)
-            ->notDeleted()
-            ->orderBy('id')
-            ->first();
+        return Agent::query()->namedIn($app, $company, $name)->first();
     }
 }
