@@ -82,4 +82,32 @@ class SplitHeaderRowsTest extends TestCase
         $this->assertSame($rows[0], $collapsed[0]);
         $this->assertSame(['SKU', 'MFG PART #', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[1]);
     }
+
+    public function testNeverGivesTwoColumnsTheSameLabel(): void
+    {
+        $rows = [
+            ['QTY', 'QTY', 'QTY (2)', 'ITEM'],
+            [null, null, null, 'NAME', 'PRICE', 'EA'],
+            ['3', '4', '5', 'ONE', '2.89', 'EA'],
+            ['6', '7', '8', 'TWO', '3.14', 'EA'],
+        ];
+
+        $labels = new SplitHeaderRows()->collapse($rows)[0];
+
+        $this->assertSame(['QTY', 'QTY (3)', 'QTY (2)', 'ITEM NAME', 'PRICE', 'EA'], $labels);
+        $this->assertSame($labels, array_values(array_unique($labels)));
+    }
+
+    public function testDoesNotFoldAProductRowWhoseQuantityIsAFormulaError(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', null, 'ONE', '#VALUE!', '#VALUE!'],
+            ['A2', 'P2', '4511338002506', 'TWO', '6', '3.14'],
+            ['A3', 'P3', '4511338002513', 'THREE', '2', '1.57'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
 }

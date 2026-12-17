@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesOrders\Intake\Services;
 
+use Baka\Support\Str;
 use Kanvas\Imports\Services\MappedCsvService;
 
 class SplitHeaderRows
@@ -79,7 +80,9 @@ class SplitHeaderRows
      */
     private function isLabelRow(array $row): bool
     {
-        return $this->numbersIn($row) === 0 && $this->filledIn($row) >= self::MIN_LABELS_IN_HEADER_ROW;
+        return $this->numbersIn($row) === 0
+            && ! array_any($row, fn ($cell): bool => str_starts_with(trim((string) $cell), '#'))
+            && $this->filledIn($row) >= self::MIN_LABELS_IN_HEADER_ROW;
     }
 
     /**
@@ -109,17 +112,43 @@ class SplitHeaderRows
      */
     private function merge(array $stack): array
     {
-        $merged = [];
-        $seen = [];
         $width = max(array_map('count', $stack));
+        $labels = [];
 
         for ($column = 0; $column < $width; $column++) {
             $parts = array_filter(array_map(fn (array $row): string => trim((string) ($row[$column] ?? '')), $stack));
-            $label = implode(' ', $parts);
-            $seen[$label] = ($seen[$label] ?? 0) + 1;
-            $merged[] = $label !== '' && $seen[$label] > 1 ? $label . ' (' . $seen[$label] . ')' : $label;
+            $labels[] = implode(' ', $parts);
         }
 
-        return $merged;
+        return $this->uniqueLabels($labels);
+    }
+
+    /**
+     * A repeated label gets the first number that no other label of the header already uses.
+     *
+     * @param list<string> $labels
+     * @return list<string>
+     */
+    private function uniqueLabels(array $labels): array
+    {
+        $taken = array_flip(array_map(Str::lowerTrim(...), array_filter($labels)));
+        $used = [];
+
+        foreach ($labels as $index => $label) {
+            $candidate = $label;
+            $number = 1;
+
+            while (
+                $label !== ''
+                && (isset($used[Str::lowerTrim($candidate)]) || ($number > 1 && isset($taken[Str::lowerTrim($candidate)])))
+            ) {
+                $candidate = $label . ' (' . ++$number . ')';
+            }
+
+            $used[Str::lowerTrim($candidate)] = true;
+            $labels[$index] = $candidate;
+        }
+
+        return $labels;
     }
 }
