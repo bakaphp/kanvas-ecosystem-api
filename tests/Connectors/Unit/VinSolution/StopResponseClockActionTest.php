@@ -10,6 +10,7 @@ use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Users\Models\Users;
 use Mockery;
 use Mockery\MockInterface;
 use Tests\Connectors\Traits\CreatesVinSolutionAppointmentLead;
@@ -47,6 +48,28 @@ final class StopResponseClockActionTest extends TestCase
         )->execute();
 
         $this->assertSame($stoppedAt, $lead->get(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value));
+    }
+
+    public function testTheNoteNamesTheAgentByItsUsersFirstName(): void
+    {
+        $user = new Users();
+        $user->firstname = 'Sofia';
+        $user->lastname = 'Reyes';
+
+        $agent = $this->agentNamed('BDC Sales Agent');
+        $agent->setRelation('user', $user);
+
+        $client = $this->clientWithDraft();
+        $client->shouldReceive('logCall')
+            ->once()
+            ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['Note'] === 'Sofia has stopped the clock.'));
+
+        new StopResponseClockAction(
+            lead: $this->makeVinSolutionMappedLead(),
+            agent: $agent,
+            client: $client,
+            session: $this->vinSolutionSessionReturning(),
+        )->execute();
     }
 
     public function testAReachOutWhoseAgentIsGoneStillStopsTheClockWithoutNamingOne(): void
