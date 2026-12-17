@@ -7,12 +7,12 @@ namespace Tests\Connectors\Integration\SalesAssists;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\AIAssistAgentResponderAction;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -383,7 +383,12 @@ class PeopleAIAssistChannelTest extends TestCase
     {
         $session = Session::query()->answeringOn($channel)->first();
 
-        return new class ($channel, $question->fresh(), $agent, $session) extends AIAssistAgentResponderAction {
+        return new class (
+            $channel,
+            $question->fresh(),
+            $agent,
+            $session
+        ) extends AIAssistAgentResponderAction {
             public function lead(): ?Lead
             {
                 return $this->currentLead();

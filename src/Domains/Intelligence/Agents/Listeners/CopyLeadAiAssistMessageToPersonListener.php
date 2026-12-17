@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Connectors\SalesAssist\Listeners;
+namespace Kanvas\Intelligence\Agents\Listeners;
 
-use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Events\ChannelMessageAttachedEvent;
 use Kanvas\Social\Channels\Models\Channel;

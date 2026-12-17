@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Customers\Actions;
 
 use Kanvas\Companies\Enums\ConfigurationEnum;
-use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Throwable;
 
@@ -68,7 +68,7 @@ class CreatePeopleSocialChannelsAction
                 $lead,
                 $this->people->app,
                 [],
-                $this->resolveSessionAgentId($lead) ?? $defaultAgentId,
+                $lead->conversationAgentId() ?? $defaultAgentId,
             )->execute();
         } catch (Throwable $exception) {
             report($exception);
@@ -104,21 +104,5 @@ class CreatePeopleSocialChannelsAction
             ->fromCompany($this->people->company)
             ->notDeleted()
             ->value('id');
-    }
-
-    /**
-     * Sessions are keyed by agent, so opening the channels with a different agent than the one the
-     * lead already talks to would add a second session to each of them.
-     */
-    private function resolveSessionAgentId(Lead $lead): ?int
-    {
-        $agentId = $lead->aiSession()
-            ->withoutAiAssist()
-            ->latest('id')
-            ->value('agents_id');
-
-        return $agentId !== null && Agent::where('id', $agentId)->notDeleted()->exists()
-            ? (int) $agentId
-            : null;
     }
 }

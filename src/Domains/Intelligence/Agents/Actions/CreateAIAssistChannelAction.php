@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Connectors\SalesAssist\Actions;
+namespace Kanvas\Intelligence\Agents\Actions;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
@@ -23,7 +23,6 @@ use Kanvas\Social\Messages\DataTransferObject\AiChatMessagePayload;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Users\Models\Users;
-use Throwable;
 
 /**
  * Opens the AI Assist channel of a lead or of a person. A lead's brings the person's with it: what is
@@ -110,11 +109,7 @@ class CreateAIAssistChannelAction
 
         // The person's is an addition to the lead's: failing to open it leaves the lead's as it is.
         if ($this->entity instanceof Lead && $this->entity->people !== null) {
-            try {
-                new self($this->entity->people, $this->app, $this->agentId)->execute();
-            } catch (Throwable $exception) {
-                report($exception);
-            }
+            rescue(fn () => new self($this->entity->people, $this->app, $this->agentId)->execute());
         }
 
         return [
