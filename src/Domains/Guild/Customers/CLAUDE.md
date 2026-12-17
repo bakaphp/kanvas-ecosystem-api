@@ -141,6 +141,22 @@ the existing Mailgun inbound and needs no new surface.
 run outside the transaction and are individually best-effort: they reach other connections and other
 services, and none of them failing is a reason to leave the person contactable.
 
+## A person's channels
+
+| Channel | Slug | What goes there |
+|---|---|---|
+| Default | the person's `uuid` | Every note the backend writes about the person (`RecordPeopleNoteAction`): AI changes, opt-outs, classification, CRM and HubSpot sync, agent notes. Same as a lead's default channel (`Guild\Concerns\HasDefaultChannel`). |
+| Notes | `people-notes-{id}` | What a rep types (`addMessageToPeopleChannel`). |
+| Conversation | `people-channel-{id}` | Messages with the customer. Replayed to the LLM as agent history, so a note must never land here. |
+
+The default and Notes channels are created with the person (`PeopleObserver::created`). A person who
+predates the default channel gets it on the first note written.
+
+Agent history is every message linked to the person, whatever channel it is on, so a note is kept out
+of a customer-facing agent's history by its channel: `Channel::isInternalChannel()` counts a person's
+default channel beside Notes and AI Assist. Without it a `system` note reads back to the model as the
+agent's own turn. A lead's default channel is not counted.
+
 ## People-owned AI state (pilot)
 
 With the `guild_people_owned_ai_state` setting on, AI Mode and Follow-Up belong to the person, not to
