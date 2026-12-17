@@ -18,6 +18,7 @@ use Kanvas\Connectors\VinSolution\Actions\PushPeopleAction;
 use Kanvas\Connectors\VinSolution\Actions\PushPurchaseVehicleAction;
 use Kanvas\Connectors\VinSolution\Actions\PushTradeInAction;
 use Kanvas\Connectors\VinSolution\Actions\PushVehicleOfInterest;
+use Kanvas\Connectors\VinSolution\DataTransferObject\CreditApp;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Guild\Customers\Models\People;
@@ -26,6 +27,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
+use Throwable;
 
 #[WorkflowAction(
     name: 'VinSolution Push Lead Notes',
@@ -130,6 +132,10 @@ class PushLeadNotesActivity extends KanvasActivity
                 if ($status === ActionStatusEnum::SUBMITTED->value) {
                     $creditAppAction = new PushCreditAppAction($lead->people, $message);
                     $results['creditApp'] = $creditAppAction->execute();
+
+                    if ($verb === ActionEnum::BUSINESS_CREDIT_APP->value) {
+                        $results['businessNote'] = $this->pushBusinessNote($lead, $message);
+                    }
                 }
 
                 break;
@@ -169,6 +175,27 @@ class PushLeadNotesActivity extends KanvasActivity
             'results' => $results,
             'message' => 'VinSolution integration completed successfully',
         ];
+    }
+
+    /**
+     * Runs after the credit app already landed, so a failed note is reported and returned instead
+     * of failing the activity, which would also drop the engagement note.
+     */
+    protected function pushBusinessNote(Lead $lead, Message $message): array
+    {
+        $businessNote = CreditApp::fromMessage($message, $lead->people)->businessNote;
+
+        if ($businessNote === null) {
+            return [];
+        }
+
+        try {
+            return new PushNoteToLeadAction(lead: $lead, message: $message)->execute($businessNote);
+        } catch (Throwable $e) {
+            report($e);
+
+            return ['error' => $e->getMessage()];
+        }
     }
 
     /**

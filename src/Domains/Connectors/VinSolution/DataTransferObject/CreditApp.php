@@ -21,7 +21,9 @@ class CreditApp extends Data
     public function __construct(
         public readonly array $address,
         public readonly array $personalInformation,
-        public readonly array $licenseData
+        public readonly array $licenseData,
+        public readonly ?string $companyName = null,
+        public readonly ?string $businessNote = null
     ) {
     }
 
@@ -30,8 +32,13 @@ class CreditApp extends Data
         $company = $message->company;
         $message = $message->getMessage();
         $formData = $message['data']['form'];
+        $companyName = null;
+        $businessNote = null;
 
         if (($message['verb'] ?? '') === ActionEnum::BUSINESS_CREDIT_APP->value) {
+            $businessName = $formData['personal']['business_name'] ?? null;
+            $companyName = is_scalar($businessName) ? Str::trimToNull((string) $businessName) : null;
+            $businessNote = static::businessNote($formData);
             $formData = static::businessFormAsCreditApp($formData);
         }
 
@@ -157,7 +164,9 @@ class CreditApp extends Data
         return new self(
             address: $result['address'],
             personalInformation: $result['personalInformation'],
-            licenseData: $result['licenseData']
+            licenseData: $result['licenseData'],
+            companyName: $companyName,
+            businessNote: $businessNote
         );
     }
 
@@ -168,18 +177,61 @@ class CreditApp extends Data
     protected static function businessFormAsCreditApp(array $formData): array
     {
         $officer = $formData['cojoint'] ?? [];
+        $financial = [
+            ...Arr::except($officer, ['previous_state', 'previous_city', 'previous_zip_code']),
+            'current_employer_address_line1' => $officer['current_employment_address'] ?? '',
+            'city' => $officer['current_employment_city'] ?? '',
+            'state' => $officer['current_employment_state'] ?? null,
+            'zip_code' => $officer['current_employment_zip_code'] ?? '',
+        ];
+
+        // Dealer forms that ask the officer for no income of their own still ask for the business's,
+        // and that figure is annual (the PDF prints it as gross annual income).
+        $businessIncome = $formData['personal']['gross_income'] ?? null;
+        if ((float) ($officer['gross_income'] ?? 0) <= 0 && (float) ($businessIncome ?? 0) > 0) {
+            $financial['gross_income'] = $businessIncome;
+            $financial['income_interval'] = 'yearly';
+        }
 
         return [
             'personal' => $officer,
             'housing' => $officer,
-            'financial' => [
-                ...Arr::except($officer, ['previous_state', 'previous_city', 'previous_zip_code']),
-                'current_employer_address_line1' => $officer['current_employment_address'] ?? '',
-                'city' => $officer['current_employment_city'] ?? '',
-                'state' => $officer['current_employment_state'] ?? null,
-                'zip_code' => $officer['current_employment_zip_code'] ?? '',
-            ],
+            'financial' => $financial,
         ];
+    }
+
+    /**
+     * The business and its bank have no field on a VinSolutions contact, so they travel as a lead
+     * note. The account number is left out on purpose: a note is readable by the whole dealership.
+     */
+    protected static function businessNote(array $formData): ?string
+    {
+        $business = $formData['personal'] ?? [];
+        $bank = $formData['bank'] ?? [];
+
+        $lines = array_filter([
+            'Business' => $business['business_name'] ?? null,
+            'Contact' => trim(($business['first_name'] ?? '') . ' ' . ($business['last_name'] ?? '')),
+            'Title' => $business['title'] ?? null,
+            'Open date' => $business['open_date'] ?? null,
+            'Business phone' => ($business['phone'] ?? null) ?: ($business['business_phone_number'] ?? null),
+            'Gross annual income' => $business['gross_income'] ?? null,
+            'Bank' => $bank['name'] ?? null,
+            'Account type' => $bank['account_type'] ?? null,
+            'Bank officer' => $bank['officer_contact_name'] ?? null,
+            'Bank phone' => $bank['phone_number'] ?? null,
+        ], fn ($value): bool => is_scalar($value) && Str::trimToNull((string) $value) !== null);
+
+        if ($lines === []) {
+            return null;
+        }
+
+        $note = 'Business Credit App details';
+        foreach ($lines as $label => $value) {
+            $note .= "\n" . $label . ': ' . trim((string) $value);
+        }
+
+        return $note;
     }
 
     /**
@@ -194,8 +246,10 @@ class CreditApp extends Data
             case 'seasonal':
             case 'temporary':
             case 'self employed':
+            case 'employed':
                 return 'Employed';
             case 'not applicable':
+            case 'unemployed':
                 return 'Unemployed';
             case 'military':
                 return 'Active Military';
