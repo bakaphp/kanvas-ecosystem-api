@@ -204,7 +204,8 @@ class FakeUniversalServer extends UniversalSegurosService
         $data['producto'] = $quote['producto'];
         $data['pago'] = ['pagado' => $quote['paid']];
         $periods = self::PERIODS;
-        $selected = $periods[$data['terminos']['fraccionamientoPago'] ?? 'A'] ?? $periods['A'];
+        $term = $data['terminos']['fraccionamientoPago'] ?? 'A';
+        $selected = $periods[$term === 'CP' ? 'T' : $term] ?? $periods['A'];
         $data['terminos'] = ($data['terminos'] ?? []) + ['prima' => $selected[0], 'impuesto' => $selected[1], 'totalCobro' => $selected[2]];
         $data['primas'] = array_map(
             fn (string $code, array $period): array => ['fraccionamientoPago' => $code, 'prima' => $period[0], 'impuesto' => $period[1], 'cobro' => $period[2]],

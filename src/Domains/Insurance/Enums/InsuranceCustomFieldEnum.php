@@ -16,7 +16,6 @@ enum InsuranceCustomFieldEnum: string
     case PLAN_ID = 'insurance_plan_id';
     case POLICY_NUMBER = 'insurance_policy_number';
     case UPLOADED_DOCUMENTS = 'insurance_uploaded_documents';
-    case INVOICED_AT = 'insurance_invoiced_at';
     case PAYMENT_URL = 'insurance_payment_url';
     case PREMIUM = 'insurance_premium';
     case RATE_PER_KM = 'insurance_rate_per_km';

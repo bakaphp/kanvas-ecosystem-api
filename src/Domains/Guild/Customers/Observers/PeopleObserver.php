@@ -41,6 +41,12 @@ class PeopleObserver
         } catch (Throwable $e) {
             report($e);
         }
+
+        try {
+            $people->findOrCreateDefaultChannel();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     public function updated(People $people): void

@@ -22,7 +22,6 @@ use Kanvas\Insurance\Activities\AttachInsuranceQuoteActivity;
 use Kanvas\Insurance\Activities\CancelInsuranceOrderActivity;
 use Kanvas\Insurance\Activities\EmitInsurancePolicyActivity;
 use Kanvas\Insurance\Activities\GenerateInsuranceCarnetActivity;
-use Kanvas\Insurance\Activities\InvoiceInsurancePolicyActivity;
 use Kanvas\Insurance\Activities\ReportInsurancePaymentActivity;
 use Kanvas\Insurance\Activities\SendInsurancePolicyEmailActivity;
 use Kanvas\Insurance\Activities\SyncInsurancePolicyActivity;
@@ -163,7 +162,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->createAttachRule();
     }
 
-    public function testTheCartPathGoesFromSearchToAnInvoicedPolicy(): void
+    public function testTheCartPathGoesFromSearchToAnIssuedPolicy(): void
     {
         $entry = $this->searchEntry();
         $order = $this->createFromCart($entry);
@@ -172,8 +171,41 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame(2, $order->items()->count());
         $this->assertArrayNotHasKey('insurance', $order->metadata);
 
-        $this->assertPolicyIsIssuedAndInvoiced($order);
+        $this->assertPolicyIsIssued($order);
         $this->assertSalesAppearInOrderPaymentStats($order);
+    }
+
+    public function testACorporateCartOrderPlacedForTheBuyerIsValidatedAgainstTheBuyer(): void
+    {
+        $placedBy = Users::factory()->create();
+        $order = $this->createFromCart(
+            $this->searchEntry(),
+            ['placedBy' => $placedBy, 'creator' => $this->kanvasUser]
+        );
+
+        $this->assertSame(InsuranceOrderStatusEnum::QUOTED->value, $order->orderStatus?->slug);
+        $this->assertEmpty($order->get(InsuranceCustomFieldEnum::FAILURE_REASON->value));
+    }
+
+    public function testACorporateQuoteCannotBeContractedTwiceBeforeTheFirstOrderIsReassigned(): void
+    {
+        $placedBy = Users::factory()->create();
+        $entry = $this->searchEntry();
+        $corporate = ['placedBy' => $placedBy, 'creator' => $this->kanvasUser];
+
+        $first = $this->createFromCart($entry, $corporate);
+        $this->assertSame(InsuranceOrderStatusEnum::QUOTED->value, $first->orderStatus?->slug);
+        $this->assertSame($placedBy->getId(), (int) $first->users_id);
+
+        $this->assertOrderFailed($this->createFromCart($entry, $corporate));
+    }
+
+    public function testACorporateCartOrderWhoseCreatorIsOutsideTheCompanyIsRefused(): void
+    {
+        $outsider = Users::factory()->create();
+        $order = $this->createFromCart($this->searchEntry(), ['placedBy' => $outsider, 'creator' => $outsider]);
+
+        $this->assertOrderFailed($order);
     }
 
     private function assertSalesAppearInOrderPaymentStats(Order $order): void
@@ -200,7 +232,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame(0, $none['count']);
     }
 
-    public function testTheContractPathGoesFromSearchToAnInvoicedPolicy(): void
+    public function testTheContractPathGoesFromSearchToAnIssuedPolicy(): void
     {
         $entry = $this->searchEntry();
         $leadId = $this->graphQL(
@@ -221,7 +253,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame(2, $order->items()->count());
         $this->assertFalse(Lead::findOrFail($leadId)->hasOpenLeadStatus());
 
-        $this->assertPolicyIsIssuedAndInvoiced($order);
+        $this->assertPolicyIsIssued($order);
     }
 
     public function testTheCustomerPicksThePaymentTermOnBothPaths(): void
@@ -229,9 +261,11 @@ final class InsuranceJourneyTest extends TestCase
         $entry = $this->searchEntry();
         $options = array_column($entry['payment_options'], null, 'term');
 
-        $this->assertSame(['ANNUAL', 'SEMIANNUAL', 'QUARTERLY', 'MONTHLY'], array_keys($options));
+        $this->assertSame(['ANNUAL', 'FOUR_MONTHLY', 'MONTHLY'], array_keys($options));
         $this->assertSame(12, $options['MONTHLY']['installments']);
         $this->assertEqualsWithDelta(FakeUniversalServer::PERIODS['M'][2], $options['MONTHLY']['amount'], 0.001);
+        $this->assertSame(4, $options['FOUR_MONTHLY']['installments']);
+        $this->assertEqualsWithDelta(FakeUniversalServer::PERIODS['T'][2], $options['FOUR_MONTHLY']['amount'], 0.001);
         $this->assertEqualsWithDelta($options['ANNUAL']['amount'], $entry['total'], 0.001);
         $monthly = (float) $options['MONTHLY']['amount'];
 
@@ -240,6 +274,19 @@ final class InsuranceJourneyTest extends TestCase
 
         $unknown = $this->createFromCart($this->searchEntry(), ['term' => 'weekly']);
         $this->assertOrderFailed($unknown);
+
+        $notOffered = $this->createFromCart($this->searchEntry(), ['term' => 'quarterly']);
+        $this->assertOrderFailed($notOffered);
+
+        $fourMonthly = (float) $options['FOUR_MONTHLY']['amount'];
+        $installments = $this->createFromCart(
+            $this->searchEntry(),
+            ['term' => 'four_monthly', 'planPrice' => $fourMonthly]
+        );
+        $this->assertSame(InsuranceOrderStatusEnum::QUOTED->value, $installments->orderStatus?->slug);
+        $this->assertEqualsWithDelta($fourMonthly, (float) $installments->total_gross_amount, 0.001);
+        $installmentsQuote = $installments->get(InsuranceCustomFieldEnum::QUOTE_NUMBER->value);
+        $this->assertSame('CP', $this->universal->quotes[$installmentsQuote]['data']['terminos']['fraccionamientoPago']);
 
         $cart = $this->createFromCart($this->searchEntry(), ['term' => 'monthly', 'planPrice' => $monthly]);
         $this->assertSame(InsuranceOrderStatusEnum::QUOTED->value, $cart->orderStatus?->slug);
@@ -602,7 +649,6 @@ final class InsuranceJourneyTest extends TestCase
             ReportInsurancePaymentActivity::class,
             UploadInsuranceDocumentsActivity::class,
             EmitInsurancePolicyActivity::class,
-            InvoiceInsurancePolicyActivity::class,
             SyncInsurancePolicyActivity::class,
             CancelInsuranceOrderActivity::class,
             GenerateInsuranceCarnetActivity::class,
@@ -619,7 +665,7 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame([], $this->universal->calls);
     }
 
-    private function assertPolicyIsIssuedAndInvoiced(Order $order): void
+    private function assertPolicyIsIssued(Order $order): void
     {
         $payment = $this->holdPayment($order);
 
@@ -637,17 +683,13 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame(FakeUniversalServer::POLICY, $emit['policyNumber']);
         $this->assertSame(PaymentStatusEnum::PAID->value, $payment->fresh()->status);
 
-        $invoice = $this->runActivity(InvoiceInsurancePolicyActivity::class, $order);
-        $this->assertSame('success', $invoice['status'], json_encode($invoice));
-
         $order = $order->fresh();
         $this->assertSame(InsuranceStatusEnum::POLICY_ACTIVE->value, InsuranceStatus::of($order->fresh())?->value);
         $this->assertSame(InsuranceOrderStatusEnum::POLICY_ACTIVE->value, $order->orderStatus?->slug);
         $this->assertSame(FakeUniversalServer::POLICY, $order->get(InsuranceCustomFieldEnum::POLICY_NUMBER->value));
         $this->assertSame(FakeUniversalServer::POLICY_STARTS, data_get($order->metadata, 'data.start_at'));
         $this->assertSame(FakeUniversalServer::POLICY_ENDS, data_get($order->metadata, 'data.end_at'));
-        $this->assertCount(1, $this->universal->invoices);
-        $this->assertSame(FakeUniversalServer::POLICY, $this->universal->invoices[0]['noPoliza']);
+        $this->assertSame([], $this->universal->invoices);
 
         $this->assertCarnetIsGeneratedAndMailed($order);
     }
@@ -773,6 +815,8 @@ final class InsuranceJourneyTest extends TestCase
                     'quote_number' => $tamper['quote'] ?? $entry['quote_number'],
                     'customer' => self::CUSTOMER,
                     'payment_term' => $tamper['term'] ?? null,
+                    'created_by_user_id' => isset($tamper['creator']) ? (string) $tamper['creator']->getId() : null,
+                    'user_company_id' => isset($tamper['creator']) ? (string) $company->getId() : null,
                 ])],
             ]],
             [],
@@ -783,6 +827,12 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertNotNull($id, json_encode($response->json()));
 
         $order = Order::findOrFail($id);
+
+        if (isset($tamper['placedBy'])) {
+            $order->users_id = $tamper['placedBy']->getId();
+            $order->saveQuietly();
+        }
+
         $order->fireWorkflow(WorkflowEnum::CREATED->value, true, ['app' => $this->kanvasApp]);
 
         return $order->fresh();

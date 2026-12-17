@@ -105,6 +105,7 @@ enum InsurancePaymentTerm {
     SEMIANNUAL @enum(value: "semiannual")
     QUARTERLY @enum(value: "quarterly")
     MONTHLY @enum(value: "monthly")
+    FOUR_MONTHLY @enum(value: "four_monthly")
 }
 
 type InsurancePaymentOption {

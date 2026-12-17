@@ -15,6 +15,7 @@ use DateTimeInterface;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageAttachedEvent;
@@ -226,11 +227,21 @@ class Channel extends BaseModel
      */
     public function isInternalChannel(): bool
     {
-        return $this->isNoteChannel() || $this->isAiAssistChannel();
+        return $this->isNoteChannel() || $this->isAiAssistChannel() || $this->isBackendNotesChannel();
     }
 
     public function isDefaultChannel(): bool
     {
         return $this->name === ChannelNameEnum::DEFAULT->value;
+    }
+
+    /**
+     * A person's default channel holds only what the backend files about them (opt-outs, AI on/off,
+     * classification), never the customer's conversation. Only the person's: a lead's default channel
+     * reads as it always has.
+     */
+    protected function isBackendNotesChannel(): bool
+    {
+        return $this->isDefaultChannel() && $this->entity_namespace === People::class;
     }
 }
