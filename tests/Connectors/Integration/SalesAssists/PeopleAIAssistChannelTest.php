@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\SalesAssists;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Guild\Customers\Models\People;
@@ -20,6 +21,8 @@ use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session as SessionDto;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
+use Kanvas\Social\Channels\Events\ChannelMessageAttachedEvent;
+use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
@@ -72,9 +75,9 @@ class PeopleAIAssistChannelTest extends TestCase
     {
         [$lead, $people, $agent] = $this->scaffold();
 
-        $result = new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute();
+        $result = $this->openLeadChannel($lead, $agent);
 
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $this->assertNotNull($personChannel);
         $this->assertNotSame($result['channel']->getId(), $personChannel->getId());
@@ -94,7 +97,7 @@ class PeopleAIAssistChannelTest extends TestCase
     public function testAMessageWrittenOnTheLeadsChannelIsOnThePersonsToo(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        $leadChannel = new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute()['channel'];
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
 
         $question = $this->message('Where do we stand with this lead?', fromHuman: true);
         $leadChannel->addMessage($question);
@@ -103,7 +106,7 @@ class PeopleAIAssistChannelTest extends TestCase
         // Written twice on the lead's channel is still once on the person's.
         $leadChannel->addMessage($answer);
 
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $this->assertSame(
             [(int) $question->getId(), (int) $answer->getId()],
@@ -117,9 +120,9 @@ class PeopleAIAssistChannelTest extends TestCase
         [$lead, $people, $agent] = $this->scaffold();
         $lead->company->set(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value, 'Ask me about this lead.');
 
-        $leadChannel = new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute()['channel'];
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
 
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $this->assertCount(1, $this->messageIdsOn($leadChannel));
         $this->assertSame($this->messageIdsOn($leadChannel), $this->messageIdsOn($personChannel));
@@ -133,12 +136,12 @@ class PeopleAIAssistChannelTest extends TestCase
     {
         [$lead, $people, $agent] = $this->scaffold();
         $app = app(Apps::class);
-        new CreateAIAssistChannelAction($lead, $app, (int) $agent->getId())->execute();
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
+        $this->openLeadChannel($lead, $agent);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $secondLead = Lead::factory()->withAppAndCompany($app->getId(), $lead->companies_id)
             ->create(['people_id' => $people->getId()]);
-        $secondChannel = new CreateAIAssistChannelAction($secondLead, $app, (int) $agent->getId())->execute()['channel'];
+        $secondChannel = $this->openLeadChannel($secondLead, $agent)['channel'];
         $this->assertGreaterThan($personChannel->getId(), $secondChannel->getId());
 
         $question = $this->message('Is the second deal moving?', fromHuman: true);
@@ -155,12 +158,12 @@ class PeopleAIAssistChannelTest extends TestCase
         $leadChannel = $this->leadChannelWithNoPersonChannel($lead, $agent);
 
         $service = new PeopleAiAssistChannelService();
-        $this->assertNull($service->find($people));
+        $this->assertNull($service->findForPeople($people));
 
         $first = $this->message('First question', fromHuman: true);
         $leadChannel->addMessage($first);
 
-        $personChannel = $service->find($people);
+        $personChannel = $service->findForPeople($people);
         $this->assertNotNull($personChannel);
 
         $second = $this->message('Second question', fromHuman: true);
@@ -179,7 +182,7 @@ class PeopleAIAssistChannelTest extends TestCase
 
         $leadChannel->addMessage($this->message('First question', fromHuman: true));
 
-        $this->assertNull(new PeopleAiAssistChannelService()->find($people));
+        $this->assertNull(new PeopleAiAssistChannelService()->findForPeople($people));
     }
 
     public function testAPersonWithNoLeadGetsTheirOwnGreetedChannel(): void
@@ -202,29 +205,18 @@ class PeopleAIAssistChannelTest extends TestCase
     public function testTheAssistantAnswersOnThePersonsChannelAboutTheirOpenLead(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        $leadChannel = new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute()['channel'];
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
-        $session = Session::query()->answeringOn($personChannel)->first();
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         // Names no record: the channel says who it is about.
         $question = $this->message('What do we know about her?', fromHuman: true);
         $personChannel->addMessage($question);
 
-        $action = new class ($personChannel, $question->fresh(), $agent, $session) extends AIAssistAgentResponderAction {
-            public function lead(): ?Lead
-            {
-                return $this->leadInQuestion();
-            }
+        $responder = $this->responderOn($personChannel, $question, $agent);
 
-            public function reply(string $text): Message
-            {
-                return $this->createMessage($text, 'ai-assist', $this->message, $this->channel);
-            }
-        };
+        $this->assertSame((int) $lead->getId(), (int) $responder->lead()?->getId());
 
-        $this->assertSame((int) $lead->getId(), (int) $action->lead()?->getId());
-
-        $reply = $action->reply('She asked for a trade-in value last week.');
+        $reply = $responder->reply('She asked for a trade-in value last week.');
 
         $this->assertSame(
             [(int) $question->getId(), (int) $reply->getId()],
@@ -236,75 +228,65 @@ class PeopleAIAssistChannelTest extends TestCase
     public function testAMessageThatNamesALeadOnThePersonsChannelIsAboutThatLead(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute();
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
-        $session = Session::query()->answeringOn($personChannel)->first();
+        $this->openLeadChannel($lead, $agent);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $question = $this->message('And this lead?', fromHuman: true);
         $question->addEntity($lead);
         $personChannel->addMessage($question);
 
-        $action = new class ($personChannel, $question->fresh(), $agent, $session) extends AIAssistAgentResponderAction {
-            public function lead(): ?Lead
-            {
-                return $this->leadInQuestion();
-            }
-        };
-
-        $this->assertSame((int) $lead->getId(), (int) $action->lead()?->getId());
+        $this->assertSame(
+            (int) $lead->getId(),
+            (int) $this->responderOn($personChannel, $question, $agent)->lead()?->getId()
+        );
     }
 
     public function testAMessageOnALeadsChannelThatNamesOnlyThePersonIsAboutThatLead(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        $app = app(Apps::class);
-        $result = new CreateAIAssistChannelAction($lead, $app, (int) $agent->getId())->execute();
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
         // Newer and open too: the person's channel would pick this one.
-        Lead::factory()->withAppAndCompany($app->getId(), $lead->companies_id)->withPeopleId($people->getId())->create();
+        Lead::factory()
+            ->withAppAndCompany(app(Apps::class)->getId(), $lead->companies_id)
+            ->withPeopleId($people->getId())
+            ->create();
 
         $question = $this->message('Where do we stand?', fromHuman: true);
         $question->addEntity($people);
-        $result['channel']->addMessage($question);
+        $leadChannel->addMessage($question);
 
-        $action = new class ($result['channel'], $question->fresh(), $agent, $result['session']) extends AIAssistAgentResponderAction {
-            public function lead(): ?Lead
-            {
-                return $this->leadInQuestion();
-            }
-        };
-
-        $this->assertSame((int) $lead->getId(), (int) $action->lead()?->getId());
+        $this->assertSame(
+            (int) $lead->getId(),
+            (int) $this->responderOn($leadChannel, $question, $agent)->lead()?->getId()
+        );
     }
 
-    public function testAnAnswerToAQuestionThatNamesNoRecordIsFiledUnderThePerson(): void
+    /**
+     * The assistant reads a person's history by record link: a question left unlinked would be
+     * missing from the next turn, and its answer would belong to nobody.
+     */
+    public function testAQuestionThatNamesNoRecordAndItsAnswerAreLinkedToThePerson(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute();
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
-        $session = Session::query()->answeringOn($personChannel)->first();
+        $this->openLeadChannel($lead, $agent);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $question = $this->message('What do we know about her?', fromHuman: true);
         $personChannel->addMessage($question);
+        $this->assertNull($question->fresh()->entity(People::class));
 
-        $action = new class ($personChannel, $question->fresh(), $agent, $session) extends AIAssistAgentResponderAction {
-            public function reply(string $text): Message
-            {
-                $reply = $this->createMessage($text, 'ai-assist', $this->message, $this->channel);
-                $this->fileUnderChannelRecord($reply);
+        $responder = $this->responderOn($personChannel, $question, $agent);
+        $responder->linkQuestion();
+        $reply = $responder->reply('She asked for a trade-in value last week.');
 
-                return $reply;
-            }
-        };
-
-        $reply = $action->reply('She asked for a trade-in value last week.')->fresh();
-
-        $this->assertSame((int) $people->getId(), (int) $reply->entity(People::class)?->getId());
+        $this->assertSame((int) $people->getId(), (int) $question->fresh()->entity(People::class)?->getId());
+        $this->assertSame((int) $people->getId(), (int) $reply->fresh()->entity(People::class)?->getId());
     }
 
     public function testThePersonsAiAssistSessionIsNeverTheirCustomerConversation(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute();
+        $this->openLeadChannel($lead, $agent);
 
         $personSessions = Session::query()
             ->fromApp(app(Apps::class))
@@ -318,13 +300,13 @@ class PeopleAIAssistChannelTest extends TestCase
     public function testWhatIsSaidOnAiAssistDoesNotBreakTheCustomersSilence(): void
     {
         [$lead, $people, $agent] = $this->scaffold();
-        $leadChannel = new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute()['channel'];
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
         $eligibility = new LeadFollowUpEligibilityService();
         $before = $eligibility->getLastMessageAt($lead);
 
         $leadChannel->addMessage($this->message('Where do we stand?', fromHuman: true));
 
-        $personChannel = new PeopleAiAssistChannelService()->find($people);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
         $this->assertCount(1, $this->messageIdsOn($personChannel));
         $this->assertEquals($before, $eligibility->getLastMessageAt($lead->fresh()));
@@ -336,13 +318,17 @@ class PeopleAIAssistChannelTest extends TestCase
         );
     }
 
-    public function testALeadThatComesToAnotherPersonBringsItsHistory(): void
+    /**
+     * A merge or a corrected owner. What is written next is copied as it is written; what the lead
+     * already held comes over the next time the person's channel is opened, not on every message.
+     */
+    public function testALeadThatComesToAnotherPersonBringsItsHistoryWhenTheirChannelIsOpened(): void
     {
         [$lead, , $agent] = $this->scaffold();
         [$otherLead, $otherPeople] = $this->scaffold();
-        $app = app(Apps::class);
-        $leadChannel = new CreateAIAssistChannelAction($lead, $app, (int) $agent->getId())->execute()['channel'];
-        new CreateAIAssistChannelAction($otherLead, $app, (int) $agent->getId())->execute();
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
+        $this->openLeadChannel($otherLead, $agent);
+        $service = new PeopleAiAssistChannelService();
 
         $before = $this->message('Asked before the lead moved', fromHuman: true);
         $leadChannel->addMessage($before);
@@ -353,10 +339,66 @@ class PeopleAIAssistChannelTest extends TestCase
         $after = $this->message('Asked after the lead moved', fromHuman: true);
         $leadChannel->addMessage($after);
 
+        $this->assertSame([(int) $after->getId()], $this->messageIdsOn($service->findForPeople($otherPeople)));
+
+        $this->openLeadChannel($otherLead, $agent);
+
         $this->assertSame(
             [(int) $before->getId(), (int) $after->getId()],
-            $this->messageIdsOn(new PeopleAiAssistChannelService()->find($otherPeople))
+            $this->messageIdsOn($service->findForPeople($otherPeople))
         );
+    }
+
+    public function testAttachingAMessageRunsNoRuleAndKeepsTheLastMessage(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $this->openLeadChannel($lead, $agent);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
+        $lastBefore = $personChannel->last_message_id;
+        $message = $this->message('Filed, not posted', fromHuman: true);
+
+        Event::fake([ChannelMessageAttachedEvent::class, ChannelMessageCreatedEvent::class]);
+
+        $this->assertTrue($personChannel->attachMessage($message));
+        $this->assertFalse($personChannel->attachMessage($message));
+
+        Event::assertNotDispatched(ChannelMessageAttachedEvent::class);
+        Event::assertNotDispatched(ChannelMessageCreatedEvent::class);
+        $this->assertSame([(int) $message->getId()], $this->messageIdsOn($personChannel));
+        $this->assertSame($lastBefore, $personChannel->fresh()->last_message_id);
+    }
+
+    /**
+     * @return array{channel: Channel, session: Session, is_new_channel: bool}
+     */
+    private function openLeadChannel(Lead $lead, Agent $agent): array
+    {
+        return new CreateAIAssistChannelAction($lead, app(Apps::class), (int) $agent->getId())->execute();
+    }
+
+    /**
+     * The responder with its protected steps opened up: a full turn needs a model call.
+     */
+    private function responderOn(Channel $channel, Message $question, Agent $agent): AIAssistAgentResponderAction
+    {
+        $session = Session::query()->answeringOn($channel)->first();
+
+        return new class ($channel, $question->fresh(), $agent, $session) extends AIAssistAgentResponderAction {
+            public function lead(): ?Lead
+            {
+                return $this->currentLead();
+            }
+
+            public function linkQuestion(): void
+            {
+                $this->linkQuestionToPerson();
+            }
+
+            public function reply(string $text): Message
+            {
+                return $this->createMessage($text, 'ai-assist', $this->message, $this->channel);
+            }
+        };
     }
 
     /**

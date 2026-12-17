@@ -7,7 +7,7 @@ namespace App\Providers;
 use Illuminate\Foundation\Support\Providers\EventServiceProvider as ServiceProvider;
 use Kanvas\Companies\Groups\Observers\CompaniesGroupsObserver;
 use Kanvas\Companies\Models\CompaniesGroups;
-use Kanvas\Connectors\SalesAssist\Listeners\MirrorLeadAiAssistMessageToPersonListener;
+use Kanvas\Connectors\SalesAssist\Listeners\CopyLeadAiAssistMessageToPersonListener;
 use Kanvas\Connectors\ScrapperApi\Listeners\CartListener;
 use Kanvas\Guild\Customers\Listeners\UpdatePeopleMessageTimestampsListener;
 use Kanvas\Guild\Customers\Models\People;
@@ -105,7 +105,7 @@ class EventServiceProvider extends ServiceProvider
         ],
         ChannelMessageAttachedEvent::class => [
             WakePlanAgentOnChannelCommentListener::class,
-            MirrorLeadAiAssistMessageToPersonListener::class,
+            CopyLeadAiAssistMessageToPersonListener::class,
         ],
         KnowledgeIndexRequested::class => [
             QueueKnowledgeIndexListener::class,

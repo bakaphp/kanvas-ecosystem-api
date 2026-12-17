@@ -209,7 +209,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
         try {
             $people->addCellPhone($this->uniquePhone());
 
-            $this->assertNotNull(new PeopleAiAssistChannelService()->find($people));
+            $this->assertNotNull(new PeopleAiAssistChannelService()->findForPeople($people));
         } finally {
             $company->del(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value);
         }
