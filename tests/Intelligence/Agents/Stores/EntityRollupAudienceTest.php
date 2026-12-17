@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Agents\Stores;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\AIAssistAgentResponderAction;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
@@ -96,6 +97,19 @@ final class EntityRollupAudienceTest extends TestCase
         $this->onChannel($notes, $this->customerSays($lead, 'Tell her we only have red.', 'user'));
 
         $this->assertSame(['user | Do you have it in blue?'], $this->read($lead));
+    }
+
+    public function testABackendNoteAboutThePersonIsNotPartOfTheCustomerConversation(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $this->customerSays($lead, 'Do you have it in blue?');
+        new RecordPeopleNoteAction($lead->people)->execute('Opted out of text messages.', 'opt-out');
+        new RecordPeopleNoteAction($lead->people)->recordAiControl('AI Off, Follow-Up On.');
+
+        $this->assertSame(['user | Do you have it in blue?'], $this->read($lead));
+        $this->assertCount(3, $this->read($lead, includeInternal: true));
     }
 
     public function testATeammatesChatWithAnInternalAgentIsNotACustomerConversation(): void
