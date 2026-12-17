@@ -382,6 +382,7 @@ class AgentChatMutation
             ->where('agents_id', $agent->getId())
             ->where('entity_namespace', People::class)
             ->where('entity_id', $people->getId())
+            ->withoutAiAssist()
             ->first();
 
         if ($session !== null) {

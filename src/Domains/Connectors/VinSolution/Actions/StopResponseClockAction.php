@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\VinSolution\Actions;
 
-use Baka\Support\Str;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentLeadContext;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
@@ -74,10 +73,10 @@ class StopResponseClockAction
     }
 
     /**
-     * The dealer reads this note in VinSolutions, and knows the agent by the name they gave it.
+     * The dealer reads this note in VinSolutions, and knows the agent by the name it gives customers.
      */
     private function defaultNote(): string
     {
-        return (Str::trimToNull($this->agent?->name) ?? 'The agent') . ' has stopped the clock.';
+        return ($this->agent?->firstName() ?? 'The agent') . ' has stopped the clock.';
     }
 }

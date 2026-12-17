@@ -155,9 +155,15 @@ class Message extends BaseModel
                 ->where('entity_namespace', self::class);
     }
 
+    /**
+     * The channel the message was written on first, then the ones it was copied to (a lead's
+     * AI Assist message is copied to the person's channel), so channels()->first() is where it was
+     * written.
+     */
     public function channels(): BelongsToMany
     {
-        return $this->belongsToMany(Channel::class, 'channel_messages', 'messages_id', 'channel_id');
+        return $this->belongsToMany(Channel::class, 'channel_messages', 'messages_id', 'channel_id')
+            ->orderBy('channel_messages.created_at');
     }
 
     public function messageType(): BelongsTo

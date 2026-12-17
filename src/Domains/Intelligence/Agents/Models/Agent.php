@@ -25,6 +25,7 @@ use Kanvas\ActionEngine\Tasks\Models\TaskList;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
 use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
@@ -359,6 +360,15 @@ class Agent extends BaseModel
         );
     }
 
+    /**
+     * The name a customer knows the agent by: its user's first name, which is the name it introduces
+     * itself with (HasCustomerPersona), else the agent's own name.
+     */
+    public function firstName(): ?string
+    {
+        return Str::trimToNull($this->user?->firstname) ?? Str::trimToNull($this->name);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(
@@ -559,6 +569,35 @@ class Agent extends BaseModel
             ->fromCompany($company->getId())
             ->where('is_active', 1)
             ->notDeleted();
+    }
+
+    /**
+     * The company's own agent of that name, never the app's template; the oldest when two share it.
+     */
+    public function scopeNamedIn(
+        Builder $query,
+        AppInterface $app,
+        CompanyInterface $company,
+        string $name
+    ): Builder {
+        return $query
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->where('name', $name)
+            ->notDeleted()
+            ->orderBy('id');
+    }
+
+    /**
+     * The agent a company's lead and person channels are opened under: the one its
+     * `sales_assist_agent_name` setting names, "Sally" when it names none.
+     */
+    public function scopeConversationDefaultOf(Builder $query, AppInterface $app, CompanyInterface $company): Builder
+    {
+        $name = $company->get(ConversationAgentEnum::NAME_SETTING->value)
+            ?? ConversationAgentEnum::DEFAULT_NAME->value;
+
+        return $query->namedIn($app, $company, $name);
     }
 
     public function isContainerRuntime(): bool
