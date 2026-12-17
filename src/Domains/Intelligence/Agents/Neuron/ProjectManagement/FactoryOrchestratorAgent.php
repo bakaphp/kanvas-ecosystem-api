@@ -155,6 +155,10 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               start_factory_release.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
               It changes nothing.
+            - "change the branch to X", "switch to X", "put X on the Mac": start_factory_task with branch X, so
+              the person can test that branch. The app's checkout on the Mac is switched to it and the app runs
+              from it; the next factory step moves it back to its own branch. Never answer that you cannot
+              change branches.
             - THE ENVIRONMENT IS THE PERSON'S, NEVER YOURS. Every run, fix, ticket and release runs the app on
               the dev or prod the person last named in this conversation, and it stays there until they name
               another: a conversation about production is on production. Local only when they say local, for
