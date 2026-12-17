@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\SalesAssists;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
@@ -365,6 +367,55 @@ class PeopleAIAssistChannelTest extends TestCase
             [(int) $before->getId(), (int) $after->getId()],
             $this->messageIdsOn($service->findForPeople($otherPeople))
         );
+    }
+
+    public function testAChannelOfAnotherCompanyThatNamesTheLeadCopiesNothingToThePerson(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $this->openLeadChannel($lead, $agent);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
+        $before = $this->messageIdsOn($personChannel);
+
+        $foreignChannel = Channel::create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => Companies::factory()->create()->getId(),
+            'users_id' => auth()->user()->getId(),
+            'name' => ChannelNameEnum::AI_ASSIST->value,
+            'description' => '',
+            'slug' => 'ai-assist-foreign-' . uniqid(),
+            'entity_id' => $lead->getId(),
+            'entity_namespace' => Lead::class,
+        ]);
+        $foreignChannel->addMessage($this->message('Written from another company', fromHuman: true));
+
+        $this->assertSame($before, $this->messageIdsOn($personChannel));
+    }
+
+    public function testADeletedMessageOfTheLeadsChannelIsNotCopiedOver(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $leadChannel = $this->leadChannelWithNoPersonChannel($lead, $agent);
+        $kept = $this->message('Still there', fromHuman: true);
+        $deleted = $this->message('Deleted before the person had a channel', fromHuman: true);
+        $leadChannel->addMessage($kept);
+        $leadChannel->addMessage($deleted);
+        $deleted->softDelete();
+
+        $personChannel = new CreateAIAssistChannelAction(
+            $people,
+            app(Apps::class),
+            (int) $agent->getId()
+        )->execute()['channel'];
+
+        $copied = DB::connection('social')
+            ->table('channel_messages')
+            ->where('channel_id', $personChannel->getId())
+            ->pluck('messages_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        $this->assertSame([(int) $kept->getId()], $copied);
+        $this->assertSame((int) $kept->getId(), (int) $personChannel->fresh()->last_message_id);
     }
 
     public function testAttachingAMessageRunsNoRuleAndKeepsTheLastMessage(): void

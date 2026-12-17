@@ -77,17 +77,22 @@ class PeopleAiAssistChannelService
         }
 
         $pivot = $personChannel->messages()->getTable();
+        $messages = new Message()->getTable();
         $connection = DB::connection($personChannel->getConnectionName());
 
+        // Joined to the messages: a deleted one keeps its row here, and copied it would become a
+        // last message the channel cannot show.
         $missing = $connection->table($pivot)
-            ->whereIn('channel_id', $leadChannelIds)
+            ->join($messages, $messages . '.id', '=', $pivot . '.messages_id')
+            ->where($messages . '.is_deleted', 0)
+            ->whereIn($pivot . '.channel_id', $leadChannelIds)
             ->whereNotIn(
-                'messages_id',
+                $pivot . '.messages_id',
                 $connection->table($pivot)
                     ->select('messages_id')
                     ->where('channel_id', $personChannel->getId())
             )
-            ->pluck('users_id', 'messages_id');
+            ->pluck($pivot . '.users_id', $pivot . '.messages_id');
 
         if ($missing->isEmpty()) {
             return;
