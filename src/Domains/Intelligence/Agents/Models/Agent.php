@@ -563,6 +563,23 @@ class Agent extends BaseModel
     }
 
     /**
+     * The company's own agent of that name, never the app's template; the oldest when two share it.
+     */
+    public function scopeNamedIn(
+        Builder $query,
+        AppInterface $app,
+        CompanyInterface $company,
+        string $name
+    ): Builder {
+        return $query
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->where('name', $name)
+            ->notDeleted()
+            ->orderBy('id');
+    }
+
+    /**
      * The agent a company's lead and person channels are opened under: the one its
      * `sales_assist_agent_name` setting names, "Sally" when it names none.
      */
@@ -571,11 +588,7 @@ class Agent extends BaseModel
         $name = $company->get(ConversationAgentEnum::NAME_SETTING->value)
             ?? ConversationAgentEnum::DEFAULT_NAME->value;
 
-        return $query
-            ->where('name', $name)
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted();
+        return $query->namedIn($app, $company, $name);
     }
 
     public function isContainerRuntime(): bool

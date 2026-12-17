@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\SalesAssist\Enums;
 
-use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
-
 enum ConfigurationEnum: string
 {
     /**
@@ -73,5 +71,4 @@ enum ConfigurationEnum: string
     case LEGACY_CRM_CLIENT_ID = 'legacy-crm-client-id';
     case LEAD_DEALER_TAGS = 'lead-dealer-tags';
     case USER_DEALER_TAG = 'lead-dealer-tag';
-    case AGENT_NAME = ConversationAgentEnum::NAME_SETTING->value;
 }

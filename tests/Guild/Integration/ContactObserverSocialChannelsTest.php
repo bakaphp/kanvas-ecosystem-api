@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Tests\Guild\Integration;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Meta\Enums\ConfigurationEnum as MetaConfigurationEnum;
 use Kanvas\Connectors\Meta\Handlers\MetaWhatsAppHandler;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
@@ -46,7 +46,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
         app(Apps::class)->set(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value, true);
-        $company->set(SalesAssistConfigurationEnum::AGENT_NAME->value, 'contact-observer-agent');
+        $company->set(ConversationAgentEnum::NAME_SETTING->value, 'contact-observer-agent');
 
         $this->createAgent('contact-observer-agent');
     }
@@ -55,7 +55,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
     {
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
-        $company->del(SalesAssistConfigurationEnum::AGENT_NAME->value);
+        $company->del(ConversationAgentEnum::NAME_SETTING->value);
         app(Apps::class)->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
         $company->del(MetaConfigurationEnum::PHONE_NUMBER_ID->value);
         // Not in a transaction (the observers write on several connections), so the row goes by hand.
@@ -184,7 +184,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
     public function testDoesNothingWhenTheDefaultAgentDoesNotExist(): void
     {
         auth()->user()->getCurrentCompany()->set(
-            SalesAssistConfigurationEnum::AGENT_NAME->value,
+            ConversationAgentEnum::NAME_SETTING->value,
             'contact-observer-missing-' . uniqid()
         );
 

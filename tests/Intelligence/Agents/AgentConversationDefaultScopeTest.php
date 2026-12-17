@@ -27,7 +27,9 @@ class AgentConversationDefaultScopeTest extends TestCase
     {
         parent::setUp();
 
-        $this->nameBefore = auth()->user()->getCurrentCompany()->get(ConversationAgentEnum::NAME_SETTING->value);
+        $this->nameBefore = auth()->user()
+            ->getCurrentCompany()
+            ->get(ConversationAgentEnum::NAME_SETTING->value);
     }
 
     protected function tearDown(): void
@@ -47,13 +49,13 @@ class AgentConversationDefaultScopeTest extends TestCase
         $app = app(Apps::class);
         $company = auth()->user()->getCurrentCompany();
         $named = $this->agent('Closer ' . uniqid());
-        $sally = $this->agent(ConversationAgentEnum::DEFAULT_NAME->value);
+        $this->agent(ConversationAgentEnum::DEFAULT_NAME->value);
         $company->set(ConversationAgentEnum::NAME_SETTING->value, $named->name);
 
-        $ids = Agent::query()->conversationDefaultOf($app, $company)->pluck('id')->all();
-
-        $this->assertSame([$named->getId()], $ids);
-        $this->assertNotContains($sally->getId(), $ids);
+        $this->assertSame(
+            [$named->getId()],
+            Agent::query()->conversationDefaultOf($app, $company)->pluck('id')->all()
+        );
     }
 
     public function testItIsSallyWhenTheCompanyNamesNone(): void
@@ -80,6 +82,18 @@ class AgentConversationDefaultScopeTest extends TestCase
         $named->saveQuietly();
 
         $this->assertNull(Agent::query()->conversationDefaultOf($app, $company)->value('id'));
+    }
+
+    public function testTheOldestWinsWhenTwoAgentsShareTheName(): void
+    {
+        $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
+        $name = 'Closer ' . uniqid();
+        $oldest = $this->agent($name);
+        $this->agent($name);
+        $company->set(ConversationAgentEnum::NAME_SETTING->value, $name);
+
+        $this->assertSame($oldest->getId(), Agent::query()->conversationDefaultOf($app, $company)->value('id'));
     }
 
     private function agent(string $name): Agent
