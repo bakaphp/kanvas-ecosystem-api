@@ -23,6 +23,7 @@ use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Enums\FollowUpModeEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Tools\CompanyWorkHoursTool;
+use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 
@@ -401,6 +402,9 @@ final class LeadFollowUpEligibilityService
     }
 
     /**
+     * The person's conversations with us. Their AI Assist channel is staff talking to the assistant
+     * about them: it is not their silence to break, and none of it is quoted back to them.
+     *
      * @return Collection<int, int>
      */
     public function personChannelIds(int $peopleId, int $appsId, int $companiesId): Collection
@@ -408,6 +412,7 @@ final class LeadFollowUpEligibilityService
         return Channel::query()
             ->where('entity_namespace', People::class)
             ->where('entity_id', $peopleId)
+            ->where('name', '!=', ChannelNameEnum::AI_ASSIST->value)
             ->where('is_deleted', 0)
             ->where('apps_id', $appsId)
             ->where('companies_id', $companiesId)

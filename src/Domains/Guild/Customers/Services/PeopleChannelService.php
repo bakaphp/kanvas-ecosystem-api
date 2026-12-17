@@ -82,18 +82,7 @@ class PeopleChannelService
         $channel = $this->findOrCreateForPeople($people, $app, $company, $user);
         $owner = $this->resolveOwnerUser($people, $company, $user);
 
-        $alreadyInChannel = $channel->messages()
-            ->where('messages.id', $message->getId())
-            ->exists();
-
-        if (! $alreadyInChannel) {
-            $channel->messages()->attach($message->getId(), [
-                'users_id' => $message->users_id ?? $owner->getId(),
-                'created_at' => now(),
-                'updated_at' => now(),
-                'is_deleted' => 0,
-            ]);
-        }
+        $channel->attachMessage($message, (int) ($message->users_id ?? $owner->getId()));
     }
 
     /**

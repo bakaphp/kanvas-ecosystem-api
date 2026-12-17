@@ -5,12 +5,12 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\SalesAssist\Actions\CreateAIAssistChannelAction;
 use Kanvas\Connectors\SalesAssist\Actions\CreateCrmNoteAction;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
@@ -109,8 +109,12 @@ class CreateSocialChannelActivity extends KanvasActivity
         ];
     }
 
-    private function executeForContact(Contact $contact, Apps $app, array $params, ?Lead $leadOverride = null): array
-    {
+    private function executeForContact(
+        Contact $contact,
+        Apps $app,
+        array $params,
+        ?Lead $leadOverride = null
+    ): array {
         return new CreateSocialChannelForContactAction(
             $contact,
             $app,

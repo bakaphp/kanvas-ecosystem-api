@@ -45,6 +45,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesAgentContext;
+use Kanvas\Intelligence\Agents\Models\Agent as AgentRecord;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Concerns\HasManualFollowUpPlan;
@@ -301,6 +302,22 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     {
         return $this->hasMany(Session::class, 'entity_id', 'string_id')
             ->where('entity_namespace', self::class);
+    }
+
+    /**
+     * The agent the lead already talks to, when it still exists. Sessions are keyed by agent, so
+     * opening the lead's channels with another one would add a second session to each of them.
+     */
+    public function conversationAgentId(): ?int
+    {
+        $agentId = $this->aiSession()
+            ->withoutAiAssist()
+            ->latest('id')
+            ->value('agents_id');
+
+        return $agentId !== null && AgentRecord::where('id', $agentId)->notDeleted()->exists()
+            ? (int) $agentId
+            : null;
     }
 
     /**
