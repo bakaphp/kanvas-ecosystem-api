@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Services;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Guild\Customers\Models\People;
@@ -21,20 +22,12 @@ use Kanvas\Social\Messages\Models\Message;
  */
 class PeopleAiAssistChannelService
 {
-    /**
-     * A lead's is "ai-assist-{lead id}", so the person's cannot be "ai-assist-{people id}".
-     */
-    public function slugFor(People $people): string
-    {
-        return SessionChannelService::createChannelSlug('ai-assist', 'people-' . $people->getId());
-    }
-
     public function findForPeople(People $people): ?Channel
     {
         return Channel::query()
             ->fromApp($people->app)
             ->fromCompany($people->company)
-            ->where('slug', $this->slugFor($people))
+            ->where('slug', SessionChannelService::aiAssistSlug($people))
             ->notDeleted()
             ->first();
     }
@@ -46,14 +39,11 @@ class PeopleAiAssistChannelService
      */
     public function copyMessage(Message $message, Channel $personChannel): void
     {
-        if (! $personChannel->attachMessage($message, attachedAt: $this->afterTheOriginal())) {
-            return;
-        }
-
+        $attached = $personChannel->attachMessage($message, attachedAt: $this->afterTheOriginal());
         $this->advanceLastMessage($personChannel, (int) $message->getId());
 
         // Whoever has the person's channel open sees it arrive, the same as on the lead's.
-        if ($message->isBroadcastable()) {
+        if ($attached && $message->isBroadcastable()) {
             ChannelMessageCreatedEvent::dispatch($personChannel, $message);
         }
     }
@@ -125,13 +115,19 @@ class PeopleAiAssistChannelService
         return now()->addSecond();
     }
 
+    /**
+     * Compared in the database, not against the value this request loaded: two copies landing
+     * together must not leave the older message as the channel's last one.
+     */
     private function advanceLastMessage(Channel $personChannel, int $messageId): void
     {
-        if ((int) $personChannel->last_message_id >= $messageId) {
-            return;
-        }
-
-        $personChannel->last_message_id = $messageId;
-        $personChannel->saveQuietly();
+        Channel::query()
+            ->whereKey($personChannel->getId())
+            ->where(
+                fn (Builder $query) => $query
+                    ->whereNull('last_message_id')
+                    ->orWhere('last_message_id', '<', $messageId)
+            )
+            ->update(['last_message_id' => $messageId]);
     }
 }

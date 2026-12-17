@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Sessions\Actions\CreateSessionAction;
 use Kanvas\Intelligence\Sessions\DataTransferObject\Session;
+use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Actions\CreateChannelAction;
 use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelDto;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
@@ -37,6 +38,13 @@ class CreateAIAssistChannelAction
     ) {
     }
 
+    public static function isEnabled(Lead|People $entity, Apps $app): bool
+    {
+        return (bool) ($entity->company->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
+            ?? $app->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
+            ?? false);
+    }
+
     /**
      * Returns null when AI Assist is off for the company (and app), so callers can `?->execute()`.
      * Agent precedence: explicit workflow param, then the company's configured agent, then the fallback.
@@ -47,11 +55,7 @@ class CreateAIAssistChannelAction
         array $params,
         int $fallbackAgentId
     ): ?self {
-        $enabled = (bool) ($entity->company->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
-            ?? $app->get(ConfigurationEnum::AI_ASSIST_ENABLED->value)
-            ?? false);
-
-        if (! $enabled) {
+        if (! self::isEnabled($entity, $app)) {
             return null;
         }
 
@@ -65,9 +69,7 @@ class CreateAIAssistChannelAction
     public function execute(): array
     {
         $owner = $this->channelOwner();
-        $slug = $this->entity instanceof People
-            ? new PeopleAiAssistChannelService()->slugFor($this->entity)
-            : 'ai-assist-' . $this->entity->getId();
+        $slug = SessionChannelService::aiAssistSlug($this->entity);
 
         $channelDto = ChannelDto::from([
             'apps' => $this->app,

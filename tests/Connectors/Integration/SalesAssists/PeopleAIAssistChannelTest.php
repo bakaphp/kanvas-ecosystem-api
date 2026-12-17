@@ -63,6 +63,7 @@ class PeopleAIAssistChannelTest extends TestCase
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::AI_ASSIST_ENABLED->value);
         $company->del(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value);
+        $company->del(ConfigurationEnum::AI_ASSIST_AGENT_ID->value);
 
         $this->aiAgentUserIdBefore === null
             ? $company->del(ConfigurationEnum::AI_AGENT_USER_ID->value)
@@ -172,6 +173,23 @@ class PeopleAIAssistChannelTest extends TestCase
         $this->assertSame(
             [(int) $first->getId(), (int) $second->getId()],
             $this->messageIdsOn($personChannel)
+        );
+    }
+
+    public function testAPersonsChannelOpenedByAMessageGetsTheAssistantOfTheLeadsChannel(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $lead->company->set(ConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+        $lead->company->set(ConfigurationEnum::AI_ASSIST_AGENT_ID->value, $this->agent()->getId());
+        $leadChannel = $this->leadChannelWithNoPersonChannel($lead, $agent);
+
+        $leadChannel->addMessage($this->message('First question', fromHuman: true));
+
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
+        $this->assertNotNull($personChannel);
+        $this->assertSame(
+            (int) $agent->getId(),
+            (int) Session::query()->answeringOn($personChannel)->value('agents_id')
         );
     }
 

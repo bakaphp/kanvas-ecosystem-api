@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\Zoho\Actions;
 
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Actions\CreateLeadSocialChannelsAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -41,13 +40,8 @@ class CreateZohoLeadChannelsAction
     {
         $app = $this->lead->app;
         $company = $this->lead->company;
-        $agentName = $company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-            ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
 
-        return Agent::where('name', $agentName)
-            ->fromApp($app)
-            ->fromCompany($company)
-            ->notDeleted()
-            ->first() ?? Agent::fromApp($app)->fromCompany($company)->notDeleted()->first();
+        return Agent::query()->conversationDefaultOf($app, $company)->first()
+            ?? Agent::fromApp($app)->fromCompany($company)->notDeleted()->first();
     }
 }

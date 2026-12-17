@@ -6,7 +6,6 @@ namespace Kanvas\Guild\Customers\Actions;
 
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
@@ -35,7 +34,9 @@ class CreatePeopleSocialChannelsAction
         // Runs from model observers, so it must never block the save that triggered it.
         try {
             // Every channel needs an agent for its session, so without one there is nothing to open.
-            $defaultAgentId = $this->resolveDefaultAgentId();
+            $defaultAgentId = Agent::query()
+                ->conversationDefaultOf($this->people->app, $this->people->company)
+                ->value('id');
 
             if ($defaultAgentId === null) {
                 return;
@@ -89,20 +90,5 @@ class CreatePeopleSocialChannelsAction
         }
 
         return true;
-    }
-
-    /**
-     * The same lookup PullLeadActivity opens a lead's channels with.
-     */
-    private function resolveDefaultAgentId(): ?int
-    {
-        $agentName = $this->people->company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-            ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
-
-        return Agent::where('name', $agentName)
-            ->fromApp($this->people->app)
-            ->fromCompany($this->people->company)
-            ->notDeleted()
-            ->value('id');
     }
 }

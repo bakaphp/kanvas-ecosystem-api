@@ -53,7 +53,7 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
 - **AI Assist is on the lead and on the person.** A lead's channel is `ai-assist-{lead id}`, the
-  person's is `ai-assist-people-{people id}` (`PeopleAiAssistChannelService`), both opened by
+  person's is `ai-assist-people-{people id}` (`SessionChannelService::aiAssistSlug()` names both), both opened by
   `CreateAIAssistChannelAction` (a lead's opens the person's; a person with no lead gets theirs from
   `CreatePeopleSocialChannelsAction`). Neither has a listener that answers: one workflow rule on the
   channel's `updated` event runs `RespondOnAiAssistChannelActivity` for both. Whatever is added to a
