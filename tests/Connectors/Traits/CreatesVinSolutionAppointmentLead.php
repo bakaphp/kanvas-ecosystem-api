@@ -7,11 +7,13 @@ namespace Tests\Connectors\Traits;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
 use Mockery;
+use Mockery\MockInterface;
 
 trait CreatesVinSolutionAppointmentLead
 {
@@ -64,5 +66,33 @@ trait CreatesVinSolutionAppointmentLead
         $session->shouldReceive('withAccessToken')->andReturnUsing(fn (callable $call) => $call($token));
 
         return $session;
+    }
+
+    /**
+     * A phone-call client whose draft is the one VinSolutions opens for the mapped lead.
+     */
+    protected function vinSolutionCallClientWithDraft(): MockInterface&PhoneCallClient
+    {
+        $client = Mockery::mock(PhoneCallClient::class);
+        $client->shouldReceive('getDraft')
+            ->once()
+            ->with(
+                'token-xyz',
+                50010,
+                800200300,
+                700200300
+            )
+            ->andReturn([
+                'EntityID' => 700200300,
+                'EntityTypeID' => 2,
+                'Type' => 0,
+                'CompleteTask' => false,
+                'CustomerContactedCode' => null,
+                'Note' => null,
+                'NumberDialed' => null,
+                'PhoneNumbers' => [['Type' => 3, 'Number' => '8095550101']],
+            ]);
+
+        return $client;
     }
 }

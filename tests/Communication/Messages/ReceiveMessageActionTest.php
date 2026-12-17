@@ -263,6 +263,31 @@ final class ReceiveMessageActionTest extends TestCase
         $free->release();
     }
 
+    public function testTheCustomersFirstReplyOnALeadIsAnnouncedOnce(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $first = $this->receive($this->inbound('+18095550714', 'wamid.14', 'Hola'));
+        $this->receive($this->inbound('+18095550714', 'wamid.15', 'Sigue disponible?'));
+
+        $runs = $this->firedWith($responded);
+        $this->assertCount(1, $runs, 'only the first reply');
+        $this->assertSame($first['message_id'], $runs->first()['message_id']);
+    }
+
+    public function testAStopIsNotAnnouncedAsTheCustomerResponding(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $result = $this->receive($this->inbound('+18095550716', 'wamid.16', 'STOP'));
+
+        $this->assertCount(0, $this->firedWith($responded));
+        $this->assertTrue(
+            Message::query()->findOrFail($result['message_id'])->entity(Lead::class)->isConnectedOnEngage(),
+            'a STOP is still the customer writing in'
+        );
+    }
+
     public function testAStopIsFiledButNeverAnswered(): void
     {
         $result = $this->receive($this->inbound('+18095550703', 'wamid.3', 'STOP'));
