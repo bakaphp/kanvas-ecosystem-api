@@ -57,15 +57,10 @@ class CopyLeadAiAssistMessageToPersonListener
     {
         $agentId = Session::query()->answeringOn($leadChannel)->value('agents_id');
 
-        if ($agentId === null) {
+        if ($agentId === null || ! CreateAIAssistChannelAction::isEnabled($people, $leadChannel->app)) {
             return;
         }
 
-        CreateAIAssistChannelAction::ifEnabled(
-            $people,
-            $leadChannel->app,
-            ['ai_assist_agent_id' => (int) $agentId],
-            (int) $agentId
-        )?->execute();
+        new CreateAIAssistChannelAction($people, $leadChannel->app, (int) $agentId)->execute();
     }
 }
