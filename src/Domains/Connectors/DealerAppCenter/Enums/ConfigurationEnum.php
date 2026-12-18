@@ -21,4 +21,10 @@ enum ConfigurationEnum: string
      * the configured pair and pulls inventory CSVs from each FTP listed.
      */
     case CLOUD_SYNC = 'dealer_app_center_cloud_sync';
+
+    /**
+     * App-level base URL dealer-api serves vehicle photos from (its VEHICLE_MEDIA_URL); a photo's
+     * URL is this + `vehicle_media.dir` + '/' + name + ext.
+     */
+    case VEHICLE_MEDIA_URL = 'dealer_app_center_vehicle_media_url';
 }
