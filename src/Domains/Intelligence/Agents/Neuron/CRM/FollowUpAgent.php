@@ -6,6 +6,8 @@ namespace Kanvas\Intelligence\Agents\Neuron\CRM;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Neuron\BaseRagAgent;
+use Kanvas\Intelligence\Agents\Traits\MergesRegisteredTools;
+use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\Templates\Support\TemplateSandbox;
 use NeuronAI\Agent\SystemPrompt;
 use NeuronAI\Chat\History\MessageStoreInterface;
@@ -26,6 +28,8 @@ use Override;
 )]
 class FollowUpAgent extends BaseRagAgent
 {
+    use MergesRegisteredTools;
+
     private const LOCAL_BACKGROUND = 'You are the follow-up engager. You re-engage idle leads after a silence window and decide whether to send a nudge, advance the pipeline stage, or stand down.';
 
     private const LOCAL_STEPS = 'Read the conversation history for the lead. Weigh tone, prior touches, explicit objections. Decide should_respond + advance_stage. Compose a concise message when sending.';
@@ -58,6 +62,16 @@ class FollowUpAgent extends BaseRagAgent
     protected function messageStore(): MessageStoreInterface
     {
         return $this->entityRollupStore($this->sessionThreadId());
+    }
+
+    /**
+     * No tools of its own: it only gets what an operator selects for it in the registry, such as the
+     * note tool and the classifier that ranks a note before it is saved.
+     */
+    #[Override]
+    protected function tools(): array
+    {
+        return $this->resolveRegisteredTools($this->agent, CapabilityFrameworkEnum::NEURON);
     }
 
     #[Override]

@@ -116,6 +116,16 @@ class LedgerEventBroadcast implements ShouldBroadcast
             return $payload;
         }
 
-        return LedgerEventDispatcher::redact($payload, constant($constant));
+        $hidden = constant($constant);
+        $payload = LedgerEventDispatcher::redact($payload, $hidden);
+
+        // An event a domain emits by hand carries its fields at the top, not under `attributes`.
+        foreach ($hidden as $field) {
+            if (array_key_exists($field, $payload)) {
+                $payload[$field] = '[redacted]';
+            }
+        }
+
+        return $payload;
     }
 }

@@ -37,6 +37,8 @@ use Kanvas\Inventory\Variants\Events\VariantSearchDocumentChanged;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Inventory\Warehouses\Observers\WarehouseObserver;
+use Kanvas\NervousSystem\Ledger\Events\LedgerEventAppended;
+use Kanvas\NervousSystem\Ledger\Listeners\WakeAgentOnLedgerEventListener;
 use Kanvas\NervousSystem\Plan\Events\PlanBroadcast;
 use Kanvas\NervousSystem\Plan\Listeners\NotifyPlanCreatorOfAgentProgressListener;
 use Kanvas\NervousSystem\Plan\Listeners\PushPlanChangeToKanbanListener;
@@ -70,6 +72,9 @@ class EventServiceProvider extends ServiceProvider
     protected $listen = [
         PushNotificationsEvent::class => [
             NotificationsListener::class,
+        ],
+        LedgerEventAppended::class => [
+            WakeAgentOnLedgerEventListener::class,
         ],
         PlanBroadcast::class => [
             WakeAgentOnPlanChangeListener::class,
