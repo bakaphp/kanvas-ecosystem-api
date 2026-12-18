@@ -112,6 +112,18 @@ final class EntityRollupAudienceTest extends TestCase
         $this->assertCount(3, $this->read($lead, includeInternal: true));
     }
 
+    public function testAnActionAttachedToThePersonsDefaultChannelStaysInTheCustomerConversation(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $action = $this->customerSays($lead, 'Get Docs', 'get-docs');
+        $lead->addToDefaultChannel($action);
+        $lead->people->findOrCreateDefaultChannel()->attachFromAnotherChannel($action);
+
+        $this->assertSame(['user | Get Docs'], $this->read($lead));
+    }
+
     public function testATeammatesChatWithAnInternalAgentIsNotACustomerConversation(): void
     {
         Queue::fake();

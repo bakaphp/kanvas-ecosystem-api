@@ -12,9 +12,11 @@ use Baka\Traits\SlugTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
@@ -176,6 +178,50 @@ class Channel extends BaseModel
     }
 
     /**
+     * The same message on a second channel, never a new one. It was posted on the channel it was
+     * written on, so no rule runs here; whoever has this channel open still sees it arrive, unless
+     * the caller is filing old messages.
+     *
+     * @return bool false when the message was on the channel already
+     */
+    public function attachFromAnotherChannel(Message $message, bool $announce = true): bool
+    {
+        $attached = $this->attachMessage($message, attachedAt: self::attachedAfterTheOriginal());
+        $this->advanceLastMessage((int) $message->getId());
+
+        if ($attached && $announce && $message->isBroadcastable()) {
+            ChannelMessageCreatedEvent::dispatch($this, $message);
+        }
+
+        return $attached;
+    }
+
+    /**
+     * A second after now: Message::channels() lists a message's channels in the order it reached
+     * them, and the channel it was written on this same second has to stay the first.
+     */
+    public static function attachedAfterTheOriginal(): Carbon
+    {
+        return now()->addSecond();
+    }
+
+    /**
+     * Compared in the database, not against the value this request loaded: two copies landing
+     * together must not leave the older message as the channel's last one.
+     */
+    public function advanceLastMessage(int $messageId): void
+    {
+        self::query()
+            ->whereKey($this->getId())
+            ->where(
+                fn (Builder $query) => $query
+                    ->whereNull('last_message_id')
+                    ->orWhere('last_message_id', '<', $messageId)
+            )
+            ->update(['last_message_id' => $messageId]);
+    }
+
+    /**
      * Get the previous message in this channel before the given message.
      */
     public function getPreviousMessage(Message $currentMessage): ?Message
@@ -236,11 +282,11 @@ class Channel extends BaseModel
     }
 
     /**
-     * A person's default channel holds only what the backend files about them (opt-outs, AI on/off,
-     * classification), never the customer's conversation. Only the person's: a lead's default channel
-     * reads as it always has.
+     * A person's default channel holds what the backend files about them (opt-outs, AI on/off,
+     * classification) and the actions sent on their leads, never the customer's conversation. Only
+     * the person's: a lead's default channel reads as it always has.
      */
-    protected function isBackendNotesChannel(): bool
+    public function isBackendNotesChannel(): bool
     {
         return $this->isDefaultChannel() && $this->entity_namespace === People::class;
     }

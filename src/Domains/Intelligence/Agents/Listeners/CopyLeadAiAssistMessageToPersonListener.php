@@ -44,11 +44,12 @@ class CopyLeadAiAssistMessageToPersonListener
                 return;
             }
 
-            $service = new PeopleAiAssistChannelService();
-            $personChannel = $service->findForPeople($people);
+            $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
 
+            // Attached, not posted: posting runs the channel's `updated` rule, and the assistant would
+            // answer the same question a second time, on the person's channel.
             $personChannel !== null
-                ? $service->copyMessage($event->message, $personChannel)
+                ? $personChannel->attachFromAnotherChannel($event->message)
                 : $this->openPersonChannel($people, $leadChannel);
         });
     }
