@@ -137,20 +137,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 $payment->payment_date = Carbon::createFromFormat('YmdHis', $response->dateTime)->toDateString();
             }
 
-            $responseData = [
-                'data' => [
-                    'azul_order_id' => $response->azulOrderId,
-                    'authorization_code' => $response->authorizationCode,
-                    'response_message' => $response->responseMessage,
-                    'response_code' => $response->responseCode,
-                    'iso_code' => $response->isoCode,
-                    'ticket' => $response->ticket,
-                    'rrn' => $response->rrn,
-                    'lot_number' => $response->lotNumber,
-                    'datetime' => $response->dateTime,
-                    'masked_card_number' => $response->maskedCardNumber,
-                ],
-            ];
+            $responseData = $this->approvalData($response);
 
             $paymentStatus = $this->settleApproval($payment, $responseData, $useHold);
 
@@ -511,17 +498,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
         try {
             $response = $this->service->verifyPayment($customOrderId);
 
-            $responseData = [
-                'data' => [
-                    'azul_order_id' => $response->azulOrderId,
-                    'authorization_code' => $response->authorizationCode,
-                    'response_message' => $response->responseMessage,
-                    'response_code' => $response->responseCode,
-                    'iso_code' => $response->isoCode,
-                    'ticket' => $response->ticket,
-                    'rrn' => $response->rrn,
-                ],
-            ];
+            $responseData = $this->approvalData($response);
 
             if ($response->isoCode === '00' && $payment->status !== PaymentStatusEnum::PAID->value) {
                 $payment->markAsPaid($responseData);
@@ -618,14 +595,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
 
             if ($response->isApproved()) {
                 // Card not enrolled — direct approval, no challenge needed
-                $responseData = [
-                    'data' => [
-                        'azul_order_id' => $response->azulOrderId,
-                        'authorization_code' => $response->authorizationCode,
-                        'response_message' => $response->responseMessage,
-                        'iso_code' => $response->isoCode,
-                    ],
-                ];
+                $responseData = $this->approvalData($response);
 
                 if (! empty($response->dateTime)) {
                     $payment->payment_date = Carbon::createFromFormat('YmdHis', $response->dateTime)->toDateString();
@@ -831,16 +801,7 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
                 return $this->challengeRequired($payment, $order, $response, ['request' => $requestData]);
             }
 
-            $responseData = [
-                'data' => [
-                    'azul_order_id' => $response->azulOrderId,
-                    'authorization_code' => $response->authorizationCode,
-                    'response_message' => $response->responseMessage,
-                    'iso_code' => $response->isoCode,
-                    'ticket' => $response->ticket,
-                    'rrn' => $response->rrn,
-                ],
-            ];
+            $responseData = $this->approvalData($response);
 
             if (! empty($response->dateTime)) {
                 $payment->payment_date = Carbon::createFromFormat('YmdHis', $response->dateTime)->toDateString();
@@ -1271,6 +1232,24 @@ class AzulProcessor implements PaymentProcessorInterface, ReleasesHoldInterface,
     private function toCents(float $amount): string
     {
         return str_pad((string) (int) round($amount * 100), 3, '0', STR_PAD_LEFT);
+    }
+
+    private function approvalData(AzulPaymentResponse $response): array
+    {
+        return [
+            'data' => array_filter([
+                'azul_order_id' => $response->azulOrderId,
+                'authorization_code' => $response->authorizationCode,
+                'response_message' => $response->responseMessage,
+                'response_code' => $response->responseCode,
+                'iso_code' => $response->isoCode,
+                'ticket' => $response->ticket,
+                'rrn' => $response->rrn,
+                'lot_number' => $response->lotNumber,
+                'datetime' => $response->dateTime,
+                'masked_card_number' => $response->maskedCardNumber,
+            ], fn (string $value): bool => $value !== ''),
+        ];
     }
 
     /**

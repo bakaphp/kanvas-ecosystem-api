@@ -95,6 +95,75 @@ final class SowTemplateLayoutTest extends TestCase
         }
     }
 
+    public function testProjectTitleAndSpanishLocaleRenderTranslatedLabels(): void
+    {
+        $context = json_decode(file_get_contents(base_path('tests/fixtures/templates/scribe-sow.json')), true, flags: JSON_THROW_ON_ERROR);
+        $context['project_title'] = 'Rediseño del portal de clientes';
+        $context['locale'] = 'es-DO';
+
+        $html = TemplateSandbox::renderHtml(file_get_contents(resource_path('views/pdf/scribe-sow.twig')), $context);
+
+        $this->assertStringContainsString('<h1>Rediseño del portal de clientes</h1>', $html);
+        $this->assertStringContainsString('<div class="label">Alcance de trabajo</div>', $html);
+        $this->assertStringContainsString('Válido hasta', $html);
+        $this->assertStringContainsString('A la firma', $html);
+        $this->assertStringContainsString('Cotización Borrador', $html);
+        $this->assertStringNotContainsString('Statement of Work', $html);
+    }
+
+    public function testEnglishIsTheDefaultAndAnOddSignatoryClosesItsRow(): void
+    {
+        $context = json_decode(file_get_contents(base_path('tests/fixtures/templates/scribe-sow.json')), true, flags: JSON_THROW_ON_ERROR);
+        $context['sow']['signatories'][] = ['name' => 'Third Signer', 'role' => null];
+
+        $html = TemplateSandbox::renderHtml(file_get_contents(resource_path('views/pdf/scribe-sow.twig')), $context);
+        $document = new DOMDocument();
+        $document->loadHTML($html);
+        $xpath = new DOMXPath($document);
+        $rows = $xpath->query('//div[contains(concat(" ", normalize-space(@class), " "), " signrow ")]');
+
+        $this->assertStringContainsString('<h1>Statement of Work</h1>', $html);
+        $this->assertStringContainsString('On signature', $html);
+        $this->assertSame(2, $rows->length);
+        $this->assertSame(2, $xpath->query('./div', $rows->item(1))->length);
+        $this->assertStringContainsString('Third Signer', $rows->item(1)->textContent);
+    }
+
+    public function testRedesignMigrationUpdatesOnlyUnmodifiedActiveTwigSowCopies(): void
+    {
+        $original = file_get_contents(base_path('tests/fixtures/templates/scribe-sow-v3.twig'));
+        $current = file_get_contents(resource_path('views/pdf/scribe-sow.twig'));
+        $rows = [
+            ['template' => $original],
+            ['template' => $original . '\n<!-- Custom branding -->'],
+            ['template' => $original, 'engine' => 'blade'],
+            ['template' => $original, 'is_deleted' => 1],
+            ['template' => $original, 'name' => 'scribe-sow-v-2026'],
+        ];
+        $ids = [];
+
+        foreach ($rows as $row) {
+            $ids[] = DB::table('email_templates')->insertGetId([
+                'apps_id' => app(Apps::class)->getId(),
+                'companies_id' => random_int(1900000000, 2000000000),
+                'users_id' => auth()->id(),
+                'name' => 'scribe-sow',
+                'engine' => 'twig',
+                'is_deleted' => 0,
+                'created_at' => now(),
+                ...$row,
+            ]);
+        }
+
+        $migration = require database_path('migrations/2026_12_17_090000_redesign_stock_sow_layout.php');
+        $migration->up();
+        $migration->up();
+
+        foreach ($ids as $index => $id) {
+            $this->assertSame($index === 0 ? $current : $rows[$index]['template'], DB::table('email_templates')->where('id', $id)->value('template'));
+        }
+    }
+
     public function testLogoMigrationUpdatesStockCopiesAndPreservesCustomTemplates(): void
     {
         $fixtures = ['scribe-sow' => 'scribe-sow-v2.twig', 'scribe-ecf-invoice' => 'scribe-ecf-invoice-v1.twig'];

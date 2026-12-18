@@ -41,6 +41,33 @@ final class AzulThreeDSHoldTest extends TestCase
         $this->assertSame('AUTH-1', $payment->authorization_code);
     }
 
+    public function testAHeldThreeDSApprovalKeepsTheTransactionDataTheInsurerReportNeeds(): void
+    {
+        $service = Mockery::mock(AzulService::class);
+        $service->shouldReceive('processThreeDSMethod')->andReturn(new AzulPaymentResponse(
+            authorizationCode: 'OK3560',
+            azulOrderId: '44970240',
+            dateTime: '20261217095455',
+            isoCode: '00',
+            lotNumber: '12',
+            rrn: '2026121709545944970240',
+            responseCode: 'ISO8583',
+            responseMessage: 'APROBADA',
+            ticket: '1',
+            maskedCardNumber: '411111******0117',
+        ));
+        $payment = $this->challengePayment(['three_ds_use_hold' => true]);
+
+        $this->processorWith($service)->finalizeChallenge($payment, $this->order());
+
+        $this->assertSame('ISO8583', $payment->getMetadata('response_code'));
+        $this->assertSame('00', $payment->getMetadata('iso_code'));
+        $this->assertSame('2026121709545944970240', $payment->getMetadata('rrn'));
+        $this->assertSame('12', $payment->getMetadata('lot_number'));
+        $this->assertSame('20261217095455', $payment->getMetadata('datetime'));
+        $this->assertSame('411111******0117', $payment->getMetadata('masked_card_number'));
+    }
+
     public function testFinalizeMarksAnUnheldPaymentPaid(): void
     {
         $payment = $this->challengePayment([]);

@@ -20,7 +20,7 @@ use Throwable;
  * sets up and the checklist the person sees never disagree. Scoped to the agent's own company: setup is
  * per company, never across a read grant.
  */
-#[AgentTool(name: 'Check Accounting Setup', category: 'accounting')]
+#[AgentTool(name: 'Check Accounting Setup', category: 'accounting', readOnly: true)]
 class CheckAccountingSetupTool extends Tool
 {
     use HasKanvasContext;

@@ -11,7 +11,7 @@ use NeuronAI\Tools\ToolProperty;
 use Override;
 
 /** Reads one sales order: where it stands, its lines, its differences and its dates. */
-#[AgentTool(name: 'Find Customer Order', category: 'accounting')]
+#[AgentTool(name: 'Find Customer Order', category: 'accounting', readOnly: true)]
 class FindCustomerOrderTool extends AbstractCustomerOrderTool
 {
     protected string $name = 'find_customer_order';

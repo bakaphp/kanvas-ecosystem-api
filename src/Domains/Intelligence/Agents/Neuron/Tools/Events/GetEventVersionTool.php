@@ -19,7 +19,7 @@ use Override;
  * attendee count, agenda and status. Company-scoped. A version id comes from get_event, the
  * calendar, or a report.
  */
-#[AgentTool(name: 'Get Event Version', category: 'events')]
+#[AgentTool(name: 'Get Event Version', category: 'events', readOnly: true)]
 class GetEventVersionTool extends Tool
 {
     use HasKanvasContext;

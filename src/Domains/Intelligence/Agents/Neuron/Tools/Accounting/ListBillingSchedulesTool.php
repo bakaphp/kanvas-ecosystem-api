@@ -16,7 +16,7 @@ use NeuronAI\Tools\ToolProperty;
 use Override;
 
 /** Lists the company's billing schedules (recurring retainers and signed-SOW payments). */
-#[AgentTool(name: 'List Billing Schedules', category: 'accounting')]
+#[AgentTool(name: 'List Billing Schedules', category: 'accounting', readOnly: true)]
 class ListBillingSchedulesTool extends Tool
 {
     use ResolvesBillingScheduleForTool;

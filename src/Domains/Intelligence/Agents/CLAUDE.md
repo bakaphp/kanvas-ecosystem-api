@@ -836,7 +836,9 @@ array_diff(array_unique($m[0]), $toolNames);   // → names the model is told ab
 The crash itself is now contained: every provider `AgentProviderService` builds uses
 [`RecoversUnknownToolCalls`](Neuron/Providers/RecoversUnknownToolCalls.php), which answers an unknown
 name with a stand-in tool whose result names the tools the agent *does* have, so the model
-self-corrects on the next round instead of the turn dying. **That is a safety net, not a licence** — a
+self-corrects on the next round instead of the turn dying. Voice agents get no round to spare, so
+`VoiceAgentSpecService::withoutMentionsOf()` drops the sentences of a tool's description that name a
+catalog tool the agent doesn't have. **That is a safety net, not a licence** — a
 dangling reference still burns a round-trip and pushes the model toward a capability it doesn't have.
 `ReceptionistAgent` currently dangles `set_lead_status`, `set_lead_custom_fields`, `find_crm_records`,
 `list_people`, `create_organization`; `SalesManagerAgent` dangles `find_leads_bulk`,

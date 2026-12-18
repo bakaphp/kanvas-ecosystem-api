@@ -14,7 +14,7 @@ use Override;
  * The participant-type catalog (names + ids). Used to resolve a type name the user mentions into the
  * include/exclude filters the event reports accept. Company-scoped.
  */
-#[AgentTool(name: 'List Participant Types', category: 'events')]
+#[AgentTool(name: 'List Participant Types', category: 'events', readOnly: true)]
 class ListParticipantTypesTool extends Tool
 {
     use HasKanvasContext;

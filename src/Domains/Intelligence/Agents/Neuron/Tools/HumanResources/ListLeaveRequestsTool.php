@@ -23,7 +23,7 @@ use Override;
  * decide_leave and cancel_leave need — without this the agent can file requests it can never find
  * again.
  */
-#[AgentTool(name: 'List Leave Requests', category: 'human_resources')]
+#[AgentTool(name: 'List Leave Requests', category: 'human_resources', readOnly: true)]
 class ListLeaveRequestsTool extends Tool
 {
     use HandlesLeaveForTool;

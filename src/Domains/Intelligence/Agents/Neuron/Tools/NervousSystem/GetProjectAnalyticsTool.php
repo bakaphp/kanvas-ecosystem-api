@@ -20,7 +20,7 @@ use Override;
  * status, average completion, and how many are overdue, blocked, at risk, or due soon. Read-only,
  * company-scoped. Answers "how's delivery looking?", "how many projects are behind?", "portfolio status".
  */
-#[AgentTool(name: 'Get Project Analytics', category: 'nervous_system')]
+#[AgentTool(name: 'Get Project Analytics', category: 'nervous_system', readOnly: true)]
 class GetProjectAnalyticsTool extends Tool
 {
     use HasKanvasContext;

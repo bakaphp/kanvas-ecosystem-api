@@ -10,8 +10,8 @@ use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Users\Models\Users;
 use Mockery;
-use Mockery\MockInterface;
 use Tests\Connectors\Traits\CreatesVinSolutionAppointmentLead;
 use Tests\TestCase;
 
@@ -26,7 +26,7 @@ final class StopResponseClockActionTest extends TestCase
     {
         $lead = $this->makeVinSolutionMappedLead();
 
-        $client = $this->clientWithDraft();
+        $client = $this->vinSolutionCallClientWithDraft();
         $client->shouldReceive('logCall')
             ->once()
             ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['EntityID'] === 700200300
@@ -49,9 +49,31 @@ final class StopResponseClockActionTest extends TestCase
         $this->assertSame($stoppedAt, $lead->get(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value));
     }
 
+    public function testTheNoteNamesTheAgentByItsUsersFirstName(): void
+    {
+        $user = new Users();
+        $user->firstname = 'Sofia';
+        $user->lastname = 'Reyes';
+
+        $agent = $this->agentNamed('BDC Sales Agent');
+        $agent->setRelation('user', $user);
+
+        $client = $this->vinSolutionCallClientWithDraft();
+        $client->shouldReceive('logCall')
+            ->once()
+            ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['Note'] === 'Sofia has stopped the clock.'));
+
+        new StopResponseClockAction(
+            lead: $this->makeVinSolutionMappedLead(),
+            agent: $agent,
+            client: $client,
+            session: $this->vinSolutionSessionReturning(),
+        )->execute();
+    }
+
     public function testAReachOutWhoseAgentIsGoneStillStopsTheClockWithoutNamingOne(): void
     {
-        $client = $this->clientWithDraft();
+        $client = $this->vinSolutionCallClientWithDraft();
         $client->shouldReceive('logCall')
             ->once()
             ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['Note'] === 'The agent has stopped the clock.'));
@@ -83,7 +105,7 @@ final class StopResponseClockActionTest extends TestCase
 
     public function testTheRulesNoteReplacesTheDefaultOne(): void
     {
-        $client = $this->clientWithDraft();
+        $client = $this->vinSolutionCallClientWithDraft();
         $client->shouldReceive('logCall')
             ->once()
             ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['Note'] === 'Ava has stopped the clock.'));
@@ -116,7 +138,7 @@ final class StopResponseClockActionTest extends TestCase
     {
         $lead = $this->makeVinSolutionMappedLead();
 
-        $client = $this->clientWithDraft();
+        $client = $this->vinSolutionCallClientWithDraft();
         $client->shouldReceive('logCall')
             ->once()
             ->andThrow(new ValidationException('VinSolutions did not log the call'));
@@ -154,30 +176,5 @@ final class StopResponseClockActionTest extends TestCase
         $agent->name = $name;
 
         return $agent;
-    }
-
-    private function clientWithDraft(): MockInterface&PhoneCallClient
-    {
-        $client = Mockery::mock(PhoneCallClient::class);
-        $client->shouldReceive('getDraft')
-            ->once()
-            ->with(
-                'token-xyz',
-                50010,
-                800200300,
-                700200300
-            )
-            ->andReturn([
-                'EntityID' => 700200300,
-                'EntityTypeID' => 2,
-                'Type' => 0,
-                'CompleteTask' => false,
-                'CustomerContactedCode' => null,
-                'Note' => null,
-                'NumberDialed' => null,
-                'PhoneNumbers' => [['Type' => 3, 'Number' => '8095550101']],
-            ]);
-
-        return $client;
     }
 }

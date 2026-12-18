@@ -16,7 +16,7 @@ use Override;
  * Makes the warehouse_id the stock and pricing tools accept discoverable, so the model asks for a
  * real warehouse instead of inventing an id.
  */
-#[AgentTool(name: 'List Warehouses', category: 'inventory')]
+#[AgentTool(name: 'List Warehouses', category: 'inventory', readOnly: true)]
 class ListWarehousesTool extends Tool
 {
     use HasKanvasContext;

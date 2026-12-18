@@ -19,7 +19,7 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /** Reads a quote's current Statement of Work as structured data. */
-#[AgentTool(name: 'Get Quote SOW', category: 'accounting')]
+#[AgentTool(name: 'Get Quote SOW', category: 'accounting', readOnly: true)]
 class GetQuoteSowTool extends Tool
 {
     use HasKanvasContext;

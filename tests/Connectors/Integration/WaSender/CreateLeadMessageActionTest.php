@@ -18,10 +18,12 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
 use Tests\TestCase;
+use Tests\Workflow\Support\WatchesWorkflowEvents;
 
 /**
  * The historical 1:1 lead flow, extracted from the webhook job into its own action. This is the
@@ -31,6 +33,7 @@ use Tests\TestCase;
 final class CreateLeadMessageActionTest extends TestCase
 {
     use DatabaseTransactions;
+    use WatchesWorkflowEvents;
 
     protected $connectionsToTransact = [null, 'social', 'crm', 'workflow'];
 
@@ -78,6 +81,18 @@ final class CreateLeadMessageActionTest extends TestCase
             Message::findOrFail($first['result']['messages'][0]['message_id'])->entity()->getId(),
             Message::findOrFail($second['result']['messages'][0]['message_id'])->entity()->getId()
         );
+    }
+
+    public function testOnlyTheCustomersFirstReplyIsAnnouncedAsTheirResponse(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $first = $this->ingest($this->directText(Str::uuid()->toString()));
+        $this->ingest($this->directText(Str::uuid()->toString()));
+
+        $runs = $this->firedWith($responded);
+        $this->assertCount(1, $runs);
+        $this->assertSame($first['result']['messages'][0]['message_id'], $runs->first()['message_id']);
     }
 
     /**

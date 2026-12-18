@@ -149,6 +149,12 @@ on the lead holds the split, both booleans:
 - `connected_engage`: the customer wrote to us through Engage. Set by `ReceiveMessageAction` and the
   WaSender inbound, never cleared.
 
+`markConnectedOnEngage()` returns true only when it flips the field, which is the customer's first
+reply on the lead. Both inbound paths then call `$lead->announceCustomerResponded($message)` once the
+message is filed (never on a STOP), firing `customer-responded` with `message_id`. A CRM reacts with a
+rule its integration declares: VinSolutions logs a contacted call (`LogCustomerRespondedActivity`).
+The backfill marks the field and fires nothing.
+
 A person writing from Engage and the notes contact checker still write only the deprecated field:
 neither is the CRM's answer nor a customer reply.
 

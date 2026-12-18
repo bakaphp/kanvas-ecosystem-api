@@ -17,7 +17,7 @@ use Override;
  * Lists open purchase orders from the Scribe purchasing ledger, optionally scoped to one vendor
  * organization.
  */
-#[AgentTool(name: 'List Open Purchase Orders', category: 'accounting')]
+#[AgentTool(name: 'List Open Purchase Orders', category: 'accounting', readOnly: true)]
 class ListOpenPurchaseOrdersTool extends Tool
 {
     use HasKanvasContext;

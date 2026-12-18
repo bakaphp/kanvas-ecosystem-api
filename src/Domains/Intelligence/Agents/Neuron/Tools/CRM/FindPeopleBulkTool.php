@@ -17,7 +17,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'Find People Bulk', category: 'crm')]
+#[AgentTool(name: 'Find People Bulk', category: 'crm', readOnly: true)]
 class FindPeopleBulkTool extends Tool
 {
     use HasKanvasContext;

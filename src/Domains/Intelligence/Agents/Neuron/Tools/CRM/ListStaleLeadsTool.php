@@ -23,7 +23,7 @@ use Override;
  * nudged yesterday". Company-wide by design — an internal-teammate capability, not for the
  * customer-facing prospect surface (see Agents/CLAUDE.md audience rule).
  */
-#[AgentTool(name: 'List Stale Leads', category: 'crm')]
+#[AgentTool(name: 'List Stale Leads', category: 'crm', readOnly: true)]
 class ListStaleLeadsTool extends Tool
 {
     use HasKanvasContext;

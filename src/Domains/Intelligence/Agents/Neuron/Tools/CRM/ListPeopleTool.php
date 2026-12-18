@@ -14,7 +14,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'List People', category: 'crm')]
+#[AgentTool(name: 'List People', category: 'crm', readOnly: true)]
 class ListPeopleTool extends Tool
 {
     use ExtractsPersonContacts;

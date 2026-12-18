@@ -40,6 +40,10 @@ class QuoteRequest extends Data
         // so it is disarmed here instead of making nine classes nullable.
         $input = self::withoutNulls($input);
 
+        if (! isset($input['terminos']['rentCar']['codCategoria'], $input['terminos']['rentCar']['codDias'])) {
+            unset($input['terminos']['rentCar']);
+        }
+
         $vehiculo = isset($input['vehiculo']) ? Vehiculo::from($input['vehiculo']) : null;
         $cliente = isset($input['cliente']) ? Cliente::from($input['cliente']) : null;
         $terminos = isset($input['terminos']) ? Terminos::from($input['terminos']) : null;
