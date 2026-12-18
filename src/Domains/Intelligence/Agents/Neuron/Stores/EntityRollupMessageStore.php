@@ -331,31 +331,13 @@ class EntityRollupMessageStore extends KanvasMessageStore
             return true;
         }
 
-        if ($this->isOnInternalChannel($message)) {
+        if ($message->channels->contains(fn (Channel $channel): bool => $channel->isInternalChannel())) {
             return true;
         }
 
         return $verb === AgentMessageTypeEnum::CHAT->value
             && isset($stored['agent_id'])
             && ! in_array((int) $stored['agent_id'], $customerFacingAgentIds, true);
-    }
-
-    /**
-     * An action sent on a lead is posted on the lead's default channel and attached to the default
-     * channel of its people, which is internal. That attach does not make it a staff note: the
-     * customer's agent still has to read that the action was sent.
-     */
-    private function isOnInternalChannel(SocialMessage $message): bool
-    {
-        $channels = $message->channels;
-        $postedOnADefaultChannel = $channels->contains(
-            fn (Channel $channel): bool => $channel->isDefaultChannel() && ! $channel->isBackendNotesChannel()
-        );
-
-        return $channels->contains(
-            fn (Channel $channel): bool => $channel->isInternalChannel()
-                && ! ($postedOnADefaultChannel && $channel->isBackendNotesChannel())
-        );
     }
 
     /**

@@ -23,7 +23,7 @@ use Kanvas\Users\Models\Users;
 /**
  * Everything CreateEngagementAction does only because the reference is a lead: following it, its
  * receiver and branch, the legacy landing-page link built from lead params, the per-lead link memo,
- * the lead channel, the channels of its people and the uploaded files. An engagement on any other
+ * the lead channel, the conversations of its people and the uploaded files. An engagement on any other
  * reference skips all of it.
  */
 class LeadEngagementHooks
