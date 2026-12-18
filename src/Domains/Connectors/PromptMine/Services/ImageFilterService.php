@@ -220,7 +220,6 @@ class ImageFilterService
                 report($e);
             }
             $message->delete();
-            new MessageOrderFulfillmentAction($this->entity)->execute('image', true);
 
             return [
                 'result' => false,
