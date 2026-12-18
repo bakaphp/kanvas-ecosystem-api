@@ -188,6 +188,73 @@ final class PushLeadActionTest extends TestCase
         $job->handle();
     }
 
+    /**
+     * The retry that runs after the conversation was opened: Respond.io refuses to open it again, and
+     * that refusal used to fail every retry before the stage, tags and notes were sent.
+     */
+    public function testARetryFindingTheConversationOpenStillFinishesThePush(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->description = 'Wants a quote for twenty units';
+        $lead->saveQuietly();
+
+        $this->fakeRespondIO([
+            'api.respond.io/v2/contact/*/conversation/status' => Http::response(
+                ['code' => 400, 'message' => 'Validation error.'],
+                400
+            ),
+            'api.respond.io/v2/contact/phone*' => Http::response(
+                ['id' => 7, 'lifecycle' => null, 'status' => 'open'],
+                200
+            ),
+        ]);
+
+        new CompleteLeadPushJob($lead)->handle();
+
+        Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/conversation/status'));
+        Http::assertSent(
+            fn (Request $request): bool => str_ends_with($request->url(), '/lifecycle/update')
+                && $request->data() === ['name' => 'New Lead']
+        );
+        $this->assertSame([PushLeadAction::COMMENT_PREFIX . 'Wants a quote for twenty units'], $this->postedComments());
+    }
+
+    public function testARefusedOpenStillSetsTheStageAndPostsTheNotes(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->description = 'Wants a quote for twenty units';
+        $lead->saveQuietly();
+
+        $this->fakeRespondIO([
+            'api.respond.io/v2/contact/*/conversation/status' => Http::response(
+                ['code' => 400, 'message' => 'Validation error.'],
+                400
+            ),
+        ]);
+
+        $result = new PushLeadAction($lead)->execute();
+
+        $this->assertStringStartsWith('refused: ', $result['follow_up']['conversation']);
+        $this->assertSame('New Lead', $result['follow_up']['lifecycle']);
+        $this->assertSame(1, $result['follow_up']['notes']);
+    }
+
+    /**
+     * Respond.io answers 449 to the contact read too, while the contact is still being created.
+     */
+    public function testAContactNotReadyWhenReadDefersThePush(): void
+    {
+        Queue::fake([CompleteLeadPushJob::class]);
+        $lead = $this->leadWithContacts();
+
+        $this->fakeRespondIO(['api.respond.io/v2/contact/phone*' => $this->stillBeingCreated()]);
+
+        $response = new PushLeadAction($lead)->execute();
+
+        $this->assertSame('deferred', $response['follow_up']);
+        Http::assertNotSent(fn (Request $request): bool => str_ends_with($request->url(), '/lifecycle/update'));
+    }
+
     public function testAContactWithNoLifecycleStageGetsTheNewLeadStage(): void
     {
         $lead = $this->leadWithContacts();

@@ -108,9 +108,13 @@ finds the contact still queued from the first. The job is unique per lead, becau
 once would both see no note sent yet and post every comment twice. Every step is safe to repeat.
 After the contact:
 
-1. **Open the conversation.** First on purpose: an inbox only lists open conversations, so a contact
-   whose conversation was never opened looks to the people working it as if the lead never arrived,
-   and it is the call that answers 449 while the contact is not ready.
+1. **Read the contact, then open the conversation.** The read comes first because it answers 449 while
+   the contact is not ready. An inbox only lists open conversations, so a contact whose conversation was
+   never opened looks as if the lead never arrived to the people working it. A conversation the contact
+   already has open (`status: open`) is left alone: a retry finds the one it opened last time, and
+   Respond.io refuses to open it twice. That refusal used to fail every retry before the stage was set,
+   so contacts came out with an open conversation and no stage. Any other refusal to open is returned as
+   `conversation: "refused: …"` in the run's result, and the push goes on.
 2. **Lifecycle stage.** A contact made through the API has none, and the inbox's stage lists
    ("New Lead") leave it out. Set to `New Lead` (Respond.io's own default first stage), or the rule's
    `lifecycle_stage` param, and only when the contact has no stage: a returning customer is not sent
