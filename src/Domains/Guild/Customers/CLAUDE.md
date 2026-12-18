@@ -145,7 +145,7 @@ services, and none of them failing is a reason to leave the person contactable.
 
 | Channel | Slug | What goes there |
 |---|---|---|
-| Default | the person's `uuid` | Every note the backend writes about the person (`RecordPeopleNoteAction`): AI changes, opt-outs, classification, CRM and HubSpot sync, agent notes. Same as a lead's default channel (`Guild\Concerns\HasDefaultChannel`). |
+| Default | the person's `uuid` | Every note the backend writes about the person (`RecordPeopleNoteAction`): AI changes, opt-outs, classification, CRM and HubSpot sync, agent notes. Same as a lead's default channel (`Guild\Concerns\HasDefaultChannel`). Also every action sent on a lead of theirs, or sent to them as a co-buyer: the lead's own message, attached (`AttachLeadActionToPeopleChannelsAction`), which a customer-facing agent still reads. |
 | Notes | `people-notes-{id}` | What a rep types (`addMessageToPeopleChannel`). |
 | Conversation | `people-channel-{id}` | Messages with the customer. Replayed to the LLM as agent history, so a note must never land here. |
 
