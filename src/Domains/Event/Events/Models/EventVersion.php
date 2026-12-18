@@ -26,6 +26,7 @@ use Kanvas\Event\Models\BaseModel;
 use Kanvas\Event\Participants\Models\Participant;
 use Kanvas\Event\Participants\Models\ParticipantPass;
 use Kanvas\Event\Participants\Models\ParticipantType;
+use Kanvas\Event\Programs\Observers\ProgramProgressSourceObserver;
 use Kanvas\Exceptions\ModelNotFoundException as KanvasModelNotFoundException;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
@@ -38,7 +39,11 @@ use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
 use Spatie\LaravelData\DataCollection;
 
-#[ObservedBy([EventVersionObserver::class, ReportSourceObserver::class])]
+#[ObservedBy([
+    EventVersionObserver::class,
+    ReportSourceObserver::class,
+    ProgramProgressSourceObserver::class,
+])]
 class EventVersion extends BaseModel implements ReadableAtLocation
 {
     use CanUseWorkflow;

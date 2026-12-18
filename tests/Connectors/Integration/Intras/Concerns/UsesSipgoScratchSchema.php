@@ -217,14 +217,26 @@ trait UsesSipgoScratchSchema
         $fixture->statement("CREATE TABLE `{$db}`.participants_groups (participants_id INT UNSIGNED NOT NULL, groups_id INT UNSIGNED NOT NULL, is_deleted TINYINT NOT NULL DEFAULT 0)");
         $fixture->statement("CREATE TABLE `{$db}`.participants_interests (participants_id INT UNSIGNED NOT NULL, name VARCHAR(64) NULL, is_deleted TINYINT NOT NULL DEFAULT 0)");
         $fixture->statement("CREATE TABLE `{$db}`.participants_events_interests (participants_id INT UNSIGNED NOT NULL, events_id INT UNSIGNED NULL, participants_referral_id INT UNSIGNED NULL, is_deleted TINYINT NOT NULL DEFAULT 0)");
-        $fixture->statement("CREATE TABLE `{$db}`.programs (id INT UNSIGNED NOT NULL PRIMARY KEY, name VARCHAR(128) NOT NULL)");
-        $fixture->statement("CREATE TABLE `{$db}`.participants_programs (
+        $fixture->statement("CREATE TABLE `{$db}`.programs (
+            id INT UNSIGNED NOT NULL PRIMARY KEY,
+            name VARCHAR(64) NOT NULL,
+            color VARCHAR(8) NOT NULL,
+            programs_statuses_id INT UNSIGNED NOT NULL,
+            currencies_id INT UNSIGNED NOT NULL,
+            price DECIMAL(8,2) UNSIGNED NOT NULL,
+            start_date DATE NOT NULL,
+            end_date DATE NOT NULL,
+            is_deleted INT UNSIGNED NOT NULL DEFAULT 0,
+            created_at DATETIME NOT NULL,
+            updated_at DATETIME NULL
+        )");
+        $fixture->statement("CREATE TABLE `{$db}`.programs_statuses (id INT UNSIGNED NOT NULL PRIMARY KEY, name VARCHAR(64) NOT NULL)");
+        $fixture->table("{$db}.programs_statuses")->insert([['id' => 2, 'name' => 'ACTIVO'], ['id' => 3, 'name' => 'INACTIVO']]);
+        $fixture->statement("CREATE TABLE `{$db}`.programs_events (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
-            participants_id INT UNSIGNED NOT NULL,
             programs_id INT UNSIGNED NOT NULL,
-            events_versions_id INT UNSIGNED NULL,
-            completed TINYINT(1) NOT NULL DEFAULT 0,
-            is_deleted TINYINT(1) NOT NULL DEFAULT 0
+            events_id INT UNSIGNED NOT NULL,
+            is_deleted INT UNSIGNED NOT NULL DEFAULT 0
         )");
     }
 
@@ -242,7 +254,7 @@ trait UsesSipgoScratchSchema
         $db = self::SIPGO_DATABASE;
 
         $fixture->statement("CREATE DATABASE IF NOT EXISTS `{$db}`");
-        $fixture->statement("DROP TABLE IF EXISTS `{$db}`.participants, `{$db}`.custom_fields, `{$db}`.participants_custom_fields, `{$db}`.participants_levels, `{$db}`.participants_statuses, `{$db}`.cities, `{$db}`.facilitators, `{$db}`.facilitators_custom_fields, `{$db}`.facilitators_statuses, `{$db}`.countries, `{$db}`.companies, `{$db}`.companies_custom_fields, `{$db}`.business_sectors, `{$db}`.companies_offices, `{$db}`.events, `{$db}`.events_versions, `{$db}`.events_versions_dates, `{$db}`.events_versions_statuses, `{$db}`.events_versions_participants, `{$db}`.events_versions_facilitators, `{$db}`.currencies, `{$db}`.participants_programs, `{$db}`.programs, `{$db}`.participants_groups, `{$db}`.`groups`, `{$db}`.participants_interests, `{$db}`.participants_events_interests, `{$db}`.files");
+        $fixture->statement("DROP TABLE IF EXISTS `{$db}`.participants, `{$db}`.custom_fields, `{$db}`.participants_custom_fields, `{$db}`.participants_levels, `{$db}`.participants_statuses, `{$db}`.cities, `{$db}`.facilitators, `{$db}`.facilitators_custom_fields, `{$db}`.facilitators_statuses, `{$db}`.countries, `{$db}`.companies, `{$db}`.companies_custom_fields, `{$db}`.business_sectors, `{$db}`.companies_offices, `{$db}`.events, `{$db}`.events_versions, `{$db}`.events_versions_dates, `{$db}`.events_versions_statuses, `{$db}`.events_versions_participants, `{$db}`.events_versions_facilitators, `{$db}`.currencies, `{$db}`.participants_programs, `{$db}`.programs, `{$db}`.programs_statuses, `{$db}`.programs_events, `{$db}`.participants_groups, `{$db}`.`groups`, `{$db}`.participants_interests, `{$db}`.participants_events_interests, `{$db}`.files");
         $this->createSipgoEventSchema($fixture, $db);
         $fixture->statement("CREATE TABLE `{$db}`.participants (
             id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,

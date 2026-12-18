@@ -102,11 +102,15 @@ type EventStatus {
 input EventLookupInput {
     name: String!
     is_default: Boolean
+    "Participant types only: false for a type that earns no program progress (interested, cancelled)"
+    counts_as_attendance: Boolean
 }
 
 input EventLookupUpdateInput {
     name: String
     is_default: Boolean
+    "Participant types only"
+    counts_as_attendance: Boolean
 }
 
 extend type Mutation @guard {

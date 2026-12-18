@@ -14,17 +14,21 @@ use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
+use Kanvas\Analytics\Reporting\Observers\ReportSourceObserver;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Contracts\ReadableAtLocation;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
 use Kanvas\Event\Models\BaseModel;
+use Kanvas\Event\Programs\Models\Program;
+use Kanvas\Event\Programs\Observers\ProgramProgressSourceObserver;
 use Kanvas\Event\Themes\Models\Theme;
 use Kanvas\Event\Themes\Models\ThemeArea;
 use Kanvas\Intelligence\Sessions\Models\Session;
@@ -37,7 +41,11 @@ use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
 
-#[ObservedBy([ClearsLightHouseCacheObserver::class])]
+#[ObservedBy([
+    ClearsLightHouseCacheObserver::class,
+    ProgramProgressSourceObserver::class,
+    ReportSourceObserver::class,
+])]
 class Event extends BaseModel implements ReadableAtLocation
 {
     use UuidTrait;
@@ -55,6 +63,16 @@ class Event extends BaseModel implements ReadableAtLocation
 
     protected $table = 'events';
     protected $guarded = [];
+
+    public function programs(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Program::class,
+            Program::EVENTS_TABLE,
+            'event_id',
+            'program_id'
+        );
+    }
 
     public function versions(): HasMany
     {

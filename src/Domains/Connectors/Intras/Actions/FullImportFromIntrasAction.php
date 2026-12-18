@@ -73,6 +73,13 @@ class FullImportFromIntrasAction
             $this->agencyId,
         )->execute();
 
+        // After events — a program only lands in the company that owns its events.
+        $results['programs'] = new PullProgramsFromIntrasAction(
+            $this->app,
+            $this->company,
+            $this->user,
+        )->execute();
+
         $results['registrations'] = new PullRegistrationsFromIntrasAction(
             $this->app,
             $this->company,

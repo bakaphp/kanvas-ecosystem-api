@@ -16,6 +16,7 @@ enum ReportGrainEnum: string
 {
     case PERSON = 'person';
     case PERSON_EVENT = 'person_event';
+    case PERSON_PROGRAM = 'person_program';
     case COMPANY = 'company';
     case COMPANY_PLAN = 'company_plan';
     case COMPANY_PLAN_LINE = 'company_plan_line';
@@ -37,6 +38,8 @@ enum ReportGrainEnum: string
         return match ($this) {
             self::PERSON => 'One row per person.',
             self::PERSON_EVENT => 'One row per person per event registration. Counting people needs COUNT(DISTINCT).',
+            self::PERSON_PROGRAM => 'One row per person per event program they have started. '
+                . 'Counting people needs COUNT(DISTINCT).',
             self::COMPANY => 'One row per company.',
             self::COMPANY_PLAN => 'One row per plan a company holds.',
             self::COMPANY_PLAN_LINE => 'One row per line item within a company plan.',
