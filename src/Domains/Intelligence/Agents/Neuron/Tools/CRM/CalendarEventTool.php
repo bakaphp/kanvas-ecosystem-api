@@ -344,12 +344,7 @@ class CalendarEventTool extends Tool
                     ]);
                 }
 
-                // Outside the booking's try: the event exists, so a failed stamp must not tell the agent to book again.
-                try {
-                    $event->forceFill(['booked_by_ai' => true])->saveQuietly();
-                } catch (Throwable $e) {
-                    report($e);
-                }
+                $event->markBookedByAi();
 
                 return $this->appointmentSaved([
                     'status' => 'success',

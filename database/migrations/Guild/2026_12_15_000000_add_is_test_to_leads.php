@@ -8,13 +8,14 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * Test leads (QA, demos) must drop out of every AI operations metric. Appended last, without
- * `after()`, so MySQL adds the column instantly; existing rows are real leads, so no backfill.
+ * `after()` and without an index, so MySQL adds the column instantly; existing rows are real leads,
+ * so no backfill.
  */
 return new class () extends Migration {
     public function up(): void
     {
         Schema::connection('crm')->table('leads', function (Blueprint $table) {
-            $table->boolean('is_test')->default(false)->index('is_test');
+            $table->boolean('is_test')->default(false);
         });
     }
 

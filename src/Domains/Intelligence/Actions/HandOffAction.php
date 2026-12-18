@@ -382,15 +382,6 @@ class HandOffAction
     }
 
     /**
-     * Take the next notification slot, or return null when there is none left to take.
-     *
-     * `UNIQUE(leads_id, sequence)` is the lock. insertOrIgnore reports how many rows it wrote, so
-     * losing the race is a 0 rather than an exception. It walks forward rather than inserting a
-     * single sequence because the observed count can lag the truth two ways: a concurrent winner
-     * may already hold it, and a legacy lead's first notification has no row to count. The walk is
-     * what keeps the ceiling exact in both cases — do not collapse it to one insert.
-     */
-    /**
      * Reporting metadata on a slot already claimed: a failed write must not stop the notification,
      * or the claim would turn every retry into a duplicate and nobody would be told.
      */
@@ -406,6 +397,15 @@ class HandOffAction
         }
     }
 
+    /**
+     * Take the next notification slot, or return null when there is none left to take.
+     *
+     * `UNIQUE(leads_id, sequence)` is the lock. insertOrIgnore reports how many rows it wrote, so
+     * losing the race is a 0 rather than an exception. It walks forward rather than inserting a
+     * single sequence because the observed count can lag the truth two ways: a concurrent winner
+     * may already hold it, and a legacy lead's first notification has no row to count. The walk is
+     * what keeps the ceiling exact in both cases — do not collapse it to one insert.
+     */
     protected function claimNotificationSlot(
         int $notificationsSent,
         int $maxNotifications,
