@@ -451,7 +451,6 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Event\\Mutations\\Booking\\ResourceBookingMutation@delete"
         )
-
 }
 
 extend type Query @guard {

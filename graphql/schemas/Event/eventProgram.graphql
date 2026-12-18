@@ -16,9 +16,13 @@ type EventProgram {
     company: Company! @belongsTo(relation: "company")
     events: [Event!]! @belongsToMany(relation: "events")
     progress(
-        where: _ @whereConditions(columns: ["people_id", "registered_count", "completes_on"])
+        where: _
+            @whereConditions(
+                columns: ["people_id", "registered_count", "completes_on"]
+            )
         orderBy: _ @orderBy(columns: ["id", "registered_count", "completes_on"])
-    ): [EventProgramProgress!]! @hasMany(relation: "progress", type: PAGINATOR, defaultCount: 25)
+    ): [EventProgramProgress!]!
+        @hasMany(relation: "progress", type: PAGINATOR, defaultCount: 25)
     created_at: DateTime
     updated_at: DateTime
 }
@@ -31,14 +35,22 @@ type EventProgramProgress {
     people: People @belongsTo(relation: "people")
     "Events of the program the person is registered for, past or upcoming"
     registered_count: Int!
-    required_count: Int! @with(relation: "program") @method(name: "requiredCount")
+    required_count: Int!
+        @with(relation: "program")
+        @method(name: "requiredCount")
     pending_count: Int! @with(relation: "program") @method(name: "pendingCount")
     "The day the last required event ends; in the future while that event has not happened yet"
     completes_on: Date
     is_completed: Boolean! @method(name: "isCompleted")
-    taken_events: [Event!]! @with(relation: "program.events") @method(name: "takenEvents")
-    scheduled_events: [Event!]! @with(relation: "program.events") @method(name: "scheduledEvents")
-    pending_events: [Event!]! @with(relation: "program.events") @method(name: "pendingEvents")
+    taken_events: [Event!]!
+        @with(relation: "program.events")
+        @method(name: "takenEvents")
+    scheduled_events: [Event!]!
+        @with(relation: "program.events")
+        @method(name: "scheduledEvents")
+    pending_events: [Event!]!
+        @with(relation: "program.events")
+        @method(name: "pendingEvents")
     updated_at: DateTime
 }
 
@@ -71,17 +83,43 @@ input EventProgramUpdateInput {
 
 extend type Mutation @guard {
     createEventProgram(input: EventProgramInput!): EventProgram!
-        @field(resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@create")
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@create"
+        )
     updateEventProgram(id: ID!, input: EventProgramUpdateInput!): EventProgram!
-        @field(resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@update")
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@update"
+        )
     deleteEventProgram(id: ID!): Boolean!
-        @field(resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@delete")
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@delete"
+        )
 }
 
 extend type Query @guard {
     eventPrograms(
-        where: _ @whereConditions(columns: ["id", "uuid", "name", "slug", "is_active", "start_date", "end_date"])
-        orderBy: _ @orderBy(columns: ["id", "name", "start_date", "created_at", "updated_at"])
+        where: _
+            @whereConditions(
+                columns: [
+                    "id"
+                    "uuid"
+                    "name"
+                    "slug"
+                    "is_active"
+                    "start_date"
+                    "end_date"
+                ]
+            )
+        orderBy: _
+            @orderBy(
+                columns: [
+                    "id"
+                    "name"
+                    "start_date"
+                    "created_at"
+                    "updated_at"
+                ]
+            )
     ): [EventProgram!]!
         @paginate(
             model: "Kanvas\\Event\\Programs\\Models\\Program"
@@ -90,8 +128,24 @@ extend type Query @guard {
         )
     eventProgramProgress(
         where: _
-            @whereConditions(columns: ["id", "program_id", "people_id", "registered_count", "completes_on"])
-        orderBy: _ @orderBy(columns: ["id", "registered_count", "completes_on", "updated_at"])
+            @whereConditions(
+                columns: [
+                    "id"
+                    "program_id"
+                    "people_id"
+                    "registered_count"
+                    "completes_on"
+                ]
+            )
+        orderBy: _
+            @orderBy(
+                columns: [
+                    "id"
+                    "registered_count"
+                    "completes_on"
+                    "updated_at"
+                ]
+            )
     ): [EventProgramProgress!]!
         @paginate(
             model: "Kanvas\\Event\\Programs\\Models\\ProgramProgress"
