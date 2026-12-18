@@ -35,17 +35,6 @@ class CompanyWorkHoursTool implements ContextToolInterface
     #[Override]
     public function execute(array $params = []): array
     {
-        [$opensAt, $closesAt] = $this->hours->openCloseOn($this->now);
-        $nextOpen = $this->hours->nextOpenAfter($this->now);
-
-        return [
-            'status' => $this->hours->isOpenAt($this->now) ? 'work_hours' : 'after_hours',
-            'weekday' => $this->now->englishDayOfWeek,
-            'opens_at_local' => $opensAt?->format('H:i') ?? '',
-            'closes_at_local' => $closesAt?->format('H:i') ?? '',
-            'next_open_iso' => $nextOpen->toIso8601String(),
-            'next_open_human' => $nextOpen->format('l jS \\a\\t h:i A'),
-            'current_time' => $this->now->format('Y-m-d H:i:s'),
-        ];
+        return $this->hours->statusAt($this->now);
     }
 }

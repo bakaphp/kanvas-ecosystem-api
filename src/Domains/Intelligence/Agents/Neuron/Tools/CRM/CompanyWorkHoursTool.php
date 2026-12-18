@@ -36,20 +36,9 @@ class CompanyWorkHoursTool extends Tool
     public function __invoke(int $companies_id): array
     {
         $company = Companies::getById($companies_id);
-        $hours = new BusinessHours($company);
-        $now = Carbon::now($hours->timezone());
-
-        [$opensAt, $closesAt] = $hours->openCloseOn($now);
-        $nextOpen = $hours->nextOpenAfter($now);
 
         return [
-            'status' => $hours->isOpenAt($now) ? 'work_hours' : 'after_hours',
-            'weekday' => $now->dayName,
-            'opens_at_local' => $opensAt?->format('H:i') ?? '',
-            'closes_at_local' => $closesAt?->format('H:i') ?? '',
-            'next_open_iso' => $nextOpen->toIso8601String(),
-            'next_open_human' => $nextOpen->format('l jS \\a\\t h:i A'),
-            'current_time' => $now->format('Y-m-d H:i:s'),
+            ...new BusinessHours($company)->statusAt(Carbon::now()),
             'company_timezone' => $company->timezone,
         ];
     }

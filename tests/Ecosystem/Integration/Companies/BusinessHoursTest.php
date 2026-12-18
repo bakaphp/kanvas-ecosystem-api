@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ecosystem\Integration\Companies;
 
 use Carbon\Carbon;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\BusinessHours;
@@ -12,6 +13,10 @@ use Tests\TestCase;
 
 final class BusinessHoursTest extends TestCase
 {
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'ecosystem'];
+
     private Companies $company;
 
     protected function setUp(): void
@@ -84,6 +89,73 @@ final class BusinessHoursTest extends TestCase
 
         $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-10 19:00:00', 'America/New_York')));
         $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-10 07:59:00', 'America/New_York')));
+    }
+
+    public function testAShortWeeklyMapKeepsItsClosedDays(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'Monday' => '09:00 - 17:00',
+            'Sunday' => 'closed',
+        ]);
+
+        $hours = new BusinessHours($this->company);
+
+        // Sunday 2026-01-11 and Tuesday 2026-01-13 at noon in New York.
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-11 17:00:00', 'UTC')));
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-13 17:00:00', 'UTC')));
+        $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-12 17:00:00', 'UTC')));
+    }
+
+    public function testASettingWithNoHoursIsNoSchedule(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, ['timezone' => 'UTC']);
+
+        $hours = new BusinessHours($this->company);
+
+        $this->assertFalse($hours->hasSchedule());
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-07 17:00:00', 'UTC')));
+    }
+
+    public function testAWindowPastMidnightIsOpenOnBothSidesOfIt(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'opens_at_local' => '22:00',
+            'closes_at_local' => '02:00',
+        ]);
+
+        $hours = new BusinessHours($this->company);
+
+        $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-07 23:00:00', 'America/New_York')));
+        $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-08 01:30:00', 'America/New_York')));
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-07 12:00:00', 'America/New_York')));
+    }
+
+    public function testAWindowPastMidnightClosesOnTimeAfterTheClocksSpringForward(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'opens_at_local' => '22:00',
+            'closes_at_local' => '02:00',
+        ]);
+
+        $hours = new BusinessHours($this->company);
+
+        // New York skips 02:00 on Sunday 2026-03-08; Sunday night's window still ends Monday 02:00.
+        $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-03-09 01:30:00', 'America/New_York')));
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-03-09 02:30:00', 'America/New_York')));
+    }
+
+    public function testAnUnreadableTimeClosesTheDayInsteadOfThrowing(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'opens_at_local' => '09:00',
+            'closes_at_local' => '17:00 invalid-time',
+        ]);
+
+        $hours = new BusinessHours($this->company);
+
+        $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-07 12:00:00', 'America/New_York')));
+        $status = $hours->statusAt(Carbon::parse('2026-01-07 12:00:00', 'America/New_York'));
+        $this->assertSame('', $status['closes_at_local']);
     }
 
     public function testNoScheduleIsNeverOpen(): void

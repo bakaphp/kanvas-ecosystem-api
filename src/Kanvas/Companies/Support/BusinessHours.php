@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Companies\Support;
 
 use Carbon\Carbon;
+use Carbon\Exceptions\InvalidFormatException;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Yasumi\Yasumi;
@@ -44,7 +45,7 @@ final class BusinessHours
 
         if ($this->looksLikeWeeklyMap($hours)) {
             $this->weeklyHours = $hours;
-        } elseif ($hours !== []) {
+        } elseif (isset($hours['opens_at_local']) || isset($hours['closes_at_local'])) {
             $this->simpleHours = $hours;
         }
 
@@ -73,21 +74,31 @@ final class BusinessHours
         return $at->copy()->setTimezone($this->timezone);
     }
 
+    /**
+     * A window that closes at or before it opens ("22:00 - 02:00") runs past midnight, so the
+     * previous day's window is asked too. A day's holiday and working-day rules follow the day the
+     * window opened.
+     */
     public function isOpenAt(Carbon $at, bool $honourHolidays = true): bool
     {
         $local = $this->local($at);
 
-        if ($honourHolidays && $this->holidayOn($local)['is_observed_holiday']) {
-            return false;
+        foreach ([$local, $local->copy()->subDay()] as $day) {
+            if (! $this->isWorkingDay($day) || ($honourHolidays && $this->holidayOn($day)['is_observed_holiday'])) {
+                continue;
+            }
+
+            [$opensAt, $closesAt] = $this->openCloseOn($day);
+            if ($opensAt === null || $closesAt === null) {
+                continue;
+            }
+
+            if ($local->gte($opensAt) && $local->lte($closesAt)) {
+                return true;
+            }
         }
 
-        if (! $this->isWorkingDay($local)) {
-            return false;
-        }
-
-        [$opensAt, $closesAt] = $this->openCloseOn($local);
-
-        return $opensAt !== null && $closesAt !== null && $local->between($opensAt, $closesAt, true);
+        return false;
     }
 
     /**
@@ -98,10 +109,11 @@ final class BusinessHours
         $local = $this->local($at);
 
         if ($this->simpleHours !== null) {
-            return [
-                $this->makeTime($local, (string) ($this->simpleHours['opens_at_local'] ?? '09:00:00')),
-                $this->makeTime($local, (string) ($this->simpleHours['closes_at_local'] ?? '21:00:00')),
-            ];
+            return $this->window(
+                $local,
+                (string) ($this->simpleHours['opens_at_local'] ?? '09:00:00'),
+                (string) ($this->simpleHours['closes_at_local'] ?? '21:00:00'),
+            );
         }
 
         if ($this->weeklyHours === null) {
@@ -116,12 +128,32 @@ final class BusinessHours
 
         [$open, $close] = array_map('trim', explode('-', $hours, 2));
 
-        return [$this->makeTime($local, $open), $this->makeTime($local, $close)];
+        return $this->window($local, $open, $close);
     }
 
     /**
+     * A close at or before the open ("22:00 - 02:00") is on the next date. It is parsed on that
+     * date, not shifted a day after parsing: on a spring-forward night 02:00 reads as 03:00, and a
+     * shifted 03:00 would keep the next night open an hour late.
+     *
+     * @return array{0: Carbon|null, 1: Carbon|null}
+     */
+    private function window(Carbon $local, string $open, string $close): array
+    {
+        $opensAt = $this->makeTime($local, $open);
+        $closesAt = $this->makeTime($local, $close);
+
+        if ($opensAt !== null && $closesAt !== null && $closesAt->lte($opensAt)) {
+            $closesAt = $this->makeTime($local->copy()->addDay(), $close);
+        }
+
+        return [$opensAt, $closesAt];
+    }
+
+    /**
+     * `is_observed_holiday` means the company is closed for it.
+     *
      * @return array{is_holiday: bool, is_observed_holiday: bool, holiday_name: string|null}
-     *                                                                                      `is_observed_holiday` means the company is closed for it
      */
     public function holidayOn(Carbon $at): array
     {
@@ -155,8 +187,7 @@ final class BusinessHours
         $local = $this->local($at);
         [$todayOpen, $todayClose] = $this->openCloseOn($local);
 
-        if (! $this->holidayOn($local)['is_observed_holiday']
-            && $this->isWorkingDay($local)
+        if ($this->isOpenDay($local)
             && $todayOpen !== null
             && $todayClose !== null
             && $local->lt($todayOpen)) {
@@ -166,7 +197,7 @@ final class BusinessHours
         $cursor = $local->copy()->addDay();
 
         for ($i = 0; $i < 14; $i++) {
-            if (! $this->holidayOn($cursor)['is_observed_holiday'] && $this->isWorkingDay($cursor)) {
+            if ($this->isOpenDay($cursor)) {
                 [$open, $close] = $this->openCloseOn($cursor);
 
                 if ($open !== null && $close !== null) {
@@ -178,6 +209,33 @@ final class BusinessHours
         }
 
         return $local;
+    }
+
+    /**
+     * What the work-hours tools tell an agent about `$now`.
+     *
+     * @return array{status: string, weekday: string, opens_at_local: string, closes_at_local: string, next_open_iso: string, next_open_human: string, current_time: string}
+     */
+    public function statusAt(Carbon $now): array
+    {
+        $local = $this->local($now);
+        [$opensAt, $closesAt] = $this->openCloseOn($local);
+        $nextOpen = $this->nextOpenAfter($local);
+
+        return [
+            'status' => $this->isOpenAt($local) ? 'work_hours' : 'after_hours',
+            'weekday' => $local->englishDayOfWeek,
+            'opens_at_local' => $opensAt?->format('H:i') ?? '',
+            'closes_at_local' => $closesAt?->format('H:i') ?? '',
+            'next_open_iso' => $nextOpen->toIso8601String(),
+            'next_open_human' => $nextOpen->format('l jS \\a\\t h:i A'),
+            'current_time' => $local->format('Y-m-d H:i:s'),
+        ];
+    }
+
+    private function isOpenDay(Carbon $local): bool
+    {
+        return $this->isWorkingDay($local) && ! $this->holidayOn($local)['is_observed_holiday'];
     }
 
     private function isWorkingDay(Carbon $local): bool
@@ -214,13 +272,15 @@ final class BusinessHours
     {
         $keys = array_map(fn (mixed $key): string => $this->normalizeDayName((string) $key), array_keys($hours));
 
-        return count(array_intersect($keys, self::DAY_NAMES)) >= 4;
+        return array_intersect($keys, self::DAY_NAMES) !== [];
     }
 
     /**
-     * Settings carry "09:00", "9:00 AM" and "08:00:00" alike; a bare hour ("9") reads as 9:00.
+     * Settings carry "09:00", "9:00 AM" and "08:00:00" alike; a bare hour ("9") reads as 9:00. A
+     * time that cannot be read leaves that day without a window (closed) rather than throwing into
+     * the agents' tools and the dashboard.
      */
-    private function makeTime(Carbon $local, string $time): Carbon
+    private function makeTime(Carbon $local, string $time): ?Carbon
     {
         $time = trim($time);
         $time = match (true) {
@@ -229,6 +289,10 @@ final class BusinessHours
             default => $time,
         };
 
-        return Carbon::parse($local->format('Y-m-d') . ' ' . $time, $this->timezone);
+        try {
+            return Carbon::parse($local->format('Y-m-d') . ' ' . $time, $this->timezone);
+        } catch (InvalidFormatException) {
+            return null;
+        }
     }
 }
