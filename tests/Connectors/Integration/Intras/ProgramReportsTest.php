@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
 use Kanvas\Analytics\Reporting\Jobs\RefreshReportRowsJob;
+use Kanvas\Analytics\Reporting\Services\ReportQueryService;
 use Kanvas\Analytics\Reporting\Services\ReportRefreshService;
 use Kanvas\Analytics\Reporting\Services\ReportSchemaService;
 use Kanvas\Apps\Models\Apps;
@@ -159,6 +160,24 @@ final class ProgramReportsTest extends TestCase
 
         $this->assertSame([$this->program->name], json_decode((string) $version->programas, true));
         $this->assertSame([$this->program->name], json_decode((string) $registration->programas, true));
+    }
+
+    public function test_a_registration_still_answers_the_columns_live_clients_select(): void
+    {
+        $definition = new InscripcionDefinition($this->apps->getId());
+        $this->refresh(new EjecutivoDefinition($this->apps->getId()), $this->person->getId());
+        $this->refresh($definition, $this->registration->getId());
+
+        $rows = new ReportQueryService()->search(
+            $definition,
+            $this->apps,
+            $this->company,
+            select: ['inscripcion_id', 'programa', 'programa_completado', 'programas'],
+            limit: 1
+        );
+
+        $this->assertArrayHasKey('programa', $rows[0]);
+        $this->assertArrayHasKey('programa_completado', $rows[0]);
     }
 
     public function test_a_person_lists_the_programs_they_have_started(): void

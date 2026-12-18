@@ -134,6 +134,10 @@ class InscripcionDefinition implements RefreshableReportInterface
             // The programs the event belongs to. Whether this person completed one is a question
             // for `programa_avance`, not for a single registration.
             ReportColumn::jsonArray('programas', 'CHAR(255)', 'Programas'),
+            // @deprecated Nothing fills these two any more. They stay declared because clients still
+            // select and filter on them, and an undeclared column is an error, not a null.
+            ReportColumn::string('programa', 128, 'Programa'),
+            ReportColumn::boolean('programa_completado', 'Programa completado'),
             ReportColumn::string('estatus_version', 64, 'Estatus de la versión', indexed: true),
             ReportColumn::string('idioma', 64, 'Idioma'),
 
@@ -516,6 +520,8 @@ class InscripcionDefinition implements RefreshableReportInterface
             'area_evento' => $row->area_evento,
             'aliado' => $versionFields['aliado'] ?? null,
             'programas' => $programs,
+            'programa' => $registrationFields['programa'] ?? null,
+            'programa_completado' => $this->flag($registrationFields['programa_completado'] ?? null),
             'estatus_version' => $row->estatus_version,
             'idioma' => $versionFields['idioma'] ?? null,
 
