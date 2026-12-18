@@ -79,12 +79,12 @@ class PushLeadAction
             $people->set(CustomFieldEnum::RESPONDIO_CONTACT_ID->value, $contactId);
         }
 
-        // Before anything else is written: an inbox only lists open conversations, and this is the
-        // call that tells a contact still being created apart from one that is ready.
-        $this->openConversation();
+        // The first call that answers 449 while the contact is still being created.
+        $contact = $this->client()->getContact($this->identifier());
 
         $response['follow_up'] = [
-            'lifecycle' => $this->applyLifecycleStage(),
+            'conversation' => $this->openConversation($contact),
+            'lifecycle' => $this->applyLifecycleStage($contact),
             'tags' => $this->pushTags(),
             'notes' => $this->pushNotes(),
         ];
@@ -104,24 +104,36 @@ class PushLeadAction
         );
     }
 
-    protected function openConversation(): void
+    /**
+     * An inbox only lists open conversations. A retry finds the one it opened last time still open,
+     * and Respond.io refuses to open it again, so an open conversation is left alone. Any other
+     * refusal is reported in the run's result and the stage, tags and notes still go out.
+     */
+    protected function openConversation(array $contact): string
     {
+        if (($contact['status'] ?? null) === 'open') {
+            return 'already_open';
+        }
+
         try {
             $this->client()->updateConversationStatus($this->identifier(), 'open');
         } catch (ValidationException $e) {
-            if ($e instanceof ContactNotReadyException || ! str_contains($e->getMessage(), 'already pending')) {
+            if ($e instanceof ContactNotReadyException) {
                 throw $e;
             }
+
+            return 'refused: ' . $e->getMessage();
         }
+
+        return 'opened';
     }
 
     /**
      * A contact made through the API has no lifecycle stage, and the inbox's stage lists leave it
      * out. One already in a stage keeps it: a returning customer is not a new lead again.
      */
-    protected function applyLifecycleStage(): ?string
+    protected function applyLifecycleStage(array $contact): ?string
     {
-        $contact = $this->client()->getContact($this->identifier());
         $current = Str::trimToNull((string) ($contact['lifecycle'] ?? ''));
 
         if ($current !== null) {
