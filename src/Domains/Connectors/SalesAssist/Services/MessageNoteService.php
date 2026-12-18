@@ -50,10 +50,12 @@ class MessageNoteService
                 $data['status'],
                 $parentEngagement->entity_uuid
             );
-            $cardText = new MessageNotificationTextService($currentEngagement ?: $parentEngagement)->cardText();
         } catch (Throwable) {
             return null;
         }
+
+        // Outside the try: a card that fails to render is a failed push, not an empty note.
+        $cardText = new MessageNotificationTextService($currentEngagement ?: $parentEngagement)->cardText();
 
         return Str::trimToNull($cardText . ' ' . $linkPreview);
     }

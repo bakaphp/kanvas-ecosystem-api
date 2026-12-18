@@ -143,7 +143,13 @@ class PushLeadNotesActivity extends KanvasActivity
         }
 
         // Plain agent notes and unwired verbs have no engagement to render, so their raw content goes.
-        $note = new MessageNoteService($message)->crmNote($lead) ?? $this->extractNoteContent($message);
+        try {
+            $note = new MessageNoteService($message)->crmNote($lead);
+        } catch (Throwable) {
+            $note = null;
+        }
+
+        $note ??= $this->extractNoteContent($message);
 
         $result = $this->pushNote($lead, $note, $verb !== '' ? $verb : 'raw');
         if ($tradeIn !== null) {

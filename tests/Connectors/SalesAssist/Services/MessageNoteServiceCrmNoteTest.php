@@ -17,6 +17,7 @@ use Kanvas\Social\Messages\Models\AppModuleMessage;
 use Kanvas\Social\Messages\Models\Message;
 use Tests\TestCase;
 use Tests\Traits\BuildsSalesAppFixtures;
+use Throwable;
 
 /**
  * The one note Elead, VinSolutions, DriveCentric and Reynolds push for an engagement message. A blank
@@ -104,7 +105,18 @@ final class MessageNoteServiceCrmNoteTest extends TestCase
         );
     }
 
-    private function message(array $attributes = []): Message
+    public function testACardThatFailsToRenderFailsThePush(): void
+    {
+        // Not linked to the lead, so the card has no contact to render.
+        $message = $this->message(linkedToLead: false);
+        $this->engagementFor($message, template: "'Trade walk submitted'");
+
+        $this->expectException(Throwable::class);
+
+        new MessageNoteService($message)->crmNote($this->lead);
+    }
+
+    private function message(array $attributes = [], bool $linkedToLead = true): Message
     {
         $link = $attributes['link'] ?? null;
         unset($attributes['link']);
@@ -120,6 +132,10 @@ final class MessageNoteServiceCrmNoteTest extends TestCase
             ]),
             ...$attributes,
         ]);
+
+        if (! $linkedToLead) {
+            return $message;
+        }
 
         AppModuleMessage::create([
             'message_id' => $message->getId(),
