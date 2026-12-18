@@ -103,7 +103,6 @@ class BuildAssistedSalesAttributionAction
             // The id: a model under an app key with no branch widens to every company.
             ->fromCompany($this->company->getId())
             ->notDeleted()
-            ->notTest()
             ->whereBetween(
                 $this->population->dateColumn(),
                 [$this->request->from->copy()->utc(), $this->request->to->copy()->utc()],

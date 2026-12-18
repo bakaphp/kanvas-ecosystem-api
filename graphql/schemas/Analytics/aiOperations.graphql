@@ -1,6 +1,6 @@
 """
 Sales AI Performance dashboard. Every range is whole days (`from` 00:00 to `to` 23:59:59) on the
-company's clock, or on `timezone`. Test leads (`Lead.is_test`) never count anywhere.
+company's clock, or on `timezone`.
 """
 enum AttributionPopulation {
     "Leads closed as sold in the range (by closed_at, stamped since 2026-10-23)."
@@ -241,9 +241,7 @@ type AiSourceRow {
     ai_appointments: Int!
 }
 
-type AiTestAndUnassigned {
-    "Test leads created in the range. They are left out of every other number."
-    test_leads: Int!
+type AiUnassigned {
     "Worked leads with no owner."
     unassigned_owner: Int!
     "Worked leads with no source."
@@ -265,7 +263,7 @@ type AiOperationsOverview {
     assisted_sales: AiAssistedSales!
     reps: [AiRepRow!]!
     by_source: [AiSourceRow!]!
-    test_and_unassigned: AiTestAndUnassigned!
+    unassigned: AiUnassigned!
     "Plain-language limits of this range's numbers."
     caveats: [String!]!
 }
@@ -279,7 +277,6 @@ enum AiOperationsMetric {
     AI_APPOINTMENTS
     HANDOFFS
     ASSISTED_SALES
-    TEST_LEADS
 }
 
 enum AiOperationsSegment {

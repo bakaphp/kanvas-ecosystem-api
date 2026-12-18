@@ -35,9 +35,7 @@ use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
  * cross-connection join.
  *
  * A message reaches its lead through the `app_module_message` row that names it, or else through
- * the person, where the person's lead open at the time wins. The lead is picked among all of the
- * company's, test leads included, and the row carries `is_test`: filtering first would hand a test
- * lead's activity to a sibling lead.
+ * the person, where the person's lead open at the time wins.
  *
  * A source row that stopped counting (a deleted message, an event no longer on a lead) is written
  * with no lead and no rep, which takes it out of every number without a delete.
@@ -70,7 +68,6 @@ final class LeadActivityRows
         'leads_owner_id',
         'leads_sources_id',
         'leads_status_id',
-        'is_test',
         'is_deleted',
         'created_at',
         'closed_at',
@@ -204,7 +201,7 @@ final class LeadActivityRows
 
     /**
      * Everything a changed lead touches: its own two rows, and the rows already written for it when
-     * the owner, source, person or test flag they copied is no longer the lead's.
+     * the owner, source or person they copied is no longer the lead's.
      *
      * @param list<int> $leadIds
      *
@@ -218,7 +215,7 @@ final class LeadActivityRows
         $onFile = LeadActivityDefinition::query($this->app, $this->company)
             ->whereIn('lead_id', $leadIds)
             ->distinct()
-            ->get(['lead_id', 'kind', 'people_id', 'owner_id', 'source_id', 'is_test']);
+            ->get(['lead_id', 'kind', 'people_id', 'owner_id', 'source_id']);
 
         $sold = array_keys(array_filter($leads, $this->isSold(...)));
         $hadSoldRow = $onFile->where('kind', LeadActivityKindEnum::LEAD_SOLD->value)->pluck('lead_id')->all();
@@ -232,8 +229,7 @@ final class LeadActivityRows
                 return $lead !== null
                     && (int) $row->people_id === (int) $lead->people_id
                     && (int) $row->owner_id === (int) $lead->leads_owner_id
-                    && (int) $row->source_id === (int) $lead->leads_sources_id
-                    && (int) $row->is_test === (int) $lead->is_test;
+                    && (int) $row->source_id === (int) $lead->leads_sources_id;
             })
             ->pluck('lead_id')
             ->unique()
@@ -679,7 +675,6 @@ final class LeadActivityRows
             'people_id' => $lead !== null ? (int) $lead->people_id : null,
             'owner_id' => $lead !== null ? (int) $lead->leads_owner_id : null,
             'source_id' => $lead !== null ? (int) $lead->leads_sources_id : null,
-            'is_test' => $lead !== null ? (int) $lead->is_test : null,
         ];
     }
 

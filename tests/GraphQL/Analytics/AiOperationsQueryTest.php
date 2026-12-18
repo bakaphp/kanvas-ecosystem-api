@@ -91,7 +91,7 @@ final class AiOperationsQueryTest extends TestCase
                         success_rate { value reason } ai_appointments
                     }
                     by_source { source { id } name incoming worked engaged handoffs ai_appointments }
-                    test_and_unassigned { test_leads unassigned_owner unassigned_source }
+                    unassigned { unassigned_owner unassigned_source }
                     caveats
                 }
             }', 'aiOperationsOverview')

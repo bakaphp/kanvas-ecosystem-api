@@ -18,10 +18,9 @@ use Override;
  * One row per thing that happened on a lead, so the Sales AI Performance dashboard counts instead
  * of folding messages, leads, deliveries, events and handoffs from four databases on every request.
  *
- * Every lead-scoped number filters `is_test = 0`: a row whose lead is unknown, deleted or a test
- * carries no `is_test = 0`, so it drops out on that one predicate. The rep columns are the
- * exception. They follow the leaderboard's credit (`rep_id`), which does not go through the row's
- * lead.
+ * Every lead-scoped number counts rows that have a lead: a row whose lead is unknown or deleted
+ * carries none, so it drops out on that one predicate. The rep columns are the exception. They
+ * follow the leaderboard's credit (`rep_id`), which does not go through the row's lead.
  */
 final class LeadActivityDefinition implements WindowedReportInterface
 {
@@ -90,7 +89,6 @@ final class LeadActivityDefinition implements WindowedReportInterface
             new ReportColumn(name: 'people_id', type: 'bigint', label: 'The person'),
             ReportColumn::integer('owner_id', 'The lead owner (user id); 0 is unassigned'),
             ReportColumn::integer('source_id', 'The lead source; 0 is unassigned'),
-            ReportColumn::boolean('is_test', 'The lead is a test lead'),
             ReportColumn::integer('rep_id', 'Message rows: the rep (user id) the message counts for'),
             ReportColumn::integer(
                 'response_seconds',

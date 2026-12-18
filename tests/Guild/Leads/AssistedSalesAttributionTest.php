@@ -309,10 +309,9 @@ class AssistedSalesAttributionTest extends TestCase
         $this->assertSame(0, $this->attribution()['sold']);
     }
 
-    public function testRowsArePagedAndTestLeadsLeftOut(): void
+    public function testRowsArePaged(): void
     {
         $sold = [$this->soldLead(), $this->soldLead(), $this->soldLead()];
-        Lead::query()->whereKey($this->soldLead()->getId())->update(['is_test' => true]);
 
         $page = new BuildAssistedSalesAttributionAction(
             app: $this->kanvasApp,

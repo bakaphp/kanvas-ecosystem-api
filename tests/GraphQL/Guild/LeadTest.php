@@ -952,47 +952,6 @@ class LeadTest extends TestCase
             ]);
     }
 
-    public function testMarkLeadAsTest(): void
-    {
-        $branch = auth()->user()->getCurrentBranch();
-
-        $leadId = $this->graphQL('
-            mutation($input: LeadInput!) {
-                createLead(input: $input) {
-                    id
-                    is_test
-                }
-            }
-        ', [
-            'input' => [
-                'branch_id' => $branch->getId(),
-                'title' => fake()->title(),
-                'pipeline_stage_id' => 0,
-                'people' => [
-                    'firstname' => fake()->firstName(),
-                    'lastname' => fake()->lastName(),
-                    'custom_fields' => [],
-                ],
-                'custom_fields' => [],
-            ],
-        ])->assertJsonPath('data.createLead.is_test', false)
-            ->json('data.createLead.id');
-
-        $this->graphQL('
-            mutation($id: ID!, $isTest: Boolean!) {
-                markLeadAsTest(id: $id, is_test: $isTest) {
-                    id
-                    is_test
-                }
-            }
-        ', [
-            'id' => $leadId,
-            'isTest' => true,
-        ])->assertJsonPath('data.markLeadAsTest.is_test', true);
-
-        $this->assertFalse(Lead::query()->whereKey($leadId)->notTest()->exists());
-    }
-
     public function testDashboard()
     {
         $this->graphQL('

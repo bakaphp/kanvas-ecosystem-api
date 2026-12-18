@@ -73,8 +73,8 @@ final class LeadActivityDefinitionTest extends TestCase
         $this->assertSame('2026-12-15 15:00:00', $row->occurred_at);
         $this->assertSame('2026-12-15 14:00:00', $row->lead_created_at);
         $this->assertEquals(
-            [$lead->getId(), $lead->people_id, $this->rep->getId(), 0, 0],
-            [$row->lead_id, $row->people_id, $row->owner_id, $row->source_id, $row->is_test]
+            [$lead->getId(), $lead->people_id, $this->rep->getId(), 0],
+            [$row->lead_id, $row->people_id, $row->owner_id, $row->source_id]
         );
         $this->assertSame('email', $row->channel);
         $this->assertEquals([1, 1, 1, 0, 0], $this->outcome($row));
@@ -123,25 +123,6 @@ final class LeadActivityDefinitionTest extends TestCase
         $this->assertSame($older->getId(), $leadOf($linked), 'the link names the lead, whatever came later');
     }
 
-    public function testAMessageOnATestLeadIsMarkedAndNeverHandedToASiblingLead(): void
-    {
-        $real = $this->lead('2026-11-20 14:00:00');
-        $test = $this->lead('2026-12-15 14:00:00');
-        Lead::query()->whereKey($test->getId())->update(['is_test' => true, 'people_id' => $real->people_id]);
-
-        $send = $this->send(
-            $real,
-            $this->sms,
-            '2026-12-16 15:00:00',
-            linked: false
-        );
-
-        $this->fillLeadActivity($this->kanvasApp, $this->company);
-
-        $row = $this->activityRow(LeadActivityKindEnum::AI_MESSAGE, $send->getId());
-        $this->assertEquals([$test->getId(), 1], [$row->lead_id, $row->is_test]);
-    }
-
     public function testAMessageThatMatchesNoLeadOfTheCompanyKeepsARowWithNoLead(): void
     {
         $lead = $this->lead('2026-12-15 14:00:00');
@@ -162,8 +143,7 @@ final class LeadActivityDefinitionTest extends TestCase
 
         foreach ([$onDeletedLead, $linkedAcrossCompanies] as $message) {
             $row = $this->activityRow(LeadActivityKindEnum::AI_MESSAGE, $message->getId());
-            $this->assertNull($row->lead_id);
-            $this->assertNull($row->is_test, 'no is_test = 0, so no lead-scoped number counts it');
+            $this->assertNull($row->lead_id, 'no lead, so no lead-scoped number counts it');
         }
     }
 
@@ -185,7 +165,6 @@ final class LeadActivityDefinitionTest extends TestCase
         $row = $this->activityRow(LeadActivityKindEnum::AI_MESSAGE, $send->getId());
         $this->assertSame('ai_message', $row->kind);
         $this->assertNull($row->lead_id);
-        $this->assertNull($row->is_test);
         $this->assertNull($row->rep_id);
         $this->assertNull($row->channel);
     }
@@ -263,8 +242,6 @@ final class LeadActivityDefinitionTest extends TestCase
     public function testAppointmentsHandoffsAndLeadsEachGetTheirRow(): void
     {
         $lead = $this->lead('2026-12-15 14:00:00');
-        $testLead = $this->lead('2026-12-15 14:00:00');
-        Lead::query()->whereKey($testLead->getId())->update(['is_test' => true]);
 
         $eventId = $this->aiBooking($lead, '2026-12-18 16:00:00');
         $first = $this->handoff($lead, '2026-12-17 12:00:00', reason: 'price_disclosure');
@@ -274,7 +251,7 @@ final class LeadActivityDefinitionTest extends TestCase
 
         $row = $this->activityRow(LeadActivityKindEnum::AI_APPOINTMENT, $eventId);
         $this->assertSame('2026-12-18 16:00:00', $row->occurred_at);
-        $this->assertEquals([$lead->getId(), 0, 1], [$row->lead_id, $row->is_test, $row->during_hours]);
+        $this->assertEquals([$lead->getId(), 1], [$row->lead_id, $row->during_hours]);
 
         $row = $this->activityRow(LeadActivityKindEnum::HANDOFF, $first);
         $this->assertSame('2026-12-17 12:00:00', $row->occurred_at);
@@ -286,8 +263,7 @@ final class LeadActivityDefinitionTest extends TestCase
 
         $row = $this->activityRow(LeadActivityKindEnum::LEAD_CREATED, $lead->getId());
         $this->assertSame('2026-12-15 14:00:00', $row->occurred_at);
-        $this->assertEquals([$lead->getId(), $this->rep->getId(), 0], [$row->lead_id, $row->owner_id, $row->is_test]);
-        $this->assertEquals(1, $this->activityRow(LeadActivityKindEnum::LEAD_CREATED, $testLead->getId())->is_test);
+        $this->assertEquals([$lead->getId(), $this->rep->getId()], [$row->lead_id, $row->owner_id]);
     }
 
     public function testASoldLeadGetsARowThatSaysWhetherTheAiTalkedToIt(): void

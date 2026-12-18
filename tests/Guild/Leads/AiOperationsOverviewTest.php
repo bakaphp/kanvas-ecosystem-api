@@ -100,7 +100,6 @@ final class AiOperationsOverviewTest extends TestCase
         $this->assertSame(1, $overview['ai_appointments']['total']['value']);
         $this->assertSame(1, $overview['assisted_sales']['count']);
         $this->assertNull($overview['assisted_sales']['gross']['value']);
-        $this->assertSame(1, $overview['test_and_unassigned']['test_leads']);
     }
 
     public function testRepRowsAndSourcesFollowTheLeadsOwnerAndSource(): void
@@ -114,7 +113,7 @@ final class AiOperationsOverviewTest extends TestCase
         $this->assertSame(
             [6, 0, 4],
             [$row['ai_sent'], $row['rep_sent'], $row['replies']],
-            'the message columns follow the leaderboard: E\'s bounced send counts, the test lead\'s does not'
+            'the message columns follow the leaderboard: E\'s bounced send counts'
         );
         $this->assertNull($row['success_rate']['value']);
 
@@ -123,7 +122,7 @@ final class AiOperationsOverviewTest extends TestCase
         $this->assertSame(4, $unassigned['worked']);
     }
 
-    public function testAnotherCompanysLeadsAndTestLeadsNeverCount(): void
+    public function testAnotherCompanysLeadsNeverCount(): void
     {
         $other = Companies::factory()->create(['users_id' => $this->rep->getId()]);
         $other->associateApp($this->kanvasApp);
@@ -134,7 +133,6 @@ final class AiOperationsOverviewTest extends TestCase
         $worked = $this->cohorts()->worked();
 
         $this->assertArrayNotHasKey($theirs->getId(), $worked);
-        $this->assertArrayNotHasKey($this->leads['G']->getId(), $worked, 'G is a test lead');
         $this->assertCount(4, $worked);
     }
 
@@ -150,14 +148,12 @@ final class AiOperationsOverviewTest extends TestCase
 
         try {
             $worked = $this->cohorts()->worked();
-            $tests = $this->cohorts()->testLeads();
         } finally {
             app()->forgetInstance(AppKey::class);
         }
 
         $this->assertArrayNotHasKey($theirs->getId(), $worked);
         $this->assertCount(4, $worked);
-        $this->assertCount(1, $tests);
     }
 
     public function testADrillDownNeverListsOrPreviewsAnotherCompanysActivity(): void
@@ -187,18 +183,6 @@ final class AiOperationsOverviewTest extends TestCase
         $previewIds = array_map(fn (array $row) => $row['last_message']['id'] ?? null, $page['data']);
         $this->assertNotContains($theirs->getId(), $leadIds);
         $this->assertNotContains($foreign->getId(), $previewIds);
-    }
-
-    public function testAnUnlinkedSendOnATestLeadIsNotHandedToThePersonsOlderLead(): void
-    {
-        $real = $this->lead('2026-11-20 14:00:00');
-        $test = $this->lead('2026-12-15 14:00:00');
-        Lead::query()->whereKey($test->getId())->update(['is_test' => true, 'people_id' => $real->people_id]);
-        $test->refresh();
-
-        $this->send($test, $this->sms, '2026-12-16 15:00:00', linked: false);
-
-        $this->assertArrayNotHasKey($real->getId(), $this->cohorts()->worked());
     }
 
     public function testTheOwnerFilterNarrowsEveryNumber(): void
@@ -288,12 +272,11 @@ final class AiOperationsOverviewTest extends TestCase
             'is_default' => 0,
         ]);
 
-        foreach (['A', 'B', 'D', 'F', 'G'] as $name) {
+        foreach (['A', 'B', 'D', 'F'] as $name) {
             $this->leads[$name] = $this->lead('2026-12-15 14:00:00');
         }
         $this->leads['C'] = $this->lead('2026-11-01 14:00:00');
         $this->leads['E'] = $this->lead('2026-11-01 14:00:00');
-        Lead::query()->whereKey($this->leads['G']->getId())->update(['is_test' => true]);
 
         $this->delivered($this->send($this->leads['A'], $this->email, '2026-12-15 15:00:00'), opened: true);
         $this->send($this->leads['A'], $this->email, '2026-12-16 15:00:00', reply: 'Is it still available?');
@@ -310,8 +293,6 @@ final class AiOperationsOverviewTest extends TestCase
         $this->send($this->leads['F'], $this->sms, '2026-12-16 15:00:00');
         $this->delivered($this->send($this->leads['F'], $this->email, '2026-12-17 15:00:00'), opened: false);
         $this->send($this->leads['F'], $this->sms, '2026-12-18 23:30:00', reply: 'Friday works');
-
-        $this->send($this->leads['G'], $this->sms, '2026-12-16 15:00:00');
 
         $this->handoff($this->leads['C'], '2026-12-17 12:00:00');
         $this->handoff($this->leads['F'], '2026-12-18 12:00:00');

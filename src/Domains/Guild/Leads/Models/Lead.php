@@ -276,15 +276,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     }
 
     /**
-     * A lead created in this request has no `is_test` attribute until it is re-read, and the
-     * GraphQL field is non-null.
-     */
-    public function getIsTestAttribute(mixed $value): bool
-    {
-        return (bool) $value;
-    }
-
-    /**
      * Cast id to string for cross-database relationships where entity_id is char(50).
      * Without this, Eloquent sends integer bindings against a char column,
      * which prevents MySQL from using indexes (full table scan on 400k rows).
@@ -417,11 +408,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function isOpen(): bool
     {
         return $this->hasOpenLeadStatus();
-    }
-
-    public function scopeNotTest(Builder $query): Builder
-    {
-        return $query->where('leads.is_test', false);
     }
 
     public function scopeIsOpen(Builder $query, CompanyInterface|CompanyScope|null $company = null): Builder

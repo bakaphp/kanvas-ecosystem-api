@@ -329,21 +329,12 @@ class BuildEngagementLeaderboardAction
      */
     private function appointmentsByOwner(): array
     {
-        // Leads are on `crm` and events on `event`: the few test leads are read first, not joined.
-        $testLeadIds = Lead::query()
-            ->where('apps_id', $this->app->getId())
-            ->whereIn('companies_id', CompanyScope::companyIdsOf($this->company))
-            ->where('is_test', true)
-            ->pluck('id')
-            ->all();
-
         $rows = Event::query()
             ->where('apps_id', $this->app->getId())
             ->whereIn('companies_id', CompanyScope::companyIdsOf($this->company))
             ->where('is_deleted', 0)
             ->whereBetween('created_at', $this->range())
             ->where('resources_type', Lead::class)
-            ->when($testLeadIds !== [], fn (Builder $q) => $q->whereNotIn('resources_id', $testLeadIds))
             ->whereNotNull('users_id')
             ->groupBy('users_id')
             ->select(['users_id', DB::raw('COUNT(*) as aggregate_count')])

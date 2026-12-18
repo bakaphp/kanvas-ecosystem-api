@@ -72,7 +72,6 @@ final class RepCredit
                 ->where('apps_id', $this->app->getId())
                 ->whereIn('companies_id', CompanyScope::companyIdsOf($this->company))
                 ->where('is_deleted', 0)
-                ->notTest()
                 ->whereNotNull('leads_owner_id')
                 ->orderBy('id')
                 ->get(['people_id', 'leads_owner_id']);

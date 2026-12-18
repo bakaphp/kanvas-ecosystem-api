@@ -26,8 +26,8 @@ use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
  * number is as current as the table's last fill.
  *
  * A lead is worked when the AI sent it at least one message in the range that did not end in a
- * terminal failure (failed, or a bounce). Test leads, and leads outside the owner / source filter,
- * are never in any set.
+ * terminal failure (failed, or a bounce). Leads outside the owner / source filter are never in any
+ * set.
  */
 final class AiOperationsCohorts
 {
@@ -301,14 +301,6 @@ final class AiOperationsCohorts
     }
 
     /**
-     * @return array<int, Carbon>
-     */
-    public function testLeads(): array
-    {
-        return $this->datedLeads($this->inRange(LeadActivityKindEnum::LEAD_CREATED, test: true));
-    }
-
-    /**
      * The rep message columns, by the leaderboard's credit (RepCredit), so they are company-wide:
      * the owner and source filters do not narrow them.
      *
@@ -363,20 +355,20 @@ final class AiOperationsCohorts
     }
 
     /**
-     * Rows of one kind on the leads in scope. `is_test = 0` is also what leaves out a row with no lead.
+     * Rows of one kind on the leads in scope. A row whose source stopped counting has no lead.
      */
-    private function rows(LeadActivityKindEnum $kind, bool $test = false): Builder
+    private function rows(LeadActivityKindEnum $kind): Builder
     {
         return LeadActivityDefinition::query($this->app, $this->company)
             ->where('kind', $kind->value)
-            ->where('is_test', (int) $test)
+            ->whereNotNull('lead_id')
             ->when($this->ownerId !== null, fn (Builder $q) => $q->where('owner_id', $this->ownerId))
             ->when($this->sourceId !== null, fn (Builder $q) => $q->where('source_id', $this->sourceId));
     }
 
-    private function inRange(LeadActivityKindEnum $kind, bool $test = false): Builder
+    private function inRange(LeadActivityKindEnum $kind): Builder
     {
-        return $this->rows($kind, $test)->whereBetween('occurred_at', $this->range());
+        return $this->rows($kind)->whereBetween('occurred_at', $this->range());
     }
 
     /**

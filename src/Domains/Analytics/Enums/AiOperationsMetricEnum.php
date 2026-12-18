@@ -13,5 +13,4 @@ enum AiOperationsMetricEnum: string
     case AI_APPOINTMENTS = 'AI_APPOINTMENTS';
     case HANDOFFS = 'HANDOFFS';
     case ASSISTED_SALES = 'ASSISTED_SALES';
-    case TEST_LEADS = 'TEST_LEADS';
 }

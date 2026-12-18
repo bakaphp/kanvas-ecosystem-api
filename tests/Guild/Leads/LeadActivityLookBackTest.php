@@ -133,12 +133,6 @@ final class LeadActivityLookBackTest extends TestCase
             $newOwner->getId(),
             $this->activityRow(LeadActivityKindEnum::LEAD_CREATED, $lead)->owner_id
         );
-
-        Lead::query()->whereKey($lead->getId())->update(['is_test' => true]);
-        $this->lookBack();
-
-        $this->assertEquals(1, $this->activityRow(LeadActivityKindEnum::AI_MESSAGE, $send)->is_test);
-        $this->assertEquals(1, $this->activityRow(LeadActivityKindEnum::LEAD_CREATED, $lead)->is_test);
     }
 
     public function testASaleInTheWindowGetsItsRowAndAReopenedLeadLosesIt(): void

@@ -29,7 +29,7 @@ enum AiOperationsSegmentEnum: string
             self::NEW,
             self::EXISTING,
             self::UNASSIGNED_OWNER,
-            self::UNASSIGNED_SOURCE => $metric !== AiOperationsMetricEnum::TEST_LEADS,
+            self::UNASSIGNED_SOURCE => true,
             self::BOUNCED => $metric === AiOperationsMetricEnum::MESSAGES_SENT,
             self::DURING_HOURS, self::AFTER_HOURS => in_array($metric, $timed, true),
             self::EMAIL, self::MESSAGING => in_array($metric, $engaged, true),

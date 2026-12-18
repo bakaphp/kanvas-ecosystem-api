@@ -73,8 +73,7 @@ class BuildAiOperationsOverviewAction
             ],
             'reps' => $this->reps($worked, $handoffs, $appointments),
             'by_source' => $this->bySource($worked, $engaged, $handoffs, $appointments),
-            'test_and_unassigned' => [
-                'test_leads' => count($c->testLeads()),
+            'unassigned' => [
                 'unassigned_owner' => count(array_filter(
                     array_keys($worked),
                     fn (int $id): bool => $c->ownerOf($id) === 0

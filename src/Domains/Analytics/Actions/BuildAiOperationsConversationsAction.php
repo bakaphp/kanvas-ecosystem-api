@@ -109,10 +109,6 @@ class BuildAiOperationsConversationsAction
                 static fn (Carbon $at): array => ['at' => $at, 'attributes' => []],
                 $c->assistedSales()['leads']
             ),
-            AiOperationsMetricEnum::TEST_LEADS => array_map(
-                static fn (Carbon $at): array => ['at' => $at, 'attributes' => []],
-                $c->testLeads()
-            ),
         };
     }
 
