@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Agents\Laravel;
 use Kanvas\Intelligence\Agents\Laravel\KanvasAgentAsTool;
 use Kanvas\Intelligence\Agents\Laravel\KanvasSubAgentTool;
 use Kanvas\Intelligence\Agents\Laravel\SubAgents\CheckLeadDuplicateSubAgent;
+use Laravel\Ai\Exceptions\NoSuchToolException;
 use Laravel\Ai\Tools\Request;
 use Tests\TestCase;
 
@@ -20,6 +21,16 @@ final class KanvasSubAgentToolTest extends TestCase
             ->handle(new Request(['task' => 'Is this event already a lead?']));
 
         $this->assertSame(KanvasSubAgentTool::NO_ANSWER, $result);
+    }
+
+    public function testASubAgentCallingAToolItDoesNotHaveEndsWithNoResult(): void
+    {
+        CheckLeadDuplicateSubAgent::fake(fn () => throw new NoSuchToolException('get_organization_custom_fields'));
+
+        $result = new KanvasSubAgentTool(new CheckLeadDuplicateSubAgent())
+            ->handle(new Request(['task' => 'Is this event already a lead?']));
+
+        $this->assertSame(sprintf(KanvasSubAgentTool::UNKNOWN_TOOL, 'get_organization_custom_fields'), $result);
     }
 
     public function testSubAgentAnswerPassesThroughUntouched(): void
