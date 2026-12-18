@@ -106,9 +106,11 @@ class ReceiveCustomerPoAction
 
         if ($customer === null) {
             $named = $parsed->buyerName ?? 'no name on the PO';
+            $similar = $resolver->similarNames($parsed);
+            $suggestion = $similar === [] ? '' : ' Similar customers: ' . implode(', ', $similar) . '.';
 
             return CustomerPoIntakeResult::needsAttention(
-                ["Could not tell which client this PO is from ({$named}). Which client is it?"],
+                ["Could not tell which client this PO is from ({$named}).{$suggestion} Which client is it?"],
                 $parsed,
             );
         }

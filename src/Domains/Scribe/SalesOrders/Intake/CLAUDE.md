@@ -38,6 +38,7 @@ Who the PO is from is read off the email printed on it, then the sender's, then 
 - **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
 - **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
   Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+  A near name is only listed in the waiting message (`similarNames()`: "Similar customers: …"), never picked.
 - A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
 
 The customer is the client's **Organization** on the seller's books, linked to its company through
