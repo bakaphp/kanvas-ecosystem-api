@@ -160,6 +160,15 @@ class PushLeadAction
             return null;
         }
 
+        // The co-signer form matches people by contact across the app; one from another company must
+        // never be sent to this lead's dealership under its credential.
+        if (
+            (int) $coBuyerPeople->companies_id !== (int) $this->lead->companies_id
+            || (int) $coBuyerPeople->apps_id !== (int) $this->lead->apps_id
+        ) {
+            return null;
+        }
+
         // Create a temporary action to push the co-buyer person
         $pushAction = new PushPeopleAction($coBuyerPeople, $this->vinCredential);
         $contact = $pushAction->execute();
