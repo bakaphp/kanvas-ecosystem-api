@@ -344,6 +344,8 @@ class CalendarEventTool extends Tool
                     ]);
                 }
 
+                $event->markBookedByAi();
+
                 return $this->appointmentSaved([
                     'status' => 'success',
                     'lead_id' => $lead->getId(),

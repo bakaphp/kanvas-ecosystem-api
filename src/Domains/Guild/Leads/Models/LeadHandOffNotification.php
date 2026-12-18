@@ -27,6 +27,9 @@ class LeadHandOffNotification extends Model
         'leads_id',
         'sequence',
         'handoff_type',
+        'reason',
+        'summary',
+        'assigned_users_id',
         'created_at',
     ];
 
@@ -35,6 +38,7 @@ class LeadHandOffNotification extends Model
     {
         return [
             'sequence' => 'int',
+            'assigned_users_id' => 'int',
             'created_at' => 'datetime',
         ];
     }

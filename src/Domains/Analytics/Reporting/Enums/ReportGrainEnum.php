@@ -28,6 +28,7 @@ enum ReportGrainEnum: string
     case PASS = 'pass';
     case EVALUATION_ANSWER = 'evaluation_answer';
     case QUOTE = 'quote';
+    case LEAD_ACTIVITY = 'lead_activity';
 
     /**
      * Human-readable, for `describe_report_model` — an agent reads this to know whether counting
@@ -53,6 +54,9 @@ enum ReportGrainEnum: string
                 . 'Counting rows counts answers — use COUNT(DISTINCT formulario_id) for forms '
                 . 'and COUNT(DISTINCT peoples_id) for people.',
             self::QUOTE => 'One row per quote (proposal) a company requested.',
+            self::LEAD_ACTIVITY => 'One row per thing that happened on a lead: a message, an AI booking, '
+                . 'a handoff notification, the lead being created or sold. Filter by `kind`; counting leads '
+                . 'needs COUNT(DISTINCT lead_id).',
         };
     }
 }

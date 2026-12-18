@@ -40,6 +40,7 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use Throwable;
 
 #[ObservedBy([
     ClearsLightHouseCacheObserver::class,
@@ -92,6 +93,19 @@ class Event extends BaseModel implements ReadableAtLocation
     public function eventStatus(): BelongsTo
     {
         return $this->belongsTo(EventStatus::class);
+    }
+
+    /**
+     * Called once the event exists, so it reports instead of throwing: a failed stamp must never
+     * make the agent book the same appointment again.
+     */
+    public function markBookedByAi(): void
+    {
+        try {
+            $this->forceFill(['booked_by_ai' => true])->saveQuietly();
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     public function isCancelled(): bool
