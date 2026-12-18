@@ -35,11 +35,11 @@ class CompanyWorkHoursTool extends Tool
 
     public function __invoke(int $companies_id): array
     {
-        $company = Companies::getById($companies_id);
+        $hours = new BusinessHours(Companies::getById($companies_id));
 
         return [
-            ...new BusinessHours($company)->statusAt(Carbon::now()),
-            'company_timezone' => $company->timezone,
+            ...$hours->statusAt(Carbon::now()),
+            'company_timezone' => $hours->timezone(),
         ];
     }
 }

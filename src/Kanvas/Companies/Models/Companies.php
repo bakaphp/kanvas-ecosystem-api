@@ -723,8 +723,8 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
     }
 
     /**
-     * Holidays are left out on purpose: the AI-mode and first-message gates that call this never
-     * closed on a holiday, and BusinessHours would.
+     * Holidays are left out on purpose: the AI-mode and first-message gates that call this run on a
+     * holiday as on any other day.
      */
     public function isWithinWorkingHours(Carbon $now): bool
     {

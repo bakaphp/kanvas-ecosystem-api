@@ -13,7 +13,6 @@ use Override;
 
 class CompanyWorkHoursTool implements ContextToolInterface
 {
-    protected Carbon $now;
     protected BusinessHours $hours;
 
     /**
@@ -29,12 +28,11 @@ class CompanyWorkHoursTool implements ContextToolInterface
             : $this->entity->company;
 
         $this->hours = new BusinessHours($company);
-        $this->now = Carbon::now($this->hours->timezone());
     }
 
     #[Override]
     public function execute(array $params = []): array
     {
-        return $this->hours->statusAt($this->now);
+        return $this->hours->statusAt(Carbon::now());
     }
 }

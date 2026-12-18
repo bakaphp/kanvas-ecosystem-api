@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\BusinessHours;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CompanyWorkHoursTool as NeuronCompanyWorkHoursTool;
 use Tests\TestCase;
 
 final class BusinessHoursTest extends TestCase
@@ -66,6 +67,24 @@ final class BusinessHoursTest extends TestCase
 
         $this->company->set(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value, ['Thanksgiving Day']);
         $this->assertTrue(new BusinessHours($this->company)->isOpenAt($thanksgivingNoon));
+    }
+
+    public function testTheAiGateStaysOpenOnAHoliday(): void
+    {
+        // Thursday 2026-11-26 is Thanksgiving.
+        $thanksgivingNoon = Carbon::parse('2026-11-26 12:00:00', 'America/New_York');
+
+        $this->assertTrue($this->company->isWithinWorkingHours($thanksgivingNoon));
+    }
+
+    public function testTheToolNamesTheTimezoneItsTimesAreIn(): void
+    {
+        $this->company->timezone = 'UTC +1';
+        $this->company->saveOrFail();
+
+        $result = new NeuronCompanyWorkHoursTool()->__invoke($this->company->getId());
+
+        $this->assertSame('UTC', $result['company_timezone']);
     }
 
     public function testWorkingDaysNarrowTheWeek(): void
@@ -128,6 +147,23 @@ final class BusinessHoursTest extends TestCase
         $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-07 23:00:00', 'America/New_York')));
         $this->assertTrue($hours->isOpenAt(Carbon::parse('2026-01-08 01:30:00', 'America/New_York')));
         $this->assertFalse($hours->isOpenAt(Carbon::parse('2026-01-07 12:00:00', 'America/New_York')));
+    }
+
+    public function testAfterMidnightTheStatusShowsTheWindowStillOpen(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'Monday' => '22:00 - 02:00',
+            'Tuesday' => 'closed',
+        ]);
+
+        // Tuesday 2026-01-06 01:00 is inside Monday night's window; Tuesday itself has no hours.
+        $status = new BusinessHours($this->company)->statusAt(
+            Carbon::parse('2026-01-06 01:00:00', 'America/New_York')
+        );
+
+        $this->assertSame('work_hours', $status['status']);
+        $this->assertSame('22:00', $status['opens_at_local']);
+        $this->assertSame('02:00', $status['closes_at_local']);
     }
 
     public function testAWindowPastMidnightClosesOnTimeAfterTheClocksSpringForward(): void
