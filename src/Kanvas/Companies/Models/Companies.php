@@ -35,6 +35,7 @@ use Kanvas\Companies\Enums\Defaults;
 use Kanvas\Companies\Factories\CompaniesFactory;
 use Kanvas\Companies\Observers\CompaniesObserver;
 use Kanvas\Companies\Repositories\CompaniesRepository;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Enums\AppSettingsEnums;
@@ -721,36 +722,19 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
         return DateHelper::validTimezone($this->timezone);
     }
 
+    /**
+     * Holidays are left out on purpose: the AI-mode and first-message gates that call this run on a
+     * holiday as on any other day.
+     */
     public function isWithinWorkingHours(Carbon $now): bool
     {
-        $schedule = $this->get('work_hours');
+        $hours = new BusinessHours($this, (string) AppEnums::DEFAULT_TIMEZONE->getValue());
 
-        if (! $schedule || empty($schedule)) {
+        if (! $hours->hasSchedule()) {
             throw new InvalidArgumentException('Working days schedule is not set or invalid for company ID: ' . $this->getId());
         }
 
-        $timezone = $this->getTimezone() ?? (string) AppEnums::DEFAULT_TIMEZONE->getValue();
-
-        $now->setTimezone($timezone);
-        $dayName = $now->format('l'); // Monday, Tuesday, etc.
-
-        if (! isset($schedule[$dayName])) {
-            return false;
-        }
-
-        $hours = $schedule[$dayName] ?? '';
-
-        // Handle closed days
-        if (strtolower($hours) === 'closed') {
-            return false;
-        }
-
-        [$start, $end] = array_map('trim', explode('-', $hours));
-
-        $startTime = Carbon::parse($dayName . ' ' . $start, $timezone);
-        $endTime = Carbon::parse($dayName . ' ' . $end, $timezone);
-
-        return $now->between($startTime, $endTime);
+        return $hours->isOpenAt($now, honourHolidays: false);
     }
 
     public function isAIEnabled(): bool
