@@ -27,12 +27,12 @@ class CreatePeopleSocialChannelsAction
 
     public function execute(): void
     {
-        if ($this->people->company === null || ! $this->isEnabled()) {
-            return;
-        }
-
         // Runs from model observers, so it must never block the save that triggered it.
         try {
+            if ($this->people->company === null || ! $this->isEnabled()) {
+                return;
+            }
+
             // Every channel needs an agent for its session, so without one there is nothing to open.
             $defaultAgentId = Agent::query()
                 ->conversationDefaultOf($this->people->app, $this->people->company)
