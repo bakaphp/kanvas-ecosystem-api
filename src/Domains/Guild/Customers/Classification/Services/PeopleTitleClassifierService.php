@@ -47,6 +47,14 @@ class PeopleTitleClassifierService
         string $title,
         bool $fresh = false
     ): array {
+        if ($taxonomy->hasRules()) {
+            return [
+                ...$taxonomy->classifyByRules($title),
+                'confidence' => 1.0,
+                'normalized_title' => trim($title),
+            ];
+        }
+
         $key = 'people-classification:' . $app->getId() . ':' . self::fingerprint($title, $taxonomy);
 
         if ($fresh) {
