@@ -99,9 +99,9 @@ class BackfillLeadActionsOnPeopleChannelsCommand extends Command
             ? $people->reject(fn (People $person): bool => $this->isInConversation($person, $message))->count()
             : $action->execute();
 
-        $this->stats['off_default'] += $people
-            ->filter(fn (People $person): bool => $this->takeOffDefaultChannel($person, $message, $dryRun))
-            ->count();
+        $this->stats['off_default'] += $people->sum(
+            fn (People $person): int => (int) $this->takeOffDefaultChannel($person, $message, $dryRun)
+        );
     }
 
     private function isInConversation(People $people, Message $message): bool
