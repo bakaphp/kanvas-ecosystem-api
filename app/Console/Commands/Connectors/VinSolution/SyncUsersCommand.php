@@ -10,8 +10,10 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Actions\LinkDealerUserAction;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Notifications\Templates\UserCredentials;
 use Throwable;
 
 class SyncUsersCommand extends Command
@@ -26,7 +28,7 @@ class SyncUsersCommand extends Command
                             {--create-missing=1 : Create Kanvas users for VinSolution users with no matching email (1=yes, 0=map only)}
                             {--password= : Password for created users, required when --create-missing=1}';
 
-    protected $description = 'Sync VinSolution dealer users into Kanvas: match by email and store the VinSolution user id, creating missing users with the given --password.';
+    protected $description = 'Sync VinSolution dealer users into Kanvas: match by email and store the VinSolution user id, creating missing users with the given --password and emailing them their login.';
 
     public function handle(): int
     {
@@ -36,6 +38,10 @@ class SyncUsersCommand extends Command
 
         if ($this->newUserPasswordIsMissing()) {
             return self::FAILURE;
+        }
+
+        if ($this->newUserPassword() !== null) {
+            UserCredentials::ensureTemplate();
         }
 
         $companyIds = $this->argument('company_ids');
@@ -89,15 +95,17 @@ class SyncUsersCommand extends Command
                 continue;
             }
 
-            $user = $this->findOrCreateDealerUser(
-                $app,
-                $company,
-                $vinUser->email,
-                (string) $vinUser->firstName,
-                (string) $vinUser->lastName
-            );
+            try {
+                $user = new LinkDealerUserAction($app, $company, $vinUser)->execute($this->newUserPassword());
+            } catch (Throwable $e) {
+                $this->warn("Failed to link {$vinUser->email}: " . $e->getMessage());
+                $skipped++;
+
+                continue;
+            }
 
             if ($user === null) {
+                $this->warn("No Kanvas user for {$vinUser->email} — skipped (create-missing disabled)");
                 $skipped++;
 
                 continue;
@@ -107,10 +115,6 @@ class SyncUsersCommand extends Command
                 $created++;
             }
 
-            $user->set(
-                ConfigurationEnum::getUserKey($company, $user),
-                $vinUser->id
-            );
             $matched++;
         }
 

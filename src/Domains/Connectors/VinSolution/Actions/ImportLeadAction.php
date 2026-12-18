@@ -1,0 +1,109 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Connectors\VinSolution\Actions;
+
+use Carbon\Carbon;
+use Illuminate\Support\Facades\Cache;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Triggers\Actions\ApplyLeadClosingStatusAction;
+use Kanvas\Users\Models\Users;
+use Kanvas\Workflow\Enums\WorkflowEnum;
+use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
+
+/**
+ * One row of VinSolutions' lead list (`/leads`, v3) into Kanvas, as the bulk download does it.
+ * `$user` must be linked to a VinSolutions user of the company's dealer.
+ */
+class ImportLeadAction
+{
+    public function __construct(
+        protected readonly Apps $app,
+        protected readonly Companies $company,
+        protected readonly Users $user,
+    ) {
+    }
+
+    /**
+     * @param array $row a list row: `leadId`, `leadType`, `createdUtc`
+     * @param bool $startConversation new internet leads get a channel and the AI's first message
+     */
+    public function execute(array $row, bool $startConversation): ImportOutcomeEnum
+    {
+        $vinLeadId = (int) ($row['leadId'] ?? 0);
+        $leadType = (string) ($row['leadType'] ?? '');
+
+        return Cache::lock("vinsolution_lead_sync:{$this->company->getId()}:{$vinLeadId}", 10)->block(
+            10,
+            function () use ($vinLeadId, $leadType, $row, $startConversation): ImportOutcomeEnum {
+                $existing = Lead::getByCustomFieldTransactionSafe(
+                    CustomFieldEnum::LEADS->value,
+                    $vinLeadId,
+                    $this->company
+                );
+
+                // Checked on the list row so a skipped lead costs no further VinSolutions calls.
+                if ($existing === null && ConfigurationEnum::skipsCrmServiceLead($this->company, $leadType)) {
+                    return ImportOutcomeEnum::SKIPPED;
+                }
+
+                $result = $this->pull($vinLeadId, skipUnimportedServiceLeads: $existing === null);
+
+                if (empty($result)) {
+                    return ImportOutcomeEnum::SKIPPED;
+                }
+
+                $lead = Lead::getById((int) $result[0]['id'], $this->app);
+
+                if ($existing === null && $startConversation && strtolower($leadType) === 'internet') {
+                    $this->startConversation($lead, (string) ($row['createdUtc'] ?? ''));
+                }
+
+                new ApplyLeadClosingStatusAction($lead)->execute();
+
+                return $existing === null ? ImportOutcomeEnum::CREATED : ImportOutcomeEnum::UPDATED;
+            }
+        );
+    }
+
+    protected function pull(int $vinLeadId, bool $skipUnimportedServiceLeads): array
+    {
+        return new PullLeadAction($this->app, $this->company, $this->user)->execute(
+            leadId: $vinLeadId,
+            skipUnimportedServiceLeads: $skipUnimportedServiceLeads
+        );
+    }
+
+    private function startConversation(Lead $lead, string $vinSolutionDateIn): void
+    {
+        $lead->set('downloaded_from_vin_solution', true);
+        $lead->set('vin_solution_date_in', $vinSolutionDateIn);
+
+        $hasEmail = $lead->people?->getEmails()->count() > 0;
+        $hasCellPhone = $lead->people?->getCellPhones()->count() > 0;
+
+        $channel = match (true) {
+            $hasCellPhone => 'sms',
+            $hasEmail => 'email',
+            default => null,
+        };
+
+        if ($channel !== null) {
+            $lead->set(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $channel);
+        }
+
+        $lead->fireWorkflow(
+            WorkflowEnum::FAKE_CONTEXT->value,
+            true,
+            [
+                'app' => $lead->app,
+            ]
+        );
+        $lead->set('lead_first_contacted_cli_at', Carbon::now()->toDateTimeString());
+    }
+}
