@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Intras\Client;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
+use Kanvas\Connectors\Intras\Reporting\IntrasGoalPolicy;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventClass;
 use Kanvas\Event\Events\Models\EventStatus;
@@ -198,6 +199,15 @@ class PullLookupDataFromIntrasAction
             ], [
                 'users_id' => $this->user->getId(),
             ]);
+
+            // SIPGO has no such column: what counts is INTRAS's own participation rule, so it is
+            // reapplied on every run and an edit made in Kanvas does not survive the next one.
+            $participantType->counts_as_attendance = in_array(
+                mb_strtoupper(trim($row->name)),
+                IntrasGoalPolicy::PARTICIPATION_TYPES,
+                true
+            );
+            $participantType->saveOrFail();
 
             $participantType->set(CustomFieldEnum::INTRAS_EVENT_ID->value, $row->id);
             $count++;

@@ -13,10 +13,12 @@ use Kanvas\Analytics\Reporting\Services\ReportSchemaService;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Intras\Mappers\RegistrationMapper;
+use Kanvas\Connectors\Intras\Reporting\Concerns\ReadsProgramNames;
 use Kanvas\Connectors\Intras\Support\CustomFieldsBatch;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Models\EventVersionParticipant;
 use Kanvas\Event\Participants\Models\ParticipantType;
+use Kanvas\Event\Programs\Models\Program;
 use Kanvas\Guild\Customers\Models\People;
 use Override;
 
@@ -37,6 +39,8 @@ use Override;
  */
 class InscripcionDefinition implements RefreshableReportInterface
 {
+    use ReadsProgramNames;
+
     private const int CHUNK = 500;
 
     /**
@@ -127,8 +131,9 @@ class InscripcionDefinition implements RefreshableReportInterface
             ReportColumn::string('linea_tematica', 64, 'Línea temática'),
             ReportColumn::string('area_evento', 64, 'Área del evento'),
             ReportColumn::string('aliado', 128, 'Aliado'),
-            ReportColumn::string('programa', 128, 'Programa'),
-            ReportColumn::boolean('programa_completado', 'Programa completado'),
+            // The programs the event belongs to. Whether this person completed one is a question
+            // for `programa_avance`, not for a single registration.
+            ReportColumn::jsonArray('programas', 'CHAR(128)', 'Programas'),
             ReportColumn::string('estatus_version', 64, 'Estatus de la versión', indexed: true),
             ReportColumn::string('idioma', 64, 'Idioma'),
 
@@ -262,6 +267,9 @@ class InscripcionDefinition implements RefreshableReportInterface
             $registrationFields = $this->registrationCustomFieldsFor($registrationIds);
             $dates = $this->datesFor($versionIds);
             $facilitators = $this->facilitatorsFor($versionIds);
+            $programs = $this->programNamesByEvent(
+                array_values(array_unique(array_map(fn ($r) => (int) $r->evento_id, $rows)))
+            );
 
             foreach ($rows as $row) {
                 yield $this->registrationRow(
@@ -272,6 +280,7 @@ class InscripcionDefinition implements RefreshableReportInterface
                     $registrationFields[(int) $row->id] ?? [],
                     $dates[(int) $row->version_id] ?? [],
                     $facilitators[(int) $row->version_id] ?? [],
+                    $programs[(int) $row->evento_id] ?? [],
                 );
             }
         }
@@ -298,6 +307,15 @@ class InscripcionDefinition implements RefreshableReportInterface
                 ->table('event_version_participants as evp')
                 ->join('participants as pt', 'pt.id', '=', 'evp.participant_id')
                 ->where('pt.people_id', $person->getId())
+                ->where('evp.is_deleted', 0)
+                ->pluck('evp.id')
+                ->map(fn ($id) => (int) $id)
+                ->all(),
+            Program::class => fn (Program $program): array => DB::connection('event')
+                ->table(Program::EVENTS_TABLE . ' as link')
+                ->join('event_versions as ev', 'ev.event_id', '=', 'link.event_id')
+                ->join('event_version_participants as evp', 'evp.event_version_id', '=', 'ev.id')
+                ->where('link.program_id', $program->getId())
                 ->where('evp.is_deleted', 0)
                 ->pluck('evp.id')
                 ->map(fn ($id) => (int) $id)
@@ -460,7 +478,8 @@ class InscripcionDefinition implements RefreshableReportInterface
         array $versionFields,
         array $registrationFields,
         array $dates,
-        array $facilitators
+        array $facilitators,
+        array $programs
     ): array {
         $metadata = $this->decodeMetadata($row->metadata ?? null);
         // The legacy inscriptions_types.id is stored on the synced ParticipantType, not on the
@@ -496,8 +515,7 @@ class InscripcionDefinition implements RefreshableReportInterface
             'linea_tematica' => $row->linea_tematica,
             'area_evento' => $row->area_evento,
             'aliado' => $versionFields['aliado'] ?? null,
-            'programa' => $registrationFields['programa'] ?? null,
-            'programa_completado' => $this->flag($registrationFields['programa_completado'] ?? null),
+            'programas' => $programs,
             'estatus_version' => $row->estatus_version,
             'idioma' => $versionFields['idioma'] ?? null,
 

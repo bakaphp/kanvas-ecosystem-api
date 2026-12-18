@@ -42,6 +42,8 @@ class IntrasReportDefinitionProvider implements ReportDefinitionProviderInterfac
         CortesiaDefinition::class,
         // Reads the flattened `empresa` and `ejecutivo`, so it comes after both.
         CotizacionDefinition::class,
+        // Reads the flattened `ejecutivo`.
+        ProgramaAvanceDefinition::class,
         // Reads the legacy database directly rather than Kanvas — see the class docblock.
         EvaluacionDefinition::class,
     ];
