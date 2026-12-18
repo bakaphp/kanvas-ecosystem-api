@@ -179,17 +179,16 @@ class Channel extends BaseModel
 
     /**
      * The same message on a second channel, never a new one. It was posted on the channel it was
-     * written on, so no rule runs here; whoever has this channel open still sees it arrive, unless
-     * the caller is filing old messages.
+     * written on, so no rule runs here; whoever has this channel open still sees it arrive.
      *
      * @return bool false when the message was on the channel already
      */
-    public function attachFromAnotherChannel(Message $message, bool $announce = true): bool
+    public function attachFromAnotherChannel(Message $message): bool
     {
         $attached = $this->attachMessage($message, attachedAt: self::attachedAfterTheOriginal());
         $this->advanceLastMessage((int) $message->getId());
 
-        if ($attached && $announce && $message->isBroadcastable()) {
+        if ($attached && $message->isBroadcastable()) {
             ChannelMessageCreatedEvent::dispatch($this, $message);
         }
 
@@ -282,11 +281,11 @@ class Channel extends BaseModel
     }
 
     /**
-     * A person's default channel holds what the backend files about them (opt-outs, AI on/off,
-     * classification) and the actions sent on their leads, never the customer's conversation. Only
-     * the person's: a lead's default channel reads as it always has.
+     * A person's default channel holds only what the backend files about them (opt-outs, AI on/off,
+     * classification), never the customer's conversation. Only the person's: a lead's default channel
+     * reads as it always has.
      */
-    public function isBackendNotesChannel(): bool
+    protected function isBackendNotesChannel(): bool
     {
         return $this->isDefaultChannel() && $this->entity_namespace === People::class;
     }
