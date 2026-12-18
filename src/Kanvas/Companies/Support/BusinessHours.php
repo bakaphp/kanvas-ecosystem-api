@@ -23,8 +23,6 @@ use Yasumi\Yasumi;
  */
 final class BusinessHours
 {
-    private const array DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-
     private ?array $weeklyHours = null;
     private ?array $simpleHours = null;
     private array $workingDays;
@@ -279,7 +277,7 @@ final class BusinessHours
     {
         $keys = array_map(fn (mixed $key): string => $this->normalizeDayName((string) $key), array_keys($hours));
 
-        return array_intersect($keys, self::DAY_NAMES) !== [];
+        return array_intersect($keys, Carbon::getDays()) !== [];
     }
 
     /**
