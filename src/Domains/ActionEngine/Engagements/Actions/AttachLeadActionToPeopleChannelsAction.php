@@ -18,7 +18,7 @@ class AttachLeadActionToPeopleChannelsAction
 {
     public function __construct(
         protected readonly Lead $lead,
-        protected readonly People $sentTo,
+        protected readonly ?People $sentTo,
         protected readonly Message $message,
     ) {
     }

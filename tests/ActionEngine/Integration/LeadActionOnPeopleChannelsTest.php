@@ -130,6 +130,17 @@ final class LeadActionOnPeopleChannelsTest extends TestCase
         $this->assertCount(3, $message->refresh()->channels);
     }
 
+    public function testTheBackfillFilesAnActionWithNoRecordedPersonOnTheLeadsPerson(): void
+    {
+        $engagement = $this->sendAction();
+        $this->lead->people->findDefaultChannel()->messages()->detach($engagement->message->getId());
+        Engagement::query()->whereKey($engagement->getId())->update(['people_id' => null]);
+
+        $this->artisan(self::BACKFILL, ['--apps_id' => $this->currentApp->getId()])->assertExitCode(0);
+
+        $this->assertTrue($this->isOnDefaultChannelOf($this->lead->people, $engagement->message));
+    }
+
     public function testTheBackfillNeedsAnApp(): void
     {
         $this->artisan(self::BACKFILL)->assertExitCode(1);

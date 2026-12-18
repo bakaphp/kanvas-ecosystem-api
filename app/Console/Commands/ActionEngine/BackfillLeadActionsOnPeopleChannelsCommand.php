@@ -77,17 +77,17 @@ class BackfillLeadActionsOnPeopleChannelsCommand extends Command
     private function backfill(Engagement $engagement, bool $dryRun): void
     {
         $lead = $engagement->lead;
-        $sentTo = $engagement->people;
         $message = $engagement->message;
 
-        if ($lead === null || $lead->is_deleted || $sentTo === null || $message === null) {
+        if ($lead === null || $lead->is_deleted || $message === null) {
             $this->stats['skipped']++;
 
             return;
         }
 
         $this->stats['actions']++;
-        $action = new AttachLeadActionToPeopleChannelsAction($lead, $sentTo, $message);
+        // Older rows recorded no person: those still go on the channel of the lead's own.
+        $action = new AttachLeadActionToPeopleChannelsAction($lead, $engagement->people, $message);
 
         if (! $dryRun) {
             $this->stats['attached'] += $action->execute(announce: false);
