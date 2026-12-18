@@ -74,7 +74,7 @@ class RunNeuronChatAction
     private const int DEAD_LEASE_RECOVERY_SECONDS = 300;
 
     /** Claude and Gemini name it `max_tokens`, the OpenAI-shaped providers `length`. */
-    private const array OUTPUT_LIMIT_STOP_REASONS = [
+    public const array OUTPUT_LIMIT_STOP_REASONS = [
         'max_tokens',
         'length',
     ];
