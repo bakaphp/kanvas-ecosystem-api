@@ -454,6 +454,9 @@ starts no run at all; all of an entry's conditions must hold.
   it: eLead's `StopResponseClockActivity`, and SalesAssist's `RecordAgentReachOutActivity` (the
   legacy per-protocol channels) for every dealer CRM through `DeclaresSalesAssistPullRules`. The
   reach-out names no vendor.
+- The customer's first reply on a lead is `customer-responded` (`Lead::announceCustomerResponded()`,
+  see [Guild/Leads/CLAUDE.md](../Guild/Leads/CLAUDE.md) → "Contacted is two fields"), declared the
+  same way: VinSolutions' `LogCustomerRespondedActivity` logs it as a contacted call.
 - A lead a conversation opened is never reached out to. `OpenLeadFromConversationAction` writes
   `guild_opened_from_conversation` with the lead and `AgentReachOutAction` skips it
   (`conversation_already_open`): whoever wrote in is answered in that conversation, and a first

@@ -20,7 +20,7 @@ use Override;
  * left?"). The employee is resolved from the requesting user — it can only ever read the caller's own
  * balance, never anyone else's.
  */
-#[AgentTool(name: 'Get My Leave Balance', category: 'human_resources')]
+#[AgentTool(name: 'Get My Leave Balance', category: 'human_resources', readOnly: true)]
 class GetMyLeaveBalanceTool extends Tool
 {
     use HandlesLeaveForTool;

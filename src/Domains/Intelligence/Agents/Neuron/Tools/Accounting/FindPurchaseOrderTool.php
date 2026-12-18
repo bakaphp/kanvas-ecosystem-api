@@ -23,7 +23,7 @@ use Override;
  * coding. This is the "pull up PO #X" lookup (vs list_open_purchase_orders which enumerates). Covers
  * orders mirrored from an ERP and orders the company issued.
  */
-#[AgentTool(name: 'Find Purchase Order', category: 'accounting')]
+#[AgentTool(name: 'Find Purchase Order', category: 'accounting', readOnly: true)]
 class FindPurchaseOrderTool extends Tool
 {
     use FindsTenantRecordForTool;

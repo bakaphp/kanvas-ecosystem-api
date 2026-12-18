@@ -1,213 +1,308 @@
 <!DOCTYPE html>
-<html>
+{% set es = (locale ?? '')|lower starts with 'es' %}
+{% set t = es ? {
+    lang: 'es',
+    default_title: 'Alcance de trabajo',
+    quote: 'Cotización',
+    draft: 'Borrador',
+    provider: 'Proveedor',
+    client: 'Cliente',
+    no_customer: 'Sin cliente asignado',
+    attn: 'Atención',
+    tax_id: 'RNC',
+    issued: 'Emisión',
+    valid_until: 'Válido hasta',
+    summary: 'Resumen',
+    scope: 'Alcance del trabajo',
+    in_scope: 'Servicios incluidos',
+    out_of_scope: 'Exclusiones',
+    nothing_listed: 'Ninguna indicada.',
+    assumptions: 'Supuestos',
+    deliverables: 'Entregables y criterios de aceptación',
+    deliverable: 'Entregable',
+    acceptance_criteria: 'Criterios de aceptación',
+    timeline: 'Calendario',
+    start: 'Inicio',
+    end: 'Fin',
+    pricing: 'Honorarios',
+    item: 'Concepto',
+    qty: 'Cantidad',
+    unit_price: 'Precio unitario',
+    amount: 'Importe',
+    total: 'Total',
+    payments: 'Calendario de pagos',
+    payment: 'Pago',
+    due: 'Vencimiento',
+    on_signature: 'A la firma',
+    changes: 'Gestión de cambios',
+    acceptance: 'Aceptación',
+    acceptance_text: 'Al firmar este documento se aceptan el alcance, los entregables y el calendario de pagos indicados anteriormente, y se inicia la facturación conforme a dicho calendario.',
+    date: 'Fecha',
+} : {
+    lang: 'en',
+    default_title: 'Statement of Work',
+    quote: 'Quote',
+    draft: 'Draft',
+    provider: 'Provider',
+    client: 'Client',
+    no_customer: 'No customer assigned',
+    attn: 'Attn',
+    tax_id: 'Tax ID',
+    issued: 'Issued',
+    valid_until: 'Valid until',
+    summary: 'Summary',
+    scope: 'Scope of work',
+    in_scope: 'In scope',
+    out_of_scope: 'Out of scope',
+    nothing_listed: 'Nothing listed.',
+    assumptions: 'Assumptions',
+    deliverables: 'Deliverables and acceptance criteria',
+    deliverable: 'Deliverable',
+    acceptance_criteria: 'Acceptance criteria',
+    timeline: 'Timeline',
+    start: 'Start',
+    end: 'End',
+    pricing: 'Pricing',
+    item: 'Item',
+    qty: 'Qty',
+    unit_price: 'Unit price',
+    amount: 'Amount',
+    total: 'Total',
+    payments: 'Payment schedule',
+    payment: 'Payment',
+    due: 'Due',
+    on_signature: 'On signature',
+    changes: 'Changes',
+    acceptance: 'Acceptance',
+    acceptance_text: 'Signing this Statement of Work accepts the scope, deliverables and payment schedule above and starts billing on that schedule.',
+    date: 'Date',
+} %}
+{% set doc_title = es and title == 'Statement of Work' ? t.default_title : (title ?? t.default_title) %}
+{% set expiry_text = es and expiry_label == 'Valid until' ? t.valid_until : (expiry_label ?? t.valid_until) %}
+{% set heading = project_title ?? null %}
+{% set reference = number ?? t.draft %}
+<html lang="{{ t.lang }}">
 <head>
-    <meta charset="UTF-8">
-    <title>{{ title }}{% if number %} {{ number }}{% endif %}</title>
-    <style>
-        @page { margin: 0; }
-        body { margin: 0; padding: 0 48px; font-family: Arial, Helvetica, sans-serif; font-size: 12px; line-height: 1.5; color: #1f2933; }
-        h1 { margin: 0; font-size: 24px; letter-spacing: 2px; text-transform: uppercase; color: #111827; }
-        h2 { margin: 28px 0 8px; padding-bottom: 4px; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; color: #111827; border-bottom: 2px solid #1f2933; page-break-after: avoid; }
-        table { width: 100%; border-collapse: collapse; }
-        thead { display: table-header-group; }
-        tr, li { page-break-inside: avoid; }
-        p, li, td { orphans: 3; widows: 3; }
-        .keep-together { page-break-inside: avoid; }
-        .multiline { white-space: pre-line; word-wrap: break-word; }
-        ul { margin: 4px 0 0; padding-left: 18px; }
-        li { margin-bottom: 3px; }
-        .header td { vertical-align: top; }
-        .logo { display: block; width: auto; height: auto; max-height: 40px; max-width: 160px; margin-bottom: 8px; }
-        .issuer-name { font-size: 16px; font-weight: bold; }
-        .muted { color: #6b7280; }
-        .right { text-align: right; }
-        .meta div { margin-bottom: 2px; }
-        .parties { margin-top: 26px; }
-        .parties td { width: 50%; vertical-align: top; padding-right: 20px; }
-        .label { text-transform: uppercase; font-size: 10px; letter-spacing: 1px; color: #6b7280; margin-bottom: 4px; }
-        .summary { margin-top: 6px; }
-        .grid th { text-align: left; border-bottom: 1px solid #1f2933; padding: 6px 4px; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
-        .grid td { padding: 7px 4px; border-bottom: 1px solid #e5e7eb; vertical-align: top; }
-        .num { text-align: right; white-space: nowrap; }
-        .total td { border-top: 2px solid #1f2933; border-bottom: none; font-weight: bold; }
-        .two-col td { width: 50%; vertical-align: top; padding-right: 20px; }
-        .timeline { margin-top: 4px; }
-        .timeline td { width: 50%; vertical-align: top; }
-        .timeline .date { white-space: nowrap; }
-        .signatures { margin-top: 24px; page-break-inside: avoid; }
-        .signatures td { width: 50%; padding: 0 24px 28px 0; vertical-align: bottom; }
-        .sign-line { border-bottom: 1px solid #1f2933; height: 44px; }
-        .footer { margin-top: 30px; font-size: 10px; color: #6b7280; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ doc_title }}{% if number %} · {{ number }}{% endif %}{% if heading %} — {{ heading }}{% endif %}</title>
+<style>
+* { box-sizing:border-box }
+body { margin:0; color:#19232c; background:white; font:10.5pt/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif; }
+.paper { padding:0 16mm; word-wrap:break-word; overflow-wrap:anywhere; counter-reset:clause }
+.mast,.foot { display:table; width:100%; table-layout:fixed; font-size:8.5pt; color:#52616a }
+.mast { padding-bottom:20px; border-bottom:1px solid #bac4c7 }
+.mast>div,.foot>div { display:table-cell; vertical-align:middle }
+.brand { font:bold 22pt/1.1 Arial,sans-serif; letter-spacing:-1px; color:#12191e }
+.brand img { display:block; width:auto; max-width:100%; max-height:40px }
+.reference { text-align:right; font-family:Consolas,Menlo,monospace; font-size:8.5pt }
+.intro { margin:22px 0 16px }
+.label { display:block; font:bold 8.5pt/1.45 Arial,sans-serif; text-transform:uppercase; letter-spacing:1.35px; color:#205959; margin:0 0 5px }
+h1 { font:normal 28pt/1.09 Georgia,"Times New Roman",serif; letter-spacing:-1px; margin:10px 0 }
+.pair { display:table; width:100%; table-layout:fixed; font-size:9.5pt; margin:16px 0 }
+.pair>div { display:table-cell; vertical-align:top; width:50%; padding-right:16px }
+.detail,.terms,.date { color:#485861; font-size:9.5pt; line-height:1.5 }
+.multiline { white-space: pre-line }
+.clause { border-top:1px solid #d4dddf; padding:15px 0 18px 38px; counter-increment:clause }
+.pair+.clause { border-color:#354a4e }
+h2 { position:relative; margin:0 0 12px; font:bold 15pt/1.3 Arial,sans-serif; letter-spacing:-.45px; page-break-after:avoid; break-after:avoid }
+h2:before { position:absolute; left:-38px; content:counter(clause,decimal-leading-zero); color:#205959; font:normal 10pt/20pt Menlo,monospace }
+h3 { margin:14px 0 6px; font-size:11pt; page-break-after:avoid; break-after:avoid }
+p,ul { margin:8px 0 0 }
+ul { padding-left:20px }
+li { margin:5px 0 }
+li::marker { color:#205959 }
+p,li,td,.multiline { orphans:3; widows:3 }
+table { border-collapse:collapse; width:100%; font-size:9.5pt; line-height:1.5 }
+thead { display:table-header-group }
+th,td { vertical-align:top; text-align:left; padding:7px 8px 7px 0; border-bottom:1px solid #d7dedf }
+th { border-color:#799294; font-size:8.5pt; color:#205959 }
+th:last-child,td:last-child { padding-right:0 }
+.deliverables { table-layout:fixed }
+.deliverables th:first-child { width:32% }
+.num { text-align:right; white-space:nowrap }
+.total td { padding:10px 8px; background:#edf4f2; font-weight:bold; border-top:1px solid #799294; page-break-before:avoid; break-before:avoid }
+.terms { margin-top:14px }
+.dates { margin:0 }
+.signrow { margin:0; page-break-inside:avoid; break-inside:avoid }
+.signrow>div { padding:44px 30px 0 0 }
+.signature { padding-top:9px; border-top:1px solid #46585e }
+.date { margin-top:12px }
+.foot { border-top:1px solid #bac4c7; padding-top:16px }
+tr,.short,.mast,.intro,.foot { page-break-inside:avoid; break-inside:avoid }
+.acceptance p { page-break-after:avoid; break-after:avoid }
+/* wkhtmltopdf's QtWebKit skips @supports, so the PDF keeps the A4 layout above and only browsers get the screen styles. */
+@supports (display:grid) {
+@media screen {
+ body { background:#eff1f2; font-size:16px; line-height:1.58 }
+ .paper { background:white; max-width:1120px; margin:24px auto; padding:56px 64px; box-shadow:0 2px 16px #1328380d }
+ .mast,.foot { font-size:13px }
+ .brand { font-size:30px }
+ .reference { font-size:12px }
+ .intro { margin:42px 0 26px }
+ .label { font-size:11px }
+ h1 { font-size:46px; letter-spacing:-1.3px; text-wrap:balance }
+ .pair { font-size:15px; margin:20px 0 }
+ .detail,.terms,.date { font-size:14px }
+ .clause { padding:26px 0 28px 48px }
+ h2 { margin-bottom:14px; font-size:22px }
+ h2:before { left:-48px; font-size:14px; line-height:28px }
+ h3 { margin-top:18px; font-size:16px }
+ table { font-size:14px }
+ th,td { padding:11px 12px 11px 0 }
+ th { font-size:13px }
+ .num { font-variant-numeric:tabular-nums }
+ .total td { padding:13px 10px }
+ .signrow>div { padding-top:52px }
+}
+@media screen and (max-width:900px) {
+ .paper { margin:0 auto; padding:6vw }
+}
+@media screen and (max-width:650px) {
+ .paper { padding:26px 20px }
+ h1 { font-size:33px; letter-spacing:-.8px }
+ .brand { font-size:24px }
+ .reference { font-size:11px }
+ .intro { margin:30px 0 22px }
+ .pair,.pair>div { display:block; width:100%; padding-right:0 }
+ .pair>div+div { margin-top:16px }
+ .clause { padding:22px 0 }
+ h2 { font-size:20px }
+ h2:before { position:static; margin-right:12px }
+ .signrow>div { padding-top:42px }
+ .stack,.stack tbody,.stack tr,.stack td { display:block; width:100% }
+ .stack thead { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0,0,0,0) }
+ .stack tr { padding:10px 0; border-bottom:1px solid #d7dedf }
+ .stack td { padding:3px 0; border:0; white-space:normal }
+ .stack td.multiline { white-space: pre-line }
+ .stack td[data-label] { display:flex; justify-content:space-between; gap:12px; text-align:right }
+ .stack td[data-label]:before { content:attr(data-label); color:#485861; flex-shrink:0; font-weight:normal }
+ .stack td:first-child { font-weight:bold }
+ .stack .total { background:#edf4f2; padding:12px; display:flex; gap:12px }
+ .stack .total td { width:auto; flex:1; background:transparent }
+}
+@media print {
+ body { background:white }
+ .paper { max-width:none; padding:0 16mm; margin:0; box-shadow:none }
+}
+}
+</style>
 </head>
 <body>
-<table class="header">
-    <tr>
-        <td>
-            {% if issuer.logo %}<img class="logo" src="{{ issuer.logo }}" alt="{{ issuer.name }}">{% endif %}
-            <div class="issuer-name">{{ issuer.name }}</div>
-            {% for line in issuer.address_lines %}<div class="muted multiline">{{ line }}</div>{% endfor %}
-            {% if issuer.email %}<div class="muted">{{ issuer.email }}</div>{% endif %}
-            {% if issuer.phone %}<div class="muted">{{ issuer.phone }}</div>{% endif %}
-        </td>
-        <td class="right">
-            <h1>{{ title }}</h1>
-            <div class="meta">
-                <div><strong>Quote {{ number ?? 'Draft' }}</strong> · Revision {{ revision }}</div>
-                {% if issued_date %}<div class="muted">Issued {{ issued_date }}</div>{% endif %}
-                {% if expiry_date %}<div class="muted">{{ expiry_label }} {{ expiry_date }}</div>{% endif %}
-            </div>
-        </td>
-    </tr>
-</table>
-
-<table class="parties">
-    <tr>
-        <td>
-            <div class="label">Provider</div>
-            <div><strong>{{ issuer.name }}</strong></div>
-            {% if issuer.website %}<div class="muted">{{ issuer.website }}</div>{% endif %}
-        </td>
-        <td>
-            <div class="label">Client</div>
-            <div><strong>{{ customer.name ?? 'No customer assigned' }}</strong></div>
-            {% if customer.legal_name and customer.legal_name != customer.name %}<div class="muted">{{ customer.legal_name }}</div>{% endif %}
-            {% if customer.attention %}<div class="muted">Attn: {{ customer.attention }}</div>{% endif %}
-            {% for line in customer.address_lines %}<div class="muted multiline">{{ line }}</div>{% endfor %}
-            {% if customer.tax_id %}<div class="muted">Tax ID: {{ customer.tax_id }}</div>{% endif %}
-        </td>
-    </tr>
-</table>
-
-<h2>Summary</h2>
-<div class="summary multiline">{{ sow.summary }}</div>
-
-<table class="two-col">
-    <tr>
-        <td>
-            <h2>In scope</h2>
-            <ul>{% for item in sow.scope %}<li class="multiline">{{ item }}</li>{% endfor %}</ul>
-        </td>
-        <td>
-            <h2>Out of scope</h2>
-            {% if sow.out_of_scope is empty %}
-                <div class="muted">Nothing listed.</div>
-            {% else %}
-                <ul>{% for item in sow.out_of_scope %}<li class="multiline">{{ item }}</li>{% endfor %}</ul>
-            {% endif %}
-        </td>
-    </tr>
-</table>
-
-{% if sow.assumptions is not empty %}
-    <h2>Assumptions</h2>
-    <ul>{% for item in sow.assumptions %}<li class="multiline">{{ item }}</li>{% endfor %}</ul>
+<div role="document" class="paper">
+<div class="mast">
+ <div class="brand">{% if issuer.logo %}<img src="{{ issuer.logo }}" alt="{{ issuer.name }}">{% else %}{{ issuer.name }}{% endif %}</div>
+ <div class="reference">{{ t.quote }} {{ reference }} &nbsp;/&nbsp; Rev. {{ revision }}</div>
+</div>
+<div class="intro">
+ {% if heading %}<div class="label">{{ doc_title }}</div><h1>{{ heading }}</h1>{% else %}<h1>{{ doc_title }}</h1>{% endif %}
+</div>
+<div class="pair">
+ <div><span class="label">{{ t.provider }}</span><strong>{{ issuer.name }}</strong>
+  {% for line in issuer.address_lines %}<div class="detail multiline">{{ line }}</div>{% endfor %}
+  {% if issuer.website %}<div class="detail">{{ issuer.website }}</div>{% endif %}
+  {% if issuer.email %}<div class="detail">{{ issuer.email }}</div>{% endif %}
+  {% if issuer.phone %}<div class="detail">{{ issuer.phone }}</div>{% endif %}
+ </div>
+ <div><span class="label">{{ t.client }}</span><strong>{{ customer.name ?? t.no_customer }}</strong>
+  {% if customer.legal_name and customer.legal_name != customer.name %}<div class="detail">{{ customer.legal_name }}</div>{% endif %}
+  {% if customer.attention %}<div class="detail">{{ t.attn }}: {{ customer.attention }}</div>{% endif %}
+  {% for line in customer.address_lines %}<div class="detail multiline">{{ line }}</div>{% endfor %}
+  {% if customer.tax_id %}<div class="detail">{{ t.tax_id }}: {{ customer.tax_id }}</div>{% endif %}
+ </div>
+</div>
+{% if issued_date or expiry_date %}
+<div class="pair">
+ <div>{% if issued_date %}<span class="label">{{ t.issued }}</span>{{ issued_date }}{% endif %}</div>
+ <div>{% if expiry_date %}<span class="label">{{ expiry_text }}</span>{{ expiry_date }}{% endif %}</div>
+</div>
 {% endif %}
 
-<h2>Deliverables</h2>
-<table class="grid">
-    <thead>
-    <tr>
-        <th style="width: 35%">Deliverable</th>
-        <th>Acceptance criteria</th>
-    </tr>
-    </thead>
-    <tbody>
-    {% for deliverable in sow.deliverables %}
-        <tr>
-            <td><strong class="multiline">{{ deliverable.name }}</strong></td>
-            <td class="multiline">{{ deliverable.acceptance_criteria }}</td>
-        </tr>
-    {% endfor %}
-    </tbody>
-</table>
+<div class="clause"><h2>{{ t.summary }}</h2><div class="multiline">{{ sow.summary }}</div></div>
 
-<div class="keep-together">
-    <h2>Timeline</h2>
-    <table class="timeline">
-        <tr>
-            <td><div class="label">Start</div><div class="date">{{ sow.timeline.start }}</div></td>
-            <td><div class="label">End</div><div class="date">{{ sow.timeline.end }}</div></td>
-        </tr>
-    </table>
+<div class="clause"><h2>{{ t.scope }}</h2>
+ <h3>{{ t.in_scope }}</h3>
+ <ul>{% for item in sow.scope %}<li class="multiline">{{ item }}</li>{% endfor %}</ul>
+ <h3>{{ t.out_of_scope }}</h3>
+ {% if sow.out_of_scope is empty %}
+ <div class="detail">{{ t.nothing_listed }}</div>
+ {% else %}
+ <ul>{% for item in sow.out_of_scope %}<li class="multiline">{{ item }}</li>{% endfor %}</ul>
+ {% endif %}
 </div>
 
-<div class="keep-together">
-<h2>Pricing</h2>
-<table class="grid">
-    <thead>
-    <tr>
-        <th>Item</th>
-        <th class="num">Qty</th>
-        <th class="num">Unit price</th>
-        <th class="num">Amount</th>
-    </tr>
-    </thead>
-    <tbody>
-    {% for line in lines %}
-        <tr>
-            <td class="multiline">{{ line.description }}</td>
-            <td class="num">{{ line.quantity|number_format(2) }}</td>
-            <td class="num">{{ line.unit_price|number_format(2) }}</td>
-            <td class="num">{{ line.total|number_format(2) }}</td>
-        </tr>
-    {% endfor %}
-    <tr class="total">
-        <td colspan="3">Total</td>
-        <td class="num">{{ currency }} {{ quote_total }}</td>
-    </tr>
-    </tbody>
-</table>
+{% if sow.assumptions is not empty %}
+<div class="clause"><h2>{{ t.assumptions }}</h2>
+ <ul>{% for item in sow.assumptions %}<li class="multiline">{{ item }}</li>{% endfor %}</ul>
 </div>
+{% endif %}
 
-<div class="keep-together">
-<h2>Payment schedule</h2>
-<table class="grid">
-    <thead>
-    <tr>
-        <th>Payment</th>
-        <th>Due</th>
-        <th class="num">%</th>
-        <th class="num">Amount</th>
-    </tr>
-    </thead>
-    <tbody>
-    {% for row in payment_rows %}
-        <tr>
-            <td class="multiline">{{ row.label }}</td>
-            <td>{{ row.due }}</td>
-            <td class="num">{{ row.percent }}</td>
-            <td class="num">{{ currency }} {{ row.amount }}</td>
-        </tr>
-    {% endfor %}
-    </tbody>
+<div class="clause"><h2>{{ t.deliverables }}</h2>
+<table class="deliverables stack">
+ <thead><tr><th scope="col">{{ t.deliverable }}</th><th scope="col">{{ t.acceptance_criteria }}</th></tr></thead>
+ <tbody>
+ {% for deliverable in sow.deliverables %}
+  <tr><td><strong class="multiline">{{ deliverable.name }}</strong></td><td class="multiline">{{ deliverable.acceptance_criteria }}</td></tr>
+ {% endfor %}
+ </tbody>
+</table></div>
+
+{% if sow.timeline.start or sow.timeline.end %}
+<div class="clause short"><h2>{{ t.timeline }}</h2>
+ <div class="pair dates">
+  <div><span class="label">{{ t.start }}</span>{{ sow.timeline.start }}</div>
+  <div><span class="label">{{ t.end }}</span>{{ sow.timeline.end }}</div>
+ </div>
+</div>
+{% endif %}
+
+<div class="clause"><h2>{{ t.pricing }}</h2>
+<table class="stack">
+ <thead><tr><th scope="col">{{ t.item }}</th><th scope="col" class="num">{{ t.qty }}</th><th scope="col" class="num">{{ t.unit_price }}</th><th scope="col" class="num">{{ t.amount }}</th></tr></thead>
+ <tbody>
+ {% for line in lines %}
+  <tr><td class="multiline">{{ line.description }}</td>
+   <td class="num" data-label="{{ t.qty }}">{{ line.quantity|number_format(2) }}</td>
+   <td class="num" data-label="{{ t.unit_price }}">{{ line.unit_price|number_format(2) }}</td>
+   <td class="num" data-label="{{ t.amount }}">{{ line.total|number_format(2) }}</td></tr>
+ {% endfor %}
+  <tr class="total"><td colspan="3">{{ t.total }}</td><td class="num">{{ currency }} {{ quote_total }}</td></tr>
+ </tbody>
+</table></div>
+
+<div class="clause"><h2>{{ t.payments }}</h2>
+<table class="stack">
+ <thead><tr><th scope="col">{{ t.payment }}</th><th scope="col">{{ t.due }}</th><th scope="col" class="num">%</th><th scope="col" class="num">{{ t.amount }}</th></tr></thead>
+ <tbody>
+ {% for row in payment_rows %}
+  <tr><td class="multiline">{{ row.label }}</td>
+   <td data-label="{{ t.due }}">{{ es and row.due == 'On signature' ? t.on_signature : row.due }}</td>
+   <td class="num" data-label="%">{{ row.percent }}</td>
+   <td class="num" data-label="{{ t.amount }}">{{ currency }} {{ row.amount }}</td></tr>
+ {% endfor %}
+ </tbody>
 </table>
-{% if terms %}<div class="muted multiline" style="margin-top: 6px">{{ terms }}</div>{% endif %}
+{% if terms %}<div class="terms multiline">{{ terms }}</div>{% endif %}
 </div>
 
 {% if sow.change_process %}
-    <h2>Changes</h2>
-    <div class="multiline">{{ sow.change_process }}</div>
+<div class="clause"><h2>{{ t.changes }}</h2><div class="multiline">{{ sow.change_process }}</div></div>
 {% endif %}
 
-<div class="keep-together">
-<h2>Acceptance</h2>
-<div>Signing this Statement of Work accepts the scope, deliverables and payment schedule above and starts billing on that schedule.</div>
-<table class="signatures">
-    <tr>
-    {% for signatory in sow.signatories %}
-        <td>
-            <div class="sign-line"></div>
-            <div><strong>{{ signatory.name }}</strong></div>
-            <div class="muted">{{ signatory.role }}</div>
-            <div class="muted">Date: ____________________</div>
-        </td>
-        {% if loop.index % 2 == 0 and not loop.last %}</tr><tr>{% endif %}
-    {% endfor %}
-    </tr>
-</table>
+<div class="short">
+<div class="clause acceptance"><h2>{{ t.acceptance }}</h2>
+<p>{{ t.acceptance_text }}</p>
+{% for signatory in sow.signatories %}
+ {% if loop.index0 % 2 == 0 %}<div class="pair signrow">{% endif %}
+ <div><div class="signature"><strong>{{ signatory.name }}</strong></div>
+  {% if signatory.role %}<div class="detail">{{ signatory.role }}</div>{% endif %}
+  <div class="date">{{ t.date }}: ____________________</div></div>
+ {% if loop.index0 % 2 == 1 or loop.last %}{% if loop.index0 % 2 == 0 %}<div></div>{% endif %}</div>{% endif %}
+{% endfor %}
 </div>
 
-<div class="footer">Statement of Work for quote {{ number ?? 'draft' }}, revision {{ revision }}.</div>
+<div class="foot"><div>{{ doc_title }}</div><div class="reference">{{ reference }} / Rev. {{ revision }}</div></div>
+</div>
+</div>
 </body>
 </html>

@@ -223,7 +223,6 @@ final class ReceiveMessageAction
 
         if ($this->lead !== null) {
             $this->remember($this->lead, LeadConfigurationEnum::IS_ENGAGEMENT->value, true);
-            $this->lead->markConnectedOnEngage();
         }
 
         // After the lead exists: a stop request is person-wide and every outbound guard reads
@@ -596,6 +595,10 @@ final class ReceiveMessageAction
      */
     private function afterFiling(InboundRoute $route, Channel $channel, Message $message): bool
     {
+        // Written once the message is filed, so a delivery that fails before then is retried as the
+        // first reply; announced right after, so no step in between can lose the announcement.
+        $firstCustomerResponse = $this->lead?->markConnectedOnEngage() ?? false;
+
         $providerAnswersHelp = $this->source->answersHelpItself()
             && $this->consent?->signal === ConsentSignalEnum::HELP;
 
@@ -605,6 +608,10 @@ final class ReceiveMessageAction
             }
 
             return false;
+        }
+
+        if ($firstCustomerResponse) {
+            $this->lead->announceCustomerResponded($message);
         }
 
         // Inbound collapses into a burst and is announced once the person goes quiet, so three lines

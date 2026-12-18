@@ -342,7 +342,9 @@ when the plan is not seeded/published) so the FE can build the plan line. Souk k
 - **"The order's user" is the buyer.** A corporate order is created with the app key, so `users_id` is not the buyer until the async
   corporate owner rule (`AssignCorporateOrderOwnerAction`) runs, after this validation. When the order carries
   `created_by_user_id` + `user_company_id` and that user belongs to that company (`ResolveCorporateOrderCreatorAction`), the vehicle,
-  the quote binding and the already-contracted check use that user; otherwise `users_id`.
+  the quote binding and the already-contracted check use that user. A `created_by_user_id` that does not belong to that company fails
+  the order; only an order without `created_by_user_id` falls back to `users_id`. Validation keeps the customer's `quote_number` in
+  `metadata.data` (the already-contracted check matches on it); the re-read quote lives in `insurance_quote_number`.
 - **A failed validation cannot reject a committed order.** The activity sets `insurance_failure_reason` (customer-safe, canonical
   field names, never insurer text; the insurer's own text only goes in the workflow message), records `FAILED` (the order moves to
   the final `failed` status), releases any held payment and returns `failWorkflow`. Expected validation failures never throw or report. An unexpected throwable

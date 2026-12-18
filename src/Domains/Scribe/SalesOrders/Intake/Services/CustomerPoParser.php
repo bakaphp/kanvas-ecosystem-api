@@ -57,6 +57,8 @@ class CustomerPoParser
     ];
 
     private const array IDENTIFIER_FIELDS = ['upc', 'sku', 'customer_code', 'description'];
+
+    private const array ITEM_CODE_FIELDS = ['upc', 'sku', 'customer_code'];
     private const array SPREADSHEET_FORMATS = ['xlsx', 'xls', 'ods'];
     private const array DELIMITED_FORMATS = ['csv', 'tsv', 'txt'];
 
@@ -406,22 +408,23 @@ class CustomerPoParser
         $lines = [];
 
         foreach ($rows as $row) {
-            if ($this->isSkipped($row, $skipPatterns)) {
-                continue;
-            }
-
             $value = fn (string $field): ?string => isset($mapping[$field])
                 ? $this->cleanText(FilesystemRowMapper::resolveText($mapping[$field], $row))
                 : null;
 
             $quantityText = $value('quantity');
+            $quantity = MappedCsvService::number($quantityText);
+            $hasItemCode = array_any(self::ITEM_CODE_FIELDS, fn (string $field): bool => $value($field) !== null);
+
+            if (! ($hasItemCode && $quantity !== null) && $this->isSkipped($row, $skipPatterns)) {
+                continue;
+            }
+
             $identified = array_filter(self::IDENTIFIER_FIELDS, fn (string $field): bool => $value($field) !== null);
 
             if ($identified === [] && $quantityText === null) {
                 continue;
             }
-
-            $quantity = MappedCsvService::number($quantityText);
 
             $lines[] = new ParsedCustomerPoLine(
                 position: count($lines) + 1,

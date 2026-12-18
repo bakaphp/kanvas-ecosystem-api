@@ -13,7 +13,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'Read Person Activity', category: 'crm')]
+#[AgentTool(name: 'Read Person Activity', category: 'crm', readOnly: true)]
 class ReadPersonActivityTool extends Tool
 {
     use ReadsActivityForEntity;

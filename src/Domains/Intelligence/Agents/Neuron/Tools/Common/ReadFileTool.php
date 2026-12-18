@@ -29,6 +29,7 @@ use Throwable;
     name: 'Read File',
     description: 'Read the text of a file stored in Kanvas by filesystem_id or file_url (CSV, PDF, spreadsheets, JSON), in chunks for long files.',
     category: 'ecosystem',
+    readOnly: true,
 )]
 class ReadFileTool extends Tool
 {

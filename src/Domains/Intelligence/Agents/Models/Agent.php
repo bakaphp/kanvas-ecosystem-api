@@ -360,6 +360,15 @@ class Agent extends BaseModel
         );
     }
 
+    /**
+     * The name a customer knows the agent by: its user's first name, which is the name it introduces
+     * itself with (HasCustomerPersona), else the agent's own name.
+     */
+    public function firstName(): ?string
+    {
+        return Str::trimToNull($this->user?->firstname) ?? Str::trimToNull($this->name);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(
