@@ -222,6 +222,7 @@ class SetupRolesCommand extends Command
                 MovipassRolesEnum::OPERATIONS,
             ],
             'insurance-client' => [
+                RolesEnums::ADMIN,
                 RolesEnums::INSURANCE_CLIENT,
             ],
         ];

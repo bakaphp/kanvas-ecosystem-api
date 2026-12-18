@@ -6,6 +6,7 @@ namespace Kanvas\Guild\Customers\Observers;
 
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Actions\CreateEntityNotesChannelAction;
+use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
 use Kanvas\Guild\Customers\Events\PeopleCompanyUpdateEvent;
 use Kanvas\Guild\Customers\Events\PeopleUpdateEvent;
 use Kanvas\Guild\Customers\Models\People;
@@ -47,6 +48,9 @@ class PeopleObserver
         } catch (Throwable $e) {
             report($e);
         }
+
+        // A person created with no contact and no lead is reached by neither of their observers.
+        new CreatePeopleSocialChannelsAction($people)->execute();
     }
 
     public function updated(People $people): void
