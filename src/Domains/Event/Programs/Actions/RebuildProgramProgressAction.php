@@ -6,6 +6,7 @@ namespace Kanvas\Event\Programs\Actions;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\Reporting\Concerns\RefreshesReportRows;
 use Kanvas\Event\Programs\Models\Program;
@@ -22,6 +23,9 @@ class RebuildProgramProgressAction
 {
     use RefreshesReportRows;
 
+    public const int LOCK_SECONDS = 600;
+    public const int LOCK_WAIT_SECONDS = 120;
+
     private const int CHUNK = 500;
 
     public function __construct(
@@ -30,12 +34,29 @@ class RebuildProgramProgressAction
     }
 
     /**
-     * A person who no longer has any of the program's events keeps their row, flagged deleted:
-     * the reports carry that flag, where a row that vanished would leave its report row behind.
+     * One rebuild of a program at a time, whoever asks (the job, the command, an import): two
+     * that overlap each read a snapshot, and the older one written last would stand.
+     *
+     * A queued job restores its program without the soft-delete scope, so one that outlived a
+     * delete arrives here with a deleted program and must not revive its rows.
      *
      * @return int rows written or flagged
      */
     public function execute(): int
+    {
+        if ($this->program->trashed()) {
+            return 0;
+        }
+
+        return Cache::lock('event-program-progress:' . $this->program->getId(), self::LOCK_SECONDS)
+            ->block(self::LOCK_WAIT_SECONDS, fn (): int => $this->rebuild());
+    }
+
+    /**
+     * A person who no longer has any of the program's events keeps their row, flagged deleted:
+     * the reports carry that flag, where a row that vanished would leave its report row behind.
+     */
+    protected function rebuild(): int
     {
         $wanted = $this->wantedRows();
         $current = ProgramProgress::withTrashed()

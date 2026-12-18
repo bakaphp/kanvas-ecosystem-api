@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Enums\AppEnums;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Participants\Models\ParticipantType;
 use Kanvas\Event\Programs\Models\Program;
@@ -199,6 +200,28 @@ class EventProgramCrudTest extends TestCase
         $this->assertStringContainsString('Events not found', (string) $response->json('errors.0.message'));
     }
 
+    public function testAnAppKeyDoesNotLetAnotherCompanysEventIn(): void
+    {
+        $foreign = $this->createEvent();
+        Event::query()
+            ->where('id', $foreign->getId())
+            ->update(['companies_id' => $this->company->getId() + 987654]);
+
+        $response = $this->graphQL(
+            self::CREATE,
+            [
+                'input' => [
+                    'name' => 'Cross tenant ' . uniqid(),
+                    'event_ids' => [$foreign->getId()],
+                ],
+            ],
+            [],
+            [AppEnums::KANVAS_APP_KEY_HEADER->getValue() => $this->apps->keys()->first()->client_secret_id]
+        );
+
+        $this->assertStringContainsString('Events not found', (string) $response->json('errors.0.message'));
+    }
+
     public function testDeleteRemovesItFromTheList(): void
     {
         $program = $this->createProgram([$this->createEvent()]);
@@ -324,6 +347,17 @@ class EventProgramCrudTest extends TestCase
         ]);
 
         $this->assertSame(1, $person->programProgress()->count());
+    }
+
+    public function testANewParticipantTypeCountsUnlessToldOtherwise(): void
+    {
+        $this->graphQL('
+            mutation($input: EventLookupInput!) {
+                createParticipantType(input: $input) { id counts_as_attendance }
+            }
+        ', ['input' => ['name' => 'Attendee ' . uniqid()]])
+            ->assertSuccessful()
+            ->assertJson(['data' => ['createParticipantType' => ['counts_as_attendance' => true]]]);
     }
 
     public function testAParticipantTypeCanBeMarkedAsNotCounting(): void

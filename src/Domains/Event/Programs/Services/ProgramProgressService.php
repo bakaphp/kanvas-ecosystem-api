@@ -74,9 +74,9 @@ class ProgramProgressService
         );
     }
 
-    public function queueForCompany(AppInterface $app, CompanyInterface $company): void
+    public function queueForCompany(int $appId, int $companyId): void
     {
-        $this->queue(Program::query()->fromApp($app)->fromCompany($company));
+        $this->queue(Program::query()->fromApp($appId)->fromCompany($companyId));
     }
 
     /**
@@ -101,7 +101,9 @@ class ProgramProgressService
     {
         $changed = 0;
 
-        foreach (Program::query()->fromApp($app)->fromCompany($company)->cursor() as $program) {
+        $programs = Program::query()->fromApp($app->getId())->fromCompany($company->getId());
+
+        foreach ($programs->cursor() as $program) {
             $changed += new RebuildProgramProgressAction($program)->execute();
         }
 
@@ -117,8 +119,13 @@ class ProgramProgressService
             return;
         }
 
+        // After the commit, not inside the transaction: the unique lock is checked at dispatch,
+        // so a job already pending would swallow this one and then run before the rows it is
+        // about are committed.
         foreach ($programs->cursor() as $program) {
-            RebuildProgramProgressJob::dispatch($program);
+            DB::connection('event')->afterCommit(
+                fn () => RebuildProgramProgressJob::dispatch($program)
+            );
         }
     }
 }

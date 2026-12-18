@@ -133,7 +133,7 @@ class InscripcionDefinition implements RefreshableReportInterface
             ReportColumn::string('aliado', 128, 'Aliado'),
             // The programs the event belongs to. Whether this person completed one is a question
             // for `programa_avance`, not for a single registration.
-            ReportColumn::jsonArray('programas', 'CHAR(128)', 'Programas'),
+            ReportColumn::jsonArray('programas', 'CHAR(255)', 'Programas'),
             ReportColumn::string('estatus_version', 64, 'Estatus de la versión', indexed: true),
             ReportColumn::string('idioma', 64, 'Idioma'),
 

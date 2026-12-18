@@ -19,6 +19,11 @@ class ParticipantType extends BaseModel
     protected $table = 'participant_types';
     protected $guarded = [];
 
+    /** The column's own default, so a row just created reads the same before it is reloaded. */
+    protected $attributes = [
+        'counts_as_attendance' => true,
+    ];
+
     #[Override]
     protected function casts(): array
     {

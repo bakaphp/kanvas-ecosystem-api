@@ -9,6 +9,7 @@ use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Intras\Client;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
@@ -80,10 +81,16 @@ class PullProgramsFromIntrasAction
                 continue;
             }
 
-            $program = $this->store($row, $programIds[$legacyId] ?? null, $currencyIds);
-            $program->syncEvents($events);
-            // Saved again with its events: `saved` is what sends their rows to the reports.
-            $program->saveOrFail();
+            // One transaction: a program saved without its SIPGO id is one the next run cannot
+            // find, and would import a second time.
+            $programId = $programIds[$legacyId] ?? null;
+
+            DB::connection('event')->transaction(function () use ($row, $programId, $currencyIds, $events): void {
+                $program = $this->store($row, $programId, $currencyIds);
+                $program->syncEvents($events);
+                // Saved again with its events: `saved` is what sends their rows to the reports.
+                $program->saveOrFail();
+            });
 
             $counts['programs']++;
             $counts['events'] += count($events);
@@ -141,8 +148,8 @@ class PullProgramsFromIntrasAction
         $eventIds = LegacyIdMap::load(Event::class, CustomFieldEnum::INTRAS_EVENT_ID, $this->company);
 
         $events = Event::query()
-            ->fromApp($this->app)
-            ->fromCompany($this->company)
+            ->fromApp($this->app->getId())
+            ->fromCompany($this->company->getId())
             ->whereIn('id', array_values($eventIds))
             ->get()
             ->keyBy('id');
@@ -202,6 +209,6 @@ class PullProgramsFromIntrasAction
      */
     protected function tenantPrograms(): Builder
     {
-        return Program::query()->fromApp($this->app)->fromCompany($this->company);
+        return Program::query()->fromApp($this->app->getId())->fromCompany($this->company->getId());
     }
 }

@@ -97,7 +97,7 @@ class EventoVersionDefinition implements RefreshableReportInterface
             ReportColumn::date('fecha_fin', 'Fecha hasta'),
 
             ReportColumn::jsonArray('facilitadores', 'CHAR(128)', 'Facilitadores'),
-            ReportColumn::jsonArray('programas', 'CHAR(128)', 'Programas'),
+            ReportColumn::jsonArray('programas', 'CHAR(255)', 'Programas'),
 
             ReportColumn::decimal('precio', 12, 2, 'Precio por cupo'),
             ReportColumn::string('moneda', 8, 'Moneda'),

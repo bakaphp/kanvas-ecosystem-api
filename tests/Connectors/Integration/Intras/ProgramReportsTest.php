@@ -149,6 +149,8 @@ final class ProgramReportsTest extends TestCase
 
     public function test_a_version_and_its_registrations_name_the_programs_of_their_event(): void
     {
+        // `inscripcion` reads the flat `ejecutivo`, so that table has to exist first.
+        $this->refresh(new EjecutivoDefinition($this->apps->getId()), $this->person->getId());
         $version = $this->refresh(new EventoVersionDefinition($this->apps->getId()), $this->version->getId());
         $registration = $this->refresh(
             new InscripcionDefinition($this->apps->getId()),
@@ -178,6 +180,17 @@ final class ProgramReportsTest extends TestCase
         $this->assertRefreshQueued('inscripcion', $this->registration->getId());
         $this->assertRefreshQueued('programa_avance', $this->progress->getId());
         $this->assertRefreshQueued('ejecutivo', $this->person->getId());
+    }
+
+    public function test_renaming_an_event_queues_the_progress_rows_that_name_it(): void
+    {
+        Queue::fake();
+        $this->enableIntrasReporting();
+
+        $this->missing->name = 'Renamed event ' . uniqid();
+        $this->missing->saveOrFail();
+
+        $this->assertRefreshQueued('programa_avance', $this->progress->getId());
     }
 
     public function test_a_rebuild_queues_the_rows_of_the_people_it_changed(): void

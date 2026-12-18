@@ -38,14 +38,22 @@ count.
 ## What triggers a rebuild
 
 `ProgramProgressSourceObserver` is attached to `EventVersionParticipant`, `EventVersion`, `Event`,
-`ParticipantType` and `Participant`, and `MergePeopleAction` calls `queueForPeople()` once the merge
-is done. Each one only names the programs that went stale (a registration is looked up by version
-id, the one it has and the one it left, never through its `eventVersion` relation, which can
-still hold the old one); `RebuildProgramProgressJob` does the work on the `default` queue, unique
-per program and delayed 30 seconds so a burst of registrations is one run. Two runs of one
-program never overlap: the later one is released until the first ends, then reads again, so an
-older snapshot cannot be written last. It waits by `retryUntil()`, not by a try count: each
-release is an attempt, and the worker's three would fail it behind a long rebuild.
+`Participant`, `ParticipantType` and `EventStatus` (a rename can make a status the cancelled one),
+and `MergePeopleAction` calls `queueForPeople()` once the merge is done. Each one only names the
+programs that went stale. A registration is looked up by version id, the one it has and the one it
+left, never through its `eventVersion` relation, which can still hold the old one.
+
+`RebuildProgramProgressJob` does the work on the `default` queue, unique per program and delayed
+30 seconds so a burst of registrations is one run. It is dispatched after the `event` connection
+commits: the unique lock is checked at dispatch, so a job queued inside a transaction could be
+swallowed by a pending one that then runs before the commit.
+
+**One rebuild of a program at a time, whoever asks.** `RebuildProgramProgressAction` holds a
+per-program cache lock, so the job, the command and an import never write alongside each other; the
+later one waits (`LOCK_WAIT_SECONDS`), then reads again, so an older snapshot cannot be written
+last. The job's `$timeout` stays below `LOCK_SECONDS` so a run cannot outlive its lock. The action
+does nothing for a deleted program: a queued job restores its model without the soft-delete scope,
+and would otherwise revive the rows the delete flagged.
 
 A model that starts to affect the rule needs the observer and its columns in `WATCHED`.
 
@@ -64,8 +72,8 @@ already hidden.
 
 ## Reports
 
-`Program` carries `ReportSourceObserver`, and the rebuild dispatches a refresh for the progress
-rows it changed. `UpdateProgramAction` saves before and after `syncEvents()` on purpose: each
+`Program` and `Event` carry `ReportSourceObserver` (an event's name and deletion show in every
+row of its programs), and the rebuild dispatches a refresh for the progress rows it changed. `UpdateProgramAction` saves before and after `syncEvents()` on purpose: each
 `saved` reports the events the program has at that moment, and the ones it lost are as stale as the
 ones it gained.
 

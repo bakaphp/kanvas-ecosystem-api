@@ -6,6 +6,7 @@ namespace Kanvas\Event\Programs\Observers;
 
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Event\Events\Models\EventStatus;
 use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Events\Models\EventVersionParticipant;
 use Kanvas\Event\Participants\Models\Participant;
@@ -36,6 +37,11 @@ class ProgramProgressSourceObserver
             'event_status_id',
         ],
         ParticipantType::class => ['counts_as_attendance'],
+        // What EventStatus::cancelledKeySql() reads: a rename can make a status the cancelled one.
+        EventStatus::class => [
+            'name',
+            'slug',
+        ],
         Participant::class => [
             'is_deleted',
             'people_id',
@@ -54,7 +60,8 @@ class ProgramProgressSourceObserver
 
     public function deleted(Model $model): void
     {
-        if (! $model instanceof ParticipantType) {
+        // The rule joins a type or a status by id whether or not it is deleted.
+        if (! $model instanceof ParticipantType && ! $model instanceof EventStatus) {
             $this->queue($model);
         }
     }
@@ -72,7 +79,10 @@ class ProgramProgressSourceObserver
             ]),
             $model instanceof EventVersion => $service->queueForEvent((int) $model->event_id),
             $model instanceof Event => $service->queueForEvent($model->getId()),
-            $model instanceof ParticipantType => $service->queueForCompany($model->app, $model->company),
+            $model instanceof ParticipantType, $model instanceof EventStatus => $service->queueForCompany(
+                (int) $model->apps_id,
+                (int) $model->companies_id
+            ),
             $model instanceof Participant => $service->queueForParticipant($model->getId()),
             default => null,
         };

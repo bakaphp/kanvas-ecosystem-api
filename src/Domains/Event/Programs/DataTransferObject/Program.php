@@ -115,9 +115,10 @@ class Program extends Data
     {
         $eventIds = array_values(array_unique(array_map(intval(...), $eventIds)));
 
+        // By id: given the company model, the scope widens to every company under an app key.
         $events = Event::query()
-            ->fromApp($app)
-            ->fromCompany($company)
+            ->fromApp($app->getId())
+            ->fromCompany($company->getId())
             ->whereIn('id', $eventIds)
             ->get()
             ->keyBy('id');

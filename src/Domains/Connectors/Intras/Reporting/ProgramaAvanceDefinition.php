@@ -6,11 +6,13 @@ namespace Kanvas\Connectors\Intras\Reporting;
 
 use Baka\Contracts\AppInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\Reporting\Concerns\ReadsFlatReportTables;
 use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
 use Kanvas\Analytics\Reporting\DataTransferObject\ReportColumn;
 use Kanvas\Analytics\Reporting\Enums\ReportGrainEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Programs\Models\Program;
 use Kanvas\Event\Programs\Models\ProgramProgress;
 use Kanvas\Event\Programs\Repositories\ProgramProgressRepository;
@@ -66,7 +68,7 @@ class ProgramaAvanceDefinition implements RefreshableReportInterface
     {
         return [
             ReportColumn::integer('programa_id', 'Programa (id)', indexed: true),
-            ReportColumn::string('programa', 128, 'Programa', indexed: true),
+            ReportColumn::string('programa', 255, 'Programa', indexed: true),
             ReportColumn::boolean('programa_activo', 'Programa activo', indexed: true),
 
             ReportColumn::integer('peoples_id', 'Ejecutivo (id)', indexed: true),
@@ -159,6 +161,19 @@ class ProgramaAvanceDefinition implements RefreshableReportInterface
                 $program->getId()
             ),
             People::class => fn (People $person): array => $this->progressIds('people_id', $person->getId()),
+            // A renamed or deleted event changes the names and the required count of every row of
+            // its programs, and the rebuild only refreshes rows whose count or date moved.
+            Event::class => fn (Event $event): array => ProgramProgress::withTrashed()
+                ->whereIn(
+                    'program_id',
+                    DB::connection('event')
+                        ->table(Program::EVENTS_TABLE)
+                        ->where('event_id', $event->getId())
+                        ->select('program_id')
+                )
+                ->pluck('id')
+                ->map(fn ($progressId): int => (int) $progressId)
+                ->all(),
         ];
     }
 

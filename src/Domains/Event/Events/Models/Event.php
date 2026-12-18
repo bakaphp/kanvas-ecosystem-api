@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
+use Kanvas\Analytics\Reporting\Observers\ReportSourceObserver;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Contracts\ReadableAtLocation;
 use Kanvas\Companies\Support\LocationContext;
@@ -40,7 +41,11 @@ use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
 
-#[ObservedBy([ClearsLightHouseCacheObserver::class, ProgramProgressSourceObserver::class])]
+#[ObservedBy([
+    ClearsLightHouseCacheObserver::class,
+    ProgramProgressSourceObserver::class,
+    ReportSourceObserver::class,
+])]
 class Event extends BaseModel implements ReadableAtLocation
 {
     use UuidTrait;

@@ -6,14 +6,17 @@ namespace Kanvas\Event\Events\Models;
 
 use Baka\Traits\DatabaseSearchableTrait;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Contracts\ReadableAtLocation;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Models\BaseModel;
+use Kanvas\Event\Programs\Observers\ProgramProgressSourceObserver;
 use Override;
 
+#[ObservedBy([ProgramProgressSourceObserver::class])]
 class EventStatus extends BaseModel implements ReadableAtLocation
 {
     use DatabaseSearchableTrait;

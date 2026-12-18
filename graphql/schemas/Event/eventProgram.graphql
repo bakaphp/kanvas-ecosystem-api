@@ -27,7 +27,8 @@ type EventProgram {
 type EventProgramProgress {
     id: ID!
     program: EventProgram! @belongsTo(relation: "program")
-    people: People! @belongsTo(relation: "people")
+    "Null when the person was deleted and still holds registrations"
+    people: People @belongsTo(relation: "people")
     "Events of the program the person is registered for, past or upcoming"
     registered_count: Int!
     required_count: Int! @with(relation: "program") @method(name: "requiredCount")

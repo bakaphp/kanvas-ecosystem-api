@@ -7,6 +7,7 @@ namespace Tests\Event\Integration;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Analytics\Reporting\Support\ReportRefreshSuppressor;
 use Kanvas\Apps\Models\Apps;
@@ -272,6 +273,38 @@ class ProgramProgressTest extends TestCase
         $this->assertNull($this->progressOf($this->program, $person));
     }
 
+    public function test_a_rebuild_queued_before_the_program_was_deleted_revives_nothing(): void
+    {
+        $person = $this->createPerson();
+        $this->register($person, $this->versionEndingOn($this->events[0], Carbon::now()->subMonth()));
+        $this->rebuild();
+
+        $this->program->delete();
+
+        $this->assertSame(0, $this->rebuild());
+        $this->assertNull($this->progressOf($this->program, $person));
+    }
+
+    public function test_renaming_a_status_to_cancelled_requeues_the_companys_programs(): void
+    {
+        $status = EventStatus::create([
+            'apps_id' => $this->apps->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->user->getId(),
+            'name' => 'Postponed ' . uniqid(),
+        ]);
+
+        Queue::fake();
+
+        $status->name = EventStatusEnum::CANCELLED->value;
+        $status->saveOrFail();
+
+        Queue::assertPushed(
+            RebuildProgramProgressJob::class,
+            fn (RebuildProgramProgressJob $job): bool => $job->program->is($this->program)
+        );
+    }
+
     public function test_a_registration_queues_only_the_programs_its_event_is_in(): void
     {
         $person = $this->createPerson();
@@ -284,6 +317,27 @@ class ProgramProgressTest extends TestCase
         Queue::assertNotPushed(RebuildProgramProgressJob::class);
 
         $this->newRegistration($this->createParticipant($person), $inProgram)->saveOrFail();
+        Queue::assertPushed(
+            RebuildProgramProgressJob::class,
+            fn (RebuildProgramProgressJob $job): bool => $job->program->is($this->program)
+        );
+    }
+
+    public function test_a_registration_saved_in_a_transaction_queues_once_it_commits(): void
+    {
+        $registration = $this->newRegistration(
+            $this->createParticipant($this->createPerson()),
+            $this->versionEndingOn($this->events[0], Carbon::now()->subMonth())
+        );
+
+        Queue::fake();
+
+        DB::connection('event')->transaction(function () use ($registration): void {
+            $registration->saveOrFail();
+
+            Queue::assertNotPushed(RebuildProgramProgressJob::class);
+        });
+
         Queue::assertPushed(
             RebuildProgramProgressJob::class,
             fn (RebuildProgramProgressJob $job): bool => $job->program->is($this->program)
