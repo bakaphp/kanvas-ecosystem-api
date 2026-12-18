@@ -12,9 +12,13 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Cart\Actions\AddToCartAction;
 use Kanvas\Souk\Cart\Enums\CartConditionEnum;
 use Kanvas\Souk\Cart\Services\CartService;
-use Kanvas\Souk\Discounts\Models\OrderDiscount;
 use Kanvas\Souk\Discounts\Services\DiscountService;
+use Kanvas\Souk\Shipping\Actions\ApplyFreeShippingRuleAction;
+use Kanvas\Souk\Shipping\Actions\FreeShippingSubtotal;
+use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\Listeners\RequoteShippingListener;
 use Kanvas\Souk\Taxes\Actions\EstimateCartTaxAction;
+use Throwable;
 use Wearepixel\Cart\Cart;
 use Wearepixel\Cart\CartCondition;
 
@@ -82,11 +86,13 @@ class CartManagementMutation
         $company = $user ? LocationContext::shoppingCompany($user) : LocationContext::company();
 
         $discountCodes = $request['discountCodes'] ?? [];
+        $previousConditions = $this->quoteDependentConditions($cart);
 
         // Clear existing discount conditions
         $cart->removeConditionsByType('discount');
 
         if (empty($discountCodes)) {
+            $this->requoteShipping($cart, $previousConditions);
             $this->recalculateTax($cart);
             $cartService = new CartService($cart);
 
@@ -114,24 +120,20 @@ class CartManagementMutation
                 }
 
                 // Check customer usage limit
-                if ($user && $discount->is_one_per_customer) {
-                    $hasUsed = OrderDiscount::where('discount_id', $discount->id)
-                        ->whereHas('order', function ($query) use ($user) {
-                            $query->where('users_id', $user->getId());
-                        })
-                        ->exists();
-
-                    if ($hasUsed) {
-                        throw new ModelNotFoundException('You have already used this discount code: ' . $discountCode);
-                    }
+                if ($user && $discount->is_one_per_customer && $discount->hasBeenUsedBy($user)) {
+                    throw new ModelNotFoundException('You have already used this discount code: ' . $discountCode);
                 }
 
-                // Calculate cart subtotal for validation
-                $cartSubtotal = $cart->getSubTotal();
+                $cartSubtotal = $cart->getSubTotalWithoutConditions(false);
 
-                // Check minimum order value
-                if ($discount->min_order_value && $cartSubtotal < $discount->min_order_value) {
+                if (! $discount->meetsMinimumOrderValue($cartSubtotal)) {
                     throw new ModelNotFoundException('Minimum order value of $' . $discount->min_order_value . ' required for discount: ' . $discountCode);
+                }
+
+                if ($discount->discountType?->isFreeShipping()) {
+                    $cart->condition(ApplyFreeShippingRuleAction::couponMarker($discount));
+
+                    break;
                 }
 
                 // Apply the discount as a cart condition
@@ -180,6 +182,9 @@ class CartManagementMutation
             } catch (ModelNotFoundException $e) {
                 // If we have multiple codes, try the next one
                 if (count($discountCodes) === 1) {
+                    $this->requoteShipping($cart, $previousConditions);
+                    $this->recalculateTax($cart);
+
                     throw $e;
                 }
 
@@ -187,6 +192,7 @@ class CartManagementMutation
             }
         }
 
+        $this->requoteShipping($cart, $previousConditions);
         $this->recalculateTax($cart);
         $cartService = new CartService($cart);
 
@@ -267,6 +273,30 @@ class CartManagementMutation
         $cart->clearAllConditions();
 
         return $cart->clear();
+    }
+
+    private function quoteDependentConditions(Cart $cart): array
+    {
+        return [
+            ...$cart->getConditionsByType(FreeShippingSubtotal::DISCOUNT_TYPE)->values()->all(),
+            ...array_filter([$cart->getCondition(ShippingConditionEnum::NAME->value)]),
+        ];
+    }
+
+    private function requoteShipping(Cart $cart, array $previousConditions): void
+    {
+        try {
+            app(RequoteShippingListener::class)->requoteOrFail($cart);
+        } catch (Throwable $exception) {
+            $cart->removeConditionsByType(FreeShippingSubtotal::DISCOUNT_TYPE);
+            $cart->removeCartCondition(ShippingConditionEnum::NAME->value);
+
+            foreach ($previousConditions as $condition) {
+                $cart->condition($condition);
+            }
+
+            throw $exception;
+        }
     }
 
     private function recalculateTax(Cart $cart): void

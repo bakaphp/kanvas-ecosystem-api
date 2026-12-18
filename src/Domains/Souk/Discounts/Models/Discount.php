@@ -9,6 +9,7 @@ use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use DateTimeInterface;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -18,6 +19,7 @@ use Kanvas\CustomFields\Traits\HasCustomFields;
 use Kanvas\Souk\Discounts\Factories\DiscountFactory;
 use Kanvas\Souk\Discounts\Observers\DiscountObserver;
 use Kanvas\Souk\Models\BaseModel;
+use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 use Override;
 
 /**
@@ -30,6 +32,7 @@ use Override;
  * @property string $name
  * @property string|null $description
  * @property int $discount_type_id
+ * @property int|null $free_shipping_rule_id
  * @property float $value
  * @property bool $is_percentage
  * @property float|null $min_order_value
@@ -77,6 +80,11 @@ class Discount extends BaseModel
     public function discountType(): BelongsTo
     {
         return $this->belongsTo(DiscountType::class, 'discount_type_id');
+    }
+
+    public function freeShippingRule(): BelongsTo
+    {
+        return $this->belongsTo(FreeShippingRule::class, 'free_shipping_rule_id');
     }
 
     public function conditions(): HasMany
@@ -136,6 +144,24 @@ class Discount extends BaseModel
         return true;
     }
 
+    public function scopeActiveWithCode(Builder $query, string $code): Builder
+    {
+        return $query->where('code', $code)->where('is_active', true)->where('is_deleted', false);
+    }
+
+    public function meetsMinimumOrderValue(float $orderValue): bool
+    {
+        return ! $this->min_order_value || $orderValue >= $this->min_order_value;
+    }
+
+    public function hasBeenUsedBy(UserInterface $user): bool
+    {
+        return OrderDiscount::query()
+            ->where('discount_id', $this->getId())
+            ->whereHas('order', fn (Builder $query) => $query->where('users_id', $user->getId()))
+            ->exists();
+    }
+
     public function isOverUsageLimit(): bool
     {
         return $this->usage_limit !== null && $this->usage_count >= $this->usage_limit;
@@ -159,6 +185,10 @@ class Discount extends BaseModel
      */
     public function calculateDiscountAmount(float $orderValue): float
     {
+        if ($this->discountType?->isFreeShipping()) {
+            return 0.0;
+        }
+
         if ($this->min_order_value !== null && $orderValue < $this->min_order_value) {
             return 0;
         }

@@ -53,6 +53,13 @@ class BuildShipmentRequestAction
         );
     }
 
+    public static function shippableWeight(Variants $variant): float
+    {
+        $weight = (float) $variant->weight;
+
+        return $weight > 0 ? $weight : self::MISSING_WEIGHT;
+    }
+
     protected function findVariant(int|string $id): Variants
     {
         return Variants::getById($id, $this->app);
@@ -72,10 +79,7 @@ class BuildShipmentRequestAction
         foreach ($items as $item) {
             $variant = $this->findVariant($item['id']);
             $this->variants[] = $variant;
-            $weight = (float) $variant->weight;
-            $weight = $weight > 0 ? $weight : self::MISSING_WEIGHT;
-
-            $total += $weight * (float) $item['quantity'];
+            $total += self::shippableWeight($variant) * (float) $item['quantity'];
         }
 
         return round($total, 3);

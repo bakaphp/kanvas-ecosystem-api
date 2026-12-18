@@ -29,7 +29,10 @@ use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Kanvas\Souk\Orders\Models\OrderItem as OrderItemModel;
 use Kanvas\Souk\Payments\DataTransferObject\CreditCardBilling;
+use Kanvas\Souk\Shipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\Actions\RequoteCartShippingAction;
+use Kanvas\Souk\Shipping\Actions\ResolveFreeShippingCouponAction;
+use Kanvas\Souk\Shipping\Enums\FreeShippingReasonEnum;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Taxes\Actions\FinalizeCheckoutTaxAction;
 use Kanvas\Souk\Taxes\Enums\TaxStatusEnum;
@@ -62,6 +65,8 @@ class CreateBaseOrderAction
 
     public function execute(): ModelsOrder
     {
+        $this->dropFreeShippingCouponThatNoLongerApplies();
+
         new RequoteCartShippingAction(
             app: $this->app,
             company: $this->company,
@@ -96,7 +101,7 @@ class CreateBaseOrderAction
         $hasItemsInCart = ! $this->cart->isEmpty();
         $totalShipping = 0.0;
         if ($hasItemsInCart) {
-            $total = $this->cart->getSubTotalWithoutConditions();
+            $total = $this->cart->getSubTotalWithoutConditions(false);
 
             $totalTax = $this->calculateTotalFromConditions('tax');
             $totalShipping = $this->calculateTotalFromConditions('shipping');
@@ -378,6 +383,7 @@ class CreateBaseOrderAction
             ShippingConditionEnum::QUOTED_AMOUNT->value => $providerShipping[ShippingConditionEnum::QUOTED_AMOUNT->value] ?? null,
             ShippingConditionEnum::CURRENCY->value => $providerShipping[ShippingConditionEnum::CURRENCY->value] ?? null,
             ShippingConditionEnum::QUOTED_AT->value => $providerShipping[ShippingConditionEnum::QUOTED_AT->value] ?? null,
+            ...ShippingConditionEnum::freeShippingValues($providerShipping),
         ];
 
         if (! empty($providerShipping[ShippingConditionEnum::BOOKING_META->value])) {
@@ -391,7 +397,7 @@ class CreateBaseOrderAction
     {
         $total = 0.0;
         $conditions = $this->cart->getConditions();
-        $subtotal = $this->cart->getSubTotalWithoutConditions();
+        $subtotal = $this->cart->getSubTotalWithoutConditions(false);
 
         foreach ($conditions as $condition) {
             if ($condition->getType() === $type) {
@@ -443,6 +449,31 @@ class CreateBaseOrderAction
             || $this->cart->getConditions()->contains(fn ($condition) => $condition->getType() === 'wallet');
     }
 
+    private function dropFreeShippingCouponThatNoLongerApplies(): void
+    {
+        $marker = ResolveFreeShippingCouponAction::markerIn($this->cart);
+
+        if ($marker === null) {
+            return;
+        }
+
+        $coupon = new ResolveFreeShippingCouponAction($this->app, $this->company, $this->cart, $this->user)->execute();
+
+        if ($coupon === null) {
+            $this->cart->removeCartCondition($marker->getName());
+        }
+    }
+
+    private function couponFreedShipping(string $discountCode): bool
+    {
+        $shipping = RequoteCartShippingAction::providerSelection($this->cart);
+
+        $reason = $shipping[ShippingConditionEnum::FREE_SHIPPING_REASON->value] ?? null;
+        $code = $shipping[ShippingConditionEnum::FREE_SHIPPING_COUPON_CODE->value] ?? null;
+
+        return $reason === FreeShippingReasonEnum::COUPON->value && $code === $discountCode;
+    }
+
     protected function saveOrderDiscountsFromCart(ModelsOrder $order): void
     {
         $conditions = $this->cart->getConditions();
@@ -462,6 +493,12 @@ class CreateBaseOrderAction
             $discountCode = $attributes['discount_code'] ?? null;
 
             if ($discountCode === null) {
+                continue;
+            }
+
+            $isFreeShippingCoupon = ($attributes[ApplyFreeShippingRuleAction::COUPON_ATTRIBUTE] ?? false) === true;
+
+            if ($isFreeShippingCoupon && ! $this->couponFreedShipping($discountCode)) {
                 continue;
             }
 

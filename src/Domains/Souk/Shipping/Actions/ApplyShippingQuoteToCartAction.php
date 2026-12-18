@@ -63,6 +63,18 @@ class ApplyShippingQuoteToCartAction
             request: $request,
         )->execute();
 
+        if ($request !== null) {
+            $quotes = new ApplyFreeShippingRuleAction(
+                app: $this->app,
+                cart: $this->cart,
+                company: $this->company,
+                region: $this->region,
+                destination: $this->destination,
+                request: $request,
+                quotes: $quotes,
+            )->execute();
+        }
+
         foreach ($quotes as $quote) {
             if ($quote->provider === $this->provider && $quote->serviceCode === $this->service) {
                 return $quote;
@@ -84,18 +96,24 @@ class ApplyShippingQuoteToCartAction
             'target' => ShippingConditionEnum::TARGET->value,
             'value' => '+' . $quote->amount,
             'attributes' => [
+                ...ShippingConditionEnum::freeShippingValues($quote->meta),
                 ShippingConditionEnum::PROVIDER->value => $quote->provider,
                 ShippingConditionEnum::SERVICE->value => $quote->serviceCode,
                 ShippingConditionEnum::SERVICE_NAME->value => $quote->serviceName,
                 ShippingConditionEnum::METHOD_NAME->value => $quote->serviceName,
                 ShippingConditionEnum::ESTIMATE_SHIPPING_DATE->value => $this->estimateDate($quote),
                 ShippingConditionEnum::DESTINATION->value => $this->destination->toInput(),
-                ShippingConditionEnum::QUOTED_AMOUNT->value => $quote->amount,
+                ShippingConditionEnum::QUOTED_AMOUNT->value => $this->carrierAmount($quote),
                 ShippingConditionEnum::CURRENCY->value => $quote->currency,
                 ShippingConditionEnum::QUOTED_AT->value => Carbon::now()->toIso8601String(),
                 ...($quote->bookingMeta === [] ? [] : [ShippingConditionEnum::BOOKING_META->value => $quote->bookingMeta]),
             ],
         ]);
+    }
+
+    private function carrierAmount(ShippingQuote $quote): float
+    {
+        return $quote->meta[ShippingConditionEnum::CARRIER_AMOUNT->value] ?? $quote->amount;
     }
 
     private function estimateDate(ShippingQuote $quote): ?string
