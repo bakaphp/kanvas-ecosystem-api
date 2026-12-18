@@ -255,7 +255,31 @@ class ReceiveCustomerPoActionTest extends TestCase
 
         $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
         $this->assertStringContainsString('Nobody Known', $result->problems[0]);
+        $this->assertStringNotContainsString('Similar customers', $result->problems[0]);
         $this->assertSame($before, SalesOrder::query()->where('companies_id', $this->seller->getId())->count());
+    }
+
+    public function testAnUnknownClientNamedLikeACustomerSuggestsThatCustomerButNeverPicksIt(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoColumnMapAgent::fake([[
+            'mapping' => self::MAP,
+            'skip_row_patterns' => [],
+            'buyer_name' => $this->customer->name . ' Monroe',
+        ]]);
+
+        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'email',
+            fileBytes: $this->csv([[$black->barcode, 'Black', 3, '2.90', '8.70']]),
+        ))->execute();
+
+        $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
+        $this->assertNull($result->salesOrder);
+        $this->assertStringContainsString('Similar customers: ' . $this->customer->name . '.', $result->problems[0]);
+        $this->assertStringContainsString('Which client is it?', $result->problems[0]);
     }
 
     public function testAClientIsFoundByTheBuyerNameOnThePo(): void
