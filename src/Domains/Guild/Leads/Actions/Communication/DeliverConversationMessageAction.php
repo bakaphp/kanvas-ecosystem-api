@@ -17,6 +17,7 @@ use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Guild\Customers\Actions\Communication\SendEmailToPeopleAction;
 use Kanvas\Guild\Customers\Actions\Communication\SendMessageToPeopleAction;
+use Kanvas\Guild\Customers\Actions\FollowPeopleOnMessageAction;
 use Kanvas\Guild\Customers\DataTransferObject\MessageRecipient;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Actions\FollowLeadOnMessageAction;
@@ -279,6 +280,10 @@ final class DeliverConversationMessageAction
             return $result['opted_out']
                 ? $this->skipped('Recipient opted out of ' . $medium, $result)
                 : $this->failed((string) $result['error'], $result);
+        }
+
+        if ($this->writtenByPerson && $this->message->user instanceof Users) {
+            new FollowPeopleOnMessageAction($people, $this->message->user)->execute();
         }
 
         return [

@@ -10,7 +10,10 @@ use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
 use Kanvas\Analytics\Reporting\DataTransferObject\ReportColumn;
 use Kanvas\Analytics\Reporting\Enums\ReportGrainEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Intras\Reporting\Concerns\ReadsProgramNames;
 use Kanvas\Connectors\Intras\Support\CustomFieldsBatch;
+use Kanvas\Event\Programs\Models\Program;
+use Kanvas\Event\Programs\Models\ProgramProgress;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Override;
@@ -27,6 +30,8 @@ use Override;
  */
 class EjecutivoDefinition implements RefreshableReportInterface
 {
+    use ReadsProgramNames;
+
     private const int CHUNK = 500;
 
     /**
@@ -226,6 +231,10 @@ class EjecutivoDefinition implements RefreshableReportInterface
             $tags = $this->tagsFor($peopleIds);
             $rollups = $this->rollupsFor($app, $company, $peopleIds);
 
+            foreach ($this->programNamesByPerson($peopleIds) as $peopleId => $programs) {
+                $rollups[$peopleId]['programas'] = $programs;
+            }
+
             foreach ($people as $person) {
                 yield $this->row(
                     $person,
@@ -256,6 +265,12 @@ class EjecutivoDefinition implements RefreshableReportInterface
                 ->table('organizations_peoples')
                 ->where('organizations_id', $organization->getId())
                 ->pluck('peoples_id')
+                ->map(fn ($id) => (int) $id)
+                ->all(),
+            ProgramProgress::class => fn (ProgramProgress $progress): array => [(int) $progress->people_id],
+            Program::class => fn (Program $program): array => ProgramProgress::withTrashed()
+                ->where('program_id', $program->getId())
+                ->pluck('people_id')
                 ->map(fn ($id) => (int) $id)
                 ->all(),
         ];
@@ -550,7 +565,7 @@ class EjecutivoDefinition implements RefreshableReportInterface
             'grupos' => $tags,
             'temas_interes' => [],
             'eventos_interes' => $this->jsonField($cf('eventos_interes')),
-            'programas' => [],
+            'programas' => $rollups['programas'] ?? [],
 
             'creado_por' => $cf('creado_por'),
             'creado_en' => $cf('creado_en'),
