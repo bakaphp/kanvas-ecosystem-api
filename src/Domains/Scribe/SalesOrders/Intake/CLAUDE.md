@@ -54,6 +54,9 @@ Customer item codes a person taught the intake are remembered on that Organizati
   `ProcessAccountingPdfJob`, the classifier, the ingest log and its dedupe. On this mailbox:
   - A PDF or picture is read by the classifier, and its extraction is the PO. There is no second PDF reader.
   - A spreadsheet or CSV skips the classifier and is read by the column map.
+  - Any other file reaches the document agent only when its format is in
+    `CustomerPoParser::TEXT_DOCUMENT_FORMATS`. Intake owns that list: a format `FileTextExtractor` learns
+    to read (a slide deck) does not become a way to register an order.
   - A document that is not a `customer_po` is refused, never filed as a bill.
   - An email with nothing attached is the PO text (`ReceiveCustomerPoTextJob`).
 - **Agents.**
