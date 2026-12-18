@@ -23,11 +23,13 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Jobs\FlushMessageBurstJob;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
@@ -131,6 +133,27 @@ final class ReceiveMessageActionTest extends TestCase
             fn (FlushMessageBurstJob $job): bool => $job->handlerClass === FlushInboundBurstAction::class
                 && $job->params === ['communication_channel' => 'whatsapp']
         );
+    }
+
+    public function testAMessageThatCameInIsOnTheLeadsLedgerOnce(): void
+    {
+        $this->claim($this->connection('fake', '+18095550700'));
+
+        $result = $this->receive($this->inbound('+18095550711', 'wamid.ledger-1', 'Do you take trade-ins?'));
+        $this->receive($this->inbound('+18095550711', 'wamid.ledger-1', 'Do you take trade-ins?'));
+
+        $lead = Message::query()->findOrFail($result['message_id'])->entity(Lead::class);
+        $event = LedgerEvent::query()
+            ->where('source_entity_type', Lead::class)
+            ->where('source_entity_id', $lead->getId())
+            ->where('event_type', LeadMessageLedgerService::RECEIVED)
+            ->sole();
+
+        $this->assertSame($result['message_id'], $event->payload['message_id']);
+        $this->assertSame('whatsapp', $event->payload['channel']);
+        $this->assertSame('fake', $event->payload['provider']);
+        $this->assertSame('People', $event->actor_type);
+        $this->assertSame($lead->people_id, $event->actor_id);
     }
 
     /**

@@ -23,6 +23,7 @@ use Kanvas\Communication\Reports\DataTransferObject\ReportFilter;
 use Kanvas\Communication\Reports\Models\DailyStat;
 use Kanvas\Communication\Support\TransportManager;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
 
 /**
  * One channel's attempt at a request. `status` is the outcome callers see; `events_closed_at` is a
@@ -83,6 +84,7 @@ class Delivery extends BaseModel
 
         static::created(static fn (Delivery $delivery) => DailyStat::recordCreated($delivery));
         static::updated(static fn (Delivery $delivery) => DailyStat::recordUpdated($delivery));
+        static::updated(static fn (Delivery $delivery) => LeadMessageLedgerService::recordDeliveryUpdate($delivery));
     }
 
     protected function casts(): array

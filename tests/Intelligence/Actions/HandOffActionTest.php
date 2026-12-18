@@ -23,6 +23,7 @@ use Kanvas\Intelligence\Actions\HandOffAction;
 use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Notifications\HandOffNotification;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\Group;
@@ -589,6 +590,41 @@ class HandOffActionTest extends TestCase
             ["Handoff (compliance internal)\nNotified: {$owner->displayname}"],
             $this->handOffNotes($lead)->map(fn (Message $note): string => $note->message['content'])->all()
         );
+    }
+
+    public function testAHandOffAndItsResendAreOnTheLedgerAndADuplicateIsNot(): void
+    {
+        Notification::fake();
+        $lead = $this->createTestLead();
+        $app = app(Apps::class);
+        $owner = $lead->owner ?? $lead->user;
+
+        new HandOffAction($lead, $app, ['handoff_type' => 'human', 'conversation_summary' => 'Wants a price.'])->execute();
+        new HandOffAction($lead, $app, ['handoff_type' => 'human'])->execute();
+        new HandOffAction(
+            lead: $lead,
+            app: $app,
+            params: ['handoff_type' => 'human', 'conversation_summary' => 'Now asks about financing.'],
+            resend: true,
+        )->execute();
+
+        $events = LedgerEvent::query()
+            ->where('source_entity_type', Lead::class)
+            ->where('source_entity_id', $lead->getId())
+            ->where('event_type', HandOffAction::LEDGER_EVENT)
+            ->orderBy('id')
+            ->get();
+
+        $this->assertCount(2, $events);
+        $this->assertSame('human', $events[0]->payload['handoff_type']);
+        $this->assertSame(1, $events[0]->payload['sequence']);
+        $this->assertFalse($events[0]->payload['resend']);
+        $this->assertSame('Wants a price.', $events[0]->payload['summary']);
+        $this->assertContains($owner->getId(), $events[0]->payload['recipient_user_ids']);
+        $this->assertSame($events[0]->payload['notified_user_ids'] !== [], $events[0]->payload['notified']);
+        $this->assertTrue($events[1]->payload['resend']);
+        $this->assertSame(2, $events[1]->payload['sequence']);
+        $this->assertSame('Now asks about financing.', $events[1]->payload['summary']);
     }
 
     public function testAHandOffThatNotifiesNobodyLeavesNoNote(): void

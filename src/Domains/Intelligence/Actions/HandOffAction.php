@@ -26,6 +26,7 @@ use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
 use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Users\Models\Users;
+use Throwable;
 
 class HandOffAction
 {
@@ -39,6 +40,7 @@ class HandOffAction
     private const string MAX_NOTIFICATIONS_SETTING = 'ai_handoff_max_notifications';
     private const int DEFAULT_MAX_NOTIFICATIONS = 1;
     public const string NOTE_TAG = 'handoff';
+    public const string LEDGER_EVENT = 'lead.handoff.created';
 
     /** How far past the count a resend looks for a free sequence when a concurrent one took the next. */
     private const int RESEND_CLAIM_ATTEMPTS = 5;
@@ -94,6 +96,7 @@ class HandOffAction
 
         $this->notify($recipients, $handOffNotification);
         $this->recordNote('Handoff', $handOffType, $recipients);
+        $this->recordOnLedger($handOffType, $recipients, $claimedSequence);
 
         return [
             'success' => true,
@@ -170,6 +173,12 @@ class HandOffAction
         $recipients = collect([$owner]);
         $this->notify($recipients, $notification);
         $this->recordNote('Handoff update', $handOffType, $recipients);
+        $this->recordOnLedger(
+            $handOffType,
+            $recipients,
+            $sequence,
+            resend: true
+        );
 
         return $this->ok([
             'message' => 'Resent to ' . $owner->displayname,
@@ -194,8 +203,7 @@ class HandOffAction
      */
     private function recordNote(string $title, HandOffTypeEnum $handOffType, Collection $recipients): void
     {
-        $notified = $recipients
-            ->filter(fn (Users $user): bool => NotificationRecipients::canReceive($user, $this->lead->app))
+        $notified = $this->reachable($recipients)
             ->map(fn (Users $user): string => (string) $user->displayname)
             ->implode(', ');
         $summary = Str::trimToNull($this->params['conversation_summary'] ?? null);
@@ -216,6 +224,44 @@ class HandOffAction
             // Without a notes channel the note lands on the lead's default channel, where only an
             // internal verb keeps the rollup from replaying it to the agent as its own reply.
             messageTypeVerb: LeadMessageTypeEnum::INTERNAL->value,
+        );
+    }
+
+    /**
+     * `notified` is who could be reached when it ran, the same people the note names. It does not
+     * prove anyone read it.
+     */
+    private function recordOnLedger(
+        HandOffTypeEnum $handOffType,
+        Collection $recipients,
+        int $sequence,
+        bool $resend = false,
+    ): void {
+        $notified = $this->reachable($recipients)
+            ->map(fn (Users $user): int => (int) $user->getId())
+            ->values()
+            ->all();
+
+        try {
+            $this->lead->emitLedgerEvent(self::LEDGER_EVENT, payload: [
+                'handoff_type' => $handOffType->value,
+                'sequence' => $sequence,
+                'resend' => $resend,
+                'notified' => $notified !== [],
+                'notified_user_ids' => $notified,
+                'recipient_user_ids' => $recipients->map(fn (Users $user): int => (int) $user->getId())->values()->all(),
+                'owner_id' => $this->lead->leads_owner_id,
+                'summary' => Str::trimToNull($this->params['conversation_summary'] ?? null),
+            ]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function reachable(Collection $recipients): Collection
+    {
+        return $recipients->filter(
+            fn (Users $user): bool => NotificationRecipients::canReceive($user, $this->lead->app)
         );
     }
 

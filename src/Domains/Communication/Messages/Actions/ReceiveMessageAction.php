@@ -39,6 +39,7 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Guild\Leads\Services\LeadMessageLedgerService;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Social\Channels\Models\Channel;
@@ -596,6 +597,17 @@ final class ReceiveMessageAction
      */
     private function afterFiling(InboundRoute $route, Channel $channel, Message $message): bool
     {
+        if ($this->lead !== null) {
+            LeadMessageLedgerService::recordInbound(
+                lead: $this->lead,
+                message: $message,
+                channel: $this->inbound->channel->value,
+                provider: $this->inbound->provider,
+                fromUs: $this->inbound->fromUs,
+                consentSignal: $this->consent?->signal?->value,
+            );
+        }
+
         $providerAnswersHelp = $this->source->answersHelpItself()
             && $this->consent?->signal === ConsentSignalEnum::HELP;
 

@@ -1,0 +1,47 @@
+"An agent woken when a ledger event of one exact type is appended for its company."
+type LedgerEventSubscription {
+    id: ID!
+    uuid: String!
+    agent: AgentAi! @belongsTo(relation: "agent")
+    event_type: String!
+    "What the agent is told when this event wakes it."
+    instruction: String
+    is_active: Boolean!
+    created_at: DateTime!
+    updated_at: DateTime
+}
+
+input LedgerEventSubscriptionInput {
+    agent_id: ID!
+    "Exact ledger event type, e.g. lead.message.received. Types starting with ledger.agent. are refused."
+    event_type: String!
+    instruction: String
+    is_active: Boolean
+}
+
+input UpdateLedgerEventSubscriptionInput {
+    instruction: String
+    is_active: Boolean
+}
+
+extend type Query @guardByAdmin {
+    ledgerEventSubscriptions(
+        where: _ @whereConditions(columns: ["agent_id", "event_type", "is_active"])
+        orderBy: _ @orderBy(columns: ["id", "event_type", "created_at"])
+    ): [LedgerEventSubscription!]!
+        @paginate(
+            model: "Kanvas\\NervousSystem\\Ledger\\Models\\EventSubscription"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 50
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    "Subscribing an agent that already hears the event updates that subscription."
+    subscribeAgentToLedgerEvent(input: LedgerEventSubscriptionInput!): LedgerEventSubscription!
+        @field(resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@subscribe")
+    updateLedgerEventSubscription(id: ID!, input: UpdateLedgerEventSubscriptionInput!): LedgerEventSubscription!
+        @field(resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@update")
+    deleteLedgerEventSubscription(id: ID!): Boolean!
+        @field(resolver: "App\\GraphQL\\NervousSystem\\Mutations\\EventSubscriptionMutation@delete")
+}
