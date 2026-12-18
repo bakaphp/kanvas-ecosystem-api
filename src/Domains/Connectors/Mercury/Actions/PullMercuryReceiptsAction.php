@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Mercury\Actions;
 
 use Illuminate\Support\Carbon;
+use Kanvas\Connectors\Mercury\Services\MercuryTransactionService;
 use Kanvas\Connectors\Mercury\Traits\MercuryBankAccountTrait;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Scribe\Banking\Models\BankAccount;
@@ -61,9 +62,17 @@ class PullMercuryReceiptsAction
         $filesystemService = new FilesystemServices($this->app());
         $owner = $this->owner();
         $stored = 0;
+        $freshAttachments = null;
 
-        foreach ($attachments as $attachment) {
-            $url = (string) (((array) $attachment)['url'] ?? '');
+        foreach (array_values($attachments) as $index => $attachment) {
+            $url = $this->attachmentUrl($attachment);
+
+            // The stored link is the one signed when the transaction was pulled, 12h of life; Mercury signs
+            // a new one on every read of the transaction.
+            if ($url !== '' && self::presignedUrlExpired($url)) {
+                $freshAttachments ??= $this->freshAttachments($transaction);
+                $url = $this->attachmentUrl($freshAttachments[$index] ?? []);
+            }
 
             if ($url === '') {
                 continue;
@@ -92,5 +101,47 @@ class PullMercuryReceiptsAction
         }
 
         return $stored;
+    }
+
+    public static function presignedUrlExpired(string $url, ?Carbon $now = null): bool
+    {
+        parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+        $signedAt = (string) ($query['X-Amz-Date'] ?? '');
+        $lifetime = (int) ($query['X-Amz-Expires'] ?? 0);
+
+        if ($signedAt === '' || $lifetime <= 0) {
+            return false;
+        }
+
+        $signed = Carbon::createFromFormat('Ymd\\THis\\Z', $signedAt, 'UTC');
+
+        return $signed instanceof Carbon
+            && ($now ?? Carbon::now())->greaterThanOrEqualTo($signed->addSeconds($lifetime - 60));
+    }
+
+    private function attachmentUrl(mixed $attachment): string
+    {
+        return (string) (((array) $attachment)['url'] ?? '');
+    }
+
+    /**
+     * @return list<mixed>
+     */
+    private function freshAttachments(BankTransaction $transaction): array
+    {
+        if ($transaction->external_id === null) {
+            return [];
+        }
+
+        try {
+            $fresh = new MercuryTransactionService($this->app(), $this->company())
+                ->find((string) $transaction->external_id);
+        } catch (Throwable $e) {
+            report($e);
+
+            return [];
+        }
+
+        return array_values((array) ($fresh?->raw['attachments'] ?? []));
     }
 }

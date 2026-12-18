@@ -73,6 +73,7 @@ class Lead
         $data['DealerId'] = $dealer->id;
         $data['UserId'] = $user->id;
 
+        unset($params['app']);
         $params = http_build_query($params);
 
         $response = $client->get(
@@ -91,6 +92,7 @@ class Lead
         $data['DealerId'] = $dealer->id;
         $data['UserId'] = $user->id;
 
+        unset($params['app']);
         $params = http_build_query($params);
 
         $response = $client->get(
@@ -105,8 +107,12 @@ class Lead
         return $response;
     }
 
-    public static function getByVin(Dealer $dealer, User $user, string $vin, ?AppInterface $app = null): array
-    {
+    public static function getByVin(
+        Dealer $dealer,
+        User $user,
+        string $vin,
+        ?AppInterface $app = null
+    ): array {
         $client = new Client($dealer->id, $user->id, $app);
 
         $response = $client->get(
@@ -140,8 +146,12 @@ class Lead
         return new self($response['Leads'][0]);
     }
 
-    public static function getByIdV2(Dealer $dealer, User $user, int $leadsId, AppInterface $app): self
-    {
+    public static function getByIdV2(
+        Dealer $dealer,
+        User $user,
+        int $leadsId,
+        AppInterface $app
+    ): self {
         $client = new Client($dealer->id, $user->id, $app);
         //$client->useDigitalShowRoomKey();
 

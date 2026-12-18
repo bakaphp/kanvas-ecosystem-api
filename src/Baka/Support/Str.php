@@ -387,6 +387,15 @@ class Str extends IlluminateStr
         return trim((string) preg_replace('/\n\s*\n\s*\n+/', "\n\n", (string) $text));
     }
 
+    /**
+     * The address out of a mailbox written as `Name <address>`, the form a From header carries, which
+     * an API asking for an email address rejects. Anything else comes back trimmed and unchanged.
+     */
+    public static function bareEmail(string $value): string
+    {
+        return preg_match('/<([^<>\s]+@[^<>\s]+)>\s*$/', $value, $match) === 1 ? $match[1] : trim($value);
+    }
+
     public static function sanitizeEmail(string $email): string
     {
         return str_replace(['@', '.'], ['-at-', '-dot-'], $email);

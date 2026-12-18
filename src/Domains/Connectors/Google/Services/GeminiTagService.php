@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Google\Services;
 
 use Baka\Support\Str;
+use Illuminate\Http\Client\RequestException;
 use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Laravel\Ai\Enums\Lab;
 
@@ -47,11 +48,20 @@ Rules:
 </text_to_analyze>
 PROMPT;
 
-        $response = agent()->prompt(
-            $prompt,
-            provider: Lab::Gemini,
-            model: AgentProviderService::LIGHT_GEMINI_MODEL,
-        );
+        try {
+            $response = agent()->prompt(
+                $prompt,
+                provider: Lab::Gemini,
+                model: AgentProviderService::LIGHT_GEMINI_MODEL,
+            );
+        } catch (RequestException $e) {
+            // Gemini's own safety filter refusing the text is the answer the prompt asks for.
+            if ($e->response->status() === 400 && Str::contains($e->response->body(), 'Input blocked')) {
+                return ['NSFW'];
+            }
+
+            throw $e;
+        }
 
         return $this->extractTags($response->text, $availableTags, $limit);
     }

@@ -161,7 +161,7 @@ class PushLeadAction
         }
 
         // Create a temporary action to push the co-buyer person
-        $pushAction = new PushPeopleAction($coBuyerPeople);
+        $pushAction = new PushPeopleAction($coBuyerPeople, $this->vinCredential);
         $contact = $pushAction->execute();
 
         // Update the vin lead with co-buyer info

@@ -25,10 +25,15 @@ class PushPeopleAction
 
     protected ClientCredential $vinCredential;
 
+    /**
+     * A lead's push hands in its own credential: a co-buyer's person can belong to a user with no
+     * VinSolution id, and asking for user 0 is a 404.
+     */
     public function __construct(
-        protected People $people
+        protected People $people,
+        ?ClientCredential $vinCredential = null,
     ) {
-        $this->vinCredential = ClientCredential::get(
+        $this->vinCredential = $vinCredential ?? ClientCredential::get(
             $this->people->company,
             $this->people->user,
             $this->people->app
