@@ -194,8 +194,12 @@ trait SeedsLeadActivitySources
         ])->saveOrFail();
     }
 
-    protected function handoff(Lead $lead, string $at, int $sequence = 1, ?string $reason = null): int
-    {
+    protected function handoff(
+        Lead $lead,
+        string $at,
+        int $sequence = 1,
+        ?string $reason = null
+    ): int {
         return (int) LeadHandOffNotification::query()->insertGetId([
             'apps_id' => $this->kanvasApp->getId(),
             'companies_id' => $lead->companies_id,
