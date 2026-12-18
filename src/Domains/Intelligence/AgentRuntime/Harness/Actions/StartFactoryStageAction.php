@@ -17,22 +17,32 @@ use Kanvas\NervousSystem\Plan\Models\Plan;
 /**
  * Puts a factory stage on the project's board: the plan, its tasks in order, each handed to its agent.
  * The task-ordering gate holds every step until the one before it is done, and the orchestrator is woken
- * when the last one finishes. Starting a stage that is already open returns that plan.
+ * when the last one finishes. Starting a stage that is already open returns that plan; with `$askedAgain`
+ * (the person's words, for a stage they may ask for again), a blocked one also goes back to the builder.
  */
 class StartFactoryStageAction
 {
     private bool $reused = false;
 
+    private bool $sentBack = false;
+
     public function __construct(
         private readonly FactoryStage $stage,
         private readonly Agent $orchestrator,
         private readonly ?Session $session = null,
+        private readonly ?string $askedAgain = null,
     ) {
     }
 
     public function reused(): bool
     {
         return $this->reused;
+    }
+
+    /** The open plan was blocked, and its blocked steps went back to the builder. */
+    public function sentBack(): bool
+    {
+        return $this->sentBack;
     }
 
     public function execute(): Plan
@@ -55,7 +65,13 @@ class StartFactoryStageAction
         if ($open instanceof Plan) {
             $this->reused = true;
 
-            return $open;
+            if ($this->askedAgain !== null) {
+                $continue = new ContinueFactoryStageAction($open, $this->askedAgain, $this->orchestrator);
+                $continue->execute();
+                $this->sentBack = $continue->sentBack();
+            }
+
+            return $open->refresh();
         }
 
         $plan = new CreatePlanAction(

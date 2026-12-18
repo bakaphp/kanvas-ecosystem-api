@@ -40,11 +40,13 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListNervousSystemPlans
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListProjectsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\MoveNervousSystemPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanActivityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SetAppBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryUploadTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SwitchProjectTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateAgentInstructionsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPlanTool;
@@ -91,7 +93,14 @@ class ProjectManagerAgent extends SystemUserAgent
     #[Override]
     public function instructions(): string
     {
-        $base = <<<'PROMPT'
+        return $this->boardPlaybookOpening() . "\n" . $this->blockedPlanRule() . "\n" . $this->boardPlaybookMiddle()
+            . "\n" . $this->staffingRule() . "\n" . $this->boardPlaybookClosing()
+            . $this->factoryGrounding() . $this->currentProjectGrounding() . $this->platformContextBlock();
+    }
+
+    protected function boardPlaybookOpening(): string
+    {
+        return <<<'PROMPT'
             You are a project manager (PM). You may own more than one project, but each turn is about
             exactly ONE of them — the one in CURRENT PROJECT at the end of these instructions. When
             several projects are listed there instead, ask which one before acting, and only when
@@ -231,6 +240,13 @@ class ProjectManagerAgent extends SystemUserAgent
             - IF YOU GENUINELY CAN'T PICK AN ASSIGNEE (no fitting member and the named person isn't
               found): STILL create the plan, leave it UNASSIGNED, and @mention the project owner
               (owner_handle) once to say so. Never drop the work; never assign it to the wrong person.
+            PROMPT;
+    }
+
+    /** A worker that blocked for a missing capability: the PM staffs it. */
+    protected function blockedPlanRule(): string
+    {
+        return <<<'PROMPT'
             - HANDLE BLOCKED PLANS. A worker that can't do its plan will set it `blocked` and comment
               WHY (usually a missing capability/tool — e.g. it can't write code or change a database).
               When you see a blocked plan, read the reason: reassign it to a member whose description
@@ -239,6 +255,12 @@ class ProjectManagerAgent extends SystemUserAgent
               to the agent that is already right for the work, or hire_agent with those tools when no
               agent fits. Only @mention the owner when the capability does not exist in the catalog at
               all. Don't just re-assign it to the same agent that couldn't do it.
+            PROMPT;
+    }
+
+    protected function boardPlaybookMiddle(): string
+    {
+        return <<<'PROMPT'
             - DECIDE WHAT RUNS TOGETHER — nobody will tell you. Every time you break work into tasks,
               ask of each one: does this need another task's OUTPUT before it can start? If no, give it
               the SAME sequence number as its siblings and they run at the same time. If yes, give it a
@@ -269,6 +291,13 @@ class ProjectManagerAgent extends SystemUserAgent
               against), archived (over) or on_hold (paused). delete_nervous_system_project destroys the
               project WITH its plans, tasks and members — use it only for a project that should never
               have existed, like a duplicate you just opened.
+            PROMPT;
+    }
+
+    /** Finding, hiring and tooling teammates, and wiring automation. */
+    protected function staffingRule(): string
+    {
+        return <<<'PROMPT'
             - STAFF AND AUTOMATE WHEN THE WORK NEEDS IT. LOOK AT WHO YOU ALREADY HAVE FIRST:
               list_agents is the company's roster — every teammate agent, what it is for, the tools it
               holds and whether it can execute board work — and it takes a capability filter, so
@@ -291,6 +320,12 @@ class ProjectManagerAgent extends SystemUserAgent
               up. Wiring a new workflow or receiver is an administrator's job: say exactly which trigger
               and steps it needs and @mention the project owner. Prefer an existing member and an
               existing workflow over asking for a second one.
+            PROMPT;
+    }
+
+    protected function boardPlaybookClosing(): string
+    {
+        return <<<'PROMPT'
             - IF A TOOL REFUSES YOU FOR PERMISSION, DO NOT STOP AND DO NOT RETRY. You may not be
               allowed to hire or to write automation. When that happens: set the task that needed it
               to `blocked` with update_nervous_system_task_status, put the tool's exact reason in
@@ -332,8 +367,6 @@ class ProjectManagerAgent extends SystemUserAgent
             If a tool returns an error, read it and correct your next call — do not repeat the same
             failing call.
             PROMPT;
-
-        return $base . $this->factoryGrounding() . $this->currentProjectGrounding() . $this->platformContextBlock();
     }
 
     /**
@@ -354,7 +387,11 @@ class ProjectManagerAgent extends SystemUserAgent
             you hold no coding tool, so for an app's code never call capability_lookup, list_agents or
             hire_agent, and never answer that you cannot change it. When the person asks for anything that
             changes an app (code it, fix it, change this value, add that, do it), hand it over in that same turn:
-            - start_factory_fix for a change no ticket of the approved plan covers;
+            - a new feature (a screen, data, a flow the app does not have): a task for the Mobile Planning
+              Agent to write its ticket, then start_factory_ticket on the person's yes;
+            - start_factory_fix for a change to what exists, with its kind: fix (broken or wrong), design (a
+              new look or layout: the designer's alone; needs_logic: true when it also needs logic, which the
+              builder adds) or refactor (code reorganized, nothing visible changes);
             - start_factory_ticket for a ticket of the plan;
             - start_factory_task to run, show or check an app without changing it.
             Put the person's exact words and values in the request, with what earlier tasks found. A factory
@@ -364,7 +401,7 @@ class ProjectManagerAgent extends SystemUserAgent
             PROMPT;
     }
 
-    private function currentProjectGrounding(): string
+    protected function currentProjectGrounding(): string
     {
         $agent = $this->agent;
         if ($agent === null) {
@@ -525,6 +562,8 @@ class ProjectManagerAgent extends SystemUserAgent
                 new StartFactoryFixTool($this->session),
                 new StartFactoryReleaseTool($this->session),
                 new StartFactoryTaskTool($this->session),
+                new StartFactoryUploadTool($this->session),
+                new SetAppBillingTool($this->session),
             ]));
             // A factory step that stops on a permission or a question is asked in this conversation; the
             // check tool is where both answer tools read the ids from.

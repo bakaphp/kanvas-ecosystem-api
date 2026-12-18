@@ -136,4 +136,85 @@ class ModelPricingCalculatorTest extends TestCase
 
         $this->assertSame(0.0, $cost, 'pricing effective in the future must not apply to a June snapshot');
     }
+
+    /**
+     * The factory's model is resold under several catalogues at very different prices. A run records the
+     * runtime's own provider name, `kanvas-openrouter`, so the OpenRouter row is the one it was billed at.
+     */
+    public function testARuntimesProviderNamePicksTheCatalogueItGoesThrough(): void
+    {
+        foreach (['reseller' => 9.0, 'openrouter' => 1.0] as $provider => $rate) {
+            DB::connection('intelligence')->table('model_pricing')->insert([
+                'provider' => $provider,
+                'model' => 'vendor/resold-model-test',
+                'input_per_million' => $rate,
+                'output_per_million' => $rate,
+                'cache_read_per_million' => null,
+                'cache_write_per_million' => null,
+                'effective_from' => '2026-01-01',
+                'effective_until' => null,
+                'source' => 'manual',
+                'is_deleted' => 0,
+                'created_at' => Carbon::now(),
+                'updated_at' => Carbon::now(),
+            ]);
+        }
+
+        $cost = app(ModelPricingCalculator::class)->costFor(
+            'kanvas-openrouter',
+            'vendor/resold-model-test',
+            1_000_000,
+            0,
+            0,
+            0,
+            Carbon::create(2026, 6, 1),
+        );
+
+        $this->assertEqualsWithDelta(1.0, $cost, 0.0001);
+    }
+
+    /**
+     * A model priced only after its runs (the factory's OpenRouter model learned its rate weeks after it ran)
+     * is still charged: at the first rate known for it, never $0.
+     */
+    public function testAPastRunOlderThanItsModelsFirstRateTakesThatRate(): void
+    {
+        DB::connection('intelligence')->table('model_pricing')->insert([
+            'provider' => 'openrouter',
+            'model' => 'vendor/factory-model-test',
+            'input_per_million' => 0.5,
+            'output_per_million' => 2.0,
+            'cache_read_per_million' => 0.1,
+            'cache_write_per_million' => null,
+            'effective_from' => '2026-12-01',
+            'effective_until' => null,
+            'source' => 'openrouter',
+            'is_deleted' => 0,
+            'created_at' => Carbon::now(),
+            'updated_at' => Carbon::now(),
+        ]);
+        $calculator = app(ModelPricingCalculator::class);
+
+        $pastRun = $calculator->costOfPastRun(
+            'kanvas-openrouter',
+            'vendor/factory-model-test',
+            1_000_000,
+            1_000_000,
+            10_000_000,
+            0,
+            Carbon::create(2026, 11, 20),
+        );
+
+        // 0.5 + 2 + 10 × 0.1
+        $this->assertEqualsWithDelta(3.5, $pastRun, 0.0001);
+        $this->assertSame(0.0, $calculator->costFor(
+            'kanvas-openrouter',
+            'vendor/factory-model-test',
+            1_000_000,
+            1_000_000,
+            10_000_000,
+            0,
+            Carbon::create(2026, 11, 20),
+        ), 'costFor keeps answering only the rate of that day');
+    }
 }

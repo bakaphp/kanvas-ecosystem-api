@@ -16,8 +16,11 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryProjectSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -252,6 +255,18 @@ class RunTaskWorkerJob implements ShouldQueue
     }
 
     /**
+     * A task on an app's project that names no checkout is that app's work: the agent's default is a
+     * sandbox, and a fix sent there is done in the wrong app.
+     */
+    private function projectApp(CodingChatCheckouts $checkouts): ?string
+    {
+        $project = $this->task->plan?->project;
+        $app = $project !== null ? FactoryProjectSettingEnum::repositoryFor($project) : null;
+
+        return $app !== null ? $checkouts->forTask('Repo: ' . $app) : null;
+    }
+
+    /**
      * An agent in factory mode has no model of its own here: the opencode agent in the factory checkout
      * does the task. Started, the run becomes this task's child, so the flow below parks the task as
      * waiting on it. Resumed, the run has ended and its answer IS the result — running the factory
@@ -264,7 +279,9 @@ class RunTaskWorkerJob implements ShouldQueue
             return $this->factoryAnswer();
         }
 
-        $repo = new CodingChatCheckouts($agent)->forTask($this->task->fullText())
+        $checkouts = new CodingChatCheckouts($agent);
+        $repo = $checkouts->forTask($this->task->fullText())
+            ?? $this->projectApp($checkouts)
             ?? CodingChatSettingEnum::defaultRepoFor($agent);
 
         // Read before anything opens: a branch the task cannot have blocks it here, with the reason.
@@ -290,7 +307,7 @@ class RunTaskWorkerJob implements ShouldQueue
                     agent: $agent,
                     chat: $this->workerSession(),
                     repo: $repo,
-                    instruction: $this->factoryBrief(),
+                    instruction: $this->factoryBrief($agent, $repo),
                     requestedBy: $owner,
                     parentTask: $this->task,
                 )->execute();
@@ -321,9 +338,9 @@ class RunTaskWorkerJob implements ShouldQueue
 
     /**
      * The brief for a coding agent that has none of the board tools `brief()` talks about, and nobody
-     * to ask: everything it needs to finish or to say clearly that it could not.
+     * to ask but its teammates on the app: everything it needs to finish or to say clearly that it could not.
      */
-    private function factoryBrief(): string
+    private function factoryBrief(Agent $agent, string $repo): string
     {
         $plan = $this->task->plan;
 
@@ -333,6 +350,8 @@ class RunTaskWorkerJob implements ShouldQueue
             'You are working ONE task of the plan "' . $plan->title . '", handed to you by '
             . ($plan->agent?->name ?? 'the team') . '. You are working unattended: nobody will answer a '
             . 'question, so do not ask one. The task\'s instructions count as the person\'s request.',
+            $plan->project !== null ? FactoryColleagues::howToAsk($plan->project, $agent) : null,
+            $this->savedWorkOfAStoppedRun($repo),
             'Task: ' . $this->task->title,
             Str::trimToNull((string) $this->task->description) !== null ? 'Detail: ' . $this->task->description : null,
             // Every factory task, whoever wrote it: the repository's own rules decide how a change is made and
@@ -365,6 +384,29 @@ class RunTaskWorkerJob implements ShouldQueue
             . 'line that says exactly ' . AgentTaskSession::RUN_FINISHED_MARKER . '. A reply without it is read '
             . 'as stopping midway, and you are asked to carry on.',
         ]));
+    }
+
+    /**
+     * The factory stashes what a stopped task run left uncommitted, under the run's id, and never hands it to
+     * the next run on its own: a step sent back after its run was stopped started over without it.
+     */
+    private function savedWorkOfAStoppedRun(string $repo): ?string
+    {
+        $stopped = AgentTaskSession::query()
+            ->whereIn('task_id', $this->task->children()->pluck('id'))
+            ->where('repo_slug', $repo)
+            ->whereIn('status', [HarnessStatusEnum::FAILED->value, HarnessStatusEnum::CANCELLED->value])
+            ->latest('id')
+            ->first();
+
+        if (! $stopped instanceof AgentTaskSession) {
+            return null;
+        }
+
+        return 'An earlier run of this task stopped before it finished. What it left uncommitted is saved as the '
+            . 'git stash "factory: left uncommitted by task run ' . $stopped->uuid . ' on ' . $stopped->branch
+            . '": find it with `git stash list` and, if it is there, `git stash apply` it before anything else '
+            . 'and carry on from where that run stopped instead of redoing its work. Leave the stash in the list.';
     }
 
     private function resumeBrief(): string
@@ -504,5 +546,10 @@ class RunTaskWorkerJob implements ShouldQueue
             blockedReason: Str::limit($reason, 500),
             fromSync: true,
         )->execute();
+
+        // Factory work only: other plans keep their status as their agents set it.
+        if ($this->task->parent_task_id === null && $this->task->runsInFactory()) {
+            $this->task->plan?->refresh()->blockIfNothingCanMove();
+        }
     }
 }

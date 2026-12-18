@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Unit\Harness;
 use Kanvas\Connectors\OpenCode\Client;
 use Kanvas\Connectors\OpenCode\OpenCodeHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -380,6 +381,49 @@ class OpenCodeHarnessTest extends TestCase
         ])->poll($this->taskSession());
 
         $this->assertSame('editing `src/Login.tsx`', $patching->activity);
+    }
+
+    public function testTheTickSaysWhichToolCallIsStillRunningAndSinceWhen(): void
+    {
+        $call = fn (string $status): array => [
+            ...$this->assistantMessage(createdAt: 1_794_400_000_000, text: ''),
+            'content' => [[
+                'type' => 'tool',
+                'name' => 'execute',
+                'state' => ['status' => $status, 'input' => ['code' => 'await new Promise(() => {});']],
+                'time' => ['created' => 1_794_400_000_100, 'ran' => 1_794_400_000_200],
+            ]],
+        ];
+
+        $poll = fn (string $status): HarnessTick => $this->harness([
+            'message' => $this->page([$call($status)], idle: null),
+        ])->poll($this->taskSession());
+        $running = $poll('running');
+        $done = $poll('completed');
+
+        $this->assertSame('execute', $running->runningTool);
+        $this->assertSame(1_794_400_000, $running->runningToolSince);
+        $this->assertNull($done->runningTool, 'a finished call is not the one running');
+    }
+
+    /** One message can hold twenty steps over several minutes: each step's start is activity. */
+    public function testAStepStartedInsideAMessageCountsAsActivity(): void
+    {
+        $step = fn (int $at): array => [
+            'type' => 'tool',
+            'name' => 'execute',
+            'state' => ['status' => 'completed', 'input' => ['code' => 'return 1;']],
+            'time' => ['created' => $at, 'ran' => $at + 5, 'end' => $at + 9_000],
+        ];
+
+        $tick = $this->harness([
+            'message' => $this->page([[
+                ...$this->assistantMessage(createdAt: 1_000, text: ''),
+                'content' => [$step(2_000), $step(240_000)],
+            ]], idle: null),
+        ])->poll($this->taskSession());
+
+        $this->assertSame(240_005, $tick->lastMessageAt, 'the newest step start, never its end');
     }
 
     public function testTurnReplyIsTheCurrentTurnsLastTextAndNullWhenItSaidNothing(): void

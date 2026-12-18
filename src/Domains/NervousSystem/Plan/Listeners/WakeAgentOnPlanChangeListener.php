@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\Agents\Enums\AgentProviderEnum;
 use Kanvas\Intelligence\Agents\Models\AgentDeployment;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
@@ -49,10 +50,14 @@ class WakeAgentOnPlanChangeListener
             ],
         );
 
+        $aboutTask = $reason === WakeAgentForPlanJob::REASON_TASK_COMPLETED ? $event->task : null;
+
         WakeAgentForPlanJob::dispatch(
             $event->plan,
             $reason,
             $reason === WakeAgentForPlanJob::REASON_TASK_COMPLETED ? $this->completionFact($event) : null,
+            taskId: $aboutTask?->getId(),
+            taskStatus: $aboutTask?->status,
         );
     }
 
@@ -201,6 +206,11 @@ class WakeAgentOnPlanChangeListener
 
         $assignee = $task->agent?->name ?? 'an assignee';
         $fact = sprintf('Task %d ("%s") is now %s, completed by %s.', $task->getId(), (string) $task->title, (string) $task->status, $assignee);
+
+        if (ProviderRefusal::blocked($task->blocked_reason)) {
+            return $fact . ' Reason: ' . $task->blocked_reason . ' Do not retry, skip or reword it yourself: the '
+                . 'person is asked whether to continue it or skip it.';
+        }
 
         if (is_string($task->blocked_reason) && $task->blocked_reason !== '') {
             return $fact . ' Reason: ' . $task->blocked_reason;

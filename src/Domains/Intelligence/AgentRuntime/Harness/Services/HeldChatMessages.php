@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Services;
 
 use Closure;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 
 /**
@@ -39,6 +40,27 @@ class HeldChatMessages
             self::key($session),
             [...self::peek($session), $message],
             self::TTL_SECONDS
+        );
+    }
+
+    /**
+     * Held, unless the run already started or ended while it was being held: then everything held so far
+     * comes back to be delivered now. Null means it waits for the launch. Under the launch's hand-over
+     * lock, so a message is either held before the launch takes the list or handed back, never both.
+     *
+     * @return list<string>|null
+     */
+    public static function holdUnlessStarted(AgentTaskSession $session, string $message): ?array
+    {
+        return self::handOver(
+            $session,
+            static function () use ($session, $message): ?array {
+                self::hold($session, $message);
+                $session->refresh();
+                $started = $session->harnessStatus() !== HarnessStatusEnum::STARTING && $session->isProvisioned();
+
+                return ! $session->isLive() || $started ? self::take($session) : null;
+            }
         );
     }
 
