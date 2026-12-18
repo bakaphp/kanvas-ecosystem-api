@@ -903,6 +903,11 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
                     'optional' => true,
                 ],
                 [
+                    'name' => 'channels.discounted_price',
+                    'type' => 'float[]',
+                    'optional' => true,
+                ],
+                [
                     'name' => 'description',
                     'type' => 'string',
                     'optional' => true,
