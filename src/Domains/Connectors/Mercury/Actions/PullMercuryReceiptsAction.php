@@ -71,7 +71,14 @@ class PullMercuryReceiptsAction
             // a new one on every read of the transaction.
             if ($url !== '' && self::presignedUrlExpired($url)) {
                 $freshAttachments ??= $this->freshAttachments($transaction);
-                $url = $this->attachmentUrl($freshAttachments[$index] ?? []);
+                $freshUrl = $this->attachmentUrl($freshAttachments[$index] ?? []);
+
+                // With no new link, the stored one is still worth a try in its last minute.
+                if ($freshUrl !== '') {
+                    $url = $freshUrl;
+                } elseif (self::presignedUrlExpired($url, marginSeconds: 0)) {
+                    $url = '';
+                }
             }
 
             if ($url === '') {
@@ -103,7 +110,7 @@ class PullMercuryReceiptsAction
         return $stored;
     }
 
-    public static function presignedUrlExpired(string $url, ?Carbon $now = null): bool
+    public static function presignedUrlExpired(string $url, ?Carbon $now = null, int $marginSeconds = 60): bool
     {
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
         $signedAt = (string) ($query['X-Amz-Date'] ?? '');
@@ -116,7 +123,7 @@ class PullMercuryReceiptsAction
         $signed = Carbon::createFromFormat('Ymd\\THis\\Z', $signedAt, 'UTC');
 
         return $signed instanceof Carbon
-            && ($now ?? Carbon::now())->greaterThanOrEqualTo($signed->addSeconds($lifetime - 60));
+            && ($now ?? Carbon::now())->greaterThanOrEqualTo($signed->addSeconds($lifetime - $marginSeconds));
     }
 
     private function attachmentUrl(mixed $attachment): string

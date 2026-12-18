@@ -389,10 +389,15 @@ class Str extends IlluminateStr
 
     /**
      * The address out of a mailbox written as `Name <address>`, the form a From header carries, which
-     * an API asking for an email address rejects. Anything else comes back trimmed and unchanged.
+     * an API asking for an email address rejects. Anything else, a list of mailboxes included, comes back
+     * trimmed and unchanged: picking one address out of a list would file it under the wrong person.
      */
     public static function bareEmail(string $value): string
     {
+        if (preg_match_all('/<[^<>]*>/', $value) !== 1) {
+            return trim($value);
+        }
+
         return preg_match('/<([^<>\s]+@[^<>\s]+)>\s*$/', $value, $match) === 1 ? $match[1] : trim($value);
     }
 

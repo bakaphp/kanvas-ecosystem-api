@@ -25,4 +25,12 @@ final class StrBareEmailTest extends TestCase
         $this->assertSame('', Str::bareEmail(''));
         $this->assertSame('not an email <nope>', Str::bareEmail('not an email <nope>'));
     }
+
+    public function testLeavesAListOfMailboxesAlone(): void
+    {
+        $this->assertSame(
+            'Alice <alice@example.com>, Bob <bob@example.com>',
+            Str::bareEmail('Alice <alice@example.com>, Bob <bob@example.com>')
+        );
+    }
 }

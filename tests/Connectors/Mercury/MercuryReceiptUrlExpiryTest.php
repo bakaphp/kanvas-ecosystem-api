@@ -30,6 +30,14 @@ final class MercuryReceiptUrlExpiryTest extends TestCase
         );
     }
 
+    public function testTheLastMinuteCountsAsExpiredOnlyWithTheMargin(): void
+    {
+        $lastMinute = Carbon::parse('2026-11-10 02:03:30', 'UTC');
+
+        $this->assertTrue(PullMercuryReceiptsAction::presignedUrlExpired(self::URL, $lastMinute));
+        $this->assertFalse(PullMercuryReceiptsAction::presignedUrlExpired(self::URL, $lastMinute, marginSeconds: 0));
+    }
+
     public function testALinkThatIsNotPresignedNeverExpires(): void
     {
         $this->assertFalse(PullMercuryReceiptsAction::presignedUrlExpired('https://uploads.example.com/receipt.pdf'));
