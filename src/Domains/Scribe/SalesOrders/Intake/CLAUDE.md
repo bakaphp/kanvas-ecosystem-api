@@ -132,6 +132,8 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
   for this client before, settles it without asking.
 - an unreadable line (`line_N_unreadable`)
 - a price asked that differs from ours (`line_N_unit_price`)
+- a product with no price in the catalog for this client (`line_N_no_price`): a price answer never settles it, so
+  no line is billed at zero without a person saying so.
 - a quantity that needs a person (`line_N_quantity`): a pack size it had to assume, or a quantity that is not a
   multiple of the product's minimum order quantity. The difference says which.
 
