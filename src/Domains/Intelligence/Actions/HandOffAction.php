@@ -26,6 +26,7 @@ use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
 use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Users\Models\Users;
+use Throwable;
 
 class HandOffAction
 {
@@ -77,10 +78,7 @@ class HandOffAction
         }
 
         $leadOwner = $this->getLeadOwner();
-        LeadHandOffNotification::query()
-            ->where('leads_id', $this->lead->getKey())
-            ->where('sequence', $claimedSequence)
-            ->update(['assigned_users_id' => $leadOwner->getKey()]);
+        $this->recordAssignee($claimedSequence, $leadOwner);
         $handOffUserRole = $this->getHandOffUserRole($handOffType);
 
         $this->fireHandOffWorkflow($handOffType);
@@ -168,6 +166,7 @@ class HandOffAction
         }
 
         $owner = $this->currentOwner();
+        $this->recordAssignee($sequence, $owner);
         $notification = $this->createHandOffNotification($owner, $handOffType);
         $notification->setSubject('Lead Handoff Update - ' . $this->lead->people->name);
 
@@ -391,6 +390,22 @@ class HandOffAction
      * may already hold it, and a legacy lead's first notification has no row to count. The walk is
      * what keeps the ceiling exact in both cases — do not collapse it to one insert.
      */
+    /**
+     * Reporting metadata on a slot already claimed: a failed write must not stop the notification,
+     * or the claim would turn every retry into a duplicate and nobody would be told.
+     */
+    private function recordAssignee(int $sequence, Users $owner): void
+    {
+        try {
+            LeadHandOffNotification::query()
+                ->where('leads_id', $this->lead->getKey())
+                ->where('sequence', $sequence)
+                ->update(['assigned_users_id' => $owner->getKey()]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
     protected function claimNotificationSlot(
         int $notificationsSent,
         int $maxNotifications,

@@ -130,7 +130,6 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     {
         return [
             'closed_at' => 'datetime',
-            'is_test' => 'boolean',
         ];
     }
 
@@ -274,6 +273,15 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function owner(): BelongsTo
     {
         return $this->belongsTo(Users::class, 'leads_owner_id', 'id');
+    }
+
+    /**
+     * A lead created in this request has no `is_test` attribute until it is re-read, and the
+     * GraphQL field is non-null.
+     */
+    public function getIsTestAttribute(mixed $value): bool
+    {
+        return (bool) $value;
     }
 
     /**
