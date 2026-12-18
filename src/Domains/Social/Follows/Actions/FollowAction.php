@@ -14,6 +14,7 @@ use Kanvas\Exceptions\ModelNotFoundException as ExceptionsModelNotFoundException
 use Kanvas\Notifications\Enums\NotificationTypesEnum;
 use Kanvas\Social\Follows\Models\UsersFollows;
 use Kanvas\Social\Follows\Notifications\NewFollowerNotification;
+use Kanvas\Social\Follows\Repositories\UsersFollowsRepository;
 use Kanvas\Users\Models\Users;
 use Kanvas\Users\Repositories\UsersRepository;
 
@@ -29,6 +30,14 @@ class FollowAction
             $this->company = $this->entity->company()->firstOrFail();
         }
         $this->app = $this->app ?? app(Apps::class);
+    }
+
+    /**
+     * `execute()` rewrites the row, and re-notifies a followed user, on every call.
+     */
+    public function executeOnce(): UsersFollows
+    {
+        return UsersFollowsRepository::getByUserAndEntity($this->user, $this->entity, $this->app) ?? $this->execute();
     }
 
     /**

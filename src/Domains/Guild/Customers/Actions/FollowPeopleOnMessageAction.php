@@ -8,7 +8,6 @@ use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Social\Follows\Actions\FollowAction;
 use Kanvas\Social\Follows\Models\UsersFollows;
-use Kanvas\Social\Follows\Repositories\UsersFollowsRepository;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -30,10 +29,9 @@ class FollowPeopleOnMessageAction
         }
 
         try {
-            return UsersFollowsRepository::getByUserAndEntity($this->sender, $this->people, $this->people->app)
-                ?? new FollowAction($this->sender, $this->people, app: $this->people->app)->execute();
+            return new FollowAction($this->sender, $this->people, app: $this->people->app)->executeOnce();
         } catch (ModelNotFoundException) {
-            // The sender is no member of the person's company (old data can file a person under another one).
+            // The sender is not a member of the person's company: old data can file a person under another one.
             return null;
         } catch (Throwable $e) {
             report($e);
