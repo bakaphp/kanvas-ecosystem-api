@@ -41,6 +41,8 @@ use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
  */
 class BuildAssistedSalesAttributionAction
 {
+    public const string NO_SOLD_STATUS = 'This company has no lead status whose name reads as sold.';
+
     private const int MAX_LISTED = 100;
 
     /** @var array<int, int> */
@@ -50,6 +52,7 @@ class BuildAssistedSalesAttributionAction
      * @param array<int, int> $leadTypeIds restrict to these lead types; empty means every type. A
      *                                      DMS sync files service appointments as leads too, so a
      *                                      dealer's "leads" usually means Internet + Phone + walk-in.
+     * @param array<int, int> $onlyLeadIds the population is these leads at most; empty means no limit
      */
     public function __construct(
         protected readonly AppInterface $app,
@@ -58,6 +61,9 @@ class BuildAssistedSalesAttributionAction
         protected readonly AttributionPopulationEnum $population = AttributionPopulationEnum::SOLD,
         protected readonly array $leadTypeIds = [],
         protected readonly bool $withTypeBreakdown = false,
+        protected readonly int $rowsPerPage = self::MAX_LISTED,
+        protected readonly int $rowsPage = 1,
+        protected readonly array $onlyLeadIds = [],
     ) {
     }
 
@@ -69,11 +75,12 @@ class BuildAssistedSalesAttributionAction
         $this->soldStatusIds = LeadStatus::soldIdsFor($this->app, $this->company);
 
         if ($this->soldStatusIds === [] && $this->population === AttributionPopulationEnum::SOLD) {
-            return $this->present(collect(), [], [], 'This company has no lead status whose name reads as sold.');
+            return $this->present(collect(), [], [], self::NO_SOLD_STATUS);
         }
 
         $leads = $this->populationQuery()
             ->orderBy($this->population->dateColumn())
+            ->orderBy('leads.id')
             ->with(['status:id,name', 'type:id,name'])
             ->get(['id', 'title', 'people_id', 'created_at', 'closed_at', 'leads_status_id', 'leads_types_id']);
 
@@ -93,13 +100,16 @@ class BuildAssistedSalesAttributionAction
     {
         $query = Lead::query()
             ->fromApp($this->app)
-            ->fromCompany($this->company)
+            // The id: a model under an app key with no branch widens to every company.
+            ->fromCompany($this->company->getId())
             ->notDeleted()
+            ->notTest()
             ->whereBetween(
                 $this->population->dateColumn(),
                 [$this->request->from->copy()->utc(), $this->request->to->copy()->utc()],
             )
-            ->when($this->leadTypeIds !== [], fn (Builder $q) => $q->whereIn('leads_types_id', $this->leadTypeIds));
+            ->when($this->leadTypeIds !== [], fn (Builder $q) => $q->whereIn('leads_types_id', $this->leadTypeIds))
+            ->when($this->onlyLeadIds !== [], fn (Builder $q) => $q->whereIn('leads.id', $this->onlyLeadIds));
 
         return match ($this->population) {
             AttributionPopulationEnum::SOLD => $query->whereIn('leads_status_id', $this->soldStatusIds),
@@ -186,8 +196,10 @@ class BuildAssistedSalesAttributionAction
             ];
         }
 
-        $result['lead_rows'] = array_slice($rows, 0, self::MAX_LISTED);
-        $result['lead_rows_truncated'] = $total > self::MAX_LISTED;
+        $offset = (max(1, $this->rowsPage) - 1) * $this->rowsPerPage;
+        $result['lead_rows'] = array_slice($rows, $offset, $this->rowsPerPage);
+        $result['lead_rows_truncated'] = $total > $offset + $this->rowsPerPage;
+        $result['total_rows'] = $total;
         $result['note'] = $note;
 
         return $result;
@@ -315,7 +327,8 @@ class BuildAssistedSalesAttributionAction
     {
         $engagements = Engagement::query()
             ->fromApp($this->app)
-            ->fromCompany($this->company)
+            // The id: a model under an app key with no branch widens to every company.
+            ->fromCompany($this->company->getId())
             ->notDeleted()
             ->whereIn('leads_id', $leads->pluck('id')->all())
             ->with(['stage:id,slug', 'companyAction:id,actions_id', 'companyAction.action:id,slug'])
