@@ -50,6 +50,7 @@ class CheckMessageContentActivity extends KanvasActivity implements WorkflowActi
                 if ((new CheckMessageContentAction($entity->message, $app))->execute()) {
                     $entity->is_public = 0;
                     $entity->is_deleted = 1;
+                    $entity->saveOrFail();
 
                     return [
                         'message' => 'Message content is not allowed, message has been set to private and deleted',

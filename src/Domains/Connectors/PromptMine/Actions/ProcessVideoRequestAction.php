@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Http;
+use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Services\ImageOptimizerService;
 use Kanvas\Social\Messages\Models\Message;
@@ -82,6 +83,16 @@ class ProcessVideoRequestAction
                 }
 
                 $imageUrlsArray = $messageFiles->map(fn ($file) => $file->url)->toArray();
+
+                if (new GeneratedContentModerationService($this->app)->checkImageUrls($imageUrlsArray)->isBlocked()) {
+                    return [
+                        'result' => false,
+                        'nsfw_flag' => true,
+                        'message_id' => $this->entity->getId(),
+                        'message' => 'Input image flagged as NSFW by content moderation',
+                    ];
+                }
+
                 $results = $this->submitImageToVideo($imageUrlsArray, $videoModel, $apiUrl);
                 $requestId = $results['request_id'] ?? null;
             } else {
@@ -192,9 +203,8 @@ class ProcessVideoRequestAction
 
         $submitResponse = $this->submitVideoRequest($submitPayload, $apiUrl);
 
+        // The caller that charged the credit refunds it when this action reports a failure.
         if (! isset($submitResponse['request_id'])) {
-            (new MessageOrderFulfillmentAction($this->entity))->execute('video', true);
-
             throw new Exception('Failed to submit video for processing: ' . json_encode($submitResponse));
         }
 
@@ -248,8 +258,6 @@ class ProcessVideoRequestAction
         $submitResponse = $this->submitVideoRequest($submitPayload, $apiUrl, true);
 
         if (! isset($submitResponse['request_id'])) {
-            (new MessageOrderFulfillmentAction($this->entity))->execute('video', true);
-
             throw new Exception('Failed to submit image-to-video for processing: ' . json_encode($submitResponse));
         }
 
