@@ -21,4 +21,13 @@ enum InsurancePaymentTermEnum: string
             self::MONTHLY => 12,
         };
     }
+
+    public function monthsBetweenInstallments(): ?int
+    {
+        return match ($this) {
+            self::MONTHLY => 1,
+            self::FOUR_MONTHLY => 4,
+            default => null,
+        };
+    }
 }
