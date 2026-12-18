@@ -7,6 +7,7 @@ namespace Kanvas\Analytics\Reporting\Support;
 use Baka\Contracts\AppInterface;
 use Kanvas\Analytics\Reporting\Contracts\ReportDefinitionInterface;
 use Kanvas\Analytics\Reporting\Contracts\ReportDefinitionProviderInterface;
+use Kanvas\Analytics\Reporting\LeadActivity\LeadActivityProvider;
 use Kanvas\Connectors\Intras\Reporting\IntrasReportDefinitionProvider;
 use Kanvas\Exceptions\ValidationException;
 
@@ -18,7 +19,8 @@ use Kanvas\Exceptions\ValidationException;
  * models safe to expose to an agent: one it never enabled is not discoverable, let alone
  * queryable, so there is no path from tool input to another tenant's tables.
  *
- * Adding a second connector's reporting means adding a provider here and nothing else.
+ * Adding a second connector's reporting means adding a provider here and nothing else. A report
+ * the platform ships for every tenant (lead activity) is a provider too, switched by an app setting.
  */
 class ReportRegistry
 {
@@ -27,6 +29,7 @@ class ReportRegistry
      */
     protected const array PROVIDERS = [
         IntrasReportDefinitionProvider::class,
+        LeadActivityProvider::class,
     ];
 
     /**
