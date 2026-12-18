@@ -51,6 +51,7 @@ type People {
         @hasMany(relation: "employmentHistory")
     notes: SocialChannel @hasOne(relation: "notes")
     events: [Event!]! @morphToMany(relation: "events")
+    program_progress: [EventProgramProgress!]! @hasMany(relation: "programProgress")
     channels: [SocialChannel!]! @hasMany(relation: "socialChannels")
     files: [Filesystem!]!
         @cacheRedis

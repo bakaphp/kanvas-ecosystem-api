@@ -29,6 +29,7 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Participants\Models\Participant;
+use Kanvas\Event\Programs\Models\ProgramProgress;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
 use Kanvas\Guild\Concerns\HasDefaultChannel;
@@ -191,6 +192,11 @@ class People extends BaseModel implements ExposesTemplateData
     public function peopleType(): BelongsTo
     {
         return $this->belongsTo(PeopleType::class, 'people_types_id');
+    }
+
+    public function programProgress(): HasMany
+    {
+        return $this->hasMany(ProgramProgress::class, 'people_id', 'id');
     }
 
     public function participants(): HasMany

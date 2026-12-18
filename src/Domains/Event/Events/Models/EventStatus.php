@@ -28,12 +28,24 @@ class EventStatus extends BaseModel implements ReadableAtLocation
 
     public function scopeCancelled(Builder $query): Builder
     {
-        $table = $this->getTable();
-
         return $query->whereRaw(
-            "LOWER(COALESCE(NULLIF({$table}.slug, ''), {$table}.name)) = ?",
-            [strtolower(EventStatusEnum::CANCELLED->value)]
+            self::cancelledKeySql($this->getTable()) . ' = ?',
+            [self::cancelledKey()]
         );
+    }
+
+    /**
+     * The value a status is matched on to tell it is the cancelled one: its slug, else its name.
+     * A tenant whose status is named in another language marks it by setting the slug.
+     */
+    public static function cancelledKeySql(string $table): string
+    {
+        return "LOWER(COALESCE(NULLIF({$table}.slug, ''), {$table}.name))";
+    }
+
+    public static function cancelledKey(): string
+    {
+        return strtolower(EventStatusEnum::CANCELLED->value);
     }
 
     /**
