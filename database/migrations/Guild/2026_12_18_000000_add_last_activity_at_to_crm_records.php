@@ -10,8 +10,7 @@ use Illuminate\Support\Facades\Schema;
  * When a note or message was last attached to the record. Kept apart from `updated_at` on purpose:
  * that column means the row itself changed, and bumping it on every note would fire the model's
  * observers, clear its cache and push it to the CRM syncs. Appended last, without `after()`, so MySQL
- * adds the column instantly; the index is its own statement and builds online. Rows are filled by
- * `guild:backfill-last-activity`, not here.
+ * adds the column instantly; the index is its own statement and builds online.
  */
 return new class () extends Migration {
     private const array TABLES = ['leads', 'deals', 'peoples', 'organizations'];

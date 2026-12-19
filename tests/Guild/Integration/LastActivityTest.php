@@ -89,29 +89,6 @@ final class LastActivityTest extends TestCase
         $this->assertNull($lead->refresh()->last_activity_at);
     }
 
-    public function testBackfillRestoresLastActivityFromAttachedNotes(): void
-    {
-        $lead = Lead::factory()
-            ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
-            ->create();
-        $note = new RecordLeadNoteAction($lead)->execute('Imported before the column existed.', 'note', $this->user());
-        $this->assertNotNull($note);
-
-        Lead::query()->whereKey($lead->getId())->toBase()->update(['last_activity_at' => null]);
-
-        $this->artisan('guild:backfill-last-activity', [
-            '--app' => $lead->apps_id,
-            '--type' => 'Lead',
-            '--from-id' => $lead->getId() - 1,
-        ])->assertSuccessful();
-
-        $this->assertNotNull($lead->refresh()->last_activity_at);
-        $this->assertSame(
-            Carbon::parse($note->appModuleMessage->created_at)->toDateTimeString(),
-            $lead->last_activity_at->toDateTimeString(),
-        );
-    }
-
     private function setUpdatedAt(Model $record, Carbon $at): void
     {
         $record::query()->whereKey($record->getKey())->toBase()->update(['updated_at' => $at]);

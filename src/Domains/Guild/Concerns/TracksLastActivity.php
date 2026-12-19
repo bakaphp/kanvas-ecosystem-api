@@ -24,8 +24,8 @@ trait TracksLastActivity
 
     /**
      * Through the base query builder, so a note neither moves `updated_at` nor fires the model's
-     * observers (cache clears, CRM pushes). Only ever moves forward, so a late queued listener or the
-     * backfill can't pull a newer value back.
+     * observers (cache clears, CRM pushes). Only ever moves forward, so a late queued listener can't
+     * pull a newer value back.
      */
     public static function recordActivity(int $id, int $appsId, CarbonInterface $at): void
     {
