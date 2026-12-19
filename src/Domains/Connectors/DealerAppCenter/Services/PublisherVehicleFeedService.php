@@ -142,7 +142,15 @@ class PublisherVehicleFeedService
     protected function eligibleVehiclesQuery(): Builder
     {
         return $this->db->table('vehicles as v')
+            ->leftJoin('rooftops as r', 'r.id', '=', 'v.rooftop_id')
             ->select('v.*')
+            ->addSelect(
+                'r.address as rooftop_address',
+                'r.address2 as rooftop_address2',
+                'r.city as rooftop_city',
+                'r.zip as rooftop_zip',
+                'r.phone as rooftop_phone'
+            )
             ->where('v.is_deleted', 0)
             ->where('v.archived', 0)
             ->where(
