@@ -134,7 +134,8 @@ final class UpdatePeopleAiStateAction
             $recorded[] = $notes->recordAiModeSet($state->aiMode->value, $this->actor, $runWorkflow);
         }
 
-        if ($state->followUp !== $previous?->followUp) {
+        // A first write also enrolls the person: the follow-up that applied is noted only when it was picked.
+        if (($previous !== null || $this->followUp !== null) && $state->followUp !== $previous?->followUp) {
             $recorded[] = $notes->recordAiFollowUp($state->followUp, $this->actor, $runWorkflow);
         }
 
