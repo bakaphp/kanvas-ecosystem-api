@@ -286,22 +286,22 @@ class CartManagementMutation
 
     private function requoteShipping(Cart $cart, array $previousConditions): void
     {
+        $requote = new RequoteCartShippingForShopperAction(
+            app: app(Apps::class),
+            cart: $cart,
+            user: auth()->user(),
+            branch: LocationContext::branch(),
+        );
+
+        if (! $this->hasFreeShippingCoupon($cart, $previousConditions)) {
+            $requote->executeOrDropShipping();
+
+            return;
+        }
+
         try {
-            new RequoteCartShippingForShopperAction(
-                app: app(Apps::class),
-                cart: $cart,
-                user: auth()->user(),
-                branch: LocationContext::branch(),
-            )->execute();
+            $requote->execute();
         } catch (Throwable $exception) {
-            if (! $this->hasFreeShippingCoupon($cart, $previousConditions)) {
-                if (! $exception instanceof ValidationException) {
-                    report($exception);
-                }
-
-                return;
-            }
-
             $cart->removeConditionsByType(CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE);
             $cart->removeCartCondition(ShippingConditionEnum::NAME->value);
 

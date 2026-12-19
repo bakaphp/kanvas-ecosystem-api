@@ -33,7 +33,7 @@ class FreeShippingRuleCrudTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
-    protected $connectionsToTransact = [null, 'commerce', 'ecosystem', 'social', 'inventory'];
+    protected $connectionsToTransact = [null, 'commerce', 'ecosystem', 'social'];
 
     private Apps $apps;
 

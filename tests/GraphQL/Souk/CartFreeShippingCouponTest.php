@@ -236,26 +236,23 @@ class CartFreeShippingCouponTest extends ShippingOrderBase
         $this->assertSame(1, (int) $discount->fresh()->usage_count);
     }
 
-    public function testAFailedRequoteOnAnInvalidCodeKeepsTheSelectedCarrier(): void
+    public function testAFailedRequoteOnAnInvalidCodeDropsTheUnconfirmedShipping(): void
     {
         $this->addToCart()->assertSuccessful();
         $this->applyShippingQuote($this->cheapestService())->assertSuccessful();
-        $carrierPrice = $this->shippingValue();
         $this->failEveryRequote();
 
         $response = $this->updateCodes(['NOT-A-CODE']);
-        $shipping = $this->cartShipping();
 
         $this->assertStringContainsString('Discount code not found', (string) $response->json('errors.0.message'));
-        $this->assertSame('inposdom', $shipping['attributes']['provider']);
-        $this->assertEquals($carrierPrice, (float) ltrim($shipping['value'], '+'));
+        $this->assertNull($this->cartShipping());
     }
 
-    public function testAFailedRequoteDoesNotBlockAnOrdinaryCoupon(): void
+    public function testAFailedRequoteAppliesAnOrdinaryCouponAndDropsTheUnconfirmedShipping(): void
     {
         $this->addToCart()->assertSuccessful();
         $this->applyShippingQuote($this->cheapestService())->assertSuccessful();
-        $carrierPrice = $this->shippingValue();
+        $selected = $this->cartShipping();
         $discount = $this->percentageDiscount();
         $this->failEveryRequote();
 
@@ -263,14 +260,13 @@ class CartFreeShippingCouponTest extends ShippingOrderBase
         $shipping = $this->cartShipping();
         $removed = $this->updateCodes([]);
 
+        $this->assertNotNull($selected);
         $this->assertNull($applied->json('errors'));
-        $this->assertNull($removed->json('errors'));
+        $this->assertNull($shipping);
         $this->assertLessThan(
             (float) $removed->json('data.cartDiscountCodesUpdate.total'),
             (float) $applied->json('data.cartDiscountCodesUpdate.total')
         );
-        $this->assertSame('inposdom', $shipping['attributes']['provider']);
-        $this->assertEquals($carrierPrice, (float) ltrim($shipping['value'], '+'));
     }
 
     private function failEveryRequote(): void
