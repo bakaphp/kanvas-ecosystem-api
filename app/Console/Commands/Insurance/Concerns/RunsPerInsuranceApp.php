@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Insurance\Enums\InsuranceOrderTypeEnum;
 use Kanvas\Souk\Orders\Models\OrderTypes;
+use Throwable;
 
 trait RunsPerInsuranceApp
 {
@@ -22,15 +23,25 @@ trait RunsPerInsuranceApp
             ->pluck('apps_id')
             ->unique();
 
-        foreach ($appIds as $appId) {
-            $app = Apps::getById((int) $appId);
+        // A deleted app can still own an insurance order type; one app must never stop the run for the rest.
+        $apps = Apps::query()
+            ->whereIn('id', $appIds)
+            ->notDeleted()
+            ->get();
+
+        foreach ($apps as $app) {
             $this->overwriteAppService($app);
 
             $today = $this->option('date')
                 ? Carbon::parse($this->option('date'))->startOfDay()
                 : Carbon::now($app->get('timezone') ?: null)->startOfDay();
 
-            $run($app, $today);
+            try {
+                $run($app, $today);
+            } catch (Throwable $exception) {
+                report($exception);
+                $this->error('App ' . $app->getId() . ': ' . $exception->getMessage());
+            }
         }
     }
 }

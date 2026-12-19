@@ -18,6 +18,8 @@ use Throwable;
 
 class SettleInsuranceInstallmentAction
 {
+    private const string INTERRUPTED_REPORT = 'The report to the insurer was interrupted. Confirm with the insurer whether this payment was recorded before reporting it again.';
+
     public function __construct(
         private readonly InsuranceInstallment $installment,
         private readonly Payments $payment,
@@ -47,6 +49,28 @@ class SettleInsuranceInstallmentAction
         $this->alertOwner($order, $failure);
 
         return $this->installment;
+    }
+
+    /**
+     * A claim whose report never finished (the worker died mid-call) is not replayed: the insurer may
+     * have recorded it, and a second invoice would be a duplicate. It goes to a person instead.
+     */
+    public function flagInterruptedReport(): bool
+    {
+        $flagged = InsuranceInstallment::query()
+            ->whereKey($this->installment->getId())
+            ->where('status', InsuranceInstallmentStatusEnum::PAID->value)
+            ->whereNull('reported_at')
+            ->update([
+                'status' => InsuranceInstallmentStatusEnum::PAID_UNREPORTED->value,
+                'report_error' => self::INTERRUPTED_REPORT,
+            ]) === 1;
+
+        if ($flagged) {
+            $this->alertOwner($this->installment->refresh()->order, self::INTERRUPTED_REPORT);
+        }
+
+        return $flagged;
     }
 
     private function claim(): bool

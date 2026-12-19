@@ -465,7 +465,8 @@ Annual has no schedule. Design and decisions: `.planning/movipass/features/03_se
 
 - **Schedule.** `RecordInsuranceStatusAction` calls `CreateInsuranceInstallmentScheduleAction` when an insurance order reaches
   `policy_active`. Rows live in `insurance_installments` (`insurance` connection, `InsuranceInstallment`): installment 1 is the
-  emission payment and has no row, so numbers run 2..12 (M, due policy `start_at` + 1..11 months) or 2..4 (CP, +4/+8/+12 months). Every row
+  emission payment and has no row, so numbers run 2..12 (M, due policy `start_at` + 1..11 months) or 2..4 (CP, +1/+2/+3 months: CP is four consecutive monthly
+  payments, Universal 2026-12-10, despite the `four_monthly` name). Every row
   carries the order's due amount (= the chosen term's option amount) and is unique per `(orders_id, number)`, so re-running is a no-op.
 - **Status.** Stored `pending | paid | paid_unreported`. The API shows `PENDING | PAID | OVERDUE` (`customerStatus()`): overdue is a
   pending row past its due date, `paid_unreported` shows as `PAID`.
@@ -477,13 +478,16 @@ Annual has no schedule. Design and decisions: `.planning/movipass/features/03_se
   same card reuses the in-progress payment.
 - **Guards** (`PayInsuranceInstallmentAction`): policy `policy_active`, installment pending, no earlier pending installment, `amount`
   (when sent) equal to the installment, order total equal to the installment (Azul charges the order total), no forced hold, processor
-  allowed by the order type, card owned by the user. Nothing here cancels a policy on non-payment.
+  allowed by the order type, card owned by the user. Nothing here cancels a policy on non-payment. Pay and finalize hold one cache
+  lock per installment (a second request is refused, not queued), and a pending installment whose payment is already PAID is
+  settled instead of charged again: both exist because a second sale is a second charge.
 - **Reporting.** Once the payment is PAID, `SettleInsuranceInstallmentAction` claims the row (`pending -> paid`, atomic) and calls
   `invoicePolicy()` (section 4.6) once with that installment's amount and that charge's authorization (built by
   `BuildInsurancePaymentReportAction` with `amount:`). On success `reported_at` is set. On a refusal or error the row becomes
   `paid_unreported` with `report_error`, the company owner gets `InsuranceInstallmentUnreportedNotification` (mail) and the charge is **not**
   refunded; report it to the insurer by hand. Only unexpected throwables reach Sentry. There is no workflow rule: the mutations call it,
-  and the daily command settles any pending row whose payment is already PAID.
+  and the daily command settles any pending row whose payment is already PAID. A row left `paid` with no `reported_at` for over an
+  hour (the worker died mid-report) is flagged `paid_unreported` with the same owner mail, never re-sent: the insurer may have it.
 - **Reminders.** `kanvas:insurance-send-installment-reminders {--app=} {--date=}`, daily 09:05 in `Kernel`. For pending installments of
   `policy_active` orders it notifies 5 days before, on the due date and 3 days after, over `insurance_reminder_channels`. Idempotent
   through the `reminders_sent` markers `{due_date}:{offset}`; the marker is written after dispatch. Templates

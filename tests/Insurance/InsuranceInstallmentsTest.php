@@ -7,6 +7,7 @@ namespace Tests\Insurance;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
@@ -110,7 +111,7 @@ final class InsuranceInstallmentsTest extends TestCase
         $this->assertSame('DOP', $installments->first()->currency);
     }
 
-    public function testAFourMonthlyPolicyGetsThreeMoreInstallmentsEveryFourMonths(): void
+    public function testAFourPaymentPolicyGetsThreeMoreInstallmentsOneMonthApart(): void
     {
         $order = $this->emittedOrder('four_monthly');
 
@@ -119,7 +120,7 @@ final class InsuranceInstallmentsTest extends TestCase
         $installments = $this->installments($order);
         $this->assertSame([2, 3, 4], $installments->pluck('number')->all());
         $this->assertSame(
-            ['2027-02-23', '2027-06-23', '2027-10-23'],
+            ['2026-11-23', '2026-12-23', '2027-01-23'],
             $installments->map(fn (InsuranceInstallment $row): string => $row->due_date->toDateString())->all()
         );
     }
@@ -193,6 +194,7 @@ final class InsuranceInstallmentsTest extends TestCase
 
     public function testPayingTheNextInstallmentChargesASaleAndReportsItWithTheExactAmountAndAuthorization(): void
     {
+        Carbon::setTestNow('2026-12-18 12:00:00');
         $order = $this->scheduledOrder();
         $second = $this->installments($order)->first();
         $method = $this->cardFor($this->kanvasUser);
@@ -385,18 +387,7 @@ final class InsuranceInstallmentsTest extends TestCase
     {
         $order = $this->scheduledOrder();
         $second = $this->installments($order)->first();
-        $payment = $order->payments()->create([
-            'amount' => self::AMOUNT,
-            'payment_date' => '2026-12-18',
-            'concept' => 'x',
-            'idempotency_key' => (string) Str::uuid(),
-            'users_id' => $this->kanvasUser->getId(),
-            'companies_id' => $order->companies_id,
-            'status' => PaymentStatusEnum::PAID->value,
-            'authorization_code' => 'AUTH-9',
-            'metadata' => ['data' => ['datetime' => '20261218103000']],
-        ]);
-        $second->update(['payments_id' => $payment->getId()]);
+        $second->update(['payments_id' => $this->paidPayment($order)->getId()]);
 
         $this->runReminders(Carbon::parse('2026-11-01'));
 
@@ -404,6 +395,89 @@ final class InsuranceInstallmentsTest extends TestCase
         $this->assertSame(InsuranceInstallmentStatusEnum::PAID->value, $second->status);
         $this->assertNotNull($second->reported_at);
         $this->assertSame('AUTH-9', $this->universal->invoices[0]['authorizationCode']);
+    }
+
+    public function testAPendingInstallmentWhosePaymentIsAlreadyPaidIsSettledAndNeverChargedAgain(): void
+    {
+        $order = $this->scheduledOrder();
+        $second = $this->installments($order)->first();
+        $second->update(['payments_id' => $this->paidPayment($order)->getId()]);
+
+        $response = $this->pay($second, $this->cardFor($this->kanvasUser));
+
+        $this->assertSame('paid', $response->json('data.payInsuranceInstallment.status'), json_encode($response->json()));
+        $this->assertSame([], $this->charges);
+        $this->assertSame(1, Payments::query()->where('payable_id', $order->getId())->count());
+        $this->assertSame(InsuranceInstallmentStatusEnum::PAID->value, $second->fresh()->status);
+        $this->assertCount(1, $this->universal->invoices);
+        $this->assertSame('AUTH-9', $this->universal->invoices[0]['authorizationCode']);
+    }
+
+    public function testASecondChargeAttemptIsRefusedWhileOneIsInProgress(): void
+    {
+        $order = $this->scheduledOrder();
+        $second = $this->installments($order)->first();
+        $method = $this->cardFor($this->kanvasUser);
+        $inProgress = Cache::lock('insurance:installment:' . $second->getId() . ':charge', 30);
+        $this->assertTrue($inProgress->get());
+
+        try {
+            $response = $this->pay($second, $method);
+        } finally {
+            $inProgress->release();
+        }
+
+        $this->assertStringContainsString('already being processed', (string) $response->json('errors.0.message'));
+        $this->assertSame([], $this->charges);
+        $this->assertSame(0, Payments::query()->where('payable_id', $order->getId())->count());
+
+        $retry = $this->pay($second, $method);
+        $this->assertSame('paid', $retry->json('data.payInsuranceInstallment.status'), json_encode($retry->json()));
+        $this->assertCount(1, $this->charges);
+    }
+
+    public function testTheDailyCommandFlagsAReportThatWasInterruptedInsteadOfSendingItAgain(): void
+    {
+        $order = $this->scheduledOrder();
+        [$interrupted, $inFlight] = $this->installments($order)->take(2)->values()->all();
+        $claimed = [
+            'status' => InsuranceInstallmentStatusEnum::PAID->value,
+            'payments_id' => $this->paidPayment($order)->getId(),
+        ];
+        $interrupted->update([...$claimed, 'paid_at' => now()->subHours(2)]);
+        $inFlight->update([...$claimed, 'paid_at' => now()]);
+        Notification::fake();
+
+        $this->runReminders(Carbon::parse('2026-11-01'));
+        $this->runReminders(Carbon::parse('2026-11-01'));
+
+        $interrupted = $interrupted->fresh();
+        $this->assertSame(InsuranceInstallmentStatusEnum::PAID_UNREPORTED->value, $interrupted->status);
+        $this->assertStringContainsString('interrupted', $interrupted->report_error);
+        $this->assertNull($interrupted->reported_at);
+        $this->assertSame(InsuranceInstallmentStatusEnum::PAID->value, $inFlight->fresh()->status);
+        $this->assertSame([], $this->universal->invoices);
+        Notification::assertSentToTimes($order->company->user, InsuranceInstallmentUnreportedNotification::class, 1);
+    }
+
+    public function testAnOrderTypeWhoseAppIsGoneIsSkippedByTheDailyCommand(): void
+    {
+        // Marking the real app deleted would leave "not found" in the Apps model cache after the rollback.
+        $goneAppId = (int) Apps::query()->max('id') + 1000;
+        OrderTypes::query()->insert([
+            'apps_id' => $goneAppId,
+            'companies_id' => 0,
+            'name' => $this->orderType->name,
+            'created_at' => now(),
+        ]);
+
+        $exitCode = Artisan::call('kanvas:insurance-send-installment-reminders', [
+            '--app' => $goneAppId,
+            '--date' => '2026-11-23',
+        ]);
+
+        $this->assertSame(0, $exitCode);
+        $this->assertSame('', trim(Artisan::output()));
     }
 
     public function testOnlyTheOrderOwnerInTheSameAppSeesOrPaysInstallments(): void
@@ -476,6 +550,21 @@ final class InsuranceInstallmentsTest extends TestCase
         $order->set(InsuranceCustomFieldEnum::TAX->value, '190.50');
 
         return $order->fresh();
+    }
+
+    private function paidPayment(Order $order): Payments
+    {
+        return $order->payments()->create([
+            'amount' => self::AMOUNT,
+            'payment_date' => '2026-12-18',
+            'concept' => 'x',
+            'idempotency_key' => (string) Str::uuid(),
+            'users_id' => $this->kanvasUser->getId(),
+            'companies_id' => $order->companies_id,
+            'status' => PaymentStatusEnum::PAID->value,
+            'authorization_code' => 'AUTH-9',
+            'metadata' => ['data' => ['datetime' => '20261218103000']],
+        ]);
     }
 
     private function scheduledOrder(): Order

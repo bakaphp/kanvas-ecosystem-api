@@ -41,7 +41,18 @@ class PayInsuranceInstallmentAction
 
     public function execute(): ThreeDSResult
     {
+        return $this->whileHoldingTheCharge($this->installment, fn (): ThreeDSResult => $this->charge());
+    }
+
+    private function charge(): ThreeDSResult
+    {
         $order = $this->installment->order;
+        $collected = $this->installment->payment;
+
+        // The money is already taken (a finalize or callback we never settled): a new sale would charge it twice.
+        if (! $this->installment->isCollected() && $collected?->isPaid()) {
+            return $this->settleWhenPaid($this->installment, $collected, $this->alreadyPaid());
+        }
 
         $this->assertPayable($order);
 
