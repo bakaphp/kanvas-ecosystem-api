@@ -702,8 +702,10 @@ that picks the destination can be prompt-injected into mailing a quote to `attac
   param at all. Say so in the description ("you cannot choose the recipient").
 - **A destination MAY be an LLM param only if the tool validates it against a closed set before sending.**
   Two allowed shapes:
-  - Verified membership — `send_email_to_user` / `send_slack_direct_message` take `recipient_email` but
-    resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`; a non-member errors out.
+  - Verified membership — `send_email_to_user` / `send_slack_direct_message` / `send_slack_file` take
+    `recipient_email` but resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`;
+    a non-member errors out. Without one, `send_slack_file` has a single destination the model cannot
+    change: the Slack thread the turn came from, read off the session's `canal_id`.
   - Allowlist against on-file contacts — `send_lead_email`'s optional `cc` is filtered by `resolveCcRecipients()`
     to addresses that case-insensitively match an existing deliverable contact on the lead's **person, its
     participants, or its organization**; unknown addresses are silently dropped and returned in

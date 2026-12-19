@@ -242,7 +242,7 @@ class SendEmailTool extends Tool
             'message_id' => $persisted['message']->getId(),
             'channel_id' => $persisted['channel']->getId(),
             'attachments_count' => $attachedCount,
-            'attachments' => $this->describeEmailAttachments($attachments),
+            'attachments' => $this->describeSentFiles($attachments),
             'note' => $note,
         ];
     }
