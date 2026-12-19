@@ -109,7 +109,7 @@ trait NotificationMailTrait
         return $name ?: Str::fileNameFromUrl($url, 'attachment');
     }
 
-    private function resolveRecipientEmail(object $notifiable): array|string
+    protected function resolveRecipientEmail(object $notifiable): array|string
     {
         $primaryEmail = $notifiable instanceof AnonymousNotifiable
             ? $notifiable->routes['mail']

@@ -104,4 +104,11 @@ class MailgunEngagementPayloadService
 
         return is_scalar($value) ? (string) $value : null;
     }
+
+    public function userVariables(): array
+    {
+        $variables = $this->eventData['user-variables'] ?? [];
+
+        return is_array($variables) ? $variables : [];
+    }
 }

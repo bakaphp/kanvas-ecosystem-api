@@ -33,6 +33,6 @@ trait HasNotificationSettings
         }
 
         // Setting exists: check if enabled and has the specified channel
-        return $userNotificationSetting->isEnable() && $userNotificationSetting->hasChannel($channel);
+        return $userNotificationSetting->allowsChannel($channel);
     }
 }

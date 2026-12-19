@@ -15,7 +15,7 @@ use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Mockery;
@@ -58,15 +58,16 @@ final class RetryCampaignActionTest extends TestCase
     }
 
     /**
-     * A failed recipient whose send reached the ledger, with the delivery left in the given state.
+     * A recipient whose send reached the ledger, with the delivery left in the given state.
      */
-    private function failedWithDelivery(
+    private function recipientWithDelivery(
         Campaign $campaign,
         DeliveryStatusEnum $deliveryStatus,
-        string $number
+        string $number,
+        CampaignRecipientStatusEnum $status = CampaignRecipientStatusEnum::FAILED
     ): CampaignRecipient {
         $person = $this->personWithCellphone($number);
-        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED, $person->getId());
+        $recipient = $this->recipient($campaign, $status, $person->getId());
 
         $this->communication()
             ->send($person, 'Batch body', channels: ['sms'], tracking: new Tracking(campaignRecipientId: $recipient->getId()))
@@ -85,8 +86,8 @@ final class RetryCampaignActionTest extends TestCase
 
         $sent = $this->recipient($campaign, CampaignRecipientStatusEnum::SENT);
         $neverReachedTheLedger = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
-        $deliveryFailed = $this->failedWithDelivery($campaign, DeliveryStatusEnum::FAILED, '+18095550201');
-        $outcomeLost = $this->failedWithDelivery($campaign, DeliveryStatusEnum::UNKNOWN, '+18095550202');
+        $deliveryFailed = $this->recipientWithDelivery($campaign, DeliveryStatusEnum::FAILED, '+18095550201');
+        $outcomeLost = $this->recipientWithDelivery($campaign, DeliveryStatusEnum::UNKNOWN, '+18095550202');
         Queue::fake();
 
         $result = new RetryCampaignAction($campaign)->execute();
@@ -102,7 +103,31 @@ final class RetryCampaignActionTest extends TestCase
         $this->assertSame(CampaignStatusEnum::SENDING->value, $campaign->status);
         $this->assertSame(1, $campaign->sent_count);
         $this->assertSame(1, $campaign->failed_count);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
+    }
+
+    public function testARowAWorkerLeftUnconfirmedIsResentOnlyWhenTheLedgerNeverSawIt(): void
+    {
+        $this->useFakeProvider();
+        $this->defaultSmsConnection();
+        $campaign = $this->campaign(CampaignStatusEnum::SENT);
+
+        $diedBeforeTheLedger = $this->recipient($campaign, CampaignRecipientStatusEnum::UNCONFIRMED);
+        $diedAfterTheLedger = $this->recipientWithDelivery(
+            $campaign,
+            DeliveryStatusEnum::UNKNOWN,
+            '+18095550203',
+            CampaignRecipientStatusEnum::UNCONFIRMED
+        );
+        Queue::fake();
+
+        $result = new RetryCampaignAction($campaign)->execute();
+
+        $this->assertSame(1, $result['retried']);
+        $this->assertSame([$diedAfterTheLedger->getId()], $result['left_alone']->modelKeys());
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $diedBeforeTheLedger->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::UNCONFIRMED->value, $diedAfterTheLedger->refresh()->status);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testACampaignStillSendingIsNotRetried(): void
@@ -124,7 +149,7 @@ final class RetryCampaignActionTest extends TestCase
         $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
 
         new RetryCampaignAction($campaign)->execute();
-        new ProcessLeadCampaignJob($this->currentApp(), $campaign)->handle();
+        new ProcessCampaignJob($this->currentApp(), $campaign)->handle();
 
         $campaign->refresh();
         $this->assertSame(CampaignStatusEnum::SENT->value, $campaign->status);
@@ -139,13 +164,14 @@ final class RetryCampaignActionTest extends TestCase
         $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
         $recipient->reason = 'email_not_composed';
         $recipient->saveOrFail();
+        $unconfirmed = $this->recipient($campaign, CampaignRecipientStatusEnum::UNCONFIRMED);
         $campaign->syncCounts();
         $campaign->saveOrFail();
         // Only the campaign job fails to queue; anything an observer dispatches on the way still runs.
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andThrow(new RuntimeException('queue down'));
         $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
         $this->app->instance(Dispatcher::class, $dispatcher);
@@ -160,6 +186,7 @@ final class RetryCampaignActionTest extends TestCase
         $recipient->refresh();
         $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $recipient->status);
         $this->assertSame('email_not_composed', $recipient->reason);
+        $this->assertSame(CampaignRecipientStatusEnum::UNCONFIRMED->value, $unconfirmed->refresh()->status);
         $campaign->refresh();
         $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
         $this->assertSame(1, $campaign->failed_count);
@@ -179,8 +206,8 @@ final class RetryCampaignActionTest extends TestCase
 
         $this->assertSame(CampaignStatusEnum::SCHEDULED->value, $campaign->refresh()->status);
         Queue::assertPushed(
-            ProcessLeadCampaignJob::class,
-            fn (ProcessLeadCampaignJob $job): bool => $job->delay !== null
+            ProcessCampaignJob::class,
+            fn (ProcessCampaignJob $job): bool => $job->delay !== null
                 && $campaign->scheduled_at->equalTo($job->delay)
         );
     }
@@ -196,7 +223,7 @@ final class RetryCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andReturnUsing(function () use ($campaign): never {
                 new CancelCampaignAction($campaign)->execute();
 
@@ -230,7 +257,7 @@ final class RetryCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andReturnUsing(function () use ($campaign, &$added): never {
                 $added = $this->recipient($campaign, CampaignRecipientStatusEnum::PENDING);
 

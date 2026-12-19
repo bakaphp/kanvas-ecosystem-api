@@ -4,6 +4,7 @@ type LeadCampaign {
     company: Company @belongsTo(relation: "company")
     user: User @belongsTo(relation: "user")
     channel: String!
+    recipient_type: String! @method(name: "recipientTypeValue")
     subject: String
     message: String!
     template_name: String
@@ -35,11 +36,18 @@ type LeadCampaign {
         @hasMany(
             relation: "recipients"
             type: PAGINATOR
-            scopes: ["notDeleted"]
+            scopes: ["notDeleted", "visibleToViewer"]
             defaultCount: 25
         )
     created_at: DateTime
     updated_at: DateTime
+}
+
+type LeadCampaignRecipientUser {
+    id: ID!
+    firstname: String
+    lastname: String
+    email: String
 }
 
 type LeadCampaignRecipient {
@@ -47,12 +55,14 @@ type LeadCampaignRecipient {
     uuid: ID!
     lead: Lead @belongsTo(relation: "lead")
     people: People @belongsTo(relation: "people")
+    user: LeadCampaignRecipientUser @belongsTo(relation: "recipientUser")
     status: String!
     reason: String
     destination: String
     attachment_urls: [String!]
     variables: Mixed
     sent_at: DateTime
+    delivered_at: DateTime
     opened_at: DateTime
     open_count: Int!
     "The send to this person and what became of it: delivered, opened, clicked, bounced, with every provider event."

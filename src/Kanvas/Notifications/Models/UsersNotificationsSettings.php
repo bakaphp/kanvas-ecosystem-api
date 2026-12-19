@@ -108,4 +108,9 @@ class UsersNotificationsSettings extends BaseModel
             (array) $this->channels
         );
     }
+
+    public function allowsChannel(int $channelId): bool
+    {
+        return $this->isEnable() && $this->hasChannel($channelId);
+    }
 }

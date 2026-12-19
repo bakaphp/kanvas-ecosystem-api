@@ -30,10 +30,11 @@ class RetryLeadCampaignTool extends Tool
 
     protected string $name = 'retry_lead_campaign';
 
-    protected ?string $description = 'Send a finished campaign again to the recipients whose send failed and certainly '
-        . 'never left (for example a missing template or a connection that was off). Recipients whose email may already have '
-        . 'reached them are NOT resent and come back in left_alone: tell the user who they are. Only for a campaign '
-        . 'that has finished sending (status sent or failed), identified by campaign_id from get_batch_history. '
+    protected ?string $description = 'Send a finished campaign again to the recipients whose send failed or was cut off '
+        . 'and certainly never left (for example a missing template or a connection that was off). Recipients whose '
+        . 'email may already have reached them are NOT resent and come back in left_alone: tell the user who they '
+        . 'are. Only for a campaign that has finished sending (status sent or failed), identified by campaign_id '
+        . 'from get_batch_history. '
         . 'Fix the cause first, or the retry fails the same way. Admin-only.';
 
     /**

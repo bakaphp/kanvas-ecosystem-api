@@ -103,7 +103,7 @@ Every applied opt-out records which tier caught it in `do_not_contact_match`, so
 ## Foot-guns
 
 **Don't rename `do_not_contact`.** Leads flagged before this system existed wrote that exact key, and
-`SendEmailTool`, `SendSmsTool`, `BatchRecipientResolverService` and `ProcessLeadCampaignJob` all read
+`SendEmailTool`, `SendSmsTool`, `BatchRecipientResolverService` and `ProcessCampaignJob` all read
 it. A rename silently un-flags every existing opt-out. The enum exists to stop the string drifting,
 not to change it.
 
