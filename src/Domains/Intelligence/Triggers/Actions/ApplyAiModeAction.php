@@ -328,19 +328,11 @@ class ApplyAiModeAction
 
     protected function logModeChangeNote(string $newMode): void
     {
-        $agentName = $this->lead->aiSession()->with('agent.user')->first()?->agent?->user?->firstname ?? 'Sally';
-
-        $this->logSystemNote($agentName . ' Mode set to ' . $newMode);
+        new RecordLeadNoteAction($this->lead)->recordAiModeSet($newMode);
     }
 
     protected function logFollowUpChangeNote(mixed $currentFollowUp): void
     {
-        $label = $currentFollowUp ? 'Follow-up enabled' : 'Follow-up disabled';
-        $this->logSystemNote($label);
-    }
-
-    protected function logSystemNote(string $noteContent): void
-    {
-        new RecordLeadNoteAction($this->lead)->recordAiControl($noteContent);
+        new RecordLeadNoteAction($this->lead)->recordAiFollowUp((bool) $currentFollowUp);
     }
 }
