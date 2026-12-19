@@ -167,13 +167,19 @@ class ListRecentActivityTool extends Tool
         string $owner,
         int $limit
     ): array {
-        $notedIds = $to !== null ? $this->notedWithin(self::MODELS[$type], $from, $to) : [];
+        $noted = $to !== null ? $this->notedWithin(self::MODELS[$type], $from, $to) : [];
 
-        $query = $this->baseQuery($type, $owner)->where(
-            fn (Builder $q): Builder => $q
-                ->movedWithin($from, $to)
-                ->when($notedIds !== [], fn (Builder $w): Builder => $w->orWhereIn($q->qualifyColumn('id'), $notedIds))
-        );
+        $query = $this->baseQuery($type, $owner)->where(function (Builder $q) use ($from, $to, $noted): void {
+            $q->movedWithin($from, $to);
+
+            foreach ($noted as $companyId => $ids) {
+                $q->orWhere(
+                    fn (Builder $w): Builder => $w
+                        ->where($q->qualifyColumn('companies_id'), $companyId)
+                        ->whereIn($q->qualifyColumn('id'), $ids)
+                );
+            }
+        });
         $total = (clone $query)->count();
         $records = $query->orderByLastMoved()->limit($limit)->get();
 
@@ -182,7 +188,12 @@ class ListRecentActivityTool extends Tool
             'truncated' => $total > $records->count(),
             'records' => $records->map(fn (Model $record): array => [
                 ...$this->present($type, $record),
-                'moved_by' => $this->movedBy($record, $from, $to, in_array($record->getId(), $notedIds, true)),
+                'moved_by' => $this->movedBy(
+                    $record,
+                    $from,
+                    $to,
+                    in_array($record->getId(), $noted[$record->companies_id] ?? [], true)
+                ),
             ])->all(),
         ];
     }
@@ -190,11 +201,11 @@ class ListRecentActivityTool extends Tool
     /**
      * A window that ends in the past can't trust `last_activity_at` alone: a note after the window
      * replaces the stamp of one inside it, so the window's notes are read from the message history.
-     * Same company rule as the stamp.
+     * Keyed by the message's company, and matched to the record's own: the same rule as the stamp.
      *
      * @param class-string<Model> $class
      *
-     * @return list<int>
+     * @return array<int, list<int>>
      */
     private function notedWithin(string $class, ?CarbonInterface $from, CarbonInterface $to): array
     {
@@ -202,13 +213,14 @@ class ListRecentActivityTool extends Tool
             ->toBase()
             ->where('apps_id', $this->app->getId())
             ->whereIn('companies_id', $this->auditedReadScope()->companyIds)
-            ->where('system_modules', $class)
+            ->whereIn('system_modules', $class::activityModuleNames())
             ->where('is_deleted', 0)
             ->when($from !== null, fn ($q) => $q->where('created_at', '>=', $from))
             ->where('created_at', '<', $to)
             ->distinct()
-            ->pluck('entity_id')
-            ->map(fn ($id): int => (int) $id)
+            ->get(['companies_id', 'entity_id'])
+            ->groupBy('companies_id')
+            ->map(fn ($rows): array => $rows->pluck('entity_id')->map(fn ($id): int => (int) $id)->all())
             ->all();
     }
 

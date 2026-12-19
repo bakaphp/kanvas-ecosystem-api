@@ -27,9 +27,9 @@ class RecordLastActivityListener implements ShouldQueue
     public function handle(AppModuleMessageCreatedEvent $event): void
     {
         $appModuleMessage = $event->appModuleMessage;
-        $class = $appModuleMessage->entityClass();
+        $class = self::trackedClass((string) $appModuleMessage->system_modules);
 
-        if (! in_array($class, self::TRACKED, true) || (int) $appModuleMessage->entity_id <= 0) {
+        if ($class === null || (int) $appModuleMessage->entity_id <= 0) {
             return;
         }
 
@@ -41,5 +41,19 @@ class RecordLastActivityListener implements ShouldQueue
             (int) $appModuleMessage->companies_id,
             Carbon::parse($appModuleMessage->created_at ?? Carbon::now()),
         );
+    }
+
+    /**
+     * @return class-string|null
+     */
+    private static function trackedClass(string $systemModules): ?string
+    {
+        foreach (self::TRACKED as $class) {
+            if (in_array($systemModules, $class::activityModuleNames(), true)) {
+                return $class;
+            }
+        }
+
+        return null;
     }
 }

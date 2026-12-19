@@ -18,6 +18,8 @@ use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Actions\RecordOrganizationNoteAction;
 use Kanvas\Guild\Organizations\Models\Organization;
+use Kanvas\Social\Messages\Models\AppModuleMessage;
+use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
@@ -63,6 +65,23 @@ final class LastActivityTest extends TestCase
             );
             $this->assertTrue($record->lastMovedAt()->eq($record->last_activity_at));
         }
+    }
+
+    public function testAMessageUnderTheLegacyPeopleNamespaceStampsThePerson(): void
+    {
+        $person = $this->seedPerson();
+
+        AppModuleMessage::create([
+            'message_id' => random_int(100000000, 999999999),
+            'message_types_id' => 0,
+            'apps_id' => $person->apps_id,
+            'companies_id' => $person->companies_id,
+            'system_modules' => SystemModules::getLegacyNamespace(People::class),
+            'entity_id' => $person->getId(),
+            'is_deleted' => 0,
+        ]);
+
+        $this->assertNotNull($person->refresh()->last_activity_at);
     }
 
     public function testLastActivityNeverMovesBackward(): void

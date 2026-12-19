@@ -7,6 +7,7 @@ namespace Kanvas\Guild\Concerns;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Kanvas\SystemModules\Models\SystemModules;
 
 /**
  * `last_activity_at` is when a note or message was last attached to the record; `updated_at` stays
@@ -20,6 +21,18 @@ trait TracksLastActivity
     public function initializeTracksLastActivity(): void
     {
         $this->mergeCasts(['last_activity_at' => 'datetime']);
+    }
+
+    /**
+     * The `system_modules` values a message attached to this model can carry. Older clients (Sales
+     * Assist) still attach under the legacy namespace, which `AppModuleMessage::entityClass()` does not
+     * map back for every model.
+     *
+     * @return list<string>
+     */
+    public static function activityModuleNames(): array
+    {
+        return array_values(array_unique([static::class, SystemModules::getLegacyNamespace(static::class)]));
     }
 
     /**
