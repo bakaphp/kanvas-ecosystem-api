@@ -13,6 +13,9 @@ class SplitHeaderRows
     private const int MIN_NUMBERS_IN_DATA_ROW = 2;
     private const int MIN_LABELS_IN_HEADER_ROW = 3;
     private const int MIN_STACKED_ROWS = 2;
+    private const array NO_VALUE_MARKERS = [
+        '#value!', '#n/a', '#ref!', '#div/0!', '#name?', '#null!', '#num!', 'n/a', 'na', 'tbd', 'tba', '-', '--', '?',
+    ];
 
     public function __construct(private readonly MappedCsvService $csv = new MappedCsvService())
     {
@@ -42,7 +45,10 @@ class SplitHeaderRows
             $start--;
         }
 
-        if ($dataIndex - $start < self::MIN_STACKED_ROWS) {
+        if (
+            $dataIndex - $start < self::MIN_STACKED_ROWS
+            || ! $this->labelsANumberColumn($rows[$dataIndex - 1], $rows[$dataIndex])
+        ) {
             return $rows;
         }
 
@@ -81,8 +87,34 @@ class SplitHeaderRows
     private function isLabelRow(array $row): bool
     {
         return $this->numbersIn($row) === 0
-            && ! array_any($row, fn ($cell): bool => str_starts_with(trim((string) $cell), '#'))
+            && ! array_any($row, fn ($cell): bool => $this->cannotBeALabel((string) $cell))
             && $this->filledIn($row) >= self::MIN_LABELS_IN_HEADER_ROW;
+    }
+
+    private function cannotBeALabel(string $cell): bool
+    {
+        $cell = Str::lowerTrim($cell);
+
+        return in_array($cell, self::NO_VALUE_MARKERS, true)
+            || str_ends_with($cell, ':')
+            || (! str_contains($cell, ' ') && strpbrk($cell, '0123456789') !== false);
+    }
+
+    /**
+     * @param list<string|null> $labelRow
+     * @param list<string|null> $dataRow
+     */
+    private function labelsANumberColumn(array $labelRow, array $dataRow): bool
+    {
+        return array_any(
+            $dataRow,
+            fn ($cell, $column): bool => $this->isNumber($cell) && trim((string) ($labelRow[$column] ?? '')) !== ''
+        );
+    }
+
+    private function isNumber(mixed $cell): bool
+    {
+        return is_numeric(str_replace([',', '$'], '', trim((string) $cell)));
     }
 
     /**
@@ -90,10 +122,7 @@ class SplitHeaderRows
      */
     private function numbersIn(array $row): int
     {
-        return count(array_filter(
-            $row,
-            fn ($cell): bool => is_numeric(str_replace([',', '$'], '', trim((string) $cell)))
-        ));
+        return count(array_filter($row, $this->isNumber(...)));
     }
 
     /**

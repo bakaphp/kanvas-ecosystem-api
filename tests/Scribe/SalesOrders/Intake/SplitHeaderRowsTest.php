@@ -110,4 +110,71 @@ class SplitHeaderRowsTest extends TestCase
 
         $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
     }
+
+    public function testDoesNotFoldAProductRowWhoseQuantityIsAPlaceholder(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['WIDGET', 'BLUE', null, 'ONE', 'TBD', 'N/A'],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+            ['A3', 'P3', '4511338002520', 'THREE', '2', '1.57'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
+
+    public function testDoesNotFoldAProductRowThatHoldsItemCodesAndATextQuantity(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', null, 'ONE', 'ASK', 'ASK'],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+            ['A3', 'P3', '4511338002520', 'THREE', '2', '1.57'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
+
+    public function testDoesNotFoldAProductRowThatHasNoQuantityAndNoDigitInItsCode(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['WIDGET', 'BLUE', null, 'ONE', null, null],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+            ['A3', 'P3', '4511338002520', 'THREE', '2', '1.57'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
+
+    public function testKeepsAThreeCellPreambleOutOfTheHeader(): void
+    {
+        $rows = [
+            ['VENDOR:', 'ACME', null, 'SHIP TO:'],
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', '4511338002506', 'ONE', '3', '2.89'],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+        ];
+
+        $collapsed = new SplitHeaderRows()->collapse($rows);
+
+        $this->assertSame($rows[0], $collapsed[0]);
+        $this->assertSame(['SKU', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[1]);
+    }
+
+    public function testStillFoldsAHeaderWhoseLabelIsAHashSign(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            ['#', 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', '4511338002506', 'ONE', '3', '2.89'],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+        ];
+
+        $this->assertSame(['SKU #', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], new SplitHeaderRows()->collapse($rows)[0]);
+    }
 }
