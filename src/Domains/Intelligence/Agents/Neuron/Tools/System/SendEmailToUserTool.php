@@ -176,7 +176,7 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
             'to' => $recipient->email,
             'from' => $from,
             'subject' => $subject,
-            'attachments' => $this->describeEmailAttachments($attachments),
+            'attachments' => $this->describeSentFiles($attachments),
             'message' => "Email sent to {$recipient->email}" . $this->attachedSummary($attachments) . '.',
             ...$this->recordAsk(
                 $task_id,
@@ -204,13 +204,7 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
         string $body,
         Collection $attachments
     ): string {
-        $files = $attachments
-            ->map(fn (Filesystem $file): array => [
-                'filename' => $this->emailAttachmentName($file),
-                'contents' => FilesystemServices::readBytes($file),
-            ])
-            ->values()
-            ->all();
+        $files = $this->readFilesToSend($attachments);
         $mailbox = new AgentMailboxService()->addressFor($this->agent);
 
         if ($mailbox !== null) {
@@ -280,7 +274,7 @@ class SendEmailToUserTool extends Tool implements RequiresSystemAgent
                     'to' => $recipient->email,
                     'subject' => $subject,
                     'body' => $body,
-                    'attachments' => $this->describeEmailAttachments($attachments),
+                    'attachments' => $this->describeSentFiles($attachments),
                 ],
             ))->execute();
         } catch (Throwable $e) {

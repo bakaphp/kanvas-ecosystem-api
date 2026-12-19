@@ -304,16 +304,21 @@ class Client
         return (string) (is_array($channel) ? $channel['id'] ?? '' : '');
     }
 
+    /**
+     * `granted_scopes` is what the installed app was actually allowed, which Slack sends only as the
+     * `x-oauth-scopes` header. Null when the header is absent, so "unknown" never reads as "none".
+     */
     public function authTest(): array
     {
-        return $this->call('auth.test', []);
+        $response = $this->request('auth.test', []);
+        $header = trim($response->header('x-oauth-scopes'));
+
+        return [
+            ...$response->json(),
+            'granted_scopes' => $header === '' ? null : array_map('trim', explode(',', $header)),
+        ];
     }
 
-    /**
-     * Uploads a file into a channel/DM as a real Slack attachment, via the current 3-step external
-     * upload flow (the old one-shot files.upload was deprecated): reserve an upload URL, PUT the
-     * bytes to it, then complete the upload against the destination channel.
-     */
     public function uploadFile(
         string $channel,
         string $filename,
@@ -321,28 +326,55 @@ class Client
         ?string $initialComment = null,
         ?string $threadTs = null,
     ): void {
-        $reservation = $this->call('files.getUploadURLExternal', [
-            'filename' => $filename,
-            'length' => (string) strlen($contents),
-        ]);
+        $this->uploadFiles(
+            $channel,
+            [['filename' => $filename, 'contents' => $contents]],
+            $initialComment,
+            $threadTs,
+        );
+    }
 
-        $uploadUrl = (string) ($reservation['upload_url'] ?? '');
-        $fileId = (string) ($reservation['file_id'] ?? '');
+    /**
+     * Uploads files into a channel/DM as real Slack attachments on ONE message, via the current
+     * external upload flow (the old one-shot files.upload was deprecated): reserve an upload URL per
+     * file, POST the bytes to it, then complete them all against the destination channel.
+     *
+     * @param list<array{filename: string, contents: string}> $files
+     */
+    public function uploadFiles(
+        string $channel,
+        array $files,
+        ?string $initialComment = null,
+        ?string $threadTs = null,
+    ): void {
+        $uploaded = [];
 
-        if ($uploadUrl === '' || $fileId === '') {
-            throw new ValidationException('Slack files.getUploadURLExternal did not return an upload_url/file_id.');
-        }
+        foreach ($files as $file) {
+            $reservation = $this->call('files.getUploadURLExternal', [
+                'filename' => $file['filename'],
+                'length' => (string) strlen($file['contents']),
+            ]);
 
-        $response = Http::timeout(30)
-            ->withBody($contents, 'application/octet-stream')
-            ->post($uploadUrl);
+            $uploadUrl = (string) ($reservation['upload_url'] ?? '');
+            $fileId = (string) ($reservation['file_id'] ?? '');
 
-        if (! $response->successful()) {
-            throw new ValidationException('Slack file upload failed with HTTP ' . $response->status() . '.');
+            if ($uploadUrl === '' || $fileId === '') {
+                throw new ValidationException('Slack files.getUploadURLExternal did not return an upload_url/file_id.');
+            }
+
+            $response = Http::timeout(30)
+                ->withBody($file['contents'], 'application/octet-stream')
+                ->post($uploadUrl);
+
+            if (! $response->successful()) {
+                throw new ValidationException('Slack file upload failed with HTTP ' . $response->status() . '.');
+            }
+
+            $uploaded[] = ['id' => $fileId, 'title' => $file['filename']];
         }
 
         $this->call('files.completeUploadExternal', array_filter([
-            'files' => json_encode([['id' => $fileId, 'title' => $filename]]),
+            'files' => json_encode($uploaded),
             'channel_id' => $channel,
             'initial_comment' => $initialComment,
             'thread_ts' => $threadTs,
@@ -427,7 +459,12 @@ class Client
         return $scheme . '://' . $host . $path;
     }
 
-    private function call(string $method, array $params, bool $retryOnRateLimit = true): array
+    private function call(string $method, array $params): array
+    {
+        return $this->request($method, $params)->json();
+    }
+
+    private function request(string $method, array $params, bool $retryOnRateLimit = true): Response
     {
         /** @var Response $response */
         $response = Http::withToken($this->botToken)
@@ -440,7 +477,7 @@ class Client
         if ($response->status() === 429 && $retryOnRateLimit && $retryAfter > 0 && $retryAfter <= self::MAX_RETRY_AFTER_SECONDS) {
             sleep($retryAfter);
 
-            return $this->call($method, $params, retryOnRateLimit: false);
+            return $this->request($method, $params, retryOnRateLimit: false);
         }
 
         $data = $response->json();
@@ -455,6 +492,6 @@ class Client
             );
         }
 
-        return $data;
+        return $response;
     }
 }

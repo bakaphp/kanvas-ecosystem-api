@@ -26,6 +26,7 @@ final class SystemUserAgentSlackDmToolTest extends TestCase
         $handler->setConfiguration($agent, user: auth()->user());
 
         $this->assertContains('send_slack_direct_message', $this->toolNames($handler->getTools()));
+        $this->assertContains('send_slack_file', $this->toolNames($handler->getTools()));
     }
 
     public function testASystemAgentWithoutSlackDoesNotGetTheDmTool(): void
@@ -34,6 +35,7 @@ final class SystemUserAgentSlackDmToolTest extends TestCase
         $handler->setConfiguration($this->makeAgent(), user: auth()->user());
 
         $this->assertNotContains('send_slack_direct_message', $this->toolNames($handler->getTools()));
+        $this->assertNotContains('send_slack_file', $this->toolNames($handler->getTools()));
     }
 
     public function testEverySystemAgentGetsTheEmailTeammateToolByDefault(): void
