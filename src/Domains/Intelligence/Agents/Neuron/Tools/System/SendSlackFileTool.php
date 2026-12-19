@@ -17,6 +17,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FindsTeammates;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Services\NativeChannelDeliveryService;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -50,6 +51,7 @@ class SendSlackFileTool extends Tool implements RequiresSystemAgent
     public function __construct(
         private readonly ?Agent $agent = null,
         private readonly ?Session $session = null,
+        private readonly ?int $inboundMessageId = null,
     ) {
     }
 
@@ -147,6 +149,14 @@ class SendSlackFileTool extends Tool implements RequiresSystemAgent
         try {
             $client = Client::getInstanceByAgent($this->agent);
 
+            if ($recipient === null) {
+                $refusal = $this->threadRefusal($client, $slackChannelId);
+
+                if ($refusal !== null) {
+                    return ['status' => 'error', 'message' => $refusal];
+                }
+            }
+
             if ($recipient !== null) {
                 $slackUserId = $client->lookupUserIdByEmail($recipient->email);
 
@@ -198,6 +208,37 @@ class SendSlackFileTool extends Tool implements RequiresSystemAgent
             'message' => count($sent) . ' file(s) sent '
                 . ($recipient !== null ? "to {$recipient->email} as a Slack DM." : 'in this Slack conversation.'),
         ];
+    }
+
+    /**
+     * Any file of the company resolves by id, so a file goes into a thread only when everyone who
+     * can read it could be a teammate: the person asking is a verified one, and the channel is not
+     * shared with another organization. A room speaker without a matched account is recorded under
+     * the receiver's user, so only the inbound message's own flag tells them apart.
+     */
+    private function threadRefusal(Client $client, string $slackChannelId): ?string
+    {
+        $inbound = $this->inboundMessageId === null ? null : Message::query()
+            ->where('id', $this->inboundMessageId)
+            ->fromApp($this->agent->app)
+            ->fromCompany($this->agent->company)
+            ->first();
+        $payload = $inbound?->message ?? [];
+        $askedByVerifiedTeammateHere = ($payload['slack_speaker_resolved'] ?? false) === true
+            && ($payload['slack_channel'] ?? null) === $slackChannelId;
+
+        if (! $askedByVerifiedTeammateHere) {
+            return 'Nothing was sent: I can only post a file in a Slack thread for a teammate I have verified, and '
+                . 'the person asking is not one. Do not retry here. Send it to a teammate by DM with '
+                . 'recipient_email, or tell the person to ask from their own Kanvas account.';
+        }
+
+        if ((bool) ($client->conversationInfo($slackChannelId)['is_ext_shared'] ?? false)) {
+            return 'Nothing was sent: this Slack channel is shared with another organization, so a company file '
+                . 'posted here would reach people outside it. Do not retry here. Send it by DM with recipient_email.';
+        }
+
+        return null;
     }
 
     /**

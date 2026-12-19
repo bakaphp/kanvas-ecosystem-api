@@ -430,7 +430,7 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
                 $human,
                 $agent,
             );
-            $tools[] = new SendSlackFileTool($agent, $this->session)->withContext(
+            $tools[] = new SendSlackFileTool($agent, $this->session, $this->inboundMessageId)->withContext(
                 $this->app,
                 $this->company,
                 $human,

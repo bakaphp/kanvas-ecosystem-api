@@ -13,6 +13,7 @@ use Kanvas\Intelligence\AgentRuntime\Enums\AgentChannelTokenEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackFileTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 use Tests\Traits\MakesFilesystemRows;
@@ -20,6 +21,7 @@ use Tests\Traits\MakesFilesystemRows;
 /**
  * A Slack agent could only answer in text, so a teammate who asked for a file on Slack got it by
  * email. The file goes where the conversation is, or to a teammate's DM, and nowhere the model names.
+ * A thread gets one only when a verified teammate asked there and the channel is not shared outside.
  */
 final class SendSlackFileToolTest extends TestCase
 {
@@ -48,7 +50,7 @@ final class SendSlackFileToolTest extends TestCase
         $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
         $deck = $this->makeFilesystemRowForCurrentCompany('deck.pdf');
 
-        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+        $result = $this->threadTool()->__invoke(
             filesystem_ids: [$notes->getId(), $deck->getId()],
             message: 'The **notes** and the deck.',
         );
@@ -73,7 +75,7 @@ final class SendSlackFileToolTest extends TestCase
                 && $request['initial_comment'] === 'The *notes* and the deck.'
                 && array_column(json_decode($request['files'], true), 'title') === ['meeting-notes.md', 'deck.pdf']
         );
-        Http::assertSentCount(5);
+        Http::assertSentCount(6);
     }
 
     public function testARecipientGetsTheFileAsADirectMessage(): void
@@ -81,7 +83,7 @@ final class SendSlackFileToolTest extends TestCase
         $this->fakeSlack();
         $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
 
-        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+        $result = $this->threadTool()->__invoke(
             filesystem_ids: $notes->getId(),
             recipient_email: $this->user->email,
         );
@@ -94,6 +96,66 @@ final class SendSlackFileToolTest extends TestCase
                 && $request['channel_id'] === 'D123'
                 && ! isset($request['thread_ts'])
         );
+    }
+
+    public function testARoomSpeakerWithoutAKanvasAccountCannotHaveAFilePostedInTheThread(): void
+    {
+        $this->fakeSlack();
+        $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
+
+        $result = new SendSlackFileTool(
+            $this->connectedAgent(),
+            $this->slackSession(),
+            $this->inbound(verifiedSpeaker: false),
+        )->__invoke(filesystem_ids: [$notes->getId()]);
+
+        $this->assertSame('error', $result['status']);
+        $this->assertStringContainsString('recipient_email', $result['message']);
+        Http::assertNothingSent();
+    }
+
+    public function testAVerifiedAskInAnotherChannelDoesNotOpenThisThread(): void
+    {
+        $this->fakeSlack();
+        $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
+
+        $result = new SendSlackFileTool(
+            $this->connectedAgent(),
+            $this->slackSession(),
+            $this->inbound(verifiedSpeaker: true, slackChannel: 'C0OTHER'),
+        )->__invoke(filesystem_ids: [$notes->getId()]);
+
+        $this->assertSame('error', $result['status']);
+        Http::assertNothingSent();
+    }
+
+    public function testAWakeWithNoInboundMessageCannotPostInTheThread(): void
+    {
+        $this->fakeSlack();
+        $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
+
+        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+            filesystem_ids: [$notes->getId()],
+        );
+
+        $this->assertSame('error', $result['status']);
+        Http::assertNothingSent();
+    }
+
+    public function testAChannelSharedWithAnotherOrganizationGetsNoFile(): void
+    {
+        $this->fakeSlack(sharedWithAnotherOrganization: true);
+        $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
+
+        $result = new SendSlackFileTool(
+            $this->connectedAgent(),
+            $this->slackSession(),
+            $this->inbound(verifiedSpeaker: true),
+        )->__invoke(filesystem_ids: [$notes->getId()]);
+
+        $this->assertSame('error', $result['status']);
+        $this->assertStringContainsString('another organization', $result['message']);
+        Http::assertNotSent(fn (Request $request): bool => str_contains($request->url(), 'files.'));
     }
 
     public function testAConversationThatIsNotOnSlackNeedsARecipient(): void
@@ -118,7 +180,7 @@ final class SendSlackFileToolTest extends TestCase
         $own = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
         $foreign = $this->makeFilesystemRow(Companies::factory()->create()->getId(), 'payroll.pdf');
 
-        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+        $result = $this->threadTool()->__invoke(
             filesystem_ids: [$own->getId(), $foreign->getId()],
         );
 
@@ -135,7 +197,7 @@ final class SendSlackFileToolTest extends TestCase
         $video->size = (string) (26 * 1024 * 1024);
         $video->saveOrFail();
 
-        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+        $result = $this->threadTool()->__invoke(
             filesystem_ids: [$video->getId()],
         );
 
@@ -149,7 +211,7 @@ final class SendSlackFileToolTest extends TestCase
         $this->fakeSlack();
         $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
 
-        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+        $result = $this->threadTool()->__invoke(
             filesystem_ids: [$notes->getId()],
             recipient_email: 'stranger-' . uniqid() . '@example.com',
         );
@@ -161,17 +223,51 @@ final class SendSlackFileToolTest extends TestCase
     public function testASlackAppWithoutTheUploadScopeSaysSoInsteadOfRetrying(): void
     {
         Http::fake([
+            'slack.com/api/conversations.info' => Http::response([
+                'ok' => true,
+                'channel' => ['is_ext_shared' => false],
+            ]),
             'slack.com/api/files.getUploadURLExternal' => Http::response(['ok' => false, 'error' => 'missing_scope']),
         ]);
         $notes = $this->makeFilesystemRowForCurrentCompany('meeting-notes.md');
 
-        $result = new SendSlackFileTool($this->connectedAgent(), $this->slackSession())->__invoke(
+        $result = $this->threadTool()->__invoke(
             filesystem_ids: [$notes->getId()],
         );
 
         $this->assertSame('error', $result['status']);
         $this->assertStringContainsString('files:write', $result['message']);
         $this->assertStringContainsString('Do not retry', $result['message']);
+    }
+
+    /**
+     * The Slack message this turn answers, as ingestion stores it: a room speaker with no matched
+     * account is written under the receiver's user, so only this flag says who really asked.
+     */
+    private function inbound(bool $verifiedSpeaker, string $slackChannel = 'C0BKWG1JJ2X'): int
+    {
+        return Message::factory()
+            ->withAppId($this->kanvasApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create([
+                'users_id' => $this->user->getId(),
+                'message' => [
+                    'content' => 'Can you send me the meeting notes?',
+                    'slack_channel' => $slackChannel,
+                    'slack_speaker_resolved' => $verifiedSpeaker,
+                ],
+                'is_deleted' => 0,
+            ])
+            ->getId();
+    }
+
+    private function threadTool(): SendSlackFileTool
+    {
+        return new SendSlackFileTool(
+            $this->connectedAgent(),
+            $this->slackSession(),
+            $this->inbound(verifiedSpeaker: true),
+        );
     }
 
     private function slackSession(): Session
@@ -194,9 +290,13 @@ final class SendSlackFileToolTest extends TestCase
         return $agent;
     }
 
-    private function fakeSlack(): void
+    private function fakeSlack(bool $sharedWithAnotherOrganization = false): void
     {
         Http::fake([
+            'slack.com/api/conversations.info' => Http::response([
+                'ok' => true,
+                'channel' => ['is_ext_shared' => $sharedWithAnotherOrganization],
+            ]),
             'slack.com/api/users.lookupByEmail' => Http::response(['ok' => true, 'user' => ['id' => 'U123']]),
             'slack.com/api/conversations.open' => Http::response(['ok' => true, 'channel' => ['id' => 'D123']]),
             'slack.com/api/files.getUploadURLExternal' => Http::sequence()
