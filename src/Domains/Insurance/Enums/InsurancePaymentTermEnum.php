@@ -21,4 +21,13 @@ enum InsurancePaymentTermEnum: string
             self::MONTHLY => 12,
         };
     }
+
+    public function monthsBetweenInstallments(): ?int
+    {
+        // Universal's CP is four consecutive monthly payments, not one every four months.
+        return match ($this) {
+            self::MONTHLY, self::FOUR_MONTHLY => 1,
+            default => null,
+        };
+    }
 }
