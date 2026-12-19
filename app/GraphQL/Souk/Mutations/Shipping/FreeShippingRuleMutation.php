@@ -20,7 +20,12 @@ class FreeShippingRuleMutation
         $ctx = $this->actingContext();
 
         return new CreateFreeShippingRuleAction(
-            FreeShippingRuleData::from($ctx->app, $ctx->user, $ctx->company, $request['input']),
+            FreeShippingRuleData::from(
+                $ctx->app,
+                $ctx->user,
+                $ctx->company,
+                $request['input']
+            ),
         )->execute();
     }
 

@@ -8,9 +8,9 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRule;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRules;
-use Kanvas\Souk\Shipping\Enums\FreeShippingMixedCartEnum;
+use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
+use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingMixedCartEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Repositories\FreeShippingRulesRepository;
 use Tests\Souk\Concerns\CreatesFreeShippingRules;
 use Tests\TestCase;
 
@@ -115,7 +115,7 @@ final class FreeShippingRuleTest extends TestCase
         $company = Companies::factory()->create();
         $created = $this->createFreeShippingRule($company, ['min_subtotal' => ['USD' => 100], 'countries' => ['US']]);
 
-        $rule = FreeShippingRules::find(app(Apps::class), $company, (int) $created->getId())->withoutMinimum();
+        $rule = FreeShippingRulesRepository::find(app(Apps::class), $company, (int) $created->getId())->withoutMinimum();
 
         $this->assertFalse($rule->hasMinimum());
         $this->assertSame(['US'], $rule->countries);
@@ -124,8 +124,8 @@ final class FreeShippingRuleTest extends TestCase
 
     public function testTheCustomerAmountIsTheCarrierPriceTimesTheShare(): void
     {
-        $this->assertSame(15.0, new FreeShippingRule()->customerAmountFor(20.0, 0.75));
-        $this->assertSame(0.0, new FreeShippingRule()->customerAmountFor(20.0, 0.0));
+        $this->assertSame(15.0, new FreeShippingRuleEvaluator()->customerAmountFor(20.0, 0.75));
+        $this->assertSame(0.0, new FreeShippingRuleEvaluator()->customerAmountFor(20.0, 0.0));
     }
 
     public function testASnapshotStoredByAReaderThatStartedBeforeAWriteIsNeverServed(): void
@@ -141,7 +141,7 @@ final class FreeShippingRuleTest extends TestCase
 
         $rule->is_active = false;
         $rule->saveOrFail();
-        FreeShippingRules::forget($appId, $company->getId());
+        FreeShippingRulesRepository::forget($appId, $company->getId());
         Cache::put(
             'free-shipping-rules:' . $appId . ':' . $company->getId() . ':' . $generationBeforeTheWrite,
             $staleSnapshot,
@@ -153,6 +153,6 @@ final class FreeShippingRuleTest extends TestCase
 
     private function rulesOf(Companies $company): array
     {
-        return FreeShippingRules::forCompany(app(Apps::class), $company);
+        return FreeShippingRulesRepository::forCompany(app(Apps::class), $company);
     }
 }

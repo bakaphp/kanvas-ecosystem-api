@@ -61,23 +61,29 @@ The `delivery` order type is carrier-neutral: Cabinet ships some orders with DHL
 
 ## Free shipping
 
-Off unless a company has an active rule or a coupon. Two triggers, one rewrite: `Shipping\Actions\ApplyFreeShippingRuleAction`.
+Off unless a company has an active rule or a coupon. Two triggers, one rewrite: `ApplyFreeShippingRuleAction`. Everything
+free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositories, DataTransferObject, Enums, Models).
 
 - **The rules are rows**, not a setting: `free_shipping_rules` (name, `is_active`, `mixed_cart`, `services`,
   `starts_at`/`ends_at`) and `free_shipping_rule_conditions` (`type`, `operator`, `value`, `amount`, `currency`),
   both on the `commerce` connection, models under `Shipping\FreeShipping\Models`. Admins manage them with
   `freeShippingRules` / `createFreeShippingRule` / `updateFreeShippingRule` / `deleteFreeShippingRule`
-  (`@can` create/edit/delete on `FreeShippingRule`); every write goes through `ValidateFreeShippingRuleAction`
+  (`@can` view/create/edit/delete on `FreeShippingRule`, registered under COMMERCE in
+  `ModulesRepositories::getAbilitiesByModule()`, so the module gate applies too: a role needs
+  `view-module-commerce` plus the abilities. `kanvas:update-abilities` adds them to each app's catalog; it
+  grants nothing, so a role that already exists still has to be given them, and Owner has everything);
+  every write goes through `ValidateFreeShippingRuleAction`
   and throws a `ValidationException`, nothing is silently ignored. The old `shipping_free_rule` setting is gone.
 - **Conditions.** Types: `product`, `category`, `collection` (a tag id), `region` (a Kanvas sales `Regions` id,
   the region of the cart, not a country), `country` (ISO-2 destination), `min_subtotal`, `max_subtotal`
   and `min_item_price` (each `amount` + `currency`, one per currency per type, looked up by the region currency; they
   share one parser and one per-currency lookup in the DTO). Rows of the same type OR together, different types AND;
   a rule with no conditions applies to every cart. There is no state filter (free-text states fail silently).
-  `operator` is `in` only: `not_in` exists in the column and the enum but is refused on save and never
-  evaluated. Entity ids are validated against the rule's company and app. Update replaces the condition set it
-  is sent (rows not sent are soft-deleted; a row sent again is restored, because the unique key survives a
-  soft delete); omitting `conditions` keeps them. Validation of the amount types: valid currency, amount of zero
+  `operator` is `in` only: GraphQL exposes just `IN`; `not_in` exists in the column and the PHP enum but is
+  refused on save and never evaluated. Entity ids are validated against the rule's company and app. Update replaces the condition set it
+  is sent (rows not sent are soft-deleted; a row sent again is restored by
+  `SyncFreeShippingConditionsAction`, which matches on type + value + currency across soft-deleted rows; no
+  unique key backs this, every row has a NULL `value` or `currency`); omitting `conditions` keeps them. Validation of the amount types: valid currency, amount of zero
   or more, no `value`, one row per currency per type, and `min_subtotal` <= `max_subtotal` for a currency that has
   both. `type` and `operator` are `string(32)` columns, validated by the PHP enums
   (`FreeShippingConditionTypeEnum`, `FreeShippingConditionOperatorEnum`): a new type is an enum case plus its
@@ -85,12 +91,12 @@ Off unless a company has an active rule or a coupon. Two triggers, one rewrite: 
   validator refuses an amount above 999999999999 or with more than three decimals, a name over 255 characters
   and an id that is not a plain positive integer. Entity ids are stored without leading zeros
   (`FreeShippingCondition::fromInput` normalises them), so `007` and `7` are one condition.
-- **Evaluation stays in the DTO.** `FreeShippingRules::forCompany($app, $company)` hydrates
-  `DataTransferObject\FreeShippingRule` objects from the active, non-deleted rows and filters the date window at
-  read time (so an expiry needs no invalidation). The row snapshot is cached per (app, company) and dropped by
-  `FreeShippingRulesCacheObserver` on any rule/condition save or delete (the observer is `afterCommit`), and
-  again by the CRUD actions after their transaction commits. Dropping is a generation bump, not a `forget`:
-  the snapshot key carries a per-(app, company) generation token, a reader reads the token before it queries,
+- **Evaluation stays in the DTO.** `FreeShippingRulesRepository::forCompany($app, $company)` hydrates
+  `FreeShippingRuleEvaluator` objects (the write DTO is `FreeShippingRule`) from the active, non-deleted rows and
+  filters the date window at read time (so an expiry needs no invalidation). The row snapshot is cached per
+  (app, company) and dropped by `FreeShippingRulesCacheObserver` on any rule/condition save or delete (the
+  observer is `afterCommit`); the CRUD actions rely on it and do not call `forget()` themselves. Dropping is a
+  generation bump, not a `forget`: the snapshot key carries a per-(app, company) generation token, a reader reads the token before it queries,
   and a late store lands on a key nobody reads any more, so a reader that started before a write can never
   republish the old rows. Never put it inside the `shipping-quotes:` cache.
 - **Update locks the row.** `UpdateFreeShippingRuleAction` locks the rule row inside its transaction, merges
@@ -104,23 +110,26 @@ Off unless a company has an active rule or a coupon. Two triggers, one rewrite: 
   match, each quote takes the lowest customer price among the matching rules whose `services` cover it; the
   comparison is on `customerAmountFor()` for that quote, a rule replaces the current winner only when strictly
   lower, so a tie keeps the first match (a coupon, then the lowest rule id). The customer price is one DTO method,
-  `FreeShippingRule::customerAmountFor()`, so a flat-rate or capped rule has one place to land. The prorated
+  `FreeShippingRuleEvaluator::customerAmountFor()`, so a flat-rate or capped rule has one place to land. The prorated
   share weighs items with `BuildShipmentRequestAction::shippableWeight()`, the same missing-weight fallback the
   carrier request uses.
 - **Eligibility** is the product attribute `free-shipping-eligible`; missing = eligible, an explicit false value
   (`0`, `false`, `no`, `off`) = not, and that beats a `product` condition. The minimum counts eligible items after
-  `discount` conditions, never the Shipping or tax condition (`FreeShippingSubtotal`; `getSubTotal()` includes
+  `discount` conditions, never the Shipping or tax condition (`CalculateFreeShippingSubtotalAction`; `getSubTotal()` includes
   Shipping).
 - **The coupon** is a discount whose type is `Free Shipping`, with an optional `discounts.free_shipping_rule_id`.
   `cartDiscountCodesUpdate` adds a `-0` marker condition (attributes `free_shipping`, `free_shipping_rule_id` and
   `free_shipping_company_id`, the issuing company) instead of an amount, keeps every coupon check, and re-quotes
-  shipping itself, since cart conditions fire no event. If that re-quote fails the mutation restores the previous
-  discount and Shipping conditions and fails, so a provider outage never erases the selected carrier.
+  shipping itself (`RequoteCartShippingForShopperAction`, the same action the cart listener runs), since cart
+  conditions fire no event. If that re-quote fails and a free shipping coupon is being added or removed, the
+  mutation restores the previous discount and Shipping conditions and fails, so a provider outage never erases
+  the selected carrier. A failed re-quote never blocks any other coupon: the code applies, the selected Shipping
+  condition stays as it was, and checkout re-quotes it.
   A coupon that names a rule applies THAT rule with its minimum dropped (its other conditions, `services`,
   `mixed_cart`, `is_active` and date window still apply; an inactive or expired rule frees nothing). Only
   `min_subtotal` is dropped: `max_subtotal` and `min_item_price` still apply, because a coupon waives the spend
   threshold, not the rule's ceiling or its item filter. A coupon naming none frees the cheapest service anywhere
-  (`FreeShippingRule::forCoupon()`). Threshold rules keep evaluating next to a coupon. A rule can only be named
+  (`FreeShippingRuleEvaluator::forCoupon()`). Threshold rules keep evaluating next to a coupon. A rule can only be named
   by a Free Shipping discount of its own company and app (`AssertDiscountFreeShippingRuleAction`); deleting the
   rule leaves the coupon naming nothing that applies, and an unrelated edit of that coupon still saves (only a
   newly assigned rule id is validated).
@@ -144,7 +153,9 @@ Off unless a company has an active rule or a coupon. Two triggers, one rewrite: 
   a coupon without a rule) and `free_shipping_coupon_code` (null for a threshold); `quoted_amount` stays the
   carrier price.
 - **It runs after `GetShippingQuotesAction`, never inside it.** That action caches quotes by `ShipmentRequest`,
-  which has no cart: a rewrite inside the cache would serve one cart's free quote to another. Callers are
-  `ShippingQuery@quotes` and `ApplyShippingQuoteToCartAction` (so `RequoteCartShippingAction` and order
-  creation re-evaluate it too). A shipment request that is `null` (empty cart, unknown destination country) is
-  never evaluated: callers skip the rewrite and keep the pre-feature `[]` or "service not available".
+  which has no cart: a rewrite inside the cache would serve one cart's free quote to another. The one caller is
+  `GetCartShippingQuotesAction` (build the request, quote, apply the rules); `ShippingQuery@quotes` and
+  `ApplyShippingQuoteToCartAction` both go through it, so `RequoteCartShippingAction` and order creation
+  re-evaluate it too. Quote a cart through that action, never `GetShippingQuotesAction` directly. A shipment
+  request that is `null` (empty cart, unknown destination country) is never evaluated: the action returns `[]`
+  and callers keep the pre-feature `[]` or "service not available".

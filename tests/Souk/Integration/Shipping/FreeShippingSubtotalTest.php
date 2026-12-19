@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Tests\Souk\Integration\Shipping;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
-use Kanvas\Souk\Shipping\Actions\FreeShippingEligibility;
-use Kanvas\Souk\Shipping\Actions\FreeShippingSubtotal;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\CalculateFreeShippingSubtotalAction;
+use Kanvas\Souk\Shipping\FreeShipping\Services\FreeShippingEligibilityService;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
 use Tests\Souk\Concerns\BuildsShippingCart;
 use Tests\TestCase;
@@ -19,18 +19,20 @@ final class FreeShippingSubtotalTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
+    protected $connectionsToTransact = [null, 'ecosystem', 'inventory'];
+
     public function testASingleEligibleLineIsTheSubtotal(): void
     {
         $cart = $this->shippingCart([[1, 40.0, 2], [2, 10.0, 1]]);
 
-        $this->assertSame(90.0, new FreeShippingSubtotal($cart, [])->execute());
+        $this->assertSame(90.0, new CalculateFreeShippingSubtotalAction($cart, [])->execute());
     }
 
     public function testANonEligibleLineIsLeftOut(): void
     {
         $cart = $this->shippingCart([[1, 40.0, 2], [2, 10.0, 1]]);
 
-        $this->assertSame(80.0, new FreeShippingSubtotal($cart, [1 => true, 2 => false])->execute());
+        $this->assertSame(80.0, new CalculateFreeShippingSubtotalAction($cart, [1 => true, 2 => false])->execute());
     }
 
     public function testFixedAndPercentageDiscountsLowerTheSubtotal(): void
@@ -39,7 +41,7 @@ final class FreeShippingSubtotalTest extends TestCase
         $cart->condition($this->discount('FIXED', '-10'));
         $cart->condition($this->discount('PERCENT', '-10%'));
 
-        $this->assertSame(81.0, new FreeShippingSubtotal($cart, [])->execute());
+        $this->assertSame(81.0, new CalculateFreeShippingSubtotalAction($cart, [])->execute());
     }
 
     public function testADiscountBelowItsMinimumIsNotCounted(): void
@@ -47,7 +49,7 @@ final class FreeShippingSubtotalTest extends TestCase
         $cart = $this->shippingCart([[1, 100.0, 1]]);
         $cart->condition($this->discount('BIG', '-50', minimum: 500));
 
-        $this->assertSame(100.0, new FreeShippingSubtotal($cart, [])->execute());
+        $this->assertSame(100.0, new CalculateFreeShippingSubtotalAction($cart, [])->execute());
     }
 
     public function testAShippingAndTaxConditionNeverRaiseTheSubtotal(): void
@@ -66,7 +68,7 @@ final class FreeShippingSubtotalTest extends TestCase
             'value' => '+18%',
         ]));
 
-        $this->assertSame(100.0, new FreeShippingSubtotal($cart, [])->execute());
+        $this->assertSame(100.0, new CalculateFreeShippingSubtotalAction($cart, [])->execute());
     }
 
     public function testAProductMarkedNotEligibleIsExcludedAndTheRestIsEligible(): void
@@ -76,7 +78,7 @@ final class FreeShippingSubtotalTest extends TestCase
         $zero = $this->variantOfProduct('0');
         $yes = $this->variantOfProduct('yes');
 
-        $eligibility = new FreeShippingEligibility([$eligible, $falseText, $zero, $yes])->execute();
+        $eligibility = new FreeShippingEligibilityService([$eligible, $falseText, $zero, $yes])->eligibilityByVariant();
 
         $this->assertSame(
             [$eligible->getId() => true, $falseText->getId() => false, $zero->getId() => false, $yes->getId() => true],
@@ -88,7 +90,7 @@ final class FreeShippingSubtotalTest extends TestCase
     {
         return new CartCondition([
             'name' => $name,
-            'type' => FreeShippingSubtotal::DISCOUNT_TYPE,
+            'type' => CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE,
             'target' => 'subtotal',
             'value' => $value,
             'minimum' => $minimum,

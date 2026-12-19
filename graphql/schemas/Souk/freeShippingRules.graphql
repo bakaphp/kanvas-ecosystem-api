@@ -16,7 +16,6 @@ enum FreeShippingConditionType {
 
 enum FreeShippingConditionOperator {
     IN @enum(value: "in")
-    NOT_IN @enum(value: "not_in")
 }
 
 type FreeShippingConditionTarget {
@@ -98,6 +97,10 @@ extend type Query @guard {
                 ]
             )
     ): [FreeShippingRule!]!
+        @can(
+            ability: "view"
+            model: "Kanvas\\Souk\\Shipping\\FreeShipping\\Models\\FreeShippingRule"
+        )
         @paginate(
             model: "Kanvas\\Souk\\Shipping\\FreeShipping\\Models\\FreeShippingRule"
             scopes: ["fromApp", "fromCompany", "notDeleted"]

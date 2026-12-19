@@ -5,13 +5,10 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Souk;
 
 use Illuminate\Testing\TestResponse;
-use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Discounts\Models\Discount;
-use Kanvas\Souk\Shipping\Listeners\RequoteShippingListener;
-use Override;
+use Kanvas\Souk\Discounts\Models\DiscountType;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Souk\Concerns\CreatesFreeShippingRules;
-use Wearepixel\Cart\Cart;
 
 #[Group('serial')]
 class CartFreeShippingCouponTest extends ShippingOrderBase
@@ -228,7 +225,7 @@ class CartFreeShippingCouponTest extends ShippingOrderBase
 
         $removed = $this->updateCodes([]);
         $shipping = $this->cartShipping();
-        app()->forgetInstance(RequoteShippingListener::class);
+        $this->configureRateCards();
         $order = $this->orderFromResponse($this->placeOrderFromCart());
 
         $this->assertNotNull($removed->json('errors.0.message'));
@@ -248,22 +245,54 @@ class CartFreeShippingCouponTest extends ShippingOrderBase
 
         $response = $this->updateCodes(['NOT-A-CODE']);
         $shipping = $this->cartShipping();
-        app()->forgetInstance(RequoteShippingListener::class);
 
-        $this->assertNotNull($response->json('errors.0.message'));
+        $this->assertStringContainsString('Discount code not found', (string) $response->json('errors.0.message'));
+        $this->assertSame('inposdom', $shipping['attributes']['provider']);
+        $this->assertEquals($carrierPrice, (float) ltrim($shipping['value'], '+'));
+    }
+
+    public function testAFailedRequoteDoesNotBlockAnOrdinaryCoupon(): void
+    {
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote($this->cheapestService())->assertSuccessful();
+        $carrierPrice = $this->shippingValue();
+        $discount = $this->percentageDiscount();
+        $this->failEveryRequote();
+
+        $applied = $this->updateCodes([$discount->code]);
+        $shipping = $this->cartShipping();
+        $removed = $this->updateCodes([]);
+
+        $this->assertNull($applied->json('errors'));
+        $this->assertNull($removed->json('errors'));
+        $this->assertLessThan(
+            (float) $removed->json('data.cartDiscountCodesUpdate.total'),
+            (float) $applied->json('data.cartDiscountCodesUpdate.total')
+        );
         $this->assertSame('inposdom', $shipping['attributes']['provider']);
         $this->assertEquals($carrierPrice, (float) ltrim($shipping['value'], '+'));
     }
 
     private function failEveryRequote(): void
     {
-        app()->instance(RequoteShippingListener::class, new class () extends RequoteShippingListener {
-            #[Override]
-            public function requoteOrFail(Cart $cart): void
-            {
-                throw new ValidationException('Provider unavailable');
+        $this->configureRateCards(function (array $cards): array {
+            foreach ($cards['inposdom']['services'] as &$service) {
+                $service['currency'] = $this->region->currency->code === 'JPY' ? 'USD' : 'JPY';
             }
+
+            return $cards;
         });
+    }
+
+    private function percentageDiscount(): Discount
+    {
+        $type = DiscountType::firstOrCreate(['name' => 'Percentage'], ['description' => 'Percentage discount']);
+
+        return $this->createFreeShippingCoupon($this->company, [
+            'discount_type_id' => $type->getId(),
+            'value' => 10,
+            'is_percentage' => true,
+        ]);
     }
 
     private function cheapestService(): string

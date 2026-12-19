@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Shipping\FreeShipping\Actions;
 
 use Illuminate\Support\Facades\DB;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRules;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRule as FreeShippingRuleData;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 
@@ -37,8 +36,6 @@ class CreateFreeShippingRuleAction
 
             return $rule;
         });
-
-        FreeShippingRules::forget($rule->apps_id, $rule->companies_id);
 
         return $rule->load('conditions');
     }

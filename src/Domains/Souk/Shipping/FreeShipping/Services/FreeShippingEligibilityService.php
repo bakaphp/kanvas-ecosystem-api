@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\Actions;
+namespace Kanvas\Souk\Shipping\FreeShipping\Services;
 
 use Baka\Traits\ScalarCoercionTrait;
 use Kanvas\Inventory\Products\Models\Products;
@@ -11,7 +11,7 @@ use Kanvas\Inventory\Products\Models\ProductsCategories;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Social\Tags\Models\TagEntity;
 
-class FreeShippingEligibility
+class FreeShippingEligibilityService
 {
     use ScalarCoercionTrait;
 
@@ -22,7 +22,7 @@ class FreeShippingEligibility
     ) {
     }
 
-    public function execute(): array
+    public function eligibilityByVariant(): array
     {
         $ineligibleProducts = $this->ineligibleProductIds($this->productIds());
         $eligibility = [];

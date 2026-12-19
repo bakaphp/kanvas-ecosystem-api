@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Shipping\FreeShipping\Observers;
 
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRules;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRuleCondition;
+use Kanvas\Souk\Shipping\FreeShipping\Repositories\FreeShippingRulesRepository;
 
 class FreeShippingRulesCacheObserver
 {
@@ -27,7 +27,7 @@ class FreeShippingRulesCacheObserver
         $rule = $model instanceof FreeShippingRuleCondition ? $model->rule : $model;
 
         if ($rule !== null) {
-            FreeShippingRules::forget($rule->apps_id, $rule->companies_id);
+            FreeShippingRulesRepository::forget($rule->apps_id, $rule->companies_id);
         }
     }
 }

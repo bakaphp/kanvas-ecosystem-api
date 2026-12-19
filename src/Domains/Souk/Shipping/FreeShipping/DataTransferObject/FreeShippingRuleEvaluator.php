@@ -2,17 +2,18 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\DataTransferObject;
+namespace Kanvas\Souk\Shipping\FreeShipping\DataTransferObject;
 
 use Baka\Support\Money;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Regions\Models\Regions;
-use Kanvas\Souk\Shipping\Enums\FreeShippingMixedCartEnum;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionOperatorEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionTypeEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingMixedCartEnum;
 use Spatie\LaravelData\Data;
 
-class FreeShippingRule extends Data
+class FreeShippingRuleEvaluator extends Data
 {
     public const string CHEAPEST_SERVICE = 'cheapest';
 

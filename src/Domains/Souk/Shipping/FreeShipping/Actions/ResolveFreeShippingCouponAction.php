@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\Actions;
+namespace Kanvas\Souk\Shipping\FreeShipping\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
@@ -23,10 +23,13 @@ class ResolveFreeShippingCouponAction
 
     public static function markerIn(Cart $cart): ?CartCondition
     {
-        return $cart->getConditionsByType(FreeShippingSubtotal::DISCOUNT_TYPE)->first(
-            fn (CartCondition $condition): bool
-                => ($condition->getAttributes()[ApplyFreeShippingRuleAction::COUPON_ATTRIBUTE] ?? false) === true
-        );
+        return $cart->getConditionsByType(CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE)
+            ->first(self::isMarker(...));
+    }
+
+    public static function isMarker(CartCondition $condition): bool
+    {
+        return ($condition->getAttributes()[ApplyFreeShippingRuleAction::COUPON_ATTRIBUTE] ?? false) === true;
     }
 
     public function execute(): ?Discount

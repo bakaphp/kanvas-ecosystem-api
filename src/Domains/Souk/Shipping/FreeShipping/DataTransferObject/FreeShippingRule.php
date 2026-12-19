@@ -7,8 +7,7 @@ namespace Kanvas\Souk\Shipping\FreeShipping\DataTransferObject;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRule as FreeShippingEvaluator;
-use Kanvas\Souk\Shipping\Enums\FreeShippingMixedCartEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingMixedCartEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule as FreeShippingRuleModel;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\Data;
@@ -22,7 +21,7 @@ class FreeShippingRule extends Data
         public readonly string $name,
         public readonly bool $isActive = true,
         public readonly FreeShippingMixedCartEnum $mixedCart = FreeShippingMixedCartEnum::ALL_OR_NOTHING,
-        public readonly array $services = [FreeShippingEvaluator::CHEAPEST_SERVICE],
+        public readonly array $services = [FreeShippingRuleEvaluator::CHEAPEST_SERVICE],
         public readonly ?Carbon $startsAt = null,
         public readonly ?Carbon $endsAt = null,
         public readonly ?array $conditions = null,
@@ -43,7 +42,7 @@ class FreeShippingRule extends Data
             name: (string) $data['name'],
             isActive: (bool) ($data['is_active'] ?? true),
             mixedCart: FreeShippingMixedCartEnum::from((string) ($data['mixed_cart'] ?? 'all_or_nothing')),
-            services: $data['services'] ?? [FreeShippingEvaluator::CHEAPEST_SERVICE],
+            services: $data['services'] ?? [FreeShippingRuleEvaluator::CHEAPEST_SERVICE],
             startsAt: isset($data['starts_at']) ? Carbon::parse($data['starts_at']) : null,
             endsAt: isset($data['ends_at']) ? Carbon::parse($data['ends_at']) : null,
             conditions: self::conditionsFrom($data['conditions'] ?? []),
