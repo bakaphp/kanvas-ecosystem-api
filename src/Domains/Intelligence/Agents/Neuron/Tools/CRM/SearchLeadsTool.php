@@ -49,8 +49,8 @@ class SearchLeadsTool extends Tool
         . 'phone, owner, stage and status. Filter by status (open/closed/all) and by owner name/email. '
         . 'THIS IS ALSO THE TOOL FOR "what changed today": pass updated_since ("today", "yesterday", '
         . '"last_7_days", or a YYYY-MM-DD date) — on its own, or with owner, to answer "which leads did '
-        . '<rep> touch today". A lead counts as changed when its record was edited OR a note or message '
-        . 'was added to it; read_lead_activity then shows what was written. Day boundaries are resolved '
+        . '<rep> touch today". A lead counts as changed when it was edited or got a note or message; '
+        . 'read_lead_activity then shows what happened. Day boundaries are resolved '
         . 'in the company timezone. For leads, deals, people and organizations in one call use '
         . 'list_recent_activity. '
         . 'For MORE THAN ONE name — a spreadsheet column, a CSV, any list — use find_leads_bulk instead '
@@ -194,7 +194,7 @@ class SearchLeadsTool extends Tool
 
         $leads = $base
             ->with(['owner', 'people.contacts', 'stage', 'status'])
-            ->orderByLastMoved($sort === 'oldest' ? 'asc' : 'desc')
+            ->orderByLastActivity($sort === 'oldest' ? 'asc' : 'desc')
             ->limit($limit)
             ->get();
 
@@ -244,7 +244,14 @@ class SearchLeadsTool extends Tool
             ))
             ->when($missing !== '', fn (Builder $q): Builder => $this->applyMissingContact($q, $missing))
             ->when($owner !== '', fn (Builder $q): Builder => $this->whereOwnerNamed($q, 'leads_owner_id', $owner))
-            ->movedWithin($window['from'], $window['to']);
+            ->when(
+                $window['from'] !== null,
+                fn (Builder $q): Builder => $q->where('last_activity_at', '>=', $window['from']),
+            )
+            ->when(
+                $window['to'] !== null,
+                fn (Builder $q): Builder => $q->where('last_activity_at', '<', $window['to']),
+            );
     }
 
     /**
@@ -323,7 +330,10 @@ class SearchLeadsTool extends Tool
             'is_open' => $lead->hasOpenLeadStatus(),
             'last_updated' => $lead->updated_at?->copy()->setTimezone($this->companyTimezone())->toDateString(),
             'last_updated_at' => $lead->updated_at?->copy()->setTimezone($this->companyTimezone())->toIso8601String(),
-            'last_activity_at' => $lead->last_activity_at?->copy()->setTimezone($this->companyTimezone())->toIso8601String(),
+            'last_activity_at' => $lead->last_activity_at
+                ?->copy()
+                ->setTimezone($this->companyTimezone())
+                ->toIso8601String(),
             ...$this->tenantLabel($lead),
         ];
     }

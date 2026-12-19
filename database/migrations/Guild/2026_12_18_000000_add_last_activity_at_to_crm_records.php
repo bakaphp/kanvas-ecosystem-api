@@ -7,10 +7,10 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * When a note or message was last attached to the record. Kept apart from `updated_at` on purpose:
- * that column means the row itself changed, and bumping it on every note would fire the model's
- * observers, clear its cache and push it to the CRM syncs. Appended last, without `after()`, so MySQL
- * adds the column instantly; the index is its own statement and builds online.
+ * The last time anything happened on the record: an edit, or a note or message attached to it.
+ * `updated_at` stays the row's own; a note bumping it would fire the model's observers and push the
+ * record to the CRM syncs. Appended last, without `after()`, so MySQL adds the column instantly; the
+ * index is its own statement and builds online.
  */
 return new class () extends Migration {
     private const array TABLES = ['leads', 'deals', 'peoples', 'organizations'];

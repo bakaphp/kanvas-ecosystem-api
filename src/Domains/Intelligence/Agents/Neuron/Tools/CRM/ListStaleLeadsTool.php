@@ -17,11 +17,11 @@ use Override;
 
 /**
  * Lists open leads (named open status) with little recent movement so the agent can propose who to
- * follow up on. "Movement" is the later of leads.updated_at (the record itself changed: edit,
- * disposition, stage move) and last_activity_at (a note or message was added). The last follow-up
- * touch and its count are surfaced per lead so the agent can tell "no update in 12 days AND we never followed up" from "old update but
- * nudged yesterday". Company-wide by design — an internal-teammate capability, not for the
- * customer-facing prospect surface (see Agents/CLAUDE.md audience rule).
+ * follow up on. "Movement" is last_activity_at (an edit, or a note or message), falling back to
+ * updated_at for a lead that has not moved since that column was added. The last follow-up touch
+ * and its count are surfaced per lead so the agent can tell "no update in 12 days AND we never
+ * followed up" from "old update but nudged yesterday". Company-wide by design — an internal-teammate
+ * capability, not for the customer-facing prospect surface (see Agents/CLAUDE.md audience rule).
  */
 #[AgentTool(name: 'List Stale Leads', category: 'crm', readOnly: true)]
 class ListStaleLeadsTool extends Tool
@@ -31,12 +31,13 @@ class ListStaleLeadsTool extends Tool
 
     protected string $name = 'list_stale_leads';
 
-    protected ?string $description = 'Lists open leads with little recent movement (no record update and no note or message '
-        . 'in the last N days) so you can summarize who needs a follow-up. Returns each lead\'s contact, owner, pipeline stage, days '
-        . 'since last update, follow-up count and last follow-up date, and whether it was handed off to a '
-        . 'human. Use this for "which leads are cold", "who should I follow up with", or "open leads with '
-        . 'no movement". Filter by owner name/email to scope to one rep\'s pipeline. Leads idle longer than '
-        . 'max_idle_days (default 90) are left out as abandoned; raise it only when asked for older leads.';
+    protected ?string $description = 'Lists open leads with little recent movement (no edit and no note or message in the '
+        . 'last N days) so you can summarize who needs a follow-up. Returns each lead\'s contact, owner, '
+        . 'pipeline stage, days since last update, follow-up count and last follow-up date, and whether it '
+        . 'was handed off to a human. Use this for "which leads are cold", "who should I follow up with", '
+        . 'or "open leads with no movement". Filter by owner name/email to scope to one rep\'s pipeline. '
+        . 'Leads idle longer than max_idle_days (default 90) are left out as abandoned; raise it only when '
+        . 'asked for older leads.';
 
     private const int DEFAULT_MAX_IDLE_DAYS = 90;
 
@@ -104,10 +105,10 @@ class ListStaleLeadsTool extends Tool
             ->fromCompany($scope)
             ->notDeleted()
             ->hasOpenLeadStatus($scope)
-            ->lastMovedBetween($oldest, $cutoff)
+            ->whereRaw('COALESCE(last_activity_at, updated_at) BETWEEN ? AND ?', [$oldest, $cutoff])
             ->when($owner !== null && $owner !== '', fn ($q) => $this->whereOwnerNamed($q, 'leads_owner_id', $owner))
             ->with(['owner', 'people', 'stage'])
-            ->orderByLastMoved('asc')
+            ->orderByLastActivity('asc')
             ->limit($limit)
             ->get();
 
@@ -117,7 +118,7 @@ class ListStaleLeadsTool extends Tool
             'max_idle_days' => $maxIdleDays,
             'leads' => $leads->map(function (Lead $lead) use ($now): array {
                 $lastFollowUp = $lead->getFollowUpLastAt();
-                $lastMoved = $lead->lastMovedAt();
+                $lastMoved = $lead->last_activity_at ?? $lead->updated_at;
 
                 return [
                     'lead_id' => $lead->getId(),

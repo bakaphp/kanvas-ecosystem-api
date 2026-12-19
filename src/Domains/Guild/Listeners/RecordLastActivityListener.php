@@ -12,17 +12,18 @@ use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Social\Messages\Events\AppModuleMessageCreatedEvent;
+use Kanvas\SystemModules\Models\SystemModules;
 
 /**
- * Every message attached to the record counts, private notes included: a note is the movement a
- * teammate asking "what moved today" means, and unlike UpdatePeopleMessageTimestampsListener this
- * is not an inbox ordering, so there is nothing to keep out.
+ * Every message attached to the record counts, private notes included. Older clients (Sales Assist)
+ * still attach under the legacy namespace, which `AppModuleMessage::entityClass()` does not map back
+ * for People, so the raw `system_modules` is matched here.
  */
 class RecordLastActivityListener implements ShouldQueue
 {
     use KanvasJobsTrait;
 
-    public const array TRACKED = [Lead::class, Deal::class, People::class, Organization::class];
+    private const array TRACKED = [Lead::class, Deal::class, People::class, Organization::class];
 
     public function handle(AppModuleMessageCreatedEvent $event): void
     {
@@ -49,7 +50,7 @@ class RecordLastActivityListener implements ShouldQueue
     private static function trackedClass(string $systemModules): ?string
     {
         foreach (self::TRACKED as $class) {
-            if (in_array($systemModules, $class::activityModuleNames(), true)) {
+            if ($systemModules === $class || $systemModules === SystemModules::getLegacyNamespace($class)) {
                 return $class;
             }
         }

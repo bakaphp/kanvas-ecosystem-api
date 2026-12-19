@@ -9,18 +9,14 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Deals\Models\Deal;
-use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListStaleLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
-use Kanvas\Social\Messages\Models\AppModuleMessage;
-use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
@@ -63,7 +59,6 @@ final class ListRecentActivityToolTest extends TestCase
         $byId = array_column($result['lead']['records'], null, 'lead_id');
         $this->assertArrayHasKey($noted->getId(), $byId);
         $this->assertArrayNotHasKey($idle->getId(), $byId);
-        $this->assertSame(['note_or_message'], $byId[$noted->getId()]['moved_by']);
         $this->assertArrayHasKey('admin_url', $byId[$noted->getId()]);
     }
 
@@ -104,65 +99,6 @@ final class ListRecentActivityToolTest extends TestCase
         $everyone = $this->tool()->__invoke(since: 'today', types: ['deal'], limit: 100);
         $this->assertContains($deal->getId(), array_column($everyone['deal']['records'], 'deal_id'));
         $this->assertArrayNotHasKey('person', $everyone);
-    }
-
-    public function testAPastDayStillListsALeadNotedThatDayAndAgainSince(): void
-    {
-        $lead = $this->lead(editedDaysAgo: 5, notedToday: false);
-        $today = Carbon::now();
-
-        Carbon::setTestNow($today->copy()->subDay());
-        $this->assertNotNull(new RecordLeadNoteAction($lead)->execute('Yesterday\'s call.', 'note', $this->user()));
-
-        Carbon::setTestNow($today);
-        $this->assertNotNull(new RecordLeadNoteAction($lead)->execute('Today\'s follow-up.', 'note', $this->user()));
-        $this->editedAt($lead, $today->copy()->subDays(5));
-
-        $result = $this->tool()->__invoke(since: 'yesterday', types: ['lead'], limit: 100);
-
-        $byId = array_column($result['lead']['records'], null, 'lead_id');
-        $this->assertArrayHasKey($lead->getId(), $byId, 'Today\'s note replaced the stamp; the history still has yesterday\'s');
-        $this->assertSame(['note_or_message'], $byId[$lead->getId()]['moved_by']);
-    }
-
-    public function testAPastDayFindsANoteAttachedUnderTheLegacyLeadNamespace(): void
-    {
-        $lead = $this->lead(editedDaysAgo: 5, notedToday: true);
-
-        $this->attachMessage(
-            $lead,
-            SystemModules::getLegacyNamespace(Lead::class),
-            $lead->companies_id,
-            Carbon::now()->subDay(),
-        );
-
-        $result = $this->tool()->__invoke(since: 'yesterday', types: ['lead'], limit: 100);
-
-        $this->assertContains($lead->getId(), array_column($result['lead']['records'], 'lead_id'));
-    }
-
-    public function testAPastDayIgnoresAMessageFromAnotherCompanyOfTheReadScope(): void
-    {
-        $other = Companies::factory()->create();
-        $foreign = $this->lead(editedDaysAgo: 5, notedToday: false);
-        $own = $this->lead(editedDaysAgo: 5, notedToday: false);
-
-        $this->attachMessage($foreign, Lead::class, (int) $other->getId(), Carbon::now()->subDay());
-        $this->attachMessage($own, Lead::class, $own->companies_id, Carbon::now()->subDay());
-
-        $scope = CompanyScope::withCompanies(
-            app(Apps::class),
-            $this->company(),
-            [(int) $other->getId()],
-            $this->user(),
-        );
-        $result = new ListRecentActivityTool()
-            ->withContext(app(Apps::class), $this->company(), $this->user(), scope: $scope)
-            ->__invoke(since: 'yesterday', types: ['lead'], limit: 100);
-
-        $ids = array_column($result['lead']['records'], 'lead_id');
-        $this->assertContains($own->getId(), $ids);
-        $this->assertNotContains($foreign->getId(), $ids, 'A message from company B is not activity on company A\'s lead');
     }
 
     public function testRejectsAnUnknownWindow(): void
@@ -240,31 +176,14 @@ final class ListRecentActivityToolTest extends TestCase
     }
 
     /**
-     * Straight into the table: the observer would stamp the record, and these tests are about what
-     * the history read finds without the stamp.
+     * Base builder, so neither column is stamped with now: the record last moved at $at.
      */
-    private function attachMessage(
-        Model $record,
-        string $module,
-        int $companyId,
-        Carbon $at
-    ): void {
-        AppModuleMessage::query()->toBase()->insert([
-            'message_id' => random_int(100000000, 999999999),
-            'message_types_id' => 0,
-            'apps_id' => $record->apps_id,
-            'companies_id' => $companyId,
-            'system_modules' => $module,
-            'entity_id' => $record->getId(),
-            'created_at' => $at,
-            'updated_at' => $at,
-            'is_deleted' => 0,
-        ]);
-    }
-
     private function editedAt(Model $record, Carbon $at): void
     {
-        $record::query()->whereKey($record->getKey())->toBase()->update(['updated_at' => $at]);
+        $record::query()
+            ->whereKey($record->getKey())
+            ->toBase()
+            ->update(['updated_at' => $at, 'last_activity_at' => $at]);
     }
 
     private function tool(): ListRecentActivityTool

@@ -63,8 +63,23 @@ final class LastActivityTest extends TestCase
                 $record->updated_at->toDateTimeString(),
                 $record::class . ': a note must not count as an edit of the record',
             );
-            $this->assertTrue($record->lastMovedAt()->eq($record->last_activity_at));
         }
+    }
+
+    public function testAnEditStampsLastActivityAndANoOpSaveDoesNot(): void
+    {
+        $lead = Lead::factory()
+            ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
+            ->create();
+        $lastWeek = Carbon::now()->subWeek()->startOfSecond();
+        Lead::query()->whereKey($lead->getId())->toBase()->update(['last_activity_at' => $lastWeek]);
+
+        $lead->refresh()->save();
+        $this->assertSame($lastWeek->toDateTimeString(), $lead->refresh()->last_activity_at->toDateTimeString());
+
+        $lead->title = 'Renamed ' . uniqid();
+        $lead->save();
+        $this->assertTrue($lead->refresh()->last_activity_at->gt(Carbon::now()->subMinute()));
     }
 
     public function testAMessageUnderTheLegacyPeopleNamespaceStampsThePerson(): void
@@ -103,9 +118,11 @@ final class LastActivityTest extends TestCase
             ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
             ->create();
 
-        $this->stamp($lead, Carbon::now(), appsId: $lead->apps_id + 1000);
+        $created = $lead->refresh()->last_activity_at;
 
-        $this->assertNull($lead->refresh()->last_activity_at);
+        $this->stamp($lead, Carbon::now()->addHour(), appsId: $lead->apps_id + 1000);
+
+        $this->assertEquals($created, $lead->refresh()->last_activity_at);
     }
 
     public function testActivityFromAnotherCompanyIsIgnored(): void
@@ -114,9 +131,11 @@ final class LastActivityTest extends TestCase
             ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
             ->create();
 
-        $this->stamp($lead, Carbon::now(), companiesId: $lead->companies_id + 1000);
+        $created = $lead->refresh()->last_activity_at;
 
-        $this->assertNull($lead->refresh()->last_activity_at);
+        $this->stamp($lead, Carbon::now()->addHour(), companiesId: $lead->companies_id + 1000);
+
+        $this->assertEquals($created, $lead->refresh()->last_activity_at);
     }
 
     private function stamp(Model $record, Carbon $at, ?int $appsId = null, ?int $companiesId = null): void
@@ -131,7 +150,10 @@ final class LastActivityTest extends TestCase
 
     private function setUpdatedAt(Model $record, Carbon $at): void
     {
-        $record::query()->whereKey($record->getKey())->toBase()->update(['updated_at' => $at]);
+        $record::query()
+            ->whereKey($record->getKey())
+            ->toBase()
+            ->update(['updated_at' => $at, 'last_activity_at' => $at]);
     }
 
     private function user(): Users

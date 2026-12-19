@@ -36,8 +36,8 @@ class SearchDealsTool extends Tool
         . 'is this email on", "look up deals for Acme". Returns deal_id, title, contact, owner, pipeline stage '
         . 'and status so you can act on the right one. Filter by status (open/closed/all) and by owner. '
         . 'THIS IS ALSO THE TOOL FOR "which deals moved today": pass updated_since ("today", "yesterday", '
-        . '"last_7_days", or a YYYY-MM-DD date), on its own or with owner. A deal counts as moved when its '
-        . 'record was edited OR a note or message was added to it. Day boundaries are resolved in the '
+        . '"last_7_days", or a YYYY-MM-DD date), on its own or with owner. A deal counts as moved when it '
+        . 'was edited or got a note or message. Day boundaries are resolved in the '
         . 'company timezone. '
         . 'For MORE THAN ONE name — a spreadsheet column, a CSV, any list — use find_deals_bulk instead and '
         . 'pass every name in a single call; do not call this tool once per row.';
@@ -151,10 +151,11 @@ class SearchDealsTool extends Tool
                         );
                 });
             })
-            ->movedWithin($window['from'], $window['to'])
+            ->when($window['from'] !== null, fn ($q) => $q->where('last_activity_at', '>=', $window['from']))
+            ->when($window['to'] !== null, fn ($q) => $q->where('last_activity_at', '<', $window['to']))
             ->when($owner !== '', fn ($q) => $this->whereOwnerNamed($q, 'owner_id', $owner))
             ->with(['owner', 'people', 'pipelineStage', 'leadStatus'])
-            ->orderByLastMoved()
+            ->orderByLastActivity()
             ->limit($limit)
             ->get();
 
@@ -172,7 +173,10 @@ class SearchDealsTool extends Tool
                 'is_open' => $deal->hasOpenStatus(),
                 'last_updated' => $deal->updated_at?->copy()->setTimezone($window['timezone'])->toDateString(),
                 'last_updated_at' => $deal->updated_at?->copy()->setTimezone($window['timezone'])->toIso8601String(),
-                'last_activity_at' => $deal->last_activity_at?->copy()->setTimezone($window['timezone'])->toIso8601String(),
+                'last_activity_at' => $deal->last_activity_at
+                    ?->copy()
+                    ->setTimezone($window['timezone'])
+                    ->toIso8601String(),
                 ...$this->tenantLabel($deal),
             ])->all(),
             ...$this->tenantScopeSummary(),

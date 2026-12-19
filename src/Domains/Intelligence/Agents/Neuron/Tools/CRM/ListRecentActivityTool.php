@@ -17,7 +17,6 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesUpdatedWindow;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
-use Kanvas\Social\Messages\Models\AppModuleMessage;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -27,10 +26,9 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /**
- * One call for "what moved": a record moved when its row was edited (`updated_at`) or a note or
- * message was attached to it (`last_activity_at`). Before the second column a rep who only left notes
- * looked idle, and an agent asked for the day's movement answered "nothing" while walking a fixed list
- * of accounts. Company-wide, so an internal-teammate capability only.
+ * Without it an agent asked for the day's movement walked a fixed list of accounts and answered
+ * "nothing" for a rep who had only left notes elsewhere. Company-wide, so an internal-teammate
+ * capability only.
  */
 #[AgentTool(name: 'List Recent Activity', category: 'crm', readOnly: true)]
 class ListRecentActivityTool extends Tool
@@ -51,14 +49,12 @@ class ListRecentActivityTool extends Tool
 
     protected string $name = 'list_recent_activity';
 
-    protected ?string $description = 'What moved in the CRM: leads, deals, people and organizations whose record was edited OR '
-        . 'that got a note or message in a time window. THE tool for "what moved today", "what did the team '
-        . 'touch this week", "any news on my accounts", or a daily recap: it covers every record of the '
-        . 'company, not a list you keep. Each row says whether it moved by a note/message, by an edit, or '
-        . 'both; read the notes with read_lead_activity, read_person_activity or '
-        . 'read_organization_activity. Notes are found for any window; for a window that ended in the past, '
-        . 'an edit only shows if the record was not edited again since. Day boundaries are resolved in the '
-        . 'company timezone.';
+    protected ?string $description = 'What moved in the CRM: leads, deals, people and organizations that were edited or got a '
+        . 'note or message in a time window, most recent first. THE tool for "what moved today", "what did '
+        . 'the team touch this week", or a daily recap: it covers every record of the company, not a list you '
+        . 'keep. Then read what happened with read_lead_activity, read_person_activity or '
+        . 'read_organization_activity. A record shows in the window of its LAST movement only. Day '
+        . 'boundaries are resolved in the company timezone.';
 
     /**
      * @return array<int, ToolPropertyInterface>
@@ -167,61 +163,17 @@ class ListRecentActivityTool extends Tool
         string $owner,
         int $limit
     ): array {
-        $noted = $to !== null ? $this->notedWithin(self::MODELS[$type], $from, $to) : [];
-
-        $query = $this->baseQuery($type, $owner)->where(function (Builder $q) use ($from, $to, $noted): void {
-            $q->movedWithin($from, $to);
-
-            foreach ($noted as $companyId => $ids) {
-                $q->orWhere(
-                    fn (Builder $w): Builder => $w
-                        ->where($q->qualifyColumn('companies_id'), $companyId)
-                        ->whereIn($q->qualifyColumn('id'), $ids)
-                );
-            }
-        });
+        $query = $this->baseQuery($type, $owner)
+            ->when($from !== null, fn (Builder $q): Builder => $q->where('last_activity_at', '>=', $from))
+            ->when($to !== null, fn (Builder $q): Builder => $q->where('last_activity_at', '<', $to));
         $total = (clone $query)->count();
-        $records = $query->orderByLastMoved()->limit($limit)->get();
+        $records = $query->orderByDesc('last_activity_at')->limit($limit)->get();
 
         return [
             'total_matching' => $total,
             'truncated' => $total > $records->count(),
-            'records' => $records->map(fn (Model $record): array => [
-                ...$this->present($type, $record),
-                'moved_by' => $this->movedBy(
-                    $record,
-                    $from,
-                    $to,
-                    in_array($record->getId(), $noted[$record->companies_id] ?? [], true)
-                ),
-            ])->all(),
+            'records' => $records->map(fn (Model $record): array => $this->present($type, $record))->all(),
         ];
-    }
-
-    /**
-     * A window that ends in the past can't trust `last_activity_at` alone: a note after the window
-     * replaces the stamp of one inside it, so the window's notes are read from the message history.
-     * Keyed by the message's company, and matched to the record's own: the same rule as the stamp.
-     *
-     * @param class-string<Model> $class
-     *
-     * @return array<int, list<int>>
-     */
-    private function notedWithin(string $class, ?CarbonInterface $from, CarbonInterface $to): array
-    {
-        return AppModuleMessage::query()
-            ->toBase()
-            ->where('apps_id', $this->app->getId())
-            ->whereIn('companies_id', $this->auditedReadScope()->companyIds)
-            ->whereIn('system_modules', $class::activityModuleNames())
-            ->where('is_deleted', 0)
-            ->when($from !== null, fn ($q) => $q->where('created_at', '>=', $from))
-            ->where('created_at', '<', $to)
-            ->distinct()
-            ->get(['companies_id', 'entity_id'])
-            ->groupBy('companies_id')
-            ->map(fn ($rows): array => $rows->pluck('entity_id')->map(fn ($id): int => (int) $id)->all())
-            ->all();
     }
 
     private function baseQuery(string $type, string $owner): Builder
@@ -277,28 +229,8 @@ class ListRecentActivityTool extends Tool
         return [
             ...$identity,
             'last_activity_at' => $record->last_activity_at?->copy()->setTimezone($timezone)->toIso8601String(),
-            'record_updated_at' => $record->updated_at?->copy()->setTimezone($timezone)->toIso8601String(),
             'admin_url' => $this->adminUrlOf($record),
             ...$this->tenantLabel($record),
         ];
-    }
-
-    /**
-     * @return list<string>
-     */
-    private function movedBy(
-        Model $record,
-        ?CarbonInterface $from,
-        ?CarbonInterface $to,
-        bool $notedInWindow
-    ): array {
-        $inWindow = fn (?CarbonInterface $at): bool => $at !== null
-            && ($from === null || $at->gte($from))
-            && ($to === null || $at->lt($to));
-
-        return array_values(array_filter([
-            $notedInWindow || $inWindow($record->last_activity_at) ? 'note_or_message' : null,
-            $inWindow($record->updated_at) ? 'record_edit' : null,
-        ]));
     }
 }
