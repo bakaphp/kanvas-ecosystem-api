@@ -20,6 +20,7 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Campaigns\Actions\CancelCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RecountCampaignTotalsAction;
 use Kanvas\Guild\Campaigns\Actions\ResendCampaignToUserAction;
+use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Delivery\UserCampaignDelivery;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
@@ -901,7 +902,7 @@ final class UserCampaignDeliveryTest extends TestCase
         Campaign::query()
             ->whereKey($campaign->getId())
             ->toBase()
-            ->update(['recipient_type' => RecipientTypeEnum::LEAD->value, 'updated_at' => now()->subMonths(3)]);
+            ->update(['recipient_type' => RecipientTypeEnum::LEAD->value, 'updated_at' => now()->subHour()]);
         $this->addRow($campaign, $this->member());
 
         $this->artisan('kanvas:campaigns-redispatch-stuck')->assertSuccessful();
@@ -910,6 +911,63 @@ final class UserCampaignDeliveryTest extends TestCase
             ProcessCampaignJob::class,
             fn (ProcessCampaignJob $job): bool => $job->campaign->getId() === $campaign->getId()
         );
+    }
+
+    public function testTheStuckSweepLeavesACampaignStuckForMonthsAlone(): void
+    {
+        Queue::fake();
+        $sending = $this->campaign();
+        $scheduled = $this->campaign(CampaignStatusEnum::SCHEDULED);
+        Campaign::query()->whereKey($sending->getId())->toBase()->update(['updated_at' => now()->subMonths(3)]);
+        Campaign::query()->whereKey($scheduled->getId())->toBase()->update(['scheduled_at' => now()->subMonths(3)]);
+        foreach ([$sending, $scheduled] as $campaign) {
+            $this->addRow($campaign, $this->member());
+        }
+
+        $this->artisan('kanvas:campaigns-redispatch-stuck')->assertSuccessful();
+
+        Queue::assertNotPushed(
+            ProcessCampaignJob::class,
+            fn (ProcessCampaignJob $job): bool => in_array(
+                $job->campaign->getId(),
+                [$sending->getId(), $scheduled->getId()],
+                true
+            )
+        );
+    }
+
+    public function testAUserCampaignIsNeverRetriedInBulk(): void
+    {
+        Queue::fake();
+        $campaign = $this->campaign(CampaignStatusEnum::SENT);
+        $failed = $this->addRow($campaign, $this->member(), CampaignRecipientStatusEnum::FAILED);
+
+        try {
+            new RetryCampaignAction($campaign)->execute();
+            $this->fail('A bulk retry of a user campaign was accepted.');
+        } catch (ValidationException) {
+        }
+
+        $this->assertSame(CampaignStatusEnum::SENT->value, $campaign->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $failed->refresh()->status);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
+    }
+
+    public function testTheCountsAreSavedWhenTheJobDefers(): void
+    {
+        Notification::fake();
+        Queue::fake();
+        $this->tenant->set(UserCampaignSettingEnum::DAILY_CAP->value, 1);
+        $campaign = $this->campaign();
+        foreach ([$this->member(), $this->member()] as $user) {
+            $this->addRow($campaign, $user);
+        }
+
+        $this->runJob($campaign);
+
+        $campaign->refresh();
+        $this->assertSame(CampaignStatusEnum::SENDING->value, $campaign->status);
+        $this->assertSame(1, $campaign->sent_count);
     }
 
     private function campaign(

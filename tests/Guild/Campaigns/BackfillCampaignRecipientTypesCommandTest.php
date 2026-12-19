@@ -102,6 +102,24 @@ class BackfillCampaignRecipientTypesCommandTest extends TestCase
         $this->assertSame(2, $legacy->fresh()->attempt);
     }
 
+    public function testALeadRowThatAlsoNamesAPersonKeepsTheAttemptTheLeadPassGaveIt(): void
+    {
+        $campaign = $this->campaign();
+        $typed = CampaignRecipient::pending($campaign, 91, null);
+        $typed->saveOrFail();
+        $legacyLead = $this->legacyRecipient($campaign, 91, 92);
+        $firstPerson = $this->legacyRecipient($campaign, null, 92);
+        $secondPerson = $this->legacyRecipient($campaign, null, 92);
+
+        $this->artisan('kanvas:backfill-campaign-recipient-types')->assertSuccessful();
+
+        $this->assertSame(1, $typed->fresh()->attempt);
+        $this->assertSame(2, $legacyLead->fresh()->attempt);
+        $this->assertSame('lead', $legacyLead->fresh()->recipient_type->value);
+        $this->assertSame(1, $firstPerson->fresh()->attempt);
+        $this->assertSame(2, $secondPerson->fresh()->attempt);
+    }
+
     public function testDryRunReportsCollisionsAndFlippingCampaignsWithoutWriting(): void
     {
         $campaign = $this->campaign();

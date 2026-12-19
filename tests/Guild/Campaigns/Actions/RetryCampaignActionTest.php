@@ -58,15 +58,16 @@ final class RetryCampaignActionTest extends TestCase
     }
 
     /**
-     * A failed recipient whose send reached the ledger, with the delivery left in the given state.
+     * A recipient whose send reached the ledger, with the delivery left in the given state.
      */
-    private function failedWithDelivery(
+    private function recipientWithDelivery(
         Campaign $campaign,
         DeliveryStatusEnum $deliveryStatus,
-        string $number
+        string $number,
+        CampaignRecipientStatusEnum $status = CampaignRecipientStatusEnum::FAILED
     ): CampaignRecipient {
         $person = $this->personWithCellphone($number);
-        $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED, $person->getId());
+        $recipient = $this->recipient($campaign, $status, $person->getId());
 
         $this->communication()
             ->send($person, 'Batch body', channels: ['sms'], tracking: new Tracking(campaignRecipientId: $recipient->getId()))
@@ -85,8 +86,8 @@ final class RetryCampaignActionTest extends TestCase
 
         $sent = $this->recipient($campaign, CampaignRecipientStatusEnum::SENT);
         $neverReachedTheLedger = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
-        $deliveryFailed = $this->failedWithDelivery($campaign, DeliveryStatusEnum::FAILED, '+18095550201');
-        $outcomeLost = $this->failedWithDelivery($campaign, DeliveryStatusEnum::UNKNOWN, '+18095550202');
+        $deliveryFailed = $this->recipientWithDelivery($campaign, DeliveryStatusEnum::FAILED, '+18095550201');
+        $outcomeLost = $this->recipientWithDelivery($campaign, DeliveryStatusEnum::UNKNOWN, '+18095550202');
         Queue::fake();
 
         $result = new RetryCampaignAction($campaign)->execute();
@@ -102,6 +103,30 @@ final class RetryCampaignActionTest extends TestCase
         $this->assertSame(CampaignStatusEnum::SENDING->value, $campaign->status);
         $this->assertSame(1, $campaign->sent_count);
         $this->assertSame(1, $campaign->failed_count);
+        Queue::assertPushed(ProcessCampaignJob::class);
+    }
+
+    public function testARowAWorkerLeftUnconfirmedIsResentOnlyWhenTheLedgerNeverSawIt(): void
+    {
+        $this->useFakeProvider();
+        $this->defaultSmsConnection();
+        $campaign = $this->campaign(CampaignStatusEnum::SENT);
+
+        $diedBeforeTheLedger = $this->recipient($campaign, CampaignRecipientStatusEnum::UNCONFIRMED);
+        $diedAfterTheLedger = $this->recipientWithDelivery(
+            $campaign,
+            DeliveryStatusEnum::UNKNOWN,
+            '+18095550203',
+            CampaignRecipientStatusEnum::UNCONFIRMED
+        );
+        Queue::fake();
+
+        $result = new RetryCampaignAction($campaign)->execute();
+
+        $this->assertSame(1, $result['retried']);
+        $this->assertSame([$diedAfterTheLedger->getId()], $result['left_alone']->modelKeys());
+        $this->assertSame(CampaignRecipientStatusEnum::PENDING->value, $diedBeforeTheLedger->refresh()->status);
+        $this->assertSame(CampaignRecipientStatusEnum::UNCONFIRMED->value, $diedAfterTheLedger->refresh()->status);
         Queue::assertPushed(ProcessCampaignJob::class);
     }
 
@@ -139,6 +164,7 @@ final class RetryCampaignActionTest extends TestCase
         $recipient = $this->recipient($campaign, CampaignRecipientStatusEnum::FAILED);
         $recipient->reason = 'email_not_composed';
         $recipient->saveOrFail();
+        $unconfirmed = $this->recipient($campaign, CampaignRecipientStatusEnum::UNCONFIRMED);
         $campaign->syncCounts();
         $campaign->saveOrFail();
         // Only the campaign job fails to queue; anything an observer dispatches on the way still runs.
@@ -160,6 +186,7 @@ final class RetryCampaignActionTest extends TestCase
         $recipient->refresh();
         $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $recipient->status);
         $this->assertSame('email_not_composed', $recipient->reason);
+        $this->assertSame(CampaignRecipientStatusEnum::UNCONFIRMED->value, $unconfirmed->refresh()->status);
         $campaign->refresh();
         $this->assertSame(CampaignStatusEnum::FAILED->value, $campaign->status);
         $this->assertSame(1, $campaign->failed_count);

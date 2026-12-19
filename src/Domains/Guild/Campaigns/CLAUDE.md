@@ -40,18 +40,23 @@ email; ids that are not this company's come back excluded as `not_found`.
 `sending` → `sent` / `failed`, or `scheduled` → (`cancelled`) → `sending`. A delayed job cannot be pulled
 off the queue, so `CancelCampaignAction` sets `cancelled` under a row lock (from any state that has not
 finished, `sending` included), marks the pending and never-attempted recipients `skipped` with reason
-`cancelled`, and `ProcessCampaignJob` re-reads the campaign before each send and stops on it.
+`cancelled`, and `ProcessCampaignJob` re-reads the campaign before each send and stops on it. The job
+saves its counts between batches (every 15 seconds at most) and whenever it defers, so a progress bar on
+`sent_count + failed_count + skipped_count` over `total_recipients` moves while it sends.
 
 The counts come from the recipient rows (`Campaign::recipientTotals()`, written by `syncCounts()` or
 `RecountCampaignTotalsAction`), never from one run of the job: a retry or an append runs the job over part
 of the list. A campaign whose sent rows were pruned keeps the totals frozen at prune time. `RetryCampaignAction` (GraphQL
 `retryLeadCampaign`, tool `retry_lead_campaign`) takes a finished campaign (`sent` / `failed`) back to
-`sending` and puts back to pending only the failed recipients whose send certainly never left: no
-delivery in the ledger, or deliveries that all failed or were skipped. One whose delivery may have
+`sending` and puts back to pending only the recipients whose send certainly never left: failed, or left
+`unconfirmed` by a worker that died mid-send, with no delivery in the ledger or deliveries that all failed
+or were skipped (the ledger row is written before the provider is called). One whose delivery may have
 reached the provider (`DeliveryStatusEnum::mayHaveReachedTheProvider()`, or still pending) is left
 failed and returned, since a second send would be a second email. Who is safe to resend is read under
 the campaign's row lock, and a job that never reached the queue puts the recipients (reasons included)
-and the campaign's status back, so a campaign is never left `sending` with nothing to send it.
+and the campaign's status back, so a campaign is never left `sending` with nothing to send it. A `user`
+campaign is refused: its emails have no delivery in the ledger, so every failed row would go out again with
+no new approval. One named user at a time, through `ResendCampaignToUserAction`.
 
 **One row lock decides who has the campaign.** Cancel, append and the job's start each lock the campaign
 row and re-read it: the job claims only from `scheduled` or `sending` (a cancel that committed first wins,
@@ -157,7 +162,8 @@ token), so two workers never hold a row, and every status write goes through
 
 - A `sending` row older than `CampaignClaims::LEASE_SECONDS` is settled by the lease sweep: with no
   `attempted_at` (stamped right before each send) it goes back to `pending`, otherwise it becomes
-  `unconfirmed` and is never resent on its own; only `ResendCampaignToUserAction` adds a new attempt row.
+  `unconfirmed` and is never resent on its own: a user row only through `ResendCampaignToUserAction` (a
+  new attempt row), a lead or people row only through `RetryCampaignAction`, which reads the ledger.
 - A user campaign refuses to send unless the body and its layout still hash to `campaigns.content_hash`
   (`CampaignContent`, the one place that hashes). A mismatch releases the batch, pauses the campaign and
   fires `CampaignPausedForContentChange` for the approval flow.
@@ -168,7 +174,7 @@ token), so two workers never hold a row, and every status write goes through
   still alive or deferred. Both live in the cache: with Redis down `beat()`/`grant()` throw, so the job
   fails before claiming anything and resumes when Redis is back; a Redis flush resets the daily cap.
 - A mail transport failure settles that row `unconfirmed`, releases the rest of the batch and defers the
-  job 5 minutes; any other failure is `failed`. The stuck sweep (`kanvas:campaigns-redispatch-stuck`) redispatches every campaign type and also re-requests approval for a `user` campaign left `pending_approval`/`paused` for 15 minutes with no open request.
+  job 5 minutes; any other failure is `failed`. The stuck sweep (`kanvas:campaigns-redispatch-stuck`) redispatches every campaign type that has been quiet for 10 minutes but no longer than 3 days (`updated_at` while `sending`, `scheduled_at` while `scheduled`), so rows stuck since before the sweep existed are never sent months late; it also re-requests approval for a `user` campaign left `pending_approval`/`paused` for 15 minutes with no open request.
 - Before each send the delivery rereads the campaign status: a cancelled campaign skips the rest of the claim as `cancelled`, a paused one releases it. `markAttempted()` is a conditional update on the claim token, so a row another worker took over is never sent.
 - `ProcessLeadCampaignJob` is an empty subclass kept only for payloads queued before the rename.
 
@@ -211,3 +217,28 @@ under a row lock on the campaign and freezes the counts and `content_hash` in th
   withdraws its open request. `ProcessCampaignJob` re-dispatches itself to `scheduled_at` when run early, and the
   stuck sweep also picks up user campaigns left `scheduled` ten minutes past their time.
 - An audience build with no pending row is cancelled as `audience_error = 'empty'` and asks nobody.
+
+## Turning it on
+
+Deploy, once:
+
+1. The four `crm` migrations and the default-connection one for `notification_email_suppressions`, **in
+   the same deploy as the code**: the lead and people send path reads `claim_token` and `attempted_at`
+   from its first job. `php artisan migrate --path database/migrations/Guild/ --database crm`, then
+   `php artisan migrate`.
+2. `kanvas:backfill-campaign-recipient-types` (`--dry-run` first). Until it runs, a people-only campaign
+   reads as `lead` and old rows have no `recipient_type`.
+3. `CAMPAIGN_SIGNING_SECRET` in the environment, the `campaigns-queue` worker, and the scheduler.
+4. `kanvas:nervous-system:sync-tools`, so the three tools exist in the catalog.
+
+Per app that mails its users:
+
+1. App setting `user_campaign_allowed_company_id`: the one company allowed to send. Without it every
+   call is refused. Optional: `user_campaign_size_cap` (50,000), `user_campaign_excluded_roles`,
+   `marketing_min_days_between_campaigns`, `user_campaign_rate_per_minute` (120),
+   `user_campaign_daily_cap` (none), `user_campaign_retention_days` (30).
+2. `kanvas:campaigns-setup-approval-policy --app= --company=`.
+3. Grant `create_user_campaign`, `cancel_campaign` and `resend_campaign_to_user` to the agent.
+4. A template (or its layout) carrying `{{ unsubscribe_url }}`.
+5. The app's Mailgun domain posts its events (delivered, permanent failure, complained, unsubscribed) to
+   the app's Mailgun receiver, or bounces and complaints never suppress anyone.

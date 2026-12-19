@@ -67,7 +67,7 @@ final class UserCampaignReport
                 CampaignRecipientStatusEnum::SKIPPED->value,
             ])
             ->limit(self::SAMPLE_SIZE)
-            ->get()
+            ->get(['recipient_id', 'status', 'reason'])
             ->map(fn (CampaignRecipient $row): array => [
                 'user_id' => (int) $row->recipient_id,
                 'status' => $row->status,

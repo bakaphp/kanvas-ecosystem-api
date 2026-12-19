@@ -60,6 +60,7 @@ class BackfillCampaignRecipientTypesCommand extends Command
                     $crm,
                     $type,
                     $column,
+                    $legacyScope,
                     $group
                 );
                 $renumbered += count($plan);
@@ -132,6 +133,7 @@ class BackfillCampaignRecipientTypesCommand extends Command
         Connection $crm,
         RecipientTypeEnum $type,
         string $column,
+        callable $legacyScope,
         object $group
     ): array {
         $taken = $crm->table('lead_campaign_recipients')
@@ -142,10 +144,13 @@ class BackfillCampaignRecipientTypesCommand extends Command
             ->map(fn (mixed $attempt): int => (int) $attempt)
             ->all();
 
-        $legacyRows = $crm->table('lead_campaign_recipients')
-            ->where('lead_campaigns_id', $group->lead_campaigns_id)
-            ->whereNull('recipient_type')
-            ->where($column, $group->recipient_key)
+        // Scoped to this kind: a lead row that also names the person belongs to the lead pass only.
+        $legacyRows = $legacyScope(
+            $crm->table('lead_campaign_recipients')
+                ->where('lead_campaigns_id', $group->lead_campaigns_id)
+                ->whereNull('recipient_type')
+                ->where($column, $group->recipient_key)
+        )
             ->orderBy('id')
             ->get(['id', 'attempt']);
 

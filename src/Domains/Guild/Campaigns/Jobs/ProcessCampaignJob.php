@@ -39,6 +39,7 @@ class ProcessCampaignJob implements ShouldQueue
     private const int RUN_BUDGET_SECONDS = 3000;
     private const int USER_BATCH_SIZE = 25;
     private const int LEAD_PEOPLE_BATCH_SIZE = 100;
+    private const int RECOUNT_EVERY_SECONDS = 15;
 
     public int $timeout = 3600;
 
@@ -65,6 +66,7 @@ class ProcessCampaignJob implements ShouldQueue
         $batchSize = $isUserCampaign ? self::USER_BATCH_SIZE : self::LEAD_PEOPLE_BATCH_SIZE;
         $delivery = $this->deliveryFor($campaign, $isUserCampaign);
         $startedAt = time();
+        $recountedAt = $startedAt;
 
         while (true) {
             CampaignHeartbeat::beat($campaign);
@@ -115,6 +117,12 @@ class ProcessCampaignJob implements ShouldQueue
             }
 
             $pace?->refund($granted - $sent);
+
+            // The admin's progress bar reads these columns, and the stuck sweep reads the row's updated_at.
+            if (time() - $recountedAt >= self::RECOUNT_EVERY_SECONDS) {
+                new RecountCampaignTotalsAction($campaign)->execute();
+                $recountedAt = time();
+            }
         }
 
         new FinishCampaignAction($campaign)->execute();
@@ -158,6 +166,7 @@ class ProcessCampaignJob implements ShouldQueue
 
     private function continueAt(Campaign $campaign, Carbon $at): void
     {
+        new RecountCampaignTotalsAction($campaign)->execute();
         CampaignHeartbeat::deferUntil($campaign, $at);
         self::dispatch($this->app, $campaign)->delay($at);
     }

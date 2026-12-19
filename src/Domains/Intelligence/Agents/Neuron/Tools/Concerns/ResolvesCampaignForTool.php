@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
+namespace Kanvas\Intelligence\Agents\Neuron\Tools\Concerns;
 
 use Kanvas\Guild\Campaigns\Models\Campaign;
 

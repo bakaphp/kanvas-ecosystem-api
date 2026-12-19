@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Campaigns\Models;
 
 use Baka\Casts\Json;
+use Baka\Support\Number;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
@@ -198,7 +199,7 @@ class Campaign extends BaseModel implements DescribesApprovalDetailsInterface
     public function approvalDetails(): array
     {
         return [
-            'party' => number_format($this->total_recipients) . ' recipients'
+            'party' => Number::format($this->total_recipients) . ' recipients'
                 . ($this->template_name !== null ? ' · ' . $this->template_name : ''),
             'amount' => null,
             'currency' => null,

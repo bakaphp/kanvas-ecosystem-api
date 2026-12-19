@@ -25,6 +25,13 @@ class RedispatchStuckCampaignsCommand extends Command
     private const int QUIET_MINUTES = 10;
     private const int APPROVAL_QUIET_MINUTES = 15;
 
+    /**
+     * A campaign left `sending` or `scheduled` longer than this is not sent on its own: rows stuck
+     * since before this sweep existed would go out months late. A send spread by the daily cap waits
+     * a day at most between runs, so a live one is always inside the window.
+     */
+    private const int RESUMABLE_DAYS = 3;
+
     protected $signature = 'kanvas:campaigns-redispatch-stuck';
 
     protected $description = 'Redispatch stuck campaigns and re-request approval for waiting ones with no request';
@@ -37,17 +44,18 @@ class RedispatchStuckCampaignsCommand extends Command
             ->where('is_deleted', 0)
             ->where(function (Builder $query): void {
                 $quietSince = now()->subMinutes(self::QUIET_MINUTES);
+                $resumableSince = now()->subDays(self::RESUMABLE_DAYS);
 
                 $query
-                    ->where(function (Builder $sending) use ($quietSince): void {
+                    ->where(function (Builder $sending) use ($quietSince, $resumableSince): void {
                         $sending
                             ->where('status', CampaignStatusEnum::SENDING->value)
-                            ->where('updated_at', '<', $quietSince);
+                            ->whereBetween('updated_at', [$resumableSince, $quietSince]);
                     })
-                    ->orWhere(function (Builder $scheduled) use ($quietSince): void {
+                    ->orWhere(function (Builder $scheduled) use ($quietSince, $resumableSince): void {
                         $scheduled
                             ->where('status', CampaignStatusEnum::SCHEDULED->value)
-                            ->where('scheduled_at', '<=', $quietSince);
+                            ->whereBetween('scheduled_at', [$resumableSince, $quietSince]);
                     });
             });
 
