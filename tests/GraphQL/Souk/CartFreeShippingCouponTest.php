@@ -255,20 +255,34 @@ class CartFreeShippingCouponTest extends ShippingOrderBase
     {
         $this->addToCart()->assertSuccessful();
         $this->applyShippingQuote($this->cheapestService())->assertSuccessful();
-        $carrierPrice = $this->shippingValue();
         $discount = $this->percentageDiscount();
-        $before = (float) $this->updateCodes([])->json('data.cartDiscountCodesUpdate.total');
+        $before = $this->cartState();
         $this->failEveryRequote();
 
         $applied = $this->updateCodes([$discount->code]);
-        $shipping = $this->cartShipping();
-        $this->configureRateCards();
-        $after = (float) $this->updateCodes([])->json('data.cartDiscountCodesUpdate.total');
 
         $this->assertNotNull($applied->json('errors.0.message'));
-        $this->assertSame('inposdom', $shipping['attributes']['provider']);
-        $this->assertEquals($carrierPrice, (float) ltrim($shipping['value'], '+'));
-        $this->assertSame($before, $after);
+        $this->assertSame('inposdom', $before['shipping']['attributes']['provider']);
+        $this->assertSame([], $before['discounts']);
+        $this->assertSame($before, $this->cartState());
+    }
+
+    private function cartState(): array
+    {
+        return $this->graphQL('
+            query {
+                cart {
+                    total
+                    discounts {
+                        code
+                    }
+                    shipping {
+                        value
+                        attributes
+                    }
+                }
+            }
+        ', [], [], $this->cartHeaders())->json('data.cart');
     }
 
     private function failEveryRequote(): void
