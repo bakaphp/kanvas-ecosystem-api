@@ -15,8 +15,9 @@ use Override;
 
 /**
  * The dealer's active VinSolutions leads. Reads go out as one Kanvas user linked to a VinSolutions
- * user: the company's DOWNLOAD_ALL_LEADS_USER, else whoever started the import. Nobody is contacted
- * unless `start_conversation` is set.
+ * user: the company's DOWNLOAD_ALL_LEADS_USER, else whoever started the import. The import starts
+ * no conversation unless `start_conversation` is set; the pull's own first-contact rule still runs
+ * for a company with `ai` on and a lead created minutes ago, as it does on the regular sync.
  */
 class VinSolutionLeadsImporter extends VinSolutionImporter
 {

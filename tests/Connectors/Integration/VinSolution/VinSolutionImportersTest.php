@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\VinSolution;
 
+use Baka\Enums\StateEnums;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
@@ -22,6 +23,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Notifications\Templates\UserCredentials;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Integrations\Imports\Enums\IntegrationImportStatusEnum;
 use Kanvas\Workflow\Integrations\Imports\Importers\IntegrationImporter;
@@ -154,6 +156,22 @@ final class VinSolutionImportersTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function testACompanyMemberWithoutTheAppLinkGetsIt(): void
+    {
+        $this->company->associateUser(
+            $this->kanvasUser,
+            StateEnums::ON->getValue(),
+            $this->company->defaultBranch()->firstOrFail()
+        );
+
+        $this->runUsers([$this->vinUser(506, $this->kanvasUser->email)], []);
+
+        $this->assertSame(
+            $this->company->getId(),
+            UsersRepository::belongsToThisApp($this->kanvasUser, $this->kanvasApp, $this->company)->companies_id
+        );
+    }
+
     public function testWithoutCreateMissingAnUnknownUserIsSkipped(): void
     {
         $email = 'vin-staff+' . uniqid() . '@example.com';
@@ -226,6 +244,19 @@ final class VinSolutionImportersTest extends TestCase
         $this->assertNotNull($lead->get('lead_first_contacted_cli_at'));
     }
 
+    public function testStartConversationDoesNotStartItAgainWhenThePullAlreadyDid(): void
+    {
+        $this->linkKanvasUser();
+        $vinLeadId = $this->newVinLeadId();
+
+        $this->runLeads([$this->vinLeadRow($vinLeadId, 'Internet')], ['start_conversation' => true], 'email');
+
+        $lead = $this->leadFor($vinLeadId);
+
+        $this->assertSame('email', $lead->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+        $this->assertNull($lead->get('lead_first_contacted_cli_at'));
+    }
+
     /**
      * @param list<User> $vinUsers
      */
@@ -256,16 +287,20 @@ final class VinSolutionImportersTest extends TestCase
      * Pulling a lead from VinSolutions is replaced by creating it the way PullLeadAction leaves it:
      * a Kanvas lead carrying the VinSolutions lead id.
      */
-    private function runLeads(array $rows, array $options): IntegrationImport
-    {
+    private function runLeads(
+        array $rows,
+        array $options,
+        ?string $channelSetByPull = null
+    ): IntegrationImport {
         return $this->runImport(
             'leads',
             $options,
-            new class ($this->integrationCompany, $this->kanvasUser, $rows) extends VinSolutionLeadsImporter {
+            new class ($this->integrationCompany, $this->kanvasUser, $rows, $channelSetByPull) extends VinSolutionLeadsImporter {
                 public function __construct(
                     IntegrationsCompany $integrationCompany,
                     Users $user,
-                    private readonly array $rows
+                    private readonly array $rows,
+                    private readonly ?string $channelSetByPull
                 ) {
                     parent::__construct($integrationCompany, $user);
                 }
@@ -279,7 +314,9 @@ final class VinSolutionImportersTest extends TestCase
                 #[Override]
                 protected function leadAction(Users $actingUser): ImportLeadAction
                 {
-                    return new class ($this->app(), $this->company(), $actingUser) extends ImportLeadAction {
+                    $action = new class ($this->app(), $this->company(), $actingUser) extends ImportLeadAction {
+                        public ?string $channelSetByPull = null;
+
                         #[Override]
                         protected function pull(int $vinLeadId, bool $skipUnimportedServiceLeads): array
                         {
@@ -292,9 +329,16 @@ final class VinSolutionImportersTest extends TestCase
                                     ->create();
                             $lead->set(CustomFieldEnum::LEADS->value, $vinLeadId);
 
+                            if ($this->channelSetByPull !== null) {
+                                $lead->set(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $this->channelSetByPull);
+                            }
+
                             return [['id' => $lead->getId()]];
                         }
                     };
+                    $action->channelSetByPull = $this->channelSetByPull;
+
+                    return $action;
                 }
             }
         );

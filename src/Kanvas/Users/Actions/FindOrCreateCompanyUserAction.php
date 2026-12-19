@@ -13,11 +13,12 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 
 /**
  * A dealer's CRM staff by email: an existing user (from any company) is added to this company as a
- * User, a missing one is created when a password is given. Emails are global, so matching another
- * company's user without adding them here left them mapped to a company they could not open.
+ * User, a missing one is created when a password is given. Emails are global: a matched user not
+ * added here would be mapped to a company they cannot open.
  */
 final class FindOrCreateCompanyUserAction
 {
@@ -42,7 +43,7 @@ final class FindOrCreateCompanyUserAction
             return $passwordForNewUser === null ? null : $this->create($passwordForNewUser);
         }
 
-        if (! $user->isMemberOf($this->company)) {
+        if (! $this->belongsToCompanyApp($user)) {
             new AssignCompanyAction(
                 $user,
                 $this->branch(),
@@ -77,6 +78,21 @@ final class FindOrCreateCompanyUserAction
         $action->disableWorkflow();
 
         return $action->execute();
+    }
+
+    /**
+     * Company membership alone is not enough: the login and the role live on the app association.
+     * AssignCompanyAction is idempotent, so a half-finished earlier assignment is completed here.
+     */
+    private function belongsToCompanyApp(Users $user): bool
+    {
+        try {
+            UsersRepository::belongsToThisApp($user, $this->app, $this->company);
+
+            return true;
+        } catch (ModelNotFoundException) {
+            return false;
+        }
     }
 
     private function branch(): CompaniesBranches

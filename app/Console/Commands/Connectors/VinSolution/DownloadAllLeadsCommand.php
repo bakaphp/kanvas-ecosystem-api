@@ -249,7 +249,7 @@ class DownloadAllLeadsCommand extends Command
 
             $successCount = 0;
             $errorCount = 0;
-            $skippedServiceCount = 0;
+            $skippedCount = 0;
 
             // Create progress bar
             $progressBar = $this->output->createProgressBar($totalPages - $lastLeadsPagination);
@@ -275,7 +275,7 @@ class DownloadAllLeadsCommand extends Command
                             );
 
                             if ($outcome === ImportOutcomeEnum::SKIPPED) {
-                                $skippedServiceCount++;
+                                $skippedCount++;
                             } else {
                                 $successCount++;
                             }
@@ -306,7 +306,7 @@ class DownloadAllLeadsCommand extends Command
             $this->newLine(2);
             $this->info('Download completed!');
             $this->info("Successfully synced: {$successCount} leads");
-            $this->info("Skipped service leads: {$skippedServiceCount}");
+            $this->info("Skipped leads (service or not pulled): {$skippedCount}");
             $this->info("Errors: {$errorCount} leads");
         } catch (Throwable $e) {
             $this->error('Failed to download leads: ' . $e->getMessage());

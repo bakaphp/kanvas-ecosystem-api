@@ -13,7 +13,6 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\LinkDealerUserAction;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
-use Kanvas\Notifications\Templates\UserCredentials;
 use Throwable;
 
 class SyncUsersCommand extends Command
@@ -28,7 +27,7 @@ class SyncUsersCommand extends Command
                             {--create-missing=1 : Create Kanvas users for VinSolution users with no matching email (1=yes, 0=map only)}
                             {--password= : Password for created users, required when --create-missing=1}';
 
-    protected $description = 'Sync VinSolution dealer users into Kanvas: match by email and store the VinSolution user id, creating missing users with the given --password and emailing them their login.';
+    protected $description = 'Sync VinSolution dealer users into Kanvas: match by email and store the VinSolution user id, creating missing users with the given --password.';
 
     public function handle(): int
     {
@@ -38,10 +37,6 @@ class SyncUsersCommand extends Command
 
         if ($this->newUserPasswordIsMissing()) {
             return self::FAILURE;
-        }
-
-        if ($this->newUserPassword() !== null) {
-            UserCredentials::ensureTemplate();
         }
 
         $companyIds = $this->argument('company_ids');
@@ -96,7 +91,11 @@ class SyncUsersCommand extends Command
             }
 
             try {
-                $user = new LinkDealerUserAction($app, $company, $vinUser)->execute($this->newUserPassword());
+                // --password is shared by every user this run creates: the operator hands it out, never an email.
+                $user = new LinkDealerUserAction($app, $company, $vinUser)->execute(
+                    $this->newUserPassword(),
+                    notify: false
+                );
             } catch (Throwable $e) {
                 $this->warn("Failed to link {$vinUser->email}: " . $e->getMessage());
                 $skipped++;

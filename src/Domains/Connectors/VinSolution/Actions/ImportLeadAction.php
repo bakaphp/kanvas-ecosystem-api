@@ -79,8 +79,15 @@ class ImportLeadAction
         );
     }
 
+    /**
+     * With the company's `ai` on, the pull already started it on a fresh lead and set the channel.
+     */
     private function startConversation(Lead $lead, string $vinSolutionDateIn): void
     {
+        if ($lead->get(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value)) {
+            return;
+        }
+
         $lead->set('downloaded_from_vin_solution', true);
         $lead->set('vin_solution_date_in', $vinSolutionDateIn);
 

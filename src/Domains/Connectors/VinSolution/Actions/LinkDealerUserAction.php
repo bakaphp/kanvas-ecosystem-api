@@ -34,7 +34,7 @@ final class LinkDealerUserAction
         $user = new FindOrCreateCompanyUserAction(
             $this->app,
             $this->company,
-            $this->vinUser->email,
+            trim($this->vinUser->email),
             $this->vinUser->firstName,
             $this->vinUser->lastName
         )->execute($passwordForNewUser);
