@@ -38,6 +38,7 @@ class RecordLastActivityListener implements ShouldQueue
         $class::recordActivity(
             (int) $appModuleMessage->entity_id,
             (int) $appModuleMessage->apps_id,
+            (int) $appModuleMessage->companies_id,
             Carbon::parse($appModuleMessage->created_at ?? Carbon::now()),
         );
     }

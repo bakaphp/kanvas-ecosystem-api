@@ -11,6 +11,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Deals\Models\Deal;
+use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
@@ -29,6 +30,25 @@ final class ListRecentActivityToolTest extends TestCase
     use DatabaseTransactions;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'social'];
+
+    /**
+     * Noon in the company's timezone, so a fixture stamped "now" and a query for "today" can't
+     * straddle midnight.
+     */
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $timezone = $this->company()->getTimezone() ?? (string) config('app.timezone');
+        Carbon::setTestNow(Carbon::now($timezone)->setTime(12, 0));
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+
+        parent::tearDown();
+    }
 
     public function testANoteOnlyLeadIsListedAsMovedToday(): void
     {
@@ -66,7 +86,7 @@ final class ListRecentActivityToolTest extends TestCase
 
         foreach ([$deal, $person, $organization] as $record) {
             $this->editedAt($record, Carbon::now()->subDays(5));
-            $record::recordActivity($record->getId(), $record->apps_id, Carbon::now());
+            $this->stamp($record, Carbon::now());
         }
 
         $result = $this->tool()->__invoke(since: 'today', owner: 'nobody-' . uniqid(), limit: 100);
@@ -83,11 +103,31 @@ final class ListRecentActivityToolTest extends TestCase
         $this->assertArrayNotHasKey('person', $everyone);
     }
 
+    public function testAPastDayStillListsALeadNotedThatDayAndAgainSince(): void
+    {
+        $lead = $this->lead(editedDaysAgo: 5, notedToday: false);
+        $today = Carbon::now();
+
+        Carbon::setTestNow($today->copy()->subDay());
+        $this->assertNotNull(new RecordLeadNoteAction($lead)->execute('Yesterday\'s call.', 'note', $this->user()));
+
+        Carbon::setTestNow($today);
+        $this->assertNotNull(new RecordLeadNoteAction($lead)->execute('Today\'s follow-up.', 'note', $this->user()));
+        $this->editedAt($lead, $today->copy()->subDays(5));
+
+        $result = $this->tool()->__invoke(since: 'yesterday', types: ['lead'], limit: 100);
+
+        $byId = array_column($result['lead']['records'], null, 'lead_id');
+        $this->assertArrayHasKey($lead->getId(), $byId, 'Today\'s note replaced the stamp; the history still has yesterday\'s');
+        $this->assertSame(['note_or_message'], $byId[$lead->getId()]['moved_by']);
+    }
+
     public function testRejectsAnUnknownWindow(): void
     {
         $result = $this->tool()->__invoke(since: 'last tuesday');
 
         $this->assertArrayHasKey('error', $result);
+        $this->assertSame('invalid_args', $result['outcome'] ?? null);
     }
 
     public function testSearchLeadsAndDealsCountANoteAsMovement(): void
@@ -108,7 +148,7 @@ final class ListRecentActivityToolTest extends TestCase
             ->withCompanyId($this->company()->getId())
             ->create();
         $this->editedAt($deal, Carbon::now()->subDays(3));
-        Deal::recordActivity($deal->getId(), $deal->apps_id, Carbon::now());
+        $this->stamp($deal, Carbon::now());
 
         $deals = new SearchDealsTool()
             ->withContext(app(Apps::class), $this->company(), $this->user())
@@ -140,10 +180,20 @@ final class ListRecentActivityToolTest extends TestCase
         $this->editedAt($lead, Carbon::now()->subDays($editedDaysAgo));
 
         if ($notedToday) {
-            Lead::recordActivity($lead->getId(), $lead->apps_id, Carbon::now());
+            $this->stamp($lead, Carbon::now());
         }
 
         return $lead;
+    }
+
+    private function stamp(Model $record, Carbon $at, ?int $appsId = null, ?int $companiesId = null): void
+    {
+        $record::recordActivity(
+            $record->getId(),
+            $appsId ?? $record->apps_id,
+            $companiesId ?? $record->companies_id,
+            $at,
+        );
     }
 
     private function editedAt(Model $record, Carbon $at): void

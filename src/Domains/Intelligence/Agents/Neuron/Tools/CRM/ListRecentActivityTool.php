@@ -16,6 +16,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesUpdatedWindow;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\Social\Messages\Models\AppModuleMessage;
 use NeuronAI\Tools\ArrayProperty;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -36,10 +38,16 @@ class ListRecentActivityTool extends Tool
     use FiltersByOwnerName;
     use HasKanvasContext;
     use LinksRecordsToAdmin;
+    use ReportsToolOutcome;
     use ResolvesUpdatedWindow;
     use TrackByInputs;
 
-    private const array TYPES = ['lead', 'deal', 'person', 'organization'];
+    private const array MODELS = [
+        'lead' => Lead::class,
+        'deal' => Deal::class,
+        'person' => People::class,
+        'organization' => Organization::class,
+    ];
 
     protected string $name = 'list_recent_activity';
 
@@ -48,7 +56,9 @@ class ListRecentActivityTool extends Tool
         . 'touch this week", "any news on my accounts", or a daily recap: it covers every record of the '
         . 'company, not a list you keep. Each row says whether it moved by a note/message, by an edit, or '
         . 'both; read the notes with read_lead_activity, read_person_activity or '
-        . 'read_organization_activity. Day boundaries are resolved in the company timezone.';
+        . 'read_organization_activity. Notes are found for any window; for a window that ended in the past, '
+        . 'an edit only shows if the record was not edited again since. Day boundaries are resolved in the '
+        . 'company timezone.';
 
     /**
      * @return array<int, ToolPropertyInterface>
@@ -78,7 +88,7 @@ class ListRecentActivityTool extends Tool
                     name: 'type',
                     type: PropertyType::STRING,
                     description: 'One of: lead, deal, person, organization.',
-                    enum: self::TYPES,
+                    enum: array_keys(self::MODELS),
                 ),
             ),
             new ToolProperty(
@@ -120,13 +130,14 @@ class ListRecentActivityTool extends Tool
         $window = $this->resolveUpdatedWindow($since ?? 'today', $until);
 
         if ($window['error'] !== null) {
-            return ['error' => $window['error']];
+            return $this->invalidArgs($window['error']);
         }
 
-        $types = array_values(array_intersect(self::TYPES, $types ?: self::TYPES));
+        $allTypes = array_keys(self::MODELS);
+        $types = array_values(array_intersect($allTypes, $types ?: $allTypes));
 
         if ($types === []) {
-            return ['error' => 'types must be any of: ' . implode(', ', self::TYPES) . '.'];
+            return $this->invalidArgs('types must be any of: ' . implode(', ', $allTypes) . '.');
         }
 
         $owner = trim((string) $owner);
@@ -156,25 +167,58 @@ class ListRecentActivityTool extends Tool
         string $owner,
         int $limit
     ): array {
-        $query = $this->baseQuery($type, $owner)->movedWithin($from, $to);
+        $notedIds = $to !== null ? $this->notedWithin(self::MODELS[$type], $from, $to) : [];
+
+        $query = $this->baseQuery($type, $owner)->where(
+            fn (Builder $q): Builder => $q
+                ->movedWithin($from, $to)
+                ->when($notedIds !== [], fn (Builder $w): Builder => $w->orWhereIn($q->qualifyColumn('id'), $notedIds))
+        );
         $total = (clone $query)->count();
         $records = $query->orderByLastMoved()->limit($limit)->get();
 
         return [
             'total_matching' => $total,
             'truncated' => $total > $records->count(),
-            'records' => $records->map(fn (Model $record): array => $this->present($type, $record, $from, $to))->all(),
+            'records' => $records->map(fn (Model $record): array => [
+                ...$this->present($type, $record),
+                'moved_by' => $this->movedBy($record, $from, $to, in_array($record->getId(), $notedIds, true)),
+            ])->all(),
         ];
+    }
+
+    /**
+     * A window that ends in the past can't trust `last_activity_at` alone: a note after the window
+     * replaces the stamp of one inside it, so the window's notes are read from the message history.
+     * Same company rule as the stamp.
+     *
+     * @param class-string<Model> $class
+     *
+     * @return list<int>
+     */
+    private function notedWithin(string $class, ?CarbonInterface $from, CarbonInterface $to): array
+    {
+        return AppModuleMessage::query()
+            ->toBase()
+            ->where('apps_id', $this->app->getId())
+            ->whereIn('companies_id', $this->auditedReadScope()->companyIds)
+            ->where('system_modules', $class)
+            ->where('is_deleted', 0)
+            ->when($from !== null, fn ($q) => $q->where('created_at', '>=', $from))
+            ->where('created_at', '<', $to)
+            ->distinct()
+            ->pluck('entity_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
     }
 
     private function baseQuery(string $type, string $owner): Builder
     {
-        $query = match ($type) {
-            'lead' => Lead::query()->with(['owner', 'people', 'status']),
-            'deal' => Deal::query()->with(['owner', 'people', 'leadStatus']),
-            'person' => People::query(),
-            'organization' => Organization::query(),
-        };
+        $query = self::MODELS[$type]::query()->with(match ($type) {
+            'lead' => ['owner', 'people', 'status'],
+            'deal' => ['owner', 'people', 'leadStatus'],
+            default => [],
+        });
 
         $ownerColumn = match ($type) {
             'lead' => 'leads_owner_id',
@@ -195,12 +239,8 @@ class ListRecentActivityTool extends Tool
     /**
      * @return array<string, mixed>
      */
-    private function present(
-        string $type,
-        Model $record,
-        ?CarbonInterface $from,
-        ?CarbonInterface $to
-    ): array {
+    private function present(string $type, Model $record): array
+    {
         $timezone = $this->companyTimezone();
 
         $identity = match ($type) {
@@ -224,7 +264,6 @@ class ListRecentActivityTool extends Tool
 
         return [
             ...$identity,
-            'moved_by' => $this->movedBy($record, $from, $to),
             'last_activity_at' => $record->last_activity_at?->copy()->setTimezone($timezone)->toIso8601String(),
             'record_updated_at' => $record->updated_at?->copy()->setTimezone($timezone)->toIso8601String(),
             'admin_url' => $this->adminUrlOf($record),
@@ -235,14 +274,18 @@ class ListRecentActivityTool extends Tool
     /**
      * @return list<string>
      */
-    private function movedBy(Model $record, ?CarbonInterface $from, ?CarbonInterface $to): array
-    {
+    private function movedBy(
+        Model $record,
+        ?CarbonInterface $from,
+        ?CarbonInterface $to,
+        bool $notedInWindow
+    ): array {
         $inWindow = fn (?CarbonInterface $at): bool => $at !== null
             && ($from === null || $at->gte($from))
             && ($to === null || $at->lt($to));
 
         return array_values(array_filter([
-            $inWindow($record->last_activity_at) ? 'note_or_message' : null,
+            $notedInWindow || $inWindow($record->last_activity_at) ? 'note_or_message' : null,
             $inWindow($record->updated_at) ? 'record_edit' : null,
         ]));
     }

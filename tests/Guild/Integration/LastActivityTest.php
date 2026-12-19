@@ -72,8 +72,8 @@ final class LastActivityTest extends TestCase
             ->create();
         $latest = Carbon::now()->startOfSecond();
 
-        Lead::recordActivity($lead->getId(), $lead->apps_id, $latest);
-        Lead::recordActivity($lead->getId(), $lead->apps_id, $latest->copy()->subDay());
+        $this->stamp($lead, $latest);
+        $this->stamp($lead, $latest->copy()->subDay());
 
         $this->assertSame($latest->toDateTimeString(), $lead->refresh()->last_activity_at->toDateTimeString());
     }
@@ -84,9 +84,30 @@ final class LastActivityTest extends TestCase
             ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
             ->create();
 
-        Lead::recordActivity($lead->getId(), $lead->apps_id + 1000, Carbon::now());
+        $this->stamp($lead, Carbon::now(), appsId: $lead->apps_id + 1000);
 
         $this->assertNull($lead->refresh()->last_activity_at);
+    }
+
+    public function testActivityFromAnotherCompanyIsIgnored(): void
+    {
+        $lead = Lead::factory()
+            ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
+            ->create();
+
+        $this->stamp($lead, Carbon::now(), companiesId: $lead->companies_id + 1000);
+
+        $this->assertNull($lead->refresh()->last_activity_at);
+    }
+
+    private function stamp(Model $record, Carbon $at, ?int $appsId = null, ?int $companiesId = null): void
+    {
+        $record::recordActivity(
+            $record->getId(),
+            $appsId ?? $record->apps_id,
+            $companiesId ?? $record->companies_id,
+            $at,
+        );
     }
 
     private function setUpdatedAt(Model $record, Carbon $at): void

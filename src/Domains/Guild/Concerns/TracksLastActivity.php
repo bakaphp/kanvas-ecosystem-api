@@ -25,14 +25,20 @@ trait TracksLastActivity
     /**
      * Through the base query builder, so a note neither moves `updated_at` nor fires the model's
      * observers (cache clears, CRM pushes). Only ever moves forward, so a late queued listener can't
-     * pull a newer value back.
+     * pull a newer value back. The company must match: a message can be associated with any record id
+     * of the app, and one sent from another company must not move this company's record.
      */
-    public static function recordActivity(int $id, int $appsId, CarbonInterface $at): void
-    {
+    public static function recordActivity(
+        int $id,
+        int $appsId,
+        int $companiesId,
+        CarbonInterface $at
+    ): void {
         static::query()
             ->toBase()
             ->where('id', $id)
             ->where('apps_id', $appsId)
+            ->where('companies_id', $companiesId)
             ->where(fn ($q) => $q->whereNull('last_activity_at')->orWhere('last_activity_at', '<', $at))
             ->update(['last_activity_at' => $at]);
     }
@@ -66,7 +72,7 @@ trait TracksLastActivity
         $activityAt = $query->qualifyColumn('last_activity_at');
 
         return $query
-            ->where($updatedAt, '<=', $to)
+            ->where(fn (Builder $q): Builder => $q->whereNull($updatedAt)->orWhere($updatedAt, '<=', $to))
             ->where(fn (Builder $q): Builder => $q->whereNull($activityAt)->orWhere($activityAt, '<=', $to))
             ->where(fn (Builder $q): Builder => $q->where($updatedAt, '>=', $from)->orWhere($activityAt, '>=', $from));
     }
@@ -77,7 +83,7 @@ trait TracksLastActivity
         $activityAt = $query->qualifyColumn('last_activity_at');
 
         return $query->orderByRaw(sprintf(
-            'GREATEST(%1$s, COALESCE(%2$s, %1$s)) %3$s',
+            'GREATEST(COALESCE(%1$s, %2$s), COALESCE(%2$s, %1$s)) %3$s',
             $updatedAt,
             $activityAt,
             $direction === 'asc' ? 'asc' : 'desc',
