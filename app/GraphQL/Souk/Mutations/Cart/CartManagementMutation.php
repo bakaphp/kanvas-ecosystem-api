@@ -17,7 +17,6 @@ use Kanvas\Souk\Shipping\Actions\RequoteCartShippingForShopperAction;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\CalculateFreeShippingSubtotalAction;
-use Kanvas\Souk\Shipping\FreeShipping\Actions\ResolveFreeShippingCouponAction;
 use Kanvas\Souk\Taxes\Actions\EstimateCartTaxAction;
 use Throwable;
 use Wearepixel\Cart\Cart;
@@ -286,21 +285,13 @@ class CartManagementMutation
 
     private function requoteShipping(Cart $cart, array $previousConditions): void
     {
-        $requote = new RequoteCartShippingForShopperAction(
-            app: app(Apps::class),
-            cart: $cart,
-            user: auth()->user(),
-            branch: LocationContext::branch(),
-        );
-
-        if (! $this->hasFreeShippingCoupon($cart, $previousConditions)) {
-            $requote->executeOrDropShipping();
-
-            return;
-        }
-
         try {
-            $requote->execute();
+            new RequoteCartShippingForShopperAction(
+                app: app(Apps::class),
+                cart: $cart,
+                user: auth()->user(),
+                branch: LocationContext::branch(),
+            )->execute();
         } catch (Throwable $exception) {
             $cart->removeConditionsByType(CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE);
             $cart->removeCartCondition(ShippingConditionEnum::NAME->value);
@@ -311,12 +302,6 @@ class CartManagementMutation
 
             throw $exception;
         }
-    }
-
-    private function hasFreeShippingCoupon(Cart $cart, array $previousConditions): bool
-    {
-        return ResolveFreeShippingCouponAction::markerIn($cart) !== null
-            || array_any($previousConditions, ResolveFreeShippingCouponAction::isMarker(...));
     }
 
     private function recalculateTax(Cart $cart): void

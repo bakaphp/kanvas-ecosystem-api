@@ -121,12 +121,11 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   `cartDiscountCodesUpdate` adds a `-0` marker condition (attributes `free_shipping`, `free_shipping_rule_id` and
   `free_shipping_company_id`, the issuing company) instead of an amount, keeps every coupon check, and re-quotes
   shipping itself (`RequoteCartShippingForShopperAction`, the same action the cart listener runs), since cart
-  conditions fire no event. If that re-quote fails and a free shipping coupon is being added or removed, the
-  mutation restores the previous discount and Shipping conditions and fails, so a provider outage never erases
-  the selected carrier. A failed re-quote never blocks any other coupon: the code applies and the Shipping
-  condition is removed (`executeOrDropShipping()`, what the listener does). It is never kept: a discount can
-  move the cart across a rule's subtotal bound, and the payment-intent path charges the cart without re-quoting
-  (only `CreateBaseOrderAction` does).
+  conditions fire no event. If that re-quote fails, the mutation restores the previous discount and
+  Shipping conditions and fails, whatever the coupon: a discount moves the cart across a rule's subtotal bound,
+  so the old shipping price cannot be kept, and removing it leaves a cart that can be paid with no shipping
+  (the payment-intent path does not re-quote; only `CreateBaseOrderAction` does). The cart listener still
+  removes an unconfirmed Shipping condition (`executeOrDropShipping()`), as it did before free shipping.
   A coupon that names a rule applies THAT rule with its minimum dropped (its other conditions, `services`,
   `mixed_cart`, `is_active` and date window still apply; an inactive or expired rule frees nothing). Only
   `min_subtotal` is dropped: `max_subtotal` and `min_item_price` still apply, because a coupon waives the spend
