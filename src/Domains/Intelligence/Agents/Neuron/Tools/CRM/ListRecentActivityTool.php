@@ -26,9 +26,7 @@ use NeuronAI\Tools\TrackByInputs;
 use Override;
 
 /**
- * Without it an agent asked for the day's movement walked a fixed list of accounts and answered
- * "nothing" for a rep who had only left notes elsewhere. Company-wide, so an internal-teammate
- * capability only.
+ * Company-wide, so an internal-teammate capability only.
  */
 #[AgentTool(name: 'List Recent Activity', category: 'crm', readOnly: true)]
 class ListRecentActivityTool extends Tool
@@ -163,11 +161,9 @@ class ListRecentActivityTool extends Tool
         string $owner,
         int $limit
     ): array {
-        $query = $this->baseQuery($type, $owner)
-            ->when($from !== null, fn (Builder $q): Builder => $q->where('last_activity_at', '>=', $from))
-            ->when($to !== null, fn (Builder $q): Builder => $q->where('last_activity_at', '<', $to));
+        $query = $this->baseQuery($type, $owner)->lastActivityWithin($from, $to);
         $total = (clone $query)->count();
-        $records = $query->orderByDesc('last_activity_at')->limit($limit)->get();
+        $records = $query->orderByLastActivity()->limit($limit)->get();
 
         return [
             'total_matching' => $total,
@@ -228,7 +224,10 @@ class ListRecentActivityTool extends Tool
 
         return [
             ...$identity,
-            'last_activity_at' => $record->last_activity_at?->copy()->setTimezone($timezone)->toIso8601String(),
+            'last_activity_at' => ($record->last_activity_at ?? $record->updated_at)
+                ?->copy()
+                ->setTimezone($timezone)
+                ->toIso8601String(),
             'admin_url' => $this->adminUrlOf($record),
             ...$this->tenantLabel($record),
         ];

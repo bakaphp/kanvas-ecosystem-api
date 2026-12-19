@@ -244,14 +244,7 @@ class SearchLeadsTool extends Tool
             ))
             ->when($missing !== '', fn (Builder $q): Builder => $this->applyMissingContact($q, $missing))
             ->when($owner !== '', fn (Builder $q): Builder => $this->whereOwnerNamed($q, 'leads_owner_id', $owner))
-            ->when(
-                $window['from'] !== null,
-                fn (Builder $q): Builder => $q->where('last_activity_at', '>=', $window['from']),
-            )
-            ->when(
-                $window['to'] !== null,
-                fn (Builder $q): Builder => $q->where('last_activity_at', '<', $window['to']),
-            );
+            ->lastActivityWithin($window['from'], $window['to']);
     }
 
     /**

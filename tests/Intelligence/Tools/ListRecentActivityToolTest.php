@@ -101,6 +101,25 @@ final class ListRecentActivityToolTest extends TestCase
         $this->assertArrayNotHasKey('person', $everyone);
     }
 
+    public function testARecordNotStampedSinceTheColumnWasAddedFallsBackToUpdatedAt(): void
+    {
+        $lead = $this->lead(editedDaysAgo: 3, notedToday: false);
+        Lead::query()
+            ->whereKey($lead->getId())
+            ->toBase()
+            ->update(['updated_at' => Carbon::now(), 'last_activity_at' => null]);
+
+        $leads = new SearchLeadsTool()
+            ->withContext(app(Apps::class), $this->company(), $this->user())
+            ->__invoke(status: 'all', updated_since: 'today', limit: 100);
+        $recent = $this->tool()->__invoke(since: 'today', types: ['lead'], limit: 100);
+
+        $this->assertContains($lead->getId(), array_column($leads['leads'], 'lead_id'));
+        $byId = array_column($recent['lead']['records'], null, 'lead_id');
+        $this->assertArrayHasKey($lead->getId(), $byId);
+        $this->assertNotNull($byId[$lead->getId()]['last_activity_at']);
+    }
+
     public function testRejectsAnUnknownWindow(): void
     {
         $result = $this->tool()->__invoke(since: 'last tuesday');

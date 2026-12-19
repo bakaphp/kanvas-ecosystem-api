@@ -32,17 +32,31 @@ trait TracksLastActivity
     }
 
     /**
-     * Falls back to `updated_at` for a record that has not moved since the column was added, so a
-     * "longest without activity" sort still means that.
+     * Half-open: `>= from`, `< to`, either end optional. Both scopes fall back to `updated_at` for a
+     * record not stamped since the column was added, so it neither drops out of a window nor sorts
+     * as if it never moved.
      */
+    public function scopeLastActivityWithin(Builder $query, ?CarbonInterface $from, ?CarbonInterface $to): Builder
+    {
+        $lastActivity = self::lastActivityExpression($query);
+
+        return $query
+            ->when($from !== null, fn (Builder $q): Builder => $q->whereRaw($lastActivity . ' >= ?', [$from]))
+            ->when($to !== null, fn (Builder $q): Builder => $q->whereRaw($lastActivity . ' < ?', [$to]));
+    }
+
     public function scopeOrderByLastActivity(Builder $query, string $direction = 'desc'): Builder
     {
-        return $query->orderByRaw(sprintf(
-            'COALESCE(%s, %s) %s',
+        return $query->orderByRaw(self::lastActivityExpression($query) . ($direction === 'asc' ? ' asc' : ' desc'));
+    }
+
+    private static function lastActivityExpression(Builder $query): string
+    {
+        return sprintf(
+            'COALESCE(%s, %s)',
             $query->qualifyColumn('last_activity_at'),
             $query->qualifyColumn('updated_at'),
-            $direction === 'asc' ? 'asc' : 'desc',
-        ));
+        );
     }
 
     /**
@@ -55,8 +69,6 @@ trait TracksLastActivity
             return;
         }
 
-        $this->timestamps = false;
-        $this->updateQuietly(['last_activity_at' => $at]);
-        $this->timestamps = true;
+        static::withoutTimestamps(fn () => $this->updateQuietly(['last_activity_at' => $at]));
     }
 }

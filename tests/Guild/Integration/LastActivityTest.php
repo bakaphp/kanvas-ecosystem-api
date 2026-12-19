@@ -44,8 +44,14 @@ final class LastActivityTest extends TestCase
         $notes = [
             [$lead, fn () => new RecordLeadNoteAction($lead)->execute('Called, demo booked.', 'note', $this->user())],
             [$deal, fn () => new RecordDealNoteAction($deal)->execute('Pricing sent.', 'note', $this->user())],
-            [$person, fn () => new RecordPeopleNoteAction($person)->execute('Prefers WhatsApp.', 'note', $this->user())],
-            [$organization, fn () => new RecordOrganizationNoteAction($organization)->execute('NDA pending.', 'note', $this->user())],
+            [
+                $person,
+                fn () => new RecordPeopleNoteAction($person)->execute('Prefers WhatsApp.', 'note', $this->user()),
+            ],
+            [
+                $organization,
+                fn () => new RecordOrganizationNoteAction($organization)->execute('NDA pending.', 'note', $this->user()),
+            ],
         ];
 
         foreach ($notes as [$record, $writeNote]) {

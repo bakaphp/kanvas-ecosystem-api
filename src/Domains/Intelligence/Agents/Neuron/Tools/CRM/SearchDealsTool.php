@@ -151,8 +151,7 @@ class SearchDealsTool extends Tool
                         );
                 });
             })
-            ->when($window['from'] !== null, fn ($q) => $q->where('last_activity_at', '>=', $window['from']))
-            ->when($window['to'] !== null, fn ($q) => $q->where('last_activity_at', '<', $window['to']))
+            ->lastActivityWithin($window['from'], $window['to'])
             ->when($owner !== '', fn ($q) => $this->whereOwnerNamed($q, 'owner_id', $owner))
             ->with(['owner', 'people', 'pipelineStage', 'leadStatus'])
             ->orderByLastActivity()

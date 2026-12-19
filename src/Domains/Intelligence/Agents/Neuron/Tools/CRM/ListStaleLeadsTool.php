@@ -105,7 +105,7 @@ class ListStaleLeadsTool extends Tool
             ->fromCompany($scope)
             ->notDeleted()
             ->hasOpenLeadStatus($scope)
-            ->whereRaw('COALESCE(last_activity_at, updated_at) BETWEEN ? AND ?', [$oldest, $cutoff])
+            ->lastActivityWithin($oldest, $cutoff->copy()->addSecond())
             ->when($owner !== null && $owner !== '', fn ($q) => $this->whereOwnerNamed($q, 'leads_owner_id', $owner))
             ->with(['owner', 'people', 'stage'])
             ->orderByLastActivity('asc')
