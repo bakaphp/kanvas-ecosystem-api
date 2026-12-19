@@ -304,9 +304,19 @@ class Client
         return (string) (is_array($channel) ? $channel['id'] ?? '' : '');
     }
 
+    /**
+     * `granted_scopes` is what the installed app was actually allowed, which Slack sends only as the
+     * `x-oauth-scopes` header. Null when the header is absent, so "unknown" never reads as "none".
+     */
     public function authTest(): array
     {
-        return $this->call('auth.test', []);
+        $response = $this->request('auth.test', []);
+        $header = trim($response->header('x-oauth-scopes'));
+
+        return [
+            ...$response->json(),
+            'granted_scopes' => $header === '' ? null : array_map('trim', explode(',', $header)),
+        ];
     }
 
     public function uploadFile(
@@ -449,7 +459,12 @@ class Client
         return $scheme . '://' . $host . $path;
     }
 
-    private function call(string $method, array $params, bool $retryOnRateLimit = true): array
+    private function call(string $method, array $params): array
+    {
+        return $this->request($method, $params)->json();
+    }
+
+    private function request(string $method, array $params, bool $retryOnRateLimit = true): Response
     {
         /** @var Response $response */
         $response = Http::withToken($this->botToken)
@@ -462,7 +477,7 @@ class Client
         if ($response->status() === 429 && $retryOnRateLimit && $retryAfter > 0 && $retryAfter <= self::MAX_RETRY_AFTER_SECONDS) {
             sleep($retryAfter);
 
-            return $this->call($method, $params, retryOnRateLimit: false);
+            return $this->request($method, $params, retryOnRateLimit: false);
         }
 
         $data = $response->json();
@@ -477,6 +492,6 @@ class Client
             );
         }
 
-        return $data;
+        return $response;
     }
 }
