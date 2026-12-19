@@ -14,6 +14,10 @@ use Kanvas\Connectors\DealerAppCenter\Support\Vin;
  * the rules dealer-api itself uses to build that publisher's feed
  * (`Publishers::getSyndicatingVehiclesPopularCriteria` and `Vehicles::getPriceByPublisher`), so the
  * import holds exactly what the publisher's site shows.
+ *
+ * `$allInventory` drops the publisher's selection (syndication, year and mileage) and keeps only what
+ * a listing cannot do without: a selling price and a photo of the car itself. Prices still follow the
+ * publisher's order.
  */
 class PublisherVehicleFeedService
 {
@@ -37,6 +41,7 @@ class PublisherVehicleFeedService
         protected Connection $db,
         protected string $mediaUrl,
         protected int $publisherId = self::DEFAULT_PUBLISHER_ID,
+        protected bool $allInventory = false,
     ) {
     }
 
@@ -153,6 +158,29 @@ class PublisherVehicleFeedService
             )
             ->where('v.is_deleted', 0)
             ->where('v.archived', 0)
+            ->unless($this->allInventory, $this->publisherSelection(...))
+            ->whereExists(
+                fn (Builder $query) => $query
+                    ->from('vehicles_prices as p')
+                    ->whereColumn('p.vehicles_id', 'v.id')
+                    ->where('p.is_active', 1)
+                    ->where('p.value', '>', 0)
+                    ->where('p.prices_id', self::SELLING_PRICE_ID)
+                    ->where('p.prices_types_id', self::PRICE_TYPE_ID)
+            )
+            ->whereExists(
+                fn (Builder $query) => $query
+                    ->from('vehicle_media as m')
+                    ->whereColumn('m.vehicles_id', 'v.id')
+                    ->where('m.is_deleted', 0)
+                    ->where('m.retake', 0)
+                    ->where('m.is_stock', 0)
+            );
+    }
+
+    protected function publisherSelection(Builder $query): Builder
+    {
+        return $query
             ->where(
                 fn (Builder $query) => $query
                     ->where(
@@ -174,22 +202,6 @@ class PublisherVehicleFeedService
                     ->where('ph.is_deleted', 0)
                     ->where('ph.active', 1)
                     ->where('ph.publishers_id', $this->publisherId)
-            )
-            ->whereExists(
-                fn (Builder $query) => $query
-                    ->from('vehicles_prices as p')
-                    ->whereColumn('p.vehicles_id', 'v.id')
-                    ->where('p.is_active', 1)
-                    ->where('p.value', '>', 0)
-                    ->where('p.prices_id', self::SELLING_PRICE_ID)
-                    ->where('p.prices_types_id', self::PRICE_TYPE_ID)
-            )
-            ->whereExists(
-                fn (Builder $query) => $query
-                    ->from('vehicle_media as m')
-                    ->whereColumn('m.vehicles_id', 'v.id')
-                    ->where('m.is_deleted', 0)
-                    ->where('m.is_stock', 0)
             );
     }
 
