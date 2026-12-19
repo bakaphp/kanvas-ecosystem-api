@@ -12,6 +12,7 @@ use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
@@ -25,11 +26,8 @@ use NeuronAI\Tools\ToolPropertyInterface;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-/**
- * Company-wide, so an internal-teammate capability only.
- */
 #[AgentTool(name: 'List Recent Activity', category: 'crm', readOnly: true)]
-class ListRecentActivityTool extends Tool
+class ListRecentActivityTool extends Tool implements RequiresSystemAgent
 {
     use FiltersByOwnerName;
     use HasKanvasContext;

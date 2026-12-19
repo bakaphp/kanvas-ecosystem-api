@@ -65,7 +65,7 @@ trait TracksLastActivity
      */
     public function recordActivity(CarbonInterface $at): void
     {
-        if ($this->last_activity_at?->gte($at)) {
+        if (($this->last_activity_at ?? $this->updated_at)?->gte($at)) {
             return;
         }
 

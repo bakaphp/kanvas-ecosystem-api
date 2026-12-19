@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -24,7 +25,7 @@ use Override;
  * capability, not for the customer-facing prospect surface (see Agents/CLAUDE.md audience rule).
  */
 #[AgentTool(name: 'List Stale Leads', category: 'crm', readOnly: true)]
-class ListStaleLeadsTool extends Tool
+class ListStaleLeadsTool extends Tool implements RequiresSystemAgent
 {
     use FiltersByOwnerName;
     use HasKanvasContext;

@@ -31,10 +31,15 @@ class SalesManagerAgentTest extends TestCase
     {
         $app = app(Apps::class);
         $user = auth()->user();
+        // Typed as Polly, as in production: the company-wide CRM reads are held only by an agent
+        // whose type says it is internal.
+        $type = AgentType::factory()
+            ->withAppId($app->getId())
+            ->create(['provider' => 'neuron', 'handler' => SalesManagerAgent::class]);
         $agent = Agent::factory()
             ->withAppId($app->getId())
             ->withCompanyId($user->getCurrentCompany()->getId())
-            ->create();
+            ->create(['agent_type_id' => $type->getId()]);
 
         $handler = new SalesManagerAgent();
         $handler->setConfiguration(agent: $agent, user: $user);

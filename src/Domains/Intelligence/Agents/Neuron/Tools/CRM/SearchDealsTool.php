@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesUpdatedWindow;
@@ -22,7 +23,7 @@ use Override;
  * prospect must never be able to search other prospects' deals; see Agents/CLAUDE.md audience rule).
  */
 #[AgentTool(name: 'Search Deals', category: 'crm', readOnly: true)]
-class SearchDealsTool extends Tool
+class SearchDealsTool extends Tool implements RequiresSystemAgent
 {
     use FiltersByOwnerName;
     use HasKanvasContext;

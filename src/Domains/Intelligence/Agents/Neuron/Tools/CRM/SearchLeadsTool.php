@@ -9,6 +9,7 @@ use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
@@ -30,7 +31,7 @@ use Override;
  * and paging 2,000 rows to count them is not an answer.
  */
 #[AgentTool(name: 'Search Leads', category: 'crm', readOnly: true)]
-class SearchLeadsTool extends Tool
+class SearchLeadsTool extends Tool implements RequiresSystemAgent
 {
     use FiltersByOwnerName;
     use HasKanvasContext;

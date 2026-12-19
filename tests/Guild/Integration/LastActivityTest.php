@@ -91,10 +91,12 @@ final class LastActivityTest extends TestCase
     public function testAMessageUnderTheLegacyPeopleNamespaceStampsThePerson(): void
     {
         $person = $this->seedPerson();
+        $lastWeek = Carbon::now()->subWeek();
+        $this->setUpdatedAt($person, $lastWeek);
 
         $this->attachMessage($person, module: SystemModules::getLegacyNamespace(People::class));
 
-        $this->assertNotNull($person->refresh()->last_activity_at);
+        $this->assertTrue($person->refresh()->last_activity_at->gt($lastWeek->copy()->addDay()));
     }
 
     public function testLastActivityNeverMovesBackward(): void
@@ -108,6 +110,21 @@ final class LastActivityTest extends TestCase
         $this->stamp($lead, $latest->copy()->subDay());
 
         $this->assertSame($latest->toDateTimeString(), $lead->refresh()->last_activity_at->toDateTimeString());
+    }
+
+    public function testAnUnstampedRecordIgnoresAMessageOlderThanItsLastEdit(): void
+    {
+        $lead = Lead::factory()
+            ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
+            ->create();
+        Lead::query()
+            ->whereKey($lead->getId())
+            ->toBase()
+            ->update(['updated_at' => Carbon::now(), 'last_activity_at' => null]);
+
+        $this->stamp($lead, Carbon::now()->subWeek());
+
+        $this->assertNull($lead->refresh()->last_activity_at);
     }
 
     public function testAMessageFromAnotherAppOrCompanyIsIgnored(): void
