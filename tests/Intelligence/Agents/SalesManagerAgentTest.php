@@ -84,6 +84,7 @@ class SalesManagerAgentTest extends TestCase
             'update_deal',
             'delete_deal',
             'search_deals',
+            'list_recent_activity',
             'create_organization',
             'update_organization',
             'get_organization',

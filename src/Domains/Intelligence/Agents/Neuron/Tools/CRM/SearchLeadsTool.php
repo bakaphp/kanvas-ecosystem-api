@@ -9,10 +9,10 @@ use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\FiltersByOwnerName;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\LinksRecordsToAdmin;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesUpdatedWindow;
-use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -32,6 +32,7 @@ use Override;
 #[AgentTool(name: 'Search Leads', category: 'crm', readOnly: true)]
 class SearchLeadsTool extends Tool
 {
+    use FiltersByOwnerName;
     use HasKanvasContext;
     use LinksRecordsToAdmin;
     use ResolvesUpdatedWindow;
@@ -48,7 +49,10 @@ class SearchLeadsTool extends Tool
         . 'phone, owner, stage and status. Filter by status (open/closed/all) and by owner name/email. '
         . 'THIS IS ALSO THE TOOL FOR "what changed today": pass updated_since ("today", "yesterday", '
         . '"last_7_days", or a YYYY-MM-DD date) — on its own, or with owner, to answer "which leads did '
-        . '<rep> touch today". Day boundaries are resolved in the company timezone. '
+        . '<rep> touch today". A lead counts as changed when its record was edited OR a note or message '
+        . 'was added to it; read_lead_activity then shows what was written. Day boundaries are resolved '
+        . 'in the company timezone. For leads, deals, people and organizations in one call use '
+        . 'list_recent_activity. '
         . 'For MORE THAN ONE name — a spreadsheet column, a CSV, any list — use find_leads_bulk instead '
         . 'and pass every name in a single call; do not call this tool once per row.';
 
@@ -90,7 +94,8 @@ class SearchLeadsTool extends Tool
             new ToolProperty(
                 name: 'updated_since',
                 type: PropertyType::STRING,
-                description: 'Only leads whose record changed on/after this point: "today", "yesterday", '
+                description: 'Only leads that moved (record edited, or a note/message added) on/after this '
+                    . 'point: "today", "yesterday", '
                     . '"this_week", "last_7_days", "this_month", "last_30_days", or an explicit YYYY-MM-DD '
                     . 'date. Resolved in the company timezone. Use it for "what was updated today" — on its '
                     . 'own it needs no query.',
@@ -99,15 +104,15 @@ class SearchLeadsTool extends Tool
             new ToolProperty(
                 name: 'updated_until',
                 type: PropertyType::STRING,
-                description: 'Only leads whose record changed on/before this YYYY-MM-DD date (inclusive). '
+                description: 'Only leads that moved on/before this YYYY-MM-DD date (inclusive). '
                     . 'Pair it with updated_since to bound a range; omit for "up to now".',
                 required: false,
             ),
             new ToolProperty(
                 name: 'sort',
                 type: PropertyType::STRING,
-                description: 'Order of the list: "newest" (default, most recently updated first) or "oldest" '
-                    . '(least recently updated first). "oldest" with status "open" answers "which open leads '
+                description: 'Order of the list: "newest" (default, most recently moved first) or "oldest" '
+                    . '(least recently moved first). "oldest" with status "open" answers "which open leads '
                     . 'have gone longest without activity" in ONE call; never page backwards with '
                     . 'updated_until to find them.',
                 required: false,
@@ -189,7 +194,7 @@ class SearchLeadsTool extends Tool
 
         $leads = $base
             ->with(['owner', 'people.contacts', 'stage', 'status'])
-            ->orderBy('updated_at', $sort === 'oldest' ? 'asc' : 'desc')
+            ->orderByLastMoved($sort === 'oldest' ? 'asc' : 'desc')
             ->limit($limit)
             ->get();
 
@@ -238,15 +243,8 @@ class SearchLeadsTool extends Tool
                     ),
             ))
             ->when($missing !== '', fn (Builder $q): Builder => $this->applyMissingContact($q, $missing))
-            ->when($owner !== '', fn (Builder $q): Builder => $this->applyOwner($q, $owner))
-            ->when(
-                $window['from'] !== null,
-                fn (Builder $q): Builder => $q->where('updated_at', '>=', $window['from']),
-            )
-            ->when(
-                $window['to'] !== null,
-                fn (Builder $q): Builder => $q->where('updated_at', '<', $window['to']),
-            );
+            ->when($owner !== '', fn (Builder $q): Builder => $this->whereOwnerNamed($q, 'leads_owner_id', $owner))
+            ->movedWithin($window['from'], $window['to']);
     }
 
     /**
@@ -297,23 +295,6 @@ class SearchLeadsTool extends Tool
     }
 
     /**
-     * `owner` is a Users relation on the `ecosystem` connection — resolve ids first instead of
-     * whereHas(), which would try to join `users` on the `crm` connection.
-     */
-    private function applyOwner(Builder $query, string $owner): Builder
-    {
-        $ownerIds = Users::query()
-            ->where(
-                fn (Builder $o): Builder => $o->where('firstname', 'like', '%' . $owner . '%')
-                    ->orWhere('lastname', 'like', '%' . $owner . '%')
-                    ->orWhere('email', 'like', '%' . $owner . '%'),
-            )
-            ->pluck('id');
-
-        return $query->whereIn('leads_owner_id', $ownerIds);
-    }
-
-    /**
      * @return array{count: int, total_matching: int, leads: list<never>, error: string}
      */
     private static function miss(string $error): array
@@ -342,6 +323,7 @@ class SearchLeadsTool extends Tool
             'is_open' => $lead->hasOpenLeadStatus(),
             'last_updated' => $lead->updated_at?->copy()->setTimezone($this->companyTimezone())->toDateString(),
             'last_updated_at' => $lead->updated_at?->copy()->setTimezone($this->companyTimezone())->toIso8601String(),
+            'last_activity_at' => $lead->last_activity_at?->copy()->setTimezone($this->companyTimezone())->toIso8601String(),
             ...$this->tenantLabel($lead),
         ];
     }
