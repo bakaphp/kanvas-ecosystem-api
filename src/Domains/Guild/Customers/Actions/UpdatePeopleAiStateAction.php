@@ -9,9 +9,12 @@ use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
 use Kanvas\Guild\Customers\Events\PeopleUpdateEvent;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
-use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
+use Kanvas\Guild\Customers\Services\PeopleChannelService;
+use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Users\Models\Users;
 
 /**
@@ -23,7 +26,6 @@ final class UpdatePeopleAiStateAction
 {
     private const int LOCK_SECONDS = 30;
     private const int LOCK_WAIT_SECONDS = 10;
-    private const string SYSTEM_PREFIX = 'System · ';
 
     /**
      * @param string|null $reason what moved the state when nobody picked a setting (a lead change, a CRM check)
@@ -110,18 +112,38 @@ final class UpdatePeopleAiStateAction
             return;
         }
 
-        // The note's user falls back to the company's agent account, so a change nobody made by
-        // hand says so in its text for the screen to label.
-        new RecordPeopleNoteAction($this->people)->execute(
-            body: ($this->actor === null ? self::SYSTEM_PREFIX : '') . $state->describeChangeFrom($previous),
-            tag: LeadMessageTypeEnum::AI_CONTROL->value,
-            actingUser: $this->actor,
-            fromIa: false,
-            isPublic: false,
-            messageTypeVerb: LeadMessageTypeEnum::AI_CONTROL->value,
-            runWorkflow: false,
-        );
+        rescue(fn () => $this->recordNotes($previous, $state));
 
         PeopleUpdateEvent::dispatch($this->people);
+    }
+
+    /**
+     * The current lead's own notes, so its screens show them and its message rules (a CRM note push)
+     * run; with no current lead the person's, and no rule runs. Both are also filed in the person's
+     * conversation, the feed a screen opened on the person reads.
+     */
+    private function recordNotes(?PeopleAiState $previous, PeopleAiState $state): void
+    {
+        $lead = LeadsRepository::getPeopleAiStateLead($this->people, $state);
+        $notes = $lead !== null ? new RecordLeadNoteAction($lead) : new RecordPeopleNoteAction($this->people);
+        $runWorkflow = $lead !== null;
+        $recorded = [];
+
+        // As on a lead, a mode nobody picked (a new current lead's default) is not noted.
+        if ($this->aiMode !== null && $state->aiMode !== $previous?->aiMode) {
+            $recorded[] = $notes->recordAiModeSet($state->aiMode->value, $this->actor, $runWorkflow);
+        }
+
+        if ($state->followUp !== $previous?->followUp) {
+            $recorded[] = $notes->recordAiFollowUp($state->followUp, $this->actor, $runWorkflow);
+        }
+
+        foreach (array_filter($recorded) as $note) {
+            new PeopleChannelService()->placeOnPersonChannel(
+                $note,
+                $this->people,
+                Channel::attachedAfterTheOriginal()
+            );
+        }
     }
 }

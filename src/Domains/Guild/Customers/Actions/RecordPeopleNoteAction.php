@@ -27,7 +27,8 @@ class RecordPeopleNoteAction extends RecordEntityNoteAction
     /**
      * The person's default channel, as on a lead; the notes channel keeps what a rep types. Never the
      * people-channel-{id} conversation channel: that one is replayed to the LLM as agent history, and
-     * a note dropped in it would read back as something the agent said.
+     * a note written there would read back as something the agent said. A note also filed there for
+     * a rep to see stays out of that history because it is on this channel.
      */
     #[Override]
     protected function resolveNotesChannel(Users $user): ?Channel

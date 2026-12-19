@@ -6,6 +6,7 @@ namespace Tests\Guild\Integration;
 
 use Baka\Contracts\AppInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
@@ -22,8 +23,10 @@ use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Jobs\ReconcilePeopleAiStateJob;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleAiStateService;
+use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
@@ -37,6 +40,8 @@ use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
@@ -239,12 +244,11 @@ final class PeopleAiStateTest extends TestCase
 
         $this->assertSame($state->revision, $this->update(aiMode: IntelligenceModeEnum::IDLE)->revision);
 
-        $notes = $this->people->findDefaultChannel()->messages()
-            ->whereHas('messageType', fn ($query) => $query->where('verb', 'ai-control'))
-            ->get();
-        $this->assertCount(1, $notes);
-        $this->assertSame(0, (int) $notes->first()->is_public);
-        $this->assertStringStartsWith('AI Off', data_get($notes->first()->message, 'content'));
+        $this->assertSame(
+            ['Sally Mode set to IDLE'],
+            $this->aiControlNotes($lead->systemNotes()->first())->all(),
+            'one note for the one change, none for the repeat'
+        );
         $this->assertSame(
             ['enrolled', 'manual'],
             Event::query()
@@ -255,15 +259,61 @@ final class PeopleAiStateTest extends TestCase
                 ->map(fn (Event $event) => $event->payload['reason'])
                 ->all(),
         );
+    }
+
+    public function testAChangeIsNotedOnTheCurrentLeadTheWayALeadAlwaysWas(): void
+    {
+        $lead = $this->openLead();
+        $this->update(aiMode: IntelligenceModeEnum::SUPPORT, followUp: true);
+        $before = $this->aiControlNotes($lead->systemNotes()->first())->count();
+
+        $this->update(aiMode: IntelligenceModeEnum::IDLE, followUp: false);
+
+        $notes = $this->aiControlMessages($lead->systemNotes()->first())->slice($before)->values();
+        $this->assertSame(
+            ['Sally Mode set to IDLE', 'Follow-up disabled'],
+            $notes->map(fn (Message $note) => data_get($note->message, 'content'))->all(),
+            'the words both frontends draw their rows from'
+        );
+
+        $conversation = new PeopleChannelService()->findForPeople($this->people);
+        $this->assertNotNull($conversation);
+
+        foreach ($notes as $note) {
+            $this->assertSame(1, (int) $note->is_public, 'the lead feeds read public messages only');
+            $this->assertSame(auth()->id(), (int) $note->users_id, 'written as the person who made the change');
+            $this->assertSame($lead->getId(), $note->entity(Lead::class)?->getId());
+            $this->assertNull($note->entity(People::class), 'the person\'s agent does not read it');
+            $this->assertTrue($conversation->messages()->whereKey($note->getId())->exists());
+            $this->assertSame(
+                [$lead->systemNotes()->first()->getId(), $conversation->getId()],
+                $note->channels()->pluck('channels.id')->all(),
+                'one message on the lead and in the conversation, the lead first'
+            );
+        }
+    }
+
+    public function testWithNoCurrentLeadTheNoteIsThePersonsAndAModeNobodyPickedIsNotNoted(): void
+    {
+        $lead = $this->openLead();
+        $this->update(aiMode: IntelligenceModeEnum::SUPPORT, followUp: true);
+        $onTheLead = $this->aiControlNotes($lead->systemNotes()->first())->count();
 
         $this->close($lead);
-        $this->assertStringStartsWith(
-            'System · No open lead',
-            data_get(
-                $this->people->findDefaultChannel()->messages()->latest('id')->first()->message,
-                'content'
-            ),
-            'a change nobody made by hand is labelled in the note'
+
+        $state = $this->people->aiState();
+        $this->assertNull($state->currentLeadId);
+        $this->assertSame(IntelligenceModeEnum::IDLE, $state->aiMode, 'the closed defaults turned the AI off');
+
+        $default = $this->people->findDefaultChannel();
+        $this->assertSame(['Follow-up disabled'], $this->aiControlNotes($default)->all());
+        $this->assertCount($onTheLead, $this->aiControlNotes($lead->systemNotes()->first()));
+
+        $note = $default->messages()->latest('messages.id')->firstOrFail();
+        $this->assertSame(1, (int) $note->is_public);
+        $this->assertSame($this->people->getId(), $note->entity(People::class)?->getId());
+        $this->assertTrue(
+            new PeopleChannelService()->findForPeople($this->people)->messages()->whereKey($note->getId())->exists()
         );
     }
 
@@ -562,6 +612,33 @@ final class PeopleAiStateTest extends TestCase
         );
         $this->assertContains('people.lead.changed', config('nervous-system.ledger.preserve_event_types'));
         $this->assertContains('people.ai.state.changed', config('nervous-system.ledger.preserve_event_types'));
+    }
+
+    /**
+     * @return Collection<int, string>
+     */
+    private function aiControlNotes(?Channel $channel): Collection
+    {
+        return $this->aiControlMessages($channel)
+            ->map(fn (Message $note) => (string) data_get($note->message, 'content'));
+    }
+
+    /**
+     * @return Collection<int, Message>
+     */
+    private function aiControlMessages(?Channel $channel): Collection
+    {
+        if ($channel === null) {
+            return collect();
+        }
+
+        return $channel->messages()
+            ->whereHas(
+                'messageType',
+                fn ($query) => $query->where('verb', LeadMessageTypeEnum::AI_CONTROL->value)
+            )
+            ->orderBy('messages.id')
+            ->get();
     }
 
     private function update(?IntelligenceModeEnum $aiMode = null, ?bool $followUp = null): PeopleAiState

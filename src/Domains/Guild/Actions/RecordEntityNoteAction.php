@@ -100,14 +100,37 @@ abstract class RecordEntityNoteAction
         }
     }
 
-    public function recordAiControl(string $body): ?Message
+    public function recordAiControl(string $body, ?Users $actingUser = null, bool $runWorkflow = true): ?Message
     {
         return $this->execute(
             body: $body,
             tag: LeadMessageTypeEnum::AI_CONTROL->value,
-            actingUser: $this->entity()->user,
+            actingUser: $actingUser ?? $this->entity()->user,
             fromIa: false,
             messageTypeVerb: LeadMessageTypeEnum::AI_CONTROL->value,
+            runWorkflow: $runWorkflow,
         );
+    }
+
+    /**
+     * The Sales Assist and admin screens draw this row, and pick its icon, from these words (the
+     * mode's value, "Mode set to"): rewording it leaves them with a row they cannot read.
+     */
+    public function recordAiModeSet(string $mode, ?Users $actingUser = null, bool $runWorkflow = true): ?Message
+    {
+        return $this->recordAiControl($this->agentName() . ' Mode set to ' . $mode, $actingUser, $runWorkflow);
+    }
+
+    /**
+     * Read by the same screens as recordAiModeSet(): "Follow-up" picks the icon, "disabled" its off state.
+     */
+    public function recordAiFollowUp(bool $isOn, ?Users $actingUser = null, bool $runWorkflow = true): ?Message
+    {
+        return $this->recordAiControl($isOn ? 'Follow-up enabled' : 'Follow-up disabled', $actingUser, $runWorkflow);
+    }
+
+    protected function agentName(): string
+    {
+        return 'Sally';
     }
 }

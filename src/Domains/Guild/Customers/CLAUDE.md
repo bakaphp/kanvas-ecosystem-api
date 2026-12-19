@@ -147,7 +147,7 @@ services, and none of them failing is a reason to leave the person contactable.
 |---|---|---|
 | Default | the person's `uuid` | Every note the backend writes about the person (`RecordPeopleNoteAction`): AI changes, opt-outs, classification, CRM and HubSpot sync, agent notes. Same as a lead's default channel (`Guild\Concerns\HasDefaultChannel`). |
 | Notes | `people-notes-{id}` | What a rep types (`addMessageToPeopleChannel`). |
-| Conversation | `people-channel-{id}` | Messages with the customer. Replayed to the LLM as agent history, so a note must never land here. Also every action sent on a lead of theirs, or sent to them as a co-buyer: the lead's own message, attached without becoming the last message (`AttachLeadActionToPeopleChannelsAction`). |
+| Conversation | `people-channel-{id}` | Messages with the customer. Replayed to the LLM as agent history, so a note linked to the person must never land here alone. Also every action sent on a lead of theirs, or sent to them as a co-buyer: the lead's own message, attached without becoming the last message (`AttachLeadActionToPeopleChannelsAction`). And the AI mode and follow-up notes, so a rep sees them in the conversation (see below). |
 
 The default and Notes channels are created with the person (`PeopleObserver::created`), and so is
 their AI Assist channel where AI Assist is on (`CreatePeopleSocialChannelsAction`, the same call the
@@ -197,6 +197,17 @@ the current lead's type said when that lead became current; `effectiveMode()` re
 open-hours / closed-hours default again on every check, as an unpinned lead does, and falls back to
 the saved mode when the type sets none. A hand-picked mode never flips. GraphQL's `aiState.aiMode`
 is that live mode too, so the screen and the agent never disagree.
+
+**A change is noted the way a lead always noted it.** `UpdatePeopleAiStateAction` writes
+"{agent} Mode set to IDLE" and "Follow-up enabled" / "Follow-up disabled" through
+`RecordEntityNoteAction::recordAiModeSet()` / `recordAiFollowUp()`, the same two methods
+`ApplyAiModeAction` uses for a lead that owns its settings. The Sales Assist and admin screens draw
+the row and pick its icon from those words, so the wording is not free to change. The note is the
+current lead's own (public, linked to the lead, message rules run, so the CRM note push sees it) and
+is also filed in the person's conversation channel. It is linked to the lead, not the person, so the
+person's agent does not read it as history. With no current lead it is the person's note: no rules,
+and its place on the person's default channel keeps it out of agent history. A mode nobody picked (a
+new current lead's default) is not noted; a follow-up change always is.
 
 **Follow-up runs on the current lead only.** Every other lead of the person reads as off, and a
 follow-up plan set on one is refused.

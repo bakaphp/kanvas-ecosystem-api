@@ -123,38 +123,4 @@ final readonly class PeopleAiState
     {
         return $this->toArray() === $other->toArray();
     }
-
-    /**
-     * The note a rep reads: one line for the whole change, however many defaults it applied.
-     */
-    public function describeChangeFrom(?self $previous): string
-    {
-        $lines = [];
-
-        if ($previous?->context !== $this->context || $previous->currentLeadId !== $this->currentLeadId) {
-            $lines[] = match ($this->context) {
-                PeopleAiContextEnum::OPEN => 'Lead #' . $this->currentLeadId . ' is now current.',
-                PeopleAiContextEnum::CLOSED => 'No open lead: closed defaults applied.',
-                PeopleAiContextEnum::NO_LEAD => 'No lead: default settings applied.',
-            };
-        }
-
-        $lines[] = 'AI ' . $this->modeLabel() . ', Follow-Up ' . ($this->followUp ? 'On' : 'Off') . '.';
-
-        if ($this->aiMode->isOff() && $this->followUp) {
-            $lines[] = 'Follow-Up is paused while AI is off.';
-        }
-
-        return implode(' ', $lines);
-    }
-
-    private function modeLabel(): string
-    {
-        return match ($this->aiMode) {
-            IntelligenceModeEnum::FULL_ON => 'Full On',
-            IntelligenceModeEnum::SUPPORT => 'Support',
-            IntelligenceModeEnum::APPROVAL => 'Approval',
-            default => 'Off',
-        };
-    }
 }
