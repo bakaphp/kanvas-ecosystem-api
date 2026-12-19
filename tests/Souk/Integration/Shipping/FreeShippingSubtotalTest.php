@@ -19,8 +19,6 @@ final class FreeShippingSubtotalTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
-    protected $connectionsToTransact = [null, 'ecosystem', 'inventory'];
-
     public function testASingleEligibleLineIsTheSubtotal(): void
     {
         $cart = $this->shippingCart([[1, 40.0, 2], [2, 10.0, 1]]);

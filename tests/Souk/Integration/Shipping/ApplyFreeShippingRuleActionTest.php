@@ -40,7 +40,7 @@ final class ApplyFreeShippingRuleActionTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
-    protected $connectionsToTransact = [null, 'workflow', 'ecosystem', 'commerce', 'social', 'inventory'];
+    protected $connectionsToTransact = [null, 'workflow', 'ecosystem', 'commerce', 'social'];
 
     public static int $providerCalls = 0;
 

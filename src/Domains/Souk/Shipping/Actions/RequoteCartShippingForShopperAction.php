@@ -8,6 +8,9 @@ use Baka\Users\Contracts\UserInterface;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\ScrapperApi\Enums\ShippingCostEnum;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Throwable;
 use Wearepixel\Cart\Cart;
 
 class RequoteCartShippingForShopperAction
@@ -47,5 +50,22 @@ class RequoteCartShippingForShopperAction
             cart: $this->cart,
             fallBackToCheapest: true,
         )->execute();
+    }
+
+    /**
+     * A price that could not be confirmed is removed, never kept: the shopper picks shipping again
+     * instead of paying a quote that belongs to an earlier cart.
+     */
+    public function executeOrDropShipping(): void
+    {
+        try {
+            $this->execute();
+        } catch (Throwable $exception) {
+            if (! $exception instanceof ValidationException) {
+                report($exception);
+            }
+
+            $this->cart->removeCartCondition(ShippingConditionEnum::NAME->value);
+        }
     }
 }
