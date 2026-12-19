@@ -226,13 +226,17 @@ class MapVehicleToProductAction
                 'exterior_color' => $exteriorColor,
                 'color' => $this->genericColor() ?? $exteriorColor,
                 'interior_color' => $this->color($this->vehicle['interior_color'] ?? null),
-                'engine' => $this->text('engine_description'),
+                'engine' => $this->engine(),
                 'engine_type' => $this->text('engine_type'),
                 'fuel_type' => $this->match(self::FUEL, $this->vehicle['fuel_type'] ?? null),
                 'drivetrain' => $this->match(self::DRIVETRAIN, $this->vehicle['driver_train'] ?? null),
                 'door_count' => ((int) ($this->vehicle['door_count'] ?? 0)) ?: null,
                 'city_miles_per_gallon' => ((int) ($this->vehicle['city_miles_per_gallon'] ?? 0)) ?: null,
                 'highway_miles_per_gallon' => ((int) ($this->vehicle['highway_miles_per_gallon'] ?? 0)) ?: null,
+                'dealer_address' => $this->dealerAddress(),
+                'dealer_city' => $this->text('rooftop_city'),
+                'dealer_zip' => $this->text('rooftop_zip'),
+                'dealer_phone' => $this->text('rooftop_phone'),
             ]),
             ['name' => 'mileage', 'value' => $mileage],
             ['name' => 'milleage', 'value' => $mileage],
@@ -272,6 +276,26 @@ class MapVehicleToProductAction
             $this->vehicle['photos'] ?? [],
             array_keys($this->vehicle['photos'] ?? [])
         );
+    }
+
+    /**
+     * The description reads "Engine: 2.0L DOHC ... -inc: <equipment>"; the site shows the part between.
+     */
+    protected function engine(): ?string
+    {
+        return Str::trimToNull(preg_replace(
+            ['/^\s*Engine:\s*/i', '/\s+-inc:.*$/is'],
+            '',
+            (string) ($this->vehicle['engine_description'] ?? '')
+        ));
+    }
+
+    protected function dealerAddress(): ?string
+    {
+        return Str::trimToNull(implode(', ', array_filter([
+            $this->text('rooftop_address'),
+            $this->text('rooftop_address2'),
+        ])));
     }
 
     /**

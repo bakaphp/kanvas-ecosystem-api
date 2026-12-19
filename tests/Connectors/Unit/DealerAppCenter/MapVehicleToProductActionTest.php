@@ -72,6 +72,37 @@ final class MapVehicleToProductActionTest extends TestCaseUnit
         $this->assertSame('Automatic', $automatic['transmission']);
     }
 
+    public function testTheEngineIsTheDescriptionWithoutItsLabelAndEquipmentList(): void
+    {
+        $listed = $this->attributes($this->map([
+            'engine_description' => 'Engine: 1.8L DOHC 16-Valve I-4 -inc: cover and auto start-stop',
+            'engine_type' => '4 Cylinder Engine',
+        ]));
+        $plain = $this->attributes($this->map(['engine_description' => '3.0L V6 24V VVT']));
+
+        $this->assertSame('1.8L DOHC 16-Valve I-4', $listed['engine']);
+        $this->assertSame('4 Cylinder Engine', $listed['engine_type']);
+        $this->assertSame('3.0L V6 24V VVT', $plain['engine']);
+    }
+
+    public function testTheDealerAddressComesWithTheVehicle(): void
+    {
+        $attributes = $this->attributes($this->map([
+            'rooftop_address' => 'Carr 2 Km 10.5',
+            'rooftop_address2' => 'Bo Centro',
+            'rooftop_city' => 'Ponce',
+            'rooftop_zip' => '00700',
+            'rooftop_phone' => '(787) 555-0100',
+        ]));
+        $noSecondLine = $this->attributes($this->map(['rooftop_address' => 'Calle 1 #20', 'rooftop_address2' => '']));
+
+        $this->assertSame('Carr 2 Km 10.5, Bo Centro', $attributes['dealer_address']);
+        $this->assertSame('Ponce', $attributes['dealer_city']);
+        $this->assertSame('00700', $attributes['dealer_zip']);
+        $this->assertSame('(787) 555-0100', $attributes['dealer_phone']);
+        $this->assertSame('Calle 1 #20', $noSecondLine['dealer_address']);
+    }
+
     public function testTheColorFallsBackToTheGenericColorThenTheDescription(): void
     {
         $generic = $this->attributes($this->map(['exterior_color' => '', 'exterior_generic_color' => 'Silver']));
