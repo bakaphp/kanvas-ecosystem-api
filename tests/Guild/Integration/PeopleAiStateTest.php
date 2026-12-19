@@ -261,6 +261,19 @@ final class PeopleAiStateTest extends TestCase
         );
     }
 
+    public function testAFirstWriteNotesOnlyTheSettingThatWasPicked(): void
+    {
+        $this->assertNull($this->people->aiState(), 'no lead and no write has enrolled the person');
+
+        $this->update(aiMode: IntelligenceModeEnum::SUPPORT);
+
+        $this->assertSame(
+            ['Sally Mode set to SUPPORT'],
+            $this->aiControlNotes($this->people->findDefaultChannel())->all(),
+            'the follow-up the enrollment applied is nobody\'s change'
+        );
+    }
+
     public function testAChangeIsNotedOnTheCurrentLeadTheWayALeadAlwaysWas(): void
     {
         $lead = $this->openLead();

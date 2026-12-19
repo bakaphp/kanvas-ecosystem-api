@@ -207,7 +207,8 @@ current lead's own (public, linked to the lead, message rules run, so the CRM no
 is also filed in the person's conversation channel. It is linked to the lead, not the person, so the
 person's agent does not read it as history. With no current lead it is the person's note: no rules,
 and its place on the person's default channel keeps it out of agent history. A mode nobody picked (a
-new current lead's default) is not noted; a follow-up change always is.
+new current lead's default) is not noted; a follow-up change always is, except the follow-up a
+person's first write applied while enrolling them, which is noted only when it was picked.
 
 **Follow-up runs on the current lead only.** Every other lead of the person reads as off, and a
 follow-up plan set on one is refused.
