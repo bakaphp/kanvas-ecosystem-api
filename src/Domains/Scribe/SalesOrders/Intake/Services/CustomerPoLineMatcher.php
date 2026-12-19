@@ -146,6 +146,10 @@ class CustomerPoLineMatcher
             $priceSource = $this->isClientChannel($pricing, $client) ? 'client_channel' : 'default';
             $requestedEach = $this->requestedEachPrice($line, $unitsPerPack);
 
+            if ($price <= 0) {
+                $flags[] = 'price_missing';
+            }
+
             if (! $clientLinked) {
                 $flags[] = 'price_unverified';
                 $flags[] = 'client_not_linked_to_erp';

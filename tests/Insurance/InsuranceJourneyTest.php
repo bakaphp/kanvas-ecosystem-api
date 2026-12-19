@@ -6,8 +6,10 @@ namespace Tests\Insurance;
 
 use Baka\Http\SafeUrlFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Kanvas\Apps\Models\Apps;
@@ -26,6 +28,7 @@ use Kanvas\Insurance\Activities\ReportInsurancePaymentActivity;
 use Kanvas\Insurance\Activities\SendInsurancePolicyEmailActivity;
 use Kanvas\Insurance\Activities\SyncInsurancePolicyActivity;
 use Kanvas\Insurance\Activities\UploadInsuranceDocumentsActivity;
+use Kanvas\Insurance\Enums\InsuranceCatalogStatusEnum;
 use Kanvas\Insurance\Enums\InsuranceConfigurationEnum;
 use Kanvas\Insurance\Enums\InsuranceCustomFieldEnum;
 use Kanvas\Insurance\Enums\InsuranceOrderOriginEnum;
@@ -36,6 +39,7 @@ use Kanvas\Insurance\Models\InsurancePlan;
 use Kanvas\Insurance\Models\InsuranceVehicleModelMap;
 use Kanvas\Insurance\Notifications\InsurancePolicyIssuedNotification;
 use Kanvas\Insurance\Notifications\InsurancePolicyReminderNotification;
+use Kanvas\Insurance\Services\InsurancePlanProductResolver;
 use Kanvas\Insurance\Services\InsurancePolicyReminders;
 use Kanvas\Insurance\Services\InsuranceQuoteSignature;
 use Kanvas\Insurance\Services\InsuranceStatus;
@@ -70,6 +74,7 @@ use Tests\Insurance\Concerns\CreatesVehicleProducts;
 use Tests\Insurance\Concerns\SeedsInsuranceOrderPipeline;
 use Tests\Insurance\Fakes\FakeUniversalServer;
 use Tests\TestCase;
+use Throwable;
 
 final class InsuranceJourneyTest extends TestCase
 {
@@ -173,6 +178,34 @@ final class InsuranceJourneyTest extends TestCase
 
         $this->assertPolicyIsIssued($order);
         $this->assertSalesAppearInOrderPaymentStats($order);
+    }
+
+    public function testTheCartPathGoesFromADirectProductQuoteToAnIssuedPolicy(): void
+    {
+        $entry = $this->directQuoteEntry();
+        $order = $this->createFromCart($entry);
+
+        $this->assertQuotedWithItsOwnQuote($order, $entry['quote_number'], 'insurance-order-');
+        $this->assertPolicyIsIssued($order);
+    }
+
+    public function testADirectQuoteForAPlanOutsideTheCatalogIsNotBound(): void
+    {
+        $entry = $this->directQuoteEntry();
+        $this->plan->status = InsuranceCatalogStatusEnum::INACTIVE->value;
+        $this->plan->saveQuietly();
+
+        $unbound = $this->directQuoteEntry();
+        $this->plan->status = InsuranceCatalogStatusEnum::ACTIVE->value;
+        $this->plan->saveQuietly();
+
+        $order = $this->createFromCart([...$entry, 'quote_number' => $unbound['quote_number']]);
+
+        $this->assertOrderFailed($order);
+        $this->assertSame(
+            'This quote was not issued for this account, please search again',
+            $order->fresh()->get(InsuranceCustomFieldEnum::FAILURE_REASON->value)
+        );
     }
 
     public function testACorporateCartOrderPlacedForTheBuyerIsValidatedAgainstTheBuyer(): void
@@ -280,7 +313,7 @@ final class InsuranceJourneyTest extends TestCase
 
         $fourMonthly = (float) $options['FOUR_MONTHLY']['amount'];
         $installments = $this->createFromCart(
-            $this->searchEntry(),
+            $this->directQuoteEntry(),
             ['term' => 'four_monthly', 'planPrice' => $fourMonthly]
         );
         $this->assertSame(InsuranceOrderStatusEnum::QUOTED->value, $installments->orderStatus?->slug);
@@ -288,7 +321,7 @@ final class InsuranceJourneyTest extends TestCase
         $installmentsQuote = $installments->get(InsuranceCustomFieldEnum::QUOTE_NUMBER->value);
         $this->assertSame('CP', $this->universal->quotes[$installmentsQuote]['data']['terminos']['fraccionamientoPago']);
 
-        $cart = $this->createFromCart($this->searchEntry(), ['term' => 'monthly', 'planPrice' => $monthly]);
+        $cart = $this->createFromCart($this->directQuoteEntry(), ['term' => 'monthly', 'planPrice' => $monthly]);
         $this->assertSame(InsuranceOrderStatusEnum::QUOTED->value, $cart->orderStatus?->slug);
         $this->assertEqualsWithDelta($monthly, (float) $cart->total_gross_amount, 0.001);
         $this->assertSame('monthly', $cart->metadata['data']['payment_term']);
@@ -348,6 +381,60 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame([$payment->getId()], $this->processorCalls['void']);
         $this->assertArrayNotHasKey('capture', $this->processorCalls);
         $this->assertEmpty($order->get(InsuranceCustomFieldEnum::POLICY_NUMBER->value));
+    }
+
+    public function testAnInsurerOutageFailsTheOrderAndIsReportedOnce(): void
+    {
+        $entry = $this->directQuoteEntry();
+        $this->universal->outage = true;
+        $exceptions = Exceptions::fake();
+
+        $order = $this->createFromCart($entry);
+
+        $this->assertOrderFailed($order);
+        $outages = array_filter(
+            $exceptions->reported(),
+            fn (Throwable $e): bool => $e->getMessage() === 'Universal is down'
+        );
+        $this->assertCount(1, $outages);
+    }
+
+    public function testRepeatingTheChallengeOnAHeldPaymentDoesNotHoldAgain(): void
+    {
+        $order = $this->createFromCart($this->directQuoteEntry());
+        $payment = $this->holdPayment($order);
+
+        $response = $this->graphQL(
+            'mutation($id: ID!) { startPaymentChallenge(paymentId: $id) { success status } }',
+            ['id' => $payment->getId()]
+        );
+
+        $this->assertSame(
+            ['success' => true, 'status' => PaymentStatusEnum::AUTHORIZED->value],
+            $response->json('data.startPaymentChallenge'),
+            json_encode($response->json())
+        );
+        $this->assertSame('44859568', $payment->fresh()->payment_intent_id);
+    }
+
+    public function testANewCardChallengeOnAHeldOrderDoesNotHoldAgain(): void
+    {
+        $order = $this->createFromCart($this->directQuoteEntry());
+        $this->holdPayment($order);
+
+        $response = $this->graphQL(
+            'mutation($id: ID!, $card: StartChallengeCardInput!) {
+                startPaymentChallengeWithCard(orderId: $id, paymentData: $card) { success status }
+            }',
+            ['id' => $order->getId(), 'card' => [...Arr::except($this->getCardData(), ['brand', 'metadata']), 'processor' => 'azul']]
+        );
+
+        $this->assertSame(
+            ['success' => true, 'status' => PaymentStatusEnum::AUTHORIZED->value],
+            $response->json('data.startPaymentChallengeWithCard'),
+            json_encode($response->json())
+        );
+        $this->assertSame(1, $order->payments()->count());
     }
 
     public function testEveryUnsafeOrderIsRefusedBeforeAnyMoneyOrInsurerWrite(): void
@@ -795,6 +882,40 @@ final class InsuranceJourneyTest extends TestCase
         $this->assertSame([], $search['failures'], json_encode($search['failures']));
 
         return $search;
+    }
+
+    private function directQuoteEntry(): array
+    {
+        $response = $this->graphQL(
+            'query($product: String!, $input: Mixed!, $provider: String) {
+                insuranceQuote(product: $product, input: $input, provider: $provider) { success quote_number total }
+            }',
+            [
+                'product' => (string) $this->plan->external_code,
+                'provider' => UniversalSegurosProvider::NAME,
+                'input' => ['vehiculo' => [
+                    'idModelo' => 1059,
+                    'anio' => 2022,
+                    'combustible' => 'G',
+                    'valor' => 2000000,
+                    'esCeroKm' => false,
+                    'cumpleRequisitos' => true,
+                    'esUsoParticularNoDeportivoNoPublico' => true,
+                ]],
+            ]
+        );
+
+        $quote = $response->json('data.insuranceQuote');
+        $this->assertTrue($quote['success'] ?? false, json_encode($response->json()));
+
+        $variant = InsurancePlanProductResolver::forActing($this->kanvasApp, $this->kanvasUser->getCurrentCompany())
+            ->variantFor($this->plan);
+
+        return [
+            'plan' => ['variant_id' => $variant->getId()],
+            'quote_number' => $quote['quote_number'],
+            'total' => $quote['total'],
+        ];
     }
 
     private function createFromCart(array $entry, array $tamper = []): Order

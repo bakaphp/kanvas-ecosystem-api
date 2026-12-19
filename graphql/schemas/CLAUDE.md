@@ -6,6 +6,10 @@ Loads when work touches `graphql/schemas/`. For CRUD schema shape and `@search`,
 
 Never loose at `graphql/schemas/` root. Always nested under a named folder like `graphql/schemas/Intelligence/agentType.graphql` or `graphql/schemas/Analytics/dashboard.graphql`.
 
+## Schema files are Prettier-formatted
+
+Run the editor's "Format Document" on every `.graphql` file you add or edit, or the same thing from the repo root: `npx --yes prettier@3 --write graphql/schemas/<Domain>/<file>.graphql`. Prettier takes the four-space indent from `.editorconfig`, so there is no Prettier config. CI does not check this; the `kanvas-backend-review` skill formats the files a change touches.
+
 ## Authorization directives
 
 - `@guard` — any authenticated user

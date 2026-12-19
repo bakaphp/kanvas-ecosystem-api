@@ -16,6 +16,7 @@ enum ReportGrainEnum: string
 {
     case PERSON = 'person';
     case PERSON_EVENT = 'person_event';
+    case PERSON_PROGRAM = 'person_program';
     case COMPANY = 'company';
     case COMPANY_PLAN = 'company_plan';
     case COMPANY_PLAN_LINE = 'company_plan_line';
@@ -27,6 +28,7 @@ enum ReportGrainEnum: string
     case PASS = 'pass';
     case EVALUATION_ANSWER = 'evaluation_answer';
     case QUOTE = 'quote';
+    case LEAD_ACTIVITY = 'lead_activity';
 
     /**
      * Human-readable, for `describe_report_model` — an agent reads this to know whether counting
@@ -37,6 +39,8 @@ enum ReportGrainEnum: string
         return match ($this) {
             self::PERSON => 'One row per person.',
             self::PERSON_EVENT => 'One row per person per event registration. Counting people needs COUNT(DISTINCT).',
+            self::PERSON_PROGRAM => 'One row per person per event program they have started. '
+                . 'Counting people needs COUNT(DISTINCT).',
             self::COMPANY => 'One row per company.',
             self::COMPANY_PLAN => 'One row per plan a company holds.',
             self::COMPANY_PLAN_LINE => 'One row per line item within a company plan.',
@@ -50,6 +54,9 @@ enum ReportGrainEnum: string
                 . 'Counting rows counts answers — use COUNT(DISTINCT formulario_id) for forms '
                 . 'and COUNT(DISTINCT peoples_id) for people.',
             self::QUOTE => 'One row per quote (proposal) a company requested.',
+            self::LEAD_ACTIVITY => 'One row per thing that happened on a lead: a message, an AI booking, '
+                . 'a handoff notification, the lead being created or sold. Filter by `kind`; counting leads '
+                . 'needs COUNT(DISTINCT lead_id).',
         };
     }
 }

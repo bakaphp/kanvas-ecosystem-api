@@ -26,7 +26,7 @@ use Override;
  * The URL is looked up rather than composed because our file URLs carry a storage-generated path —
  * a model assembling one from the id produces a plausible dead link.
  */
-#[AgentTool(name: 'Get File Link', category: 'ecosystem')]
+#[AgentTool(name: 'Get File Link', category: 'ecosystem', readOnly: true)]
 class GetFileLinkTool extends Tool
 {
     use HasKanvasContext;

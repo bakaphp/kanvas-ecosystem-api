@@ -8,6 +8,8 @@ type Message {
     users_id: ID!
     message_types_id: ID!
     message: Mixed!
+    "agent (the AI), user (a teammate) or contact (the customer); null on rows older than the column."
+    sender_type: String
     reactions_count: Int
     comment_count: Int
     total_liked: Int

@@ -147,10 +147,12 @@ services, and none of them failing is a reason to leave the person contactable.
 |---|---|---|
 | Default | the person's `uuid` | Every note the backend writes about the person (`RecordPeopleNoteAction`): AI changes, opt-outs, classification, CRM and HubSpot sync, agent notes. Same as a lead's default channel (`Guild\Concerns\HasDefaultChannel`). |
 | Notes | `people-notes-{id}` | What a rep types (`addMessageToPeopleChannel`). |
-| Conversation | `people-channel-{id}` | Messages with the customer. Replayed to the LLM as agent history, so a note must never land here. |
+| Conversation | `people-channel-{id}` | Messages with the customer. Replayed to the LLM as agent history, so a note must never land here. Also every action sent on a lead of theirs, or sent to them as a co-buyer: the lead's own message, attached without becoming the last message (`AttachLeadActionToPeopleChannelsAction`). |
 
-The default and Notes channels are created with the person (`PeopleObserver::created`). A person who
-predates the default channel gets it on the first note written.
+The default and Notes channels are created with the person (`PeopleObserver::created`), and so is
+their AI Assist channel where AI Assist is on (`CreatePeopleSocialChannelsAction`, the same call the
+contact and lead observers make). A person who predates the default channel gets it on the first note
+written.
 
 Agent history is every message linked to the person, whatever channel it is on, so a note is kept out
 of a customer-facing agent's history by its channel: `Channel::isInternalChannel()` counts a person's

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "44d1941d129185d415ff95bc89133aeb",
+    "content-hash": "ab2e3ec776795851dc09dc844cebfe6f",
     "packages": [
         {
             "name": "algolia/algoliasearch-client-php",
@@ -2272,16 +2272,16 @@
         },
         {
             "name": "google/apiclient-services",
-            "version": "v0.469.0",
+            "version": "v0.470.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/googleapis/google-api-php-client-services.git",
-                "reference": "fa929c6e1cc6a546904c743080b7f1f9c8347c97"
+                "reference": "edf6a851488cf259c7fc95a0a670c34eb9612a59"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/googleapis/google-api-php-client-services/zipball/fa929c6e1cc6a546904c743080b7f1f9c8347c97",
-                "reference": "fa929c6e1cc6a546904c743080b7f1f9c8347c97",
+                "url": "https://api.github.com/repos/googleapis/google-api-php-client-services/zipball/edf6a851488cf259c7fc95a0a670c34eb9612a59",
+                "reference": "edf6a851488cf259c7fc95a0a670c34eb9612a59",
                 "shasum": ""
             },
             "require": {
@@ -2310,9 +2310,9 @@
             ],
             "support": {
                 "issues": "https://github.com/googleapis/google-api-php-client-services/issues",
-                "source": "https://github.com/googleapis/google-api-php-client-services/tree/v0.469.0"
+                "source": "https://github.com/googleapis/google-api-php-client-services/tree/v0.470.0"
             },
-            "time": "2026-12-11T03:24:34+00:00"
+            "time": "2026-12-14T01:12:35+00:00"
         },
         {
             "name": "google/auth",
@@ -13274,16 +13274,16 @@
         },
         {
             "name": "symfony/cache",
-            "version": "v8.2.1",
+            "version": "v8.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/cache.git",
-                "reference": "cee89046c0d467179c0fac3dc262d24ba72adfc2"
+                "reference": "b3c064744fc37fd6f72f362efaec96005f944cf1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/cache/zipball/cee89046c0d467179c0fac3dc262d24ba72adfc2",
-                "reference": "cee89046c0d467179c0fac3dc262d24ba72adfc2",
+                "url": "https://api.github.com/repos/symfony/cache/zipball/b3c064744fc37fd6f72f362efaec96005f944cf1",
+                "reference": "b3c064744fc37fd6f72f362efaec96005f944cf1",
                 "shasum": ""
             },
             "require": {
@@ -13355,7 +13355,7 @@
                 "psr6"
             ],
             "support": {
-                "source": "https://github.com/symfony/cache/tree/v8.2.1"
+                "source": "https://github.com/symfony/cache/tree/v8.2.2"
             },
             "funding": [
                 {
@@ -13375,7 +13375,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-10T11:05:09+00:00"
+            "time": "2026-12-16T07:35:04+00:00"
         },
         {
             "name": "symfony/cache-contracts",
@@ -14025,16 +14025,16 @@
         },
         {
             "name": "symfony/expression-language",
-            "version": "v8.2.1",
+            "version": "v8.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/expression-language.git",
-                "reference": "74b50338bb8c8bf6399eccd60990d758541a9efb"
+                "reference": "0c8950e40c2289fcf351a1b06af10dbc55daf194"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/expression-language/zipball/74b50338bb8c8bf6399eccd60990d758541a9efb",
-                "reference": "74b50338bb8c8bf6399eccd60990d758541a9efb",
+                "url": "https://api.github.com/repos/symfony/expression-language/zipball/0c8950e40c2289fcf351a1b06af10dbc55daf194",
+                "reference": "0c8950e40c2289fcf351a1b06af10dbc55daf194",
                 "shasum": ""
             },
             "require": {
@@ -14069,7 +14069,7 @@
             "description": "Provides an engine that can compile and evaluate expressions",
             "homepage": "https://symfony.com",
             "support": {
-                "source": "https://github.com/symfony/expression-language/tree/v8.2.1"
+                "source": "https://github.com/symfony/expression-language/tree/v8.2.2"
             },
             "funding": [
                 {
@@ -14089,7 +14089,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-10T08:24:23+00:00"
+            "time": "2026-12-15T18:50:07+00:00"
         },
         {
             "name": "symfony/filesystem",
@@ -14232,16 +14232,16 @@
         },
         {
             "name": "symfony/html-sanitizer",
-            "version": "v8.2.1",
+            "version": "v8.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/html-sanitizer.git",
-                "reference": "0476ee099b84b62dfe8feddb987cff04784a93f0"
+                "reference": "722b1c3e63315e10e33e7a893936642a0bf88f87"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/html-sanitizer/zipball/0476ee099b84b62dfe8feddb987cff04784a93f0",
-                "reference": "0476ee099b84b62dfe8feddb987cff04784a93f0",
+                "url": "https://api.github.com/repos/symfony/html-sanitizer/zipball/722b1c3e63315e10e33e7a893936642a0bf88f87",
+                "reference": "722b1c3e63315e10e33e7a893936642a0bf88f87",
                 "shasum": ""
             },
             "require": {
@@ -14288,7 +14288,7 @@
                 "sanitizer"
             ],
             "support": {
-                "source": "https://github.com/symfony/html-sanitizer/tree/v8.2.1"
+                "source": "https://github.com/symfony/html-sanitizer/tree/v8.2.2"
             },
             "funding": [
                 {
@@ -14308,7 +14308,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-12-10T11:05:09+00:00"
+            "time": "2026-12-15T18:50:07+00:00"
         },
         {
             "name": "symfony/http-client",
@@ -17340,16 +17340,16 @@
         },
         {
             "name": "symfony/var-exporter",
-            "version": "v8.2.0",
+            "version": "v8.2.2",
             "source": {
                 "type": "git",
                 "url": "https://github.com/symfony/var-exporter.git",
-                "reference": "928c131f248af2221532d33c389d06b4575e9b38"
+                "reference": "c92a25ec1bd1533bf3459ef1f7e20453c61f903a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/symfony/var-exporter/zipball/928c131f248af2221532d33c389d06b4575e9b38",
-                "reference": "928c131f248af2221532d33c389d06b4575e9b38",
+                "url": "https://api.github.com/repos/symfony/var-exporter/zipball/c92a25ec1bd1533bf3459ef1f7e20453c61f903a",
+                "reference": "c92a25ec1bd1533bf3459ef1f7e20453c61f903a",
                 "shasum": ""
             },
             "require": {
@@ -17399,7 +17399,7 @@
                 "serialize"
             ],
             "support": {
-                "source": "https://github.com/symfony/var-exporter/tree/v8.2.0"
+                "source": "https://github.com/symfony/var-exporter/tree/v8.2.2"
             },
             "funding": [
                 {
@@ -17419,7 +17419,7 @@
                     "type": "tidelift"
                 }
             ],
-            "time": "2026-10-22T14:35:59+00:00"
+            "time": "2026-12-14T16:36:20+00:00"
         },
         {
             "name": "symfony/yaml",

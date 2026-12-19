@@ -22,6 +22,9 @@ use Kanvas\Users\Models\UsersAssociatedCompanies;
  */
 class CustomerPoClientResolver
 {
+    private const int MIN_NAME_LENGTH = 4;
+    private const int MAX_SIMILAR_NAMES = 3;
+
     /** @var array<string, Collection<int, Organization>> */
     private array $organizationsOfPeople = [];
 
@@ -37,6 +40,33 @@ class CustomerPoClientResolver
         $name = Str::lowerTrim($po->buyerName ?? $po->shipTo['name'] ?? '');
 
         return $this->amongClients($emails, $name) ?? $this->amongOtherCustomers($emails, $name);
+    }
+
+    /**
+     * Customers whose name contains the PO's name or is contained in it, for a person to choose from when
+     * nobody matched exactly.
+     *
+     * @return list<string>
+     */
+    public function similarNames(ParsedCustomerPo $po): array
+    {
+        $name = Str::lowerTrim($po->buyerName ?? $po->shipTo['name'] ?? '');
+
+        if (mb_strlen($name) < self::MIN_NAME_LENGTH) {
+            return [];
+        }
+
+        return $this->customers()
+            ->whereRaw('CHAR_LENGTH(TRIM(name)) >= ?', [self::MIN_NAME_LENGTH])
+            ->where(
+                fn (Builder $query) => $query
+                    ->whereRaw('LOCATE(LOWER(TRIM(name)), ?) > 0', [$name])
+                    ->orWhereRaw('LOCATE(?, LOWER(name)) > 0', [$name])
+            )
+            ->limit(self::MAX_SIMILAR_NAMES)
+            ->pluck('name')
+            ->map(fn (mixed $similar): string => (string) $similar)
+            ->all();
     }
 
     /**

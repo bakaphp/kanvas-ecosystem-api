@@ -8,7 +8,7 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Commerce\Concerns\ResolvesShopperCart;
 use NeuronAI\Tools\Tool;
 
-#[AgentTool(name: 'View Cart', category: 'commerce')]
+#[AgentTool(name: 'View Cart', category: 'commerce', readOnly: true)]
 class ViewCartTool extends Tool
 {
     use ResolvesShopperCart;

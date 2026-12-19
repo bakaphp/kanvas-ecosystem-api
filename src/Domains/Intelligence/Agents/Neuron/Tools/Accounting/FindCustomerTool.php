@@ -19,7 +19,7 @@ use Override;
  * Resolves a customer name to matching Guild organizations. Matching is suffix-normalized + substring,
  * so it returns candidates to disambiguate rather than a single guess.
  */
-#[AgentTool(name: 'Find Customer', category: 'accounting')]
+#[AgentTool(name: 'Find Customer', category: 'accounting', readOnly: true)]
 class FindCustomerTool extends Tool
 {
     use HasKanvasContext;

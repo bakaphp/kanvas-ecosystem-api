@@ -66,6 +66,9 @@ jobs:
       AWS_DEFAULT_REGION_CICD: ${{ secrets.AWS_DEFAULT_REGION_CICD }}
       AWS_BUCKET_CICD: ${{ secrets.AWS_BUCKET_CICD }}
       AWS_URL: ${{ secrets.AWS_URL }}
+      # Every request in a suite comes from one test user, and the Event suite runs in one process: at
+      # the production 250/min it outruns the GraphQL limiter and setUp gets 429 Too Many Attempts.
+      API_RATE_LIMIT_MAX_ATTEMPTS: 100000
       MODEL_CACHE_STORE: model
       MODEL_CACHE_ENABLED: false
       LIGHTHOUSE_CACHE_ENABLE: true

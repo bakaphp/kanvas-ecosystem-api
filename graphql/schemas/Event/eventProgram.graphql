@@ -1,0 +1,155 @@
+type EventProgram {
+    id: ID!
+    uuid: String!
+    name: String!
+    slug: String!
+    color: String
+    is_active: Boolean!
+    "How many of its events complete the program; null means all of them"
+    required_count: Int
+    events_required: Int! @method(name: "requiredCount")
+    price: Float
+    currency: Currency @belongsTo(relation: "currency")
+    start_date: Date
+    end_date: Date
+    user: User! @belongsTo(relation: "user")
+    company: Company! @belongsTo(relation: "company")
+    events: [Event!]! @belongsToMany(relation: "events")
+    progress(
+        where: _
+            @whereConditions(
+                columns: ["people_id", "registered_count", "completes_on"]
+            )
+        orderBy: _ @orderBy(columns: ["id", "registered_count", "completes_on"])
+    ): [EventProgramProgress!]!
+        @hasMany(relation: "progress", type: PAGINATOR, defaultCount: 25)
+    created_at: DateTime
+    updated_at: DateTime
+}
+
+"One person's position in one program, derived from their registrations"
+type EventProgramProgress {
+    id: ID!
+    program: EventProgram! @belongsTo(relation: "program")
+    "Null when the person was deleted and still holds registrations"
+    people: People @belongsTo(relation: "people")
+    "Events of the program the person is registered for, past or upcoming"
+    registered_count: Int!
+    required_count: Int!
+        @with(relation: "program")
+        @method(name: "requiredCount")
+    pending_count: Int! @with(relation: "program") @method(name: "pendingCount")
+    "The day the last required event ends; in the future while that event has not happened yet"
+    completes_on: Date
+    is_completed: Boolean! @method(name: "isCompleted")
+    taken_events: [Event!]!
+        @with(relation: "program.events")
+        @method(name: "takenEvents")
+    scheduled_events: [Event!]!
+        @with(relation: "program.events")
+        @method(name: "scheduledEvents")
+    pending_events: [Event!]!
+        @with(relation: "program.events")
+        @method(name: "pendingEvents")
+    updated_at: DateTime
+}
+
+input EventProgramInput {
+    name: String!
+    color: String
+    is_active: Boolean
+    required_count: Int
+    price: Float
+    currency_id: ID
+    start_date: Date
+    end_date: Date
+    "In display order"
+    event_ids: [ID!]
+}
+
+input EventProgramUpdateInput {
+    name: String
+    color: String
+    is_active: Boolean
+    "Send null to go back to requiring every event"
+    required_count: Int
+    price: Float
+    currency_id: ID
+    start_date: Date
+    end_date: Date
+    "Replaces the program's events when sent"
+    event_ids: [ID!]
+}
+
+extend type Mutation @guard {
+    createEventProgram(input: EventProgramInput!): EventProgram!
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@create"
+        )
+    updateEventProgram(id: ID!, input: EventProgramUpdateInput!): EventProgram!
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@update"
+        )
+    deleteEventProgram(id: ID!): Boolean!
+        @field(
+            resolver: "App\\GraphQL\\Event\\Mutations\\Programs\\ProgramMutation@delete"
+        )
+}
+
+extend type Query @guard {
+    eventPrograms(
+        where: _
+            @whereConditions(
+                columns: [
+                    "id"
+                    "uuid"
+                    "name"
+                    "slug"
+                    "is_active"
+                    "start_date"
+                    "end_date"
+                ]
+            )
+        orderBy: _
+            @orderBy(
+                columns: [
+                    "id"
+                    "name"
+                    "start_date"
+                    "created_at"
+                    "updated_at"
+                ]
+            )
+    ): [EventProgram!]!
+        @paginate(
+            model: "Kanvas\\Event\\Programs\\Models\\Program"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+    eventProgramProgress(
+        where: _
+            @whereConditions(
+                columns: [
+                    "id"
+                    "program_id"
+                    "people_id"
+                    "registered_count"
+                    "completes_on"
+                ]
+            )
+        orderBy: _
+            @orderBy(
+                columns: [
+                    "id"
+                    "registered_count"
+                    "completes_on"
+                    "updated_at"
+                ]
+            )
+    ): [EventProgramProgress!]!
+        @paginate(
+            model: "Kanvas\\Event\\Programs\\Models\\ProgramProgress"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+}

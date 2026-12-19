@@ -29,6 +29,7 @@ type Event {
             builder: "App\\GraphQL\\Event\\Builders\\Events\\EventVersionBuilder@getEventVersion"
         )
     resources: [EventResource!]! @hasMany(relation: "resources")
+    programs: [EventProgram!]! @belongsToMany(relation: "programs")
     created_at: DateTime
     updated_at: DateTime
     files: [Filesystem!]!
@@ -450,7 +451,6 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Event\\Mutations\\Booking\\ResourceBookingMutation@delete"
         )
-
 }
 
 extend type Query @guard {

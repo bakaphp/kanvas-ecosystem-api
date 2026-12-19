@@ -12,21 +12,25 @@ use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class TaskListItemBuilder
 {
+    /**
+     * whereHas, not a join: the client's `where`/`orderBy` columns (id, name, weight, ...) arrive
+     * unqualified, and a join makes them ambiguous against company_task_list.
+     */
     public function getItems(
         mixed $root,
         array $args,
         GraphQLContext $context,
         ResolveInfo $resolveInfo
     ): Builder {
-        $user = auth()->user();
-        $company = $user->getCurrentCompany();
+        $company = auth()->user()->getCurrentCompany();
         $app = app(Apps::class);
 
-        return TaskListItem::query()
-            ->join('company_task_list', 'company_task_list_items.task_list_id', '=', 'company_task_list.id')
-            ->where('company_task_list.companies_id', $company->getId())
-            ->where('company_task_list.apps_id', $app->getId())
-            ->where('company_task_list.is_deleted', 0)
-            ->select('company_task_list_items.*');
+        return TaskListItem::query()->whereHas(
+            'task',
+            fn (Builder $query) => $query
+                ->where('companies_id', $company->getId())
+                ->where('apps_id', $app->getId())
+                ->where('is_deleted', 0)
+        );
     }
 }

@@ -6,6 +6,7 @@ namespace Kanvas\Workflow\Integrations\Actions;
 
 use Baka\Contracts\BaseIntegration;
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Workflow\Enums\StatusEnum;
@@ -29,6 +30,22 @@ class CreateIntegrationCompanyAction
      * app, and taking it over would hand one app another app's integration.
      */
     public function execute(): IntegrationsCompanyModel
+    {
+        $identity = implode('-', [
+            $this->dto->app->getId(),
+            $this->dto->company->getId(),
+            $this->dto->integration->getId(),
+            $this->dto->region->getId(),
+        ]);
+
+        // Two runs at once (onboarding twice) both miss the row; the loser's createOrFirst re-read
+        // happens inside its transaction's snapshot, cannot see the winner's row, and rethrows the
+        // unique violation. One at a time, the second run's transaction starts after the first commits.
+        return Cache::lock('integration-company:' . $identity, 30)
+            ->block(35, fn (): IntegrationsCompanyModel => $this->createInTransaction());
+    }
+
+    private function createInTransaction(): IntegrationsCompanyModel
     {
         return DB::connection('workflow')->transaction(function (): IntegrationsCompanyModel {
             $integrationCompany = IntegrationsCompanyModel::firstOrCreate([

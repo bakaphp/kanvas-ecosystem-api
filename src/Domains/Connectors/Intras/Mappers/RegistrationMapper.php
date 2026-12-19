@@ -33,7 +33,7 @@ class RegistrationMapper
      * the time half made every already-imported registration look changed on every run, and a
      * zero date is not a date.
      */
-    public static function invoiceDate(mixed $value): ?string
+    public static function dateOrNull(mixed $value): ?string
     {
         $date = substr(trim((string) ($value ?? '')), 0, 10);
 
@@ -65,7 +65,7 @@ class RegistrationMapper
         return [
             'ticket_price' => $row->investment ?? 0,
             'discount' => $row->discount ?? 0,
-            'invoice_date' => self::invoiceDate($row->invoice_date ?? null),
+            'invoice_date' => self::dateOrNull($row->invoice_date ?? null),
             'metadata' => array_filter([
                 'reserved_tickets' => $row->reserved_tickets ?? null,
                 'amount_covered_by_company' => $row->amount_covered_by_company ?? null,

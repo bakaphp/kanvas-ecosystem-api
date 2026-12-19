@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\AIAssistAgentResponderAction;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
@@ -110,6 +111,18 @@ final class EntityRollupAudienceTest extends TestCase
 
         $this->assertSame(['user | Do you have it in blue?'], $this->read($lead));
         $this->assertCount(3, $this->read($lead, includeInternal: true));
+    }
+
+    public function testAnActionFiledInThePersonsConversationStaysInTheCustomerConversation(): void
+    {
+        Queue::fake();
+        $lead = $this->makeLead();
+
+        $action = $this->customerSays($lead, 'Get Docs', 'get-docs');
+        $lead->addToDefaultChannel($action);
+        new PeopleChannelService()->placeOnPersonChannel($action, $lead->people);
+
+        $this->assertSame(['user | Get Docs'], $this->read($lead));
     }
 
     public function testATeammatesChatWithAnInternalAgentIsNotACustomerConversation(): void

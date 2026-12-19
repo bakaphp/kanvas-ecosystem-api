@@ -16,7 +16,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'Check Coding Job Status', category: 'coding')]
+#[AgentTool(name: 'Check Coding Job Status', category: 'coding', readOnly: true)]
 class CheckCodingJobStatusTool extends Tool
 {
     use ResolvesTaskForTool;

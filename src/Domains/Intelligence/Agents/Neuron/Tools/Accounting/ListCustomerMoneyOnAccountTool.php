@@ -16,7 +16,7 @@ use NeuronAI\Tools\ToolProperty;
 use NeuronAI\Tools\TrackByInputs;
 use Override;
 
-#[AgentTool(name: 'List Customer Money On Account', category: 'accounting')]
+#[AgentTool(name: 'List Customer Money On Account', category: 'accounting', readOnly: true)]
 class ListCustomerMoneyOnAccountTool extends Tool
 {
     use ReportsToolOutcome;

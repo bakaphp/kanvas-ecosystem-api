@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Services;
 
+use DateTimeInterface;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
@@ -45,6 +46,14 @@ class PeopleChannelService
         return new CreateChannelAction($dto)->execute();
     }
 
+    public function findForPeople(People $people): ?Channel
+    {
+        return $people->socialChannels()
+            ->where('slug', $this->slugFor($people))
+            ->oldest('id')
+            ->first();
+    }
+
     public function attachMessageToPeopleChannel(
         Message $message,
         People $people,
@@ -61,14 +70,20 @@ class PeopleChannelService
      * On the person's channel and nothing else: the message gets no link to the person, so a message
      * that is about something else (a lead's timeline event, shared by every person on the lead)
      * keeps the one link it was given.
+     *
+     * @return bool false when the message was on the channel already
      */
-    public function placeOnPersonChannel(Message $message, People $people): void
-    {
-        $this->placeOnChannel(
+    public function placeOnPersonChannel(
+        Message $message,
+        People $people,
+        ?DateTimeInterface $attachedAt = null
+    ): bool {
+        return $this->placeOnChannel(
             $message,
             $people,
             $message->app,
-            $message->company
+            $message->company,
+            attachedAt: $attachedAt
         );
     }
 
@@ -78,11 +93,16 @@ class PeopleChannelService
         Apps $app,
         Companies $company,
         ?Users $user = null,
-    ): void {
+        ?DateTimeInterface $attachedAt = null,
+    ): bool {
         $channel = $this->findOrCreateForPeople($people, $app, $company, $user);
         $owner = $this->resolveOwnerUser($people, $company, $user);
 
-        $channel->attachMessage($message, (int) ($message->users_id ?? $owner->getId()));
+        return $channel->attachMessage(
+            $message,
+            (int) ($message->users_id ?? $owner->getId()),
+            $attachedAt
+        );
     }
 
     /**

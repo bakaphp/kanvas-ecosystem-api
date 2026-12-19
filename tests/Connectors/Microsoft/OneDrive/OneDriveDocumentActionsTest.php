@@ -16,11 +16,21 @@ use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveDocumentTypeEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Enums\OneDriveErrorReasonEnum;
 use Kanvas\Connectors\Microsoft\OneDrive\Exceptions\OneDriveException;
 use Kanvas\Connectors\Microsoft\OneDrive\OneDriveClient;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AttachmentBudgetService;
+use Kanvas\Intelligence\Agents\Services\AttachmentDescriptionService;
+use NeuronAI\Chat\Messages\ContentBlocks\FileContent;
+use NeuronAI\Chat\Messages\Message;
+use NeuronAI\Providers\ProviderResponse;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\TestCase;
+use Tests\Traits\BuildsDocumentFixtures;
 
 class OneDriveDocumentActionsTest extends TestCase
 {
+    use BuildsDocumentFixtures;
+
     private function client(): OneDriveClient
     {
         return new OneDriveClient('token');
@@ -82,6 +92,134 @@ class OneDriveDocumentActionsTest extends TestCase
         $this->assertSame('text', $result['type']);
         $this->assertSame(20000, mb_strlen($result['text']));
         $this->assertTrue($result['truncated']);
+    }
+
+    public function test_read_pdf_returns_text(): void
+    {
+        $this->fakeFile('contrato.pdf', $this->pdfBytes('Contrato de servicio'));
+
+        $result = new ReadOneDriveDocumentAction($this->client(), '/contrato.pdf')->execute();
+
+        $this->assertSame('pdf', $result['type']);
+        $this->assertStringContainsString('Contrato de servicio', $result['text']);
+    }
+
+    public function test_read_powerpoint_returns_slide_text(): void
+    {
+        $this->fakeFile('deck.pptx', $this->pptxBytes([1 => ['Agenda'], 2 => ['Resultados']]));
+
+        $result = new ReadOneDriveDocumentAction($this->client(), '/deck.pptx')->execute();
+
+        $this->assertSame('pptx', $result['type']);
+        $this->assertSame("# Slide 1\nAgenda\n# Slide 2\nResultados", $result['text']);
+    }
+
+    #[DataProvider('unreadablePdfs')]
+    public function test_a_pdf_with_no_text_says_so_instead_of_returning_nothing(string $bytes): void
+    {
+        $this->fakeFile('scan.pdf', $bytes);
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::UNSUPPORTED_TYPE,
+            fn () => new ReadOneDriveDocumentAction($this->client(), '/scan.pdf')->execute()
+        );
+    }
+
+    public static function unreadablePdfs(): array
+    {
+        return [
+            'damaged' => ['%PDF-1.4 truncated before any xref'],
+            'no text layer' => [self::pdfBytes('')],
+        ];
+    }
+
+    public function test_a_scanned_pdf_is_read_by_the_model_from_its_page_images(): void
+    {
+        $this->fakeFile('scan.pdf', self::pdfBytes(''));
+        $this->fakeDescriber("# Page 1\nFactura 0042");
+
+        $result = new ReadOneDriveDocumentAction($this->client(), '/scan.pdf', agent: new Agent())->execute();
+
+        $this->assertSame("# Page 1\nFactura 0042", $result['text']);
+        $this->assertStringContainsString('page images', $result['note']);
+
+        $blocks = FakeNeuronProvider::$lastMessages[0]->getContentBlocks();
+        $file = collect($blocks)->first(fn ($block) => $block instanceof FileContent);
+        $this->assertSame('application/pdf', $file?->mediaType);
+    }
+
+    public function test_a_scan_the_model_cannot_read_is_still_an_error(): void
+    {
+        $this->fakeFile('scan.pdf', self::pdfBytes(''));
+        $this->fakeDescriber('');
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::UNSUPPORTED_TYPE,
+            fn () => new ReadOneDriveDocumentAction($this->client(), '/scan.pdf', agent: new Agent())->execute()
+        );
+    }
+
+    public function test_a_scan_past_the_turn_budget_never_reaches_the_model(): void
+    {
+        $this->fakeFile('scan.pdf', self::pdfBytes('') . str_repeat(' ', AttachmentBudgetService::MAX_TURN_BYTES));
+        FakeNeuronProvider::$lastMessages = [];
+        $this->fakeDescriber('should not be asked');
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::UNSUPPORTED_TYPE,
+            fn () => new ReadOneDriveDocumentAction($this->client(), '/scan.pdf', agent: new Agent())->execute()
+        );
+        $this->assertSame([], FakeNeuronProvider::$lastMessages);
+    }
+
+    public function test_a_pdf_with_text_never_reaches_the_model(): void
+    {
+        $this->fakeFile('contrato.pdf', self::pdfBytes('Contrato de servicio'));
+        FakeNeuronProvider::$lastMessages = [];
+        $this->fakeDescriber('should not be asked');
+
+        $result = new ReadOneDriveDocumentAction($this->client(), '/contrato.pdf', agent: new Agent())->execute();
+
+        $this->assertStringContainsString('Contrato de servicio', $result['text']);
+        $this->assertArrayNotHasKey('note', $result);
+        $this->assertSame([], FakeNeuronProvider::$lastMessages);
+    }
+
+    public function test_a_transcription_cut_at_the_output_limit_is_marked_not_passed_off_as_whole(): void
+    {
+        $this->fakeFile('scan.pdf', self::pdfBytes(''));
+        $this->fakeDescriber(new class ("# Page 1\nFactura 0042") extends FakeNeuronProvider {
+            public function chat(Message ...$messages): ProviderResponse
+            {
+                $response = parent::chat(...$messages);
+                $response->message()->setStopReason('MAX_TOKENS');
+
+                return $response;
+            }
+        });
+
+        $result = new ReadOneDriveDocumentAction($this->client(), '/scan.pdf', agent: new Agent())->execute();
+
+        $this->assertStringStartsWith("# Page 1\nFactura 0042", $result['text']);
+        $this->assertStringEndsWith('[truncated: the model stopped before the end of the document]', $result['text']);
+    }
+
+    private function fakeDescriber(string|FakeNeuronProvider $answer): void
+    {
+        $provider = $answer instanceof FakeNeuronProvider ? $answer : new FakeNeuronProvider($answer);
+        $this->app->instance(AttachmentDescriptionService::DESCRIPTION_PROVIDER_BINDING, $provider);
+        $this->app->instance(AttachmentDescriptionService::AUDIO_PROVIDER_BINDING, $provider);
+    }
+
+    public function test_legacy_powerpoint_is_refused_before_download(): void
+    {
+        Http::fake(['*' => Http::response($this->meta('deck.ppt'), 200)]);
+
+        $this->assertReason(
+            OneDriveErrorReasonEnum::UNSUPPORTED_TYPE,
+            fn () => new ReadOneDriveDocumentAction($this->client(), '/deck.ppt')->execute()
+        );
+        Http::assertSentCount(1);
     }
 
     public function test_edit_word_downloads_edits_and_replaces_with_etag(): void

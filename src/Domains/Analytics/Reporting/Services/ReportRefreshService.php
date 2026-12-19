@@ -5,9 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Analytics\Reporting\Services;
 
 use Baka\Contracts\AppInterface;
+use Carbon\CarbonInterface;
 use Illuminate\Database\ConnectionInterface;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
+use Kanvas\Analytics\Reporting\Contracts\WindowedReportInterface;
 use Kanvas\Analytics\Reporting\DataTransferObject\ReportColumn;
 use Kanvas\Companies\Models\Companies;
 
@@ -43,6 +47,56 @@ class ReportRefreshService
         Companies $company,
         ?array $ids = null
     ): int {
+        return $this->write(
+            $definition,
+            $app,
+            $company,
+            $definition->rowsFor($app, $company, $ids)
+        );
+    }
+
+    /**
+     * @return int rows written
+     */
+    public function refreshSince(
+        WindowedReportInterface $definition,
+        AppInterface $app,
+        Companies $company,
+        CarbonInterface $since
+    ): int {
+        return $this->write(
+            $definition,
+            $app,
+            $company,
+            $definition->rowsSince($app, $company, $since)
+        );
+    }
+
+    /**
+     * A table nothing happened on keeps its old `refreshed_at` values, so the rows cannot say how
+     * current they are. The run that checked says it here.
+     */
+    public function markFilled(RefreshableReportInterface $definition, AppInterface $app, Companies $company): void
+    {
+        Cache::forever($this->filledKey($definition, $app, $company), Carbon::now()->toIso8601String());
+    }
+
+    public function filledAt(RefreshableReportInterface $definition, AppInterface $app, Companies $company): ?Carbon
+    {
+        $at = Cache::get($this->filledKey($definition, $app, $company));
+
+        return $at !== null ? Carbon::parse((string) $at) : null;
+    }
+
+    /**
+     * @param iterable<array<string, mixed>> $rows
+     */
+    protected function write(
+        RefreshableReportInterface $definition,
+        AppInterface $app,
+        Companies $company,
+        iterable $rows
+    ): int {
         $table = $this->schema->tableFor($definition, $app->getId());
         $columns = $this->writableColumns($definition);
         $now = date('Y-m-d H:i:s');
@@ -50,7 +104,7 @@ class ReportRefreshService
         $written = 0;
         $batch = [];
 
-        foreach ($definition->rowsFor($app, $company, $ids) as $row) {
+        foreach ($rows as $row) {
             $batch[] = $this->normalise($row, $columns, $definition, $company, $now);
 
             if (count($batch) >= self::CHUNK) {
@@ -64,6 +118,14 @@ class ReportRefreshService
         }
 
         return $written;
+    }
+
+    protected function filledKey(
+        RefreshableReportInterface $definition,
+        AppInterface $app,
+        Companies $company
+    ): string {
+        return 'reporting:filled:' . $this->schema->tableFor($definition, $app->getId()) . ':' . $company->getId();
     }
 
     /**

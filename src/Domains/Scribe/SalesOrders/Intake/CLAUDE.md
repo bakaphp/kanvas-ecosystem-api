@@ -38,6 +38,7 @@ Who the PO is from is read off the email printed on it, then the sender's, then 
 - **Only one answer counts.** A person on file for two organizations names neither, and the PO waits.
 - **The name is an exact match** (case and outer spaces aside): "The Corner Shop" does not find "Corner Shop".
   Loosening it is not decided (Max, 2026-12-03); a near name can pick the wrong customer.
+  A near name is only listed in the waiting message (`similarNames()`: "Similar customers: …"), never picked.
 - A PO sent by one of the customer's people came from the client, so its authorized signer is ticked.
 
 The customer is the client's **Organization** on the seller's books, linked to its company through
@@ -56,6 +57,9 @@ Customer item codes a person taught the intake are remembered on that Organizati
   - A spreadsheet or CSV skips the classifier and is read by the column map.
   - A spreadsheet (not CSV) header split over rows is folded into one first (`SplitHeaderRows`: "ORDER QTY"). A row with a "no value" marker (TBD, N/A, #VALUE!), an item code or a "Label:" cell is never a header label, and the row next to the data must label a numeric column, so a doubtful stack is left unfolded.
   - A skip pattern never drops a row that has an item code (UPC, SKU or the client's code) and a quantity.
+  - Any other file reaches the document agent only when its format is in
+    `CustomerPoParser::TEXT_DOCUMENT_FORMATS`. Intake owns that list: a format `FileTextExtractor` learns
+    to read (a slide deck) does not become a way to register an order.
   - A document that is not a `customer_po` is refused, never filed as a bill.
   - An email with nothing attached is the PO text (`ReceiveCustomerPoTextJob`).
 - **Agents.**
@@ -132,6 +136,8 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
   for this client before, settles it without asking.
 - an unreadable line (`line_N_unreadable`)
 - a price asked that differs from ours (`line_N_unit_price`)
+- a product with no price in the catalog for this client (`line_N_no_price`): a price answer never settles it, so
+  no line is billed at zero without a person saying so.
 - a quantity that needs a person (`line_N_quantity`): a pack size it had to assume, or a quantity that is not a
   multiple of the product's minimum order quantity. The difference says which.
 

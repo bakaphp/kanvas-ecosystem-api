@@ -18,6 +18,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\Connectors\Traits\HasThrowawayCompany;
 use Tests\TestCase;
+use Tests\Traits\BuildsDocumentFixtures;
 
 /**
  * The sample files keep the layout of real customer POs, with made-up prices: PO 3848 (pack-unit labels,
@@ -27,6 +28,7 @@ use Tests\TestCase;
 class CustomerPoParserTest extends TestCase
 {
     use DatabaseTransactions;
+    use BuildsDocumentFixtures;
     use HasThrowawayCompany;
 
     protected array $connectionsToTransact = ['mysql', 'ecosystem'];
@@ -258,6 +260,15 @@ CSV));
         $this->assertSame('CM100-S', $po->lines[0]->customerCode);
         $this->assertSame(6, $po->lines[0]->unitsStatedInLabel());
         $this->assertFalse($po->lines[1]->readable, 'A line with no quantity is never given one.');
+    }
+
+    public function testASlideDeckNeverReachesTheDocumentReader(): void
+    {
+        CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));
+
+        $po = $this->parser()->parseBytes(self::pptxBytes([1 => ['PO 3848', 'CM0-S x 2']]));
+
+        $this->assertFalse($po->isParsed());
     }
 
     public function testAPdfIsReadFromItsStoredFileNotFromBytes(): void

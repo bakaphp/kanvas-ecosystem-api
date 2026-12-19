@@ -15,6 +15,11 @@ return [
             'google_play_credentials_json' => env('GOOGLE_PLAY_CREDENTIALS'),
         ],
     ],
+    'ai_operations' => [
+        // The day the AI-booking stamp and handoff reasons were first recorded. Earlier ranges are
+        // reported as not recorded, never as zero. Set to the release date.
+        'recorded_from' => env('AI_OPERATIONS_RECORDED_FROM', '2026-12-15'),
+    ],
     'app_key' => [
         // Default for apps without the `app_key_enforce_user_match` setting. When off, a request carrying
         // an app key plus another user's token is allowed through. Temporary: public apps forward

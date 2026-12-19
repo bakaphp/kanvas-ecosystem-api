@@ -13,6 +13,7 @@ use Kanvas\Connectors\ElevenLabs\Webhooks\ProcessElevenLabsCalendarEventWebhookJ
 use Kanvas\Connectors\ElevenLabs\Webhooks\ProcessElevenLabsConversationInitiationWebhookJob;
 use Kanvas\Connectors\ElevenLabs\Webhooks\ProcessElevenLabsHandOffWebhookJob;
 use Kanvas\Connectors\ElevenLabs\Webhooks\ProcessElevenLabsTranscriptWebhookJob;
+use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
 use Kanvas\Guild\Customers\DataTransferObject\Contact;
@@ -397,6 +398,27 @@ class ProcessElevenLabsWebhookJobTest extends TestCase
     public function testCalendarEventWebhookUpdatesPeopleInfo(): void
     {
         $this->markTestSkipped('Requires Event domain defaults (Theme, EventType, EventCategory, etc.)');
+    }
+
+    public function testAVoiceBookingIsStampedAsBookedByAi(): void
+    {
+        $this->createTestLeadWithPhone();
+
+        $result = $this->dispatchJob(
+            ProcessElevenLabsCalendarEventWebhookJob::class,
+            [
+                'phone' => $this->testPhone,
+                'date' => '2027-05-03',
+                'start_time' => '10:00',
+                'end_time' => '10:30',
+            ]
+        );
+
+        $this->assertArrayHasKey('event_id', $result, json_encode($result));
+        $this->assertSame(
+            1,
+            Event::query()->whereKey($result['event_id'])->where('booked_by_ai', true)->count()
+        );
     }
 
     public function testCalendarEventWebhookRequiresPhone(): void

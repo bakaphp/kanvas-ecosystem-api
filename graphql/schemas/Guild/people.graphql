@@ -51,6 +51,8 @@ type People {
         @hasMany(relation: "employmentHistory")
     notes: SocialChannel @hasOne(relation: "notes")
     events: [Event!]! @morphToMany(relation: "events")
+    program_progress: [EventProgramProgress!]!
+        @hasMany(relation: "programProgress")
     channels: [SocialChannel!]! @hasMany(relation: "socialChannels")
     files: [Filesystem!]!
         @cacheRedis
@@ -131,7 +133,9 @@ type PeopleDuplicateGroup {
     sample_name: String!
     "The full People rows for member_ids."
     peoples: [People!]!
-        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMergeMutation@peoples")
+        @field(
+            resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMergeMutation@peoples"
+        )
 }
 
 type PeopleRelationship {
@@ -323,9 +327,7 @@ extend type Query @guard {
             resolver: "App\\GraphQL\\Guild\\Queries\\PeopleManagementQueries@getBySubscriptionType"
         )
 
-    findPeopleDuplicates(
-        max_groups: Int
-    ): [PeopleDuplicateGroup!]!
+    findPeopleDuplicates(max_groups: Int): [PeopleDuplicateGroup!]!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMergeMutation@findDuplicates"
         )
@@ -344,7 +346,10 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleFollowerMutation@unFollow"
         )
-    updatePeopleAiState(people_id: ID!, input: PeopleAiStateInput!): PeopleAiState!
+    updatePeopleAiState(
+        people_id: ID!
+        input: PeopleAiStateInput!
+    ): PeopleAiState!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleAiStateMutation@update"
         )
@@ -419,7 +424,9 @@ extend type Mutation @guard {
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleEmploymentHistoryMutation@delete"
         )
 
-    suggestPeopleClassification(title: String!): PeopleClassificationSuggestion!
+    suggestPeopleClassification(
+        title: String!
+    ): PeopleClassificationSuggestion!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleClassificationMutation@suggest"
         )
@@ -432,9 +439,7 @@ extend type Mutation @guard {
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMergeMutation@merge"
         )
-    detectPeopleDuplicates(
-        max_groups: Int
-    ): [PeopleDuplicateGroup!]!
+    detectPeopleDuplicates(max_groups: Int): [PeopleDuplicateGroup!]!
         @field(
             resolver: "App\\GraphQL\\Guild\\Mutations\\Peoples\\PeopleMergeMutation@detectDuplicates"
         )

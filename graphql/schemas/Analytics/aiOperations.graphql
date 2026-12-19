@@ -1,0 +1,381 @@
+"""
+Sales AI Performance dashboard. Every range is whole days (`from` 00:00 to `to` 23:59:59) on the
+company's clock, or on `timezone`.
+"""
+enum AttributionPopulation {
+    "Leads closed as sold in the range (by closed_at, stamped since 2026-10-23)."
+    SOLD
+    "Leads created in the range that are still open."
+    OPEN
+    "Every lead created in the range."
+    ALL
+}
+
+enum EngagementChannel {
+    ALL
+    SMS
+    EMAIL
+}
+
+"""
+A number the backend may not be able to produce yet. When `value` is null, `reason` says why; it is
+never a 0 standing in for "unknown". A value with a reason is a partial count (e.g. the range starts
+before the data was recorded).
+"""
+type AiMetric {
+    value: Int
+    reason: String
+}
+
+type AiRate {
+    "0..1"
+    value: Float
+    reason: String
+}
+
+type AiMoney {
+    value: Float
+    reason: String
+}
+
+type AttributionShare {
+    count: Int!
+    share: Float
+}
+
+type AttributionActionShare {
+    count: Int!
+    share: Float
+    shared_action: Int!
+    submitted_action: Int!
+}
+
+type AttributionTypeRow {
+    type: String!
+    leads: Int!
+    sold: Int!
+    assisted_by_ai: Int!
+    assisted_by_action: Int!
+}
+
+type AttributionOutcome {
+    leads: Int!
+    sold: Int!
+    sold_rate: Float
+}
+
+type AttributionOutcomes {
+    assisted_by_ai: AttributionOutcome!
+    not_assisted_by_ai: AttributionOutcome!
+    assisted_by_action: AttributionOutcome!
+    not_assisted_by_action: AttributionOutcome!
+    unassisted: AttributionOutcome!
+}
+
+type AttributionLeadRow {
+    lead: Lead!
+    created_at: Date
+    closed_at: Date
+    status: String
+    type: String
+    sold: Boolean!
+    assisted_by_ai: Boolean!
+    assisted_by_action: Boolean!
+    shared_action: Boolean!
+    submitted_action: Boolean!
+}
+
+type AssistedSalesAttribution {
+    population: AttributionPopulation!
+    leads: Int!
+    sold: Int!
+    assisted_by_ai: AttributionShare!
+    assisted_by_action: AttributionActionShare!
+    assisted_by_either: Int!
+    assisted_by_both: Int!
+    unassisted: Int!
+    by_type: [AttributionTypeRow!]!
+    "Null for SOLD (every lead in it is sold)."
+    outcomes: AttributionOutcomes
+    "One page of the population, oldest first by the population's date."
+    lead_rows: [AttributionLeadRow!]!
+    total_rows: Int!
+    "Set when the company has no lead status that reads as sold."
+    note: String
+}
+
+type EngagementRepRow {
+    user: User
+    name: String!
+    total_sent: Int!
+    ai_sent: Int!
+    rep_sent: Int!
+    replies: Int!
+    reply_rate: Float
+    median_response_seconds: Int
+    "Every lead event on the rep's calendar created in the range, AI-booked or not."
+    appointments: Int!
+}
+
+type EngagementTeamRow {
+    total_sent: Int!
+    ai_sent: Int!
+    rep_sent: Int!
+    replies: Int!
+    reply_rate: Float
+    median_response_seconds: Int
+    appointments: Int!
+    ai_share: Float
+    reps: Int!
+}
+
+type EngagementLeaderboard {
+    rows: [EngagementRepRow!]!
+    team: EngagementTeamRow!
+}
+
+type LeadHandoffRow {
+    lead: Lead!
+    handoff_type: String!
+    "The lead's first notification in the range."
+    handed_off_at: DateTime!
+    "Notification slots claimed for the lead, resends included. A send that failed after its claim still counts."
+    notifications_sent: Int!
+    "Recorded from 2026-12-15; null before, and null when the caller gave no reason code."
+    reason: String
+    summary: String
+    "Who the handoff was sent to. Recorded from 2026-12-15."
+    assigned_to: User
+}
+
+type LeadHandoffs {
+    "Distinct leads whose first handoff notification falls in the range. Resends add nothing."
+    total: Int!
+    by_type: [AnalyticsCategoryPoint!]!
+    rows: [LeadHandoffRow!]!
+}
+
+type AiCohortSplit {
+    total: Int!
+    new: Int!
+    existing: Int!
+}
+
+type AiMessagesSent {
+    "Accepted AI sends (messages) in the range on the leads in scope."
+    total: Int!
+    email: Int!
+    messaging: Int!
+    bounced: AiMetric!
+}
+
+type AiEmailDelivery {
+    sent: Int!
+    delivered: AiMetric!
+    opened: AiMetric!
+    bounced: AiMetric!
+    "delivered / sent with a delivery record"
+    delivery_rate: AiRate!
+    "opened / delivered"
+    open_rate: AiRate!
+}
+
+type AiEngagement {
+    "The worked cohort this engagement is measured against."
+    worked: Int!
+    engaged: Int!
+    "engaged / worked; null when nobody was worked."
+    rate: Float
+    during_hours: AiMetric!
+    after_hours: AiMetric!
+    email: Int!
+    messaging: Int!
+}
+
+type AiAppointments {
+    total: AiMetric!
+    during_hours: AiMetric!
+    after_hours: AiMetric!
+}
+
+type AiHandoffs {
+    total: Int!
+    by_type: [AnalyticsCategoryPoint!]!
+    phone_call_requests: AiMetric!
+    acquired_phone_numbers: AiMetric!
+    awaiting_sales_response: AiMetric!
+    worked: AiMetric!
+}
+
+type AiAssistedSales {
+    "Sold leads in the range the AI talked to during the lead's life."
+    count: Int!
+    gross: AiMoney!
+    note: String
+}
+
+type AiRepRow {
+    user: User
+    name: String!
+    leads_worked: Int!
+    ai_sent: Int!
+    rep_sent: Int!
+    replies: Int!
+    median_response_seconds: Int
+    handoffs: Int!
+    handoffs_worked: AiMetric!
+    handoffs_awaiting: AiMetric!
+    success_rate: AiRate!
+    ai_appointments: Int!
+}
+
+type AiSourceRow {
+    "Null is Unassigned (no source on the lead)."
+    source: LeadSource
+    name: String!
+    "Leads created in the range."
+    incoming: Int!
+    worked: Int!
+    engaged: Int!
+    handoffs: Int!
+    ai_appointments: Int!
+}
+
+type AiUnassigned {
+    "Worked leads with no owner."
+    unassigned_owner: Int!
+    "Worked leads with no source."
+    unassigned_source: Int!
+}
+
+type AiOperationsOverview {
+    from: Date!
+    to: Date!
+    timezone: String!
+    as_of: DateTime!
+    leads_worked: AiCohortSplit!
+    messages_sent: AiMessagesSent!
+    email_delivery: AiEmailDelivery!
+    new_leads_engaged: AiEngagement!
+    existing_leads_engaged: AiEngagement!
+    ai_appointments: AiAppointments!
+    handoffs: AiHandoffs!
+    assisted_sales: AiAssistedSales!
+    reps: [AiRepRow!]!
+    by_source: [AiSourceRow!]!
+    unassigned: AiUnassigned!
+    "Plain-language limits of this range's numbers."
+    caveats: [String!]!
+}
+
+enum AiOperationsMetric {
+    LEADS_WORKED
+    "Leads that received an AI send. Same leads as LEADS_WORKED; BOUNCED narrows to a bounced send."
+    MESSAGES_SENT
+    NEW_ENGAGED
+    EXISTING_ENGAGED
+    AI_APPOINTMENTS
+    HANDOFFS
+    ASSISTED_SALES
+}
+
+enum AiOperationsSegment {
+    NEW
+    EXISTING
+    BOUNCED
+    DURING_HOURS
+    AFTER_HOURS
+    EMAIL
+    MESSAGING
+    UNASSIGNED_OWNER
+    UNASSIGNED_SOURCE
+}
+
+type AiConversationMessage {
+    id: ID!
+    text: String
+    "email or messaging"
+    channel: String!
+    "agent, user or contact"
+    sender_type: String
+    created_at: DateTime!
+}
+
+type AiOperationsConversationRow {
+    lead: Lead!
+    owner: User
+    source: LeadSource
+    "The cohort's own moment for this lead (first AI send, first reply, booking, handoff, sale)."
+    activity_at: DateTime!
+    "The newest message on the lead, any sender."
+    last_message: AiConversationMessage
+}
+
+type AiOperationsConversationPage {
+    data: [AiOperationsConversationRow!]!
+    total: Int!
+    current_page: Int!
+    per_page: Int!
+    last_page: Int!
+}
+
+extend type Query @guardByAdmin {
+    assistedSalesAttribution(
+        from: Date!
+        to: Date!
+        timezone: String
+        population: AttributionPopulation = SOLD
+        lead_type_ids: [ID!]
+        first: Int = 25
+        page: Int = 1
+    ): AssistedSalesAttribution!
+        @field(resolver: "App\\GraphQL\\Analytics\\Queries\\AiOperationsQuery@attribution")
+
+    engagementLeaderboard(
+        from: Date!
+        to: Date!
+        timezone: String
+        channel: EngagementChannel = ALL
+    ): EngagementLeaderboard!
+        @field(resolver: "App\\GraphQL\\Analytics\\Queries\\AiOperationsQuery@leaderboard")
+
+    leadHandoffs(
+        from: Date!
+        to: Date!
+        timezone: String
+        "human, service or compliance_internal"
+        handoff_type: String
+        "The lead owner."
+        users_id: ID
+        source_id: ID
+        first: Int = 25
+        page: Int = 1
+    ): LeadHandoffs!
+        @field(resolver: "App\\GraphQL\\Analytics\\Queries\\AiOperationsQuery@handoffs")
+
+    "Every dashboard number in one call, in dashboard order. users_id is the lead owner."
+    aiOperationsOverview(
+        from: Date!
+        to: Date!
+        timezone: String
+        users_id: ID
+        source_id: ID
+    ): AiOperationsOverview!
+        @field(resolver: "App\\GraphQL\\Analytics\\Queries\\AiOperationsQuery@overview")
+
+    "The leads behind a dashboard number, newest activity first, with their last message."
+    aiOperationsConversations(
+        metric: AiOperationsMetric!
+        segment: AiOperationsSegment
+        from: Date!
+        to: Date!
+        timezone: String
+        users_id: ID
+        source_id: ID
+        "Lead title, or the person's name, email or phone."
+        search: String
+        first: Int = 15
+        page: Int = 1
+    ): AiOperationsConversationPage!
+        @field(resolver: "App\\GraphQL\\Analytics\\Queries\\AiOperationsQuery@conversations")
+}

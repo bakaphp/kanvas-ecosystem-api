@@ -36,6 +36,8 @@ class RescheduleCalendarEventToolTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected $connectionsToTransact = [null, 'crm', 'event'];
+
     public function setUp(): void
     {
         parent::setUp();
@@ -116,6 +118,35 @@ class RescheduleCalendarEventToolTest extends TestCase
         $this->assertCount(1, $busy, 'Exactly one busy block after reschedule — old slot freed');
         $this->assertSame('2026-06-21', $busy->first()->start->format('Y-m-d'));
         $this->assertSame('14:00', $busy->first()->start->format('H:i'));
+    }
+
+    public function testAnAgentBookingIsStampedAndAMoveKeepsItOneAiAppointment(): void
+    {
+        [, , $lead] = $this->bootstrap();
+
+        $created = $this->withTenant(new CalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            title: 'Test Drive ' . uniqid(),
+            attendee_emails: [],
+            start_datetime: '2026-06-20 10:00',
+            end_datetime: '2026-06-20 10:30',
+        );
+        $this->assertSame('success', $created['status'], json_encode($created));
+
+        $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            event_uuid: $created['event']['uuid'],
+            start_datetime: '2026-06-21 14:00',
+            end_datetime: '2026-06-21 14:30',
+        );
+
+        $aiBooked = Event::query()
+            ->where('resources_type', Lead::class)
+            ->where('resources_id', $lead->getId())
+            ->where('booked_by_ai', true)
+            ->pluck('id');
+
+        $this->assertSame([$created['event']['id']], $aiBooked->all());
     }
 
     public function testCancelFreesTheSlot(): void
