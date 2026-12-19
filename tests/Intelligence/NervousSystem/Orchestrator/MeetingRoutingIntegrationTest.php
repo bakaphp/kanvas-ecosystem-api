@@ -7,9 +7,9 @@ namespace Tests\Intelligence\NervousSystem\Orchestrator;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\ReadAi\Enums\ConfigurationEnum;
 use Kanvas\Connectors\ReadAi\Handlers\ReadAiHandler;
 use Kanvas\NervousSystem\Orchestrator\Routing\Actions\SetMeetingRoutingAction;
-use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceSettingEnum;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Workflow\Actions\CreateReceiverWebhookAction;
@@ -33,8 +33,10 @@ class MeetingRoutingIntegrationTest extends TestCase
     /**
      * @param array<string, mixed> $configuration
      */
-    private function receiver(Companies $company, array $configuration = ['signal_source' => 'read_ai']): ReceiverWebhook
-    {
+    private function receiver(
+        Companies $company,
+        array $configuration = ['signal_source' => 'read_ai']
+    ): ReceiverWebhook {
         $action = WorkflowAction::firstOrCreate(['model_name' => ProcessOrchestratorSignalJob::class], ['name' => 'Orchestrator Signal Ingest']);
 
         return new CreateReceiverWebhookAction(
@@ -105,7 +107,7 @@ class MeetingRoutingIntegrationTest extends TestCase
         $handler->setup();
         $handler->saved(new IntegrationsCompany(['is_active' => true]));
         $this->assertSame(self::ALL, $this->destinations($receiver));
-        $this->assertNotNull($company->get(SignalSourceSettingEnum::READ_AI_SIGNING_KEY->value));
+        $this->assertNotNull($company->get(ConfigurationEnum::SIGNING_KEY->value));
 
         $handler->activeChanged(new IntegrationsCompany(['is_active' => false]), false);
         $this->assertNull($this->destinations($receiver));
@@ -115,7 +117,7 @@ class MeetingRoutingIntegrationTest extends TestCase
 
         $handler->teardown();
         $this->assertNull($this->destinations($receiver));
-        $this->assertNull($company->get(SignalSourceSettingEnum::READ_AI_SIGNING_KEY->value));
+        $this->assertNull($company->get(ConfigurationEnum::SIGNING_KEY->value));
     }
 
     public function testSavingAnInactiveConnectionLeavesRoutingOff(): void
