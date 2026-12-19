@@ -86,15 +86,7 @@ final class LastActivityTest extends TestCase
     {
         $person = $this->seedPerson();
 
-        AppModuleMessage::create([
-            'message_id' => random_int(100000000, 999999999),
-            'message_types_id' => 0,
-            'apps_id' => $person->apps_id,
-            'companies_id' => $person->companies_id,
-            'system_modules' => SystemModules::getLegacyNamespace(People::class),
-            'entity_id' => $person->getId(),
-            'is_deleted' => 0,
-        ]);
+        $this->attachMessage($person, module: SystemModules::getLegacyNamespace(People::class));
 
         $this->assertNotNull($person->refresh()->last_activity_at);
     }
@@ -112,40 +104,40 @@ final class LastActivityTest extends TestCase
         $this->assertSame($latest->toDateTimeString(), $lead->refresh()->last_activity_at->toDateTimeString());
     }
 
-    public function testActivityFromAnotherAppIsIgnored(): void
+    public function testAMessageFromAnotherAppOrCompanyIsIgnored(): void
     {
         $lead = Lead::factory()
             ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
             ->create();
+        $lastWeek = Carbon::now()->subWeek()->startOfSecond();
+        Lead::query()->whereKey($lead->getId())->toBase()->update(['last_activity_at' => $lastWeek]);
 
-        $created = $lead->refresh()->last_activity_at;
+        $this->attachMessage($lead, appsId: $lead->apps_id + 1000);
+        $this->attachMessage($lead, companiesId: $lead->companies_id + 1000);
 
-        $this->stamp($lead, Carbon::now()->addHour(), appsId: $lead->apps_id + 1000);
-
-        $this->assertEquals($created, $lead->refresh()->last_activity_at);
+        $this->assertSame($lastWeek->toDateTimeString(), $lead->refresh()->last_activity_at->toDateTimeString());
     }
 
-    public function testActivityFromAnotherCompanyIsIgnored(): void
-    {
-        $lead = Lead::factory()
-            ->withAppAndCompany(app(Apps::class)->getId(), $this->company()->getId())
-            ->create();
-
-        $created = $lead->refresh()->last_activity_at;
-
-        $this->stamp($lead, Carbon::now()->addHour(), companiesId: $lead->companies_id + 1000);
-
-        $this->assertEquals($created, $lead->refresh()->last_activity_at);
+    private function attachMessage(
+        Model $record,
+        ?string $module = null,
+        ?int $appsId = null,
+        ?int $companiesId = null
+    ): void {
+        AppModuleMessage::create([
+            'message_id' => random_int(100000000, 999999999),
+            'message_types_id' => 0,
+            'apps_id' => $appsId ?? $record->apps_id,
+            'companies_id' => $companiesId ?? $record->companies_id,
+            'system_modules' => $module ?? $record::class,
+            'entity_id' => $record->getId(),
+            'is_deleted' => 0,
+        ]);
     }
 
-    private function stamp(Model $record, Carbon $at, ?int $appsId = null, ?int $companiesId = null): void
+    private function stamp(Model $record, Carbon $at): void
     {
-        $record::recordActivity(
-            $record->getId(),
-            $appsId ?? $record->apps_id,
-            $companiesId ?? $record->companies_id,
-            $at,
-        );
+        $record->refresh()->recordActivity($at);
     }
 
     private function setUpdatedAt(Model $record, Carbon $at): void

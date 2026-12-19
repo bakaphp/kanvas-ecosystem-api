@@ -46,22 +46,17 @@ trait TracksLastActivity
     }
 
     /**
-     * Through the base query builder, so a note neither moves `updated_at` nor fires the model's
-     * observers (cache clears, CRM pushes). Forward-only, so a late queued listener can't pull a
-     * newer value back; and only a record of the message's own company moves.
+     * Quietly and without timestamps: a note must not move `updated_at`, fire the model's observers
+     * (cache clears, CRM pushes) or hit the saving hook, which would overwrite the note's time.
      */
-    public static function recordActivity(
-        int $id,
-        int $appsId,
-        int $companiesId,
-        CarbonInterface $at
-    ): void {
-        static::query()
-            ->toBase()
-            ->where('id', $id)
-            ->where('apps_id', $appsId)
-            ->where('companies_id', $companiesId)
-            ->where(fn ($q) => $q->whereNull('last_activity_at')->orWhere('last_activity_at', '<', $at))
-            ->update(['last_activity_at' => $at]);
+    public function recordActivity(CarbonInterface $at): void
+    {
+        if ($this->last_activity_at?->gte($at)) {
+            return;
+        }
+
+        $this->timestamps = false;
+        $this->updateQuietly(['last_activity_at' => $at]);
+        $this->timestamps = true;
     }
 }

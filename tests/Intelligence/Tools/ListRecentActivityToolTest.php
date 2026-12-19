@@ -165,14 +165,9 @@ final class ListRecentActivityToolTest extends TestCase
         return $lead;
     }
 
-    private function stamp(Model $record, Carbon $at, ?int $appsId = null, ?int $companiesId = null): void
+    private function stamp(Model $record, Carbon $at): void
     {
-        $record::recordActivity(
-            $record->getId(),
-            $appsId ?? $record->apps_id,
-            $companiesId ?? $record->companies_id,
-            $at,
-        );
+        $record->refresh()->recordActivity($at);
     }
 
     /**

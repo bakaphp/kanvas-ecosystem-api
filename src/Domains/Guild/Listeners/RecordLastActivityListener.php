@@ -34,14 +34,20 @@ class RecordLastActivityListener implements ShouldQueue
             return;
         }
 
-        $this->overwriteAppService($appModuleMessage->app);
+        // Matched to the message's own company: a message can name any record id of the app.
+        $record = $class::query()
+            ->whereKey((int) $appModuleMessage->entity_id)
+            ->where('apps_id', $appModuleMessage->apps_id)
+            ->where('companies_id', $appModuleMessage->companies_id)
+            ->first();
 
-        $class::recordActivity(
-            (int) $appModuleMessage->entity_id,
-            (int) $appModuleMessage->apps_id,
-            (int) $appModuleMessage->companies_id,
-            Carbon::parse($appModuleMessage->created_at ?? Carbon::now()),
-        );
+        if ($record === null) {
+            return;
+        }
+
+        $this->overwriteAppService($record->app);
+
+        $record->recordActivity(Carbon::parse($appModuleMessage->created_at ?? Carbon::now()));
     }
 
     /**
