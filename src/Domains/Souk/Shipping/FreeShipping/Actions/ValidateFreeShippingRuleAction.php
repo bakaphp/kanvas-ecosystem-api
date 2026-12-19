@@ -7,9 +7,9 @@ namespace Kanvas\Souk\Shipping\FreeShipping\Actions;
 use Baka\Support\Money;
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRule as FreeShippingEvaluator;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingCondition;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRule as FreeShippingRuleData;
+use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionOperatorEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionTypeEnum;
 
@@ -73,7 +73,7 @@ class ValidateFreeShippingRuleAction
 
             $isProviderService = preg_match('/^[^:\s]+:[^:\s]+$/', $name) === 1;
 
-            if ($name !== FreeShippingEvaluator::CHEAPEST_SERVICE && ! $isProviderService) {
+            if ($name !== FreeShippingRuleEvaluator::CHEAPEST_SERVICE && ! $isProviderService) {
                 throw new ValidationException(
                     'Invalid service "' . (is_string($service) ? $service : '')
                     . '": use "cheapest" or "provider:service"'

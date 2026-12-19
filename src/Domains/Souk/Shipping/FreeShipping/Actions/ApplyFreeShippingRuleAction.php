@@ -2,21 +2,23 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\Actions;
+namespace Kanvas\Souk\Shipping\FreeShipping\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\Money;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Discounts\Models\Discount;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRule;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRules;
+use Kanvas\Souk\Shipping\Actions\BuildShipmentRequestAction;
 use Kanvas\Souk\Shipping\DataTransferObject\ShipmentRequest;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
-use Kanvas\Souk\Shipping\Enums\FreeShippingMixedCartEnum;
-use Kanvas\Souk\Shipping\Enums\FreeShippingReasonEnum;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
+use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingMixedCartEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingReasonEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Repositories\FreeShippingRulesRepository;
+use Kanvas\Souk\Shipping\FreeShipping\Services\FreeShippingEligibilityService;
 use Wearepixel\Cart\Cart;
 use Wearepixel\Cart\CartCondition;
 
@@ -45,7 +47,7 @@ class ApplyFreeShippingRuleAction
     {
         return new CartCondition([
             'name' => $discount->code,
-            'type' => FreeShippingSubtotal::DISCOUNT_TYPE,
+            'type' => CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE,
             'target' => 'subtotal',
             'value' => '-0',
             'order' => 1,
@@ -86,7 +88,7 @@ class ApplyFreeShippingRuleAction
             ];
         }
 
-        foreach (FreeShippingRules::forCompany($this->app, $this->company) as $rule) {
+        foreach (FreeShippingRulesRepository::forCompany($this->app, $this->company) as $rule) {
             $candidates[] = ['rule' => $rule, 'reason' => FreeShippingReasonEnum::THRESHOLD, 'code' => null];
         }
 
@@ -96,25 +98,25 @@ class ApplyFreeShippingRuleAction
         ));
     }
 
-    private function couponRule(Discount $coupon): ?FreeShippingRule
+    private function couponRule(Discount $coupon): ?FreeShippingRuleEvaluator
     {
         if ($coupon->free_shipping_rule_id === null) {
-            return FreeShippingRule::forCoupon();
+            return FreeShippingRuleEvaluator::forCoupon();
         }
 
-        return FreeShippingRules::find($this->app, $this->company, (int) $coupon->free_shipping_rule_id)
+        return FreeShippingRulesRepository::find($this->app, $this->company, (int) $coupon->free_shipping_rule_id)
             ?->withoutMinimum();
     }
 
     private function matchingShares(array $candidates): array
     {
         $rules = array_column($candidates, 'rule');
-        $eligibility = new FreeShippingEligibility($this->request->variants);
-        $attributeEligibility = $eligibility->execute();
-        $categoryIds = array_any($rules, fn (FreeShippingRule $rule): bool => $rule->usesCategories())
+        $eligibility = new FreeShippingEligibilityService($this->request->variants);
+        $attributeEligibility = $eligibility->eligibilityByVariant();
+        $categoryIds = array_any($rules, fn (FreeShippingRuleEvaluator $rule): bool => $rule->usesCategories())
             ? $eligibility->categoryIdsByProduct()
             : [];
-        $tagIds = array_any($rules, fn (FreeShippingRule $rule): bool => $rule->usesCollections())
+        $tagIds = array_any($rules, fn (FreeShippingRuleEvaluator $rule): bool => $rule->usesCollections())
             ? $eligibility->tagIdsByProduct()
             : [];
         $matches = [];
@@ -146,7 +148,7 @@ class ApplyFreeShippingRuleAction
     }
 
     private function scopeFor(
-        FreeShippingRule $rule,
+        FreeShippingRuleEvaluator $rule,
         array $attributeEligibility,
         array $categoryIds,
         array $tagIds
@@ -166,7 +168,7 @@ class ApplyFreeShippingRuleAction
         return $scope;
     }
 
-    private function withinSubtotalBounds(FreeShippingRule $rule, array $scope): bool
+    private function withinSubtotalBounds(FreeShippingRuleEvaluator $rule, array $scope): bool
     {
         if (! $rule->hasMinimum() && ! $rule->hasMaximum()) {
             return true;
@@ -180,7 +182,7 @@ class ApplyFreeShippingRuleAction
             return false;
         }
 
-        $subtotal = Money::of(new FreeShippingSubtotal($this->cart, $scope)->execute());
+        $subtotal = Money::of(new CalculateFreeShippingSubtotalAction($this->cart, $scope)->execute());
 
         return ($minimum === null || $subtotal->isGreaterThanOrEqualTo(Money::of($minimum)))
             && ($maximum === null || $subtotal->isLessThanOrEqualTo(Money::of($maximum)));
@@ -197,7 +199,7 @@ class ApplyFreeShippingRuleAction
         return $prices;
     }
 
-    private function customerShare(FreeShippingRule $rule, array $scope): ?float
+    private function customerShare(FreeShippingRuleEvaluator $rule, array $scope): ?float
     {
         if (! in_array(false, $scope, true)) {
             return 0.0;
@@ -260,7 +262,7 @@ class ApplyFreeShippingRuleAction
         return $best;
     }
 
-    private function qualifies(FreeShippingRule $rule, ShippingQuote $quote, ?ShippingQuote $cheapest): bool
+    private function qualifies(FreeShippingRuleEvaluator $rule, ShippingQuote $quote, ?ShippingQuote $cheapest): bool
     {
         if ($quote->provider === ShippingQuote::FREE) {
             return false;

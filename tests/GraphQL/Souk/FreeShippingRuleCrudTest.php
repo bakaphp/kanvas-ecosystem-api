@@ -13,11 +13,12 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Regions\Models\Regions;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRules;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\CreateFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\UpdateFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRule as FreeShippingRuleData;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRuleCondition;
+use Kanvas\Souk\Shipping\FreeShipping\Repositories\FreeShippingRulesRepository;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\GraphQL\Inventory\Traits\InventoryCases;
@@ -32,7 +33,7 @@ class FreeShippingRuleCrudTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
-    protected $connectionsToTransact = [null, 'commerce', 'ecosystem', 'social'];
+    protected $connectionsToTransact = [null, 'commerce', 'ecosystem', 'social', 'inventory'];
 
     private Apps $apps;
 
@@ -47,7 +48,8 @@ class FreeShippingRuleCrudTest extends TestCase
 
         Bouncer::scope()->to(RolesEnums::getScope($this->apps, global: true));
         Bouncer::assign('Admins')->to(auth()->user());
-        Bouncer::allow('Admins')->to(['create', 'edit', 'delete'], FreeShippingRule::class);
+        Bouncer::allow('Admins')->to(['view', 'create', 'edit', 'delete'], FreeShippingRule::class);
+        Bouncer::allow('Admins')->to('view-module-commerce');
     }
 
     public function testCreateStoresTheRuleItsConditionsAndResolvesTheTargets(): void
@@ -102,7 +104,7 @@ class FreeShippingRuleCrudTest extends TestCase
         $this->createRule(['name' => 'Evaluated', 'conditions' => [['type' => 'COUNTRY', 'value' => 'DO']]])
             ->assertSuccessful();
 
-        $rules = FreeShippingRules::forCompany($this->apps, $this->company);
+        $rules = FreeShippingRulesRepository::forCompany($this->apps, $this->company);
 
         $this->assertSame('Evaluated', $rules[0]->name);
         $this->assertSame(['DO'], $rules[0]->countries);
@@ -196,7 +198,7 @@ class FreeShippingRuleCrudTest extends TestCase
 
         $this->assertFalse($updated['is_active']);
         $this->assertCount(1, $updated['conditions']);
-        $this->assertSame([], FreeShippingRules::forCompany($this->apps, $this->company));
+        $this->assertSame([], FreeShippingRulesRepository::forCompany($this->apps, $this->company));
     }
 
     public function testAnUpdateReachesTheEvaluationThroughTheCache(): void
@@ -205,11 +207,11 @@ class FreeShippingRuleCrudTest extends TestCase
             'name' => 'Cached',
             'conditions' => [['type' => 'COUNTRY', 'value' => 'US']],
         ]), 'createFreeShippingRule');
-        $this->assertSame(['US'], FreeShippingRules::forCompany($this->apps, $this->company)[0]->countries);
+        $this->assertSame(['US'], FreeShippingRulesRepository::forCompany($this->apps, $this->company)[0]->countries);
 
         $this->updateRule($rule['id'], ['conditions' => [['type' => 'COUNTRY', 'value' => 'DO']]])->assertSuccessful();
 
-        $this->assertSame(['DO'], FreeShippingRules::forCompany($this->apps, $this->company)[0]->countries);
+        $this->assertSame(['DO'], FreeShippingRulesRepository::forCompany($this->apps, $this->company)[0]->countries);
     }
 
     public function testDeleteSoftDeletesTheRuleAndItsConditions(): void
@@ -218,7 +220,7 @@ class FreeShippingRuleCrudTest extends TestCase
             'name' => 'Remove',
             'conditions' => [['type' => 'COUNTRY', 'value' => 'US'], ['type' => 'COUNTRY', 'value' => 'DO']],
         ]), 'createFreeShippingRule');
-        $this->assertCount(1, FreeShippingRules::forCompany($this->apps, $this->company));
+        $this->assertCount(1, FreeShippingRulesRepository::forCompany($this->apps, $this->company));
 
         $this->graphQL('mutation { deleteFreeShippingRule(id: ' . $rule['id'] . ') }')
             ->assertJson(['data' => ['deleteFreeShippingRule' => true]]);
@@ -232,7 +234,7 @@ class FreeShippingRuleCrudTest extends TestCase
                 ->where('is_deleted', 1)
                 ->count()
         );
-        $this->assertSame([], FreeShippingRules::forCompany($this->apps, $this->company));
+        $this->assertSame([], FreeShippingRulesRepository::forCompany($this->apps, $this->company));
         $ids = collect($this->listRules()->json('data.freeShippingRules.data'))->pluck('id')->all();
         $this->assertNotContains($rule['id'], $ids);
     }
@@ -302,7 +304,7 @@ class FreeShippingRuleCrudTest extends TestCase
 
         $rule = $this->graphQLData($response, 'createFreeShippingRule');
         $conditions = collect($rule['conditions']);
-        $evaluated = FreeShippingRules::forCompany($this->apps, $this->company)[0];
+        $evaluated = FreeShippingRulesRepository::forCompany($this->apps, $this->company)[0];
 
         $this->assertCount(4, $conditions);
         $this->assertSame('MIN_ITEM_PRICE', $conditions->firstWhere('type', 'MIN_ITEM_PRICE')['type']);
@@ -324,7 +326,7 @@ class FreeShippingRuleCrudTest extends TestCase
 
         $this->assertEquals(100.001, $rule['conditions'][0]['amount']);
         $this->assertSame('100.001', $stored->amount);
-        $this->assertSame(100.001, FreeShippingRules::forCompany($this->apps, $this->company)[0]->minSubtotalFor('KWD'));
+        $this->assertSame(100.001, FreeShippingRulesRepository::forCompany($this->apps, $this->company)[0]->minSubtotalFor('KWD'));
     }
 
     public function testNumericIdsAreStoredWithoutLeadingZeros(): void
@@ -339,7 +341,7 @@ class FreeShippingRuleCrudTest extends TestCase
 
         $rule = $this->graphQLData($response, 'createFreeShippingRule');
         $this->assertSame((string) $productId, $rule['conditions'][0]['value']);
-        $this->assertSame([$productId], FreeShippingRules::forCompany($this->apps, $this->company)[0]->products);
+        $this->assertSame([$productId], FreeShippingRulesRepository::forCompany($this->apps, $this->company)[0]->products);
     }
 
     public function testTwoUpdatesFromTheSameStaleRuleCannotLeaveAReversedWindow(): void
@@ -388,6 +390,29 @@ class FreeShippingRuleCrudTest extends TestCase
         $this->assertFalse($stored->is_active);
     }
 
+    public function testTheNotInOperatorIsRefusedOnSave(): void
+    {
+        $data = FreeShippingRuleData::from(
+            $this->apps,
+            auth()->user(),
+            $this->company,
+            ['name' => 'Not in', 'conditions' => [['type' => 'country', 'operator' => 'not_in', 'value' => 'US']]]
+        );
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('not_in operator is not supported');
+
+        new CreateFreeShippingRuleAction($data)->execute();
+    }
+
+    public function testListingNeedsTheViewAbility(): void
+    {
+        Bouncer::disallow('Admins')->to('view', FreeShippingRule::class);
+        Bouncer::refresh();
+
+        $this->assertNotNull($this->listRules()->json('errors.0.message'));
+    }
+
     #[DataProvider('invalidInputs')]
     public function testInvalidInputIsRefusedWithAClearMessage(array $input, string $message): void
     {
@@ -403,10 +428,6 @@ class FreeShippingRuleCrudTest extends TestCase
     public static function invalidInputs(): array
     {
         return [
-            'not_in operator' => [
-                ['conditions' => [['type' => 'COUNTRY', 'operator' => 'NOT_IN', 'value' => 'US']]],
-                'not_in operator is not supported',
-            ],
             'unknown product' => [
                 ['conditions' => [['type' => 'PRODUCT', 'value' => '999999999']]],
                 'Unknown product ids',

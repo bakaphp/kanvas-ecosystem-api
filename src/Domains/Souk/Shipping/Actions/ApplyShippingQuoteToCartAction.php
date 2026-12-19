@@ -50,30 +50,13 @@ class ApplyShippingQuoteToCartAction
 
     private function findQuote(): ShippingQuote
     {
-        $request = new BuildShipmentRequestAction(
-            app: $this->app,
-            cart: $this->cart,
-            destination: $this->destination,
-        )->execute();
-
-        $quotes = new GetShippingQuotesAction(
+        $quotes = new GetCartShippingQuotesAction(
             app: $this->app,
             company: $this->company,
             region: $this->region,
-            request: $request,
+            cart: $this->cart,
+            destination: $this->destination,
         )->execute();
-
-        if ($request !== null) {
-            $quotes = new ApplyFreeShippingRuleAction(
-                app: $this->app,
-                cart: $this->cart,
-                company: $this->company,
-                region: $this->region,
-                destination: $this->destination,
-                request: $request,
-                quotes: $quotes,
-            )->execute();
-        }
 
         foreach ($quotes as $quote) {
             if ($quote->provider === $this->provider && $quote->serviceCode === $this->service) {

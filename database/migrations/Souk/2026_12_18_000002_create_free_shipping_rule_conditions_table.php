@@ -21,7 +21,6 @@ return new class () extends Migration {
             $table->timestamps();
 
             $table->foreign('free_shipping_rules_id')->references('id')->on('free_shipping_rules')->onDelete('cascade');
-            $table->unique(['free_shipping_rules_id', 'type', 'value', 'currency'], 'free_shipping_rule_conditions_unique');
         });
     }
 

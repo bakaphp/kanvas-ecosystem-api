@@ -2,16 +2,17 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\DataTransferObject;
+namespace Kanvas\Souk\Shipping\FreeShipping\Repositories;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule as FreeShippingRuleModel;
 
-class FreeShippingRules
+class FreeShippingRulesRepository
 {
     private const int CACHE_TTL_SECONDS = 3600;
 
@@ -20,7 +21,7 @@ class FreeShippingRules
         $now = Carbon::now();
 
         return array_values(array_map(
-            FreeShippingRule::fromSnapshot(...),
+            FreeShippingRuleEvaluator::fromSnapshot(...),
             array_filter(
                 self::snapshots($app->getId(), $company->getId()),
                 fn (array $snapshot): bool => self::isWithinWindow($snapshot, $now)
@@ -28,7 +29,7 @@ class FreeShippingRules
         ));
     }
 
-    public static function find(AppInterface $app, CompanyInterface $company, int $ruleId): ?FreeShippingRule
+    public static function find(AppInterface $app, CompanyInterface $company, int $ruleId): ?FreeShippingRuleEvaluator
     {
         foreach (self::forCompany($app, $company) as $rule) {
             if ($rule->id === $ruleId) {

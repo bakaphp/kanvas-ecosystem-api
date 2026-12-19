@@ -33,7 +33,7 @@ final class ApplyShippingQuoteFreeShippingTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
-    protected $connectionsToTransact = [null, 'workflow', 'ecosystem', 'commerce'];
+    protected $connectionsToTransact = [null, 'workflow', 'ecosystem', 'commerce', 'inventory'];
 
     public function testTheConditionKeepsTheCarrierPriceAndTheReasonWhenTheRuleFrees(): void
     {

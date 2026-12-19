@@ -9,10 +9,10 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Souk\Discounts\Models\Discount;
 use Kanvas\Souk\Discounts\Models\DiscountType;
-use Kanvas\Souk\Shipping\DataTransferObject\FreeShippingRules;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionTypeEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRuleCondition;
+use Kanvas\Souk\Shipping\FreeShipping\Repositories\FreeShippingRulesRepository;
 
 trait CreatesFreeShippingRules
 {
@@ -74,7 +74,7 @@ trait CreatesFreeShippingRules
     protected function deleteFreeShippingRules(Companies $company): void
     {
         DB::connection('commerce')->table('free_shipping_rules')->where('companies_id', $company->getId())->delete();
-        FreeShippingRules::forget(app(Apps::class)->getId(), $company->getId());
+        FreeShippingRulesRepository::forget(app(Apps::class)->getId(), $company->getId());
     }
 
     private function conditionRowsFor(array $rule): array

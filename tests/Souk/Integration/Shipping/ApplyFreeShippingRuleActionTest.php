@@ -12,7 +12,6 @@ use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Locations\Models\Countries;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Discounts\Models\DiscountType;
-use Kanvas\Souk\Shipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\Actions\GetShippingQuotesAction;
 use Kanvas\Souk\Shipping\Contracts\ShippingRateProviderInterface;
 use Kanvas\Souk\Shipping\DataTransferObject\Parcel;
@@ -20,6 +19,7 @@ use Kanvas\Souk\Shipping\DataTransferObject\ShipmentRequest;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\Providers\ShippingProviderFactory;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
@@ -40,7 +40,7 @@ final class ApplyFreeShippingRuleActionTest extends TestCase
     use DatabaseTransactions;
     use InventoryCases;
 
-    protected $connectionsToTransact = [null, 'workflow', 'ecosystem', 'commerce', 'social'];
+    protected $connectionsToTransact = [null, 'workflow', 'ecosystem', 'commerce', 'social', 'inventory'];
 
     public static int $providerCalls = 0;
 

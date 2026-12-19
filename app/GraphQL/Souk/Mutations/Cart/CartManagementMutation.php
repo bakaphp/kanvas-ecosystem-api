@@ -13,10 +13,11 @@ use Kanvas\Souk\Cart\Actions\AddToCartAction;
 use Kanvas\Souk\Cart\Enums\CartConditionEnum;
 use Kanvas\Souk\Cart\Services\CartService;
 use Kanvas\Souk\Discounts\Services\DiscountService;
-use Kanvas\Souk\Shipping\Actions\ApplyFreeShippingRuleAction;
-use Kanvas\Souk\Shipping\Actions\FreeShippingSubtotal;
+use Kanvas\Souk\Shipping\Actions\RequoteCartShippingForShopperAction;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
-use Kanvas\Souk\Shipping\Listeners\RequoteShippingListener;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\CalculateFreeShippingSubtotalAction;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\ResolveFreeShippingCouponAction;
 use Kanvas\Souk\Taxes\Actions\EstimateCartTaxAction;
 use Throwable;
 use Wearepixel\Cart\Cart;
@@ -278,7 +279,7 @@ class CartManagementMutation
     private function quoteDependentConditions(Cart $cart): array
     {
         return [
-            ...$cart->getConditionsByType(FreeShippingSubtotal::DISCOUNT_TYPE)->values()->all(),
+            ...$cart->getConditionsByType(CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE)->values()->all(),
             ...array_filter([$cart->getCondition(ShippingConditionEnum::NAME->value)]),
         ];
     }
@@ -286,9 +287,22 @@ class CartManagementMutation
     private function requoteShipping(Cart $cart, array $previousConditions): void
     {
         try {
-            app(RequoteShippingListener::class)->requoteOrFail($cart);
+            new RequoteCartShippingForShopperAction(
+                app: app(Apps::class),
+                cart: $cart,
+                user: auth()->user(),
+                branch: LocationContext::branch(),
+            )->execute();
         } catch (Throwable $exception) {
-            $cart->removeConditionsByType(FreeShippingSubtotal::DISCOUNT_TYPE);
+            if (! $this->hasFreeShippingCoupon($cart, $previousConditions)) {
+                if (! $exception instanceof ValidationException) {
+                    report($exception);
+                }
+
+                return;
+            }
+
+            $cart->removeConditionsByType(CalculateFreeShippingSubtotalAction::DISCOUNT_TYPE);
             $cart->removeCartCondition(ShippingConditionEnum::NAME->value);
 
             foreach ($previousConditions as $condition) {
@@ -297,6 +311,12 @@ class CartManagementMutation
 
             throw $exception;
         }
+    }
+
+    private function hasFreeShippingCoupon(Cart $cart, array $previousConditions): bool
+    {
+        return ResolveFreeShippingCouponAction::markerIn($cart) !== null
+            || array_any($previousConditions, ResolveFreeShippingCouponAction::isMarker(...));
     }
 
     private function recalculateTax(Cart $cart): void

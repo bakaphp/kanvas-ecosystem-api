@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\Enums;
+namespace Kanvas\Souk\Shipping\FreeShipping\Enums;
 
 enum FreeShippingMixedCartEnum: string
 {

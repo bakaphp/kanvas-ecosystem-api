@@ -29,11 +29,11 @@ use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Kanvas\Souk\Orders\Models\OrderItem as OrderItemModel;
 use Kanvas\Souk\Payments\DataTransferObject\CreditCardBilling;
-use Kanvas\Souk\Shipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\Actions\RequoteCartShippingAction;
-use Kanvas\Souk\Shipping\Actions\ResolveFreeShippingCouponAction;
-use Kanvas\Souk\Shipping\Enums\FreeShippingReasonEnum;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
+use Kanvas\Souk\Shipping\FreeShipping\Actions\ResolveFreeShippingCouponAction;
+use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingReasonEnum;
 use Kanvas\Souk\Taxes\Actions\FinalizeCheckoutTaxAction;
 use Kanvas\Souk\Taxes\Enums\TaxStatusEnum;
 use Kanvas\Souk\Taxes\Models\OrderTaxComponent;
@@ -457,7 +457,12 @@ class CreateBaseOrderAction
             return;
         }
 
-        $coupon = new ResolveFreeShippingCouponAction($this->app, $this->company, $this->cart, $this->user)->execute();
+        $coupon = new ResolveFreeShippingCouponAction(
+            app: $this->app,
+            company: $this->company,
+            cart: $this->cart,
+            user: $this->user,
+        )->execute();
 
         if ($coupon === null) {
             $this->cart->removeCartCondition($marker->getName());

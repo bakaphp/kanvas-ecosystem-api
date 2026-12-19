@@ -2,14 +2,14 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Souk\Shipping\Actions;
+namespace Kanvas\Souk\Shipping\FreeShipping\Actions;
 
 use Baka\Support\Money;
 use Wearepixel\Cart\Cart;
 use Wearepixel\Cart\CartCondition;
 use Wearepixel\Cart\ItemCollection;
 
-class FreeShippingSubtotal
+class CalculateFreeShippingSubtotalAction
 {
     public const string DISCOUNT_TYPE = 'discount';
 
