@@ -96,7 +96,7 @@ class CreateBaseOrderAction
         $hasItemsInCart = ! $this->cart->isEmpty();
         $totalShipping = 0.0;
         if ($hasItemsInCart) {
-            $total = $this->cart->getSubTotalWithoutConditions();
+            $total = $this->cart->getSubTotalWithoutConditions(false);
 
             $totalTax = $this->calculateTotalFromConditions('tax');
             $totalShipping = $this->calculateTotalFromConditions('shipping');
@@ -391,7 +391,7 @@ class CreateBaseOrderAction
     {
         $total = 0.0;
         $conditions = $this->cart->getConditions();
-        $subtotal = $this->cart->getSubTotalWithoutConditions();
+        $subtotal = $this->cart->getSubTotalWithoutConditions(false);
 
         foreach ($conditions as $condition) {
             if ($condition->getType() === $type) {

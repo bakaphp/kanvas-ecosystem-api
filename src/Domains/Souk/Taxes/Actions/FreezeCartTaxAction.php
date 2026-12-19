@@ -77,7 +77,7 @@ class FreezeCartTaxAction
             ];
         }
 
-        $subtotal = (float) $this->cart->getSubTotalWithoutConditions();
+        $subtotal = (float) $this->cart->getSubTotalWithoutConditions(false);
         $payable = (float) $this->cart->getTotal();
         $shipping = $this->conditionAmount(ShippingConditionEnum::NAME->value);
         $chargedTax = $this->conditionAmount(TaxConditionEnum::NAME->value);
