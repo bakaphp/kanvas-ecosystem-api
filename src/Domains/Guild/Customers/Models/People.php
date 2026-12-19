@@ -34,6 +34,7 @@ use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
 use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\HasNotesChannel;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\DataTransferObject\Address as DataTransferObjectAddress;
 use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
 use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
@@ -108,6 +109,7 @@ class People extends BaseModel implements ExposesTemplateData
     use Notifiable;
     use SocialInteractionsTrait;
     use SoftDeletesTrait;
+    use TracksLastActivity;
     use UuidTrait;
 
     public const string DELETED_AT = 'is_deleted';

@@ -14,7 +14,9 @@ namespace Kanvas\Intelligence\Agents\Contracts;
  *
  * The follow-through tools carry it for a quieter reason: `find_teammate` is the staff directory with
  * phone numbers, the send tools message staff, and the task tools close the company's work. None of
- * that belongs on a surface a prospect types into.
+ * that belongs on a surface a prospect types into. The company-wide CRM reads (`search_leads`,
+ * `search_deals`, `list_stale_leads`, `list_recent_activity`) carry it because they list other
+ * prospects, and their times move on private notes.
  *
  * Gated in two places, for the reason `SetAgentToolAction` already documents for MCP servers: the
  * grant is refused where an admin is told why, and `MergesRegisteredTools` filters it again at

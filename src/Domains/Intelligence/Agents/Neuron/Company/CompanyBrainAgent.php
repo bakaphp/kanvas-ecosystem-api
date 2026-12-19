@@ -31,6 +31,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\GetSalesSummaryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListOrganizationPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListStaleLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\PastOpportunitiesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReadLeadActivityTool;
@@ -158,6 +159,7 @@ class CompanyBrainAgent extends SystemUserAgent
             new SearchLeadsTool()->withContext($app, $company, $user),
             new FindLeadsByTraitsTool()->withContext($app, $company, $user),
             new ListStaleLeadsTool()->withContext($app, $company, $user),
+            new ListRecentActivityTool()->withContext($app, $company, $user),
             new GetMessageUsageReportTool()->withContext($app, $company, $user),
             new ListProjectsTool()->withContext($app, $company, $user),
             new ListAssignedWorkTool()->withContext($app, $company, $user),
