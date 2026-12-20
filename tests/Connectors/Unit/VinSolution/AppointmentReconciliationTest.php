@@ -14,10 +14,15 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
+use Kanvas\Connectors\VinSolution\Appointments\ShowroomVisitClient;
+use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProvider;
+use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum as VinSolutionConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Jobs\ReconcileAppointmentsJob;
+use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Leads\Appointments\Actions\ReconcileLeadAppointmentsAction;
 use Kanvas\Guild\Leads\Appointments\Actions\RecordAppointmentOutcomeAction;
@@ -31,6 +36,9 @@ use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableExce
 use Kanvas\Guild\Leads\Appointments\Notifications\MissedAppointmentNotification;
 use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Mockery;
 use RuntimeException;
@@ -206,6 +214,97 @@ final class AppointmentReconciliationTest extends TestCase
         $this->assertNotSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus?->name);
     }
 
+    public function testALeadThePullCannotNameIsARefreshThatFailed(): void
+    {
+        $lead = $this->lead();
+        $lead->user->del(VinSolutionConfigurationEnum::getUserKey($this->company, $lead->user));
+        $provider = new VinSolutionAppointmentOutcomeProvider(
+            Mockery::mock(AppointmentClient::class),
+            Mockery::mock(ShowroomVisitClient::class)
+        );
+
+        $this->expectException(ValidationException::class);
+
+        $provider->refresh($lead);
+    }
+
+    public function testAPullTheSessionCouldNotMakeIsARefreshThatFailed(): void
+    {
+        $session = Mockery::mock(SessionTokenService::class);
+        $session->shouldReceive('withAccessToken')->andThrow(new ValidationException('session expired'));
+
+        $this->expectException(ValidationException::class);
+
+        new PullAppointmentsAction(
+            $this->lead(),
+            Mockery::mock(AppointmentClient::class),
+            $session,
+            strict: true
+        )->execute();
+    }
+
+    public function testAnOutcomeDecidedSinceTheRunReadTheEventIsKept(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
+        $readEarlier = Event::getById($event->getId());
+        new RecordAppointmentOutcomeAction(
+            $event,
+            EventStatusEnum::COMPLETED,
+            OutcomeSourceEnum::CRM_STATUS
+        )->execute();
+
+        $written = new RecordAppointmentOutcomeAction(
+            $readEarlier,
+            EventStatusEnum::MISSED,
+            OutcomeSourceEnum::VISIT
+        )->execute();
+
+        $this->assertFalse($written);
+        $this->assertStatus(EventStatusEnum::COMPLETED, $event);
+    }
+
+    public function testAnAppointmentMovedToALaterDayIsNotDecidedOnItsOldOne(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
+        $moved = $event->latestVersion()->replicate(['uuid', 'slug']);
+        $moved->start_at = Carbon::parse('2026-12-04T15:00:00Z');
+        $moved->end_at = Carbon::parse('2026-12-04T15:30:00Z');
+        $moved->save();
+
+        $this->reconcile($this->provider());
+
+        $this->assertNotSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus?->name);
+    }
+
+    public function testAnOutcomeTheCrmDidNotTakeIsWrittenBackOnALaterRun(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
+        $provider = $this->provider();
+        $provider->writeBackFails = true;
+
+        $this->reconcile($provider);
+
+        $this->assertStatus(EventStatusEnum::MISSED, $event);
+        $this->assertTrue(AppointmentReconciliation::of($event)->isWriteBackPending());
+
+        $provider->writeBackFails = false;
+        $this->reconcile($provider);
+        $this->reconcile($provider);
+
+        $this->assertSame([$event->getId()], $provider->missed);
+        $this->assertFalse(AppointmentReconciliation::of($event)->isWriteBackPending());
+    }
+
+    public function testAJobQueuedBeforeTheCompanyTurnedItOffDecidesNothing(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
+        $this->company->set(ConfigurationEnum::ENABLED->value, 0);
+
+        new ReconcileAppointmentsJob($this->kanvasApp, $this->company)->handle();
+
+        $this->assertSame(0, AppointmentReconciliation::of($event)->checkAttempts());
+    }
+
     public function testTheOwnerIsEmailedOnceAfterTheNotifyHour(): void
     {
         Notification::fake();
@@ -260,6 +359,32 @@ final class AppointmentReconciliationTest extends TestCase
         $this->assertRescheduleSkipped($this->notifiedMissed($lead), $lead, 'no_channel');
     }
 
+    public function testAMessageTheProviderRefusedFallsBackToTheNextChannel(): void
+    {
+        $lead = $this->lead();
+        $event = $this->notifiedMissed($lead);
+
+        $outcome = $this->rescheduleRefusing($event, $lead, ['sms' => 'no number connected'])->sendOn();
+
+        $this->assertSame(OutreachEnum::SENT, $outcome);
+        $this->assertSame('email', AppointmentReconciliation::of($event->fresh())->outreachReason());
+    }
+
+    public function testAMessageEveryProviderRefusedIsNotRecordedAsSent(): void
+    {
+        $lead = $this->lead();
+        $event = $this->notifiedMissed($lead);
+        $refusals = ['sms' => 'no number connected', 'email' => 'no address to send from'];
+
+        $outcome = $this->rescheduleRefusing($event, $lead, $refusals)->sendOn();
+
+        $this->assertSame(OutreachEnum::SKIPPED, $outcome);
+        $this->assertStringStartsWith(
+            'send_failed: sms: no number connected',
+            AppointmentReconciliation::of($event->fresh())->outreachReason()
+        );
+    }
+
     public function testTheCommandOnlyDispatchesCompaniesThatTurnedReconciliationOn(): void
     {
         Queue::fake();
@@ -282,6 +407,56 @@ final class AppointmentReconciliationTest extends TestCase
 
         $this->assertSame(OutreachEnum::SKIPPED, $outcome);
         $this->assertSame($reason, AppointmentReconciliation::of($event->fresh())->outreachReason());
+    }
+
+    /**
+     * The agent's turn needs a model, so the reach-out is replaced by one that only reports what the
+     * provider answered for its channel.
+     *
+     * @param array<string, string> $refusals keyed by channel type
+     */
+    private function rescheduleRefusing(Event $event, Lead $lead, array $refusals): RescheduleMissedAppointmentAction
+    {
+        $action = new class ($event, $lead, null) extends RescheduleMissedAppointmentAction {
+            /** @var array<string, string> */
+            public array $refusals = [];
+
+            public function sendOn(): OutreachEnum
+            {
+                return $this->send($this->lead, new Agent(), [
+                    ['channel_type' => 'sms', 'recipient' => '+18095550101'],
+                    ['channel_type' => 'email', 'recipient' => 'customer@example.com'],
+                ]);
+            }
+
+            protected function reachOut(Lead $lead, Agent $agent, array $pair): AgentReachOutOnChannelAction
+            {
+                $reachOut = new class (
+                    $lead,
+                    $agent,
+                    $pair['channel_type'],
+                    $pair['recipient']
+                ) extends AgentReachOutOnChannelAction {
+                    public ?string $refused = null;
+
+                    public function execute(): Message
+                    {
+                        return new Message();
+                    }
+
+                    public function refusal(): ?string
+                    {
+                        return $this->refused;
+                    }
+                };
+                $reachOut->refused = $this->refusals[$pair['channel_type']] ?? null;
+
+                return $reachOut;
+            }
+        };
+        $action->refusals = $refusals;
+
+        return $action;
     }
 
     private function assertStatus(EventStatusEnum $status, Event $event): void
@@ -356,6 +531,7 @@ final class AppointmentReconciliationTest extends TestCase
             public array $refreshed = [];
             public array $shown = [];
             public array $missed = [];
+            public bool $writeBackFails = false;
 
             public function __construct(
                 private array $visits,
@@ -403,6 +579,10 @@ final class AppointmentReconciliationTest extends TestCase
 
             public function markMissed(Event $appointment): void
             {
+                if ($this->writeBackFails) {
+                    throw new RuntimeException('the CRM did not answer');
+                }
+
                 $this->missed[] = $appointment->getId();
             }
         };

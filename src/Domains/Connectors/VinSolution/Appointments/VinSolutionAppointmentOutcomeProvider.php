@@ -34,7 +34,7 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
 
     public function refresh(Lead $lead): void
     {
-        new PullAppointmentsAction($lead, $this->appointments)->execute();
+        new PullAppointmentsAction($lead, $this->appointments, strict: true)->execute();
     }
 
     public function showroomVisits(
@@ -60,15 +60,19 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
             throw new AppointmentOutcomeUnavailableException($e->getMessage(), 0, $e);
         }
 
-        $visits = array_map(self::visitFrom(...), $rows);
+        $visits = [];
 
         // A row we cannot name would read as nobody came, and turn a visitor into a no-show.
-        foreach ($visits as $visit) {
-            if ($visit->customerId === null && $visit->leadId === null) {
+        foreach ($rows as $row) {
+            $visit = is_array($row) ? self::visitFrom($row) : null;
+
+            if ($visit === null || ($visit->customerId === null && $visit->leadId === null)) {
                 throw new AppointmentOutcomeUnavailableException(
                     'A VinSolutions visit row carries no customer or lead id'
                 );
             }
+
+            $visits[] = $visit;
         }
 
         return $visits;

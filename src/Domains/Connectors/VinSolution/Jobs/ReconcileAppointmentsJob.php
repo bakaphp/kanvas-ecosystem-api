@@ -15,6 +15,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProvider;
 use Kanvas\Guild\Leads\Appointments\Actions\ReconcileLeadAppointmentsAction;
+use Kanvas\Guild\Leads\Appointments\Enums\ConfigurationEnum;
 
 class ReconcileAppointmentsJob implements ShouldQueue, ShouldBeUnique
 {
@@ -42,6 +43,11 @@ class ReconcileAppointmentsJob implements ShouldQueue, ShouldBeUnique
     public function handle(): void
     {
         $this->overwriteAppService($this->app);
+
+        // Turned off after the command queued this run.
+        if (! ConfigurationEnum::isEnabled($this->company)) {
+            return;
+        }
 
         new ReconcileLeadAppointmentsAction(
             $this->app,

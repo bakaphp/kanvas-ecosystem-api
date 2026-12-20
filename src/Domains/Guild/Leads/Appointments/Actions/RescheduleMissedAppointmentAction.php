@@ -4,10 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Appointments\Actions;
 
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
-use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
+use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
 use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -54,6 +55,8 @@ class RescheduleMissedAppointmentAction
             return $this->skip($reason);
         }
 
+        $missedAt = $this->appointment->startsAt();
+
         if ($this->synchronizer?->canSync($lead)) {
             try {
                 $this->synchronizer->sync($lead);
@@ -74,7 +77,7 @@ class RescheduleMissedAppointmentAction
             }
         }
 
-        if ($this->wasRebooked($lead)) {
+        if ($this->wasRebooked($lead, $missedAt)) {
             return $this->skip('rescheduled');
         }
 
@@ -101,15 +104,19 @@ class RescheduleMissedAppointmentAction
     {
         return match (true) {
             ! $lead->isOpen() => 'lead_closed',
-            (bool) $lead->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value),
-            (bool) $lead->people?->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value) => 'do_not_contact',
+            ConsentGuard::isDoNotContact($lead->people, $lead) => 'do_not_contact',
             $lead->isAiMuted() => 'ai_off',
             default => null,
         };
     }
 
-    private function wasRebooked(Lead $lead): bool
+    private function wasRebooked(Lead $lead, ?Carbon $missedAt): bool
     {
+        // The CRM pull moves a rebooked appointment by updating this same Event.
+        if ($missedAt !== null && $this->appointment->startsAt()?->gt($missedAt)) {
+            return true;
+        }
+
         return $lead->events()
             ->whereKeyNot($this->appointment->getId())
             ->whereDoesntHave(
@@ -119,7 +126,7 @@ class RescheduleMissedAppointmentAction
                     EventStatusEnum::MISSED->value,
                 ])
             )
-            ->whereHas('versions', fn ($version) => $version->where('start_at', '>', $this->appointment->startsAt()))
+            ->whereHas('versions', fn ($version) => $version->where('start_at', '>', $missedAt))
             ->exists();
     }
 
@@ -156,41 +163,63 @@ class RescheduleMissedAppointmentAction
     /**
      * @param list<array{channel_type: string, recipient: string}> $channels
      */
-    private function send(Lead $lead, Agent $agent, array $channels): OutreachEnum
+    protected function send(Lead $lead, Agent $agent, array $channels): OutreachEnum
     {
         $errors = [];
 
         foreach ($channels as $pair) {
+            $reachOut = $this->reachOut($lead, $agent, $pair);
+
             try {
-                new AgentReachOutOnChannelAction(
-                    lead: $lead,
-                    agent: $agent,
-                    channelType: $pair['channel_type'],
-                    recipient: $pair['recipient'],
-                    deferDelivery: $lead->isAiSupport(),
-                    instruction: $this->instruction($pair['channel_type']),
-                    tags: ['agent-reach-out', 'missed-appointment'],
-                )->execute();
-
-                $this->state()->recordOutreach(OutreachEnum::SENT, $pair['channel_type']);
-
-                return OutreachEnum::SENT;
+                $reachOut->execute();
             } catch (AgentMessageNotSentException $e) {
                 if ($e->decision !== null) {
                     return $this->skip('agent_declined: ' . $e->decision->reason);
                 }
 
                 $errors[] = $pair['channel_type'] . ': ' . $e->getMessage();
+
+                continue;
             } catch (Throwable $e) {
                 report($e);
                 $errors[] = $pair['channel_type'] . ': ' . $e->getMessage();
+
+                continue;
             }
+
+            // A message the provider refused (no number connected, a carrier error) reached nobody.
+            if (($refusal = $reachOut->refusal()) !== null) {
+                $errors[] = $pair['channel_type'] . ': ' . $refusal;
+
+                continue;
+            }
+
+            // Outside the try: a failed write here must not read as a failed send and try the next channel.
+            $this->state()->recordOutreach(OutreachEnum::SENT, $pair['channel_type']);
+
+            return OutreachEnum::SENT;
         }
 
         return $this->skip('send_failed: ' . implode('; ', $errors));
     }
 
-    private function instruction(string $channelType): string
+    /**
+     * @param array{channel_type: string, recipient: string} $pair
+     */
+    protected function reachOut(Lead $lead, Agent $agent, array $pair): AgentReachOutOnChannelAction
+    {
+        return new AgentReachOutOnChannelAction(
+            lead: $lead,
+            agent: $agent,
+            channelType: $pair['channel_type'],
+            recipient: $pair['recipient'],
+            deferDelivery: $lead->isAiSupport(),
+            instruction: $this->instruction($lead, $pair['channel_type']),
+            tags: ['agent-reach-out', 'missed-appointment'],
+        );
+    }
+
+    private function instruction(Lead $lead, string $channelType): string
     {
         return sprintf(
             'The customer had an appointment on %s and did not come in, and nobody has followed up since. '
@@ -198,7 +227,7 @@ class RescheduleMissedAppointmentAction
             . 'language they use with us. For example: "Sorry we missed you yesterday! Just checking in to see '
             . 'when would be a good day for you to reschedule." Say when it was the way that fits today\'s date. '
             . 'Use get_lead_ref to load context. If they answer with a day, book it with your appointment tool.',
-            NotifyMissedAppointmentAction::localStartTime($this->appointment, $this->lead),
+            NotifyMissedAppointmentAction::localStartTime($this->appointment, $lead),
             $channelType,
         );
     }

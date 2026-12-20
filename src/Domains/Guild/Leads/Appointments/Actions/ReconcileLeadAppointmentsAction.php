@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Appointments\Actions;
 
+use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -30,12 +31,6 @@ use Throwable;
  */
 class ReconcileLeadAppointmentsAction
 {
-    private const array DECIDED = [
-        EventStatusEnum::COMPLETED->value,
-        EventStatusEnum::MISSED->value,
-        EventStatusEnum::CANCELLED->value,
-    ];
-
     /** @var array<string, int> */
     private array $counts = [
         'shown' => 0,
@@ -62,6 +57,7 @@ class ReconcileLeadAppointmentsAction
         $now = now();
         $today = $now->copy()->setTimezone($this->timezone())->startOfDay();
 
+        $this->retryWriteBacks($today);
         $this->reconcile($today);
         $this->notifyMissed($now, $today);
         $this->rescheduleMissed($now, $today);
@@ -73,10 +69,16 @@ class ReconcileLeadAppointmentsAction
     {
         $from = $today->copy()->subDays(ConfigurationEnum::RECONCILE_WITHIN_DAYS);
 
-        $ended = fn (): Collection => $this->appointments($from, $today)
-            ->whereDoesntHave('eventStatus', fn (Builder $status) => $status->whereIn('name', self::DECIDED))
-            ->get()
-            ->reject(fn (Event $event): bool => AppointmentReconciliation::of($event)->isUnreconcilable());
+        $decided = array_column(EventStatusEnum::finished(), 'value');
+
+        $ended = fn (): Collection => $this->appointments(
+            $from,
+            $today,
+            fn (Builder $events) => $events->whereDoesntHave(
+                'eventStatus',
+                fn (Builder $status) => $status->whereIn('name', $decided)
+            )
+        )->reject(fn (Event $event): bool => AppointmentReconciliation::of($event)->isUnreconcilable());
 
         $leads = [];
         $stale = [];
@@ -106,14 +108,14 @@ class ReconcileLeadAppointmentsAction
         $byDay = $ended()->groupBy(fn (Event $event): string => $this->localDay($event));
 
         foreach ($byDay as $day => $events) {
-            $from = Carbon::parse($day, $this->timezone())->startOfDay();
+            $dayStart = Carbon::parse($day, $this->timezone())->startOfDay();
 
             try {
                 $visits = $this->provider->showroomVisits(
                     $this->app,
                     $this->company,
-                    $from->copy()->utc(),
-                    $from->copy()->endOfDay()->utc()
+                    $dayStart->copy()->utc(),
+                    $dayStart->copy()->endOfDay()->utc()
                 );
             } catch (AppointmentOutcomeUnavailableException $e) {
                 Log::warning('Appointment reconciliation: showroom visits unavailable', [
@@ -145,20 +147,71 @@ class ReconcileLeadAppointmentsAction
 
     private function settle(Event $event, EventStatusEnum $status): void
     {
-        new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::VISIT)->execute();
-        AppointmentReconciliation::of($event)->recordCheck();
+        // Decided since this run read it (a rep's outcome came in with a pull): that outcome stands.
+        if (! new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::VISIT)->execute()) {
+            return;
+        }
 
-        $shown = $status === EventStatusEnum::COMPLETED;
-        $this->counts[$shown ? 'shown' : 'missed']++;
+        $state = AppointmentReconciliation::of($event);
+        $state->recordCheck();
+        $this->counts[$status === EventStatusEnum::COMPLETED ? 'shown' : 'missed']++;
 
         if (! ConfigurationEnum::writesBack($this->company)) {
             return;
         }
 
+        $state->recordWriteBack(pending: true);
+
         try {
-            $shown ? $this->provider->markShown($event) : $this->provider->markMissed($event);
+            $this->writeBack($event, $status);
         } catch (Throwable $e) {
             report($e);
+        }
+    }
+
+    private function writeBack(Event $event, EventStatusEnum $status): void
+    {
+        $status === EventStatusEnum::COMPLETED
+            ? $this->provider->markShown($event)
+            : $this->provider->markMissed($event);
+
+        AppointmentReconciliation::of($event)->recordWriteBack(pending: false);
+    }
+
+    /**
+     * A decided Event is never read by reconcile() again, so an outcome the CRM did not take is sent
+     * again here, for as long as the appointment stays inside the reconcile window.
+     */
+    private function retryWriteBacks(Carbon $today): void
+    {
+        if (! ConfigurationEnum::writesBack($this->company)) {
+            return;
+        }
+
+        $outcomes = [EventStatusEnum::COMPLETED->value, EventStatusEnum::MISSED->value];
+        $decided = $this->appointments(
+            $today->copy()->subDays(ConfigurationEnum::RECONCILE_WITHIN_DAYS),
+            $today,
+            fn (Builder $events) => $events->whereHas(
+                'eventStatus',
+                fn (Builder $status) => $status->whereIn('name', $outcomes)
+            )
+        );
+
+        foreach ($decided as $event) {
+            if (! AppointmentReconciliation::of($event)->isWriteBackPending()) {
+                continue;
+            }
+
+            try {
+                $this->writeBack($event, EventStatusEnum::from($event->eventStatus->name));
+            } catch (Throwable $e) {
+                // The first failure was reported; an hourly repeat of it is not news.
+                Log::warning('Appointment reconciliation: outcome still not written to the CRM', [
+                    'event_id' => $event->getId(),
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
     }
 
@@ -249,27 +302,45 @@ class ReconcileLeadAppointmentsAction
      */
     private function missed(Carbon $from, Carbon $to): Collection
     {
-        return $this->appointments($from, $to)
-            ->whereHas('eventStatus', fn (Builder $status) => $status->where('name', EventStatusEnum::MISSED->value))
-            ->get();
+        return $this->appointments(
+            $from,
+            $to,
+            fn (Builder $events) => $events->whereHas(
+                'eventStatus',
+                fn (Builder $status) => $status->where('name', EventStatusEnum::MISSED->value)
+            )
+        );
     }
 
     /**
      * The company's Events carrying this CRM's appointment id that start between two local midnights.
+     *
+     * @param Closure(Builder): mixed $constrain
+     *
+     * @return Collection<int, Event>
      */
-    private function appointments(Carbon $from, Carbon $to): Builder
+    private function appointments(Carbon $from, Carbon $to, Closure $constrain): Collection
     {
         $idField = $this->provider->appointmentIdField();
 
         return Event::getByCustomFieldBuilderTransactionSafe($idField, null, $this->company)
-            ->where('apps_id', $this->app->getId())
-            ->where('is_deleted', 0)
+            ->fromApp($this->app)
+            ->notDeleted()
+            ->tap($constrain)
             ->whereHas(
                 'versions',
                 fn (Builder $version) => $version
                     ->where('start_at', '>=', $from->copy()->utc())
                     ->where('start_at', '<', $to->copy()->utc())
-            );
+            )
+            ->get()
+            // The query takes an Event on any of its versions; the appointment's day is its latest one.
+            ->filter(function (Event $event) use ($from, $to): bool {
+                $start = $event->startsAt();
+
+                return $start !== null && $start->gte($from) && $start->lt($to);
+            })
+            ->values();
     }
 
     private function leadOf(Event $event): ?Lead

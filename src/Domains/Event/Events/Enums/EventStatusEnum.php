@@ -53,11 +53,19 @@ enum EventStatusEnum: string
      */
     public function isFinished(): bool
     {
-        return in_array($this, [
+        return in_array($this, self::finished(), true);
+    }
+
+    /**
+     * @return list<self>
+     */
+    public static function finished(): array
+    {
+        return [
             self::COMPLETED,
             self::MISSED,
             self::CANCELLED,
-        ]);
+        ];
     }
 
     /**

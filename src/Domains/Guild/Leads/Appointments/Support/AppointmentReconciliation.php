@@ -62,6 +62,11 @@ final class AppointmentReconciliation
         return $this->data['outreach_reason'] ?? null;
     }
 
+    public function isWriteBackPending(): bool
+    {
+        return (bool) ($this->data['write_back_pending'] ?? false);
+    }
+
     public function recordOutcome(OutcomeSourceEnum $source): void
     {
         $this->record([
@@ -77,6 +82,11 @@ final class AppointmentReconciliation
             'last_checked_at' => now()->toIso8601String(),
             'unreconcilable' => $unreconcilable,
         ]);
+    }
+
+    public function recordWriteBack(bool $pending): void
+    {
+        $this->record(['write_back_pending' => $pending]);
     }
 
     public function recordOwnerNotified(): void

@@ -40,6 +40,9 @@ class PullAppointmentsAction
         protected Lead $lead,
         protected ?AppointmentClient $client = null,
         protected ?SessionTokenService $session = null,
+        // Reconciliation decides no-shows from this read: one that was skipped must throw there, not
+        // come back looking like a customer with no appointments.
+        protected bool $strict = false,
     ) {
     }
 
@@ -52,13 +55,13 @@ class PullAppointmentsAction
 
         // Runs on every lead sync, so a company with no session stored is skipped without a log line.
         if (Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value)) === null) {
-            return [];
+            return $this->skipped(new ValidationException('The company has no VinSolutions session stored'));
         }
 
         try {
             $context = AppointmentLeadContext::fromLead($this->lead);
-        } catch (ValidationException) {
-            return [];
+        } catch (ValidationException $e) {
+            return $this->skipped($e);
         }
 
         $client = $this->client ?? new AppointmentClient();
@@ -73,14 +76,14 @@ class PullAppointmentsAction
                     (int) $context->customerId
                 )
             );
-        } catch (ValidationException) {
+        } catch (ValidationException $e) {
             // A dead session stays dead until its cookies are replaced: warn, don't report every sync.
             Log::warning('VinSolutions appointment sync skipped: session expired', [
                 'company_id' => $company->getId(),
                 'lead_id' => $this->lead->getId(),
             ]);
 
-            return [];
+            return $this->skipped($e);
         }
 
         if ($items === []) {
@@ -120,6 +123,18 @@ class PullAppointmentsAction
     }
 
     /**
+     * @return array{}
+     */
+    private function skipped(ValidationException $reason): array
+    {
+        if ($this->strict) {
+            throw $reason;
+        }
+
+        return [];
+    }
+
+    /**
      * A rep who marked the appointment shown or missed in the CRM decided it: reconciliation takes that
      * and does not check the visit log. An Event already decided keeps its outcome.
      */
@@ -131,10 +146,9 @@ class PullAppointmentsAction
             default => null,
         };
 
-        $current = $event->eventStatus?->name;
-        $decided = in_array($current, [EventStatusEnum::COMPLETED->value, EventStatusEnum::MISSED->value], true);
+        $current = EventStatusEnum::tryFrom((string) $event->eventStatus?->name);
 
-        if ($status === null || $decided || $event->isCancelled()) {
+        if ($status === null || $current?->isFinished()) {
             return;
         }
 

@@ -36,6 +36,8 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
  */
 class AgentReachOutOnChannelAction
 {
+    private ?string $refusal = null;
+
     public function __construct(
         protected readonly Lead $lead,
         protected readonly Agent $agent,
@@ -47,6 +49,15 @@ class AgentReachOutOnChannelAction
         protected readonly ?string $instruction = null,
         protected readonly array $tags = ['agent-reach-out', 'first-touch', 'first-message'],
     ) {
+    }
+
+    /**
+     * Why the provider did not take the send. Null when it did, and for a draft held for approval.
+     * The message is filed either way, so a caller that falls back to another channel reads this.
+     */
+    public function refusal(): ?string
+    {
+        return $this->refusal;
     }
 
     public function execute(): Message
@@ -199,6 +210,10 @@ class AgentReachOutOnChannelAction
                     fromAgent: $this->agent,
                 );
             new LinkDeliveryMessageAction($outbound)->execute($providerResponse);
+
+            if (($providerResponse['success'] ?? true) === false) {
+                $this->refusal = (string) ($providerResponse['error'] ?? 'The provider refused the send');
+            }
         }
 
         return $outbound;
