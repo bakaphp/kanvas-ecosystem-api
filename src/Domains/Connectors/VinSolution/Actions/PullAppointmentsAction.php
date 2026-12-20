@@ -157,9 +157,7 @@ class PullAppointmentsAction
             default => null,
         };
 
-        $current = EventStatusEnum::tryFrom((string) $event->eventStatus?->name);
-
-        if ($status === null || $current?->isFinished()) {
+        if ($status === null || $this->isDecided($event)) {
             return;
         }
 
@@ -171,12 +169,18 @@ class PullAppointmentsAction
         return is_array($item) && strtoupper((string) ($item['status'] ?? '')) === 'CANCELLED';
     }
 
+    private function isDecided(Event $event): bool
+    {
+        return EventStatusEnum::tryFrom((string) $event->eventStatus?->name)?->isFinished() ?? false;
+    }
+
     protected function applyItem(array $item, string $id, UserInterface $user): ?Event
     {
         $event = $this->findEvent($id);
 
         if ($this->isCancelled($item)) {
-            if ($event !== null && ! $event->isCancelled()) {
+            // A cancellation that arrives after the outcome does not undo it.
+            if ($event !== null && ! $this->isDecided($event)) {
                 $this->cancel($event);
             }
 

@@ -118,6 +118,17 @@ final class PullAppointmentsActionTest extends TestCase
         $this->assertSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus->name);
     }
 
+    public function testACancellationDoesNotUndoADecidedOutcome(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [['status' => 'MISSED'] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $cancelled = ['id' => self::ACTIVE_APPOINTMENT['id'], 'status' => 'CANCELLED'];
+        $event = $this->action($lead, [$cancelled], strict: true)->execute()['900200300'];
+
+        $this->assertSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus->name);
+    }
+
     public function testReturnsEmptyAndNeverCallsTheApiWhenTheLeadIsNotFullyMapped(): void
     {
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(contactId: null));

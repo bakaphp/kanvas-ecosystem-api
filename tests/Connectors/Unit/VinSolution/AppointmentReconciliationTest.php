@@ -241,6 +241,19 @@ final class AppointmentReconciliationTest extends TestCase
         $provider->refresh($lead);
     }
 
+    public function testAPersonWithNoLeadHasNothingToRefreshAndIsNamedByTheirContact(): void
+    {
+        $person = $this->person();
+        $person->set(CustomFieldEnum::CONTACT->value, '800200300');
+        $client = Mockery::mock(AppointmentClient::class);
+        $client->shouldNotReceive('listAppointments');
+        $provider = new VinSolutionAppointmentOutcomeProvider($client, Mockery::mock(ShowroomVisitClient::class));
+
+        $provider->refresh($person);
+
+        $this->assertSame('800200300', $provider->visitorOf($person)?->customerId);
+    }
+
     public function testAPullTheSessionCouldNotMakeIsARefreshThatFailed(): void
     {
         $session = Mockery::mock(SessionTokenService::class);

@@ -16,7 +16,6 @@ use Kanvas\Event\Appointments\Contracts\AppointmentOutcomeProvider;
 use Kanvas\Event\Appointments\DataTransferObject\ShowroomVisit;
 use Kanvas\Event\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
 use Kanvas\Event\Events\Models\Event;
-use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Throwable;
@@ -31,14 +30,15 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
 
     /**
      * The appointment list is read per rep and customer, which only a lead names: a person is read
-     * through their most recent lead.
+     * through their most recent lead. A VinSolutions appointment reaches an Event only through a lead,
+     * so a person with none has nothing there to refresh, and their visit alone decides.
      */
     public function refresh(Lead|People $attendee): void
     {
         $lead = $attendee instanceof Lead ? $attendee : $attendee->leads()->first();
 
         if ($lead === null) {
-            throw new ValidationException('The person has no lead to read VinSolutions through');
+            return;
         }
 
         new PullAppointmentsAction($lead, $this->appointments, strict: true)->execute();
