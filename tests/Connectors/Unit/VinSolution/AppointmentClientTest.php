@@ -85,6 +85,51 @@ final class AppointmentClientTest extends TestCase
         $this->assertSame([], $items);
     }
 
+    public function testListAppointmentsCanRefuseABodyThatIsNotAnAppointmentList(): void
+    {
+        $client = $this->clientReturning(new Response(200, [], '<html>Sign in</html>'));
+
+        $this->expectException(ValidationException::class);
+
+        $client->listAppointments(
+            'token',
+            1,
+            2,
+            3,
+            failIfUnreadable: true
+        );
+    }
+
+    public function testACountThatIsNotANumberIsNotAZeroCount(): void
+    {
+        $client = $this->clientReturning(new Response(200, [], json_encode(['count' => 'unavailable'])));
+
+        $this->expectException(ValidationException::class);
+
+        $client->listAppointments(
+            'token',
+            1,
+            2,
+            3,
+            failIfUnreadable: true
+        );
+    }
+
+    public function testAZeroCountWithNoListIsAnAnswerNotAnUnreadableBody(): void
+    {
+        $client = $this->clientReturning(new Response(200, [], json_encode(['count' => 0])));
+
+        $items = $client->listAppointments(
+            'token',
+            1,
+            2,
+            3,
+            failIfUnreadable: true
+        );
+
+        $this->assertSame([], $items);
+    }
+
     private function sampleAppointment(): AppointmentData
     {
         return new AppointmentData(

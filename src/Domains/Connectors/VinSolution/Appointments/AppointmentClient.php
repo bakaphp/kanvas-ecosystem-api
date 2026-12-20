@@ -30,6 +30,7 @@ class AppointmentClient extends SessionTokenClient
         int $customerId,
         int $pageNumber = 1,
         int $pageSize = 50,
+        bool $failIfUnreadable = false,
     ): array {
         $response = $this->client->get(
             self::APPOINTMENT_URL,
@@ -45,10 +46,21 @@ class AppointmentClient extends SessionTokenClient
         );
 
         $data = json_decode((string) $response->getBody(), true);
+        $items = is_array($data) ? ($data['items'] ?? null) : null;
 
-        return is_array($data) && isset($data['items']) && is_array($data['items'])
-            ? $data['items']
-            : [];
+        if (is_array($items)) {
+            return $items;
+        }
+
+        // A caller deciding no-shows from this list cannot take a body it could not read for an empty
+        // one. A zero count with no list is still an answer.
+        $answeredNone = is_array($data) && in_array($data['count'] ?? null, [0, '0'], true);
+
+        if (! $answeredNone && $failIfUnreadable) {
+            throw new ValidationException('VinSolutions returned no appointment list');
+        }
+
+        return [];
     }
 
     public function createSalesAppointment(string $accessToken, AppointmentData $appointment): string
@@ -71,5 +83,50 @@ class AppointmentClient extends SessionTokenClient
         }
 
         return $appointmentId;
+    }
+
+    /**
+     * Marks the appointment shown: VinSolutions' funnel counts COMPLETED as "Appointments Shown".
+     */
+    public function complete(string $accessToken, int $dealerId, string $appointmentId): void
+    {
+        $this->setOutcome(
+            $accessToken,
+            $dealerId,
+            $appointmentId,
+            'Complete'
+        );
+    }
+
+    public function markMissed(string $accessToken, int $dealerId, string $appointmentId): void
+    {
+        $this->setOutcome(
+            $accessToken,
+            $dealerId,
+            $appointmentId,
+            'Missed'
+        );
+    }
+
+    /**
+     * The VinConnect app sends these with an empty JSON body and the dealer in the query.
+     */
+    private function setOutcome(
+        string $accessToken,
+        int $dealerId,
+        string $appointmentId,
+        string $outcome
+    ): void {
+        $this->client->put(
+            self::APPOINTMENT_URL . '/id/' . rawurlencode($appointmentId) . '/' . $outcome,
+            [
+                'headers' => [
+                    ...$this->headers($accessToken, self::MEDIA_TYPE),
+                    'Content-Type' => 'application/json',
+                ],
+                'query' => ['dealerId' => $dealerId],
+                'body' => '{}',
+            ]
+        );
     }
 }

@@ -13,10 +13,14 @@ use Kanvas\Connectors\VinSolution\Appointments\AppointmentLeadContext;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Appointments\Actions\RecordAppointmentOutcomeAction;
+use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
 use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\Actions\UpdateEventAction;
 use Kanvas\Event\Events\DataTransferObject\Event as EventData;
+use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
@@ -31,12 +35,13 @@ use Kanvas\Guild\Leads\Models\Lead;
  */
 class PullAppointmentsAction
 {
-    private const EVENT_TYPE_NAME = 'Appointment';
-
     public function __construct(
         protected Lead $lead,
         protected ?AppointmentClient $client = null,
         protected ?SessionTokenService $session = null,
+        // Reconciliation decides no-shows from this read: one that was skipped must throw there, not
+        // come back looking like a customer with no appointments.
+        protected bool $strict = false,
     ) {
     }
 
@@ -49,13 +54,13 @@ class PullAppointmentsAction
 
         // Runs on every lead sync, so a company with no session stored is skipped without a log line.
         if (Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value)) === null) {
-            return [];
+            return $this->skipped(new ValidationException('The company has no VinSolutions session stored'));
         }
 
         try {
             $context = AppointmentLeadContext::fromLead($this->lead);
-        } catch (ValidationException) {
-            return [];
+        } catch (ValidationException $e) {
+            return $this->skipped($e);
         }
 
         $client = $this->client ?? new AppointmentClient();
@@ -67,17 +72,19 @@ class PullAppointmentsAction
                     $token,
                     (int) $context->dealerId,
                     (int) $context->assignedUserId,
-                    (int) $context->customerId
+                    (int) $context->customerId,
+                    failIfUnreadable: $this->strict
                 )
             );
-        } catch (ValidationException) {
+        } catch (ValidationException $e) {
             // A dead session stays dead until its cookies are replaced: warn, don't report every sync.
-            Log::warning('VinSolutions appointment sync skipped: session expired', [
+            Log::warning('VinSolutions appointment sync skipped: appointments could not be read', [
                 'company_id' => $company->getId(),
                 'lead_id' => $this->lead->getId(),
+                'error' => $e->getMessage(),
             ]);
 
-            return [];
+            return $this->skipped($e);
         }
 
         if ($items === []) {
@@ -87,11 +94,15 @@ class PullAppointmentsAction
         $user = $context->assignedUser;
         $this->ensureEventSetup($user);
         $synced = [];
+        $notApplied = [];
 
         foreach ($items as $item) {
             $id = (string) ($item['id'] ?? '');
 
-            if ($id === '' || empty($item['startTimeUtc'])) {
+            // A cancellation needs no start time to be applied.
+            if ($id === '' || (! $this->isCancelled($item) && empty($item['startTimeUtc']))) {
+                $notApplied[] = $id === '' ? '(no id)' : $id;
+
                 continue;
             }
 
@@ -103,24 +114,73 @@ class PullAppointmentsAction
                     'appointment_id' => $id,
                     'reason' => $e->getMessage(),
                 ]);
+                $notApplied[] = $id;
 
                 continue;
             }
 
             if ($event !== null) {
+                $this->takeCrmOutcome($item, $event);
                 $synced[$id] = $event;
             }
         }
 
+        // The Event of an appointment that was not applied still shows what the CRM has since changed.
+        if ($this->strict && $notApplied !== []) {
+            throw new ValidationException('VinSolutions appointments not applied: ' . implode(', ', $notApplied));
+        }
+
         return $synced;
+    }
+
+    /**
+     * @return array{}
+     */
+    private function skipped(ValidationException $reason): array
+    {
+        if ($this->strict) {
+            throw $reason;
+        }
+
+        return [];
+    }
+
+    /**
+     * A rep who marked the appointment shown or missed in the CRM decided it: reconciliation takes that
+     * and does not check the visit log. An Event already decided keeps its outcome.
+     */
+    protected function takeCrmOutcome(array $item, Event $event): void
+    {
+        $status = match (strtoupper((string) ($item['status'] ?? ''))) {
+            'COMPLETED', '1' => EventStatusEnum::COMPLETED,
+            'MISSED', '2' => EventStatusEnum::MISSED,
+            default => null,
+        };
+
+        if ($status === null || $this->isDecided($event)) {
+            return;
+        }
+
+        new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::CRM_STATUS)->execute();
+    }
+
+    private function isCancelled(mixed $item): bool
+    {
+        return is_array($item) && strtoupper((string) ($item['status'] ?? '')) === 'CANCELLED';
+    }
+
+    private function isDecided(Event $event): bool
+    {
+        return EventStatusEnum::tryFrom((string) $event->eventStatus?->name)?->isFinished() ?? false;
     }
 
     protected function applyItem(array $item, string $id, UserInterface $user): ?Event
     {
         $event = $this->findEvent($id);
 
-        if (strtoupper((string) ($item['status'] ?? 'ACTIVE')) === 'CANCELLED') {
-            if ($event !== null && ! $event->isCancelled()) {
+        if ($this->isCancelled($item)) {
+            // A cancellation that arrives after the outcome does not undo it.
+            if ($event !== null && ! $this->isDecided($event)) {
                 $this->cancel($event);
             }
 
@@ -172,8 +232,8 @@ class PullAppointmentsAction
         $company = $this->lead->company;
 
         $data = [
-            'name' => Str::trimToNull($item['description'] ?? null) ?? self::EVENT_TYPE_NAME,
-            'description' => (string) ($item['purpose'] ?? self::EVENT_TYPE_NAME),
+            'name' => Str::trimToNull($item['description'] ?? null) ?? EventTypeEnum::APPOINTMENT->value,
+            'description' => (string) ($item['purpose'] ?? EventTypeEnum::APPOINTMENT->value),
             'slug' => 'vinsolution-appointment-' . $id,
             'resource' => $this->lead,
             'dates' => [$this->dateRow($start, $end)],
@@ -189,7 +249,7 @@ class PullAppointmentsAction
 
         $type = EventType::fromApp($app)
             ->fromCompany($company)
-            ->where('name', self::EVENT_TYPE_NAME)
+            ->where('name', EventTypeEnum::APPOINTMENT->value)
             ->first();
 
         if ($type !== null) {
@@ -260,7 +320,7 @@ class PullAppointmentsAction
      */
     protected function dateRow(Carbon $start, Carbon $end): array
     {
-        $timezone = $this->lead->company->getTimezone() ?? 'UTC';
+        $timezone = $this->lead->company->getTimezoneOrUtc();
         $localStart = $start->copy()->setTimezone($timezone);
         $localEnd = $end->copy()->setTimezone($timezone);
 

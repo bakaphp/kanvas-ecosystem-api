@@ -187,6 +187,7 @@ class CreateAppsAction
             RolesEnums::INVENTORY_MANAGER->value,
             RolesEnums::ENGAGEMENT_USAGE_REPORT->value,
             RolesEnums::FOLLOW_UP_DEV->value,
+            RolesEnums::MISSED_APPOINTMENT_REPORT->value,
         ];
 
         foreach ($roles as $role) {

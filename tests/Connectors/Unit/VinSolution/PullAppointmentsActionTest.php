@@ -9,6 +9,7 @@ use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Mockery;
@@ -73,6 +74,61 @@ final class PullAppointmentsActionTest extends TestCase
         $this->assertTrue($event->fresh()->isCancelled());
     }
 
+    public function testACancellationWithNoStartTimeStillCancelsTheEvent(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $cancelled = ['id' => self::ACTIVE_APPOINTMENT['id'], 'status' => 'CANCELLED'];
+        $event = $this->action($lead, [$cancelled], strict: true)->execute()['900200300'];
+
+        $this->assertTrue($event->fresh()->isCancelled());
+    }
+
+    public function testAStrictPullRefusesARowItCannotApply(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $row = self::ACTIVE_APPOINTMENT;
+        unset($row['startTimeUtc']);
+
+        $this->assertSame([], $this->action($lead, [$row])->execute());
+
+        $this->expectException(ValidationException::class);
+
+        $this->action($lead, [$row], strict: true)->execute();
+    }
+
+    public function testAnOutcomeARepSetInTheCrmIsTakenOntoTheEvent(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $event = $this->action($lead, [['status' => 'COMPLETED'] + self::ACTIVE_APPOINTMENT])->execute()['900200300'];
+
+        $this->assertSame(EventStatusEnum::COMPLETED->value, $event->fresh()->eventStatus->name);
+    }
+
+    public function testADecidedEventKeepsItsOutcome(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [['status' => 'MISSED'] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $event = $this->action($lead, [['status' => 'COMPLETED'] + self::ACTIVE_APPOINTMENT])->execute()['900200300'];
+
+        $this->assertSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus->name);
+    }
+
+    public function testACancellationDoesNotUndoADecidedOutcome(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [['status' => 'MISSED'] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $cancelled = ['id' => self::ACTIVE_APPOINTMENT['id'], 'status' => 'CANCELLED'];
+        $event = $this->action($lead, [$cancelled], strict: true)->execute()['900200300'];
+
+        $this->assertSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus->name);
+    }
+
     public function testReturnsEmptyAndNeverCallsTheApiWhenTheLeadIsNotFullyMapped(): void
     {
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(contactId: null));
@@ -105,11 +161,16 @@ final class PullAppointmentsActionTest extends TestCase
     /**
      * @param array<int, array<string, mixed>> $items
      */
-    private function action(Lead $lead, array $items): PullAppointmentsAction
+    private function action(Lead $lead, array $items, bool $strict = false): PullAppointmentsAction
     {
         $client = Mockery::mock(AppointmentClient::class);
         $client->shouldReceive('listAppointments')->andReturn($items);
 
-        return new PullAppointmentsAction($lead, $client, $this->vinSolutionSessionReturning());
+        return new PullAppointmentsAction(
+            $lead,
+            $client,
+            $this->vinSolutionSessionReturning(),
+            $strict
+        );
     }
 }

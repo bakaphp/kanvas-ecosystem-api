@@ -321,7 +321,7 @@ class SearchLeadsToolTest extends TestCase
         $user = auth()->user();
         $company = $user->getCurrentCompany();
 
-        $timezone = $company->getTimezone() ?? 'UTC';
+        $timezone = $company->getTimezoneOrUtc();
         $day = Carbon::now($timezone)->subDays(3);
 
         $lead = $this->leadWithContacts('Boundedlead' . uniqid(), []);
