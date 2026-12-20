@@ -21,10 +21,10 @@ use Override;
 use Throwable;
 
 /**
- * Takes a Granola workspace API key and registers Granola's webhook on the company's orchestrator
- * receiver, which decides where each meeting goes. Granola returns the signing secret only when the
- * endpoint is created, so an endpoint already registered with the same key is never registered again:
- * a second one would deliver every note twice.
+ * Takes a Granola API key, workspace or personal, and registers Granola's webhook on the company's
+ * orchestrator receiver, which decides where each meeting goes. Granola returns the signing secret only
+ * when the endpoint is created, so an endpoint already registered with the same key is never registered
+ * again: a second one would deliver every note twice.
  */
 class GranolaHandler extends BaseIntegration
 {
@@ -51,6 +51,7 @@ class GranolaHandler extends BaseIntegration
         // The key last: it marks the endpoint as registered, so a write that fails before it registers again.
         $this->company->setEncrypted(ConfigurationEnum::SIGNING_SECRET->value, $endpoint['signing_secret']);
         $this->company->set(ConfigurationEnum::WEBHOOK_ENDPOINT_ID->value, $endpoint['id']);
+        $this->company->set(ConfigurationEnum::WEBHOOK_SCOPES->value, implode(',', $endpoint['scopes']));
         $this->company->setEncrypted(ConfigurationEnum::API_KEY->value, $apiKey);
 
         // Only now: deleting first would leave nothing registered if Granola refused the new key.
@@ -79,11 +80,12 @@ class GranolaHandler extends BaseIntegration
             ConfigurationEnum::API_KEY->value,
             ConfigurationEnum::SIGNING_SECRET->value,
             ConfigurationEnum::WEBHOOK_ENDPOINT_ID->value,
+            ConfigurationEnum::WEBHOOK_SCOPES->value,
         ];
     }
 
     /**
-     * @return array{id: string, signing_secret: string}
+     * @return array{id: string, signing_secret: string, scopes: list<string>}
      */
     private function registerEndpoint(GranolaService $service): array
     {
@@ -93,10 +95,9 @@ class GranolaHandler extends BaseIntegration
                 events: GranolaSignalAdapter::ROUTED_EVENTS,
             );
         } catch (RequestException $e) {
-            throw new ValidationException(
-                'Granola refused the webhook: ' . ($e->response->json('message') ?? $e->getMessage())
-                . ' Use a workspace API key from a Business or Enterprise workspace.'
-            );
+            $reason = $e->response->json('message') ?? $e->getMessage();
+
+            throw new ValidationException("Granola refused the webhook: {$reason}");
         }
 
         if ($endpoint['id'] === '' || $endpoint['signing_secret'] === '') {

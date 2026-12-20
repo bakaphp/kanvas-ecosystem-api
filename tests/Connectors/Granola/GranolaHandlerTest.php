@@ -59,19 +59,24 @@ class GranolaHandlerTest extends TestCase
         return 'whsec_' . base64_encode('secret-' . $endpointId);
     }
 
-    private function fakeGranola(string $endpointId = 'whe_aaaaaaaaaaaaaa'): void
+    private function fakeGranola(string $endpointId = 'whe_aaaaaaaaaaaaaa', bool $personalKey = false): void
     {
         Http::fake([
-            self::ENDPOINTS_URL => static fn (HttpRequest $request) => $request->method() === 'POST'
-                ? Http::response(
+            self::ENDPOINTS_URL => static fn (HttpRequest $request) => match (true) {
+                $request->method() !== 'POST' => Http::response([], 204),
+                $personalKey && $request['scopes'] === ['workspace'] => Http::response(
+                    ['code' => 'VALIDATION_ERROR', 'message' => 'Invalid scopes'],
+                    400
+                ),
+                default => Http::response(
                     [
                         'id' => $endpointId,
                         'object' => 'webhook_endpoint',
                         'signing_secret' => self::secretFor($endpointId),
                     ],
                     201
-                )
-                : Http::response([], 204),
+                ),
+            },
         ]);
     }
 
@@ -96,6 +101,7 @@ class GranolaHandlerTest extends TestCase
         $this->assertSame(self::secretFor('whe_aaaaaaaaaaaaaa'), $secret);
         $this->assertTrue($company->isSecret(ConfigurationEnum::SIGNING_SECRET->value));
         $this->assertTrue($company->isSecret(ConfigurationEnum::API_KEY->value));
+        $this->assertSame('workspace', $company->get(ConfigurationEnum::WEBHOOK_SCOPES->value));
     }
 
     public function testANewKeyRegistersAgainAndDeletesTheOldEndpoint(): void
@@ -131,6 +137,22 @@ class GranolaHandlerTest extends TestCase
         }
 
         $this->assertNull($company->get(ConfigurationEnum::API_KEY->value));
+        Http::assertSentCount(1);
+    }
+
+    public function testAPersonalKeyRegistersWithThePersonalScopes(): void
+    {
+        $this->fakeGranola(personalKey: true);
+        $company = $this->freshCompany();
+        $this->receiver($company);
+
+        $this->assertTrue($this->handler($company, 'grn_personal')->setup());
+
+        Http::assertSentCount(2);
+        Http::assertSent(static fn (HttpRequest $request): bool => $request['scopes'] === ['personal', 'public']);
+        $this->assertSame('whe_aaaaaaaaaaaaaa', $company->get(ConfigurationEnum::WEBHOOK_ENDPOINT_ID->value));
+        $this->assertSame('personal,public', $company->get(ConfigurationEnum::WEBHOOK_SCOPES->value));
+        $this->assertSame('grn_personal', $company->get(ConfigurationEnum::API_KEY->value));
     }
 
     public function testDisconnectingDeletesTheEndpointAndTheSettings(): void
@@ -152,6 +174,7 @@ class GranolaHandlerTest extends TestCase
         $this->assertNull($company->get(ConfigurationEnum::API_KEY->value));
         $this->assertNull($company->get(ConfigurationEnum::SIGNING_SECRET->value));
         $this->assertNull($company->get(ConfigurationEnum::WEBHOOK_ENDPOINT_ID->value));
+        $this->assertNull($company->get(ConfigurationEnum::WEBHOOK_SCOPES->value));
         $this->assertNull($receiver->refresh()->configuration[ProcessOrchestratorSignalJob::DESTINATIONS] ?? null);
     }
 
