@@ -102,12 +102,13 @@ class ProvisionCodingSessionAction
         $driver = CodingRuntimeDriverFactory::forMachine($machine);
         $client = SshClient::fromMachine($machine);
         $hostTools = CodingHostToolsService::forMachine($machine);
-        $browser = AgentBrowser::for($agent, $machine, CodingWorkspaceService::rootFor($this->app));
+        $workspaceRoot = CodingWorkspaceService::rootFor($machine);
+        $browser = AgentBrowser::for($agent, $machine, $workspaceRoot);
 
         try {
             $runtime = $driver->ensure($agent, $client);
             $this->session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
-            $workspace = $this->prepareWorkspace($client, $runtime->worktreeRoot);
+            $workspace = $this->prepareWorkspace($client, $workspaceRoot, $runtime->worktreeRoot);
             $this->writeRuntimeConfig(
                 client: $client,
                 workspace: $workspace,
@@ -141,10 +142,10 @@ class ProvisionCodingSessionAction
      * A repository is optional: without one the session gets a bare directory, which is enough for a
      * task that only has to produce files. With one it gets a real checkout on its own branch.
      */
-    private function prepareWorkspace(SshClient $client, string $root): string
+    private function prepareWorkspace(SshClient $client, string $workspaceRoot, string $worktreeRoot): string
     {
         if ($this->repository === null) {
-            $workspace = $root . '/' . $this->session->uuid;
+            $workspace = $worktreeRoot . '/' . $this->session->uuid;
             $client->exec('mkdir -p ' . escapeshellarg($workspace), 60);
             // Not optional: opencode resolves a project config only inside a git repository. Without
             // this the config is present, visible on /config, and every turn fails with
@@ -164,8 +165,8 @@ class ProvisionCodingSessionAction
             repoSlug: $this->repository->slug,
             baseBranch: $this->repository->baseBranch,
             branchPrefix: $this->repository->branchPrefix,
-            root: CodingWorkspaceService::rootFor($this->app),
-            worktreeRoot: $root,
+            root: $workspaceRoot,
+            worktreeRoot: $worktreeRoot,
             references: $this->references,
         )->execute();
 

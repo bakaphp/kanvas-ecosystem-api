@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Models;
 
+use Baka\Casts\Json;
 use Baka\Traits\DatabaseSearchableTrait;
 use Baka\Traits\SlugTrait;
 use Baka\Traits\UuidTrait;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 use Kanvas\Connectors\OpenClaw\SshClient;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineScopeEnum;
 use Kanvas\Intelligence\Models\BaseModel;
 use Override;
 
@@ -21,6 +25,8 @@ use Override;
  * @property string $uuid
  * @property int $apps_id
  * @property int $companies_id
+ * @property int|null $users_id
+ * @property string $scope
  * @property string $name
  * @property string $slug
  * @property string $host
@@ -32,6 +38,10 @@ use Override;
  * @property string|null $docker_network
  * @property string|null $private_host
  * @property string $runtime
+ * @property string|null $runner_token_hash
+ * @property string|null $runner_agent_version
+ * @property array<string, mixed>|null $runner_capabilities
+ * @property string|null $workspace_root
  * @property int $port_range_start
  * @property int $port_range_end
  * @property int $max_agents
@@ -72,6 +82,7 @@ class AgentMachine extends BaseModel
 
     protected $hidden = [
         'ssh_private_key',
+        'runner_token_hash',
     ];
 
     #[Override]
@@ -80,6 +91,7 @@ class AgentMachine extends BaseModel
         return [
             'is_active' => 'boolean',
             'is_connected' => 'boolean',
+            'runner_capabilities' => Json::class,
         ];
     }
 
@@ -163,6 +175,70 @@ class AgentMachine extends BaseModel
     public function networkMode(): MachineNetworkModeEnum
     {
         return MachineNetworkModeEnum::tryFrom((string) $this->network_mode) ?? MachineNetworkModeEnum::SSH_EXEC;
+    }
+
+    public function machineScope(): MachineScopeEnum
+    {
+        return MachineScopeEnum::tryFrom((string) $this->scope) ?? MachineScopeEnum::COMPANY;
+    }
+
+    public static function hashRunnerToken(string $token): string
+    {
+        return hash('sha256', $token);
+    }
+
+    public static function findRunnerByToken(string $token): ?self
+    {
+        /** @var self|null $machine */
+        $machine = self::query()
+            ->where('runner_token_hash', self::hashRunnerToken($token))
+            ->where('network_mode', MachineNetworkModeEnum::RUNNER->value)
+            ->notDeleted()
+            ->first();
+
+        return $machine;
+    }
+
+    /**
+     * What the agent is told about the machine it runs on.
+     *
+     * @return array<string, mixed>
+     */
+    public function runnerSummary(): array
+    {
+        return [
+            'uuid' => $this->uuid,
+            'name' => $this->name,
+            'scope' => $this->machineScope()->value,
+            'runtime' => $this->runtimeMode()->value,
+            'company' => [
+                'id' => $this->companies_id,
+                'name' => $this->company?->name,
+            ],
+        ];
+    }
+
+    public function isRunner(): bool
+    {
+        return $this->networkMode() === MachineNetworkModeEnum::RUNNER;
+    }
+
+    /**
+     * A runner with no heartbeat for this long is treated like an SSH host that refuses the connection:
+     * callers fail fast instead of waiting out a command nobody will pick up.
+     */
+    public function isRunnerOnline(): bool
+    {
+        return $this->is_connected
+            && $this->last_ping_at !== null
+            && Carbon::parse($this->last_ping_at)->gt(now()->subSeconds(90));
+    }
+
+    public function assertRunnerOnline(): void
+    {
+        if (! $this->isRunnerOnline()) {
+            throw new AgentRuntimeUnreachableException('Machine ' . $this->name . ' is offline: its kanvas-agent has not checked in.');
+        }
     }
 
     public function searchableAs(): string

@@ -33,6 +33,8 @@ final class NoUnguardedUrlFetchTest extends TestCaseUnit
         'src/Domains/Connectors/UniversalAssistance/Client.php',
         // Reads local docker-compose templates from disk.
         'src/Domains/Intelligence/AgentRuntime/Services/BaseDockerComposeBuilderService.php',
+        // uploadFromFile() on a kanvas-agent machine reads the caller's local file to send it.
+        'src/Domains/Intelligence/AgentRuntime/SshClient.php',
         // Reads local PHP source files for attribute discovery.
         'src/Baka/Discovery/AttributeClassDiscovery.php',
         // CLI: reads a local JSON file argument.

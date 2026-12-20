@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Closure;
 use Kanvas\Intelligence\AgentRuntime\Contracts\ProviderConfig;
 use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use phpseclib4\Crypt\Common\PrivateKey;
 use phpseclib4\Crypt\PublicKeyLoader;
@@ -34,6 +35,13 @@ use Throwable;
 abstract class SshClient
 {
     protected SFTP $sftp;
+
+    /**
+     * Set instead of `$sftp` for a machine enrolled through kanvas-agent: the same commands and file
+     * calls ride the agent's channel, so every caller of this client works on a runner unchanged.
+     */
+    protected ?RunnerCommandService $runner = null;
+
     protected ProviderConfig $providerConfig;
     protected string $providerHome;
     protected string $cliPath;
@@ -60,6 +68,13 @@ abstract class SshClient
         $instance = new static();
         $instance->providerConfig = static::makeProviderConfig();
 
+        if ($machine->isRunner()) {
+            $machine->assertRunnerOnline();
+            $instance->runner = new RunnerCommandService($machine);
+
+            return $instance->withProviderPaths();
+        }
+
         // 15-second connect timeout — fail fast if sshd is unreachable/blocked.
         $instance->sftp = new SFTP($machine->host, (int) $machine->ssh_port, 15);
         $instance->sftp->setTimeout(60);
@@ -79,17 +94,25 @@ abstract class SshClient
             throw new AgentRuntimeUnreachableException('SSH authentication failed for machine: ' . $machine->name);
         }
 
-        $config = $instance->providerConfig;
-        $instance->providerHome = '~/.' . $config->dotDir;
-        $instance->cliPath = $config->cliAlias;
-        $instance->configFilename = $config->configFilename;
+        return $instance->withProviderPaths();
+    }
 
-        return $instance;
+    private function withProviderPaths(): static
+    {
+        $this->providerHome = '~/.' . $this->providerConfig->dotDir;
+        $this->cliPath = $this->providerConfig->cliAlias;
+        $this->configFilename = $this->providerConfig->configFilename;
+
+        return $this;
     }
 
     // $timeout: seconds. Use 120+ for long-running operations like LLM API calls via docker exec.
     public function exec(string $command, int $timeout = 30): string
     {
+        if ($this->runner !== null) {
+            return $this->runner->shell($command, $timeout);
+        }
+
         $this->sftp->setTimeout($timeout);
 
         // Keep the `?? ''`. Psalm calls it redundant because exec() is annotated
@@ -103,6 +126,12 @@ abstract class SshClient
      */
     public function stream(string $command, int $timeout, Closure $onChunk): void
     {
+        if ($this->runner !== null) {
+            $this->runner->shellStream($command, $timeout, $onChunk);
+
+            return;
+        }
+
         $this->sftp->setTimeout($timeout);
         $this->sftp->exec($command, static fn (string $chunk): bool => $onChunk($chunk) === true);
     }
@@ -144,13 +173,34 @@ abstract class SshClient
 
     public function writeFile(string $remotePath, string $content): bool
     {
+        if ($this->runner !== null) {
+            return $this->writeThroughRunner($remotePath, $content);
+        }
+
         return $this->putRemote($remotePath, $content, SFTP::SOURCE_STRING);
     }
 
     // SOURCE_LOCAL_FILE streams from disk — avoids loading the whole file into memory.
     public function uploadFromFile(string $remotePath, string $localPath): bool
     {
+        if ($this->runner !== null) {
+            $content = file_get_contents($localPath);
+
+            return $content !== false && $this->writeThroughRunner($remotePath, $content);
+        }
+
         return $this->putRemote($remotePath, $localPath, SFTP::SOURCE_LOCAL_FILE);
+    }
+
+    private function writeThroughRunner(string $remotePath, string $content): bool
+    {
+        try {
+            $this->runner?->writeFile($remotePath, $content);
+        } catch (RuntimeException) {
+            return false;
+        }
+
+        return true;
     }
 
     // mkdir shares the put's catch on purpose: v3 returned false for an already-existing dir (hence the
@@ -170,6 +220,10 @@ abstract class SshClient
     public function readFile(string $remotePath): string
     {
         try {
+            if ($this->runner !== null) {
+                return $this->runner->readFile($remotePath);
+            }
+
             return $this->sftp->get($remotePath) ?? '';
         } catch (RuntimeException) {
             return '';
@@ -181,6 +235,10 @@ abstract class SshClient
     public function downloadToFile(string $remotePath, string $localPath): bool
     {
         try {
+            if ($this->runner !== null) {
+                return file_put_contents($localPath, $this->runner->readFile($remotePath)) !== false;
+            }
+
             $this->sftp->get($remotePath, $localPath);
         } catch (RuntimeException) {
             return false;
@@ -569,6 +627,10 @@ abstract class SshClient
 
     public function disconnect(): void
     {
+        if ($this->runner !== null) {
+            return;
+        }
+
         $this->sftp->disconnect();
     }
 }
