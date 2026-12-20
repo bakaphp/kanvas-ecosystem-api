@@ -10,6 +10,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentLeadContext;
+use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProvider;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
@@ -22,6 +23,8 @@ use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
 use Kanvas\Event\Support\Setup;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Appointments\Actions\TrackLeadAppointmentAction;
+use Kanvas\Guild\Leads\Appointments\Enums\LeadAppointmentStatusEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
@@ -104,8 +107,13 @@ class PullAppointmentsAction
                     'reason' => $e->getMessage(),
                 ]);
 
+                // Reconciliation reads the row, not the Event: an appointment still has to be checked.
+                $this->track($item, $id, null);
+
                 continue;
             }
+
+            $this->track($item, $id, $event);
 
             if ($event !== null) {
                 $synced[$id] = $event;
@@ -113,6 +121,36 @@ class PullAppointmentsAction
         }
 
         return $synced;
+    }
+
+    /**
+     * Every appointment the pull sees gets its reconciliation row, ours included: this is the catch-all
+     * for one booked any other way.
+     */
+    protected function track(array $item, string $id, ?Event $event): void
+    {
+        new TrackLeadAppointmentAction(
+            lead: $this->lead,
+            provider: VinSolutionAppointmentOutcomeProvider::KEY,
+            externalId: $id,
+            startsAt: Carbon::parse($item['startTimeUtc'])->utc(),
+            event: $event,
+            crmStatus: self::statusOf($item),
+        )->execute();
+    }
+
+    /**
+     * The list reads ACTIVE or CANCELLED; an outcome a rep set reads COMPLETED or MISSED, by name or by
+     * VinSolutions' number for it.
+     */
+    protected static function statusOf(array $item): LeadAppointmentStatusEnum
+    {
+        return match (strtoupper((string) ($item['status'] ?? 'ACTIVE'))) {
+            'CANCELLED', '3' => LeadAppointmentStatusEnum::CANCELLED,
+            'COMPLETED', '1' => LeadAppointmentStatusEnum::SHOWN,
+            'MISSED', '2' => LeadAppointmentStatusEnum::MISSED,
+            default => LeadAppointmentStatusEnum::PENDING,
+        };
     }
 
     protected function applyItem(array $item, string $id, UserInterface $user): ?Event

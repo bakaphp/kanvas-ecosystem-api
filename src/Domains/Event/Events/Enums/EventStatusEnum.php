@@ -12,6 +12,7 @@ enum EventStatusEnum: string
     case ACTIVE = 'Active';
     case IN_PROGRESS = 'In Progress';
     case COMPLETED = 'Completed';
+    case MISSED = 'Missed';
     case CANCELLED = 'Cancelled';
     case POSTPONED = 'Postponed';
     case RESCHEDULED = 'Rescheduled';
@@ -54,6 +55,7 @@ enum EventStatusEnum: string
     {
         return in_array($this, [
             self::COMPLETED,
+            self::MISSED,
             self::CANCELLED,
         ]);
     }
@@ -95,6 +97,7 @@ enum EventStatusEnum: string
             self::ACTIVE => 'Event is currently happening',
             self::IN_PROGRESS => 'Event is in progress',
             self::COMPLETED => 'Event has been completed successfully',
+            self::MISSED => 'The appointment day ended without the customer coming in',
             self::CANCELLED => 'Event has been cancelled',
             self::POSTPONED => 'Event has been postponed to a later date',
             self::RESCHEDULED => 'Event has been rescheduled',
@@ -115,6 +118,7 @@ enum EventStatusEnum: string
             self::ACTIVE => 'yellow',
             self::IN_PROGRESS => 'orange',
             self::COMPLETED => 'green',
+            self::MISSED => 'red',
             self::CANCELLED => 'red',
             self::POSTPONED => 'purple',
             self::RESCHEDULED => 'indigo',

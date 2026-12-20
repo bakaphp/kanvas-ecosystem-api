@@ -9,7 +9,11 @@ use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Appointments\Enums\LeadAppointmentStatusEnum;
+use Kanvas\Guild\Leads\Appointments\Enums\OutcomeSourceEnum;
+use Kanvas\Guild\Leads\Appointments\Models\LeadAppointment;
 use Kanvas\Guild\Leads\Models\Lead;
 use Mockery;
 use Tests\Connectors\Traits\CreatesVinSolutionAppointmentLead;
@@ -73,6 +77,79 @@ final class PullAppointmentsActionTest extends TestCase
         $this->assertTrue($event->fresh()->isCancelled());
     }
 
+    public function testWritesOnePendingTrackingRowPerAppointment(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $lead->company->timezone = 'America/New_York';
+
+        $event = $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute()['900200300'];
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $rows = LeadAppointment::query()->where('leads_id', $lead->getId())->get();
+
+        $this->assertCount(1, $rows);
+        $this->assertSame(LeadAppointmentStatusEnum::PENDING, $rows[0]->status);
+        $this->assertSame('vinsolution', $rows[0]->provider);
+        $this->assertSame($event->getId(), $rows[0]->events_id);
+        $this->assertSame('2026-12-01', $rows[0]->local_date->toDateString());
+    }
+
+    public function testTheTrackingRowCountsTheDayInTheCompanysTimezone(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $lead->company->timezone = 'America/New_York';
+
+        // 11pm in New York on Dec 1 is already Dec 2 in UTC.
+        $lateEvening = ['startTimeUtc' => '2026-12-02T04:00:00Z', 'endTimeUtc' => '2026-12-02T04:30:00Z'];
+        $this->action($lead, [$lateEvening + self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertSame('2026-12-01', $this->rowOf($lead)->local_date->toDateString());
+    }
+
+    public function testARescheduleMovesTheTrackingRowsDay(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $moved = ['startTimeUtc' => '2026-12-05T16:00:00Z', 'endTimeUtc' => '2026-12-05T16:30:00Z'];
+        $this->action($lead, [$moved + self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertSame('2026-12-05', $this->rowOf($lead)->local_date->toDateString());
+    }
+
+    public function testACancelInTheCrmCancelsTheTrackingRow(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->action($lead, [['status' => 'CANCELLED'] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertSame(LeadAppointmentStatusEnum::CANCELLED, $this->rowOf($lead)->status);
+    }
+
+    public function testAnOutcomeARepSetInTheCrmIsTakenAsIsAndShownOnTheEvent(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $event = $this->action($lead, [['status' => 'COMPLETED'] + self::ACTIVE_APPOINTMENT])->execute()['900200300'];
+
+        $row = $this->rowOf($lead);
+        $this->assertSame(LeadAppointmentStatusEnum::SHOWN, $row->status);
+        $this->assertSame(OutcomeSourceEnum::CRM_STATUS, $row->outcome_source);
+        $this->assertSame(EventStatusEnum::COMPLETED->value, $event->fresh()->eventStatus->name);
+    }
+
+    public function testADecidedRowNoLongerFollowsTheCrm(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $this->action($lead, [['status' => 'MISSED'] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertSame(LeadAppointmentStatusEnum::MISSED, $this->rowOf($lead)->status);
+    }
+
     public function testReturnsEmptyAndNeverCallsTheApiWhenTheLeadIsNotFullyMapped(): void
     {
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(contactId: null));
@@ -90,6 +167,11 @@ final class PullAppointmentsActionTest extends TestCase
             ->andThrow(new ValidationException('VinSolutions session is not authenticated'));
 
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(), $session);
+    }
+
+    private function rowOf(Lead $lead): LeadAppointment
+    {
+        return LeadAppointment::query()->where('leads_id', $lead->getId())->sole();
     }
 
     private function assertNeverCallsTheApi(Lead $lead, ?SessionTokenService $session = null): void

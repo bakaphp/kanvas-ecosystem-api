@@ -61,6 +61,7 @@ class Setup
         ['name' => 'Upcoming', 'setup' => 'standard'],
         ['name' => 'Ongoing', 'setup' => 'standard'],
         ['name' => 'Completed', 'setup' => 'standard'],
+        ['name' => 'Missed', 'setup' => 'standard'],
         ['name' => 'Cancelled', 'setup' => 'standard'],
         ['name' => 'Postponed', 'setup' => 'standard'],
     ];

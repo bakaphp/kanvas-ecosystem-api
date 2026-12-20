@@ -1,0 +1,211 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Guild\Leads\Appointments\Actions;
+
+use Illuminate\Support\Facades\Log;
+use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
+use Kanvas\Guild\Leads\Appointments\Enums\LeadAppointmentStatusEnum;
+use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
+use Kanvas\Guild\Leads\Appointments\Models\LeadAppointment;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
+use Kanvas\Intelligence\Agents\Actions\Outreach\ResolveLeadChannelPreferencesAction;
+use Kanvas\Intelligence\Agents\Exceptions\AgentMessageNotSentException;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Social\Messages\Models\AppModuleMessage;
+use Throwable;
+
+/**
+ * A day after the owner heard of the missed appointment, the agent asks the customer for a new day,
+ * once, unless someone already did something about it. The lead is pulled from its CRM first: a
+ * rebooking or a close made there is what most often makes the message unnecessary.
+ */
+class RescheduleMissedAppointmentAction
+{
+    /**
+     * A lead whose CRM stays unreadable this long past the notification is given up on: an unverified
+     * lead is the one the message must not go to.
+     */
+    private const int GIVE_UP_AFTER_HOURS = 48;
+
+    public function __construct(
+        protected LeadAppointment $appointment,
+        protected ?CrmLeadSourceSynchronizer $synchronizer = new CrmLeadSourceSynchronizer(),
+    ) {
+    }
+
+    /**
+     * @return OutreachEnum|null null when the CRM could not be read and the next run should try again
+     */
+    public function execute(): ?OutreachEnum
+    {
+        $lead = $this->appointment->lead;
+
+        if ($lead === null || (int) $lead->is_deleted === 1) {
+            return $this->skip('lead_gone');
+        }
+
+        if (($reason = $this->reasonNotToWrite($lead)) !== null) {
+            return $this->skip($reason);
+        }
+
+        if ($this->synchronizer?->canSync($lead)) {
+            try {
+                $this->synchronizer->sync($lead);
+                $lead->refresh();
+            } catch (Throwable $e) {
+                Log::warning('Missed appointment reschedule: CRM pull failed', [
+                    'lead_appointment_id' => $this->appointment->getId(),
+                    'error' => $e->getMessage(),
+                ]);
+
+                return $this->appointment->owner_notified_at->copy()->addHours(self::GIVE_UP_AFTER_HOURS)->isPast()
+                    ? $this->skip('crm_sync_failed')
+                    : null;
+            }
+
+            if (($reason = $this->reasonNotToWrite($lead)) !== null) {
+                return $this->skip($reason);
+            }
+        }
+
+        if ($this->wasRebooked($lead)) {
+            return $this->skip('rescheduled');
+        }
+
+        if ($this->someoneWroteSince($lead)) {
+            return $this->skip('someone_followed_up');
+        }
+
+        $channels = new ResolveLeadChannelPreferencesAction($lead)->execute();
+
+        if ($channels === []) {
+            return $this->skip('no_channel');
+        }
+
+        $agent = Agent::forNewLeads($lead->app, $lead->company);
+
+        if ($agent === null) {
+            return $this->skip('no_agent');
+        }
+
+        return $this->send($lead, $agent, $channels);
+    }
+
+    private function reasonNotToWrite(Lead $lead): ?string
+    {
+        return match (true) {
+            ! $lead->isOpen() => 'lead_closed',
+            (bool) $lead->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value),
+            (bool) $lead->people?->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value) => 'do_not_contact',
+            $lead->isAiMuted() => 'ai_off',
+            default => null,
+        };
+    }
+
+    private function wasRebooked(Lead $lead): bool
+    {
+        return LeadAppointment::query()
+            ->where('leads_id', $lead->getId())
+            ->whereKeyNot($this->appointment->getId())
+            ->withStatus(LeadAppointmentStatusEnum::PENDING)
+            ->where('starts_at', '>', $this->appointment->starts_at)
+            ->exists();
+    }
+
+    /**
+     * The customer writing in, a salesperson's message or a staff note: anything but the agent's own.
+     */
+    private function someoneWroteSince(Lead $lead): bool
+    {
+        $entities = array_filter([$lead, $lead->people]);
+
+        foreach ($entities as $entity) {
+            $rows = AppModuleMessage::query()
+                ->forEntity($entity)
+                ->where('apps_id', $lead->apps_id)
+                ->where('created_at', '>', $this->appointment->owner_notified_at)
+                ->with('message')
+                ->get();
+
+            foreach ($rows as $row) {
+                $message = $row->message;
+
+                if ($message !== null
+                    && (int) $message->is_deleted !== 1
+                    && ! (bool) ($message->getMessage()['from_ia'] ?? false)
+                ) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<array{channel_type: string, recipient: string}> $channels
+     */
+    private function send(Lead $lead, Agent $agent, array $channels): OutreachEnum
+    {
+        $errors = [];
+
+        foreach ($channels as $pair) {
+            try {
+                new AgentReachOutOnChannelAction(
+                    lead: $lead,
+                    agent: $agent,
+                    channelType: $pair['channel_type'],
+                    recipient: $pair['recipient'],
+                    deferDelivery: $lead->isAiSupport(),
+                    instruction: $this->instruction($pair['channel_type']),
+                    tags: ['agent-reach-out', 'missed-appointment'],
+                )->execute();
+
+                $this->appointment->outreach = OutreachEnum::SENT;
+                $this->appointment->outreach_reason = $pair['channel_type'];
+                $this->appointment->outreach_at = now();
+                $this->appointment->save();
+
+                return OutreachEnum::SENT;
+            } catch (AgentMessageNotSentException $e) {
+                if ($e->decision !== null) {
+                    return $this->skip('agent_declined: ' . $e->decision->reason);
+                }
+
+                $errors[] = $pair['channel_type'] . ': ' . $e->getMessage();
+            } catch (Throwable $e) {
+                report($e);
+                $errors[] = $pair['channel_type'] . ': ' . $e->getMessage();
+            }
+        }
+
+        return $this->skip('send_failed: ' . implode('; ', $errors));
+    }
+
+    private function instruction(string $channelType): string
+    {
+        return sprintf(
+            'The customer had an appointment on %s and did not come in, and nobody has followed up since. '
+            . 'Send them one short, friendly %s message asking when would be a good day to reschedule, in the '
+            . 'language they use with us. For example: "Sorry we missed you yesterday! Just checking in to see '
+            . 'when would be a good day for you to reschedule." Say when it was the way that fits today\'s date. '
+            . 'Use get_lead_ref to load context. If they answer with a day, book it with your appointment tool.',
+            $this->appointment->localStartTime(),
+            $channelType,
+        );
+    }
+
+    private function skip(string $reason): OutreachEnum
+    {
+        $this->appointment->outreach = OutreachEnum::SKIPPED;
+        $this->appointment->outreach_reason = mb_substr($reason, 0, 255);
+        $this->appointment->outreach_at = now();
+        $this->appointment->save();
+
+        return OutreachEnum::SKIPPED;
+    }
+}

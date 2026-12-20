@@ -72,4 +72,49 @@ class AppointmentClient extends SessionTokenClient
 
         return $appointmentId;
     }
+
+    /**
+     * Marks the appointment shown: VinSolutions' funnel counts COMPLETED as "Appointments Shown".
+     */
+    public function complete(string $accessToken, int $dealerId, string $appointmentId): void
+    {
+        $this->setOutcome(
+            $accessToken,
+            $dealerId,
+            $appointmentId,
+            'Complete'
+        );
+    }
+
+    public function markMissed(string $accessToken, int $dealerId, string $appointmentId): void
+    {
+        $this->setOutcome(
+            $accessToken,
+            $dealerId,
+            $appointmentId,
+            'Missed'
+        );
+    }
+
+    /**
+     * The VinConnect app sends these with an empty JSON body and the dealer in the query.
+     */
+    private function setOutcome(
+        string $accessToken,
+        int $dealerId,
+        string $appointmentId,
+        string $outcome
+    ): void {
+        $this->client->put(
+            self::APPOINTMENT_URL . '/id/' . rawurlencode($appointmentId) . '/' . $outcome,
+            [
+                'headers' => [
+                    ...$this->headers($accessToken, self::MEDIA_TYPE),
+                    'Content-Type' => 'application/json',
+                ],
+                'query' => ['dealerId' => $dealerId],
+                'body' => '{}',
+            ]
+        );
+    }
 }

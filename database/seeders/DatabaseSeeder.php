@@ -38,6 +38,7 @@ class DatabaseSeeder extends Seeder
             ScribeEmailTemplateSeeder::class,
             EventBookingEmailTemplateSeeder::class,
             LeadHandOffTemplateSeeder::class,
+            LeadMissedAppointmentTemplateSeeder::class,
             CustomFieldsTypesSeeder::class,
             MessageActivityTypeSeeder::class,
             NotificationChannelsSeeder::class,

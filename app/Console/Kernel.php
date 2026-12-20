@@ -29,6 +29,7 @@ use App\Console\Commands\Ecosystem\Users\DeleteUsersRequestedCommand;
 use App\Console\Commands\Ecosystem\Users\DetectSignupAnomalyCommand;
 use App\Console\Commands\Event\GenerateUpcomingTimeSlotsCommand;
 use App\Console\Commands\Guild\GuildDailyLeadsDigestCommand;
+use App\Console\Commands\Guild\ReconcileLeadAppointmentsCommand;
 use App\Console\Commands\ImportPromptsFromDocsCommand;
 use App\Console\Commands\Insurance\SendInsurancePolicyRemindersCommand;
 use App\Console\Commands\Intelligence\Agents\PruneAgentMemoryCommand;
@@ -158,6 +159,7 @@ class Kernel extends ConsoleKernel
         // Lead follow-up v2 — hourly fan-out + daily summary. Timing map +
         // rationale live in LeadFollowUpSchedule.
         LeadFollowUpSchedule::register($schedule);
+        $schedule->command(ReconcileLeadAppointmentsCommand::class)->hourly()->withoutOverlapping(60)->onOneServer()->runInBackground();
 
         // Each job decides in the dealer's own time whether conversations are reviewed.
         $schedule->command(DispatchSupervisorReviewsCommand::class)->hourly()->withoutOverlapping(10)->onOneServer()->runInBackground();

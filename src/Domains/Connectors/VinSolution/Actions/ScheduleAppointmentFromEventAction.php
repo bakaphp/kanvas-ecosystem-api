@@ -8,11 +8,13 @@ use Baka\Support\Str;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentData;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentLeadContext;
+use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProvider;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Leads\Appointments\Actions\TrackLeadAppointmentAction;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
@@ -66,6 +68,14 @@ class ScheduleAppointmentFromEventAction
         );
 
         $this->event->set(CustomFieldEnum::APPOINTMENT_ID->value, $appointmentId);
+
+        new TrackLeadAppointmentAction(
+            lead: $this->lead,
+            provider: VinSolutionAppointmentOutcomeProvider::KEY,
+            externalId: $appointmentId,
+            startsAt: $startsAt,
+            event: $this->event,
+        )->execute();
 
         return $appointmentId;
     }

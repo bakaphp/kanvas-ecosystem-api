@@ -1,0 +1,18 @@
+<div style="font-family: Arial, sans-serif; color: #263238; max-width: 640px; font-size: 14px; line-height: 1.5;">
+    <p>Hi {{ user.firstname }} {{ user.lastname }},</p>
+
+    <p>
+        <strong>{{ customer_name }}</strong> had an appointment{% if company_name %} at {{ company_name }}{% endif %}
+        on <strong>{{ appointment_at }}</strong>, and no showroom visit was logged that day.
+    </p>
+
+    <p>
+        If no one follows up with the customer in the next {{ reschedule_after_hours }} hours,
+        {{ agent_name }} will reach out to them to reschedule.
+    </p>
+
+    <p style="margin: 20px 0; color: #667085;">
+        Thanks,<br>
+        {{ app.name }}
+    </p>
+</div>
