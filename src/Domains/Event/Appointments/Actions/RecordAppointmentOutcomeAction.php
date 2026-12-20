@@ -2,15 +2,15 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Actions;
+namespace Kanvas\Event\Appointments\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
+use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
+use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventStatus;
 use Kanvas\Event\Events\Models\EventVersion;
-use Kanvas\Guild\Leads\Appointments\Enums\OutcomeSourceEnum;
-use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
 
 /**
  * Shown is the Event's Completed status, missed its Missed one. Written without model events: an Event

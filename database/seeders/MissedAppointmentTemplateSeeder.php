@@ -4,10 +4,10 @@ declare(strict_types=1);
 
 namespace Database\Seeders;
 
-use Kanvas\Guild\Leads\Appointments\Notifications\MissedAppointmentNotification;
+use Kanvas\Guild\Appointments\Notifications\MissedAppointmentNotification;
 use Override;
 
-class LeadMissedAppointmentTemplateSeeder extends GlobalEmailTemplateSeeder
+class MissedAppointmentTemplateSeeder extends GlobalEmailTemplateSeeder
 {
     #[Override]
     protected function templates(): array

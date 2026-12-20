@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Enums;
+namespace Kanvas\Event\Appointments\Enums;
 
 enum OutcomeSourceEnum: string
 {

@@ -2,24 +2,25 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Notifications;
+namespace Kanvas\Guild\Appointments\Notifications;
 
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Notifications\Notification;
 use Kanvas\Templates\Actions\EnsureGlobalTemplatesAction;
 
 class MissedAppointmentNotification extends Notification
 {
-    public const string TEMPLATE_NAME = 'lead-missed-appointment';
-    public const string TEMPLATE_PATH = 'views/emails/leadMissedAppointment.twig';
+    public const string TEMPLATE_NAME = 'missed-appointment';
+    public const string TEMPLATE_PATH = 'views/emails/missedAppointment.twig';
 
     /**
      * @param array<string, mixed> $data customer_name, appointment_at, company_name, agent_name,
      *                                   reschedule_after_hours, plus app and company
      */
-    public function __construct(Lead $lead, array $data)
+    public function __construct(Lead|People $attendee, array $data)
     {
-        parent::__construct($lead, $data);
+        parent::__construct($attendee, $data);
         $this->setType('blank');
         $this->setTemplateName(self::TEMPLATE_NAME);
         $this->setData($data);

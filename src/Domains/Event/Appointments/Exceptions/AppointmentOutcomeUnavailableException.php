@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Exceptions;
+namespace Kanvas\Event\Appointments\Exceptions;
 
 use RuntimeException;
 

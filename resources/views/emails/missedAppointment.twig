@@ -6,10 +6,12 @@
         on <strong>{{ appointment_at }}</strong>, and no showroom visit was logged that day.
     </p>
 
+    {% if reschedule_after_hours %}
     <p>
         If no one follows up with the customer in the next {{ reschedule_after_hours }} hours,
         {{ agent_name }} will reach out to them to reschedule.
     </p>
+    {% endif %}
 
     <p style="margin: 20px 0; color: #667085;">
         Thanks,<br>

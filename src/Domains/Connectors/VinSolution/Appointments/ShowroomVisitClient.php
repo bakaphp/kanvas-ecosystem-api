@@ -6,7 +6,7 @@ namespace Kanvas\Connectors\VinSolution\Appointments;
 
 use Carbon\CarbonInterface;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenClient;
-use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
+use Kanvas\Event\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
 
 /**
  * The Showroom Visit Log behind VinConnect's CarDashboard. Read from the app bundle, not documented:

@@ -6,11 +6,14 @@ namespace Tests\Connectors\Unit\VinSolution;
 
 use Baka\Contracts\AppInterface;
 use Baka\Users\Contracts\UserInterface;
+use Bouncer;
 use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
+use Kanvas\AccessControlList\Actions\CreateRoleAction;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
@@ -21,21 +24,30 @@ use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum as VinSolutionConfigur
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Jobs\ReconcileAppointmentsJob;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Appointments\Actions\ReconcileAppointmentsAction;
+use Kanvas\Event\Appointments\Actions\RecordAppointmentOutcomeAction;
+use Kanvas\Event\Appointments\Contracts\AppointmentOutcomeProvider;
+use Kanvas\Event\Appointments\DataTransferObject\ShowroomVisit;
+use Kanvas\Event\Appointments\Enums\ConfigurationEnum;
+use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
+use Kanvas\Event\Appointments\Enums\OutreachEnum;
+use Kanvas\Event\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
+use Kanvas\Event\Appointments\Repositories\AppointmentRepository;
+use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
+use Kanvas\Event\Events\Actions\CreateEventAction;
+use Kanvas\Event\Events\DataTransferObject\Event as EventData;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Event\Events\Models\EventCategory;
+use Kanvas\Event\Events\Models\EventType;
+use Kanvas\Event\Support\Setup;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Appointments\Actions\FollowUpMissedAppointmentsAction;
+use Kanvas\Guild\Appointments\Actions\RescheduleMissedAppointmentAction;
+use Kanvas\Guild\Appointments\Enums\ConfigurationEnum as FollowUpConfigurationEnum;
+use Kanvas\Guild\Appointments\Notifications\MissedAppointmentNotification;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
-use Kanvas\Guild\Leads\Appointments\Actions\ReconcileLeadAppointmentsAction;
-use Kanvas\Guild\Leads\Appointments\Actions\RecordAppointmentOutcomeAction;
-use Kanvas\Guild\Leads\Appointments\Actions\RescheduleMissedAppointmentAction;
-use Kanvas\Guild\Leads\Appointments\Contracts\AppointmentOutcomeProvider;
-use Kanvas\Guild\Leads\Appointments\DataTransferObject\ShowroomVisit;
-use Kanvas\Guild\Leads\Appointments\Enums\ConfigurationEnum;
-use Kanvas\Guild\Leads\Appointments\Enums\OutcomeSourceEnum;
-use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
-use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
-use Kanvas\Guild\Leads\Appointments\Notifications\MissedAppointmentNotification;
-use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -58,7 +70,7 @@ final class AppointmentReconciliationTest extends TestCase
     private const array SETTINGS = [
         ConfigurationEnum::ENABLED,
         ConfigurationEnum::WRITE_BACK,
-        ConfigurationEnum::NOTIFY_AT_HOUR,
+        FollowUpConfigurationEnum::NOTIFY_AT_HOUR,
     ];
 
     protected $connectionsToTransact = [null, 'crm', 'event', 'ecosystem', 'social'];
@@ -83,7 +95,7 @@ final class AppointmentReconciliationTest extends TestCase
 
         $this->company->timezone = 'UTC';
         $this->company->saveQuietly();
-        $this->company->set(ConfigurationEnum::NOTIFY_AT_HOUR->value, 8);
+        $this->company->set(FollowUpConfigurationEnum::NOTIFY_AT_HOUR->value, 8);
         $this->company->del(ConfigurationEnum::WRITE_BACK->value);
 
         // Before the owner's notify hour, so only the reconcile step runs unless a test moves the clock.
@@ -462,6 +474,76 @@ final class AppointmentReconciliationTest extends TestCase
         );
     }
 
+    public function testAnAppointmentBookedHereAndNeverSentToTheCrmIsDecidedToo(): void
+    {
+        $lead = $this->lead();
+        $event = $this->bookedAppointment($lead, '2026-12-02T15:00:00Z');
+
+        $this->reconcile($this->provider());
+
+        $this->assertStatus(EventStatusEnum::MISSED, $event);
+    }
+
+    public function testNothingIsMarkedInVinSolutionsForAnAppointmentItDoesNotHave(): void
+    {
+        $event = $this->bookedAppointment($this->lead(), '2026-12-02T15:00:00Z');
+        $client = Mockery::mock(AppointmentClient::class);
+        $client->shouldNotReceive('markMissed');
+
+        new VinSolutionAppointmentOutcomeProvider($client, Mockery::mock(ShowroomVisitClient::class))
+            ->markMissed($event);
+
+        $this->assertNull($event->get(CustomFieldEnum::APPOINTMENT_ID->value));
+    }
+
+    public function testAPersonsAppointmentIsDecidedByTheirOwnVisit(): void
+    {
+        $came = $this->person();
+        $shown = $this->bookedAppointment($came, '2026-12-02T15:00:00Z');
+        $missed = $this->bookedAppointment($this->person(), '2026-12-02T16:00:00Z');
+
+        $this->reconcile($this->provider([new ShowroomVisit('customer-' . $came->getId(), null)]));
+
+        $this->assertStatus(EventStatusEnum::COMPLETED, $shown);
+        $this->assertStatus(EventStatusEnum::MISSED, $missed);
+    }
+
+    public function testAPersonsMissGoesToTheCompanyOwnerWhileNobodyHoldsTheRole(): void
+    {
+        Notification::fake();
+        $event = $this->bookedAppointment($this->person(), '2026-12-02T15:00:00Z');
+
+        $this->reconcile($this->provider());
+        $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'UTC'));
+        $this->reconcile($this->provider());
+
+        Notification::assertSentToTimes($this->company->user, MissedAppointmentNotification::class, 1);
+        $this->assertNotNull(AppointmentReconciliation::of($event->fresh())->ownerNotifiedAt());
+    }
+
+    public function testAPersonsMissGoesToWhoeverHoldsTheMissedAppointmentReportRole(): void
+    {
+        Notification::fake();
+        $holder = auth()->user();
+        $this->giveMissedAppointmentReportRoleTo($holder);
+        $this->bookedAppointment($this->person(), '2026-12-02T15:00:00Z');
+
+        $this->reconcile($this->provider());
+        $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'UTC'));
+        $this->reconcile($this->provider());
+
+        Notification::assertSentToTimes($holder, MissedAppointmentNotification::class, 1);
+    }
+
+    public function testNoRescheduleMessageForAPersonWithNoOpenLead(): void
+    {
+        $person = $this->person();
+        $event = $this->bookedAppointment($person, '2026-12-02T15:00:00Z');
+        new RecordAppointmentOutcomeAction($event, EventStatusEnum::MISSED, OutcomeSourceEnum::VISIT)->execute();
+
+        $this->assertRescheduleSkipped($event, $person, 'no_open_lead');
+    }
+
     public function testTheCommandOnlyDispatchesCompaniesThatTurnedReconciliationOn(): void
     {
         Queue::fake();
@@ -478,9 +560,9 @@ final class AppointmentReconciliationTest extends TestCase
         );
     }
 
-    private function assertRescheduleSkipped(Event $event, Lead $lead, string $reason): void
+    private function assertRescheduleSkipped(Event $event, Lead|People $attendee, string $reason): void
     {
-        $outcome = new RescheduleMissedAppointmentAction($event, $lead, synchronizer: null)->execute();
+        $outcome = new RescheduleMissedAppointmentAction($event, $attendee, synchronizer: null)->execute();
 
         $this->assertSame(OutreachEnum::SKIPPED, $outcome);
         $this->assertSame($reason, AppointmentReconciliation::of($event->fresh())->outreachReason());
@@ -500,7 +582,7 @@ final class AppointmentReconciliationTest extends TestCase
 
             public function sendOn(): OutreachEnum
             {
-                return $this->send($this->lead, new Agent(), [
+                return $this->send($this->attendee, new Agent(), [
                     ['channel_type' => 'sms', 'recipient' => '+18095550101'],
                     ['channel_type' => 'email', 'recipient' => 'customer@example.com'],
                 ]);
@@ -554,6 +636,64 @@ final class AppointmentReconciliationTest extends TestCase
         return $event->fresh();
     }
 
+    private function person(): People
+    {
+        return People::factory()
+            ->withAppId($this->kanvasApp->getId())
+            ->withCompanyId($this->company->getId())
+            ->create();
+    }
+
+    /**
+     * An appointment made in Kanvas: no CRM pull wrote it, and it carries no CRM id.
+     */
+    private function bookedAppointment(Lead|People $attendee, string $startsAtUtc): Event
+    {
+        $user = auth()->user();
+        $start = Carbon::parse($startsAtUtc);
+        $end = $start->copy()->addMinutes(30);
+
+        if (! EventCategory::fromApp($this->kanvasApp)->fromCompany($this->company)->where('is_default', 1)->exists()) {
+            new Setup($this->kanvasApp, $user, $this->company)->run();
+        }
+
+        $type = EventType::fromApp($this->kanvasApp)
+            ->fromCompany($this->company)
+            ->where('name', AppointmentRepository::EVENT_TYPE)
+            ->firstOrFail();
+
+        return new CreateEventAction(EventData::from($this->kanvasApp, $user, $this->company, [
+            'name' => 'Appointment',
+            'description' => 'Appointment',
+            'slug' => 'booked-appointment-' . ++$this->appointmentIds,
+            'resource' => $attendee,
+            'type_id' => $type->getId(),
+            'dates' => [[
+                'date' => $start->toDateString(),
+                'start_time' => $start->format('H:i'),
+                'end_time' => $end->format('H:i'),
+            ]],
+            'start_at' => $start->toIso8601String(),
+            'end_at' => $end->toIso8601String(),
+        ]))->disableWorkflow()->withoutNotifications()->execute();
+    }
+
+    private function giveMissedAppointmentReportRoleTo(Users $user): void
+    {
+        try {
+            new CreateRoleAction(
+                name: RolesEnums::MISSED_APPOINTMENT_REPORT->value,
+                title: 'Missed Appointment Report Recipient',
+                app: $this->kanvasApp,
+            )->execute();
+        } catch (ValidationException) {
+            // already there for this app
+        }
+
+        Bouncer::scope()->to(RolesEnums::getScope($this->kanvasApp));
+        Bouncer::assign(RolesEnums::MISSED_APPOINTMENT_REPORT->value)->to($user);
+    }
+
     private function lead(): Lead
     {
         static $vinLeadId = 700300000;
@@ -593,7 +733,8 @@ final class AppointmentReconciliationTest extends TestCase
 
     private function reconcile(AppointmentOutcomeProvider $provider): void
     {
-        new ReconcileLeadAppointmentsAction($this->kanvasApp, $this->company, $provider)->execute();
+        new ReconcileAppointmentsAction($this->kanvasApp, $this->company, $provider)->execute();
+        new FollowUpMissedAppointmentsAction($this->kanvasApp, $this->company)->execute();
     }
 
     /**
@@ -617,18 +758,13 @@ final class AppointmentReconciliationTest extends TestCase
             ) {
             }
 
-            public function appointmentIdField(): string
-            {
-                return CustomFieldEnum::APPOINTMENT_ID->value;
-            }
-
-            public function refresh(Lead $lead): void
+            public function refresh(Lead|People $attendee): void
             {
                 if ($this->refreshFails) {
                     throw new RuntimeException('session expired');
                 }
 
-                $this->refreshed[] = $lead->getId();
+                $this->refreshed[] = $attendee->getId();
             }
 
             public function showroomVisits(
@@ -644,9 +780,11 @@ final class AppointmentReconciliationTest extends TestCase
                 return $this->visits;
             }
 
-            public function visitorOf(Lead $lead): ?ShowroomVisit
+            public function visitorOf(Lead|People $attendee): ?ShowroomVisit
             {
-                return new ShowroomVisit('customer-' . $lead->people_id, 'lead-' . $lead->getId());
+                return $attendee instanceof Lead
+                    ? new ShowroomVisit('customer-' . $attendee->people_id, 'lead-' . $attendee->getId())
+                    : new ShowroomVisit('customer-' . $attendee->getId(), null);
             }
 
             public function markShown(Event $appointment): void

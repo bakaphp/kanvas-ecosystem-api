@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Support;
+namespace Kanvas\Event\Appointments\Support;
 
 use Illuminate\Support\Carbon;
+use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
+use Kanvas\Event\Appointments\Enums\OutreachEnum;
 use Kanvas\Event\Events\Models\Event;
-use Kanvas\Guild\Leads\Appointments\Enums\OutcomeSourceEnum;
-use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
 
 /**
  * What reconciliation did with one appointment, kept in a single custom field on its Event. The Event's

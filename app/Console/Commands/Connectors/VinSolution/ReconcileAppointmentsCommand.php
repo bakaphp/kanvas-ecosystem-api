@@ -9,7 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesSettings;
 use Kanvas\Connectors\VinSolution\Jobs\ReconcileAppointmentsJob;
-use Kanvas\Guild\Leads\Appointments\Enums\ConfigurationEnum;
+use Kanvas\Event\Appointments\Enums\ConfigurationEnum;
 use Kanvas\Users\Models\UserCompanyApps;
 
 /**

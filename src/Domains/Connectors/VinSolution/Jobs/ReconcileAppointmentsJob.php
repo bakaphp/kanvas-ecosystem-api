@@ -14,8 +14,9 @@ use Illuminate\Queue\SerializesModels;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProvider;
-use Kanvas\Guild\Leads\Appointments\Actions\ReconcileLeadAppointmentsAction;
-use Kanvas\Guild\Leads\Appointments\Enums\ConfigurationEnum;
+use Kanvas\Event\Appointments\Actions\ReconcileAppointmentsAction;
+use Kanvas\Event\Appointments\Enums\ConfigurationEnum;
+use Kanvas\Guild\Appointments\Actions\FollowUpMissedAppointmentsAction;
 
 class ReconcileAppointmentsJob implements ShouldQueue, ShouldBeUnique
 {
@@ -49,10 +50,12 @@ class ReconcileAppointmentsJob implements ShouldQueue, ShouldBeUnique
             return;
         }
 
-        new ReconcileLeadAppointmentsAction(
+        new ReconcileAppointmentsAction(
             $this->app,
             $this->company,
             new VinSolutionAppointmentOutcomeProvider()
         )->execute();
+
+        new FollowUpMissedAppointmentsAction($this->app, $this->company)->execute();
     }
 }

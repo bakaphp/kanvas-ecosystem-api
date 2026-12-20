@@ -2,15 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Actions;
+namespace Kanvas\Guild\Appointments\Actions;
 
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
+use Kanvas\Event\Appointments\Enums\OutreachEnum;
+use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
-use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
-use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
@@ -21,7 +22,7 @@ use Kanvas\Social\Messages\Models\AppModuleMessage;
 use Throwable;
 
 /**
- * A day after the owner heard of the missed appointment, the agent asks the customer for a new day,
+ * A day after the company heard of the missed appointment, the agent asks the customer for a new day,
  * once, unless someone already did something about it. The lead is pulled from its CRM first: a
  * rebooking or a close made there is what most often makes the message unnecessary.
  */
@@ -35,9 +36,20 @@ class RescheduleMissedAppointmentAction
 
     public function __construct(
         protected Event $appointment,
-        protected ?Lead $lead,
+        protected Lead|People|null $attendee,
         protected ?CrmLeadSourceSynchronizer $synchronizer = new CrmLeadSourceSynchronizer(),
     ) {
+    }
+
+    /**
+     * The agent writes on a lead: its channels, its owner, its open/closed state. An appointment made
+     * with a person is written about through their most recent open lead, and not at all without one.
+     */
+    public static function leadFor(Lead|People $attendee): ?Lead
+    {
+        return $attendee instanceof Lead
+            ? $attendee
+            : $attendee->leads()->isOpen($attendee->company)->first();
     }
 
     /**
@@ -45,10 +57,14 @@ class RescheduleMissedAppointmentAction
      */
     public function execute(): ?OutreachEnum
     {
-        $lead = $this->lead;
-
-        if ($lead === null || (int) $lead->is_deleted === 1) {
+        if ($this->attendee === null || (int) $this->attendee->is_deleted === 1) {
             return $this->skip('lead_gone');
+        }
+
+        $lead = self::leadFor($this->attendee);
+
+        if ($lead === null) {
+            return $this->skip('no_open_lead');
         }
 
         if (($reason = $this->reasonNotToWrite($lead)) !== null) {
@@ -214,12 +230,12 @@ class RescheduleMissedAppointmentAction
             channelType: $pair['channel_type'],
             recipient: $pair['recipient'],
             deferDelivery: $lead->isAiSupport(),
-            instruction: $this->instruction($lead, $pair['channel_type']),
+            instruction: $this->instruction($pair['channel_type']),
             tags: ['agent-reach-out', 'missed-appointment'],
         );
     }
 
-    private function instruction(Lead $lead, string $channelType): string
+    private function instruction(string $channelType): string
     {
         return sprintf(
             'The customer had an appointment on %s and did not come in, and nobody has followed up since. '
@@ -227,7 +243,7 @@ class RescheduleMissedAppointmentAction
             . 'language they use with us. For example: "Sorry we missed you yesterday! Just checking in to see '
             . 'when would be a good day for you to reschedule." Say when it was the way that fits today\'s date. '
             . 'Use get_lead_ref to load context. If they answer with a day, book it with your appointment tool.',
-            NotifyMissedAppointmentAction::localStartTime($this->appointment, $lead),
+            NotifyMissedAppointmentAction::localStartTime($this->appointment),
             $channelType,
         );
     }

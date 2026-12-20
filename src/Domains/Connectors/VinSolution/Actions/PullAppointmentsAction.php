@@ -13,6 +13,9 @@ use Kanvas\Connectors\VinSolution\Appointments\AppointmentLeadContext;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Appointments\Actions\RecordAppointmentOutcomeAction;
+use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
+use Kanvas\Event\Appointments\Repositories\AppointmentRepository;
 use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\Actions\UpdateEventAction;
@@ -23,8 +26,6 @@ use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
 use Kanvas\Event\Support\Setup;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Guild\Leads\Appointments\Actions\RecordAppointmentOutcomeAction;
-use Kanvas\Guild\Leads\Appointments\Enums\OutcomeSourceEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
@@ -34,8 +35,6 @@ use Kanvas\Guild\Leads\Models\Lead;
  */
 class PullAppointmentsAction
 {
-    private const EVENT_TYPE_NAME = 'Appointment';
-
     public function __construct(
         protected Lead $lead,
         protected ?AppointmentClient $client = null,
@@ -221,8 +220,8 @@ class PullAppointmentsAction
         $company = $this->lead->company;
 
         $data = [
-            'name' => Str::trimToNull($item['description'] ?? null) ?? self::EVENT_TYPE_NAME,
-            'description' => (string) ($item['purpose'] ?? self::EVENT_TYPE_NAME),
+            'name' => Str::trimToNull($item['description'] ?? null) ?? AppointmentRepository::EVENT_TYPE,
+            'description' => (string) ($item['purpose'] ?? AppointmentRepository::EVENT_TYPE),
             'slug' => 'vinsolution-appointment-' . $id,
             'resource' => $this->lead,
             'dates' => [$this->dateRow($start, $end)],
@@ -238,7 +237,7 @@ class PullAppointmentsAction
 
         $type = EventType::fromApp($app)
             ->fromCompany($company)
-            ->where('name', self::EVENT_TYPE_NAME)
+            ->where('name', AppointmentRepository::EVENT_TYPE)
             ->first();
 
         if ($type !== null) {
