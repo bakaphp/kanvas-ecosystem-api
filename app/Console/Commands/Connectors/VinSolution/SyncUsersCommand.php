@@ -10,6 +10,7 @@ use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Actions\LinkDealerUserAction;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Throwable;
@@ -89,15 +90,21 @@ class SyncUsersCommand extends Command
                 continue;
             }
 
-            $user = $this->findOrCreateDealerUser(
-                $app,
-                $company,
-                $vinUser->email,
-                (string) $vinUser->firstName,
-                (string) $vinUser->lastName
-            );
+            try {
+                // --password is shared by every user this run creates: the operator hands it out, never an email.
+                $user = new LinkDealerUserAction($app, $company, $vinUser)->execute(
+                    $this->newUserPassword(),
+                    notify: false
+                );
+            } catch (Throwable $e) {
+                $this->warn("Failed to link {$vinUser->email}: " . $e->getMessage());
+                $skipped++;
+
+                continue;
+            }
 
             if ($user === null) {
+                $this->warn("No Kanvas user for {$vinUser->email} — skipped (create-missing disabled)");
                 $skipped++;
 
                 continue;
@@ -107,10 +114,6 @@ class SyncUsersCommand extends Command
                 $created++;
             }
 
-            $user->set(
-                ConfigurationEnum::getUserKey($company, $user),
-                $vinUser->id
-            );
             $matched++;
         }
 

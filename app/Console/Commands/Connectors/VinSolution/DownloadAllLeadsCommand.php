@@ -5,25 +5,22 @@ declare(strict_types=1);
 namespace App\Console\Commands\Connectors\VinSolution;
 
 use Baka\Traits\KanvasJobsTrait;
-use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Database\Query\Builder as QueryBuilder;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Actions\ImportLeadAction;
 use Kanvas\Connectors\VinSolution\Actions\PullLeadAction;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Dealers\User;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Leads\Lead;
-use Kanvas\Guild\Leads\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
-use Kanvas\Intelligence\Triggers\Actions\ApplyLeadClosingStatusAction;
 use Kanvas\Users\Models\Users;
-use Kanvas\Workflow\Enums\WorkflowEnum;
+use Kanvas\Workflow\Integrations\Imports\Enums\ImportOutcomeEnum;
 use Throwable;
 
 class DownloadAllLeadsCommand extends Command
@@ -42,7 +39,8 @@ class DownloadAllLeadsCommand extends Command
                             {--from-first-page=0 : Start from first page (1) or continue from last position (0)}
                             {--total-page-limit= : Limit the total number of pages to process}
                             {--items-per-page=10 : Number of items per page}
-                            {--sync-duplicates=1 : Sync duplicate active leads before download (1=yes, 0=no)}';
+                            {--sync-duplicates=1 : Sync duplicate active leads before download (1=yes, 0=no)}
+                            {--start-conversation=0 : Start the AI conversation on new internet leads (1=yes, 0=no)}';
 
     /**
      * The console command description.
@@ -251,7 +249,7 @@ class DownloadAllLeadsCommand extends Command
 
             $successCount = 0;
             $errorCount = 0;
-            $skippedServiceCount = 0;
+            $skippedCount = 0;
 
             // Create progress bar
             $progressBar = $this->output->createProgressBar($totalPages - $lastLeadsPagination);
@@ -271,60 +269,16 @@ class DownloadAllLeadsCommand extends Command
 
                     foreach ($leads['items'] as $vinLeadData) {
                         try {
-                            // Transform the lead data to match the expected format
-                            $transformedLead = $this->transformVinLeadData($vinLeadData);
-                            $leadId = $transformedLead['LeadId'];
+                            $outcome = new ImportLeadAction($app, $company, $user)->execute(
+                                $vinLeadData,
+                                startConversation: (bool) $this->option('start-conversation')
+                            );
 
-                            // Use cache lock to prevent duplicate lead creation from concurrent cron jobs
-                            $lockKey = "vinsolution_lead_sync:{$company->getId()}:{$leadId}";
-
-                            Cache::lock($lockKey, 10)->block(10, function () use ($leadId, $transformedLead, $company, $app, $user, &$successCount, &$skippedServiceCount) {
-                                $existingLead = ModelsLead::getByCustomField(
-                                    CustomFieldEnum::LEADS->value,
-                                    $leadId,
-                                    $company,
-                                );
-
-                                // Checked on the list row so a skipped lead costs no further VinSolutions calls.
-                                if ($existingLead === null
-                                    && EnumsConfigurationEnum::skipsCrmServiceLead($company, $transformedLead['newLeadType'])
-                                ) {
-                                    $skippedServiceCount++;
-
-                                    return;
-                                }
-
-                                // Use PullLeadAction to sync the lead
-                                $pullLeadAction = new PullLeadAction($app, $company, $user);
-                                $result = $pullLeadAction->execute(
-                                    leadId: $leadId,
-                                    skipUnimportedServiceLeads: $existingLead === null
-                                );
-
-                                if ($existingLead === null && strtolower($transformedLead['newLeadType']) === 'internet') {
-                                    //$lead = ModelsLead::getById($leadId);
-                                    //$lead->set('downloaded_from_vin_solution', true);
-                                    // Check if this lead should have communication channel set based on percentage
-                                    //if ($this->shouldProcessLeadByPercentage($dailyLeadsCount, $commChannelPercentage)) {
-                                    $this->setCommunicationChannel((string) $leadId, $transformedLead['createdUtc'] ?? '');
-                                    // Increment daily communication channel counter
-                                    /*  Redis::incr($redisDailyCommChannelCountKey);
-                                     Redis::expire($redisDailyCommChannelCountKey, $redisKeyExpirationSeconds);
-                                     $dailyCommChannelCount++; */
-                                    //}
-                                }
-
-                                // Increment daily leads counter
-                                /*     Redis::incr($redisDailyLeadsCountKey);
-                                    Redis::expire($redisDailyLeadsCountKey, $redisKeyExpirationSeconds);
-                                    $dailyLeadsCount++;
-     */
-                                if (! empty($result)) {
-                                    $pulledLead = ModelsLead::getById((int) $result[0]['id'], $app);
-                                    new ApplyLeadClosingStatusAction($pulledLead)->execute();
-                                    $successCount++;
-                                }
-                            });
+                            if ($outcome === ImportOutcomeEnum::SKIPPED) {
+                                $skippedCount++;
+                            } else {
+                                $successCount++;
+                            }
                         } catch (Throwable $e) {
                             $errorCount++;
                             $this->warn("Failed to sync lead {$vinLeadData['leadId']}: " . $e->getMessage());
@@ -352,7 +306,7 @@ class DownloadAllLeadsCommand extends Command
             $this->newLine(2);
             $this->info('Download completed!');
             $this->info("Successfully synced: {$successCount} leads");
-            $this->info("Skipped service leads: {$skippedServiceCount}");
+            $this->info("Skipped leads (service or not pulled): {$skippedCount}");
             $this->info("Errors: {$errorCount} leads");
         } catch (Throwable $e) {
             $this->error('Failed to download leads: ' . $e->getMessage());
@@ -382,43 +336,17 @@ class DownloadAllLeadsCommand extends Command
         return ($dailyLeadsCount % $interval) === 0;
     }
 
-    private function setCommunicationChannel(string $leadId, string $vinSolutionDateIn): void
-    {
-        $lead = ModelsLead::getById($leadId);
-        $lead->set('downloaded_from_vin_solution', true);
-        $lead->set('vin_solution_date_in', $vinSolutionDateIn);
-        $lead->refresh();
-
-        $hasEmail = $lead->people?->getEmails()->count() > 0;
-        $hasCellPhone = $lead->people?->getCellPhones()->count() > 0;
-
-        $agentNotificationChannel = match (true) {
-            $hasEmail && $hasCellPhone => 'sms',
-            $hasEmail => 'email',
-            $hasCellPhone => 'sms',
-            default => null,
-        };
-
-        if ($agentNotificationChannel !== null) {
-            $lead->set(EnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $agentNotificationChannel);
-        }
-
-        $lead->fireWorkflow(
-            WorkflowEnum::FAKE_CONTEXT->value,
-            true,
-            [
-                'app' => $lead->app,
-            ]
-        );
-        $lead->set('lead_first_contacted_cli_at', Carbon::now()->toDateTimeString());
-    }
-
     /**
      * Sync people's leads when they have 2 or more active leads.
      * VinSolution doesn't allow multiple active leads per person, so we need to sync them to update status correctly.
      */
-    private function syncDuplicateActiveLeads(Apps $app, Companies $company, Users $user, Dealer $dealer, User $vinUser): void
-    {
+    private function syncDuplicateActiveLeads(
+        Apps $app,
+        Companies $company,
+        Users $user,
+        Dealer $dealer,
+        User $vinUser
+    ): void {
         $this->info('Checking for people with multiple active leads...');
 
         // Find people with 2 or more active leads (leads_status_id <= 2)
@@ -493,21 +421,5 @@ class DownloadAllLeadsCommand extends Command
         $this->info("Successfully synced: {$syncCount} leads");
         $this->info("Sync errors: {$errorCount} leads");
         $this->newLine();
-    }
-
-    /**
-     * Transform VinSolution lead data to match expected format.
-     */
-    private function transformVinLeadData(array $vinLeadData): array
-    {
-        return [
-            'CustomerId' => $vinLeadData['contact']['id'] ?? null,
-            'LeadSource' => $vinLeadData['leadSource']['leadSourceId'] ?? null,
-            'newLeadType' => $vinLeadData['leadType'] ?? null,
-            'LeadStatusType' => $vinLeadData['leadStatusType'] ?? null,
-            'LeadId' => $vinLeadData['leadId'] ?? null,
-            'IsOnShowroom' => $vinLeadData['isOnShowroom'] ?? false,
-            'createdUtc' => $vinLeadData['createdUtc'] ?? null,
-        ];
     }
 }
