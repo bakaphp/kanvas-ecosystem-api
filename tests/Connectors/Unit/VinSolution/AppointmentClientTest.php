@@ -100,6 +100,21 @@ final class AppointmentClientTest extends TestCase
         );
     }
 
+    public function testACountThatIsNotANumberIsNotAZeroCount(): void
+    {
+        $client = $this->clientReturning(new Response(200, [], json_encode(['count' => 'unavailable'])));
+
+        $this->expectException(ValidationException::class);
+
+        $client->listAppointments(
+            'token',
+            1,
+            2,
+            3,
+            failIfUnreadable: true
+        );
+    }
+
     public function testAZeroCountWithNoListIsAnAnswerNotAnUnreadableBody(): void
     {
         $client = $this->clientReturning(new Response(200, [], json_encode(['count' => 0])));

@@ -99,7 +99,10 @@ class PullAppointmentsAction
         foreach ($items as $item) {
             $id = (string) ($item['id'] ?? '');
 
-            if ($id === '' || empty($item['startTimeUtc'])) {
+            // A cancellation needs no start time to be applied.
+            if ($id === '' || (! $this->isCancelled($item) && empty($item['startTimeUtc']))) {
+                $notApplied[] = $id === '' ? '(no id)' : $id;
+
                 continue;
             }
 
@@ -163,11 +166,16 @@ class PullAppointmentsAction
         new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::CRM_STATUS)->execute();
     }
 
+    private function isCancelled(mixed $item): bool
+    {
+        return is_array($item) && strtoupper((string) ($item['status'] ?? '')) === 'CANCELLED';
+    }
+
     protected function applyItem(array $item, string $id, UserInterface $user): ?Event
     {
         $event = $this->findEvent($id);
 
-        if (strtoupper((string) ($item['status'] ?? 'ACTIVE')) === 'CANCELLED') {
+        if ($this->isCancelled($item)) {
             if ($event !== null && ! $event->isCancelled()) {
                 $this->cancel($event);
             }

@@ -54,7 +54,7 @@ class AppointmentClient extends SessionTokenClient
 
         // A caller deciding no-shows from this list cannot take a body it could not read for an empty
         // one. A zero count with no list is still an answer.
-        $answeredNone = is_array($data) && isset($data['count']) && (int) $data['count'] === 0;
+        $answeredNone = is_array($data) && in_array($data['count'] ?? null, [0, '0'], true);
 
         if (! $answeredNone && $failIfUnreadable) {
             throw new ValidationException('VinSolutions returned no appointment list');
