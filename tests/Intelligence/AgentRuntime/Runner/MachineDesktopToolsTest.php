@@ -114,7 +114,7 @@ final class MachineDesktopToolsTest extends TestCase
     public function testTheScreenshotReachesTheModelAsAnImage(): void
     {
         $machine = $this->machine('office-mac');
-        $jpeg = "\xFF\xD8\xFF\xE0fake-jpeg";
+        $jpeg = $this->jpeg();
         $commands = $this->fakeCommands($machine, base64_encode($jpeg) . "\n");
 
         $result = new TakeMachineScreenshotTool($this->agent(), $this->user(), $commands)($machine->getId());
@@ -124,6 +124,10 @@ final class MachineDesktopToolsTest extends TestCase
         $this->assertCount(1, $images);
         $this->assertSame(base64_encode($jpeg), $images[0]->content);
         $this->assertStringContainsString('screencapture -x -t jpg', $commands->scripts[0]);
+
+        $text = json_decode($result->getText(), true);
+        $this->assertTrue($text['success']);
+        $this->assertNotEmpty($text['file_url'], 'the person gets a link to the screenshot');
     }
 
     public function testAScreenshotWithoutScreenRecordingPermissionSaysWhatToAllow(): void
@@ -148,6 +152,15 @@ final class MachineDesktopToolsTest extends TestCase
 
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('offline', $result['error']);
+    }
+
+    private function jpeg(): string
+    {
+        $canvas = imagecreatetruecolor(4, 4);
+        ob_start();
+        imagejpeg($canvas);
+
+        return (string) ob_get_clean();
     }
 
     private function agent(): Agent
