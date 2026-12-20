@@ -26,7 +26,7 @@ is not decided here: see [`Guild/Appointments`](../../Guild/Appointments/CLAUDE.
   version, and that one must not decide it.
 - **An unread CRM is never a no-show.** A failed visit read, a truncated list, a visit row without an
   id, an attendee whose refresh threw, or one the provider cannot name leaves the Event undecided
-  (`check_attempts`++). 48h after its day it is flagged `unreconcilable`. Don't "simplify" this into
+  (`check_attempts`++). 48h after its day it is flagged unreconcilable for that day (`unreconcilable_day`); moved to another day by the CRM, it is checked again. Don't "simplify" this into
   missed.
 - **Visits match the customer, not the lead** (`ShowroomVisit::isSameVisitorAs`): a visit logged under
   another lead of the same customer counts.

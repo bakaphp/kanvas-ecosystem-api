@@ -43,10 +43,9 @@ class RecordAppointmentOutcomeAction
 
         // One conditional update: the CRM pull and the reconciliation both decide Events, and whichever
         // read the Event first must not write over what the other decided, or moved, since.
-        $finished = array_column(EventStatusEnum::finished(), 'value');
         $written = Event::query()
             ->whereKey($this->event->getKey())
-            ->whereDoesntHave('eventStatus', fn (Builder $current) => $current->whereIn('name', $finished))
+            ->whereStatusNotIn(EventStatusEnum::finished())
             ->when($this->decidedOn !== null, fn (Builder $event) => $this->stillOn($event, $this->decidedOn))
             ->update(['event_status_id' => $status->getId()]);
 

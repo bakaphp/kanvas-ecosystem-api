@@ -35,13 +35,7 @@ class ReconcileAppointmentsCommand extends Command
 
         $dispatched = 0;
 
-        foreach ($companyIds as $companyId) {
-            $company = Companies::find($companyId);
-
-            if ($company === null) {
-                continue;
-            }
-
+        foreach (Companies::query()->whereIn('id', $companyIds)->where('is_deleted', 0)->get() as $company) {
             $appIds = UserCompanyApps::query()
                 ->where('companies_id', $company->getId())
                 ->distinct()

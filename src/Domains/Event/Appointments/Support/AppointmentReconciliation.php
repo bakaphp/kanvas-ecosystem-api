@@ -44,7 +44,15 @@ final class AppointmentReconciliation
 
     public function isUnreconcilable(): bool
     {
-        return (bool) ($this->data['unreconcilable'] ?? false);
+        return ($this->data['unreconcilable_day'] ?? null) !== null;
+    }
+
+    /**
+     * Given up on for that day only: an appointment the CRM later moves to another day is checked again.
+     */
+    public function isUnreconcilableOn(string $day): bool
+    {
+        return ($this->data['unreconcilable_day'] ?? null) === $day;
     }
 
     public function ownerNotifiedAt(): ?Carbon
@@ -89,12 +97,12 @@ final class AppointmentReconciliation
         ]);
     }
 
-    public function recordCheck(bool $unreconcilable = false): void
+    public function recordCheck(?string $unreconcilableDay = null): void
     {
         $this->record([
             'check_attempts' => $this->checkAttempts() + 1,
             'last_checked_at' => now()->toIso8601String(),
-            'unreconcilable' => $unreconcilable,
+            'unreconcilable_day' => $unreconcilableDay,
         ]);
     }
 

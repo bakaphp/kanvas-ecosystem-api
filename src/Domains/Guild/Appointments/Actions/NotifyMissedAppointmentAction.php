@@ -32,8 +32,6 @@ class NotifyMissedAppointmentAction
 
     public function execute(): void
     {
-        $app = $this->attendee->app;
-        $company = $this->attendee->company;
         $recipients = $this->recipients();
 
         if ($recipients->isEmpty()) {
@@ -42,25 +40,38 @@ class NotifyMissedAppointmentAction
                 'attendee' => $this->attendee::class . ':' . $this->attendee->getId(),
             ]);
         } else {
-            MissedAppointmentNotification::ensureTemplate();
-            $willReschedule = RescheduleMissedAppointmentAction::leadFor($this->attendee) !== null;
-
-            $data = [
-                'app' => $app,
-                'company' => $company,
-                'customer_name' => $this->customerName(),
-                'appointment_at' => self::localStartTime($this->appointment),
-                'company_name' => (string) $company->name,
-                'agent_name' => Agent::forNewLeads($app, $company)?->firstName() ?? 'Our assistant',
-                'reschedule_after_hours' => $willReschedule ? ConfigurationEnum::RESCHEDULE_AFTER_HOURS : null,
-            ];
-
-            $recipients->each(
-                fn (Users $recipient) => $recipient->notify(new MissedAppointmentNotification($this->attendee, $data))
-            );
+            $this->send($recipients);
         }
 
         AppointmentReconciliation::of($this->appointment)->recordOwnerNotified();
+    }
+
+    /**
+     * @param Collection<int, Users> $recipients
+     */
+    private function send(Collection $recipients): void
+    {
+        $app = $this->attendee->app;
+        $company = $this->attendee->company;
+        $agent = Agent::forNewLeads($app, $company);
+        // The email only says the agent will write when there is an agent and a lead for it to write on.
+        $willReschedule = $agent !== null && RescheduleMissedAppointmentAction::leadFor($this->attendee) !== null;
+
+        MissedAppointmentNotification::ensureTemplate();
+
+        $data = [
+            'app' => $app,
+            'company' => $company,
+            'customer_name' => $this->customerName(),
+            'appointment_at' => self::localStartTime($this->appointment),
+            'company_name' => (string) $company->name,
+            'agent_name' => $agent?->firstName() ?? 'Our assistant',
+            'reschedule_after_hours' => $willReschedule ? ConfigurationEnum::RESCHEDULE_AFTER_HOURS : null,
+        ];
+
+        $recipients->each(
+            fn (Users $recipient) => $recipient->notify(new MissedAppointmentNotification($this->attendee, $data))
+        );
     }
 
     /**

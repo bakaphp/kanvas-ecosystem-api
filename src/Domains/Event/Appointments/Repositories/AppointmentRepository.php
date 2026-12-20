@@ -40,7 +40,7 @@ class AppointmentRepository
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
-            ->whereHas('eventType', fn (Builder $type) => $type->where('name', EventTypeEnum::APPOINTMENT->value))
+            ->ofType(EventTypeEnum::APPOINTMENT)
             ->tap($constrain)
             ->whereHas(
                 'versions',
@@ -73,10 +73,7 @@ class AppointmentRepository
             $company,
             $from,
             $to,
-            fn (Builder $events) => $events->whereHas(
-                'eventStatus',
-                fn (Builder $status) => $status->where('name', EventStatusEnum::MISSED->value)
-            )
+            fn (Builder $events) => $events->whereStatusIn([EventStatusEnum::MISSED])
         );
     }
 

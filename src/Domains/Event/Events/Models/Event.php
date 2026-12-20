@@ -12,6 +12,7 @@ use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -25,6 +26,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Contracts\ReadableAtLocation;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Services\ResourceTimezoneService;
 use Kanvas\Event\Models\BaseModel;
 use Kanvas\Event\Programs\Models\Program;
@@ -93,6 +95,35 @@ class Event extends BaseModel implements ReadableAtLocation
     public function eventStatus(): BelongsTo
     {
         return $this->belongsTo(EventStatus::class);
+    }
+
+    public function scopeOfType(Builder $query, EventTypeEnum $type): Builder
+    {
+        return $query->whereHas('eventType', fn (Builder $eventType) => $eventType->where('name', $type->value));
+    }
+
+    /**
+     * @param list<EventStatusEnum> $statuses
+     */
+    public function scopeWhereStatusIn(Builder $query, array $statuses): Builder
+    {
+        return $query->whereHas(
+            'eventStatus',
+            fn (Builder $status) => $status->whereIn('name', array_column($statuses, 'value'))
+        );
+    }
+
+    /**
+     * An Event with no status at all passes.
+     *
+     * @param list<EventStatusEnum> $statuses
+     */
+    public function scopeWhereStatusNotIn(Builder $query, array $statuses): Builder
+    {
+        return $query->whereDoesntHave(
+            'eventStatus',
+            fn (Builder $status) => $status->whereIn('name', array_column($statuses, 'value'))
+        );
     }
 
     /**

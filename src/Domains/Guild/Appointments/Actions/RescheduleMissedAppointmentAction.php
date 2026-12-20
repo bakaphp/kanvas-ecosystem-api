@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Log;
 use Kanvas\Event\Appointments\Enums\OutreachEnum;
 use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
@@ -135,13 +136,8 @@ class RescheduleMissedAppointmentAction
 
         return $lead->events()
             ->whereKeyNot($this->appointment->getId())
-            ->whereDoesntHave(
-                'eventStatus',
-                fn ($status) => $status->whereIn('name', [
-                    EventStatusEnum::CANCELLED->value,
-                    EventStatusEnum::MISSED->value,
-                ])
-            )
+            ->ofType(EventTypeEnum::APPOINTMENT)
+            ->whereStatusNotIn([EventStatusEnum::CANCELLED, EventStatusEnum::MISSED])
             ->whereHas('versions', fn ($version) => $version->where('start_at', '>', $missedAt))
             ->exists();
     }

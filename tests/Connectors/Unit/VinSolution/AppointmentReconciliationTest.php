@@ -198,7 +198,12 @@ final class AppointmentReconciliationTest extends TestCase
     {
         $lead = $this->lead();
         $this->appointment($lead, '2026-12-02T15:00:00Z', id: 900400001);
-        $event = $this->appointment($lead, '2026-12-02T15:00:00Z', 'CANCELLED', 900400001);
+        $event = $this->appointment(
+            $lead,
+            '2026-12-02T15:00:00Z',
+            'CANCELLED',
+            900400001
+        );
 
         $this->reconcile($this->provider());
 
@@ -216,6 +221,25 @@ final class AppointmentReconciliationTest extends TestCase
         $this->assertSame(1, AppointmentReconciliation::of($recent->fresh())->checkAttempts());
         $this->assertFalse(AppointmentReconciliation::of($recent->fresh())->isUnreconcilable());
         $this->assertTrue(AppointmentReconciliation::of($old->fresh())->isUnreconcilable());
+    }
+
+    public function testAnAppointmentGivenUpOnIsCheckedAgainOnceItMovesToAnotherDay(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-11-30T15:00:00Z');
+        $this->reconcile($this->provider(unreadable: true));
+        $this->assertTrue(AppointmentReconciliation::of($event->fresh())->isUnreconcilable());
+
+        $this->reconcile($this->provider());
+        $this->assertNotSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus?->name);
+
+        $event->latestVersion()->update([
+            'start_at' => Carbon::parse('2026-12-02T15:00:00Z'),
+            'end_at' => Carbon::parse('2026-12-02T15:30:00Z'),
+        ]);
+        $this->reconcile($this->provider());
+
+        $this->assertStatus(EventStatusEnum::MISSED, $event);
+        $this->assertFalse(AppointmentReconciliation::of($event->fresh())->isUnreconcilable());
     }
 
     public function testALeadWhoseRefreshFailedIsNotDecided(): void
@@ -427,6 +451,24 @@ final class AppointmentReconciliationTest extends TestCase
         $this->assertNotNull(AppointmentReconciliation::of($event->fresh())->ownerNotifiedAt());
     }
 
+    public function testTheEmailDoesNotPromiseAMessageNoAgentWillSend(): void
+    {
+        Notification::fake();
+        $lead = $this->lead();
+        $this->appointment($lead, '2026-12-02T15:00:00Z');
+        $this->assertNull(Agent::forNewLeads($this->kanvasApp, $this->company));
+
+        $this->reconcile($this->provider());
+        $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'UTC'));
+        $this->reconcile($this->provider());
+
+        Notification::assertSentTo(
+            $lead->owner ?? $lead->user,
+            MissedAppointmentNotification::class,
+            fn (MissedAppointmentNotification $mail): bool => $mail->getData()['reschedule_after_hours'] === null
+        );
+    }
+
     public function testNoRescheduleMessageToADoNotContactPerson(): void
     {
         $lead = $this->lead();
@@ -442,6 +484,22 @@ final class AppointmentReconciliationTest extends TestCase
         $this->appointment($lead, '2026-12-06T15:00:00Z');
 
         $this->assertRescheduleSkipped($missed, $lead, 'rescheduled');
+    }
+
+    public function testALaterEventThatIsNotAnAppointmentIsNotARebooking(): void
+    {
+        $lead = $this->lead();
+        $missed = $this->notifiedMissed($lead);
+        $later = $this->appointment($lead, '2026-12-06T15:00:00Z');
+        $workshop = EventType::firstOrCreate([
+            'name' => EventTypeEnum::WORKSHOP->value,
+            'companies_id' => $this->company->getId(),
+            'apps_id' => $this->kanvasApp->getId(),
+            'users_id' => $lead->users_id,
+        ]);
+        $later->forceFill(['event_type_id' => $workshop->getId()])->saveQuietly();
+
+        $this->assertRescheduleSkipped($missed, $lead, 'no_channel');
     }
 
     public function testNoRescheduleMessageForADeletedLead(): void

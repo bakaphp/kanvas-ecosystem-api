@@ -20,6 +20,8 @@ use Kanvas\Event\Appointments\Repositories\AppointmentRepository;
 use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Models\Lead;
 use Throwable;
 
 /**
@@ -59,43 +61,10 @@ class ReconcileAppointmentsAction
 
     private function reconcile(Carbon $today): void
     {
-        $decided = array_column(EventStatusEnum::finished(), 'value');
-
-        $ended = fn (): Collection => $this->appointments(
-            $today,
-            fn (Builder $events) => $events->whereDoesntHave(
-                'eventStatus',
-                fn (Builder $status) => $status->whereIn('name', $decided)
-            )
-        )->reject(fn (Event $event): bool => AppointmentReconciliation::of($event)->isUnreconcilable());
-
-        $refreshed = [];
-        $stale = [];
-
-        foreach ($ended() as $event) {
-            $attendee = AppointmentRepository::attendeeOf($event);
-            $key = $attendee::class . ':' . $attendee->getId();
-
-            if (isset($refreshed[$key])) {
-                continue;
-            }
-
-            $refreshed[$key] = true;
-
-            try {
-                $this->provider->refresh($attendee);
-            } catch (Throwable $e) {
-                // A move or cancel made in the CRM may be what the failed refresh did not bring back.
-                $stale[$key] = true;
-                Log::warning('Appointment reconciliation: attendee refresh failed', [
-                    'attendee' => $key,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
+        $stale = $this->refreshAttendees($this->undecided($today));
 
         // Read again: the refresh moved, cancelled or settled some of them.
-        $byDay = $ended()->groupBy(fn (Event $event): string => $this->localDay($event));
+        $byDay = $this->undecided($today)->groupBy(fn (Event $event): string => $this->localDay($event));
 
         foreach ($byDay as $day => $events) {
             $dayStart = Carbon::parse($day, $this->timezone())->startOfDay();
@@ -120,7 +89,7 @@ class ReconcileAppointmentsAction
 
             foreach ($events as $event) {
                 $attendee = AppointmentRepository::attendeeOf($event);
-                $isStale = $attendee === null || isset($stale[$attendee::class . ':' . $attendee->getId()]);
+                $isStale = $attendee === null || isset($stale[self::keyOf($attendee)]);
                 $visitor = $isStale ? null : $this->provider->visitorOf($attendee);
 
                 if ($visitor === null) {
@@ -134,6 +103,62 @@ class ReconcileAppointmentsAction
                 $this->settle($event, $shown ? EventStatusEnum::COMPLETED : EventStatusEnum::MISSED, $day);
             }
         }
+    }
+
+    /**
+     * @return Collection<int, Event>
+     */
+    private function undecided(Carbon $today): Collection
+    {
+        return $this->appointments(
+            $today,
+            fn (Builder $events) => $events->whereStatusNotIn(EventStatusEnum::finished())
+        )->reject(
+            fn (Event $event): bool => AppointmentReconciliation::of($event)
+                ->isUnreconcilableOn($this->localDay($event))
+        );
+    }
+
+    /**
+     * Each attendee once, however many appointments they have.
+     *
+     * @param Collection<int, Event> $events
+     *
+     * @return array<string, true> the attendees whose refresh failed, by key
+     */
+    private function refreshAttendees(Collection $events): array
+    {
+        $refreshed = [];
+        $stale = [];
+
+        foreach ($events as $event) {
+            $attendee = AppointmentRepository::attendeeOf($event);
+            $key = self::keyOf($attendee);
+
+            if (isset($refreshed[$key])) {
+                continue;
+            }
+
+            $refreshed[$key] = true;
+
+            try {
+                $this->provider->refresh($attendee);
+            } catch (Throwable $e) {
+                // A move or cancel made in the CRM may be what the failed refresh did not bring back.
+                $stale[$key] = true;
+                Log::warning('Appointment reconciliation: attendee refresh failed', [
+                    'attendee' => $key,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $stale;
+    }
+
+    private static function keyOf(Lead|People $attendee): string
+    {
+        return $attendee::class . ':' . $attendee->getId();
     }
 
     private function settle(Event $event, EventStatusEnum $status, string $day): void
@@ -202,13 +227,9 @@ class ReconcileAppointmentsAction
             return;
         }
 
-        $outcomes = [EventStatusEnum::COMPLETED->value, EventStatusEnum::MISSED->value];
         $decided = $this->appointments(
             $today,
-            fn (Builder $events) => $events->whereHas(
-                'eventStatus',
-                fn (Builder $status) => $status->whereIn('name', $outcomes)
-            )
+            fn (Builder $events) => $events->whereStatusIn([EventStatusEnum::COMPLETED, EventStatusEnum::MISSED])
         );
 
         foreach ($decided as $event) {
@@ -246,7 +267,7 @@ class ReconcileAppointmentsAction
         $dayEnded = Carbon::parse($day, $this->timezone())->endOfDay();
         $giveUp = $dayEnded->addHours(ConfigurationEnum::UNRECONCILABLE_AFTER_HOURS)->isPast();
 
-        AppointmentReconciliation::of($event)->recordCheck(unreconcilable: $giveUp);
+        AppointmentReconciliation::of($event)->recordCheck($giveUp ? $day : null);
         $this->counts[$giveUp ? 'unreconcilable' : 'unchecked']++;
 
         if ($giveUp) {
