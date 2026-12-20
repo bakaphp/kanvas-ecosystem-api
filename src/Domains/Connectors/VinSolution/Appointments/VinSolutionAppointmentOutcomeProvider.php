@@ -21,8 +21,6 @@ use Throwable;
 
 class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvider
 {
-    public const string KEY = 'vinsolution';
-
     public function __construct(
         protected AppointmentClient $appointments = new AppointmentClient(),
         protected ShowroomVisitClient $visits = new ShowroomVisitClient(),

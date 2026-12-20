@@ -19,6 +19,7 @@ use App\Console\Commands\Connectors\OpenClaw\CollectAgentTelemetryCommand;
 use App\Console\Commands\Connectors\SalesAssist\Supervisor\DispatchSupervisorReviewsCommand;
 use App\Console\Commands\Connectors\SalesAssist\Supervisor\SendSupervisorDigestCommand;
 use App\Console\Commands\Connectors\VinSolution\CheckSessionHealthCommand;
+use App\Console\Commands\Connectors\VinSolution\ReconcileAppointmentsCommand as ReconcileVinSolutionAppointmentsCommand;
 use App\Console\Commands\Connectors\WebPos\PullWebPosReceivedEcfsCommand;
 use App\Console\Commands\CustomerSuccess\Schedules\CustomerSuccessSchedule;
 use App\Console\Commands\Ecosystem\Companies\FlagOverdueCorporateApplicationsCommand;
@@ -29,7 +30,6 @@ use App\Console\Commands\Ecosystem\Users\DeleteUsersRequestedCommand;
 use App\Console\Commands\Ecosystem\Users\DetectSignupAnomalyCommand;
 use App\Console\Commands\Event\GenerateUpcomingTimeSlotsCommand;
 use App\Console\Commands\Guild\GuildDailyLeadsDigestCommand;
-use App\Console\Commands\Guild\ReconcileLeadAppointmentsCommand;
 use App\Console\Commands\ImportPromptsFromDocsCommand;
 use App\Console\Commands\Insurance\SendInsurancePolicyRemindersCommand;
 use App\Console\Commands\Intelligence\Agents\PruneAgentMemoryCommand;
@@ -96,6 +96,8 @@ class Kernel extends ConsoleKernel
         $schedule->command(ReconcileHubSpotCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(CheckSessionHealthCommand::class)->everyThirtyMinutes()->withoutOverlapping(30)->onOneServer()
             ->runInBackground();
+        $schedule->command(ReconcileVinSolutionAppointmentsCommand::class)->hourly()->withoutOverlapping(60)->onOneServer()
+            ->runInBackground();
         $schedule->command(ExpireApprovalRequestsCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(FlagOverdueCorporateApplicationsCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         // Hourly matches the descriptor cache's soft TTL, so a company's first turn of the day is warm
@@ -159,7 +161,6 @@ class Kernel extends ConsoleKernel
         // Lead follow-up v2 — hourly fan-out + daily summary. Timing map +
         // rationale live in LeadFollowUpSchedule.
         LeadFollowUpSchedule::register($schedule);
-        $schedule->command(ReconcileLeadAppointmentsCommand::class)->hourly()->withoutOverlapping(60)->onOneServer()->runInBackground();
 
         // Each job decides in the dealer's own time whether conversations are reviewed.
         $schedule->command(DispatchSupervisorReviewsCommand::class)->hourly()->withoutOverlapping(10)->onOneServer()->runInBackground();

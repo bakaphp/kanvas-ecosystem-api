@@ -2,25 +2,25 @@
 
 declare(strict_types=1);
 
-namespace App\Console\Commands\Guild;
+namespace App\Console\Commands\Connectors\VinSolution;
 
 use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesSettings;
+use Kanvas\Connectors\VinSolution\Jobs\ReconcileAppointmentsJob;
 use Kanvas\Guild\Leads\Appointments\Enums\ConfigurationEnum;
-use Kanvas\Guild\Leads\Appointments\Jobs\ReconcileLeadAppointmentsJob;
 use Kanvas\Users\Models\UserCompanyApps;
 
 /**
  * Hourly, so each company is handled soon after its own midnight and a missed run catches up on the
  * next. Only a dispatcher: the job rebinds the app.
  */
-class ReconcileLeadAppointmentsCommand extends Command
+class ReconcileAppointmentsCommand extends Command
 {
-    protected $signature = 'kanvas-guild:reconcile-lead-appointments {--company_id=}';
+    protected $signature = 'kanvas:vinsolution-reconcile-appointments {--company_id=}';
 
-    protected $description = 'Check ended CRM appointments against showroom visits and follow up on missed ones';
+    protected $description = 'Check ended VinSolutions appointments against showroom visits, follow up on missed ones';
 
     public function handle(): int
     {
@@ -48,7 +48,7 @@ class ReconcileLeadAppointmentsCommand extends Command
                 ->pluck('apps_id');
 
             foreach (Apps::query()->whereIn('id', $appIds)->where('is_deleted', 0)->get() as $app) {
-                ReconcileLeadAppointmentsJob::dispatch($app, $company);
+                ReconcileAppointmentsJob::dispatch($app, $company);
                 $dispatched++;
             }
         }

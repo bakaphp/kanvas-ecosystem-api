@@ -13,8 +13,8 @@ use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableExce
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
- * What the reconcile job needs from a CRM whose appointments its pull mirrors as Events on the lead.
- * Listed in config/lead_appointments.php.
+ * What reconciliation needs from a CRM whose appointments its pull mirrors as Events on the lead. The
+ * connector implements it and hands it to ReconcileLeadAppointmentsAction from its own job.
  */
 interface AppointmentOutcomeProvider
 {

@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Guild\Leads\Appointments\Jobs;
+namespace Kanvas\Connectors\VinSolution\Jobs;
 
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
@@ -13,9 +13,10 @@ use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProvider;
 use Kanvas\Guild\Leads\Appointments\Actions\ReconcileLeadAppointmentsAction;
 
-class ReconcileLeadAppointmentsJob implements ShouldQueue, ShouldBeUnique
+class ReconcileAppointmentsJob implements ShouldQueue, ShouldBeUnique
 {
     use Dispatchable;
     use InteractsWithQueue;
@@ -42,6 +43,10 @@ class ReconcileLeadAppointmentsJob implements ShouldQueue, ShouldBeUnique
     {
         $this->overwriteAppService($this->app);
 
-        new ReconcileLeadAppointmentsAction($this->app, $this->company)->execute();
+        new ReconcileLeadAppointmentsAction(
+            $this->app,
+            $this->company,
+            new VinSolutionAppointmentOutcomeProvider()
+        )->execute();
     }
 }

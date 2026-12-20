@@ -15,6 +15,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Jobs\ReconcileAppointmentsJob;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
@@ -27,7 +28,6 @@ use Kanvas\Guild\Leads\Appointments\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Appointments\Enums\OutcomeSourceEnum;
 use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
 use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
-use Kanvas\Guild\Leads\Appointments\Jobs\ReconcileLeadAppointmentsJob;
 use Kanvas\Guild\Leads\Appointments\Notifications\MissedAppointmentNotification;
 use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -265,14 +265,14 @@ final class AppointmentReconciliationTest extends TestCase
         Queue::fake();
 
         $this->company->set(ConfigurationEnum::ENABLED->value, 0);
-        $this->artisan('kanvas-guild:reconcile-lead-appointments', ['--company_id' => $this->company->getId()]);
-        Queue::assertNotPushed(ReconcileLeadAppointmentsJob::class);
+        $this->artisan('kanvas:vinsolution-reconcile-appointments', ['--company_id' => $this->company->getId()]);
+        Queue::assertNotPushed(ReconcileAppointmentsJob::class);
 
         $this->company->set(ConfigurationEnum::ENABLED->value, 1);
-        $this->artisan('kanvas-guild:reconcile-lead-appointments', ['--company_id' => $this->company->getId()]);
+        $this->artisan('kanvas:vinsolution-reconcile-appointments', ['--company_id' => $this->company->getId()]);
         Queue::assertPushed(
-            ReconcileLeadAppointmentsJob::class,
-            fn (ReconcileLeadAppointmentsJob $job): bool => $job->company->is($this->company)
+            ReconcileAppointmentsJob::class,
+            fn (ReconcileAppointmentsJob $job): bool => $job->company->is($this->company)
         );
     }
 

@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Appointments\Actions;
 
-use Baka\Support\AllowedClass;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -48,13 +47,10 @@ class ReconcileLeadAppointmentsAction
         'outreach_skipped' => 0,
     ];
 
-    /**
-     * @param AppointmentOutcomeProvider|null $provider used instead of the configured ones
-     */
     public function __construct(
         protected Apps $app,
         protected Companies $company,
-        protected ?AppointmentOutcomeProvider $provider = null,
+        protected AppointmentOutcomeProvider $provider,
     ) {
     }
 
@@ -66,20 +62,18 @@ class ReconcileLeadAppointmentsAction
         $now = now();
         $today = $now->copy()->setTimezone($this->timezone())->startOfDay();
 
-        foreach ($this->providers() as $provider) {
-            $this->reconcile($provider, $today);
-            $this->notifyMissed($provider, $now, $today);
-            $this->rescheduleMissed($provider, $now, $today);
-        }
+        $this->reconcile($today);
+        $this->notifyMissed($now, $today);
+        $this->rescheduleMissed($now, $today);
 
         return $this->counts;
     }
 
-    private function reconcile(AppointmentOutcomeProvider $provider, Carbon $today): void
+    private function reconcile(Carbon $today): void
     {
         $from = $today->copy()->subDays(ConfigurationEnum::RECONCILE_WITHIN_DAYS);
 
-        $ended = fn (): Collection => $this->appointments($provider, $from, $today)
+        $ended = fn (): Collection => $this->appointments($from, $today)
             ->whereDoesntHave('eventStatus', fn (Builder $status) => $status->whereIn('name', self::DECIDED))
             ->get()
             ->reject(fn (Event $event): bool => AppointmentReconciliation::of($event)->isUnreconcilable());
@@ -97,7 +91,7 @@ class ReconcileLeadAppointmentsAction
             $leads[$lead->getId()] = $lead;
 
             try {
-                $provider->refresh($lead);
+                $this->provider->refresh($lead);
             } catch (Throwable $e) {
                 // A move or cancel made in the CRM may be what the failed refresh did not bring back.
                 $stale[$lead->getId()] = true;
@@ -115,7 +109,7 @@ class ReconcileLeadAppointmentsAction
             $from = Carbon::parse($day, $this->timezone())->startOfDay();
 
             try {
-                $visits = $provider->showroomVisits(
+                $visits = $this->provider->showroomVisits(
                     $this->app,
                     $this->company,
                     $from->copy()->utc(),
@@ -134,7 +128,7 @@ class ReconcileLeadAppointmentsAction
 
             foreach ($events as $event) {
                 $lead = $this->leadOf($event);
-                $visitor = $lead !== null && ! isset($stale[$lead->getId()]) ? $provider->visitorOf($lead) : null;
+                $visitor = $lead !== null && ! isset($stale[$lead->getId()]) ? $this->provider->visitorOf($lead) : null;
 
                 if ($visitor === null) {
                     $this->leaveUnchecked($event, $day);
@@ -144,20 +138,13 @@ class ReconcileLeadAppointmentsAction
 
                 $shown = array_any($visits, fn (ShowroomVisit $visit): bool => $visit->isSameVisitorAs($visitor));
 
-                $this->settle(
-                    $event,
-                    $shown ? EventStatusEnum::COMPLETED : EventStatusEnum::MISSED,
-                    $provider
-                );
+                $this->settle($event, $shown ? EventStatusEnum::COMPLETED : EventStatusEnum::MISSED);
             }
         }
     }
 
-    private function settle(
-        Event $event,
-        EventStatusEnum $status,
-        AppointmentOutcomeProvider $provider
-    ): void {
+    private function settle(Event $event, EventStatusEnum $status): void
+    {
         new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::VISIT)->execute();
         AppointmentReconciliation::of($event)->recordCheck();
 
@@ -169,7 +156,7 @@ class ReconcileLeadAppointmentsAction
         }
 
         try {
-            $shown ? $provider->markShown($event) : $provider->markMissed($event);
+            $shown ? $this->provider->markShown($event) : $this->provider->markMissed($event);
         } catch (Throwable $e) {
             report($e);
         }
@@ -195,13 +182,13 @@ class ReconcileLeadAppointmentsAction
         }
     }
 
-    private function notifyMissed(AppointmentOutcomeProvider $provider, Carbon $now, Carbon $today): void
+    private function notifyMissed(Carbon $now, Carbon $today): void
     {
         if ($now->copy()->setTimezone($this->timezone())->hour < ConfigurationEnum::notifyHour($this->company)) {
             return;
         }
 
-        $missed = $this->missed($provider, $today->copy()->subDays(ConfigurationEnum::RECONCILE_WITHIN_DAYS), $today);
+        $missed = $this->missed($today->copy()->subDays(ConfigurationEnum::RECONCILE_WITHIN_DAYS), $today);
 
         foreach ($missed as $event) {
             $state = AppointmentReconciliation::of($event);
@@ -228,10 +215,10 @@ class ReconcileLeadAppointmentsAction
         }
     }
 
-    private function rescheduleMissed(AppointmentOutcomeProvider $provider, Carbon $now, Carbon $today): void
+    private function rescheduleMissed(Carbon $now, Carbon $today): void
     {
         $due = $now->copy()->subHours(ConfigurationEnum::RESCHEDULE_AFTER_HOURS);
-        $missed = $this->missed($provider, $today->copy()->subDays(ConfigurationEnum::FOLLOW_UP_WITHIN_DAYS), $today);
+        $missed = $this->missed($today->copy()->subDays(ConfigurationEnum::FOLLOW_UP_WITHIN_DAYS), $today);
 
         foreach ($missed as $event) {
             $state = AppointmentReconciliation::of($event);
@@ -260,9 +247,9 @@ class ReconcileLeadAppointmentsAction
     /**
      * @return Collection<int, Event>
      */
-    private function missed(AppointmentOutcomeProvider $provider, Carbon $from, Carbon $to): Collection
+    private function missed(Carbon $from, Carbon $to): Collection
     {
-        return $this->appointments($provider, $from, $to)
+        return $this->appointments($from, $to)
             ->whereHas('eventStatus', fn (Builder $status) => $status->where('name', EventStatusEnum::MISSED->value))
             ->get();
     }
@@ -270,9 +257,11 @@ class ReconcileLeadAppointmentsAction
     /**
      * The company's Events carrying this CRM's appointment id that start between two local midnights.
      */
-    private function appointments(AppointmentOutcomeProvider $provider, Carbon $from, Carbon $to): Builder
+    private function appointments(Carbon $from, Carbon $to): Builder
     {
-        return Event::getByCustomFieldBuilderTransactionSafe($provider->appointmentIdField(), null, $this->company)
+        $idField = $this->provider->appointmentIdField();
+
+        return Event::getByCustomFieldBuilderTransactionSafe($idField, null, $this->company)
             ->where('apps_id', $this->app->getId())
             ->where('is_deleted', 0)
             ->whereHas(
@@ -293,28 +282,6 @@ class ReconcileLeadAppointmentsAction
     private function localDay(Event $event): string
     {
         return $event->startsAt()->copy()->setTimezone($this->timezone())->toDateString();
-    }
-
-    /**
-     * @return list<AppointmentOutcomeProvider>
-     */
-    private function providers(): array
-    {
-        if ($this->provider !== null) {
-            return [$this->provider];
-        }
-
-        $providers = [];
-
-        foreach ((array) config('lead_appointments.providers') as $class) {
-            $resolved = AllowedClass::resolve($class, AppointmentOutcomeProvider::class);
-
-            if ($resolved !== null) {
-                $providers[] = new $resolved();
-            }
-        }
-
-        return $providers;
     }
 
     private function timezone(): string
