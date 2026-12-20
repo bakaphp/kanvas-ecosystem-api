@@ -242,7 +242,7 @@ class PullAppointmentsAction
 
     protected function dateRow(Carbon $start, Carbon $end): array
     {
-        $timezone = $this->lead->company->getTimezone() ?? 'UTC';
+        $timezone = $this->lead->company->getTimezoneOrUtc();
         $localStart = $start->copy()->setTimezone($timezone);
         $localEnd = $end->copy()->setTimezone($timezone);
 

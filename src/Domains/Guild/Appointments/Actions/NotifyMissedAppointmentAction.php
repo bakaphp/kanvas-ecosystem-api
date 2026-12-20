@@ -81,7 +81,7 @@ class NotifyMissedAppointmentAction
     {
         return $appointment->startsAt()
             ->copy()
-            ->setTimezone($appointment->company->getTimezone() ?? 'UTC')
+            ->setTimezone($appointment->company->getTimezoneOrUtc())
             ->format('l, F j \a\t g:i A');
     }
 

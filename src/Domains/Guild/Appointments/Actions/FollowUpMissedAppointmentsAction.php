@@ -40,7 +40,7 @@ class FollowUpMissedAppointmentsAction
     public function execute(): array
     {
         $now = now();
-        $localNow = $now->copy()->setTimezone($this->company->getTimezone() ?? 'UTC');
+        $localNow = $now->copy()->setTimezone($this->company->getTimezoneOrUtc());
         $today = $localNow->copy()->startOfDay();
 
         if ($localNow->hour >= ConfigurationEnum::notifyHour($this->company)) {

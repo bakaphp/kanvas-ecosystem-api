@@ -51,7 +51,7 @@ class ReconcileAppointmentsAction
      */
     public function execute(): array
     {
-        $today = now()->setTimezone($this->timezone())->startOfDay();
+        $today = now()->setTimezone($this->company->getTimezoneOrUtc())->startOfDay();
 
         $this->retryWriteBacks($today);
         $this->reconcile($today);
@@ -67,7 +67,7 @@ class ReconcileAppointmentsAction
         $byDay = $this->undecided($today)->groupBy(fn (Event $event): string => $this->localDay($event));
 
         foreach ($byDay as $day => $events) {
-            $dayStart = Carbon::parse($day, $this->timezone())->startOfDay();
+            $dayStart = Carbon::parse($day, $this->company->getTimezoneOrUtc())->startOfDay();
 
             try {
                 $visits = $this->provider->showroomVisits(
@@ -264,7 +264,7 @@ class ReconcileAppointmentsAction
      */
     private function leaveUnchecked(Event $event, string $day): void
     {
-        $dayEnded = Carbon::parse($day, $this->timezone())->endOfDay();
+        $dayEnded = Carbon::parse($day, $this->company->getTimezoneOrUtc())->endOfDay();
         $giveUp = $dayEnded->addHours(ConfigurationEnum::UNRECONCILABLE_AFTER_HOURS)->isPast();
 
         AppointmentReconciliation::of($event)->recordCheck($giveUp ? $day : null);
@@ -296,11 +296,6 @@ class ReconcileAppointmentsAction
 
     private function localDay(Event $event): string
     {
-        return $event->startsAt()->copy()->setTimezone($this->timezone())->toDateString();
-    }
-
-    private function timezone(): string
-    {
-        return $this->company->getTimezone() ?? 'UTC';
+        return $event->startsAt()->copy()->setTimezone($this->company->getTimezoneOrUtc())->toDateString();
     }
 }
