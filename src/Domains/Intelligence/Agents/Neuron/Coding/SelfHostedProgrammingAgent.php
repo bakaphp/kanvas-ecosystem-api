@@ -27,6 +27,9 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetHarnessCommitIdentityTool
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ListMachinesTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
@@ -209,6 +212,11 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               anyone has reviewed; that one is theirs to close, so just say what you would have said.
             - Never claim a change is merged. Merging is a human's decision, made on the pull request.
 
+            COMPUTERS:
+            - list_machines shows the computers connected through kanvas-agent that you may use. On a Mac,
+              open_on_machine opens an app, a web address or a file, and take_machine_screenshot shows you
+              its screen. You can open things and look; you cannot click or type inside an app.
+
             REPORTING:
             - When a job finishes, report what changed and the branch it went to. The change is on a
               branch, not merged — never imply it is live.
@@ -255,6 +263,10 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 new SyncHarnessPullRequestBranchTool($agent),
                 // requestingHuman, not $this->user: on @mention surfaces the latter is the agent itself.
                 new SetHarnessCommitIdentityTool($agent, $this->requestingHuman()),
+                // personAsking, not requestingHuman: a turn nobody typed must not reach a person's own computer.
+                new ListMachinesTool($agent, $this->personAsking()),
+                new OpenOnMachineTool($agent, $this->personAsking()),
+                new TakeMachineScreenshotTool($agent, $this->personAsking()),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON
