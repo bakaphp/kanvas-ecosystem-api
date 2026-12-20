@@ -7,20 +7,25 @@ namespace Kanvas\Guild\Leads\Appointments\Contracts;
 use Baka\Contracts\AppInterface;
 use Carbon\CarbonInterface;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Leads\Appointments\DataTransferObject\ShowroomVisit;
 use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
-use Kanvas\Guild\Leads\Appointments\Models\LeadAppointment;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
- * What the reconcile job needs from the CRM that owns a lead's appointments. Mapped by the row's
- * `provider` in config/lead_appointments.php.
+ * What the reconcile job needs from a CRM whose appointments its pull mirrors as Events on the lead.
+ * Listed in config/lead_appointments.php.
  */
 interface AppointmentOutcomeProvider
 {
     /**
-     * Re-pulls the lead's appointments, which updates their rows through TrackLeadAppointmentAction:
-     * a reschedule or cancel made in the CRM since the last sync, or an outcome a rep already set.
+     * The Event custom field holding the CRM's appointment id: how the job finds this CRM's appointments.
+     */
+    public function appointmentIdField(): string;
+
+    /**
+     * Re-pulls the lead's appointments onto their Events: a reschedule or cancel made in the CRM since
+     * the last sync, or an outcome a rep already set.
      */
     public function refresh(Lead $lead): void;
 
@@ -42,7 +47,7 @@ interface AppointmentOutcomeProvider
      */
     public function visitorOf(Lead $lead): ?ShowroomVisit;
 
-    public function markShown(LeadAppointment $appointment): void;
+    public function markShown(Event $appointment): void;
 
-    public function markMissed(LeadAppointment $appointment): void;
+    public function markMissed(Event $appointment): void;
 }

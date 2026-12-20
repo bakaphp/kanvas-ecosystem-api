@@ -6,8 +6,8 @@ use Kanvas\Connectors\VinSolution\Appointments\VinSolutionAppointmentOutcomeProv
 
 return [
     /*
-     * AppointmentOutcomeProvider per `lead_appointments.provider`. A provider missing here leaves its
-     * rows pending: reconciliation skips them rather than calling them missed.
+     * AppointmentOutcomeProviders whose pulls mirror a CRM's appointments as Events on the lead. A CRM
+     * not listed here is never reconciled: its appointments are not called missed.
      */
     'providers' => [
         VinSolutionAppointmentOutcomeProvider::KEY => VinSolutionAppointmentOutcomeProvider::class,

@@ -12,10 +12,10 @@ use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Leads\Appointments\Contracts\AppointmentOutcomeProvider;
 use Kanvas\Guild\Leads\Appointments\DataTransferObject\ShowroomVisit;
 use Kanvas\Guild\Leads\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
-use Kanvas\Guild\Leads\Appointments\Models\LeadAppointment;
 use Kanvas\Guild\Leads\Models\Lead;
 use Throwable;
 
@@ -27,6 +27,11 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
         protected AppointmentClient $appointments = new AppointmentClient(),
         protected ShowroomVisitClient $visits = new ShowroomVisitClient(),
     ) {
+    }
+
+    public function appointmentIdField(): string
+    {
+        return CustomFieldEnum::APPOINTMENT_ID->value;
     }
 
     public function refresh(Lead $lead): void
@@ -81,26 +86,26 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
         return $visitor->customerId === null && $visitor->leadId === null ? null : $visitor;
     }
 
-    public function markShown(LeadAppointment $appointment): void
+    public function markShown(Event $appointment): void
     {
         $this->withDealer(
             $appointment,
             fn (string $token, int $dealerId) => $this->appointments->complete(
                 $token,
                 $dealerId,
-                $appointment->external_id
+                (string) $appointment->get(CustomFieldEnum::APPOINTMENT_ID->value)
             )
         );
     }
 
-    public function markMissed(LeadAppointment $appointment): void
+    public function markMissed(Event $appointment): void
     {
         $this->withDealer(
             $appointment,
             fn (string $token, int $dealerId) => $this->appointments->markMissed(
                 $token,
                 $dealerId,
-                $appointment->external_id
+                (string) $appointment->get(CustomFieldEnum::APPOINTMENT_ID->value)
             )
         );
     }
@@ -108,12 +113,11 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
     /**
      * @param callable(string, int): void $call
      */
-    private function withDealer(LeadAppointment $appointment, callable $call): void
+    private function withDealer(Event $appointment, callable $call): void
     {
-        $lead = $appointment->lead;
-        $dealerId = self::dealerIdOf($lead->company);
+        $dealerId = self::dealerIdOf($appointment->company);
 
-        new SessionTokenService($lead->app, $lead->company)->withAccessToken(
+        new SessionTokenService($appointment->app, $appointment->company)->withAccessToken(
             fn (string $token) => $call($token, $dealerId)
         );
     }

@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Appointments\Actions;
 
 use Illuminate\Support\Facades\Log;
+use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
-use Kanvas\Guild\Leads\Appointments\Enums\LeadAppointmentStatusEnum;
 use Kanvas\Guild\Leads\Appointments\Enums\OutreachEnum;
-use Kanvas\Guild\Leads\Appointments\Models\LeadAppointment;
+use Kanvas\Guild\Leads\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
@@ -32,7 +33,8 @@ class RescheduleMissedAppointmentAction
     private const int GIVE_UP_AFTER_HOURS = 48;
 
     public function __construct(
-        protected LeadAppointment $appointment,
+        protected Event $appointment,
+        protected ?Lead $lead,
         protected ?CrmLeadSourceSynchronizer $synchronizer = new CrmLeadSourceSynchronizer(),
     ) {
     }
@@ -42,7 +44,7 @@ class RescheduleMissedAppointmentAction
      */
     public function execute(): ?OutreachEnum
     {
-        $lead = $this->appointment->lead;
+        $lead = $this->lead;
 
         if ($lead === null || (int) $lead->is_deleted === 1) {
             return $this->skip('lead_gone');
@@ -58,11 +60,11 @@ class RescheduleMissedAppointmentAction
                 $lead->refresh();
             } catch (Throwable $e) {
                 Log::warning('Missed appointment reschedule: CRM pull failed', [
-                    'lead_appointment_id' => $this->appointment->getId(),
+                    'event_id' => $this->appointment->getId(),
                     'error' => $e->getMessage(),
                 ]);
 
-                return $this->appointment->owner_notified_at->copy()->addHours(self::GIVE_UP_AFTER_HOURS)->isPast()
+                return $this->state()->ownerNotifiedAt()->addHours(self::GIVE_UP_AFTER_HOURS)->isPast()
                     ? $this->skip('crm_sync_failed')
                     : null;
             }
@@ -108,11 +110,16 @@ class RescheduleMissedAppointmentAction
 
     private function wasRebooked(Lead $lead): bool
     {
-        return LeadAppointment::query()
-            ->where('leads_id', $lead->getId())
+        return $lead->events()
             ->whereKeyNot($this->appointment->getId())
-            ->withStatus(LeadAppointmentStatusEnum::PENDING)
-            ->where('starts_at', '>', $this->appointment->starts_at)
+            ->whereDoesntHave(
+                'eventStatus',
+                fn ($status) => $status->whereIn('name', [
+                    EventStatusEnum::CANCELLED->value,
+                    EventStatusEnum::MISSED->value,
+                ])
+            )
+            ->whereHas('versions', fn ($version) => $version->where('start_at', '>', $this->appointment->startsAt()))
             ->exists();
     }
 
@@ -127,7 +134,7 @@ class RescheduleMissedAppointmentAction
             $rows = AppModuleMessage::query()
                 ->forEntity($entity)
                 ->where('apps_id', $lead->apps_id)
-                ->where('created_at', '>', $this->appointment->owner_notified_at)
+                ->where('created_at', '>', $this->state()->ownerNotifiedAt())
                 ->with('message')
                 ->get();
 
@@ -165,10 +172,7 @@ class RescheduleMissedAppointmentAction
                     tags: ['agent-reach-out', 'missed-appointment'],
                 )->execute();
 
-                $this->appointment->outreach = OutreachEnum::SENT;
-                $this->appointment->outreach_reason = $pair['channel_type'];
-                $this->appointment->outreach_at = now();
-                $this->appointment->save();
+                $this->state()->recordOutreach(OutreachEnum::SENT, $pair['channel_type']);
 
                 return OutreachEnum::SENT;
             } catch (AgentMessageNotSentException $e) {
@@ -194,18 +198,20 @@ class RescheduleMissedAppointmentAction
             . 'language they use with us. For example: "Sorry we missed you yesterday! Just checking in to see '
             . 'when would be a good day for you to reschedule." Say when it was the way that fits today\'s date. '
             . 'Use get_lead_ref to load context. If they answer with a day, book it with your appointment tool.',
-            $this->appointment->localStartTime(),
+            NotifyMissedAppointmentAction::localStartTime($this->appointment, $this->lead),
             $channelType,
         );
     }
 
     private function skip(string $reason): OutreachEnum
     {
-        $this->appointment->outreach = OutreachEnum::SKIPPED;
-        $this->appointment->outreach_reason = mb_substr($reason, 0, 255);
-        $this->appointment->outreach_at = now();
-        $this->appointment->save();
+        $this->state()->recordOutreach(OutreachEnum::SKIPPED, $reason);
 
         return OutreachEnum::SKIPPED;
+    }
+
+    private function state(): AppointmentReconciliation
+    {
+        return AppointmentReconciliation::of($this->appointment);
     }
 }

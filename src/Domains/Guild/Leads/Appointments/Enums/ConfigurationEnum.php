@@ -8,7 +8,7 @@ use Kanvas\Companies\Models\Companies;
 
 /**
  * Company settings. Reconciliation emails the owner and has the agent write to the customer, so a
- * company opts in; the rows are written for every company either way.
+ * company opts in.
  */
 enum ConfigurationEnum: string
 {
@@ -19,6 +19,13 @@ enum ConfigurationEnum: string
     public const int DEFAULT_NOTIFY_HOUR = 8;
     public const int RESCHEDULE_AFTER_HOURS = 24;
     public const int UNRECONCILABLE_AFTER_HOURS = 48;
+
+    /**
+     * Only appointments whose day ended this recently are decided and followed up: one from before a
+     * company opted in is history, and nobody is emailed or written to about it.
+     */
+    public const int RECONCILE_WITHIN_DAYS = 3;
+    public const int FOLLOW_UP_WITHIN_DAYS = 7;
 
     public static function isEnabled(Companies $company): bool
     {
