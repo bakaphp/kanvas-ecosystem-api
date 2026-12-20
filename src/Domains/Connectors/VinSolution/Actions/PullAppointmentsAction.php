@@ -15,12 +15,12 @@ use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Event\Appointments\Actions\RecordAppointmentOutcomeAction;
 use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
-use Kanvas\Event\Appointments\Repositories\AppointmentRepository;
 use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\Actions\UpdateEventAction;
 use Kanvas\Event\Events\DataTransferObject\Event as EventData;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
@@ -228,8 +228,8 @@ class PullAppointmentsAction
         $company = $this->lead->company;
 
         $data = [
-            'name' => Str::trimToNull($item['description'] ?? null) ?? AppointmentRepository::EVENT_TYPE,
-            'description' => (string) ($item['purpose'] ?? AppointmentRepository::EVENT_TYPE),
+            'name' => Str::trimToNull($item['description'] ?? null) ?? EventTypeEnum::APPOINTMENT->value,
+            'description' => (string) ($item['purpose'] ?? EventTypeEnum::APPOINTMENT->value),
             'slug' => 'vinsolution-appointment-' . $id,
             'resource' => $this->lead,
             'dates' => [$this->dateRow($start, $end)],
@@ -245,7 +245,7 @@ class PullAppointmentsAction
 
         $type = EventType::fromApp($app)
             ->fromCompany($company)
-            ->where('name', AppointmentRepository::EVENT_TYPE)
+            ->where('name', EventTypeEnum::APPOINTMENT->value)
             ->first();
 
         if ($type !== null) {

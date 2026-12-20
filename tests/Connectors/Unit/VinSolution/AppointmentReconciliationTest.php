@@ -32,11 +32,11 @@ use Kanvas\Event\Appointments\Enums\ConfigurationEnum;
 use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
 use Kanvas\Event\Appointments\Enums\OutreachEnum;
 use Kanvas\Event\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
-use Kanvas\Event\Appointments\Repositories\AppointmentRepository;
 use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\DataTransferObject\Event as EventData;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
@@ -659,7 +659,7 @@ final class AppointmentReconciliationTest extends TestCase
 
         $type = EventType::fromApp($this->kanvasApp)
             ->fromCompany($this->company)
-            ->where('name', AppointmentRepository::EVENT_TYPE)
+            ->where('name', EventTypeEnum::APPOINTMENT->value)
             ->firstOrFail();
 
         return new CreateEventAction(EventData::from($this->kanvasApp, $user, $this->company, [

@@ -11,6 +11,7 @@ use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -21,8 +22,6 @@ use Kanvas\Guild\Leads\Models\Lead;
  */
 class AppointmentRepository
 {
-    public const string EVENT_TYPE = 'Appointment';
-
     /**
      * The company's appointments whose latest version starts between the two instants.
      *
@@ -41,7 +40,7 @@ class AppointmentRepository
             ->fromApp($app)
             ->fromCompany($company)
             ->notDeleted()
-            ->whereHas('eventType', fn (Builder $type) => $type->where('name', self::EVENT_TYPE))
+            ->whereHas('eventType', fn (Builder $type) => $type->where('name', EventTypeEnum::APPOINTMENT->value))
             ->tap($constrain)
             ->whereHas(
                 'versions',
