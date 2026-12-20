@@ -30,6 +30,7 @@ class AppointmentClient extends SessionTokenClient
         int $customerId,
         int $pageNumber = 1,
         int $pageSize = 50,
+        bool $failIfUnreadable = false,
     ): array {
         $response = $this->client->get(
             self::APPOINTMENT_URL,
@@ -45,10 +46,21 @@ class AppointmentClient extends SessionTokenClient
         );
 
         $data = json_decode((string) $response->getBody(), true);
+        $items = is_array($data) ? ($data['items'] ?? null) : null;
 
-        return is_array($data) && isset($data['items']) && is_array($data['items'])
-            ? $data['items']
-            : [];
+        if (is_array($items)) {
+            return $items;
+        }
+
+        // A caller deciding no-shows from this list cannot take a body it could not read for an empty
+        // one. A zero count with no list is still an answer.
+        $answeredNone = is_array($data) && isset($data['count']) && (int) $data['count'] === 0;
+
+        if (! $answeredNone && $failIfUnreadable) {
+            throw new ValidationException('VinSolutions returned no appointment list');
+        }
+
+        return [];
     }
 
     public function createSalesAppointment(string $accessToken, AppointmentData $appointment): string

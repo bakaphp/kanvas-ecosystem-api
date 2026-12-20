@@ -140,27 +140,50 @@ class ReconcileLeadAppointmentsAction
 
                 $shown = array_any($visits, fn (ShowroomVisit $visit): bool => $visit->isSameVisitorAs($visitor));
 
-                $this->settle($event, $shown ? EventStatusEnum::COMPLETED : EventStatusEnum::MISSED);
+                $this->settle($event, $shown ? EventStatusEnum::COMPLETED : EventStatusEnum::MISSED, $day);
             }
         }
     }
 
-    private function settle(Event $event, EventStatusEnum $status): void
+    private function settle(Event $event, EventStatusEnum $status, string $day): void
     {
-        // Decided since this run read it (a rep's outcome came in with a pull): that outcome stands.
-        if (! new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::VISIT)->execute()) {
+        $version = $event->latestVersion();
+
+        // A pull moved it to another day while that day's visit log was being read.
+        if ($version === null || $this->localDay($event) !== $day) {
             return;
         }
 
-        $state = AppointmentReconciliation::of($event);
-        $state->recordCheck();
+        $writesBack = ConfigurationEnum::writesBack($this->company);
+
+        // Before the status, not after: retryWriteBacks() is the only thing that returns to a decided
+        // Event, so a run that dies right after deciding one must already have left this behind.
+        if ($writesBack) {
+            AppointmentReconciliation::of($event)->recordWriteBack(pending: true);
+        }
+
+        $decided = new RecordAppointmentOutcomeAction(
+            $event,
+            $status,
+            OutcomeSourceEnum::VISIT,
+            $version
+        )->execute();
+
+        // Decided or moved since this run read it (a rep's outcome came in with a pull): that stands.
+        if (! $decided) {
+            if ($writesBack) {
+                AppointmentReconciliation::of($event)->recordWriteBack(pending: false);
+            }
+
+            return;
+        }
+
+        AppointmentReconciliation::of($event)->recordCheck();
         $this->counts[$status === EventStatusEnum::COMPLETED ? 'shown' : 'missed']++;
 
-        if (! ConfigurationEnum::writesBack($this->company)) {
+        if (! $writesBack) {
             return;
         }
-
-        $state->recordWriteBack(pending: true);
 
         try {
             $this->writeBack($event, $status);
@@ -199,7 +222,16 @@ class ReconcileLeadAppointmentsAction
         );
 
         foreach ($decided as $event) {
-            if (! AppointmentReconciliation::of($event)->isWriteBackPending()) {
+            $state = AppointmentReconciliation::of($event);
+
+            if (! $state->isWriteBackPending()) {
+                continue;
+            }
+
+            // Marked pending by a run that died before deciding it; the CRM's own outcome came in since.
+            if ($state->outcomeSource() === OutcomeSourceEnum::CRM_STATUS) {
+                $state->recordWriteBack(pending: false);
+
                 continue;
             }
 

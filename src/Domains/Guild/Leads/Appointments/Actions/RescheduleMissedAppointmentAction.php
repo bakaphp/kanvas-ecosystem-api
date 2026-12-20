@@ -55,7 +55,7 @@ class RescheduleMissedAppointmentAction
             return $this->skip($reason);
         }
 
-        $missedAt = $this->appointment->startsAt();
+        $missedAt = $this->state()->decidedFor() ?? $this->appointment->startsAt();
 
         if ($this->synchronizer?->canSync($lead)) {
             try {

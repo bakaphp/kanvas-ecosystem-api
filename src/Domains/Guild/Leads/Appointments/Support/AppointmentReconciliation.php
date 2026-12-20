@@ -62,15 +62,29 @@ final class AppointmentReconciliation
         return $this->data['outreach_reason'] ?? null;
     }
 
+    public function outcomeSource(): ?OutcomeSourceEnum
+    {
+        return OutcomeSourceEnum::tryFrom((string) ($this->data['outcome_source'] ?? ''));
+    }
+
+    /**
+     * When the appointment started on the day its outcome was decided: the CRM can move the Event later.
+     */
+    public function decidedFor(): ?Carbon
+    {
+        return isset($this->data['decided_for']) ? Carbon::parse($this->data['decided_for']) : null;
+    }
+
     public function isWriteBackPending(): bool
     {
         return (bool) ($this->data['write_back_pending'] ?? false);
     }
 
-    public function recordOutcome(OutcomeSourceEnum $source): void
+    public function recordOutcome(OutcomeSourceEnum $source, ?Carbon $decidedFor): void
     {
         $this->record([
             'outcome_source' => $source->value,
+            'decided_for' => $decidedFor?->toIso8601String(),
             'reconciled_at' => now()->toIso8601String(),
         ]);
     }

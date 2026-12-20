@@ -20,10 +20,13 @@ default 8am), and 24h later the agent asks the customer to reschedule unless som
 - **A rep's outcome wins.** The pull takes COMPLETED/MISSED from the CRM onto the Event
   (`RecordAppointmentOutcomeAction`, source `crm_status`); the job only looks at Events not yet
   Completed, Missed or Cancelled. A decided Event never changes again: the action writes with one
-  conditional update and returns false when the Event was decided since the caller read it.
+  conditional update and returns false when the Event was decided since the caller read it. A visit
+  outcome is also bound to the version its day was read for (`decidedOn`): moved since, it is not
+  written, and the new day's run decides it.
 - **An unread CRM is never a no-show.** A failed visit read, a truncated list, a visit row without an
   id, a failed lead refresh (`PullAppointmentsAction` with `strict: true` throws where a lead sync
-  would skip quietly), or a lead the provider cannot name leaves the Event undecided
+  would skip quietly: no session, a body that is not an appointment list, an appointment it could not
+  apply), or a lead the provider cannot name leaves the Event undecided
   (`check_attempts`++). 48h after its day it is flagged `unreconcilable`. Don't "simplify" this into
   missed.
 - **Visits match the customer, not the lead** (`ShowroomVisit::isSameVisitorAs`): a visit logged under
@@ -41,8 +44,9 @@ default 8am), and 24h later the agent asks the customer to reschedule unless som
   the Event domain must not import.
 - **Writes outside Kanvas are opt-in per company:** `lead_appointment_reconciliation` (off by default)
   gates the whole job. `lead_appointment_reconciliation_write_back` (on by default) sets Completed /
-  Missed in the CRM. A write the CRM did not take stays `write_back_pending` on the Event and is sent
-  again each run while the appointment is inside the 3-day window.
+  Missed in the CRM. `write_back_pending` is set on the Event *before* its status, so a write the CRM
+  did not take, or a run that died after deciding, is sent again each run while the appointment is
+  inside the 3-day window. An outcome the CRM itself decided is never written back.
 - **A reschedule message counts as sent only when the provider took it.** A filed message is not a
   delivered one: `AgentReachOutOnChannelAction::refusal()` says why the provider refused, and the next
   channel is tried.

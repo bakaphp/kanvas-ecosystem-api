@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Unit\VinSolution;
 
 use Baka\Contracts\AppInterface;
+use Baka\Users\Contracts\UserInterface;
 use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
@@ -60,7 +61,7 @@ final class AppointmentReconciliationTest extends TestCase
         ConfigurationEnum::NOTIFY_AT_HOUR,
     ];
 
-    protected $connectionsToTransact = [null, 'crm', 'event', 'ecosystem'];
+    protected $connectionsToTransact = [null, 'crm', 'event', 'ecosystem', 'social'];
 
     private Apps $kanvasApp;
     private Companies $company;
@@ -243,6 +244,57 @@ final class AppointmentReconciliationTest extends TestCase
         )->execute();
     }
 
+    public function testAnAppointmentThePullCouldNotApplyIsARefreshThatFailed(): void
+    {
+        $client = Mockery::mock(AppointmentClient::class);
+        $client->shouldReceive('listAppointments')->andReturn([[
+            'id' => 900500001,
+            'status' => 'ACTIVE',
+            'startTimeUtc' => '2026-12-04T15:00:00Z',
+        ]]);
+        $pull = new class (
+            $this->lead(),
+            $client,
+            $this->vinSolutionSessionReturning(),
+            true
+        ) extends PullAppointmentsAction {
+            protected function applyItem(array $item, string $id, UserInterface $user): ?Event
+            {
+                throw new ValidationException('The salesperson already has an event at that time');
+            }
+        };
+
+        $this->expectException(ValidationException::class);
+
+        $pull->execute();
+    }
+
+    public function testAVisitOutcomeIsNotWrittenOnAnAppointmentMovedSinceItWasRead(): void
+    {
+        $edited = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
+        $readForEdited = $edited->latestVersion();
+        $edited->latestVersion()->forceFill(['start_at' => Carbon::parse('2026-12-04T15:00:00Z')])->saveQuietly();
+
+        $replaced = $this->appointment($this->lead(), '2026-12-02T16:00:00Z');
+        $readForReplaced = $replaced->latestVersion();
+        $newer = $readForReplaced->replicate(['uuid', 'slug']);
+        $newer->start_at = Carbon::parse('2026-12-04T16:00:00Z');
+        $newer->save();
+
+        $this->assertFalse(new RecordAppointmentOutcomeAction(
+            $edited,
+            EventStatusEnum::MISSED,
+            OutcomeSourceEnum::VISIT,
+            $readForEdited
+        )->execute());
+        $this->assertFalse(new RecordAppointmentOutcomeAction(
+            $replaced,
+            EventStatusEnum::MISSED,
+            OutcomeSourceEnum::VISIT,
+            $readForReplaced
+        )->execute());
+    }
+
     public function testAnOutcomeDecidedSinceTheRunReadTheEventIsKept(): void
     {
         $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
@@ -292,6 +344,31 @@ final class AppointmentReconciliationTest extends TestCase
         $this->reconcile($provider);
 
         $this->assertSame([$event->getId()], $provider->missed);
+        $this->assertFalse(AppointmentReconciliation::of($event)->isWriteBackPending());
+    }
+
+    public function testAnOutcomeDecidedByARunThatDiedBeforeNotingItIsStillWrittenBack(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z');
+        new RecordAppointmentOutcomeAction($event, EventStatusEnum::MISSED, OutcomeSourceEnum::VISIT)->execute();
+        $event->set(AppointmentReconciliation::KEY, ['write_back_pending' => true]);
+        $provider = $this->provider();
+
+        $this->reconcile($provider);
+
+        $this->assertSame([$event->getId()], $provider->missed);
+        $this->assertFalse(AppointmentReconciliation::of($event)->isWriteBackPending());
+    }
+
+    public function testAnOutcomeTheCrmDecidedIsNeverWrittenBackToIt(): void
+    {
+        $event = $this->appointment($this->lead(), '2026-12-02T15:00:00Z', 'MISSED');
+        AppointmentReconciliation::of($event)->recordWriteBack(pending: true);
+        $provider = $this->provider();
+
+        $this->reconcile($provider);
+
+        $this->assertSame([], $provider->missed);
         $this->assertFalse(AppointmentReconciliation::of($event)->isWriteBackPending());
     }
 

@@ -73,14 +73,16 @@ class PullAppointmentsAction
                     $token,
                     (int) $context->dealerId,
                     (int) $context->assignedUserId,
-                    (int) $context->customerId
+                    (int) $context->customerId,
+                    failIfUnreadable: $this->strict
                 )
             );
         } catch (ValidationException $e) {
             // A dead session stays dead until its cookies are replaced: warn, don't report every sync.
-            Log::warning('VinSolutions appointment sync skipped: session expired', [
+            Log::warning('VinSolutions appointment sync skipped: appointments could not be read', [
                 'company_id' => $company->getId(),
                 'lead_id' => $this->lead->getId(),
+                'error' => $e->getMessage(),
             ]);
 
             return $this->skipped($e);
@@ -93,6 +95,7 @@ class PullAppointmentsAction
         $user = $context->assignedUser;
         $this->ensureEventSetup($user);
         $synced = [];
+        $notApplied = [];
 
         foreach ($items as $item) {
             $id = (string) ($item['id'] ?? '');
@@ -109,6 +112,7 @@ class PullAppointmentsAction
                     'appointment_id' => $id,
                     'reason' => $e->getMessage(),
                 ]);
+                $notApplied[] = $id;
 
                 continue;
             }
@@ -117,6 +121,11 @@ class PullAppointmentsAction
                 $this->takeCrmOutcome($item, $event);
                 $synced[$id] = $event;
             }
+        }
+
+        // The Event of an appointment that was not applied still shows what the CRM has since changed.
+        if ($this->strict && $notApplied !== []) {
+            throw new ValidationException('VinSolutions appointments not applied: ' . implode(', ', $notApplied));
         }
 
         return $synced;
