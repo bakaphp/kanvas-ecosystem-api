@@ -266,7 +266,7 @@ class PushLeadAction
             return null;
         }
 
-        return Str::trimToNull(str_replace(SmsOptOutNoticeService::NOTICE, '', $text));
+        return Str::trimToNull(SmsOptOutNoticeService::withoutNotice($text));
     }
 
     /**

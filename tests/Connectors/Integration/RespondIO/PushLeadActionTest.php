@@ -402,6 +402,23 @@ final class PushLeadActionTest extends TestCase
         $this->assertNotSame('', $sent[0]['message']['subject']);
     }
 
+    /**
+     * The agent that writes the greeting closes its SMS copy with an opt-out line in its own words.
+     */
+    public function testAnOptOutLineTheAgentWroteIsLeftOutOfTheEmail(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(
+            LeadConfigurationEnum::FIRST_MESSAGE->value,
+            "Hi! Thanks for writing in.\n\nReply STOP anytime to end."
+        );
+        $this->fakeRespondIO();
+
+        new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
+
+        $this->assertSame('Hi! Thanks for writing in.', $this->sentMessages()[0]['message']['text']);
+    }
+
     public function testNothingIsSentToTheCustomerUnlessTheRuleNamesAChannel(): void
     {
         $lead = $this->leadWithContacts();
