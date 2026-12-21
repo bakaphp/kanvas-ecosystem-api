@@ -349,6 +349,34 @@ final class PushLeadActionTest extends TestCase
         $this->assertCount(1, $this->postedComments());
     }
 
+    public function testALeadWithNoDescriptionPostsWhatTheCustomerWroteOnTheForm(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(PushLeadAction::FORM_MESSAGE_FIELD, 'Is the grey sedan still available?');
+        $this->fakeRespondIO();
+
+        $result = new PushLeadAction($lead)->execute();
+
+        $this->assertSame(1, $result['follow_up']['notes']);
+        $this->assertSame(
+            [PushLeadAction::COMMENT_PREFIX . 'Is the grey sedan still available?'],
+            $this->postedComments()
+        );
+    }
+
+    public function testADescriptionIsPostedInPlaceOfTheFormMessage(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->description = 'Wants a quote for twenty units';
+        $lead->saveQuietly();
+        $lead->set(PushLeadAction::FORM_MESSAGE_FIELD, 'Is the grey sedan still available?');
+        $this->fakeRespondIO();
+
+        new PushLeadAction($lead)->execute();
+
+        $this->assertSame([PushLeadAction::COMMENT_PREFIX . 'Wants a quote for twenty units'], $this->postedComments());
+    }
+
     public function testALongNoteIsSplitToFitOneComment(): void
     {
         $lead = $this->leadWithContacts();
