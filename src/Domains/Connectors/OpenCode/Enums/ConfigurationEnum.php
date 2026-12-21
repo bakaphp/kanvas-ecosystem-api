@@ -49,4 +49,6 @@ enum ConfigurationEnum: string
     case QUESTION_REMIND_MINUTES = 'coding_question_remind_minutes';
     case QUESTION_ESCALATE_MINUTES = 'coding_question_escalate_minutes';
     case QUESTION_STOP_MINUTES = 'coding_question_stop_minutes';
+    /** `auto` (default): plan first unless trivial; `always`: every build needs an approved plan; `never`. */
+    case PLAN_FIRST = 'coding_plan_first';
 }

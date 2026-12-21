@@ -76,6 +76,8 @@ use Override;
 class AgentTaskSession extends BaseModel
 {
     use UuidTrait;
+    /** The plan-input key marking a plan run (`DispatchHarnessTaskAction`). */
+    public const string PLAN_ONLY = 'plan_only';
 
     /** The line a factory task run ends its final reply with; without it a stopped turn is not a finish. */
     public const string RUN_FINISHED_MARKER = 'TASK COMPLETE';
@@ -242,7 +244,16 @@ class AgentTaskSession extends BaseModel
      */
     public function expectsChanges(): bool
     {
-        return (bool) ($this->expects_changes ?? true);
+        return ! $this->isPlanOnly() && (bool) ($this->expects_changes ?? true);
+    }
+
+    /**
+     * A plan run reads the repository and answers with a plan for a person to approve; it never edits.
+     * Read off the plan's input, which a retry reuses, so the retry is a plan run too.
+     */
+    public function isPlanOnly(): bool
+    {
+        return (bool) (((array) ($this->plan?->input ?? []))[self::PLAN_ONLY] ?? false);
     }
 
     public function harnessName(): HarnessEnum

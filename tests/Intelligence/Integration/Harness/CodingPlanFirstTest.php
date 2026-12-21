@@ -1,0 +1,203 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Intelligence\Integration\Harness;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Notification;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ApprovedCodingPlan;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\NervousSystem\Plan\Actions\ApprovePlanAction;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
+use ReflectionMethod;
+use Tests\Intelligence\Integration\Harness\Concerns\MakesCodingJobs;
+use Tests\TestCase;
+
+/**
+ * An Engineer agrees a change with the person before writing it: a plan run reads the repository and
+ * answers with a plan, the person approves it, and only then does a build start from it.
+ */
+final class CodingPlanFirstTest extends TestCase
+{
+    use DatabaseTransactions;
+    use MakesCodingJobs;
+
+    protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
+
+    private const string PLAN = "1. What changes: app/Foo.php gains a bar() method.\n2. Approach: reuse Baz.";
+
+    public function testAPlanRunMayNotEditOrRunWritingCommands(): void
+    {
+        $plan = $this->permissions(planOnly: true);
+        $build = $this->permissions(planOnly: false);
+
+        $this->assertSame('deny', $plan['edit']);
+        $this->assertSame('allow', $plan['bash']['git log*']);
+        $this->assertArrayNotHasKey('php *', $plan['bash']);
+        $this->assertArrayNotHasKey('npm *', $plan['bash']);
+        $this->assertArrayNotHasKey('git *', $plan['bash'], 'git commit and push are not reading.');
+        $this->assertSame('allow', $build['edit']);
+        $this->assertSame('allow', $build['bash']['php *']);
+    }
+
+    public function testAFinishedPlanRunIsPostedAndKeptAndWaitsForApproval(): void
+    {
+        Notification::fake();
+        [$run, $channel] = $this->planRun();
+
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+
+        $task = $run->task->refresh();
+        $this->assertSame(TaskStatusEnum::WAITING->value, $task->status);
+        $this->assertSame(self::PLAN, $task->result['worker_summary'] ?? null);
+        $this->assertSame('planned', $task->result['outcome'] ?? null);
+        $this->assertSame(PlanStatusEnum::AWAITING_APPROVAL->value, $task->plan->refresh()->status);
+        $this->assertNotSame([], $this->saidIn($channel, 'app/Foo.php gains a bar() method'));
+        $this->assertNotSame([], $this->saidIn($channel, 'Plan ready for your review'));
+    }
+
+    public function testAPlanRunThatWroteNothingFails(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+
+        new FinalizeHarnessSessionAction($run, $this->finished('   '))->execute();
+
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $run->task->refresh()->status);
+    }
+
+    public function testABuildIsRefusedUntilAPersonApprovesThePlan(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+
+        try {
+            ApprovedCodingPlan::forJob($run->agent, $run->task_id);
+            $this->fail('An unapproved plan must not be built.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('has not been approved', $e->getMessage());
+        }
+
+        new ApprovePlanAction($run->plan->refresh(), static::$cachedUser, approved: true, reviewOutcome: 'go')->execute();
+        $approved = ApprovedCodingPlan::forJob($run->agent, $run->task_id);
+
+        $brief = $approved->brief('Add bar() to Foo.');
+        $this->assertStringStartsWith('Add bar() to Foo.', $brief);
+        $this->assertStringContainsString('This plan was approved by', $brief);
+        $this->assertStringContainsString(self::PLAN, $brief);
+
+        $build = $this->makeTask($this->makePlan([], $run->agent), TaskStatusEnum::IN_PROGRESS);
+        $approved->markBuilt($build);
+
+        $planning = $run->task->refresh();
+        $this->assertSame(TaskStatusEnum::DONE->value, $planning->status);
+        $this->assertSame($build->getId(), $planning->result['built_as_job'] ?? null);
+    }
+
+    public function testAJobThatIsNotAPlanRunHasNoPlanToBuildFrom(): void
+    {
+        [$run] = $this->codingJobInAConversation();
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('is not a plan run');
+
+        ApprovedCodingPlan::forJob($run->agent, $run->task_id);
+    }
+
+    public function testApprovingACodingPlanWakesTheEngineerToBuildFromIt(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+        $plan = new ApprovePlanAction($run->plan->refresh(), static::$cachedUser, approved: true)->execute();
+
+        $job = new WakeAgentForPlanJob($plan, WakeAgentForPlanJob::REASON_APPROVED);
+        $prompt = new ReflectionMethod($job, 'buildMessage')->invoke($job);
+
+        $this->assertStringContainsString('[NS:coding_plan_approved]', $prompt);
+        $this->assertStringContainsString('approved_plan_of=' . $run->task_id, $prompt);
+    }
+
+    public function testTheEngineerMayRecordAnApprovalOnlyWithAPersonAtTheKeyboard(): void
+    {
+        $agent = $this->engineer();
+
+        $this->assertContains('approve_nervous_system_plan', $this->toolNames($agent, unattended: false));
+        $this->assertNotContains('approve_nervous_system_plan', $this->toolNames($agent, unattended: true));
+    }
+
+    /**
+     * @return array{0: AgentTaskSession, 1: mixed}
+     */
+    private function planRun(): array
+    {
+        return $this->codingJobInAConversation(
+            HarnessStatusEnum::RUNNING,
+            planInput: [AgentTaskSession::PLAN_ONLY => true],
+            agent: $this->engineer(),
+        );
+    }
+
+    private function finished(string $reply): HarnessTick
+    {
+        return new HarnessTick(
+            status: HarnessStatusEnum::IDLE,
+            usage: new HarnessUsage(),
+            turnReply: $reply,
+        );
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function permissions(bool $planOnly): array
+    {
+        $builder = new SessionConfigBuilder(app(Apps::class), planOnly: $planOnly);
+
+        return new ReflectionMethod($builder, 'permissions')->invoke($builder);
+    }
+
+    /**
+     * With a login of its own: an agent on the person's login cannot tell that person is there.
+     */
+    private function engineer(): Agent
+    {
+        $type = AgentType::factory()->withAppId(app(Apps::class)->getId())->create([
+            'provider' => 'neuron',
+            'handler' => SelfHostedProgrammingAgent::class,
+        ]);
+        $agent = $this->makeAgent();
+        $agent->agent_type_id = $type->getId();
+        $agent->saveOrFail();
+
+        return $agent->refresh();
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function toolNames(Agent $agent, bool $unattended): array
+    {
+        $handler = new SelfHostedProgrammingAgent();
+        $handler->setConfiguration($agent, user: static::$cachedUser);
+        $handler->setUnattendedTurn($unattended);
+
+        $tools = new ReflectionMethod($handler, 'tools')->invoke($handler);
+
+        return array_values(array_map(fn (object $tool): string => $tool->getName(), $tools));
+    }
+}

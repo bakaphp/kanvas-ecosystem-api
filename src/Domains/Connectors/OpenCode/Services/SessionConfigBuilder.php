@@ -59,6 +59,26 @@ class SessionConfigBuilder
     ];
 
     /**
+     * A plan run reads and answers; nothing it may run writes a file. The repository's own toolchain
+     * (php, composer, npm) is left out with everything else, since any of them can.
+     *
+     * @var array<string, string>
+     */
+    private const array PLAN_BASH_RULES = [
+        '*' => 'deny',
+        'ls *' => 'allow',
+        'cat *' => 'allow',
+        'grep *' => 'allow',
+        'find *' => 'allow',
+        'git log*' => 'allow',
+        'git show *' => 'allow',
+        'git diff*' => 'allow',
+        'git status*' => 'allow',
+        'git grep *' => 'allow',
+        'git blame *' => 'allow',
+    ];
+
+    /**
      * @param list<string> $instructionFiles paths INSIDE the container to load as extra rules
      * @param list<string> $hostTools tool sets the machine advertises (`CodingHostToolsService`)
      * @param array<string, array<string, mixed>> $mcpServers name => opencode MCP server entry
@@ -70,6 +90,7 @@ class SessionConfigBuilder
         private readonly ?Agent $agent = null,
         private readonly array $hostTools = [],
         private readonly array $mcpServers = [],
+        private readonly bool $planOnly = false,
     ) {
     }
 
@@ -218,7 +239,9 @@ class SessionConfigBuilder
      */
     private function permissions(): array
     {
-        $bash = [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
+        $bash = $this->planOnly
+            ? self::PLAN_BASH_RULES
+            : [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
 
         // A browser job's only way to hand back a file, which the deny-all would otherwise refuse.
         if (array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers)) {
@@ -234,7 +257,7 @@ class SessionConfigBuilder
         }
 
         $permission = [
-            'edit' => 'allow',
+            'edit' => $this->planOnly ? 'deny' : 'allow',
             // The container has no egress restrictions yet, so the agent does not get a fetch tool.
             'webfetch' => 'deny',
             'bash' => $bash,
