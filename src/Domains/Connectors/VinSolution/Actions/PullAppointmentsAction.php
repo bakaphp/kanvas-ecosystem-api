@@ -32,7 +32,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 /**
  * Mirrors the lead's VinSolutions appointments as Kanvas Events linked to the lead, which is where the
  * agent reads them. The list carries each appointment's status, so a cancellation is read off the list
- * itself. It also requires a UserId: an appointment assigned to another rep is not pulled.
+ * itself. It is the customer's list, whoever the rep: only the appointments of this lead are taken.
  */
 class PullAppointmentsAction
 {
@@ -54,7 +54,7 @@ class PullAppointmentsAction
         $company = $this->lead->company;
 
         // Runs on every lead sync, so a company with no session stored is skipped without a log line.
-        if (Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value)) === null) {
+        if (! SessionTokenService::isStored($company)) {
             return $this->skipped(new ValidationException('The company has no VinSolutions session stored'));
         }
 
@@ -72,7 +72,6 @@ class PullAppointmentsAction
                 fn (string $token): array => $client->listAppointments(
                     $token,
                     (int) $context->dealerId,
-                    (int) $context->assignedUserId,
                     (int) $context->customerId,
                     failIfUnreadable: $this->strict
                 )
@@ -99,6 +98,12 @@ class PullAppointmentsAction
 
         foreach ($items as $item) {
             $id = (string) ($item['id'] ?? '');
+
+            // An appointment of another of the customer's leads is followed only where it is already
+            // mirrored: it is never created or taken as a booking of this lead.
+            if (! $this->isOfThisLead($item, $context->leadId) && ($id === '' || $this->findEvent($id) === null)) {
+                continue;
+            }
 
             // A cancellation needs no start time to be applied.
             if ($id === '' || (! $this->isCancelled($item) && empty($item['startTimeUtc']))) {
@@ -163,6 +168,17 @@ class PullAppointmentsAction
         }
 
         new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::CRM_STATUS)->execute();
+    }
+
+    /**
+     * A returning customer's list carries the appointments of their earlier leads too. One that names
+     * no lead is the customer's, so it is this lead's as much as any.
+     */
+    private function isOfThisLead(mixed $item, string $leadId): bool
+    {
+        $itemLeadId = is_array($item) ? ($item['lead']['id'] ?? null) : null;
+
+        return empty($itemLeadId) || (string) $itemLeadId === $leadId;
     }
 
     private function isCancelled(mixed $item): bool
