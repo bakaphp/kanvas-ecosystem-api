@@ -319,7 +319,7 @@ type AiOperationsConversationPage {
     last_page: Int!
 }
 
-extend type Query @guardByAdmin {
+extend type Query @guard {
     assistedSalesAttribution(
         from: Date!
         to: Date!
