@@ -278,7 +278,7 @@ final class AppointmentReconciliationTest extends TestCase
         $this->assertSame('800200300', $provider->visitorOf($person)?->customerId);
     }
 
-    public function testTheVisitLogIsAskedForTheCompanysDayWithTheStoredSession(): void
+    public function testTheVisitLogIsAskedADayWiderEachSideWithTheStoredSession(): void
     {
         $this->lead();
         $this->company->timezone = 'America/Chicago';
@@ -291,8 +291,8 @@ final class AppointmentReconciliationTest extends TestCase
                 fn (string $cookies, int $dealerId, CarbonInterface $from, CarbonInterface $to): bool => $cookies !== ''
                     && $cookies === $this->company->get(VinSolutionConfigurationEnum::SESSION_COOKIES->value)
                     && $dealerId === 50010
-                    && $from->format('Y-m-d') === '2026-12-01'
-                    && $to->format('Y-m-d') === '2026-12-01'
+                    && $from->format('Y-m-d') === '2026-11-30'
+                    && $to->format('Y-m-d') === '2026-12-02'
             )
             ->andReturn([]);
 
@@ -327,6 +327,28 @@ final class AppointmentReconciliationTest extends TestCase
             [new ShowroomVisit('800200300', '700200300'), new ShowroomVisit('800200301', null)],
             $found
         );
+    }
+
+    public function testOnlyVisitsThatStartedBetweenTheTwoInstantsCount(): void
+    {
+        $this->lead();
+        $visits = Mockery::mock(ShowroomVisitClient::class);
+        $visits->shouldReceive('visits')->andReturn([
+            ['leadId' => 700200301, 'timing' => ['startUtc' => '2026-12-01T03:00:00.0000000Z']],
+            ['leadId' => 700200302, 'timing' => ['startUtc' => '2026-12-01T21:39:00.0000000Z']],
+            ['leadId' => 700200303, 'timing' => ['startUtc' => '2026-12-02T15:00:00.0000000Z']],
+            ['leadId' => 700200304, 'timing' => ['startUtc' => 'not a time']],
+        ]);
+        $provider = new VinSolutionAppointmentOutcomeProvider(Mockery::mock(AppointmentClient::class), $visits);
+
+        $found = $provider->showroomVisits(
+            $this->kanvasApp,
+            $this->company,
+            Carbon::parse('2026-12-01T06:00:00Z'),
+            Carbon::parse('2026-12-02T05:59:59Z')
+        );
+
+        $this->assertSame(['700200302', '700200304'], array_column($found, 'leadId'));
     }
 
     public function testAVisitRowWithNoIdAtAllMakesTheLogUnreadable(): void

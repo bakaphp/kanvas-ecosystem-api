@@ -54,7 +54,12 @@ final class ShowroomVisitClientTest extends TestCase
 
         $this->expectException(AppointmentOutcomeUnavailableException::class);
 
-        $client->visits('ASP.NET_SessionId=x', 50010, Carbon::now(), Carbon::now());
+        $client->visits(
+            'ASP.NET_SessionId=x',
+            50010,
+            Carbon::now(),
+            Carbon::now()
+        );
     }
 
     public function testASignInPageIsNotAnEmptyLog(): void
@@ -63,7 +68,12 @@ final class ShowroomVisitClientTest extends TestCase
 
         $this->expectException(AppointmentOutcomeUnavailableException::class);
 
-        $client->visits('ASP.NET_SessionId=x', 50010, Carbon::now(), Carbon::now());
+        $client->visits(
+            'ASP.NET_SessionId=x',
+            50010,
+            Carbon::now(),
+            Carbon::now()
+        );
     }
 
     private function clientReturning(Response $response): ShowroomVisitClient
