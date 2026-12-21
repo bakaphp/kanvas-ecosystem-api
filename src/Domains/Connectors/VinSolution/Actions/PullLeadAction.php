@@ -153,7 +153,8 @@ class PullLeadAction
                     $currentLead
                 );
 
-                $this->pullAppointments($lead);
+                $this->bestEffort(fn () => new PullAppointmentsAction($lead)->execute());
+                $this->bestEffort(fn () => new PullLeadPayloadAction($lead)->execute());
 
                 $lead->refresh();
 
@@ -167,12 +168,13 @@ class PullLeadAction
     }
 
     /**
-     * Best-effort: an appointment API failure must not abort the lead pull.
+     * For the CarDashboard reads (appointments, the original payload): their failure must not abort the
+     * lead pull.
      */
-    protected function pullAppointments(ModelsLead $lead): void
+    protected function bestEffort(callable $step): void
     {
         try {
-            new PullAppointmentsAction($lead)->execute();
+            $step();
         } catch (Throwable $e) {
             report($e);
         }

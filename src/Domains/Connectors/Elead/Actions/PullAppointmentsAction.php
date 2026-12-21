@@ -15,6 +15,7 @@ use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\Actions\UpdateEventAction;
 use Kanvas\Event\Events\DataTransferObject\Event as EventData;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
 use Kanvas\Event\Events\Models\EventType;
 use Kanvas\Exceptions\ValidationException;
@@ -30,7 +31,6 @@ use Kanvas\Guild\Leads\Models\Lead;
 class PullAppointmentsAction
 {
     public const int WINDOW_DAYS = 31;
-    protected const string EVENT_TYPE_NAME = 'Appointment';
 
     protected ?int $durationMinutes = null;
 
@@ -121,10 +121,10 @@ class PullAppointmentsAction
         $app = $this->lead->app;
         $company = $this->lead->company;
         $user = LeadUserService::resolveByEleadUserId($company, $activity->assignedToUserId) ?? $this->lead->user;
-        $type = EventType::fromApp($app)->fromCompany($company)->where('name', self::EVENT_TYPE_NAME)->first();
+        $type = EventType::fromApp($app)->fromCompany($company)->where('name', EventTypeEnum::APPOINTMENT->value)->first();
 
         $data = [
-            'name' => $activity->name ?: self::EVENT_TYPE_NAME,
+            'name' => $activity->name ?: EventTypeEnum::APPOINTMENT->value,
             'description' => $activity->activityType,
             'slug' => 'elead-appointment-' . $activity->id,
             'resource' => $this->lead,
@@ -242,7 +242,7 @@ class PullAppointmentsAction
 
     protected function dateRow(Carbon $start, Carbon $end): array
     {
-        $timezone = $this->lead->company->getTimezone() ?? 'UTC';
+        $timezone = $this->lead->company->getTimezoneOrUtc();
         $localStart = $start->copy()->setTimezone($timezone);
         $localEnd = $end->copy()->setTimezone($timezone);
 

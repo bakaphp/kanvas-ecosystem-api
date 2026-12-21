@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Actions;
 
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Guild\Duplicates\Actions\MarkDuplicateGroupsResolvedAction;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -36,7 +37,7 @@ class MergeLeadAction
     private const array CHILD_TABLES = [
         'crm' => [
             ['deals', 'leads_id', []],
-            ['leads_attempt', 'leads_id', []],
+            ['leads_attempt', 'leads_id', ['format']],
             ['leads_shared_history', 'leads_id', []],
             ['lead_campaign_recipients', 'leads_id', []],
             ['leads_participants', 'leads_id', ['peoples_id']],
@@ -161,7 +162,17 @@ class MergeLeadAction
                 ->update([$column => $targetId]);
         }
 
-        $rewritten = 0;
+        // A null in a unique key collides with nothing, so those rows move in one statement and only
+        // the fully keyed ones are compared row by row.
+        $rewritten = DB::connection($connection)->table($table)
+            ->where($column, $sourceId)
+            ->where(function (Builder $query) use ($uniqueWith): void {
+                foreach ($uniqueWith as $keyColumn) {
+                    $query->orWhereNull($keyColumn);
+                }
+            })
+            ->update([$column => $targetId]);
+
         $sourceRows = DB::connection($connection)->table($table)
             ->where($column, $sourceId)
             ->get();
