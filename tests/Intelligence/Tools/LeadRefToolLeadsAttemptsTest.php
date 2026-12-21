@@ -14,7 +14,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
-final class LeadRefToolOriginalAdfTest extends TestCase
+final class LeadRefToolLeadsAttemptsTest extends TestCase
 {
     use DatabaseTransactions;
 
@@ -31,44 +31,56 @@ final class LeadRefToolOriginalAdfTest extends TestCase
         $this->company = Companies::factory()->create();
     }
 
-    public function testTheReferenceCarriesTheParsedAdfTheCrmKept(): void
+    public function testAnAdfAttemptGivesItsParsedForm(): void
     {
         $lead = $this->createLead();
         $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => ['comments' => 'Is it still available?']]);
 
-        $this->assertSame(['comments' => 'Is it still available?'], $this->refOf($lead)['original_adf']);
+        $attempts = $this->refOf($lead)['leads_attempts'];
+
+        $this->assertCount(1, $attempts);
+        $this->assertSame('vinsolution', $attempts[0]['source']);
+        $this->assertSame('adf', $attempts[0]['format']);
+        $this->assertSame(['comments' => 'Is it still available?'], $attempts[0]['request']);
     }
 
-    public function testTheReferenceCarriesTheXmlWhenTheCrmParsedNothing(): void
-    {
-        $lead = $this->createLead();
-        $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => null]);
-
-        $this->assertSame(self::XML, $this->refOf($lead)['original_adf']);
-    }
-
-    public function testTheReferenceCarriesTheXmlWhenTheParsedFormIsEmpty(): void
+    public function testAnAdfAttemptGivesTheXmlWhenNothingWasParsed(): void
     {
         $lead = $this->createLead();
         $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => []]);
 
-        $this->assertSame(self::XML, $this->refOf($lead)['original_adf']);
+        $this->assertSame(self::XML, $this->refOf($lead)['leads_attempts'][0]['request']);
     }
 
-    public function testALeadWithNoAdfKeptHasNoSuchKey(): void
+    public function testEveryAttemptIsListedOldestFirstWithoutTheReceiverKey(): void
     {
         $lead = $this->createLead();
+        $this->keepReceiverAttempt($lead);
+        $this->keepAdf($lead, ['raw' => self::XML, 'parsed' => null]);
+
+        $attempts = $this->refOf($lead)['leads_attempts'];
+
+        $this->assertSame(['receiver', 'vinsolution'], array_column($attempts, 'source'));
+        $this->assertNull($attempts[0]['format']);
+        $this->assertSame(['message' => 'Call me'], $attempts[0]['request']);
+    }
+
+    public function testALeadWithoutAttemptsHasNoSuchKey(): void
+    {
+        $this->assertArrayNotHasKey('leads_attempts', $this->refOf($this->createLead()));
+    }
+
+    private function keepReceiverAttempt(Lead $lead): void
+    {
         LeadAttempt::create([
             'companies_id' => $lead->companies_id,
             'apps_id' => $lead->apps_id,
             'leads_id' => $lead->getId(),
             'source' => 'receiver',
             'processed' => 1,
-            'request' => ['raw' => self::XML],
+            'request' => ['message' => 'Call me', 'public_key' => 'receiver-key'],
             'header' => [],
         ]);
-
-        $this->assertArrayNotHasKey('original_adf', $this->refOf($lead));
     }
 
     /**
