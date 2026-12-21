@@ -93,7 +93,7 @@ class CreateAIAssistChannelAction
 
         // A person's channel that starts with their leads' history has their greeting already.
         if ($channel->wasRecentlyCreated && ! $channel->messages()->exists()) {
-            $this->postGreetingMessage($channel);
+            $this->greet($channel);
         }
 
         $sessionDto = Session::from([
@@ -140,8 +140,11 @@ class CreateAIAssistChannelAction
     /**
      * Seed the freshly-created channel with an intro message so the user knows what this channel is for.
      * Company config wins over app config; if neither is set, nothing is posted.
+     *
+     * A lead of a person who was greeted shows that same message: one of its own would be copied to
+     * the person's channel, a greeting more per lead.
      */
-    private function postGreetingMessage(Channel $channel): void
+    private function greet(Channel $channel): void
     {
         $greeting = $this->entity->company->get(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value)
             ?? $this->app->get(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value);
@@ -150,6 +153,23 @@ class CreateAIAssistChannelAction
             return;
         }
 
+        $greeting = (string) $greeting;
+        $personGreeting = $this->entity instanceof Lead && $this->entity->people !== null
+            ? new PeopleAiAssistChannelService()->greetingOf($this->entity->people, $greeting)
+            : null;
+
+        if ($personGreeting === null) {
+            $this->postGreetingMessage($channel, $greeting);
+
+            return;
+        }
+
+        $channel->attachFromAnotherChannel($personGreeting);
+        $personGreeting->addEntity($this->entity);
+    }
+
+    private function postGreetingMessage(Channel $channel, string $greeting): void
+    {
         $user = $this->entity->company->getAiAgentUser() ?? $this->channelOwner();
 
         $messageInput = new MessageInput(
