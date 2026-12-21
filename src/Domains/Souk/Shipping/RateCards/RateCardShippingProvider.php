@@ -8,14 +8,16 @@ use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Kanvas\Souk\Shipping\Contracts\ShippingRateProviderInterface;
+use Kanvas\Souk\Shipping\Contracts\ShippingServiceCatalogInterface;
 use Kanvas\Souk\Shipping\DataTransferObject\ShipmentRequest;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 use Kanvas\Souk\Shipping\RateCards\Models\RateCard;
 use Kanvas\Souk\Shipping\RateCards\Models\RateCardCountry;
 use Kanvas\Souk\Shipping\RateCards\Models\RateCardRate;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 
-class RateCardShippingProvider implements ShippingRateProviderInterface
+class RateCardShippingProvider implements ShippingRateProviderInterface, ShippingServiceCatalogInterface
 {
     public function __construct(
         private readonly string $providerKey,
@@ -75,6 +77,22 @@ class RateCardShippingProvider implements ShippingRateProviderInterface
         }
 
         return $quotes;
+    }
+
+    public function services(): array
+    {
+        return RateCard::query()
+            ->ownedBy($this->app, $this->company)
+            ->notDeleted()
+            ->where('provider', $this->providerKey)
+            ->orderBy('name')
+            ->get(['service_code', 'name'])
+            ->map(fn (RateCard $card): ShippingService => new ShippingService(
+                provider: $this->providerKey,
+                serviceCode: $card->service_code,
+                serviceName: $card->name,
+            ))
+            ->all();
     }
 
     private function resolveZone(string $countryCode): ?string
