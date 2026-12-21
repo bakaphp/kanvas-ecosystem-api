@@ -255,7 +255,8 @@ class AgentReachOutOnChannelAction
         return sprintf(
             'A moment ago you wrote this lead%s: "%s". This message must agree with it: the same facts, '
             . 'the same day and time for when the team will follow up. Do not contradict it, and leave out '
-            . 'its opt-out line, which is for texts only. ',
+            . 'its opt-out line, which is for texts only. It may not have reached them yet, so this message '
+            . 'has to stand on its own: do not refer to the earlier one. ',
             $channel !== null ? ' by ' . $channel : '',
             $text,
         );

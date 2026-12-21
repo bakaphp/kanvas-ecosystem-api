@@ -12,6 +12,9 @@ use Yasumi\Yasumi;
 
 class CompanyHolidayService
 {
+    /** A company turns this one on itself (`holiday_epiphany`), so it closes for it like a public holiday. */
+    private const string EPIPHANY = 'Epiphany';
+
     public function __construct(
         private readonly Companies $company,
     ) {
@@ -23,8 +26,8 @@ class CompanyHolidayService
      * (recognized_holiday_days).
      *
      * Agents read `is_a_working_day: false` as "closed today", so it is false only when the company
-     * is: on a holiday BusinessHours closes for, or a day the schedule leaves out. The other named
-     * days (Halloween, Valentine's Day) follow the schedule like any ordinary day.
+     * is: on a holiday it closes for (BusinessHours' list, plus Epiphany when turned on), or a day the
+     * schedule leaves out. The other named days (Halloween, Valentine's Day) follow the schedule.
      *
      * @param Carbon|null $date read as a calendar date, whatever its timezone; today on the company's clock when null
      */
@@ -37,7 +40,7 @@ class CompanyHolidayService
         $recognizedHolidays = $this->company->get(ConfigurationEnum::RECOGNIZED_HOLIDAY_DAYS->value) ?? [];
 
         $holidayName = $this->resolveHolidayName($date);
-        $closesForTheHoliday = $hours->holidayOn($date)['is_holiday'];
+        $closesForTheHoliday = $hours->holidayOn($date)['is_holiday'] || $holidayName === self::EPIPHANY;
         $isWorkingDay = $this->matches($holidayName, $workingHolidays)
             || (! $closesForTheHoliday && $hours->isOpenOn($date));
         $isRecognizedHoliday = $this->matches($holidayName, $recognizedHolidays);
@@ -79,7 +82,7 @@ class CompanyHolidayService
         }
 
         if ($this->company->get('holiday_epiphany') && $date->format('m-d') === '01-06') {
-            return 'Epiphany';
+            return self::EPIPHANY;
         }
 
         return null;

@@ -36,7 +36,7 @@ class AgentReachOutActionTest extends TestCase
     use DatabaseTransactions;
 
     // An agent left with reach-out switched on would answer for every later test on this company.
-    protected $connectionsToTransact = [null, 'intelligence'];
+    protected $connectionsToTransact = [null, 'crm', 'social', 'intelligence'];
 
     public function testSkipsWhenStatusIsAlreadySent(): void
     {
@@ -321,6 +321,7 @@ class AgentReachOutActionTest extends TestCase
             $lastTrigger
         );
         $this->assertStringContainsString($first->contentText(), $lastTrigger);
+        $this->assertStringContainsString('do not refer to the earlier one', $lastTrigger);
     }
 
     public function testTheFirstChannelIsNotToldAboutAnyEarlierMessage(): void

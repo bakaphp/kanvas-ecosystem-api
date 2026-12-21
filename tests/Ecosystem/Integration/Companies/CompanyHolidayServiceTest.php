@@ -101,6 +101,21 @@ class CompanyHolidayServiceTest extends TestCase
         $this->assertFalse($result['is_a_working_day']);
     }
 
+    public function testEpiphanyTurnedOnClosesTheCompanyUnlessItWorksIt(): void
+    {
+        $company = $this->companyOpenOnSaturdays();
+        $company->set('holiday_epiphany', true);
+
+        // 2029-01-06 is a Saturday the schedule has hours for.
+        $epiphany = Carbon::parse('2029-01-06', 'America/New_York');
+
+        $this->assertFalse(new CompanyHolidayService($company)->check($epiphany)['is_a_working_day']);
+
+        $company->set(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value, ['Epiphany']);
+
+        $this->assertTrue(new CompanyHolidayService($company)->check($epiphany)['is_a_working_day']);
+    }
+
     public function testAGivenDateIsReadAsACalendarDateWhateverItsTimezone(): void
     {
         $company = $this->companyOpenOnSaturdays();
