@@ -13,7 +13,7 @@ class SplitHeaderRows
     private const int MIN_NUMBERS_IN_DATA_ROW = 2;
     private const int MIN_LABELS_IN_HEADER_ROW = 3;
     private const int MIN_STACKED_ROWS = 2;
-    private const int MIN_DIGITS_IN_LONG_NUMBER = 5;
+    private const int MIN_DIGITS_IN_LONG_NUMBER = 8;
     private const array NO_VALUE_MARKERS = [
         '#value!', '#n/a', '#ref!', '#div/0!', '#name?', '#null!', '#num!', 'n/a', 'na', 'tbd', 'tba', '-', '--', '?',
     ];
@@ -77,7 +77,7 @@ class SplitHeaderRows
     {
         $start = $dataIndex;
 
-        while ($start > 0 && $this->isLabelRow($rows[$start - 1])) {
+        while ($start > 0 && $this->isLabelRow($rows[$start - 1], $rows[$dataIndex])) {
             $start--;
         }
 
@@ -114,21 +114,30 @@ class SplitHeaderRows
 
     /**
      * @param list<string|null> $row
+     * @param list<string|null> $dataRow
      */
-    private function isLabelRow(array $row): bool
+    private function isLabelRow(array $row, array $dataRow): bool
     {
         return $this->numbersIn($row) === 0
-            && ! array_any($row, fn ($cell): bool => $this->cannotBeALabel((string) $cell))
+            && ! array_any(
+                $row,
+                fn ($cell, $column): bool => $this->cannotBeALabel((string) $cell, (string) ($dataRow[$column] ?? ''))
+            )
             && $this->filledIn($row) >= self::MIN_LABELS_IN_HEADER_ROW;
     }
 
-    private function cannotBeALabel(string $cell): bool
+    private function cannotBeALabel(string $cell, string $below = ''): bool
     {
         $cell = Str::lowerTrim($cell);
 
         return in_array($cell, self::NO_VALUE_MARKERS, true)
             || str_ends_with($cell, ':')
-            || (! str_contains($cell, ' ') && strpbrk($cell, '0123456789') !== false);
+            || ($this->isCodeShaped($cell) && ! $this->isNumber($below));
+    }
+
+    private function isCodeShaped(string $cell): bool
+    {
+        return ! $this->isNumber($cell) && ! str_contains($cell, ' ') && strpbrk($cell, '0123456789') !== false;
     }
 
     /**

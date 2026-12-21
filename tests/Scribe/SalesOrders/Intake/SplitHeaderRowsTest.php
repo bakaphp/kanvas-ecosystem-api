@@ -255,4 +255,45 @@ class SplitHeaderRowsTest extends TestCase
 
         $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
     }
+
+    public function testFoldsAHeaderWhoseLabelsHoldDigits(): void
+    {
+        $rows = [
+            ['SKU', null, 'EAN13', 'DESCRIPTION', 'ORDER'],
+            [null, 'MFG PART #', null, null, 'QTY', 'COST'],
+            ['A1', 'A1', '4511338002483', 'ONE', '3', '2.89'],
+            ['A2', 'A2', '4511338002506', 'TWO', '6', '3.14'],
+        ];
+
+        $this->assertSame(
+            ['SKU', 'MFG PART #', 'EAN13', 'DESCRIPTION', 'ORDER QTY', 'COST'],
+            new SplitHeaderRows()->collapse($rows)[0]
+        );
+    }
+
+    public function testKeepsAHeaderOfFiveDigitNamesBelowAPreambleUntouched(): void
+    {
+        $rows = [
+            ['VENDOR', 'ACME', null, 'RETAIL'],
+            ['BUYER', null, 'STORE', 'DOMESTIC'],
+            ['SKU', '10001', '20002', '30003'],
+            ['A1', '3', '6', '2.89'],
+            ['A2', '4', '7', '3.14'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
+
+    public function testDoesNotFoldAnItemCodeRowWhenTheRowsBelowHoldWords(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', null, 'ONE', 'ASK', 'ASK'],
+            ['WIDGET', 'BLUE', '4511338002513', 'TWO', '6', '3.14'],
+            ['GADGET', 'GREEN', '4511338002520', 'THREE', '2', '1.57'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
 }
