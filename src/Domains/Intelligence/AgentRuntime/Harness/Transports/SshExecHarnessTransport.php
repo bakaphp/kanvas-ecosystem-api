@@ -29,11 +29,14 @@ class SshExecHarnessTransport implements HarnessTransport
 {
     private const string STATUS_MARKER = '<<<KANVAS_HTTP_STATUS:';
 
+    /** The user opencode's server expects beside OPENCODE_SERVER_PASSWORD. */
+    public const string USERNAME = 'opencode';
+
     public function __construct(
         private readonly AgentMachine $machine,
         private readonly ?string $container,
         private readonly string $password,
-        private readonly string $username = 'opencode',
+        private readonly string $username = self::USERNAME,
         private readonly int $port = 4096,
     ) {
     }

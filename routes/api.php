@@ -26,6 +26,7 @@ Route::middleware(AuthenticateRunnerMachine::class)->prefix('runner')->group(fun
     Route::get('/readiness', [RunnerMachineController::class, 'readiness']);
     Route::post('/results/{id}', [RunnerMachineController::class, 'result']);
     Route::post('/results/{id}/chunks', [RunnerMachineController::class, 'chunk']);
+    Route::post('/subscriptions/{id}/events', [RunnerMachineController::class, 'subscriptionEvents']);
     Route::post('/broadcasting/auth', [RunnerMachineController::class, 'broadcastingAuth']);
 });
 Route::get('/oauth/callback', [OAuthIntegrationController::class, 'callbackByState']);

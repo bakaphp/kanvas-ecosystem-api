@@ -105,6 +105,26 @@ class WakeAgentContinuationTest extends TestCase
         $this->assertStringContainsString('close the plan if the work is finished', $message);
     }
 
+    /**
+     * A pull request event is about finished work: the job skips the continuation decision, so the agent
+     * reads what GitHub said instead of a verdict that would settle the board around it.
+     */
+    public function test_a_pull_request_event_reaches_the_agent_with_how_to_act_on_it(): void
+    {
+        $plan = $this->makePlan();
+        $this->makeTask($plan, TaskStatusEnum::DONE);
+
+        $message = (string) new ReflectionMethod(WakeAgentForPlanJob::class, 'buildMessage')->invoke(
+            new WakeAgentForPlanJob($plan, WakeAgentForPlanJob::REASON_PULL_REQUEST, 'Checks failure on the PR.'),
+            null,
+        );
+
+        $this->assertStringContainsString('[NS:pull_request]', $message);
+        $this->assertStringContainsString('Checks failure on the PR.', $message);
+        $this->assertStringContainsString('continue_self_hosted_coding_job', $message);
+        $this->assertStringNotContainsString('verdict=', $message);
+    }
+
     private function buildMessage(Plan $plan, string $reason, ?string $userMessage): string
     {
         $decision = new PlanContinuationAction($plan)->execute();

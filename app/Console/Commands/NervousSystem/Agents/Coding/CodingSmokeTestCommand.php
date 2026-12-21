@@ -15,6 +15,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionActio
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessSessionLock;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Throwable;
 
@@ -156,7 +157,7 @@ class CodingSmokeTestCommand extends Command
             ));
 
             if ($tick->status === HarnessStatusEnum::IDLE || $tick->status->isTerminal()) {
-                $finalized = new FinalizeHarnessSessionAction($session, $tick)->execute();
+                $finalized = HarnessSessionLock::finalizeOnce($session, $tick);
 
                 $this->newLine();
                 $this->info('Finished: ' . $finalized->status);
