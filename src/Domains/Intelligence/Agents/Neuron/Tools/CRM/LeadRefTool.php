@@ -10,7 +10,9 @@ use Kanvas\Connectors\SalesAssist\Actions\AssignDealerTagToLeadAction;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
 use Kanvas\Event\Events\Services\ResourceAppointmentService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadLinkService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
@@ -38,6 +40,9 @@ class LeadRefTool extends Tool
         in for this lead and shortened.
         `owner.phone`, present only when the company lets its agents give it out, is the direct number of the
         person the lead is assigned to.
+        `leads_attempts`, present only when the lead has any, lists the payloads the lead arrived with,
+        oldest first: where each came from and what was sent (the comments the customer wrote, the vehicle
+        and price they asked about, the provider).
         Call this once at the start of the conversation to know who you are talking to. Do not call it again.';
 
     #[Override]
@@ -139,7 +144,46 @@ class LeadRefTool extends Tool
             'appointments' => $this->buildAppointmentsList($lead),
             ...$this->buildCustomerType($lead),
             ...array_filter(['links' => LeadLinkService::linksFor($lead)]),
+            ...array_filter(['leads_attempts' => $this->buildLeadsAttempts($lead)]),
         ];
+    }
+
+    /**
+     * Every payload the lead arrived with, oldest first. An ADF attempt gives its parsed form when the
+     * CRM gave one: the XML says the same and costs more to read.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function buildLeadsAttempts(Lead $lead): array
+    {
+        return $lead->attempts()
+            ->orderBy('id')
+            ->get()
+            ->map(fn (LeadAttempt $attempt): array => [
+                'source' => $attempt->source,
+                'format' => $attempt->format?->value,
+                'created_at' => (string) $attempt->created_at,
+                'request' => $this->requestOf($attempt),
+            ])
+            ->all();
+    }
+
+    private function requestOf(LeadAttempt $attempt): mixed
+    {
+        $request = $attempt->request;
+
+        if (! is_array($request)) {
+            return $request;
+        }
+
+        if ($attempt->format === LeadAttemptFormatEnum::ADF) {
+            return ($request['parsed'] ?? null) ?: ($request['raw'] ?? null);
+        }
+
+        // The receiver's key came in with the posted body and is no part of what the customer sent.
+        unset($request['public_key']);
+
+        return $request;
     }
 
     /**
