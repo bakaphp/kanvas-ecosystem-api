@@ -32,7 +32,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 /**
  * Mirrors the lead's VinSolutions appointments as Kanvas Events linked to the lead, which is where the
  * agent reads them. The list carries each appointment's status, so a cancellation is read off the list
- * itself. It also requires a UserId: an appointment assigned to another rep is not pulled.
+ * itself. It is the customer's list, whoever the rep: only the appointments of this lead are taken.
  */
 class PullAppointmentsAction
 {
@@ -72,7 +72,6 @@ class PullAppointmentsAction
                 fn (string $token): array => $client->listAppointments(
                     $token,
                     (int) $context->dealerId,
-                    (int) $context->assignedUserId,
                     (int) $context->customerId,
                     failIfUnreadable: $this->strict
                 )
@@ -87,6 +86,8 @@ class PullAppointmentsAction
 
             return $this->skipped($e);
         }
+
+        $items = array_filter($items, fn (mixed $item): bool => $this->isOfThisLead($item, $context->leadId));
 
         if ($items === []) {
             return [];
@@ -163,6 +164,16 @@ class PullAppointmentsAction
         }
 
         new RecordAppointmentOutcomeAction($event, $status, OutcomeSourceEnum::CRM_STATUS)->execute();
+    }
+
+    /**
+     * A returning customer's list carries the appointments of their earlier leads too.
+     */
+    private function isOfThisLead(mixed $item, string $leadId): bool
+    {
+        $itemLeadId = is_array($item) ? ($item['lead']['id'] ?? null) : null;
+
+        return $itemLeadId === null || (string) $itemLeadId === $leadId;
     }
 
     private function isCancelled(mixed $item): bool
