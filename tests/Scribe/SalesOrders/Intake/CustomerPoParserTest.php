@@ -154,6 +154,38 @@ class CustomerPoParserTest extends TestCase
         $this->assertSame(42.0, $po->lines[0]->quantity);
     }
 
+    public function testReadsAnExcelFileWhoseHeaderIsSplitOverTwoRows(): void
+    {
+        $this->fakeColumnMap([
+            'upc' => 'UPC',
+            'sku' => 'MFG PART #',
+            'description' => 'DESCRIPTION',
+            'quantity' => 'ORDER QTY',
+            'unit_price' => 'COST',
+        ]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(<<<'CSV'
+BUYER PURCHASE ORDER
+VENDOR:,,,SHIP TO:
+ARTCO,,,STORE ONE
+
+PURCHASE ORDER,,,10001
+DATE,,,JUNE 1 2026
+
+BUYER SKU,,UPC,DESCRIPTION,ORDER
+,MFG PART #,,,QTY,COST,UNITS,EXTENDED,FINAL QTY,NOTES
+AB-1,AB-1,4511338002483,WIDGET ONE,3,2.89,EA,8.67,3,
+AB-2,AB-2,4511338002506,WIDGET TWO,6,3.14,EA,18.84,6,
+AB-3,AB-3,4511338053645,WIDGET THREE,12,1.57,EA,18.84,12,
+CSV));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(3, $po->lines);
+        $this->assertSame('4511338002483', $po->lines[0]->upc);
+        $this->assertSame(3.0, $po->lines[0]->quantity);
+        $this->assertSame(1.57, $po->lines[2]->unitPrice);
+    }
+
     public function testASkipPatternNeverDropsARowThatHasAnItemCodeAndAQuantity(): void
     {
         $csv = <<<'CSV'
