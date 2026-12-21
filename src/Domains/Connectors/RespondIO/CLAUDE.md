@@ -121,7 +121,9 @@ After the contact:
    back to the start. A stage the workspace does not have is skipped (`lifecycle: null` in the run's
    result), not a failed push.
 3. **Tags**, the lead's.
-4. **Notes as comments.** The lead's description once, then the notes-channel messages not sent yet
+4. **Notes as comments.** The lead's description once (with none, its `message` custom field: a
+   website form posted to a receiver with no template leaves its text there), then the notes-channel
+   messages not sent yet
    (the latest 10, 1000 characters a comment, at most 3 comments a note; a longer note is cut and ends in
    `PushLeadAction::TRUNCATION_MARKER`). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
    of the last one sent, which is what stops a retry or a second push from posting them again.

@@ -34,6 +34,9 @@ class PushLeadAction
 
     private const int MAX_NOTES = 10;
 
+    // Where a website form's free text lands when the receiver has no template to map it to the description.
+    public const string FORM_MESSAGE_FIELD = 'message';
+
     private ?Client $client = null;
 
     private ?string $identifier = null;
@@ -184,7 +187,7 @@ class PushLeadAction
 
         try {
             if ($progress === null) {
-                $pushed += $this->pushComment((string) $this->lead->description);
+                $pushed += $this->pushComment($this->descriptionText());
                 $progress = 0;
             }
 
@@ -201,6 +204,19 @@ class PushLeadAction
         }
 
         return $pushed;
+    }
+
+    protected function descriptionText(): string
+    {
+        $description = Str::trimToNull((string) $this->lead->description);
+
+        if ($description !== null) {
+            return $description;
+        }
+
+        $formMessage = $this->lead->get(self::FORM_MESSAGE_FIELD);
+
+        return is_scalar($formMessage) ? (string) $formMessage : '';
     }
 
     /**
