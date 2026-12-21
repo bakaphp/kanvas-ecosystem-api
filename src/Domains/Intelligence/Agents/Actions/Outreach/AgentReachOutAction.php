@@ -221,6 +221,7 @@ class AgentReachOutAction
                     // The first answer decides for the lead. Once a message is filed nobody is asked
                     // again whether to write, so a filed message never has to be taken back.
                     mayDecline: $outbounds === [],
+                    sentOnAnotherChannel: array_values($outbounds)[0] ?? null,
                 )->execute();
             } catch (AgentMessageNotSentException $e) {
                 $followUpTurnedOff = $unsent->execute(

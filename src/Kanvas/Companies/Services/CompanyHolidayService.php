@@ -7,6 +7,7 @@ namespace Kanvas\Companies\Services;
 use Carbon\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Support\BusinessHours;
 use Yasumi\Yasumi;
 
 class CompanyHolidayService
@@ -17,19 +18,24 @@ class CompanyHolidayService
     }
 
     /**
-     * Resolve the holiday status for a given date: whether it is a holiday, whether
-     * the company stays open on it (working_holiday_days) and whether the company
-     * recognizes it for the AI to acknowledge (recognized_holiday_days).
+     * Resolve the holiday status for a given date: whether it is a holiday, whether the company is
+     * open that day and whether the company recognizes it for the AI to acknowledge
+     * (recognized_holiday_days).
+     *
+     * On an ordinary day `is_a_working_day` follows the schedule: agents read false as "closed today".
      */
     public function check(?Carbon $date = null): array
     {
-        $date ??= Carbon::today();
+        $hours = new BusinessHours($this->company);
+        $date ??= $hours->local(Carbon::now())->startOfDay();
 
         $workingHolidays = $this->company->get(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value) ?? [];
         $recognizedHolidays = $this->company->get(ConfigurationEnum::RECOGNIZED_HOLIDAY_DAYS->value) ?? [];
 
         $holidayName = $this->resolveHolidayName($date);
-        $isWorkingDay = $this->matches($holidayName, $workingHolidays);
+        $isWorkingDay = $holidayName !== null
+            ? $this->matches($holidayName, $workingHolidays)
+            : ! $hours->hasSchedule() || $hours->isOpenOn($date);
         $isRecognizedHoliday = $this->matches($holidayName, $recognizedHolidays);
 
         //@todo this is a temp solution till frontend changes to use is_recognized

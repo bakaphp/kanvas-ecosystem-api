@@ -215,10 +215,26 @@ final class BusinessHours
     }
 
     /**
+     * Whether the company opens at all on `$at`'s day: a working day with hours. Holidays are left
+     * to the caller.
+     */
+    public function isOpenOn(Carbon $at): bool
+    {
+        [$opensAt, $closesAt] = $this->openCloseOn($at);
+
+        return $this->isWorkingDay($this->local($at)) && $opensAt !== null && $closesAt !== null;
+    }
+
+    /**
      * What the work-hours tools tell an agent about `$now`.
+     *
+     * `after_hours` covers both "closed for the night" and "opens later today". Agents read the first
+     * into an early-morning lead ("we're out for the day, we'll follow up today at 8"), so
+     * `opens_later_today` and a `next_open_human` that says "today" spell the second out.
      *
      * @return array{
      *     status: string,
+     *     opens_later_today: bool,
      *     weekday: string,
      *     opens_at_local: string,
      *     closes_at_local: string,
@@ -236,13 +252,23 @@ final class BusinessHours
 
         return [
             'status' => $openWindow !== null ? 'work_hours' : 'after_hours',
+            'opens_later_today' => $openWindow === null && $nextOpen->isSameDay($local) && $nextOpen->gt($local),
             'weekday' => $local->englishDayOfWeek,
             'opens_at_local' => $opensAt?->format('H:i') ?? '',
             'closes_at_local' => $closesAt?->format('H:i') ?? '',
             'next_open_iso' => $nextOpen->toIso8601String(),
-            'next_open_human' => $nextOpen->format('l jS \\a\\t h:i A'),
+            'next_open_human' => $this->relativeDay($nextOpen, $local) . $nextOpen->format('l jS \\a\\t h:i A'),
             'current_time' => $local->format('Y-m-d H:i:s'),
         ];
+    }
+
+    private function relativeDay(Carbon $day, Carbon $local): string
+    {
+        return match (true) {
+            $day->isSameDay($local) => 'today, ',
+            $day->isSameDay($local->copy()->addDay()) => 'tomorrow, ',
+            default => '',
+        };
     }
 
     private function isOpenDay(Carbon $local, bool $honourHolidays = true): bool

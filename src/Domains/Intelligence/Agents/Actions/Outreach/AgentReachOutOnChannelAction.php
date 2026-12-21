@@ -48,6 +48,7 @@ class AgentReachOutOnChannelAction
         protected readonly bool $mayDecline = true,
         protected readonly ?string $instruction = null,
         protected readonly array $tags = ['agent-reach-out', 'first-touch', 'first-message'],
+        protected readonly ?Message $sentOnAnotherChannel = null,
     ) {
     }
 
@@ -232,7 +233,31 @@ class AgentReachOutOnChannelAction
         return sprintf(
             'Send the first reach-out %s message to this lead now. Use get_lead_ref to load context. ',
             $this->channelType,
-        ) . $this->whatThisLeadIs() . AgentSendDecision::instruction($this->isEmail(), $this->mayDecline);
+        ) . $this->whatThisLeadIs()
+            . $this->whatWasAlreadySent()
+            . AgentSendDecision::instruction($this->isEmail(), $this->mayDecline);
+    }
+
+    /**
+     * Each channel is its own turn and a turn does not keep its conversation, so without this the
+     * email is written blind to the text sent a second earlier, and the two can disagree on the
+     * opening hours or the day.
+     */
+    private function whatWasAlreadySent(): string
+    {
+        $text = Str::trimToNull($this->sentOnAnotherChannel?->contentText());
+
+        if ($text === null) {
+            return '';
+        }
+
+        return sprintf(
+            'You already sent this lead a %s a moment ago: "%s". This message must agree with it: the same '
+            . 'facts, the same day and time for when the team will follow up. Do not contradict it, and leave '
+            . 'out its opt-out line, which is for texts only. ',
+            (string) ($this->sentOnAnotherChannel->get('communicationChannel') ?? 'message'),
+            $text,
+        );
     }
 
     /**

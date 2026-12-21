@@ -12,6 +12,7 @@ use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadSource;
 use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
+use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutOnChannelAction;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
@@ -21,6 +22,7 @@ use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Models\SystemModules;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Stubs\Intelligence\FakeNeuronProvider;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 
@@ -287,6 +289,61 @@ class AgentReachOutActionTest extends TestCase
             [AgentReachOutConfigEnum::STATUS_SENT, AgentReachOutConfigEnum::STATUS_FAILED],
         );
         $this->assertNotEmpty($result['message']);
+    }
+
+    public function testTheSecondChannelIsToldWhatTheFirstOneSaid(): void
+    {
+        $lead = $this->makeLeadWithCellphone();
+        $agent = $this->makeAgentWithStub();
+        $lead->company->set(
+            IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value,
+            auth()->user()->getId(),
+        );
+
+        $first = new AgentReachOutOnChannelAction(
+            lead: $lead,
+            agent: $agent,
+            channelType: 'sms',
+            recipient: '+15551234567',
+            deferDelivery: true,
+        )->execute();
+
+        new AgentReachOutOnChannelAction(
+            lead: $lead,
+            agent: $agent,
+            channelType: 'email',
+            recipient: 'lead@example.com',
+            deferDelivery: true,
+            mayDecline: false,
+            sentOnAnotherChannel: $first,
+        )->execute();
+
+        $trigger = (string) end(FakeNeuronProvider::$lastMessages)->getContent();
+
+        $this->assertStringContainsString('You already sent this lead a sms a moment ago', $trigger);
+        $this->assertStringContainsString($first->contentText(), $trigger);
+    }
+
+    public function testTheFirstChannelIsNotToldAboutAnyEarlierMessage(): void
+    {
+        $lead = $this->makeLeadWithCellphone();
+        $agent = $this->makeAgentWithStub();
+        $lead->company->set(
+            IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value,
+            auth()->user()->getId(),
+        );
+
+        new AgentReachOutOnChannelAction(
+            lead: $lead,
+            agent: $agent,
+            channelType: 'sms',
+            recipient: '+15551234567',
+            deferDelivery: true,
+        )->execute();
+
+        $trigger = (string) end(FakeNeuronProvider::$lastMessages)->getContent();
+
+        $this->assertStringNotContainsString('You already sent this lead', $trigger);
     }
 
     public function testSupportModeCreatesLockedDelayedFirstMessage(): void

@@ -219,4 +219,51 @@ final class BusinessHoursTest extends TestCase
 
         $this->assertSame('2026-01-12 09:00', $next->format('Y-m-d H:i'));
     }
+
+    public function testBeforeOpeningTheStatusSaysItOpensLaterToday(): void
+    {
+        $this->company->set(ConfigurationEnum::WORKING_HOURS->value, [
+            'Saturday' => '08:00 - 16:00',
+            'Sunday' => 'Closed',
+        ]);
+
+        // Saturday 2026-01-10 06:56 in New York, an hour before opening.
+        $status = new BusinessHours($this->company)->statusAt(
+            Carbon::parse('2026-01-10 06:56:00', 'America/New_York')
+        );
+
+        $this->assertSame('after_hours', $status['status']);
+        $this->assertTrue($status['opens_later_today']);
+        $this->assertSame('today, Saturday 10th at 08:00 AM', $status['next_open_human']);
+    }
+
+    public function testAfterClosingTheNextOpeningIsNotToday(): void
+    {
+        // Thursday 2026-01-08 18:00 in New York, after a 09:00 - 17:00 day.
+        $status = new BusinessHours($this->company)->statusAt(
+            Carbon::parse('2026-01-08 18:00:00', 'America/New_York')
+        );
+
+        $this->assertSame('after_hours', $status['status']);
+        $this->assertFalse($status['opens_later_today']);
+        $this->assertSame('tomorrow, Friday 9th at 09:00 AM', $status['next_open_human']);
+    }
+
+    public function testWhileOpenItDoesNotOpenLaterToday(): void
+    {
+        $status = new BusinessHours($this->company)->statusAt(
+            Carbon::parse('2026-01-07 12:00:00', 'America/New_York')
+        );
+
+        $this->assertSame('work_hours', $status['status']);
+        $this->assertFalse($status['opens_later_today']);
+    }
+
+    public function testIsOpenOnFollowsTheWeeklyHours(): void
+    {
+        $hours = new BusinessHours($this->company);
+
+        $this->assertTrue($hours->isOpenOn(Carbon::parse('2026-01-07 05:00:00', 'America/New_York')));
+        $this->assertFalse($hours->isOpenOn(Carbon::parse('2026-01-10 12:00:00', 'America/New_York')), 'Saturday is closed');
+    }
 }
