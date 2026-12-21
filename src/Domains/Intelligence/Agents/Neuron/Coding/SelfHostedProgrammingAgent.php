@@ -27,6 +27,11 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetHarnessCommitIdentityTool
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerClickTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerKeysTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScrollTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerTypeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ListMachinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
@@ -215,7 +220,11 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             COMPUTERS:
             - list_machines shows the computers connected through kanvas-agent that you may use. On a Mac,
               open_on_machine opens an app, a web address or a file, and take_machine_screenshot shows you
-              its screen. You can open things and look; you cannot click or type inside an app.
+              its screen and gives the person a link to it.
+            - On a machine with the desktop worker you can also use the apps: computer_screenshot, then
+              computer_click / computer_type / computer_keys / computer_scroll, with x and y read from the
+              latest computer_screenshot. Work in small steps and look again after each change. Never type a
+              password; ask the person to do that part.
 
             REPORTING:
             - When a job finishes, report what changed and the branch it went to. The change is on a
@@ -267,6 +276,11 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 new ListMachinesTool($agent, $this->personAsking()),
                 new OpenOnMachineTool($agent, $this->personAsking()),
                 new TakeMachineScreenshotTool($agent, $this->personAsking()),
+                new ComputerScreenshotTool($agent, $this->personAsking()),
+                new ComputerClickTool($agent, $this->personAsking()),
+                new ComputerTypeTool($agent, $this->personAsking()),
+                new ComputerKeysTool($agent, $this->personAsking()),
+                new ComputerScrollTool($agent, $this->personAsking()),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON
