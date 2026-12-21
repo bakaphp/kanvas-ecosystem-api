@@ -227,4 +227,32 @@ class SplitHeaderRowsTest extends TestCase
         $this->assertSame($rows[1], $collapsed[1]);
         $this->assertSame(['SKU', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[2]);
     }
+
+    public function testFoldsWhenTheFirstProductRowHoldsATextPrice(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', '4511338002506', 'ONE', '3', 'ASK'],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+        ];
+
+        $this->assertSame(
+            ['SKU', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'],
+            new SplitHeaderRows()->collapse($rows)[0]
+        );
+    }
+
+    public function testKeepsAHeaderOfNumericNamesBelowAPreambleUntouched(): void
+    {
+        $rows = [
+            ['VENDOR', 'ACME', null, 'RETAIL'],
+            ['BUYER', null, 'STORE', 'DOMESTIC'],
+            ['SKU', '2025', '2026', '2027'],
+            ['A1', '3', '6', '2.89'],
+            ['A2', '4', '7', '3.14'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
 }

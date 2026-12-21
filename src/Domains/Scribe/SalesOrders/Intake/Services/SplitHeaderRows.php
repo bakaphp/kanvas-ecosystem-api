@@ -13,6 +13,7 @@ class SplitHeaderRows
     private const int MIN_NUMBERS_IN_DATA_ROW = 2;
     private const int MIN_LABELS_IN_HEADER_ROW = 3;
     private const int MIN_STACKED_ROWS = 2;
+    private const int MIN_DIGITS_IN_LONG_NUMBER = 5;
     private const array NO_VALUE_MARKERS = [
         '#value!', '#n/a', '#ref!', '#div/0!', '#name?', '#null!', '#num!', 'n/a', 'na', 'tbd', 'tba', '-', '--', '?',
     ];
@@ -60,13 +61,13 @@ class SplitHeaderRows
      */
     private function startsTheTable(array $rows, int $index): bool
     {
-        if (! $this->isDataRow($rows[$index])) {
+        if (! $this->isDataRow($rows[$index]) || ! $this->hasProductEvidence($rows[$index])) {
             return false;
         }
 
         $next = array_find(array_slice($rows, $index + 1), fn (array $row): bool => $this->filledIn($row) > 0);
 
-        return $next === null || ($this->isDataRow($next) && ! $this->labelsAColumnOf($rows[$index], $next));
+        return $next === null || $this->isDataRow($next);
     }
 
     /**
@@ -84,18 +85,23 @@ class SplitHeaderRows
     }
 
     /**
+     * A product row holds an item code, a decimal or a long number; a header of numeric names holds none.
+     *
      * @param list<string|null> $row
-     * @param list<string|null> $below
      */
-    private function labelsAColumnOf(array $row, array $below): bool
+    private function hasProductEvidence(array $row): bool
     {
-        return array_any(
-            $row,
-            fn ($cell, $column): bool => trim((string) $cell) !== ''
-                && ! $this->isNumber($cell)
-                && ! $this->cannotBeALabel((string) $cell)
-                && $this->isNumber($below[$column] ?? null)
-        );
+        return array_any($row, function ($cell): bool {
+            $cell = str_replace([',', '$'], '', trim((string) $cell));
+
+            if ($cell === '') {
+                return false;
+            }
+
+            return $this->isNumber($cell)
+                ? str_contains($cell, '.') || strlen($cell) >= self::MIN_DIGITS_IN_LONG_NUMBER
+                : $this->cannotBeALabel($cell);
+        });
     }
 
     /**
