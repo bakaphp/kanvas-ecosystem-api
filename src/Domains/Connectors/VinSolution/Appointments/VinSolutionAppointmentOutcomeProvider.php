@@ -51,15 +51,14 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
         CarbonInterface $to
     ): array {
         $dealerId = self::dealerIdOf($company);
+        $timezone = $company->getTimezoneOrUtc();
 
         try {
-            $rows = new SessionTokenService($app, $company)->withAccessToken(
-                fn (string $token): array => $this->visits->visits(
-                    $token,
-                    $dealerId,
-                    $from,
-                    $to
-                )
+            $rows = $this->visits->visits(
+                new SessionTokenService($app, $company)->cookies(),
+                $dealerId,
+                $from->copy()->setTimezone($timezone),
+                $to->copy()->setTimezone($timezone)
             );
         } catch (AppointmentOutcomeUnavailableException $e) {
             throw $e;
@@ -151,14 +150,18 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
     private static function visitFrom(array $row): ShowroomVisit
     {
         $customer = is_array($row['customer'] ?? null) ? $row['customer'] : [];
-        $lead = is_array($row['lead'] ?? null) ? $row['lead'] : [];
-
-        $customerId = $customer['customerId'] ?? $customer['id'] ?? $row['customerId'] ?? '';
-        $leadId = $row['leadId'] ?? $lead['leadId'] ?? $lead['id'] ?? '';
 
         return new ShowroomVisit(
-            customerId: Str::trimToNull((string) $customerId),
-            leadId: Str::trimToNull((string) $leadId),
+            customerId: self::idOrNull($customer['globalCustomerId'] ?? null),
+            leadId: self::idOrNull($row['leadId'] ?? null),
         );
+    }
+
+    /**
+     * The log writes an id it does not have as 0, as it does for every row's `customer.customerId`.
+     */
+    private static function idOrNull(mixed $id): ?string
+    {
+        return is_numeric($id) && (int) $id > 0 ? (string) (int) $id : null;
     }
 }

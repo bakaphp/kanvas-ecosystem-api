@@ -64,7 +64,10 @@ class SessionTokenService
         return $call($this->mint($cookies));
     }
 
-    private function cookies(): string
+    /**
+     * The stored session itself, for the CarDashboard calls that are signed by it instead of the token.
+     */
+    public function cookies(): string
     {
         $cookies = (string) $this->company->get(ConfigurationEnum::SESSION_COOKIES->value);
 

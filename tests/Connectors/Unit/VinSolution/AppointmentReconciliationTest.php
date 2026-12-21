@@ -278,6 +278,76 @@ final class AppointmentReconciliationTest extends TestCase
         $this->assertSame('800200300', $provider->visitorOf($person)?->customerId);
     }
 
+    public function testTheVisitLogIsAskedForTheCompanysDayWithTheStoredSession(): void
+    {
+        $this->lead();
+        $this->company->timezone = 'America/Chicago';
+        $this->company->saveQuietly();
+
+        $visits = Mockery::mock(ShowroomVisitClient::class);
+        $visits->shouldReceive('visits')
+            ->once()
+            ->withArgs(
+                fn (string $cookies, int $dealerId, CarbonInterface $from, CarbonInterface $to): bool => $cookies !== ''
+                    && $cookies === $this->company->get(VinSolutionConfigurationEnum::SESSION_COOKIES->value)
+                    && $dealerId === 50010
+                    && $from->format('Y-m-d') === '2026-12-01'
+                    && $to->format('Y-m-d') === '2026-12-01'
+            )
+            ->andReturn([]);
+
+        $provider = new VinSolutionAppointmentOutcomeProvider(Mockery::mock(AppointmentClient::class), $visits);
+
+        $this->assertSame([], $provider->showroomVisits(
+            $this->kanvasApp,
+            $this->company,
+            Carbon::parse('2026-12-01T06:00:00Z'),
+            Carbon::parse('2026-12-02T05:59:59Z')
+        ));
+    }
+
+    public function testAVisitIsNamedByItsGlobalCustomerIdAndLeadIdAndAZeroIsNoId(): void
+    {
+        $this->lead();
+        $visits = Mockery::mock(ShowroomVisitClient::class);
+        $visits->shouldReceive('visits')->andReturn([
+            ['leadId' => 700200300, 'customer' => ['globalCustomerId' => 800200300, 'customerId' => 0]],
+            ['leadId' => 0, 'customer' => ['globalCustomerId' => 800200301, 'customerId' => 0]],
+        ]);
+        $provider = new VinSolutionAppointmentOutcomeProvider(Mockery::mock(AppointmentClient::class), $visits);
+
+        $found = $provider->showroomVisits(
+            $this->kanvasApp,
+            $this->company,
+            Carbon::parse('2026-12-01T00:00:00Z'),
+            Carbon::parse('2026-12-01T23:59:59Z')
+        );
+
+        $this->assertEquals(
+            [new ShowroomVisit('800200300', '700200300'), new ShowroomVisit('800200301', null)],
+            $found
+        );
+    }
+
+    public function testAVisitRowWithNoIdAtAllMakesTheLogUnreadable(): void
+    {
+        $this->lead();
+        $visits = Mockery::mock(ShowroomVisitClient::class);
+        $visits->shouldReceive('visits')->andReturn([
+            ['leadId' => 0, 'customer' => ['globalCustomerId' => 0, 'customerId' => 0]],
+        ]);
+        $provider = new VinSolutionAppointmentOutcomeProvider(Mockery::mock(AppointmentClient::class), $visits);
+
+        $this->expectException(AppointmentOutcomeUnavailableException::class);
+
+        $provider->showroomVisits(
+            $this->kanvasApp,
+            $this->company,
+            Carbon::parse('2026-12-01T00:00:00Z'),
+            Carbon::parse('2026-12-01T23:59:59Z')
+        );
+    }
+
     public function testAPullTheSessionCouldNotMakeIsARefreshThatFailed(): void
     {
         $session = Mockery::mock(SessionTokenService::class);
