@@ -45,6 +45,8 @@ final readonly class FactoryStage
 
     private const string UPLOAD_TITLE = 'Upload: ';
 
+    private const string PULL_REQUEST_TITLE = 'Pull request: ';
+
     /**
      * The designer's line in a step it shares with the builder: given a whole ticket, a designer also wrote its
      * queries, its config and the agent ids it calls, which is the builder's step after it.
@@ -502,6 +504,60 @@ final readonly class FactoryStage
     }
 
     /**
+     * A pull request the person asked for: they ask once the work is tested, so the app is never run here,
+     * which the release does with Argent at the cost of a whole test run. The changelog is written from the
+     * commits the pull request carries. Its push names the branch, never `HEAD:` the way a ticket lands,
+     * because a landing tells the orchestrator to start the next ticket or the release.
+     */
+    public static function pullRequest(Project $project, string $repository, ?string $notes = null): self
+    {
+        $repository = self::folder($repository);
+        $notes = Str::trimToNull($notes);
+        $integration = self::INTEGRATION_BRANCH;
+        $date = now()->toDateString();
+
+        $text = implode("\n", array_filter([
+            'Repo: ' . $repository,
+            'Branch: ' . $integration,
+            '',
+            'Pull request: open one from `' . $integration . '` into `develop`, now, with its changelog. The person '
+                . 'asks for it once the work is tested: do not run, build or test the app (no Argent, no simulator, '
+                . 'no device).',
+            $notes !== null ? "What the person said about it:\n" . TaskDirectives::neutralize($notes) : null,
+            '',
+            'Steps:',
+            '1. Read `CLAUDE.md` and the specs on commits, pull requests and the changelog. Run `git fetch origin` and '
+                . 'bring the checkout to `origin/' . $integration . '` (`git merge --ff-only origin/' . $integration
+                . '`). If it has nothing `origin/develop` lacks, reply that there is nothing to open and stop.',
+            '2. Write the changelog entry dated ' . $date . ' where the specs say (otherwise `CHANGELOG.md`, newest '
+                . 'first) from the commits the pull request carries, `git log --no-merges origin/develop..HEAD`: '
+                . 'grouped by their Conventional Commit type (features, fixes, the rest), one line each in words a '
+                . 'person reads, and nothing those commits do not do. Leave out a commit that only touched the '
+                . 'changelog. Commit the entry alone (`docs(changelog): ...`) and `git push origin ' . $integration
+                . '`; change nothing else.',
+            '3. If a pull request from `' . $integration . '` into `develop` is already open, open no other: its '
+                . 'description gets the new entry, and you reply with its link.',
+            '4. Otherwise open it with `gh pr create --base develop --head ' . $integration . '`, titled and described '
+                . 'as the app\'s specs say (`specs/workflows/pull-request.spec.md`), with the changelog entry as its '
+                . 'summary. If GitHub reports a conflict with `develop`, say so; do not resolve it.',
+            '5. Reply with the pull request link, the changelog entry, and its CI state as GitHub shows it now, '
+                . 'without waiting for CI. Never merge it: a person does.',
+        ], fn (?string $line): bool => $line !== null));
+
+        return new self(
+            $project,
+            self::PULL_REQUEST_TITLE . $repository . ' into develop (' . $date . ')',
+            'A pull request from `' . $integration . '` into `develop`, with a changelog written from its commits.',
+            [new FactoryStep(
+                'Pull request ' . $date . ': ' . $integration . ' into develop',
+                $text,
+                self::builder($project)
+            )],
+            self::PULL_REQUEST_TITLE . Str::escapeLike($repository) . ' into develop (%',
+        );
+    }
+
+    /**
      * A change to an app that no ticket of its plan covers: a bug the person found, something small to add, a
      * new look for a screen, code to reorganize. It is made on a branch of its own in the app's checkout, with
      * the QA a ticket runs, and lands, so "code it" never needs a ticket the plan does not have. A design change
@@ -645,7 +701,7 @@ final readonly class FactoryStage
         $repository = self::folder($repository);
         $request = TaskDirectives::neutralize(self::required($request, 'request'));
         $branch = Str::trimToNull((string) $branch);
-        $onBase = $branch === null || in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
+        $onBase = $branch === null || self::isBaseBranch($branch);
 
         $text = implode("\n", [
             'Repo: ' . $repository,
@@ -656,14 +712,9 @@ final readonly class FactoryStage
             $request,
             '',
             'Steps:',
-            '1. ' . match (true) {
-                $branch === null => self::INTEGRATION_UP_TO_DATE,
-                $onBase => 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and '
-                    . '`git switch --detach origin/' . $branch . '`. When you are done, `git switch '
-                    . self::INTEGRATION_BRANCH . '` so the checkout is back where the app\'s work is. Never push.',
-                default => 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
-                    . 'to `origin/' . $branch . '`. Never push.',
-            },
+            '1. ' . ($branch === null
+                ? self::INTEGRATION_UP_TO_DATE
+                : self::namedBranchStep($branch, backTo: self::INTEGRATION_BRANCH)),
             '2. ' . self::READ_FIRST . ' Then do what the person asked. To run the app use '
                 . $environment->deviceCommand() . ' (iOS and Android, or `android` / `ios` in place of `app` for the '
                 . 'platform they named) and leave it open; reach a '
@@ -687,6 +738,31 @@ final readonly class FactoryStage
             'A one-off job on ' . $repository . ' on the factory machine. It changes nothing; its reply is the answer.',
             [new FactoryStep('On the factory Mac: ' . $summary, $text, self::builder($project))],
         );
+    }
+
+    /** A branch a person merges into or deploys from: a step that changes nothing only looks at it. */
+    public static function isBaseBranch(string $branch): bool
+    {
+        return in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
+    }
+
+    /**
+     * How a step that changes nothing gets onto the branch the person named. A base branch is only looked
+     * at detached, then the checkout goes back to `$backTo`, or to the branch it was on when that is null.
+     */
+    public static function namedBranchStep(string $branch, ?string $backTo = null): string
+    {
+        if (! self::isBaseBranch($branch)) {
+            return 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
+                . 'to `origin/' . $branch . '`. Never push.';
+        }
+
+        return 'Look at `' . $branch . '` as it is on GitHub: run `git fetch origin` and '
+            . '`git switch --detach origin/' . $branch . '`. When you are done, '
+            . ($backTo !== null
+                ? '`git switch ' . $backTo . '` so the checkout is back where the app\'s work is.'
+                : '`git switch -` so the checkout is back on the branch it was on.')
+            . ' Never push.';
     }
 
     /**
@@ -753,7 +829,8 @@ final readonly class FactoryStage
 
     /**
      * A release pull request says the stage is finished, so it never starts while the board says
-     * otherwise. The release's own plan is left out: it is the one being started or sent back.
+     * otherwise. The release's own plan is left out: it is the one being started or sent back. So is a
+     * cancelled plan: cancelling closes it, and its tasks keep whatever status they had when it was.
      */
     private static function assertBoardIsDone(Project $project): void
     {
@@ -761,6 +838,7 @@ final readonly class FactoryStage
             ->whereHas('plan', fn ($plan) => $plan
                 ->where('project_id', $project->getId())
                 ->notDeleted()
+                ->where('status', '!=', PlanStatusEnum::CANCELLED->value)
                 ->where('title', 'not like', self::RELEASE_TITLE . '%'))
             ->notDeleted()
             ->whereNotIn('status', TaskStatusEnum::completedStatusValues())

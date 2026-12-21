@@ -43,6 +43,7 @@ trait StartsFactoryStage
      * one records it, so the orchestrator never has to retype the folder name right. `$askedAgain` is what
      * the person typed for a stage they may ask for again: an open one that is blocked goes back to the builder.
      * `$whenStarted` records what the stage settled, once it is on the board.
+     * `$environment` is null for a stage that never runs the app (a pull request).
      *
      * @param Closure(Project, string): FactoryStage $build
      * @param Closure(Project, Plan, bool): void|null $whenStarted given the plan and whether it was already there
@@ -53,7 +54,7 @@ trait StartsFactoryStage
         int $projectId,
         ?string $repository,
         Closure $build,
-        FactoryEnvironmentEnum $environment,
+        ?FactoryEnvironmentEnum $environment,
         ?string $askedAgain = null,
         ?Closure $whenStarted = null
     ): array {
@@ -119,7 +120,7 @@ trait StartsFactoryStage
         ], fn (mixed $value): bool => $value !== null);
 
         return $this->ok(
-            $payload + ['environment' => $environment->value],
+            $payload + array_filter(['environment' => $environment?->value]),
             match (true) {
                 $action->sentBack() => 'This stage was blocked on the board as plan ' . $plan->getId() . ' and went '
                     . 'back to the builder, with the person\'s words added; nothing new was opened. Tell them in one '
@@ -131,7 +132,8 @@ trait StartsFactoryStage
                     . 'a ticket lands on the integration branch: start the next ticket of the approved plan without '
                     . 'asking, or start_factory_release after the last one. A fix lands there too and starts no '
                     . 'ticket: tell the person what changed. A release ends with a pull request into develop: give '
-                    . 'the person its link, the one thing they review and merge.',
+                    . 'the person its link, the one thing they review and merge. A pull request step '
+                    . 'ends with its link too.',
             }
         );
     }

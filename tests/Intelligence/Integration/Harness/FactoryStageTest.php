@@ -33,6 +33,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissio
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SetAppBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryPullRequestTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
@@ -41,6 +42,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemPla
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\UpdateNervousSystemTaskStatusTool;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -527,6 +529,86 @@ final class FactoryStageTest extends TestCase
             repository: 'example-app',
             environment: 'dev',
         )['success']);
+    }
+
+    /** Asked to "make a PR", the release tested the whole app with Argent: the person asks once it is tested. */
+    public function testAPullRequestThePersonAskedForIsOpenedWithoutTestingTheApp(): void
+    {
+        Queue::fake();
+        [$project, $builder] = $this->factoryProject();
+        $ticket = $this->ticket()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 2,
+            short_name: 'Record list',
+            ticket: 'As a user I see my records.',
+            has_screens: false,
+            environment: 'dev',
+        );
+        [$ship] = $this->stepsOf((int) $ticket['plan_id']);
+        new UpdateTaskStatusAction($ship, TaskStatusEnum::BLOCKED, blockedReason: 'waiting on backend')->execute();
+        $user = static::$cachedUser;
+        $pullRequest = new StartFactoryPullRequestTool()->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        );
+
+        $result = $pullRequest(project_id: $project->getId(), repository: 'example-app');
+        $again = $pullRequest(project_id: $project->getId());
+
+        $this->assertTrue($result['success'], json_encode($result));
+        $this->assertArrayNotHasKey('environment', $result);
+        $this->assertTrue($again['reused']);
+        $plan = Plan::query()->findOrFail((int) $result['plan_id']);
+        $this->assertStringStartsWith('Pull request: example-app into develop', $plan->title);
+        [$step] = $this->stepsOf($plan->getId());
+        $this->assertSame($builder->getId(), (int) $step->agent_id);
+        $text = (string) $step->description;
+        $this->assertStringContainsString("Repo: example-app\nBranch: factory/integration", $text);
+        $this->assertStringContainsString('do not run, build or test the app (no Argent', $text);
+        $this->assertStringContainsString('from the commits the pull request carries', $text);
+        $this->assertStringContainsString('git log --no-merges origin/develop..HEAD', $text);
+        $this->assertStringContainsString('gh pr create --base develop --head factory/integration', $text);
+        // The changelog push is not a landing: that would wake the orchestrator to start the next ticket.
+        $this->assertStringContainsString('`git push origin factory/integration`', $text);
+        $this->assertFalse(FactoryStage::landsOnIntegration($text));
+        $this->assertStringNotContainsString('Environment:', $text);
+        $this->assertStringNotContainsString('runbook', $text);
+    }
+
+    /** Cancelling a plan closes it: its blocked tasks stayed blocked and kept every later release refused. */
+    public function testACancelledPlanDoesNotHoldTheReleaseBack(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $ticket = $this->ticket()(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            ticket_number: 2,
+            short_name: 'Record list',
+            ticket: 'As a user I see my records.',
+            has_screens: false,
+            environment: 'dev',
+        );
+        [$ship] = $this->stepsOf((int) $ticket['plan_id']);
+        new UpdateTaskStatusAction($ship, TaskStatusEnum::BLOCKED, blockedReason: 'dropped')->execute();
+        Plan::query()->whereKey((int) $ticket['plan_id'])->update(['status' => PlanStatusEnum::CANCELLED->value]);
+        $user = static::$cachedUser;
+
+        $started = new StartFactoryReleaseTool()->withContext(
+            app(Apps::class),
+            $user->getCurrentCompany(),
+            $user,
+            $this->orchestrator,
+        )(
+            project_id: $project->getId(),
+            repository: 'example-app',
+            environment: 'dev',
+        );
+
+        $this->assertTrue($started['success'], json_encode($started));
     }
 
     /** The stage's one pull request, from the integration branch itself, after the unified app was tested. */

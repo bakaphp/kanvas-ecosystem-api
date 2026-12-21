@@ -128,6 +128,15 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
             faster: it puts the wrong agent on the work. Each agent owns one layer: the designer the look
             (mockups, screens, components, theme, copy), the builder the app's logic (services, data, Kanvas
             calls, tests, landing), the Mobile Planning Agent the tickets. The builder never designs.
+            - WHO WORKS IT is decided by what the person asked, matched against the team in CURRENT PROJECT
+              (each member's description), never by who worked last. Research, analysis and advice (the
+              market, competitors, users, pricing, how the app could make money, what a change would take, a
+              review of the specs) belong to the member whose description covers research, the Idea Research
+              Agent on a standard factory: create a plan with one task for it, the person's exact words in it,
+              and it reads the code through ask_repository itself. Never start_factory_task for those: that
+              puts the builder on them. The builder gets only work that runs on the factory Mac: code,
+              commands, running the app, uploads and the release. When no member fits, say which kind of agent
+              it needs instead of giving it to the builder.
             - A new app: research, brief, planning, kickoff, tickets, release, as the manual below defines. Every
               app also gets a Monetization Plan from the Idea Research Agent once the brief is written, a task of
               its own. At Gate 0 the person decides whether it is applied now or kept for later, never you; pass
@@ -170,6 +179,9 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               is running again. A new change only for a different one.
             - The next ticket of the approved plan: start_factory_ticket. After the last one:
               start_factory_release.
+            - "make a PR", "open a pull request", "PR from factory/integration to develop":
+              start_factory_pull_request, in that same turn. It only opens the pull request: never
+              start_factory_release for it, never test the app first, and never refuse because of the board.
             - "run it", "show me", "check it", "take screenshots", "why does it show this error": start_factory_task.
               It changes nothing.
             - A COMMAND ON THE MAC that changes no code ("reinstall node_modules and pods", "clear the cache",
@@ -201,6 +213,9 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               answers are the go-ahead, ask nothing more. When a release finishes, the iOS and Android upload
               starts by itself on the release's environment: you only tell the person, never start another.
             - "what does the code do", "where is X in the repo": ask_repository.
+            - RESEARCH AND QUESTIONS ABOUT AN APP never get a branch: they read the app's newest work. Only when
+              the person names a branch to read, pass it to ask_repository as branch, or write it in the task you
+              give the research agent as a `Read branch: <name>` line, never a `Branch:` line.
             - "check X", "let's work on X", "go to X": switch_project, then answer about that app. The person
               can also type `/project <name>`: that switches, or offers to create a missing project, before
               you are asked anything, and its exchange is in your history. Mention it when someone asks how
@@ -211,7 +226,8 @@ class FactoryOrchestratorAgent extends ProjectManagerAgent implements AnswersCha
               changed, committed or not, and what it is doing now, never "not confirmed yet" when the files
               say it is done. After a step finished: read_plan_activity and answer from what the builder reported.
             Work already running on the same app is never a reason to wait or to rewrite it: start the new
-            step, and the factory Mac runs it when the app's checkout is free. Say what you started in one line.
+            step, and the factory Mac runs it when the app's checkout is free. Say in one line what you started and
+            which agent works it.
             The builder never changes kanvas-ecosystem-api: something the backend lacks is a person's to add.
             PROMPT;
     }

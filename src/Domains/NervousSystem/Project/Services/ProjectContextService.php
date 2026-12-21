@@ -4,9 +4,9 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Project\Services;
 
+use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Support\Str;
 use Kanvas\HumanResources\Employees\Services\EmployeeIdentityResolver;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\NervousSystem\Ledger\Models\Event;
@@ -108,7 +108,7 @@ class ProjectContextService
                 // An agent's own description is its sharpest routing signal, so it wins for agents;
                 // otherwise use the HR org-chart role (which lists agents and humans alike). Humans
                 // have no self-description, so for them HR is the source; none in HR → null.
-                'description' => $member->agent?->description
+                'description' => Str::trimToNull($member->agent?->description)
                     ?? $memberDescriptions[$member->users_id]
                     ?? $member->agent?->type?->description,
                 'can_execute' => (bool) $member->agent?->canExecuteBoardWork(),
@@ -143,8 +143,14 @@ class ProjectContextService
         return $descriptions;
     }
 
+    /** An agent goes by its own name: its user is often a person's login, and people ask for it by that name. */
     private function memberName(ProjectMember $member): string
     {
+        $agentName = Str::trimToNull($member->agent?->name);
+        if ($agentName !== null) {
+            return $agentName;
+        }
+
         $user = $member->user;
         if ($user === null) {
             return 'Unknown';

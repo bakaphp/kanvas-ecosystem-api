@@ -38,7 +38,8 @@ class StartFactoryReleaseTool extends Tool implements RequiresSystemAgent
         . 'working together on both platforms), adds the dated changelog, and opens the one pull request from that '
         . 'branch into develop. Call it once, when the last ticket of the approved plan has finished, without asking '
         . 'anyone, and list every ticket of the stage in notes: the person reviews and merges this pull request, '
-        . 'not each ticket. Calling it again the same day returns the release already on the board.';
+        . 'not each ticket. Calling it again the same day returns the release already on the board. When the '
+        . 'person asks for a pull request, that is start_factory_pull_request, never this.';
 
     public function __construct(
         private readonly ?Session $session = null,

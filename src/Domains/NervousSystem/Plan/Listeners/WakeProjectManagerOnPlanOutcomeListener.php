@@ -232,7 +232,30 @@ class WakeProjectManagerOnPlanOutcomeListener
             $plan->getId(),
             (string) $plan->title,
             $plan->agent?->name ?? 'its assignee',
-        ) . $this->nextFactoryStage($plan);
+        ) . $this->filesItProduced($plan) . $this->nextFactoryStage($plan);
+    }
+
+    /**
+     * A deliverable the work attached (a Monetization Plan, a report) is what the person asked for, and a
+     * summary of it is not: told only "it is attached", the orchestrator summarized it and never linked it.
+     */
+    private function filesItProduced(Plan $plan): string
+    {
+        $files = [];
+
+        foreach ($plan->tasks()->where('is_deleted', 0)->orderBy('sequence')->orderBy('id')->get() as $task) {
+            /** @var Task $task */
+            foreach ($task->files()->orderBy('filesystem.id')->get() as $file) {
+                $files[] = sprintf('"%s" (filesystem_id %d, task %d)', $file->name, $file->getId(), $task->getId());
+            }
+        }
+
+        if ($files === []) {
+            return '';
+        }
+
+        return ' Its tasks attached ' . implode(', ', $files) . ': get their links in one get_file_link call and '
+            . 'give the person every link in your reply, beside the summary.';
     }
 
     /**

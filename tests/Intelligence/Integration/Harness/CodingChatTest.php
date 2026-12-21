@@ -2085,7 +2085,7 @@ class CodingChatTest extends TestCase
         $this->assertStringContainsString('Read-only', (string) $question->description);
         // The base branch is the released app: what landed today is only on the integration branch.
         $this->assertStringContainsString('if `origin/factory/integration` exists', (string) $question->description);
-        $this->assertStringContainsString('merge it into this branch before you read', (string) $question->description);
+        $this->assertStringContainsString('git merge --ff-only origin/factory/integration', (string) $question->description);
         // The asker cannot read the repository, so the rules it must plan by come back in the answer.
         $this->assertStringContainsString('Open your answer with those rules', (string) $question->description);
         $this->assertStringContainsString('specs/README.md', (string) $question->description);
@@ -2107,6 +2107,103 @@ class CodingChatTest extends TestCase
         $ask(task_id: $task->getId(), repository: 'SecondLook-app', question: 'What does auth use?');
 
         $this->assertSame(1, $task->children()->count());
+    }
+
+    /**
+     * A question got a branch of its own, like a ticket, and switching the app's one checkout to it under
+     * the running app crashed it. A read works where the factory already is: its newest work.
+     */
+    public function testAQuestionToTheFactoryGetsNoBranchOfItsOwn(): void
+    {
+        Queue::fake();
+        $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $task = $this->kanvasWorkerTask();
+
+        $asked = $this->askRepository()(task_id: $task->getId(), repository: 'SecondLook-app', question: 'How is it sold?');
+        $question = Task::query()->findOrFail($asked['question_task_id']);
+
+        $this->assertTrue(TaskDirectives::isQuestion($question->fullText()));
+        $this->assertNull(TaskDirectives::branch($question->fullText()));
+        $this->assertNull($this->startFactoryRun($question)->taskRunBranch(), 'the factory opens its working branch');
+    }
+
+    public function testAQuestionReadsTheBranchThePersonNamed(): void
+    {
+        Queue::fake();
+        $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $task = $this->kanvasWorkerTask();
+
+        $asked = $this->askRepository()(
+            task_id: $task->getId(),
+            repository: 'SecondLook-app',
+            question: 'How is it sold?',
+            branch: 'feat/paywall',
+        );
+        $question = Task::query()->findOrFail($asked['question_task_id']);
+
+        $this->assertSame('feat/paywall', $this->startFactoryRun($question)->taskRunBranch());
+        $this->assertStringContainsString('bring this branch to `origin/feat/paywall`', (string) $question->description);
+        $this->assertStringNotContainsString('origin/factory/integration', (string) $question->description);
+    }
+
+    /** Nothing works on a base branch, so a read of one only looks at it and goes back where it was. */
+    public function testAQuestionAboutABaseBranchLooksAtItDetached(): void
+    {
+        Queue::fake();
+        $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $task = $this->kanvasWorkerTask();
+
+        $asked = $this->askRepository()(
+            task_id: $task->getId(),
+            repository: 'SecondLook-app',
+            question: 'What is released?',
+            branch: 'develop',
+        );
+        $question = Task::query()->findOrFail($asked['question_task_id']);
+
+        $this->assertNull(TaskDirectives::branch($question->fullText()));
+        $this->assertStringContainsString('git switch --detach origin/develop', (string) $question->description);
+        $this->assertStringContainsString('`git switch -`', (string) $question->description);
+        $this->assertNull($this->startFactoryRun($question)->taskRunBranch());
+    }
+
+    public function testAQuestionOnABranchNameTheTaskCannotCarryAsksNothing(): void
+    {
+        Queue::fake();
+        $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $task = $this->kanvasWorkerTask();
+
+        $result = $this->askRepository()(
+            task_id: $task->getId(),
+            repository: 'SecondLook-app',
+            question: 'How is it sold?',
+            branch: 'feat/../paywall',
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertSame(0, $task->children()->count());
+    }
+
+    /** The person saw only "Akira started …" and read the research as Akira's, not the agent that asked. */
+    #[Group('serial')]
+    public function testTheConversationHearsWhichAgentAskedTheFactoryWhat(): void
+    {
+        Queue::fake();
+        $reader = $this->factoryAgent(defaultRepo: 'SecondLook-app');
+        $task = $this->kanvasWorkerTask();
+        $this->askedInAConversation($task);
+
+        $this->withProgressUpdates(true, fn () => $this->askRepository()(
+            task_id: $task->getId(),
+            repository: 'SecondLook-app',
+            question: 'How is it sold?',
+        ));
+
+        Queue::assertPushed(
+            ReportTaskProgressJob::class,
+            fn (ReportTaskProgressJob $job): bool => $job->progress === TaskProgressEnum::ASKED
+                && str_contains($job->line, $task->agent->name . ' asked ' . $reader->name . ' to read SecondLook-app: How is it sold?')
+        );
     }
 
     /** An API answer cut at the cap read as complete, and the asker blocked for detail it already had. */

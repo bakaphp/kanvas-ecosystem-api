@@ -43,6 +43,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ReadNervousSystemPlanA
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\SetAppBillingTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartAppKickoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryFixTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryPullRequestTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryReleaseTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\StartFactoryTicketTool;
@@ -561,6 +562,7 @@ class ProjectManagerAgent extends SystemUserAgent
                 new StartFactoryTicketTool($this->session),
                 new StartFactoryFixTool($this->session),
                 new StartFactoryReleaseTool($this->session),
+                new StartFactoryPullRequestTool($this->session),
                 new StartFactoryTaskTool($this->session),
                 new StartFactoryUploadTool($this->session),
                 new SetAppBillingTool($this->session),

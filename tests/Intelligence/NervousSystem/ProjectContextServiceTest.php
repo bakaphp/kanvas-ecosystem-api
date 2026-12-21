@@ -267,9 +267,18 @@ class ProjectContextServiceTest extends TestCase
         $bundle = new ProjectContextService()->buildContextBundle($project);
         $this->assertSame('agent', $bundle->members[0]['type']);
         $this->assertSame('Handles CRM chores', $bundle->members[0]['description']);
+        // Asked for by its own name, never by the name of the login it runs on.
+        $this->assertSame($agent->name, $bundle->members[0]['name']);
 
         // Strip the self-description → the HR org-chart role takes over as the fallback.
         $agent->description = null;
+        $agent->saveOrFail();
+
+        $bundle = new ProjectContextService()->buildContextBundle($project);
+        $this->assertSame('Staff Engineer — Platform', $bundle->members[0]['description']);
+
+        // A blank one is no description either: the orchestrator read "" as a member fit for anything.
+        $agent->description = '  ';
         $agent->saveOrFail();
 
         $bundle = new ProjectContextService()->buildContextBundle($project);

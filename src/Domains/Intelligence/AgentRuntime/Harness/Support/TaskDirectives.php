@@ -80,6 +80,18 @@ final class TaskDirectives
     }
 
     /**
+     * Opens the text of a question an agent in Kanvas put to the factory (`ask_repository`). A question
+     * reads, so it works where the checkout already is instead of on a branch of its own: a branch per
+     * question switched the app's checkout under the running app.
+     */
+    public const string QUESTION_OPENING = 'Read-only question from task #';
+
+    public static function isQuestion(string $text): bool
+    {
+        return preg_match('/^' . preg_quote(self::QUESTION_OPENING, '/') . '\d+/m', $text) === 1;
+    }
+
+    /**
      * Only at the start of a line, so prose like "the base branch: develop" is never read as one.
      */
     public static function branch(string $text): ?string

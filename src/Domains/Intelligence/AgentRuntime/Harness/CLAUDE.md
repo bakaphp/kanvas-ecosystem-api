@@ -281,7 +281,8 @@ Things that bite:
   `open --task --branch <b>` takes the same `locks/<App>` a chat takes and switches the real checkout
   (`~/Documents/Projects/<App>`, the one on the Mac's screen) to the ticket's branch, creating it from the
   repository's base when it exists nowhere yet. The branch is the ticket's `Branch:` line, else
-  `<agent name>/task-<ticket id>-<slug>` (`AgentTaskSession::taskRunBranch()`); a run with no ticket goes
+  `<agent name>/task-<ticket id>-<slug>` (`AgentTaskSession::taskRunBranch()`); a run with no ticket, or one
+  answering an `ask_repository` question, goes
   to `TASK_BRANCH` in the repository's factory `settings.env` (default `factory/integration`), or a new
   branch per run on a `FRESH_FROM_BASE` repository (kanvas-ecosystem-api). Never a worktree: a person
   watching the Mac must see, in the one folder on screen, which ticket's branch the agents are on. Work
@@ -370,6 +371,14 @@ Things that bite:
   the app's newest work (fast-forwards it, never pushes), changes and lands nothing, and its reply is the
   answer; a named branch gets its own `Branch:` line, and a base branch (`develop`) is only looked at
   detached, then the checkout goes back to `factory/integration`.
+- **A pull request the person asks for is only opened** (`start_factory_pull_request`, `FactoryStage::pullRequest()`).
+  "Make a PR" went to the release, which tests the whole app with Argent and refuses while the board has open
+  work; the person asks once the work is tested, and the test run is a whole Argent session of tokens. The
+  builder writes the dated changelog from the commits it carries (`git log --no-merges origin/develop..HEAD`),
+  pushes it with `git push origin factory/integration` (never `HEAD:factory/integration`: that is a landing,
+  and the landing wake starts the next ticket or the release), then opens the pull request into `develop` (or
+  updates the open one): no app run, no board gate, no `Environment:` line, no upload after (its plan is
+  `Pull request: …`, not `Release: …`). The release stays the stage's ending.
 - **"Code it" is a factory stage, never a coding tool** (`start_factory_fix`, `FactoryStage::change()`). A
   change no ticket of the plan covers is made on `<kind>/<slug>` in the app's checkout, with the ticket's QA and
   Kanvas-data rules, and lands on `factory/integration` like a ticket; its landing wake says it starts no
@@ -398,10 +407,15 @@ Things that bite:
 - **A ticket number is the app's, once** (`FactoryStage::assertNumberIsFree()`): it names the ticket's section
   of the design README, so a number another ticket of the same repository has (any project, not cancelled)
   is refused with the next free one. An improvement numbered 1 was pointed at the first ticket's mockups.
-- **A read-only question reads the newest work and returns the rules** (`AskRepositoryTool`): it merges
-  `origin/factory/integration` locally when it exists, since the base branch lacks everything landed and not
-  released, and its answer opens with the CLAUDE.md rules and specs that apply, because the asker cannot read
-  them. A `Repo:` line on a task for an agent in Kanvas is refused with "drop the line, use
+- **A read-only question reads the newest work and returns the rules** (`AskRepositoryTool`). It gets no
+  branch of its own (`TaskDirectives::isQuestion()`, so `taskRunBranch()` is null and the factory opens the
+  repository's `TASK_BRANCH`, `factory/integration` for an app) and fast-forwards it: a branch per question,
+  like a ticket's, switched the app's one checkout under the running app, and Metro's hot reload of the
+  half-switched tree read as a crash. A branch the person named is passed as `branch` (a base branch is only
+  looked at detached, `FactoryStage::namedBranchStep()`, shared with `start_factory_task`). The conversation
+  hears "🔎 <asker> asked <reader> to read <repo>: <question>" (`TaskProgressEnum::ASKED`), so the read is
+  never taken for the reader's own work. Its answer opens with the CLAUDE.md rules and specs that apply,
+  because the asker cannot read them. A `Repo:` line on a task for an agent in Kanvas is refused with "drop the line, use
   `ask_repository`", and the brief guard (`TaskDirectives::keepBrief()`) applies only to a task a factory agent
   works, so that line can be removed.
 - **A provider's content filter is the person's call** (`ProviderRefusal`). A run the model provider stops

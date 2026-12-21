@@ -6,6 +6,7 @@ namespace Kanvas\NervousSystem\Plan\Enums;
 
 enum TaskProgressEnum: string
 {
+    case ASKED = 'asked';
     case STARTED = 'started';
     case LAUNCHED = 'launched';
     case WAITING_FOR_FACTORY = 'waiting_for_factory';
@@ -14,6 +15,7 @@ enum TaskProgressEnum: string
     public function icon(): string
     {
         return match ($this) {
+            self::ASKED => '🔎',
             self::STARTED => '▶️',
             self::LAUNCHED => '🚀',
             self::WAITING_FOR_FACTORY => '⏳',
@@ -31,7 +33,7 @@ enum TaskProgressEnum: string
         return match ($this) {
             self::STARTED => 120,
             self::WAITING_FOR_FACTORY => 900,
-            self::LAUNCHED, self::LAUNCH_FAILED => 86400,
+            self::ASKED, self::LAUNCHED, self::LAUNCH_FAILED => 86400,
         };
     }
 }

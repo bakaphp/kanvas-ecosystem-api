@@ -187,7 +187,8 @@ class AgentTaskSession extends BaseModel
     /**
      * The branch the task names, when its ticket's tasks share one (design, then logic). Otherwise one
      * branch per task, under the agent that works it and named for the task, so a person can tell from
-     * the branch list who built what and find it on the board.
+     * the branch list who built what and find it on the board. A question to the factory gets none: it
+     * reads on the repository's own task branch (`factory/integration` for an app), the newest work.
      */
     public function taskRunBranch(): ?string
     {
@@ -201,6 +202,10 @@ class AgentTaskSession extends BaseModel
 
         if ($declared !== null) {
             return $declared;
+        }
+
+        if ($ticket->parent_task_id !== null && TaskDirectives::isQuestion($ticket->fullText())) {
+            return null;
         }
 
         $owner = Str::slug((string) $this->agent?->name);

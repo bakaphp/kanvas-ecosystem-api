@@ -141,6 +141,40 @@ final class FactoryOrchestratorAgentTest extends TestCase
         $this->assertStringContainsString('never answer that no tool can do it', $task->getDescription());
     }
 
+    /** A research question got a branch of its own, and the person could not tell which agent was on it. */
+    public function testResearchReadsTheNewestWorkAndSaysWhoIsOnIt(): void
+    {
+        $instructions = $this->instructionsOf(new FactoryOrchestratorAgent(), $this->factoryOrchestrator());
+
+        $this->assertStringContainsString('RESEARCH AND QUESTIONS ABOUT AN APP never get a branch', $instructions);
+        $this->assertStringContainsString('`Read branch: <name>` line, never a `Branch:` line', $instructions);
+        $this->assertStringContainsString('what you started and', $instructions);
+        $this->assertStringContainsString('which agent works it.', $instructions);
+    }
+
+    /** "How can we monetize this?" reached the builder: the research agent is picked by what was asked. */
+    public function testTheAgentIsPickedByWhatThePersonAsked(): void
+    {
+        $instructions = $this->instructionsOf(new FactoryOrchestratorAgent(), $this->factoryOrchestrator());
+
+        $this->assertStringContainsString('WHO WORKS IT is decided by what the person asked', $instructions);
+        $this->assertStringContainsString('how the app could make money', $instructions);
+        $this->assertStringContainsString('Never start_factory_task for those', $instructions);
+        $this->assertStringContainsString('The builder gets only work that runs on the factory Mac', $instructions);
+    }
+
+    /** "Make a PR" started the release, which tests the whole app with Argent before opening anything. */
+    public function testAPullRequestThePersonAsksForIsOnlyOpened(): void
+    {
+        $agent = new FactoryOrchestratorAgent();
+        $instructions = $this->instructionsOf($agent, $this->factoryOrchestrator());
+
+        $this->assertStringContainsString('"make a PR", "open a pull request"', $instructions);
+        $this->assertStringContainsString('never test the app first, and never refuse because of the board', $instructions);
+        $this->assertStringContainsString('start_factory_pull_request', $instructions);
+        $this->assertContains('start_factory_pull_request', $this->toolNamesOf($agent, $this->factoryOrchestrator()));
+    }
+
     /** Tools for system agents only are given by the agent's type, so the type names this handler. */
     private function factoryOrchestrator(): Agent
     {
