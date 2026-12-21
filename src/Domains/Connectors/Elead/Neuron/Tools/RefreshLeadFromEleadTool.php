@@ -93,7 +93,7 @@ class RefreshLeadFromEleadTool extends Tool
         }
 
         $lead->unsetRelations();
-        $timezone = $this->timezone($lead);
+        $timezone = $lead->company->getTimezoneOrUtc();
 
         return $this->ok(
             [

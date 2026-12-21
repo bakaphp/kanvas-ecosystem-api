@@ -723,6 +723,15 @@ class Companies extends BaseModel implements CompanyInterface, Customer, Exposes
     }
 
     /**
+     * For callers whose fallback is UTC. One that falls back to anything else, or reads "not set" off
+     * the null, keeps using getTimezone().
+     */
+    public function getTimezoneOrUtc(): string
+    {
+        return $this->getTimezone() ?? 'UTC';
+    }
+
+    /**
      * Holidays are left out on purpose: the AI-mode and first-message gates that call this run on a
      * holiday as on any other day.
      */

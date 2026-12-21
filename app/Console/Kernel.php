@@ -19,6 +19,7 @@ use App\Console\Commands\Connectors\OpenClaw\CollectAgentTelemetryCommand;
 use App\Console\Commands\Connectors\SalesAssist\Supervisor\DispatchSupervisorReviewsCommand;
 use App\Console\Commands\Connectors\SalesAssist\Supervisor\SendSupervisorDigestCommand;
 use App\Console\Commands\Connectors\VinSolution\CheckSessionHealthCommand;
+use App\Console\Commands\Connectors\VinSolution\ReconcileAppointmentsCommand as ReconcileVinSolutionAppointmentsCommand;
 use App\Console\Commands\Connectors\WebPos\PullWebPosReceivedEcfsCommand;
 use App\Console\Commands\CustomerSuccess\Schedules\CustomerSuccessSchedule;
 use App\Console\Commands\Ecosystem\Companies\FlagOverdueCorporateApplicationsCommand;
@@ -30,6 +31,7 @@ use App\Console\Commands\Ecosystem\Users\DetectSignupAnomalyCommand;
 use App\Console\Commands\Event\GenerateUpcomingTimeSlotsCommand;
 use App\Console\Commands\Guild\GuildDailyLeadsDigestCommand;
 use App\Console\Commands\ImportPromptsFromDocsCommand;
+use App\Console\Commands\Insurance\SendInsuranceInstallmentRemindersCommand;
 use App\Console\Commands\Insurance\SendInsurancePolicyRemindersCommand;
 use App\Console\Commands\Intelligence\Agents\PruneAgentMemoryCommand;
 use App\Console\Commands\Lead\Schedules\LeadFollowUpSchedule;
@@ -95,6 +97,8 @@ class Kernel extends ConsoleKernel
         $schedule->command(ReconcileHubSpotCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(CheckSessionHealthCommand::class)->everyThirtyMinutes()->withoutOverlapping(30)->onOneServer()
             ->runInBackground();
+        $schedule->command(ReconcileVinSolutionAppointmentsCommand::class)->hourly()->withoutOverlapping(60)->onOneServer()
+            ->runInBackground();
         $schedule->command(ExpireApprovalRequestsCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(FlagOverdueCorporateApplicationsCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         // Hourly matches the descriptor cache's soft TTL, so a company's first turn of the day is warm
@@ -132,6 +136,7 @@ class Kernel extends ConsoleKernel
         $schedule->command(PruneAgentMemoryCommand::class)->dailyAt('03:30')->withoutOverlapping(720)->onOneServer();
 
         $schedule->command(SendInsurancePolicyRemindersCommand::class)->dailyAt('09:00')->withoutOverlapping(720)->onOneServer();
+        $schedule->command(SendInsuranceInstallmentRemindersCommand::class)->dailyAt('09:05')->withoutOverlapping(720)->onOneServer();
 
         // Scheduled imports (FTP/SFTP → mapper → importer). Each source has its own cron + timezone;
         // this tick only queues the ones that are due.

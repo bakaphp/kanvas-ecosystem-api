@@ -11,6 +11,7 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
@@ -27,6 +28,26 @@ class PeopleAiAssistChannelService
             ->where('slug', SessionChannelService::aiAssistSlug($people))
             ->notDeleted()
             ->first();
+    }
+
+    /**
+     * The first message of the person's channel, when it is the greeting: the assistant's own, with
+     * the greeting's text. A channel opened while no greeting was set starts with somebody's question.
+     */
+    public function greetingOf(People $people, string $greeting): ?Message
+    {
+        $first = $this->findForPeople($people)
+            ?->messages()
+            ->oldest('messages.id')
+            ->first();
+
+        if ($first === null || $first->contentText() !== $greeting) {
+            return null;
+        }
+
+        return MessageSenderTypeEnum::fromPayload($first->getMessage()) === MessageSenderTypeEnum::AGENT
+            ? $first
+            : null;
     }
 
     /**

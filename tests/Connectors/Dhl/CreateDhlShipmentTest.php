@@ -107,6 +107,28 @@ final class CreateDhlShipmentTest extends TestCase
             && $request['outputImageProperties']['imageOptions'][0]['templateName'] === ConfigurationEnum::DEFAULT_LABEL_TEMPLATE);
     }
 
+    public function testAFreeShippingOrderIsBookedWithTheQuotedProductCode(): void
+    {
+        $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
+        $this->fakeDhlDocuments();
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch', [
+            'metadata' => [
+                'shipping' => $this->dhlShippingMetadata() + [
+                    'free_shipping_reason' => 'threshold',
+                    'carrier_amount' => 842.5,
+                ],
+            ],
+            'shipping_price_net_amount' => 0,
+        ]);
+
+        $result = new CreateDhlShipmentAction($order)->execute();
+
+        $this->assertSame('success', $result['status']);
+        Http::assertSent(fn (Request $request): bool => $request->url() === self::DHL_HOST . '/shipments'
+            && $request['productCode'] === 'N'
+            && $request['valueAddedServices'] === [['serviceCode' => 'SD']]);
+    }
+
     public function testADocumentThatCannotBeStoredStillDispatchesTheOrder(): void
     {
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
@@ -281,8 +303,10 @@ final class CreateDhlShipmentTest extends TestCase
     }
 
     #[DataProvider('plannedShippingTimes')]
-    public function testThePlannedShippingTimeIsLocalAndNeverAfterThePickupCloses(string $nowUtc, string $expected): void
-    {
+    public function testThePlannedShippingTimeIsLocalAndNeverAfterThePickupCloses(
+        string $nowUtc,
+        string $expected
+    ): void {
         Carbon::setTestNow(Carbon::parse($nowUtc, 'UTC'));
         $this->company->timezone = '';
         $this->company->saveQuietly();
@@ -527,8 +551,12 @@ final class CreateDhlShipmentTest extends TestCase
         return $order;
     }
 
-    private function orderLine(string $name, float $price, int $quantity, Variants $variant): OrderItem
-    {
+    private function orderLine(
+        string $name,
+        float $price,
+        int $quantity,
+        Variants $variant
+    ): OrderItem {
         $item = new OrderItem();
         $item->forceFill(['product_name' => $name, 'quantity' => $quantity, 'unit_price_net_amount' => $price]);
         $item->setRelation('variant', $variant);

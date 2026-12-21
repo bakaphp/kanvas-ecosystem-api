@@ -100,8 +100,8 @@ class SearchLeadsToolTest extends TestCase
         $token = 'Stalewick' . uniqid();
         $old = Lead::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create(['title' => $token . ' old', 'status' => 0]);
         $fresh = Lead::factory()->withAppId($app->getId())->withCompanyId($company->getId())->create(['title' => $token . ' fresh', 'status' => 0]);
-        Lead::query()->whereKey($old->getId())->update(['updated_at' => now()->subYears(3)]);
-        Lead::query()->whereKey($fresh->getId())->update(['updated_at' => now()->subMinute()]);
+        $this->forceUpdatedAt($old, now()->subYears(3));
+        $this->forceUpdatedAt($fresh, now()->subMinute());
 
         $oldest = new SearchLeadsTool()
             ->withContext($app, $company, $user)
@@ -321,7 +321,7 @@ class SearchLeadsToolTest extends TestCase
         $user = auth()->user();
         $company = $user->getCurrentCompany();
 
-        $timezone = $company->getTimezone() ?? 'UTC';
+        $timezone = $company->getTimezoneOrUtc();
         $day = Carbon::now($timezone)->subDays(3);
 
         $lead = $this->leadWithContacts('Boundedlead' . uniqid(), []);
@@ -340,11 +340,14 @@ class SearchLeadsToolTest extends TestCase
     }
 
     /**
-     * `updated_at` is managed by Eloquent, so a save would stamp now over whatever the test needs.
+     * Through the base builder: a save would stamp now over both columns.
      */
     private function forceUpdatedAt(Lead $lead, Carbon $moment): void
     {
-        Lead::query()->where('id', $lead->getId())->update(['updated_at' => $moment->utc()]);
+        Lead::query()->where('id', $lead->getId())->toBase()->update([
+            'updated_at' => $moment->utc(),
+            'last_activity_at' => $moment->utc(),
+        ]);
     }
 
     /**

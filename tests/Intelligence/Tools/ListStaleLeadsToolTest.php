@@ -130,9 +130,10 @@ class ListStaleLeadsToolTest extends TestCase
 
     private function backdate(Lead $lead, int $days): void
     {
-        // Direct builder update so Eloquent's timestamp touch doesn't reset updated_at to now.
-        Lead::query()->where('id', $lead->getId())->update([
+        // Base builder, so neither updated_at nor last_activity_at is stamped with now.
+        Lead::query()->where('id', $lead->getId())->toBase()->update([
             'updated_at' => Carbon::now()->subDays($days),
+            'last_activity_at' => Carbon::now()->subDays($days),
         ]);
     }
 }

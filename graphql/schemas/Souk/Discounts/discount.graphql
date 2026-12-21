@@ -4,6 +4,8 @@ type Discount {
     name: String!
     description: String
     discount_type: DiscountType! @belongsTo(relation: "discountType")
+    free_shipping_rule: FreeShippingRule
+        @belongsTo(relation: "freeShippingRule")
     value: Float!
     is_percentage: Boolean!
     min_order_value: Float
@@ -91,6 +93,7 @@ input DiscountInput {
     usage_limit: Int
     is_one_per_customer: Boolean = false
     conditions: [DiscountConditionInput!]
+    free_shipping_rule_id: ID
 }
 
 input DiscountConditionInput {

@@ -16,6 +16,11 @@ type SlackAgentConnection {
     team_name: String!
     bot_user_id: String!
     request_url: String!
+    """
+    Bot scopes the agent's manifest asks for that the installed Slack app was not granted. Reinstall
+    the app to grant them. Null when Slack could not be asked.
+    """
+    missing_scopes: [String!]
 }
 
 extend type Query @guard {
