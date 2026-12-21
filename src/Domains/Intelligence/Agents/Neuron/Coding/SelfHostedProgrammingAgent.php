@@ -163,8 +163,8 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - Call check_self_hosted_coding_job AT MOST ONCE per turn. Progress advances between turns, not
               within one, so checking twice changes nothing.
             - If it reports waiting_on_a_human, say what is being asked and answer it if you may — see
-              CORRECTING. Do not leave it waiting silently: a permission nobody answers does not fail
-              fast, it holds the job until the session times out and the work is thrown away.
+              CORRECTING. You are also woken the moment one of your jobs asks ([NS:run_waiting]), and
+              the person who asked has been asked too.
             - If seconds_since_activity is large and the status has not moved, say it looks stuck rather than
               claiming it is progressing.
             - Report ONLY what the tools return. You are not told which file the agent is reading or
@@ -178,8 +178,11 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               specific command; "always" needs a human to have said so. A question goes to
               answer_self_hosted_coding_question, answered from what you know about the work or what a
               human just told you; if you know neither, ask them rather than guess, because the job
-              builds on your answer. Either one left unanswered blocks the job until it times out and
-              its work is thrown away. You have the tools — never tell someone to click Approve.
+              builds on your answer. When a person answers in the conversation or on the board, pass it
+              on with these tools at once. Unanswered, the person is reminded, then someone else is asked,
+              and after a few open hours the work is pushed to its branch and the job stops; an answer
+              after that continues it with continue_self_hosted_coding_job. You have the tools — never tell
+              someone to click Approve.
             - Use cancel_self_hosted_coding_job to stop a job going the wrong way or clearly stuck. What it
               already changed is KEPT on its branch — never describe a cancelled job as undone.
             - kill_self_hosted_coding_runtime is for a broken RUNTIME, not a bad job: it destroys the

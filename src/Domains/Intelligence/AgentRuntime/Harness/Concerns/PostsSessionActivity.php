@@ -121,10 +121,11 @@ trait PostsSessionActivity
     }
 
     /**
-     * Unanswered, the session dies at the timeout and its work is thrown away — so unlike narration
-     * this is mentioned and notified, like a finished job. Still `from_ia`, so no agent is woken.
+     * Mentioned and notified like a finished job, and said where the work was asked as well as on the
+     * board: the person who can answer reads their conversation, not the plan's Activities channel.
+     * Still `from_ia`, so no agent is woken by it; `ChaseWaitingRunAction` wakes the one that should be.
      */
-    private function postBlockingAsk(
+    protected function postBlockingAsk(
         AgentTaskSession $session,
         string $body,
         string $verb,
@@ -139,6 +140,13 @@ trait PostsSessionActivity
 
         $this->postToPlan($session, ($this->mentionFor($plan) ?? '') . $body, $verb);
         $this->notifyTheAsker($plan, $title, $body);
+
+        try {
+            $this->alsoPostToOriginConversation($plan, $body, $verb);
+        } catch (Throwable $e) {
+            report($e);
+        }
+
         $this->alsoAskWhereTheWorkWasRequested($session, $body, $verb);
     }
 

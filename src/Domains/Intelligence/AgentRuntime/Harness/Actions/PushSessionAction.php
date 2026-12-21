@@ -30,8 +30,14 @@ use Throwable;
  */
 class PushSessionAction
 {
+    /**
+     * @param string|null $workInProgress why unfinished work is being put away (the question nobody
+     *                                    answered): pushes it with that in the commit message and opens
+     *                                    no pull request, since nobody should review half a change
+     */
     public function __construct(
         private readonly AgentTaskSession $session,
+        private readonly ?string $workInProgress = null,
     ) {
     }
 
@@ -67,7 +73,9 @@ class PushSessionAction
             'pushed' => $result['pushed'],
             'branch' => $result['branch'],
             'files' => $result['files'],
-            ...($result['pushed'] ? $this->openPullRequest($repository, $result['branch']) : []),
+            ...($result['pushed'] && $this->workInProgress === null
+                ? $this->openPullRequest($repository, $result['branch'])
+                : []),
         ];
     }
 
@@ -137,9 +145,14 @@ class PushSessionAction
 
     private function commitMessage(): string
     {
-        $title = (string) ($this->session->task?->title ?? 'Agent change');
+        $title = trim((string) ($this->session->task?->title ?? 'Agent change'));
+        $job = 'Dispatched by Kanvas as coding job #' . $this->session->task_id . '.';
 
-        return trim($title) . "\n\nDispatched by Kanvas as coding job #" . $this->session->task_id . '.';
+        if ($this->workInProgress !== null) {
+            return 'WIP: ' . $title . "\n\nUnfinished: " . $this->workInProgress . "\n\n" . $job;
+        }
+
+        return $title . "\n\n" . $job;
     }
 
     private function repository(): ?CodingRepository

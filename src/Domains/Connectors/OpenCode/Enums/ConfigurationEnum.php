@@ -45,4 +45,8 @@ enum ConfigurationEnum: string
     case MAX_CONCURRENT_SESSIONS = 'coding_max_concurrent_sessions';
     case MAX_SESSION_COST_USD = 'coding_max_session_cost_usd';
     case MAX_SESSION_MINUTES = 'coding_max_session_minutes';
+    /** Open business minutes an unanswered question or permission waits before each chase step. */
+    case QUESTION_REMIND_MINUTES = 'coding_question_remind_minutes';
+    case QUESTION_ESCALATE_MINUTES = 'coding_question_escalate_minutes';
+    case QUESTION_STOP_MINUTES = 'coding_question_stop_minutes';
 }

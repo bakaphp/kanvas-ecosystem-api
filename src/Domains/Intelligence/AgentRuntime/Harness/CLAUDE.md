@@ -65,6 +65,20 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   but never the plan's status, and `saveQuietly()` fires no events — hence the explicit
   `broadcastChange()` in `FinalizeHarnessSessionAction`, without which the board shows a done task under
   an active plan.
+- **A run waiting on a person is chased, never left forever** (`ChaseWaitingRunAction`). Waiting ticks
+  do not count toward the time limit and keep the heartbeat fresh, so before this an unanswered question
+  held the run with no end. On first sight of an ask (`AbsorbHarnessTickAction`, once per ask id) the
+  plan's agent is woken (`WakeAgentForPlanJob::REASON_RUN_WAITING`, no continuation decision, a
+  `NO_UPDATE` reply is not posted) and the ask is also posted in the plan's origin conversation. Then,
+  in the company's **open** minutes (`BusinessHours`; no schedule = every minute; one gap between polls
+  counts for 10 min at most): a reminder at `coding_question_remind_minutes` (15), the plan owner, or
+  the company's Admin/Owner users when the owner is the asker or an agent login, at
+  `coding_question_escalate_minutes` (60), and at `coding_question_stop_minutes` (240) the work is
+  pushed as WIP to the job's branch (no pull request; through the push-approval policy when there is
+  one), the run ends FAILED (task blocked) and the result says what it was waiting on. A failed or
+  cancelled run is otherwise never pushed, so without that push a later `continue` would start from
+  the base branch. Chats and attended jobs are skipped: the person is in the conversation. State lives
+  in the session's `waiting_chase` custom field and is cleared when the run leaves the waiting state.
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there
@@ -608,6 +622,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `coding_max_session_cost_usd` | no | Per session ceiling; default $10. `0` = uncapped. |
 | `coding_max_session_minutes` | no | Active minutes before the poller interrupts the run; default 180 (3h). Company wins over app. Ticks spent waiting on a human answer/permission don't count. |
 | `coding_fallback_model` | no | The model the one retry of an empty run uses. Unset = the same model. Same provider either way. Company wins over app. |
+| `coding_question_remind_minutes` / `_escalate_minutes` / `_stop_minutes` | no | Open business minutes before an unanswered question or permission is reminded (15), escalated (60) and the run is pushed as WIP and stopped (240). Company wins over app. |
 | `opencode_static_endpoint` / `_password` | no | Attach mode only. Leave unset for the real path, or provisioning attaches instead of launching. |
 
 **Agent-level** (custom fields, `AgentCustomFieldEnum`):
