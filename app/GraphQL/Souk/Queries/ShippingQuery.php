@@ -7,8 +7,7 @@ namespace App\GraphQL\Souk\Queries;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Enums\AppEnums;
-use Kanvas\Souk\Shipping\Actions\BuildShipmentRequestAction;
-use Kanvas\Souk\Shipping\Actions\GetShippingQuotesAction;
+use Kanvas\Souk\Shipping\Actions\GetCartShippingQuotesAction;
 use Kanvas\Souk\Shipping\Actions\ResolveShippingContextAction;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
@@ -24,17 +23,12 @@ class ShippingQuery
         )->executeOrFail();
         $cart = app('cart')->session(app(AppEnums::KANVAS_IDENTIFIER->getValue()));
 
-        $shipmentRequest = new BuildShipmentRequestAction(
-            app: $context->app,
-            cart: $cart,
-            destination: ShippingDestination::forInput($request['destination']),
-        )->execute();
-
-        $quotes = new GetShippingQuotesAction(
+        $quotes = new GetCartShippingQuotesAction(
             app: $context->app,
             company: $context->company,
             region: $context->region,
-            request: $shipmentRequest,
+            cart: $cart,
+            destination: ShippingDestination::forInput($request['destination']),
         )->execute();
 
         return array_map(

@@ -7,6 +7,7 @@ namespace Kanvas\Insurance\Actions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Insurance\Services\InsuranceCarnet;
+use Kanvas\Insurance\Services\InsuranceInstallments;
 use Kanvas\Insurance\Services\InsurancePolicyReminders;
 use Kanvas\Templates\Actions\CreateTemplateAction;
 use Kanvas\Templates\DataTransferObject\TemplateInput;
@@ -20,6 +21,10 @@ class SeedInsuranceTemplatesAction
         InsurancePolicyReminders::TEMPLATE => 'Tu póliza {% if daysLeft <= 0 %}vence hoy{% elseif daysLeft == 1 %}vence mañana{% else %}vence en {{ daysLeft }} días{% endif %}',
         InsurancePolicyReminders::PUSH_TITLE_TEMPLATE => null,
         InsurancePolicyReminders::PUSH_MESSAGE_TEMPLATE => null,
+        InsuranceInstallments::REMINDER_TEMPLATE => 'Tu cuota {% if daysUntilDue > 0 %}vence en {{ daysUntilDue }} días{% elseif daysUntilDue == 0 %}vence hoy{% else %}está vencida{% endif %}',
+        InsuranceInstallments::REMINDER_PUSH_TITLE_TEMPLATE => null,
+        InsuranceInstallments::REMINDER_PUSH_MESSAGE_TEMPLATE => null,
+        InsuranceInstallments::UNREPORTED_TEMPLATE => 'Cuota de seguro cobrada sin reportar a la aseguradora',
     ];
 
     public function __construct(

@@ -1,0 +1,1 @@
+Tu cuota {{ installmentNumber }} de {{ totalInstallments }} de la póliza {{ policyNumber }} {% if daysUntilDue > 0 %}vence en {{ daysUntilDue }} días{% elseif daysUntilDue == 0 %}vence hoy{% else %}está vencida{% endif %}: {{ amount }} {{ currency }}.
