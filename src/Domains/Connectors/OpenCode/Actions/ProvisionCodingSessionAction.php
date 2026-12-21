@@ -15,6 +15,7 @@ use Kanvas\Connectors\OpenCode\DataTransferObject\SessionAttachment;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Connectors\OpenCode\Runtime\CodingRuntimeDriverFactory;
 use Kanvas\Connectors\OpenCode\Services\CodingHostToolsService;
+use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
@@ -110,11 +111,13 @@ class ProvisionCodingSessionAction
             $runtime = $driver->ensure($agent, $client);
             $this->session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             $workspace = $this->prepareWorkspace($client, $workspaceRoot, $runtime->worktreeRoot);
+            $recipe = $this->recipe($client, $workspaceRoot);
             $this->writeRuntimeConfig(
                 client: $client,
                 workspace: $workspace,
                 hostTools: $hostTools,
                 browser: $browser,
+                recipe: $recipe,
             );
         } finally {
             $client->disconnect();
@@ -127,6 +130,24 @@ class ProvisionCodingSessionAction
         $this->session->session_data_path = $runtime->sessionDirectory($workspace);
 
         return $this->markStarting();
+    }
+
+    /**
+     * Read after the worktree is prepared, because that is what fetches the mirror the recipe is read from.
+     */
+    private function recipe(SshClient $client, string $workspaceRoot): CodingRecipe
+    {
+        if ($this->repository === null) {
+            return CodingRecipe::none();
+        }
+
+        $mirror = EnsureRepositoryMirrorAction::pathFor(
+            $workspaceRoot,
+            (int) $this->session->companies_id,
+            $this->repository->slug
+        );
+
+        return CodingRecipe::fromMirror($client, $mirror, $this->repository->baseBranch);
     }
 
     private function markStarting(): AgentTaskSession
@@ -187,7 +208,8 @@ class ProvisionCodingSessionAction
         SshClient $client,
         string $workspace,
         array $hostTools,
-        ?AgentBrowser $browser
+        ?AgentBrowser $browser,
+        CodingRecipe $recipe,
     ): void {
         if ($browser?->token !== null) {
             $this->writeBrowserToken($client, $browser);
@@ -200,6 +222,8 @@ class ProvisionCodingSessionAction
             hostTools: $hostTools,
             mcpServers: $browser !== null ? [AgentBrowser::SERVER_NAME => $browser->mcpServer($workspace)] : [],
             planOnly: $this->session->isPlanOnly(),
+            recipe: $recipe,
+            setup: $this->session->isSetup(),
         )->toJson();
 
         $client->writeFile($workspace . '/opencode.json', $config);
@@ -209,6 +233,7 @@ class ProvisionCodingSessionAction
             workspace: $workspace,
             hostTools: $hostTools,
             browser: $browser,
+            recipe: $recipe,
         );
         $this->writeAttachments($client, $workspace);
 
@@ -302,7 +327,8 @@ class ProvisionCodingSessionAction
         SshClient $client,
         string $workspace,
         array $hostTools,
-        ?AgentBrowser $browser
+        ?AgentBrowser $browser,
+        CodingRecipe $recipe,
     ): void {
         $agent = $this->session->agent;
 
@@ -318,6 +344,10 @@ class ProvisionCodingSessionAction
             simulatorName: CodingHostToolsService::simulatorNameFor($this->session),
             packagerPort: CodingHostToolsService::packagerPortFor($this->session),
             browser: $browser,
+            recipe: $recipe,
+            composeProject: $this->repository !== null && $this->session->agent !== null
+                ? CodingRecipe::composeProject($this->session->agent->getId(), (string) $this->session->repo_slug)
+                : null,
         );
 
         $client->exec('mkdir -p ' . escapeshellarg($workspace . '/.kanvas'), 30);
