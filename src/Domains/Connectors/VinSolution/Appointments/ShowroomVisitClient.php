@@ -11,7 +11,9 @@ use Kanvas\Event\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
 /**
  * The Showroom Visit Log behind VinConnect's CarDashboard, called the way its own page calls it. It
  * sits behind the page's session, not the bearer token the other CarDashboard APIs take: the session
- * cookies sign the call, and it refuses one that does not say it is an XMLHttpRequest.
+ * cookies sign the call, and it refuses one that does not say it is an XMLHttpRequest. It also wants
+ * one cookie more than the token page does: without `LogInId` in the stored session it answers a 500,
+ * "User not authorized".
  */
 class ShowroomVisitClient
 {
