@@ -53,6 +53,22 @@ final class PullLeadPayloadActionTest extends TestCase
         $this->assertSame(1, $this->adfAttempts($lead));
     }
 
+    public function testASoftDeletedOriginalStillCountsAsStored(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        LeadAttempt::create([
+            'companies_id' => $lead->companies_id,
+            'apps_id' => $lead->apps_id,
+            'leads_id' => $lead->getId(),
+            'source' => PullLeadPayloadAction::SOURCE,
+            'format' => LeadAttemptFormatEnum::ADF,
+            'processed' => 1,
+            'is_deleted' => 1,
+        ]);
+
+        $this->assertMakesNoCall($lead);
+    }
+
     public function testAnotherPullStoringItFirstIsNotAnError(): void
     {
         $lead = $this->makeVinSolutionMappedLead();

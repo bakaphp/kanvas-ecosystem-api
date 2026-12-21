@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Models;
 
+use Baka\Casts\Json;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Models\BaseModel;
@@ -31,8 +32,8 @@ class LeadAttempt extends BaseModel
     protected $table = 'leads_attempt';
     protected $guarded = [];
     protected $casts = [
-        'request' => 'array',
-        'header' => 'array',
+        'request' => Json::class,
+        'header' => Json::class,
         'format' => LeadAttemptFormatEnum::class,
     ];
 
