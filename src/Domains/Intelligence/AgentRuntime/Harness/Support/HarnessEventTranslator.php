@@ -22,12 +22,22 @@ final class HarnessEventTranslator
 
     private string $buffer = '';
 
-    /** @var array<string, string> call id => tool name */
-    private array $toolNames = [];
-
+    /**
+     * @param array<string, string> $toolNames call id => tool name, carried over when the events of one
+     *                                         run arrive in separate requests
+     */
     public function __construct(
         private readonly string $sessionId,
+        private array $toolNames = [],
     ) {
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function toolNames(): array
+    {
+        return $this->toolNames;
     }
 
     /**
@@ -60,7 +70,7 @@ final class HarnessEventTranslator
 
         $event = json_decode(trim(substr($line, 5)), true);
 
-        if (! is_array($event) || ($event['data']['sessionID'] ?? null) !== $this->sessionId) {
+        if (! is_array($event) || self::sessionOf((array) ($event['data'] ?? [])) !== $this->sessionId) {
             return null;
         }
 
@@ -75,8 +85,32 @@ final class HarnessEventTranslator
             ),
             'session.text.ended' => $this->note((string) ($data['text'] ?? '')),
             'session.execution.succeeded' => new HarnessActivity(HarnessActivity::DONE, 'Finished'),
+            'session.execution.failed', 'session.execution.interrupted' => new HarnessActivity(HarnessActivity::DONE, 'Stopped'),
+            // opencode 2.2 names a permission prompt and a question (a form) this way on its event bus.
+            'permission.asked', 'form.created' => new HarnessActivity(HarnessActivity::ATTENTION, 'Waiting for an answer'),
             default => null,
         };
+    }
+
+    /**
+     * A step event carries the session id at the top of `data`; a question names it one level down
+     * (`data.form.sessionID` on 2.2.5, captured live), and so may a permission request.
+     *
+     * @param array<string, mixed> $data
+     */
+    private static function sessionOf(array $data): ?string
+    {
+        if (is_string($data['sessionID'] ?? null)) {
+            return $data['sessionID'];
+        }
+
+        foreach ($data as $value) {
+            if (is_array($value) && is_string($value['sessionID'] ?? null)) {
+                return $value['sessionID'];
+            }
+        }
+
+        return null;
     }
 
     private function rememberTool(string $callId, string $name): null

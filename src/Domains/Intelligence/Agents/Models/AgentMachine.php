@@ -234,6 +234,23 @@ class AgentMachine extends BaseModel
             && Carbon::parse($this->last_ping_at)->gt(now()->subSeconds(90));
     }
 
+    /**
+     * Whether the machine's kanvas-agent reported a worker by that name (`shell`, `fs`, `events`): an
+     * older agent still connects, and a command it does not know would fail only when sent.
+     */
+    public function runnerSupports(string $worker): bool
+    {
+        foreach ((array) ($this->runner_capabilities['workers'] ?? []) as $reported) {
+            $available = is_array($reported) && ($reported['available'] ?? false) === true;
+
+            if ($available && ($reported['name'] ?? null) === $worker) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public function assertRunnerOnline(): void
     {
         if (! $this->isRunnerOnline()) {

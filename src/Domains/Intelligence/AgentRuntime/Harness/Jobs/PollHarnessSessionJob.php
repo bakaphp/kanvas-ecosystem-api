@@ -11,6 +11,7 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Number;
 use Kanvas\Approvals\Actions\CancelApprovalAction;
 use Kanvas\Approvals\Enums\ApprovalStatusEnum;
@@ -30,6 +31,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionCostService;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessSessionLock;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\RunningTurnStatus;
 use Throwable;
 
@@ -57,12 +59,34 @@ class PollHarnessSessionJob implements ShouldQueue
     private const int RESUME_GRACE_MINUTES = 2;
     private const int CHAT_STOP_GRACE_TICKS = 5;
 
+    private const int BUSY_RETRY_SECONDS = 5;
+
+    /** Events of one moment (a permission, then the turn's end) coalesce into one nudge. */
+    private const int NUDGE_DELAY_SECONDS = 2;
+    private const int NUDGE_RETRIES = 3;
+
+    /**
+     * @param bool $nudge one extra tick because the runtime just said something changed (a question,
+     *                    a permission, the end of the turn). It never schedules the next tick and never
+     *                    counts toward the time limit: the regular chain still owns both. On a nudge,
+     *                    `attempt` counts its retries while another tick holds the lock.
+     */
     public function __construct(
         public readonly Apps $app,
         public readonly int $sessionId,
         public readonly int $attempt = 1,
+        public readonly bool $nudge = false,
     ) {
         $this->onQueue('coding');
+    }
+
+    public static function nudge(Apps $app, int $sessionId): void
+    {
+        if (! Cache::add('harness-poll-nudge:' . $sessionId, true, self::NUDGE_DELAY_SECONDS)) {
+            return;
+        }
+
+        self::dispatch($app, $sessionId, nudge: true)->delay(now()->addSeconds(self::NUDGE_DELAY_SECONDS));
     }
 
     public function handle(): void
@@ -71,12 +95,43 @@ class PollHarnessSessionJob implements ShouldQueue
 
         $session = AgentTaskSession::findInApp($this->sessionId, $this->app);
 
-        if ($session === null || ! $session->isLive()) {
+        // A chat delivers its turn on an idle tick, and a nudge beside the chain would deliver it twice.
+        if ($session === null || ! $session->isLive() || ($this->nudge && $session->isChat())) {
             return;
         }
 
+        $lock = HarnessSessionLock::for($this->sessionId);
+
+        if (! $lock->get()) {
+            // The tick holding the lock may have read the runtime before the event a nudge is about.
+            if (! $this->nudge || $this->attempt < self::NUDGE_RETRIES) {
+                self::dispatch(
+                    $this->app,
+                    $this->sessionId,
+                    $this->attempt + ($this->nudge ? 1 : 0),
+                    $this->nudge
+                )->delay(now()->addSeconds(self::BUSY_RETRY_SECONDS));
+            }
+
+            return;
+        }
+
+        try {
+            // Another tick may have finished the session while this one waited for the lock.
+            if ($session->refresh()->isLive()) {
+                $this->tick($session);
+            }
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function tick(AgentTaskSession $session): void
+    {
         if ($session->harnessStatus() === HarnessStatusEnum::AWAITING_EXTENSION) {
-            $this->awaitExtension($session);
+            if (! $this->nudge) {
+                $this->awaitExtension($session);
+            }
 
             return;
         }
@@ -84,7 +139,9 @@ class PollHarnessSessionJob implements ShouldQueue
         try {
             $tick = HarnessFactory::forSession($session)->poll($session);
         } catch (Throwable $e) {
-            $this->handleUnreachable($session, $e);
+            if (! $this->nudge) {
+                $this->handleUnreachable($session, $e);
+            }
 
             return;
         }
@@ -119,7 +176,9 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status->isWaitingOnAHuman()) {
-            $this->pollAgain($session, $this->attempt);
+            if (! $this->nudge) {
+                $this->pollAgain($session, $this->attempt);
+            }
 
             return;
         }
@@ -138,6 +197,10 @@ class PollHarnessSessionJob implements ShouldQueue
             }
 
             new PostCodingChatProgressAction($session, $tick)->execute();
+        }
+
+        if ($this->nudge) {
+            return;
         }
 
         $maxMinutes = new SessionCostService()->maxActiveMinutesFor($session);
