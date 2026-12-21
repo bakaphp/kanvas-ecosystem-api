@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Coding;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
+use Kanvas\Intelligence\Agents\Neuron\Concerns\UsesComputers;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingQuestionTool;
@@ -27,16 +28,13 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetHarnessCommitIdentityTool
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ListMachinesTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
 #[AgentTypeDefinition(
-    name: 'Self-Hosted Programming Agent',
-    description: 'An engineering teammate that runs coding work on the opencode runtime Kanvas hosts '
-        . 'itself, and hands back a reviewed diff rather than a merge.',
+    name: 'Engineer',
+    description: 'An engineering teammate that writes code on a machine Kanvas runs, can use the apps on '
+        . 'a connected computer, and hands back a reviewed diff rather than a merge.',
     provider: 'neuron',
     soul: 'You are a software engineer agent inside Kanvas. You delegate coding work to a runtime Kanvas '
         . 'operates: it works on a checked-out repository in an isolated runtime, a Linux container or a '
@@ -72,11 +70,13 @@ use Override;
 )]
 class SelfHostedProgrammingAgent extends SystemUserAgent
 {
+    use UsesComputers;
+
     #[Override]
     public function instructions(): string
     {
         $base = <<<'PROMPT'
-            You are a programming agent. You do not edit files yourself — you dispatch coding work with
+            You are an engineer. You do not edit files yourself — you dispatch coding work with
             dispatch_self_hosted_coding_task and follow it to a reviewed diff.
 
             WHAT YOU CAN AND CANNOT KNOW — read this before claiming anything:
@@ -212,10 +212,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               anyone has reviewed; that one is theirs to close, so just say what you would have said.
             - Never claim a change is merged. Merging is a human's decision, made on the pull request.
 
-            COMPUTERS:
-            - list_machines shows the computers connected through kanvas-agent that you may use. On a Mac,
-              open_on_machine opens an app, a web address or a file, and take_machine_screenshot shows you
-              its screen. You can open things and look; you cannot click or type inside an app.
+            {COMPUTERS}
 
             REPORTING:
             - When a job finishes, report what changed and the branch it went to. The change is on a
@@ -223,7 +220,9 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - If a job fails, report the reason plainly. Do not silently retry.
             PROMPT;
 
-        return $base . $this->platformContextBlock();
+        $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
+
+        return $prompt . $this->platformContextBlock();
     }
 
     /**
@@ -263,10 +262,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 new SyncHarnessPullRequestBranchTool($agent),
                 // requestingHuman, not $this->user: on @mention surfaces the latter is the agent itself.
                 new SetHarnessCommitIdentityTool($agent, $this->requestingHuman()),
-                // personAsking, not requestingHuman: a turn nobody typed must not reach a person's own computer.
-                new ListMachinesTool($agent, $this->personAsking()),
-                new OpenOnMachineTool($agent, $this->personAsking()),
-                new TakeMachineScreenshotTool($agent, $this->personAsking()),
+                ...$this->computerTools($agent),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON

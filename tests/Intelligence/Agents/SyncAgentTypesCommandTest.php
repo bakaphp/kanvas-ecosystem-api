@@ -8,10 +8,12 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTypeDefinition;
 use Kanvas\Intelligence\Agents\Laravel\Inventory\AgentInventoryAssistance;
 use Kanvas\Intelligence\Agents\Laravel\KanvasGenericLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
 use Kanvas\Intelligence\Agents\Neuron\Commerce\CommerceAgent;
 use Kanvas\Intelligence\Agents\Neuron\CRM\SalesAgent;
 use Kanvas\Intelligence\Agents\Neuron\KanvasGenericNeuronAgent;
 use Kanvas\Intelligence\Agents\Services\AgentTypeDiscoveryService;
+use PHPUnit\Framework\Attributes\Group;
 use stdClass;
 use Tests\TestCase;
 
@@ -127,6 +129,24 @@ class SyncAgentTypesCommandTest extends TestCase
             $countAfterSecond,
             'Re-running the sync must not create duplicate agent type rows',
         );
+    }
+
+    #[Group('serial')]
+    public function testARenamedTypeRenamesItsExistingRow(): void
+    {
+        $this->artisan('kanvas:intelligence:sync-agent-types')->assertSuccessful();
+        $row = AgentType::query()
+            ->where('handler', SelfHostedProgrammingAgent::class)
+            ->where('apps_id', 0)
+            ->firstOrFail();
+        $row->name = 'Self-Hosted Programming Agent';
+        $row->saveOrFail();
+        $countBefore = $this->globalAgentTypeCount();
+
+        $this->artisan('kanvas:intelligence:sync-agent-types')->assertSuccessful();
+
+        $this->assertSame('Engineer', $row->fresh()->name);
+        $this->assertSame($countBefore, $this->globalAgentTypeCount());
     }
 
     private function globalAgentTypeCount(): int
