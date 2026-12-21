@@ -54,7 +54,7 @@ class PullAppointmentsAction
         $company = $this->lead->company;
 
         // Runs on every lead sync, so a company with no session stored is skipped without a log line.
-        if (Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value)) === null) {
+        if (! SessionTokenService::isStored($company)) {
             return $this->skipped(new ValidationException('The company has no VinSolutions session stored'));
         }
 
