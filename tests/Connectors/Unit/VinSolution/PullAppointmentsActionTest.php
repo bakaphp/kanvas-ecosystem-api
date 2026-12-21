@@ -210,6 +210,26 @@ final class PullAppointmentsActionTest extends TestCase
         $this->assertSame(1, $lead->events()->count());
     }
 
+    public function testAnAppointmentAlreadyMirroredHereKeepsFollowingTheCrmWhateverLeadItNames(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $mirrored = $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute()['900200300'];
+
+        $cancelled = ['status' => 'CANCELLED', 'lead' => ['id' => 700200111]] + self::ACTIVE_APPOINTMENT;
+        $this->action($lead, [$cancelled], strict: true)->execute();
+
+        $this->assertTrue($mirrored->fresh()->isCancelled());
+    }
+
+    public function testAnAppointmentWhoseLeadIdIsZeroNamesNoLeadAndIsMirrored(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+
+        $synced = $this->action($lead, [['lead' => ['id' => 0]] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertArrayHasKey('900200300', $synced);
+    }
+
     public function testReturnsEmptyAndNeverCallsTheApiWhenTheLeadIsNotFullyMapped(): void
     {
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(contactId: null));

@@ -15,11 +15,13 @@ class AppointmentClient extends SessionTokenClient
 {
     private const APPOINTMENT_URL = 'https://sales.vinsolutions.com/vin.api.crm.appointment/Sales';
     private const MEDIA_TYPE = 'application/vnd.coxauto.v2+json';
+    private const PAGE_SIZE = 50;
+    private const MAX_PAGES = 10;
 
     /**
      * No UserId on purpose: with one, only the appointments held under that rep come back, and a dealer
      * whose BDC books for its salespeople holds almost none under the lead's own rep. The list is then
-     * the customer's, across every lead they have had. limit is the literal "(page,size)" string.
+     * the customer's, across every lead they have had, so it is read to its last page.
      * Items read back under other names than the create payload: startTimeUtc/endTimeUtc, status
      * ACTIVE|CANCELLED|COMPLETED|MISSED, purpose "SALES_APPOINTMENT", lead.id.
      *
@@ -29,9 +31,44 @@ class AppointmentClient extends SessionTokenClient
         string $accessToken,
         int $dealerId,
         int $customerId,
-        int $pageNumber = 1,
-        int $pageSize = 50,
         bool $failIfUnreadable = false,
+    ): array {
+        $items = [];
+
+        for ($page = 1; $page <= self::MAX_PAGES; $page++) {
+            $pageItems = $this->page(
+                $accessToken,
+                $dealerId,
+                $customerId,
+                $page,
+                $failIfUnreadable
+            );
+            $items = [...$items, ...$pageItems];
+
+            if (count($pageItems) < self::PAGE_SIZE) {
+                return $items;
+            }
+        }
+
+        // A caller deciding no-shows cannot take a list that stopped short for the whole one.
+        if ($failIfUnreadable) {
+            throw new ValidationException('VinSolutions appointment list is longer than ' . count($items));
+        }
+
+        return $items;
+    }
+
+    /**
+     * limit is the literal "(page,size)" string.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function page(
+        string $accessToken,
+        int $dealerId,
+        int $customerId,
+        int $page,
+        bool $failIfUnreadable
     ): array {
         $response = $this->client->get(
             self::APPOINTMENT_URL,
@@ -40,7 +77,7 @@ class AppointmentClient extends SessionTokenClient
                 'query' => [
                     'dealerId' => $dealerId,
                     'CustomerId' => $customerId,
-                    'limit' => '(' . $pageNumber . ',' . $pageSize . ')',
+                    'limit' => '(' . $page . ',' . self::PAGE_SIZE . ')',
                 ],
             ]
         );
@@ -49,11 +86,6 @@ class AppointmentClient extends SessionTokenClient
         $items = is_array($data) ? ($data['items'] ?? null) : null;
 
         if (is_array($items)) {
-            // A full page may be a cut list, and the lead's appointment could be on the next one.
-            if ($failIfUnreadable && count($items) >= $pageSize) {
-                throw new ValidationException('VinSolutions appointment list does not fit in one page');
-            }
-
             return $items;
         }
 

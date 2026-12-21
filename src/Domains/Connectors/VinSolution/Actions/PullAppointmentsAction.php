@@ -87,8 +87,6 @@ class PullAppointmentsAction
             return $this->skipped($e);
         }
 
-        $items = array_filter($items, fn (mixed $item): bool => $this->isOfThisLead($item, $context->leadId));
-
         if ($items === []) {
             return [];
         }
@@ -100,6 +98,12 @@ class PullAppointmentsAction
 
         foreach ($items as $item) {
             $id = (string) ($item['id'] ?? '');
+
+            // An appointment of another of the customer's leads is followed only where it is already
+            // mirrored: it is never created or taken as a booking of this lead.
+            if (! $this->isOfThisLead($item, $context->leadId) && ($id === '' || $this->findEvent($id) === null)) {
+                continue;
+            }
 
             // A cancellation needs no start time to be applied.
             if ($id === '' || (! $this->isCancelled($item) && empty($item['startTimeUtc']))) {
@@ -167,13 +171,14 @@ class PullAppointmentsAction
     }
 
     /**
-     * A returning customer's list carries the appointments of their earlier leads too.
+     * A returning customer's list carries the appointments of their earlier leads too. One that names
+     * no lead is the customer's, so it is this lead's as much as any.
      */
     private function isOfThisLead(mixed $item, string $leadId): bool
     {
         $itemLeadId = is_array($item) ? ($item['lead']['id'] ?? null) : null;
 
-        return $itemLeadId === null || (string) $itemLeadId === $leadId;
+        return empty($itemLeadId) || (string) $itemLeadId === $leadId;
     }
 
     private function isCancelled(mixed $item): bool

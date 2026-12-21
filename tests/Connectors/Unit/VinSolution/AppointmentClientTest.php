@@ -93,18 +93,23 @@ final class AppointmentClientTest extends TestCase
         );
     }
 
-    public function testAFullPageIsNotTakenForTheWholeListWhenTheCallerDecidesFromIt(): void
+    public function testReadsALongListToItsLastPage(): void
     {
-        $page = json_encode(['items' => [['id' => 900200300], ['id' => 900200301]]]);
-        $client = $this->clientReturning(new Response(200, [], $page), new Response(200, [], $page));
+        $client = $this->clientReturning($this->pageOf(50), $this->pageOf(1));
 
-        $unchecked = $client->listAppointments(
-            'token',
-            1,
-            3,
-            pageSize: 2
-        );
-        $this->assertCount(2, $unchecked);
+        $items = $client->listAppointments('token', 1, 3);
+
+        $this->assertCount(51, $items);
+        parse_str($this->recorded[1]['request']->getUri()->getQuery(), $query);
+        $this->assertSame('(2,50)', $query['limit']);
+    }
+
+    public function testAListThatNeverEndsIsRefusedOnlyWhenTheCallerDecidesFromIt(): void
+    {
+        $fullPages = array_map(fn (): Response => $this->pageOf(50), range(1, 20));
+        $client = $this->clientReturning(...$fullPages);
+
+        $this->assertCount(500, $client->listAppointments('token', 1, 3));
 
         $this->expectException(ValidationException::class);
 
@@ -112,7 +117,6 @@ final class AppointmentClientTest extends TestCase
             'token',
             1,
             3,
-            pageSize: 2,
             failIfUnreadable: true
         );
     }
@@ -155,6 +159,13 @@ final class AppointmentClientTest extends TestCase
             customerId: '800200300',
             assignedUserId: '60020',
         );
+    }
+
+    private function pageOf(int $appointments): Response
+    {
+        return new Response(200, [], json_encode([
+            'items' => array_fill(0, $appointments, ['id' => 900200300, 'status' => 'ACTIVE']),
+        ]));
     }
 
     private function clientReturning(Response ...$responses): AppointmentClient
