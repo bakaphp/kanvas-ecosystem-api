@@ -118,6 +118,25 @@ class Client
         return $this->post("/contact/{$identifier}/conversation/status", $data);
     }
 
+    /**
+     * @param int $channelId an email channel of the workspace; a new contact has no last channel to fall back on
+     */
+    public function sendEmail(
+        string $identifier,
+        int $channelId,
+        string $subject,
+        string $text
+    ): array {
+        return $this->post("/contact/{$identifier}/message", [
+            'channelId' => $channelId,
+            'message' => [
+                'type' => 'email',
+                'subject' => $subject,
+                'text' => $text,
+            ],
+        ]);
+    }
+
     public function createOrUpdateContact(string $identifier, array $data): array
     {
         return $this->post("/contact/create_or_update/{$identifier}", $data);
