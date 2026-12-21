@@ -91,7 +91,9 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   itself (`view-invoice`, `view-quote`, `sign-sow`; aliases `scribe_invoice` / `scribe_quote`), through
   `SendInvoiceAction` / `SendQuoteAction(deliverTo:)` → `SendDocumentEngagementAction`, whose engagement
   step is `OpenDocumentEngagementAction` — the same one `get_document_link` uses, so a hand-shared link and
-  a later send are one engagement. Recipients come from `BillingContactResolverService` (named person →
+  a later send are one engagement. A draft quote has no engagement and no customer page: `get_document_link`
+  answers one with its quote and SOW PDFs (`DocumentFilesService::forDraftReview`), for the person who approves
+  it before it is sent. Recipients come from `BillingContactResolverService` (named person →
   quote contact → every person linked to the customer with the `billing-contact` people tag → billing
   email); naming a person tags and links them. Never the old `billing_contact_people_id` custom field
   (`scribe:migrate-billing-contacts` moved it once). An agent reaches a customer with an invoice, quote or SOW only
@@ -212,8 +214,14 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   draft → pending_approval/approved → sent → partially_received → received, cancelled only before goods arrive) and a
   number from its own `purchase_order` sequence (`PO-` prefix). `Create/Update/CancelPurchaseOrderAction` only touch
   orders where `isIssuedByCompany()`; editing is draft-only and writes only the fields it was sent (the DTO's
-  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. The AP agent drives them
-  with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
+  `changed`), so a notes-only edit never rewrites lines; lines, when sent, replace the lines as a whole. An order can
+  be bought for a customer sale: `sales_order_id` on create, or on an edit while the draft has no sale yet; once set
+  it is never changed or cleared. Only an open sale is bought for (`SalesOrderStatusEnum::canBeBoughtFor()`:
+  received, confirmed or accepted; a returned one waits for Commercial), on create, when a sale is attached and
+  whenever an edit replaces the lines of an order that has a sale; each of those re-reads the sale under its own row lock, so a cancellation that committed meanwhile is refused. Removing or replacing a sale's lines is refused while a purchase order that is not cancelled buys for one of them (`PurchaseOrderLine::assertSaleLinesFree()`, called from the sales order edit and the customer PO review's remove and drop). Per line, `sales_order_line_id` must be a line of
+  that sale. One sale can have several orders, for example one per vendor (`SalesOrder::purchaseOrders()`). Known
+  gap: nothing adds up what the orders together buy against what a sale line asks for, so they can order more than
+  the sale. The AP agent drives them with `create_purchase_order`, `update_purchase_order` and `cancel_purchase_order`; GraphQL is
   `createScribePurchaseOrder`, `updateScribePurchaseOrder` and `cancelScribePurchaseOrder`. Approval runs on the
   generic approvals engine: `SubmitPurchaseOrderForApprovalAction` opens an `approve_purchase_order` request with the
   vendor's approvers (it refuses when the company has no policy, which `SeedScribeApprovalPoliciesAction` now seeds
@@ -230,15 +238,15 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   `rejectScribePurchaseOrder`, `sendScribePurchaseOrder` and `generateScribePurchaseOrderPdf`. Receiving:
   `ReceivePurchaseOrderAction` records what arrived per order line on a `GR-` receipt (its own `goods_receipt`
   sequence), keeps each line's received and open quantities, and moves a sent order to partially received and then
-  received; more than the open quantity is refused, within the company setting
-  `scribe-po-over-receipt-tolerance-percent` when it has one. A receipt also keeps who took the goods in
+  received; more than the open quantity is refused, within the company's
+  over-receipt tolerance. A receipt also keeps who took the goods in
   (`received_by`, a name, not a user: `users_id` is whoever recorded it) and, per line, what was open before
   (`expected_qty`, so `difference_qty` is negative for a short delivery and positive for an over-receipt), how much
   arrived damaged (`damaged_qty`, never above the quantity) and a note. The signed receipt is a Filesystem file on the
   receipt, listed by `scribePurchaseOrderReceipts`. `PurchaseOrderMatchService` is the three-way match of a
   vendor bill with the order and what was received: same vendor and currency, every bill line on the order (paired by
   SKU, else description), none billing more than was received, and unit prices within
-  `scribe-po-price-tolerance-percent`. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
+  the company's price tolerance. Both tolerances live on the company's purchase order policy (`PurchaseOrderPolicy`, setting `scribe_purchase_order_policy`, 0 = none; a company that never set the policy falls back to the old `scribe-po-over-receipt-tolerance-percent` / `scribe-po-price-tolerance-percent` settings), read with `PurchaseOrderPolicy::forCompany()` and changed by `configureScribePurchaseOrderPolicy` (admin only; a field left out keeps its value); `scribePurchaseOrderPolicy` reads it. New purchasing rules join this policy section by section. It lists every discrepancy; `LinkBillToPurchaseOrderAction` links the bill
   (`bills.purchase_order_id`) only on a clean match, and a bill created or edited with `purchase_order_id` keeps the link only while it still matches (`KeepsPurchaseOrderLinkMatched`: a link that does not match is dropped with a staff note, an ERP-mirrored order keeps its link). One product on several order lines is matched as one quantity, grouped by the order line's own SKU (else description) so a bill naming it both ways draws on the same receipts, and units are billed at a price only as far as units arrived at that price, each received unit counted once even when the price tolerance lets two billed prices agree with it (billed units are placed cheapest first on the cheapest receipts their price agrees with). Quantities and prices are compared as exact decimals (`Baka\Support\Money::of()`), never as floats with an epsilon. What the other bills linked to the order already bill counts against what was received, so
   the same goods are not billed twice. Receiving and linking run under the order's row lock. The AP agent holds
   `receive_purchase_order` only while a person is asking: a receipt is what a bill is matched against, so a vendor's
@@ -313,6 +321,8 @@ These are the rules that keep the books coherent. Read §7 of the plan doc for t
   keeping their share, the history in `metadata.line_changes`. What is done with the result stays per document:
   `AdjustQuoteLinesAction` never rewrites a quote, it builds the next revision (`CreateQuoteRevisionAction`,
   `QuoteData::forRevision()`); `AdjustInvoiceLinesAction` rewrites a draft in place (`InvoiceData::forUpdate()`).
+  The AR agent's `revise_quote` runs the same two quote actions (lines, then notes) and reports what the SOW the
+  revision carried over no longer covers (`SowConsistencyService`), since nothing checks it again before a send.
   A customer PO's lines follow other rules (the price list decides) and keep `AdjustCustomerPoLinesAction`. A draft's
   notes are set alone with `UpdateQuoteNotesAction` / `UpdateInvoiceNotesAction` (`Concerns\SetsDocumentNotes`): the
   invoice one rewrites no line and leaves a pending approval alone, since a note is not what an approver signs off. A tax rate is read as it is stored: 18 and 0.18 both mean 18%.

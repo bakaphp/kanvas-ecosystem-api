@@ -21,7 +21,9 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Event\Events\Concerns\HasEventResources;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Factories\DealFactory;
 use Kanvas\Guild\Deals\Observers\DealObserver;
@@ -67,6 +69,7 @@ use Override;
 class Deal extends BaseModel implements ProvidesAgentContext
 {
     use HasAdminLink;
+    use HasDefaultChannel;
     use UuidTrait;
     use HasTagsTrait;
     use CanUseWorkflow;
@@ -78,6 +81,7 @@ class Deal extends BaseModel implements ProvidesAgentContext
     use HasEventResources;
     use EmitsLedgerEventsForEntity;
     use TracksClosedAt;
+    use TracksLastActivity;
 
     protected $observables = [
         'softDeleting',
@@ -166,8 +170,10 @@ class Deal extends BaseModel implements ProvidesAgentContext
         );
     }
 
-    public function scopeHasOpenDealStatus(EloquentBuilder $query, CompanyInterface|CompanyScope|null $company = null): EloquentBuilder
-    {
+    public function scopeHasOpenDealStatus(
+        EloquentBuilder $query,
+        CompanyInterface|CompanyScope|null $company = null
+    ): EloquentBuilder {
         return Lead::constrainOpenStatus(
             $query,
             'status_id',
@@ -176,8 +182,10 @@ class Deal extends BaseModel implements ProvidesAgentContext
         );
     }
 
-    public function scopeHasClosedDealStatus(EloquentBuilder $query, CompanyInterface|CompanyScope|null $company = null): EloquentBuilder
-    {
+    public function scopeHasClosedDealStatus(
+        EloquentBuilder $query,
+        CompanyInterface|CompanyScope|null $company = null
+    ): EloquentBuilder {
         return Lead::constrainOpenStatus(
             $query,
             'status_id',
@@ -186,8 +194,11 @@ class Deal extends BaseModel implements ProvidesAgentContext
         );
     }
 
-    public function scopeHavingDealState(EloquentBuilder $query, string $state, CompanyInterface|CompanyScope|null $company = null): EloquentBuilder
-    {
+    public function scopeHavingDealState(
+        EloquentBuilder $query,
+        string $state,
+        CompanyInterface|CompanyScope|null $company = null
+    ): EloquentBuilder {
         return match ($state) {
             'closed' => $query->hasClosedDealStatus($company),
             'all' => $query,

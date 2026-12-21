@@ -1288,11 +1288,12 @@ final class RespondToInboundMessageActionTest extends TestCase
             ->get();
     }
 
+    /** The message as written: a Bedrock agent's question also carries a <turn-context> block after it. */
     private function lastPrompt(): string
     {
         $turns = FakeNeuronProvider::$lastMessages;
 
-        return (string) end($turns)->getContent();
+        return (string) end($turns)->getContentBlocks()[0]->getContent();
     }
 
     private function attachPhoto(Message $message, string $name): void

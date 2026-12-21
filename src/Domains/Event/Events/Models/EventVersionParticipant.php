@@ -13,11 +13,12 @@ use Kanvas\Event\Events\Observers\EventVersionParticipantObserver;
 use Kanvas\Event\Models\BaseModel;
 use Kanvas\Event\Participants\Models\Participant;
 use Kanvas\Event\Participants\Models\ParticipantType;
+use Kanvas\Event\Programs\Observers\ProgramProgressSourceObserver;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
 
-#[ObservedBy([EventVersionParticipantObserver::class])]
+#[ObservedBy([EventVersionParticipantObserver::class, ProgramProgressSourceObserver::class])]
 class EventVersionParticipant extends BaseModel
 {
     use NoAppRelationshipTrait;

@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Enums\AgentEnum;
 use Kanvas\Intelligence\FollowUp\Models\FollowUpLog;
 use Kanvas\Intelligence\Sessions\Actions\CreateContentSessionAction;
@@ -27,7 +28,6 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Users\Models\Users;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Exceptions\FailoverableException;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 
@@ -44,19 +44,6 @@ class CreateMessageFollowUpAction
     protected ?Message $createdMessage = null;
 
     private const int MAX_RETRY_ATTEMPTS = 3;
-
-    private const string PRIMARY_MODEL = 'gemini-3.8-flash';
-
-    /**
-     * Fallback legs in preference order. The chain must cross providers: laravel/ai keys the list
-     * by provider, so two Gemini entries collapse into one and a "try a sibling model" leg is not
-     * expressible. Each entry names its own model because the `model:` argument is ignored as soon
-     * as `provider` is an array.
-     */
-    private const array FALLBACK_MODELS = [
-        Lab::OpenAI->value => 'gpt-4o',
-        Lab::Anthropic->value => 'claude-sonnet-4',
-    ];
 
     public function __construct(
         protected ModelsLead $lead,
@@ -326,27 +313,6 @@ class CreateMessageFollowUpAction
             . "\n\nYour new message MUST be meaningfully different from every message above — a different angle, wording, and call to action. A greeting-only variation of a previous message is NOT acceptable.";
     }
 
-    /**
-     * @return array<string, string>
-     */
-    private static function providerFailoverChain(): array
-    {
-        $chain = [Lab::Gemini->value => self::PRIMARY_MODEL];
-
-        // Only advertise a leg we can actually authenticate against. An unconfigured key throws a
-        // credential error that laravel/ai does not treat as failoverable, which would replace a
-        // recoverable overload with a hard stop.
-        foreach (self::FALLBACK_MODELS as $provider => $model) {
-            if (! empty(config("ai.providers.{$provider}.key"))) {
-                $chain[$provider] = $model;
-
-                break;
-            }
-        }
-
-        return $chain;
-    }
-
     private function generateResponseWithRetry(string $prompt): array
     {
         $lastFailover = null;
@@ -361,7 +327,7 @@ class CreateMessageFollowUpAction
                     ],
                 )->prompt(
                     $prompt,
-                    provider: self::providerFailoverChain(),
+                    provider: AgentProviderService::llm($this->agent)->providers(),
                     timeout: 220,
                 );
             } catch (FailoverableException $e) {

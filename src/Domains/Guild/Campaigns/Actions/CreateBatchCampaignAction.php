@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Campaigns\Actions;
 
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -13,6 +14,7 @@ use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Users\Models\Users;
+use Throwable;
 
 /**
  * Persists a batch campaign and its (already-vetted) recipients, then dispatches the fan-out job —
@@ -83,9 +85,17 @@ class CreateBatchCampaignAction
         });
 
         // Dispatch after commit so the worker never races an uncommitted campaign.
-        $job = ProcessLeadCampaignJob::dispatch($this->app, $campaign);
+        $job = new ProcessLeadCampaignJob($this->app, $campaign);
         if ($this->scheduledAt !== null) {
             $job->delay($this->scheduledAt);
+        }
+
+        try {
+            Bus::dispatch($job);
+        } catch (Throwable $e) {
+            $campaign->failPendingRecipients('not_queued');
+
+            throw $e;
         }
 
         return $campaign;

@@ -12,6 +12,7 @@ use Kanvas\Communication\Messages\DataTransferObject\DeliveryRoute;
 use Kanvas\Communication\Messages\DataTransferObject\Operation;
 use Kanvas\Communication\Messages\DataTransferObject\Recipient;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Enums\OperationKindEnum;
 use Kanvas\Communication\Messages\Jobs\DispatchDeliveryJob;
@@ -20,6 +21,7 @@ use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Communication\Support\EligibilityResolver;
 use Kanvas\Communication\Support\TransportManager;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Social\Messages\Models\Message;
 use LogicException;
 
@@ -47,7 +49,8 @@ final class SendMessageAction
         private readonly bool $sync = false,
         private readonly ?Message $filedAs = null,
         private readonly bool $fileMessage = true,
-        private readonly bool $honorsConsent = true
+        private readonly bool $honorsConsent = true,
+        private readonly ?Tracking $tracking = null
     ) {
         // Neither is recorded on the request, so a queued delivery could not know.
         if ((! $fileMessage || ! $honorsConsent) && ! $sync) {
@@ -66,6 +69,7 @@ final class SendMessageAction
         try {
             $request = DB::connection('workflow')->transaction(function (): Request {
                 $request = $this->createRequest();
+                $this->recordOrganizations($request);
 
                 foreach ($this->routes as $route) {
                     $this->createDelivery($request, $route);
@@ -110,6 +114,8 @@ final class SendMessageAction
 
     private function createRequest(): Request
     {
+        $campaignRecipientId = $this->tracking?->campaignRecipientId ?? $this->content->email?->campaignRecipientId;
+
         return Request::create([
             'apps_id' => $this->app->getId(),
             'companies_id' => $this->company->getId(),
@@ -123,15 +129,62 @@ final class SendMessageAction
             'tag' => $this->tag,
             'reply_to_message_id' => $this->replyTo?->getId(),
             'filed_message_id' => $this->filedAs?->getId(),
-            'campaign_recipient_id' => $this->content->email?->campaignRecipientId,
+            'campaign_recipient_id' => $campaignRecipientId,
+            'leads_id' => $this->tracking?->leadId ?? $this->content->email?->leadId,
+            'lead_campaigns_id' => $campaignRecipientId !== null ? $this->campaignOf($campaignRecipientId) : null,
+            'entity_type' => $this->tracking?->entity?->getMorphClass(),
+            'entity_id' => $this->tracking?->entity?->getKey(),
+            'organizations_recorded_at' => now(),
         ]);
+    }
+
+    private function campaignOf(int $campaignRecipientId): ?int
+    {
+        $campaignId = CampaignRecipient::query()
+            ->whereKey($campaignRecipientId)
+            ->fromApp($this->app)
+            ->fromCompany($this->company->getId())
+            ->value('lead_campaigns_id');
+
+        return $campaignId !== null ? (int) $campaignId : null;
+    }
+
+    /**
+     * The organizations the person belongs to now, so a report on an organization's sends does not
+     * change when someone joins or leaves it later.
+     */
+    private function recordOrganizations(Request $request): void
+    {
+        $organizationIds = $this->recipient->people?->organizations()
+            ->fromApp($this->app)
+            ->fromCompany($this->company->getId())
+            ->notDeleted()
+            ->pluck('organizations.id')
+            ->all() ?? [];
+
+        if ($organizationIds === []) {
+            return;
+        }
+
+        $now = now();
+
+        DB::connection('workflow')->table('communication_request_organizations')->insert(array_map(
+            fn (int $organizationId): array => [
+                'apps_id' => $request->apps_id,
+                'companies_id' => $request->companies_id,
+                'request_id' => $request->getId(),
+                'organizations_id' => $organizationId,
+                'created_at' => $now,
+            ],
+            array_values(array_unique(array_map('intval', $organizationIds)))
+        ));
     }
 
     private function createDelivery(Request $request, DeliveryRoute $route): Delivery
     {
         $connection = $route->connection;
 
-        $delivery = Delivery::create([
+        $delivery = new Delivery([
             'apps_id' => $request->apps_id,
             'companies_id' => $request->companies_id,
             'request_id' => $request->getId(),
@@ -146,6 +199,9 @@ final class SendMessageAction
             'activation_version' => $connection?->activation_version ?? 0,
             'last_event_at' => now(),
         ]);
+        // Its save counts it in the daily totals under the request's campaign.
+        $delivery->setRelation('request', $request);
+        $delivery->saveOrFail();
 
         $unavailable = $connection?->unavailableReason();
 

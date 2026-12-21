@@ -30,7 +30,7 @@ use Throwable;
  * Reports the checks alongside the comments deliberately. Given only the comments, an agent will
  * cheerfully address the feedback on a branch whose tests are red and call it done.
  */
-#[AgentTool(name: 'Read Coding Pull Request Feedback', category: 'coding')]
+#[AgentTool(name: 'Read Coding Pull Request Feedback', category: 'coding', readOnly: true)]
 class ReadHarnessPullRequestFeedbackTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

@@ -14,6 +14,7 @@ use Kanvas\Users\Models\Users;
 use NeuronAI\Exceptions\InvalidToolInput;
 use NeuronAI\Exceptions\MissingCallbackParameter;
 use NeuronAI\Tools\Tool as NeuronTool;
+use NeuronAI\Tools\ToolOutput;
 use ReflectionClass;
 use Throwable;
 
@@ -72,6 +73,13 @@ class RunVoiceAgentToolAction
 
         // Tools setResult(json_encode($array)); decode so the runtime gets structure.
         $result = $handler->getResult();
+        if ($result instanceof ToolOutput) {
+            // Neuron answers a missing or mistyped argument with an error output, not an exception.
+            if ($result->isError()) {
+                return ['status' => 'error', 'reason' => 'invalid_request', 'message' => (string) $result];
+            }
+            $result = (string) $result;
+        }
         $decoded = json_decode($result, true);
 
         return json_last_error() === JSON_ERROR_NONE ? $decoded : $result;
@@ -101,23 +109,9 @@ class RunVoiceAgentToolAction
         }
     }
 
-    /**
-     * The one active company user whose phone the inbound call comes from, on an agent that
-     * recognizes staff by phone; null otherwise.
-     */
     private function staffCaller(): ?Users
     {
-        $company = $this->agent->company;
-        if (
-            $company === null
-            || ! $this->agent->recognizesStaffByPhone()
-            || $this->callDirection !== 'inbound'
-            || $this->callerNumber === null
-        ) {
-            return null;
-        }
-
-        return VoiceCallerLookupService::companyUser($this->agent->app, $company, $this->callerNumber);
+        return VoiceCallerLookupService::staffCaller($this->agent, $this->callDirection, $this->callerNumber);
     }
 
     /**

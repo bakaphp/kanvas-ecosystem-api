@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Scribe\Delivery\Services;
 
 use Baka\Support\Str;
+use Illuminate\Database\Eloquent\Model;
 use Kanvas\Communication\Communication;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Customers\Actions\Communication\SendMessageToPeopleAction;
@@ -79,7 +81,8 @@ class DocumentLinkSenderService
         string $body,
         string $subject,
         array $files = [],
-        ?Agent $agent = null
+        ?Agent $agent = null,
+        ?Model $document = null
     ): Message {
         $urls = array_values(array_filter(array_map(static fn (Filesystem $file): ?string => $file->url, $files)));
 
@@ -91,6 +94,7 @@ class DocumentLinkSenderService
             attachmentUrls: $urls,
             fromAgent: $agent,
             emailTemplate: ScribeEmailTemplateEnum::DOCUMENT_DELIVERY->value,
+            tracking: $document !== null ? new Tracking(entity: $document) : null,
         );
 
         return new PersistOutboundMessageAction(

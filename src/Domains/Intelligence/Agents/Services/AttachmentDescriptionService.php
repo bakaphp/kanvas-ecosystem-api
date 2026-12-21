@@ -9,6 +9,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Filesystem\Services\FileColumnReader;
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
+use Kanvas\Intelligence\Agents\Actions\Chat\RunNeuronChatAction;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Helpers\AttachmentPromptBuilder;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -21,6 +22,7 @@ use NeuronAI\Chat\Messages\ContentBlocks\ContentBlockInterface;
 use NeuronAI\Chat\Messages\ContentBlocks\FileContent;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
+use NeuronAI\Chat\Messages\Message;
 use NeuronAI\Chat\Messages\UserMessage;
 use NeuronAI\Providers\AIProviderInterface;
 use NeuronAI\Providers\AWS\BedrockRuntime;
@@ -398,29 +400,60 @@ class AttachmentDescriptionService
         return trim($this->ask($binary, $mimeType));
     }
 
+    /**
+     * Every word of a document the text extractor found nothing in (a scan), for a tool that hands
+     * back the content itself rather than a memory of it. Empty when the model could not read it.
+     *
+     * A long scan can outrun the model's output limit; the pages it did write are still worth having,
+     * so they are kept and marked, never passed off as the whole document.
+     */
+    public function transcribeDocument(string $binary, string $mimeType): string
+    {
+        $reply = $this->reply(
+            $binary,
+            $mimeType,
+            'Transcribe all the text in this document, page by page, in reading order. Start each page with '
+                . '"# Page N". Write tables as rows with tab-separated cells. Do not summarize, translate or '
+                . 'correct anything. Output only the transcription.'
+        );
+        $text = trim((string) ($reply?->getContent() ?? ''));
+        $stopReason = strtolower((string) $reply?->getMetadata('stop_reason'));
+
+        if ($text !== '' && in_array($stopReason, RunNeuronChatAction::OUTPUT_LIMIT_STOP_REASONS, true)) {
+            return $text . "\n… [truncated: the model stopped before the end of the document]";
+        }
+
+        return $text;
+    }
+
     private function ask(string $binary, string $mimeType): string
+    {
+        return (string) ($this->reply($binary, $mimeType)?->getContent() ?? '');
+    }
+
+    private function reply(string $binary, string $mimeType, ?string $prompt = null): ?Message
     {
         try {
             $block = self::contentBlockFor($binary, $mimeType, allowStructuredText: $this->allowStructuredText);
 
             if ($block === null) {
-                return '';
+                return null;
             }
 
             $provider = $this->providerFor($mimeType);
 
             if ($provider === null) {
-                return '';
+                return null;
             }
 
-            $message = new UserMessage($this->promptFor($mimeType));
+            $message = new UserMessage($prompt ?? $this->promptFor($mimeType));
             $message->addContent($block);
 
-            return (string) ($provider->chat($message)->message()->getContent() ?? '');
+            return $provider->chat($message)->message();
         } catch (Throwable $e) {
             report($e);
 
-            return '';
+            return null;
         }
     }
 

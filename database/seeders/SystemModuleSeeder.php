@@ -6,6 +6,7 @@ use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Inventory\Products\Actions\EnableProductImportModuleAction;
 use Kanvas\Inventory\Products\Models\Products;
 
 class SystemModuleSeeder extends Seeder
@@ -235,5 +236,8 @@ class SystemModuleSeeder extends Seeder
                 'mobile_tab_index' => '0',
             ]
         );
+
+        // After the insert above, so the app's first module keeps id 1 on a fresh install.
+        new EnableProductImportModuleAction()->execute();
     }
 }

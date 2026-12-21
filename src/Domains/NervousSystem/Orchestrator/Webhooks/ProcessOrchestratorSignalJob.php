@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Kanvas\Intelligence\Agents\Actions\RequestAgentApprovalAction;
+use Kanvas\Intelligence\Agents\Exceptions\StructuredReadCutOffException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Ledger\Actions\AppendEventAction;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
@@ -36,6 +37,7 @@ use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Override;
+use Symfony\Component\HttpFoundation\HeaderBag;
 use Throwable;
 
 /**
@@ -69,7 +71,8 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     #[Override]
     public static function authenticateRequest(Request $request, ReceiverWebhook $receiver): bool
     {
-        $source = self::configuredSource((array) ($receiver->configuration ?? []));
+        $configured = self::configuredSource((array) ($receiver->configuration ?? []));
+        $source = SignalSourceEnum::forHeaders($request->headers, $configured);
 
         // A receiver with no valid source is reported by execute(), not refused here.
         return $source === null || $source->adapter()->authenticate($request, $receiver->company);
@@ -85,12 +88,15 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         /** @var array<string, mixed> $config */
         $config = $this->receiver->configuration ?? [];
 
-        $source = self::configuredSource($config);
-        if ($source === null) {
+        $configured = self::configuredSource($config);
+        if ($configured === null) {
             return ['status' => 'error', 'reason' => 'receiver has no valid signal_source'];
         }
 
-        $signal = SignalSourceEnum::parseWithFallback($payload, $source);
+        $headers = new HeaderBag((array) ($this->webhookRequest->headers ?? []));
+        $source = SignalSourceEnum::forHeaders($headers, $configured);
+
+        $signal = SignalSourceEnum::parseWithFallback($payload, $source, $this->receiver->company);
         if ($signal === null) {
             return ['status' => 'ignored', 'reason' => 'empty content'];
         }
@@ -107,7 +113,22 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
         }
 
         // Split multi-topic signals so each project receives only its relevant segments.
-        $segments = new SegmentSignalAction($signal)->execute();
+        try {
+            $segments = new SegmentSignalAction($signal, $this->receiver->app)->execute();
+        } catch (StructuredReadCutOffException $e) {
+            // A partial segment list would drop topics, so the signal goes whole; the event says its
+            // topics were not routed one by one.
+            $this->emit(
+                eventType: 'orchestrator.signal.segmentation_cut_off',
+                signal: $signal,
+                decision: null,
+                entity: null,
+                extra: ['reason' => $e->getMessage()],
+            );
+
+            return $this->route($signal, $candidates);
+        }
+
         if (count($segments) === 1) {
             return $this->route($segments[0], $candidates);
         }
@@ -195,7 +216,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
      */
     private function decide(InboundSignal $signal, array $candidates, array $records = []): RoutingDecision
     {
-        $decision = new RouteSignalAction($signal)->execute($candidates, $records);
+        $decision = new RouteSignalAction($signal, $this->receiver->app)->execute($candidates, $records);
 
         if ($this->internalOnly && $decision->outcome === RoutingOutcomeEnum::TRIAGE) {
             return RoutingDecision::drop(sprintf('Internal %s, no project match.', $signal->kind->noun()));
@@ -600,7 +621,7 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
     private function emit(
         string $eventType,
         InboundSignal $signal,
-        RoutingDecision $decision,
+        ?RoutingDecision $decision,
         ?Model $entity,
         array $extra,
     ): void {
@@ -623,8 +644,8 @@ class ProcessOrchestratorSignalJob extends ProcessWebhookJob
                         'kind' => $signal->kind->value,
                         'external_id' => $signal->externalId,
                         'title' => $signal->title,
-                        'reason' => $decision->reason,
-                        'target' => $decision->target?->key(),
+                        'reason' => $decision?->reason,
+                        'target' => $decision?->target?->key(),
                         'signed' => $signal->source->adapter()->isSigned($this->receiver->company),
                     ],
                 ),

@@ -19,13 +19,15 @@ use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 use Tests\Traits\MakesFilesystemRows;
+use Tests\Traits\MakesTemplates;
 
 class CreatePeopleCampaignToolTest extends TestCase
 {
     use DatabaseTransactions;
+    use MakesTemplates;
     use MakesFilesystemRows;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'social', 'workflow'];
 
     private function freshPerson(Companies $company, ?string $participantId = null): People
     {
@@ -212,5 +214,62 @@ class CreatePeopleCampaignToolTest extends TestCase
         $this->assertSame(0, $this->campaignCount($company));
         Notification::assertNothingSent();
         Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+    }
+
+    public function testAMalformedAttachmentListIsRefusedNotAnError(): void
+    {
+        Queue::fake();
+        $company = Companies::factory()->create();
+        $person = $this->freshPerson($company);
+
+        $result = $this->tool($company)->__invoke(
+            recipients: [['person_id' => $person->getId(), 'attachment_urls' => 42]],
+            message: 'Hello',
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('invalid_args', $result['outcome']);
+        $this->assertSame(0, $this->campaignCount($company));
+    }
+
+    public function testATestSendToNobodyReachableSaysWhoAndWhy(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $teammate = Users::factory()->create();
+        $company->associateUser($teammate, StateEnums::YES->getValue(), $company->branch);
+        $person = $this->freshPerson($company);
+        $person->contacts()->delete();
+
+        $result = $this->tool($company)->__invoke(
+            recipients: [['person_id' => $person->getId()]],
+            message: 'Hello',
+            test_to: (string) $teammate->email,
+        );
+
+        $this->assertSame('noop', $result['outcome']);
+        $this->assertSame([$person->getId()], array_column($result['excluded'], 'people_id'));
+        Notification::assertNothingSent();
+    }
+
+    public function testATestSendThatCouldNotGoIsAFailureNotABadArgument(): void
+    {
+        Notification::fake();
+        $company = Companies::factory()->create();
+        $teammate = Users::factory()->create();
+        $company->associateUser($teammate, StateEnums::YES->getValue(), $company->branch);
+        $person = $this->freshPerson($company);
+        $templateName = $this->makeUnrenderableTemplate($company)->name;
+
+        $result = $this->tool($company)->__invoke(
+            recipients: [['person_id' => $person->getId()]],
+            message: 'Hello',
+            template_name: $templateName,
+            test_to: (string) $teammate->email,
+        );
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('provider_error', $result['outcome']);
+        $this->assertStringContainsString('could not be sent', $result['error']);
     }
 }

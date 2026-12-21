@@ -16,8 +16,6 @@ use Kanvas\Connectors\Ofac\Client;
 use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Social\Channels\Actions\CreateChannelAction;
-use Kanvas\Social\Channels\DataTransferObject\Channel;
 use Kanvas\Social\Messages\Models\Message;
 
 class OfacClientScreeningAction
@@ -136,22 +134,7 @@ class OfacClientScreeningAction
      */
     protected function createEngagement(): Engagement
     {
-        // Create or get channel for this lead
-        $channel = new CreateChannelAction(new Channel(
-            apps: $this->app,
-            companies: $this->lead->company,
-            users: $this->lead->user,
-            entity_id: $this->lead->getId(),
-            entity_namespace: Lead::class,
-            name: $this->lead->uuid,
-            slug: $this->lead->uuid,
-            description: $this->lead->uuid,
-        ))->execute();
-
-        // Add message to channel
-        if ($channel) {
-            $channel->addMessage($this->message, $this->message->user);
-        }
+        $this->lead->addToDefaultChannel($this->message, $this->message->user);
 
         // Get pipeline and stage for SUBMITTED status
         $pipeline = Pipeline::getBySlug('ofac', $this->app, $this->lead->company);

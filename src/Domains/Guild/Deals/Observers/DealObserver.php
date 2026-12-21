@@ -47,23 +47,7 @@ class DealObserver
             return;
         }
 
-        $description = $deal->description;
-        $channelDescription = ($description === null || $description === '')
-            ? $deal->uuid
-            : $description;
-
-        new CreateChannelAction(
-            new ChannelData(
-                $deal->app,
-                $deal->company,
-                $deal->user,
-                (string) $deal->getKey(),
-                Deal::class,
-                ChannelNameEnum::DEFAULT->value,
-                $channelDescription,
-                $deal->uuid
-            )
-        )->execute();
+        $deal->findOrCreateDefaultChannel();
 
         if ($deal->company->get('enable_ai_notes_channel', false)) {
             $channel = new CreateChannelAction(

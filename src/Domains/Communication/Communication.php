@@ -11,6 +11,7 @@ use Kanvas\Communication\Messages\DataTransferObject\Content;
 use Kanvas\Communication\Messages\DataTransferObject\Operation;
 use Kanvas\Communication\Messages\DataTransferObject\Recipient;
 use Kanvas\Communication\Messages\DataTransferObject\Sender;
+use Kanvas\Communication\Messages\DataTransferObject\Tracking;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
 use Kanvas\Communication\Messages\Models\Request;
 use Kanvas\Communication\Support\Router;
@@ -65,7 +66,8 @@ final class Communication
         bool $sync = false,
         ?string $toAddress = null,
         ?string $fromAccount = null,
-        bool $file = true
+        bool $file = true,
+        ?Tracking $tracking = null
     ): Operation {
         $recipient = $this->recipient($to, $toAddress);
 
@@ -84,7 +86,33 @@ final class Communication
             idempotencyKey: $idempotencyKey,
             tag: $tag,
             sync: $sync,
-            fileMessage: $file
+            fileMessage: $file,
+            tracking: $tracking
+        )->execute();
+    }
+
+    /**
+     * A message to an address that is no person's, which is what a notification to a colleague is.
+     * There is no conversation to file it in, so it leaves inline and stays on the ledger only.
+     */
+    public function sendToAddress(
+        string $address,
+        Content|string $content,
+        ChannelTypeEnum $channel,
+        ?string $tag = null
+    ): Operation {
+        $recipient = Recipient::atAddress($channel->normalizeAddress($address));
+
+        return new SendMessageAction(
+            app: $this->app,
+            company: $this->company,
+            recipient: $recipient,
+            content: $this->content($content),
+            routes: $this->router()->forChannels($recipient, [$channel->value]),
+            sender: Sender::system(),
+            tag: $tag,
+            sync: true,
+            fileMessage: false
         )->execute();
     }
 

@@ -356,6 +356,46 @@ final class SetupCompanyDefaultsTest extends TestCase
         Queue::assertNotPushed(SetupPeopleChannelsJob::class);
     }
 
+    /**
+     * An ERP or a storefront has no agent templates: its company gets a channel, and none of the
+     * agents, lead types, AI switches or rules a company that talks through agents gets.
+     */
+    public function testAnAppWithoutAgentsGivesTheCompanyNoDefaults(): void
+    {
+        $this->withoutDefaultAgents($this->company);
+
+        $created = $this->setupDefaults();
+
+        $this->assertSame(['agents' => [], 'lead_types_configured' => 0, 'follow_up_pipeline' => null], $created);
+        $this->assertFalse(LeadType::query()->fromCompany($this->company)->where('name', 'Cold')->exists());
+    }
+
+    public function testAnAppWithoutAgentsGoesLive(): void
+    {
+        $this->useFakeProvisioner();
+        $this->withoutDefaultAgents($this->currentCompany());
+        $integration = $this->integrateMessaging(['+18095550100']);
+
+        $this->runSetup($integration);
+
+        $connection = Connection::query()->where('integrations_company_id', $integration->getId())->firstOrFail();
+        $this->assertSame(SetupStatusEnum::READY, $connection->setup_status);
+        $this->assertNull($connection->last_error);
+        Queue::assertPushed(SetupPeopleChannelsJob::class, 1);
+    }
+
+    public function testTheBackfillOfAnAppWithoutAgentsTurnsNothingOn(): void
+    {
+        $this->withoutDefaultAgents($this->company);
+        $this->currentApp()->del(IntelligenceConfigurationEnum::USE_LEAD_FOLLOW_UP_V2->value);
+
+        new SetupPeopleChannelsJob($this->currentApp(), $this->company)->handle();
+
+        $this->assertNull($this->company->get(IntelligenceConfigurationEnum::AI_ENABLE->value));
+        $this->assertNull($this->currentApp()->get(IntelligenceConfigurationEnum::USE_LEAD_FOLLOW_UP_V2->value));
+        $this->assertNull($this->companyRule(DefaultRuleEnum::PRIVATIZE_MESSAGES));
+    }
+
     public function testTheAppTurnsFollowUpV2OnOnlyWhenUnset(): void
     {
         $this->currentApp()->del(IntelligenceConfigurationEnum::USE_LEAD_FOLLOW_UP_V2->value);
@@ -568,6 +608,15 @@ final class SetupCompanyDefaultsTest extends TestCase
     private function setupDefaults(): array
     {
         return new SetupCompanyDefaultsAction($this->currentApp(), $this->company)->execute();
+    }
+
+    private function withoutDefaultAgents(Companies $company): void
+    {
+        Agent::query()
+            ->fromApp($this->currentApp())
+            ->whereIn('companies_id', [0, $company->getId()])
+            ->whereIn('name', array_column(DefaultAgentEnum::cases(), 'value'))
+            ->update(['is_deleted' => 1]);
     }
 
     private function companyAgent(DefaultAgentEnum $default): ?Agent

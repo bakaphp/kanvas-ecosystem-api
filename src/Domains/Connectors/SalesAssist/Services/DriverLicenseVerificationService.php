@@ -11,17 +11,15 @@ use Illuminate\Database\Eloquent\Model;
 use Kanvas\ActionEngine\Actions\Models\Action;
 use Kanvas\ActionEngine\Actions\Models\CompanyAction;
 use Kanvas\ActionEngine\Engagements\Models\Engagement;
-use Kanvas\ActionEngine\Engagements\Repositories\EngagementRepository;
-use Kanvas\ActionEngine\Enums\ActionStatusEnum;
 use Kanvas\ActionEngine\Tasks\Actions\ChangeTaskEngagementItemStatusAction;
 use Kanvas\ActionEngine\Tasks\Enums\TaskStatusEnum;
 use Kanvas\ActionEngine\Tasks\Models\TaskListItem;
+use Kanvas\ActionEngine\Tasks\Traits\IdentifiesCoBuyerTaskItems;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum;
 use Kanvas\Filesystem\Models\Filesystem as ModelsFilesystem;
 use Kanvas\Filesystem\Services\FilesystemServices;
-use Kanvas\Filesystem\Services\PdfService;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address as DataTransferObjectAddress;
 use Kanvas\Guild\Customers\DataTransferObject\Contact as DataTransferObjectContact;
@@ -38,10 +36,11 @@ use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\DataCollection;
-use Throwable;
 
 class DriverLicenseVerificationService
 {
+    use IdentifiesCoBuyerTaskItems;
+
     protected ?array $idVerificationReport = null;
 
     public function __construct(
@@ -240,6 +239,8 @@ class DriverLicenseVerificationService
                 'source' => 'workflow',
                 'status' => 'submitted',
                 'verb' => ConfigurationEnum::ID_VERIFICATION->value,
+                // ProcessMessageTaskUpdatesAction reads a message with no contact_uuid as the main buyer's.
+                'contact_uuid' => $people->uuid,
             ]
         );
 
@@ -251,10 +252,7 @@ class DriverLicenseVerificationService
         $message->set('people_id', $people->id);
         $message->saveOrFail();
 
-        $lead->socialChannels->first()->addMessage(
-            $message,
-            $lead->user
-        );
+        $lead->addToDefaultChannel($message, $lead->user);
 
         $engagement = Engagement::firstOrCreate([
             'companies_id' => $lead->company->getId(),
@@ -269,72 +267,26 @@ class DriverLicenseVerificationService
             'pipelines_stages_id' => $stage->getId(),
         ]);
 
-        $companyTaskList = TaskListItem::query()
-            ->where('companies_action_id', $companyAction->getId())
-            ->where('is_deleted', 0);
+        $isCoBuyer = (int) $people->getId() !== (int) $lead->people_id;
 
-        if ($companyTaskList->exists()) {
-            foreach ($companyTaskList->get() as $taskItem) {
-                new ChangeTaskEngagementItemStatusAction(
-                    taskListItem: $taskItem,
-                    lead: $lead,
-                    status: TaskStatusEnum::COMPLETED->value,
-                    user: $this->user,
-                    app: $this->app,
-                    company: $this->company,
-                    message: $message
-                )->execute();
-            }
+        $taskItems = TaskListItem::query()
+            ->where('companies_action_id', $companyAction->getId())
+            ->where('is_deleted', 0)
+            ->whereRaw($this->coBuyerConfigPredicate('config', $isCoBuyer))
+            ->get();
+
+        foreach ($taskItems as $taskItem) {
+            new ChangeTaskEngagementItemStatusAction(
+                taskListItem: $taskItem,
+                lead: $lead,
+                status: TaskStatusEnum::COMPLETED->value,
+                user: $this->user,
+                app: $this->app,
+                company: $this->company,
+                message: $message
+            )->execute();
         }
 
         return $engagement;
-    }
-
-    public function generateIdVerificationPdf(
-        Lead $lead,
-        People $people,
-        array $idVerificationReport,
-        array $intellicheckResponse,
-        ?Message $targetMessage = null
-    ): ?ModelsFilesystem {
-        try {
-            $pdfReport = PdfService::generatePdfFromTemplate(
-                $lead->app,
-                $lead->user,
-                'id-verification-report',
-                $lead,
-                [
-                    'message' => $idVerificationReport['message'],
-                    'status' => $idVerificationReport['status'],
-                    'flags' => $idVerificationReport['flags'],
-                    'failures' => $idVerificationReport['failures'],
-                    'results' => $idVerificationReport['results'],
-                    'isShowRoom' => true,
-                    'verificationData' => $intellicheckResponse,
-                    'people' => $people,
-                ]
-            );
-
-            // Attach to the passed engagement message (a participant's own, or the
-            // main lead's); fall back to the lead's submitted ID-verification
-            // engagement, then to the lead itself.
-            $message = $targetMessage ?? EngagementRepository::findEngagementForLead(
-                $lead,
-                ConfigurationEnum::ID_VERIFICATION->value,
-                ActionStatusEnum::SUBMITTED->value,
-            )?->message;
-
-            if ($message instanceof Message) {
-                $message->addFile($pdfReport, 'id-verification');
-            } else {
-                $lead->addFile($pdfReport, 'id-verification');
-            }
-
-            return $pdfReport;
-        } catch (Throwable $e) {
-            report($e);
-        }
-
-        return null;
     }
 }

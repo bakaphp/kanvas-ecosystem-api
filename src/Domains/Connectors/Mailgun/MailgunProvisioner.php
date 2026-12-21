@@ -38,7 +38,16 @@ class MailgunProvisioner implements Provisioner
     /**
      * Every domain event the communication receiver records on a delivery.
      */
-    public const array EVENTS = ['delivered', 'permanent_fail', 'temporary_fail', 'complained', 'unsubscribed', 'opened'];
+    public const array EVENTS = [
+        'accepted',
+        'delivered',
+        'permanent_fail',
+        'temporary_fail',
+        'complained',
+        'unsubscribed',
+        'opened',
+        'clicked',
+    ];
 
     public function __construct(protected SharedRegistry $sharedRegistry = new SharedRegistry())
     {
@@ -85,11 +94,11 @@ class MailgunProvisioner implements Provisioner
 
         SharedRegistry::assertSettable($current, $inboundUrl, 'Mailgun route for ' . $address);
 
-        $description = 'Kanvas communication inbound for ' . $address;
+        $description = 'Kanvas ' . $connection->app->name . ' inbound for ' . $address;
 
         if ($route === null) {
             $route = $client->createRoute($address, $inboundUrl, $description);
-        } elseif ($current !== $inboundUrl) {
+        } elseif ($current !== $inboundUrl || ($route['description'] ?? null) !== $description) {
             $route = $client->updateRoute(
                 (string) $route['id'],
                 $address,
@@ -156,7 +165,7 @@ class MailgunProvisioner implements Provisioner
         $released = false;
 
         foreach (self::EVENTS as $event) {
-            $urls = $client->webhookUrls($domain, $event);
+            $urls = self::receiverUrls($client->webhookUrls($domain, $event));
 
             if ($urls === [$registration->registered_value]) {
                 if (! $client->deleteWebhook($domain, $event)) {
@@ -232,7 +241,9 @@ class MailgunProvisioner implements Provisioner
     {
         $registered = Str::trimToNull($active?->registered_value);
 
-        if ($registered === null || ! in_array($registered, array_merge(...array_values($webhooks)), true)) {
+        $current = self::receiverUrls(array_merge(...array_values($webhooks)));
+
+        if ($registered === null || ! in_array($registered, $current, true)) {
             return null;
         }
 
@@ -243,5 +254,17 @@ class MailgunProvisioner implements Provisioner
             ->exists();
 
         return $isOn ? $registered : null;
+    }
+
+    /**
+     * A query string on a webhook (an earlier `?app=` label) still names the same receiver.
+     *
+     * @param list<string> $urls
+     *
+     * @return list<string>
+     */
+    private static function receiverUrls(array $urls): array
+    {
+        return array_map(fn (string $url): string => Str::before($url, '?'), $urls);
     }
 }

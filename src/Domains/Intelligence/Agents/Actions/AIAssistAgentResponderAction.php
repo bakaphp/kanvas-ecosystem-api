@@ -6,8 +6,10 @@ namespace Kanvas\Intelligence\Agents\Actions;
 
 use Illuminate\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Override;
@@ -22,11 +24,8 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
     #[Override]
     public function execute(array $params = []): array
     {
-        $entity = $this->message->preferredEntity(Lead::class);
-
-        if ($entity === null) {
-            throw new ValidationException('No entity found');
-        }
+        $lead = $this->currentLead();
+        $this->linkQuestionToPerson();
 
         $messageConversation = $this->message->message['content'];
 
@@ -36,7 +35,7 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
             message: $messageConversation,
             // AI Assist acts on this user's instruction; the handler retains its own actingUser().
             user: $this->message->user,
-            currentLead: $entity instanceof Lead ? $entity : null,
+            currentLead: $lead,
             sourceChannel: $this->channel,
             sourceMessage: $this->message,
             persistConversation: false,
@@ -55,5 +54,40 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
             'message' => $messageConversation,
             'responseText' => $responseContent,
         ];
+    }
+
+    /**
+     * On a person's channel the assistant reads its history by the person's record link, and a
+     * question typed there can name no record: unlinked, it would be missing from the next turn.
+     * The reply copies the question's links, so it is filed under the person too.
+     */
+    protected function linkQuestionToPerson(): void
+    {
+        $person = $this->session?->people();
+
+        if ($person !== null) {
+            $this->message->addEntity($person);
+        }
+    }
+
+    /**
+     * The lead this turn is about: the one the message names, else the channel's own record (a
+     * message on a lead's channel that names just the person is about that lead), else whatever the
+     * message names. A person stands for their newest open lead, and may have none.
+     *
+     * @throws ValidationException when neither the message nor the channel names a record
+     */
+    protected function currentLead(): ?Lead
+    {
+        $entity = $this->message->entity(Lead::class)
+            ?? $this->session?->entity()
+            ?? $this->message->entity();
+
+        return match (true) {
+            $entity instanceof Lead => $entity,
+            $entity instanceof People => LeadsRepository::getPeopleNewestOpenLead($entity),
+            $entity === null => throw new ValidationException('No entity found'),
+            default => null,
+        };
     }
 }

@@ -56,7 +56,7 @@ final class OnboardingAgentTemplateService
         $name = $this->setupAgentName($app);
 
         return [
-            'slug' => 'ginny',
+            'slug' => OnboardingProvisioningItemsService::SETUP_AGENT_SLUG,
             'kind' => 'agent',
             'name' => $name,
             'description' => OnboardingSettingEnum::DEFAULT_SETUP_AGENT_DESCRIPTION,

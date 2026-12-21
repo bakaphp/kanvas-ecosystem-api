@@ -339,6 +339,16 @@ class ReceptionistToolsTest extends TestCase
         $this->assertSame(1, (int) $lead->people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
     }
 
+    public function testStopContactDescriptionDoesNotTreatTheWordStopAsAnOptOut(): void
+    {
+        $description = new StopContactTool()->getDescription();
+
+        // A bare "stop" listed as a trigger made the model opt out "I'll stop by tomorrow".
+        $this->assertStringNotContainsString('/ "stop" /', $description);
+        $this->assertStringContainsString('I\'ll stop by tomorrow', $description);
+        $this->assertStringContainsString('never call this tool', $description);
+    }
+
     public function testStopContactIsIdempotent(): void
     {
         Notification::fake();

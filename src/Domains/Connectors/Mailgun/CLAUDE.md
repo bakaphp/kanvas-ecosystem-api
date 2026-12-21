@@ -68,7 +68,8 @@ connection hangs off, with its first mailbox. For mailboxes that existed before 
   is Mailgun's, because `RecordEmailEventOnDeliveryAction::findDelivery()` matches both providers.
 - **`SendAsAgentMailboxAction`** is the one send left outside a connection: the email an agent sends
   a **teammate** (`send_email_to_user`). A teammate is a user, never a People row, and the facade
-  sends to people. It takes the agent, the recipient, a subject and the text, writes the body with
+  sends to people. It takes the agent, the recipient, a subject, the text and the files to attach
+  (as bytes the tool already read for its tenant, never a URL), writes the body with
   the same `EmailComposer::writtenHtml()` / `writtenText()` an agent's own mailbox uses, and files
   its own delivery through `FileEmailDeliveryAction`. Do not add callers.
 

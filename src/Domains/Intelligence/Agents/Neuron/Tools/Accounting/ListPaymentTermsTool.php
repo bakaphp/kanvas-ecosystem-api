@@ -14,7 +14,7 @@ use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
 use Override;
 
-#[AgentTool(name: 'List Payment Terms', category: 'accounting')]
+#[AgentTool(name: 'List Payment Terms', category: 'accounting', readOnly: true)]
 class ListPaymentTermsTool extends Tool
 {
     use HasKanvasContext;

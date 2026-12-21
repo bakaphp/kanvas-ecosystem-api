@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\OpenCode\Services;
 
 use Baka\Contracts\AppInterface;
+use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
@@ -218,6 +219,12 @@ class SessionConfigBuilder
     private function permissions(): array
     {
         $bash = [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
+
+        // A browser job's only way to hand back a file, which the deny-all would otherwise refuse.
+        if (array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers)) {
+            $bash['.kanvas/send *'] = 'allow';
+            $bash['./.kanvas/send *'] = 'allow';
+        }
 
         // A repository's protected paths are enforced again on the diff before anything is pushed;
         // denying the obvious shell routes to them just removes the easy way round. Last, because

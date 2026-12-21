@@ -24,7 +24,7 @@ use Override;
  * type, or which organizations dominate attendance. Delegates to the same report repositories the
  * dashboard uses. Company-scoped (the version is resolved tenant-scoped first).
  */
-#[AgentTool(name: 'Get Event Report', category: 'events')]
+#[AgentTool(name: 'Get Event Report', category: 'events', readOnly: true)]
 class GetEventReportTool extends Tool
 {
     use HasKanvasContext;

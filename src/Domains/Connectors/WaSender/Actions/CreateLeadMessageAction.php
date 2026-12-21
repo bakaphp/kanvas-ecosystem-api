@@ -122,8 +122,16 @@ class CreateLeadMessageAction
         $consentOutcome = $this->processConsent($lead, $isFromMe, $text ?? $messageBody);
         $haltAgentTurn = $consentOutcome?->shouldHaltAgentTurn() ?? false;
 
+        // Written once the message is filed, so a delivery that fails before then is retried as the
+        // first reply; announced right after, so no step in between can lose the announcement.
+        $firstCustomerResponse = $isFromMe === false && $lead->markConnectedOnEngage();
+
         if ($isFromMe === false && ! $haltAgentTurn) {
             $lead->addTag('engaged');
+
+            if ($firstCustomerResponse) {
+                $lead->announceCustomerResponded($message);
+            }
         }
 
         if ($haltAgentTurn) {

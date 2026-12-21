@@ -59,6 +59,7 @@ class SendDocumentEngagementAction
             subject: $this->subject ?? $this->defaultSubject(),
             files: $files,
             agent: $this->agent,
+            document: $this->document,
         );
 
         return new DocumentDelivery(

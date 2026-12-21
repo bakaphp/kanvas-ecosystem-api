@@ -8,10 +8,10 @@ use Illuminate\Database\Eloquent\Model;
 use InvalidArgumentException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
 use Kanvas\Intelligence\Contracts\ContextToolInterface;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Messages\Models\Message;
-use Laravel\Ai\Enums\Lab;
 use Laravel\Ai\Responses\StructuredAgentResponse;
 use Override;
 
@@ -46,6 +46,8 @@ class ContactCheckerTool implements ContextToolInterface
             ],
         ];
 
+        $llm = AgentProviderService::llm($this->agent, AgentProviderService::LIGHT_GEMINI_MODEL);
+
         /** @var StructuredAgentResponse $response */
         $response = agent(
             instructions: $this->agent->renderRoleSection('background', $data),
@@ -59,8 +61,8 @@ class ContactCheckerTool implements ContextToolInterface
             ],
         )->prompt(
             $this->agent->renderRoleSection('steps', $data, "\n"),
-            provider: Lab::Gemini,
-            model: 'gemini-3.1-flash-lite',
+            provider: $llm->provider(),
+            model: $llm->model,
         );
 
         return $response->structured;

@@ -57,6 +57,29 @@ class AgentMachineCrudTest extends TestCase
         ]);
     }
 
+    public function testCreateAgentMachineWithTakenNameReturnsReadableError(): void
+    {
+        $existing = $this->createTestMachine();
+
+        $this->graphQL('
+            mutation($input: AgentMachineInput!) {
+                agentRuntimeCreateMachine(input: $input) {
+                    id
+                }
+            }
+        ', [
+            'input' => [
+                'name' => $existing->name,
+                'host' => '192.168.1.' . random_int(2, 254),
+                'ssh_user' => 'deploy',
+                'ssh_private_key' => 'test-key',
+            ],
+        ])
+        ->assertGraphQLErrorMessage(
+            'The machine name "' . $existing->name . '" is already taken. Choose a different name.'
+        );
+    }
+
     public function testUpdateAgentMachine(): void
     {
         $machine = $this->createTestMachine();

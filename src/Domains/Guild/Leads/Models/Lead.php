@@ -17,7 +17,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Carbon;
-use InvalidArgumentException;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
 use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Apps\Models\AppKey;
@@ -29,12 +28,16 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Events\Contracts\EventResourceInterface;
 use Kanvas\Guild\Agents\Models\Agent;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\TracksClosedAt;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Deals\Models\Deal;
+use Kanvas\Guild\Leads\Concerns\HasConnectedStatus;
+use Kanvas\Guild\Leads\Concerns\HasPeopleAiState;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
-use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
 use Kanvas\Guild\LeadSubSources\Models\LeadSubSource;
@@ -43,6 +46,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Guild\Pipelines\Models\Pipeline;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesAgentContext;
+use Kanvas\Intelligence\Agents\Models\Agent as AgentRecord;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Concerns\HasManualFollowUpPlan;
@@ -96,6 +100,7 @@ use Throwable;
 class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext, EngageableInterface
 {
     use HasAdminLink;
+    use HasDefaultChannel;
     use UuidTrait;
     use DynamicSearchableTrait {
         search as public traitSearch;
@@ -109,6 +114,9 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use HasManualFollowUpPlan;
     use EmitsLedgerEventsForEntity;
     use TracksClosedAt;
+    use TracksLastActivity;
+    use HasConnectedStatus;
+    use HasPeopleAiState;
 
     public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
 
@@ -299,6 +307,22 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     }
 
     /**
+     * The agent the lead already talks to, when it still exists. Sessions are keyed by agent, so
+     * opening the lead's channels with another one would add a second session to each of them.
+     */
+    public function conversationAgentId(): ?int
+    {
+        $agentId = $this->aiSession()
+            ->withoutAiAssist()
+            ->latest('id')
+            ->value('agents_id');
+
+        return $agentId !== null && AgentRecord::where('id', $agentId)->notDeleted()->exists()
+            ? (int) $agentId
+            : null;
+    }
+
+    /**
      * lead note channel
      */
     public function notes(): HasOne
@@ -418,8 +442,10 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         );
     }
 
-    public function scopeHasClosedLeadStatus(Builder $query, CompanyInterface|CompanyScope|null $company = null): Builder
-    {
+    public function scopeHasClosedLeadStatus(
+        Builder $query,
+        CompanyInterface|CompanyScope|null $company = null
+    ): Builder {
         return self::constrainOpenStatus(
             $query,
             'leads_status_id',
@@ -522,12 +548,7 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
 
     public function isAiFollowUpEnabled(): bool
     {
-        $followUpEnabled = $this->get(IntelligenceModeEnum::AI_FOLLOW_UP->value);
-
-        return $followUpEnabled === true
-            || $followUpEnabled === 1
-            || $followUpEnabled === '1'
-            || $followUpEnabled === 'true';
+        return in_array($this->getAiFollowUpValue(), [true, 1, '1', 'true'], true);
     }
 
     public function closeSold(): bool
@@ -566,6 +587,11 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         }
 
         return $this;
+    }
+
+    public function isDuplicate(): bool
+    {
+        return $this->status()->value('name') === 'Duplicate';
     }
 
     public function duplicate(): void
@@ -1052,35 +1078,24 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
         return preg_match('/^\s*re:/i', $subject) === 1 ? $subject : 'Re: ' . $subject;
     }
 
-    public function hasBeenContacted(): bool
-    {
-        return $this->get(ConfigurationEnum::CONTACTED->value) && $this->get(ConfigurationEnum::CONTACTED->value) === LeadGroupStatusEnum::CONTACTED->value;
-    }
-
-    public function setContactStatus(LeadGroupStatusEnum $status): void
-    {
-        $this->set(ConfigurationEnum::CONTACTED->value, $status->value);
-    }
-
     public function resolveAiMode(?bool $isWithinWorkingHours = null): ?IntelligenceModeEnum
     {
+        if ($state = $this->peopleAiState()) {
+            return new PeopleAiStateService()->effectiveMode(
+                $state,
+                $this->people,
+                $this,
+                $isWithinWorkingHours
+            );
+        }
+
         $storedMode = $this->get(EnumsConfigurationEnum::AI_MODE->value);
         if ((bool) $this->get(ConfigurationEnum::AI_MODE_IS_MANUAL->value)) {
             return IntelligenceModeEnum::tryFrom((string) $storedMode);
         }
 
-        if ($isWithinWorkingHours === null) {
-            try {
-                $isWithinWorkingHours = $this->company->isWithinWorkingHours(now());
-            } catch (InvalidArgumentException) {
-                $isWithinWorkingHours = true;
-            }
-        }
-
         $configurationService = new LeadConfigurationService();
-        $defaultKey = $configurationService->getAiModeDefaultKey($this, $isWithinWorkingHours);
-        $leadTypeConfig = $this->type()->first()?->config ?? [];
-        $resolvedMode = $leadTypeConfig[$defaultKey]
+        $resolvedMode = $configurationService->getLeadTypeAiModeDefault($this, $isWithinWorkingHours)
             ?? $storedMode
             ?? $this->company->get($configurationService->getAiModeKey($this));
 

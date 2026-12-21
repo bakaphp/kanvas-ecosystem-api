@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Actions\Chat;
 
 use Aws\BedrockRuntime\Exception\BedrockRuntimeException;
+use Closure;
 use GuzzleHttp\Exception\RequestException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
@@ -26,6 +27,8 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentConversationMessage;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
+use Kanvas\Intelligence\Agents\Neuron\Stores\ConversationMessageStore;
+use Kanvas\Intelligence\Agents\Neuron\Streaming\AgentChatStreamAdapter;
 use Kanvas\Intelligence\Agents\Services\AgentTurnCancellationService;
 use Kanvas\Intelligence\Agents\Services\AgentTurnTimingService;
 use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
@@ -38,6 +41,7 @@ use Kanvas\Intelligence\Agents\Services\UnbackedRecordClaimsService;
 use Kanvas\Intelligence\Services\KanvasConversationStore;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
+use NeuronAI\Agent\Agent as NeuronAgent;
 use NeuronAI\Agent\AgentState;
 use NeuronAI\Chat\Messages\AssistantMessage;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
@@ -70,7 +74,7 @@ class RunNeuronChatAction
     private const int DEAD_LEASE_RECOVERY_SECONDS = 300;
 
     /** Claude and Gemini name it `max_tokens`, the OpenAI-shaped providers `length`. */
-    private const array OUTPUT_LIMIT_STOP_REASONS = [
+    public const array OUTPUT_LIMIT_STOP_REASONS = [
         'max_tokens',
         'length',
     ];
@@ -113,6 +117,12 @@ class RunNeuronChatAction
          * already (KANVAS-ECOSYSTEM-691).
          */
         protected readonly bool $fallbackOnFailure = true,
+        /**
+         * Builds the channel a live turn is pushed to as it is written. What streams is provisional: the
+         * cut-off check, artifact rendering and the failure fallback all act on the finished reply, so
+         * the persisted reply and its broadcast stay the record.
+         */
+        protected readonly ?Closure $streamTo = null,
     ) {
     }
 
@@ -315,6 +325,10 @@ class RunNeuronChatAction
             $retried = $this->retryWithCorrection($correction);
 
             if ($retried !== null) {
+                if ($selfRecords) {
+                    ConversationMessageStore::hideReply($responseMessage);
+                }
+
                 $responseMessage = $retried->getMessage() ?? new AssistantMessage('');
                 [$retryCalls, $retryResults, $retryUsage] = $this->extractTurnTelemetry($retried, $responseMessage);
                 $toolCalls = [...$toolCalls, ...$retryCalls];
@@ -336,6 +350,10 @@ class RunNeuronChatAction
         }
 
         $content = $this->flagUnverified($content, $unbacked, $stateClaim);
+
+        if ($selfRecords && $content !== (string) $responseMessage->getContent()) {
+            ConversationMessageStore::replaceReplyContent($responseMessage, $content);
+        }
 
         if (! $selfRecords) {
             // Record the model the agent resolved to so the daily rollup can price the
@@ -441,7 +459,19 @@ class RunNeuronChatAction
             ? $this->handler->recoverInterruptedRun($userMessage)
             : null;
 
-        return $recovered ?? $this->handler->chat($userMessage);
+        if ($recovered !== null) {
+            return $recovered;
+        }
+
+        if ($this->streamTo === null || ! $this->handler instanceof NeuronAgent) {
+            return $this->handler->chat($userMessage);
+        }
+
+        $this->handler
+            ->setStreamAdapter(static fn (): AgentChatStreamAdapter => new AgentChatStreamAdapter())
+            ->setChannel($this->streamTo);
+
+        return $this->handler->chat($userMessage, stream: true);
     }
 
     private function leaseEndsWithin(RunInFlightException $e, int $seconds): bool

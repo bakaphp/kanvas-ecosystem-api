@@ -786,7 +786,7 @@ final class SyncCrmLeadActionTest extends TestCase
 
         $people = $this->sync($input)->people->refresh();
 
-        $note = $people->notes->messages()->get()
+        $note = $people->findDefaultChannel()->messages()->get()
             ->first(fn ($message): bool => $message->hasTag([LeadMessageTypeEnum::AI_CONTROL->value]));
         $this->assertNotNull($note, 'a channel that changed rows leaves a note');
         $this->assertSame(LeadMessageTypeEnum::AI_CONTROL->value, $note->messageType->verb);

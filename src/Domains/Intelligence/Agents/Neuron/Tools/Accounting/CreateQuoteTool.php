@@ -209,8 +209,9 @@ class CreateQuoteTool extends Tool
             'tax' => $quote->tax_native,
             'total' => $quote->total_native,
             'lines' => count($lineData),
-            'message' => 'Draft quote created. It has no quote number yet — call send_quote to number it and '
-                . 'mark it sent, or generate_quote_pdf to hand the customer a copy first.',
+            'message' => 'Draft quote created. It has no quote number yet: name it by this quote_id. '
+                . 'get_document_link gives the user its PDF to read before it goes out; send_quote numbers it '
+                . 'and marks it sent.',
         ];
     }
 

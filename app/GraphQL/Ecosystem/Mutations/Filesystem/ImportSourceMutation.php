@@ -60,7 +60,7 @@ class ImportSourceMutation
     public function run(mixed $rootValue, array $request): ImportSource
     {
         $source = $this->source((int) $request['id']);
-        $source->queueRun();
+        $source->queueRun($this->actingContext()->user);
 
         return $source;
     }

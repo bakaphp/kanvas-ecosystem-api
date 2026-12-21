@@ -15,7 +15,9 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Exceptions\ModelNotFoundException as ExceptionsModelNotFoundException;
+use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
@@ -117,6 +119,45 @@ class PeoplesRepository
         }
 
         return $q->first();
+    }
+
+    /**
+     * Ids that are deleted or another tenant's are left out, not thrown on.
+     *
+     * @param array<int, int> $ids
+     *
+     * @return Collection<int, People>
+     */
+    public static function getByIds(array $ids, CompanyInterface $company, AppInterface $app): Collection
+    {
+        return People::query()
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->notDeleted()
+            ->whereIn('id', $ids)
+            ->get();
+    }
+
+    /**
+     * Current leads of the people who turned follow-up on by hand (PeopleAiState). State rows live
+     * on `ecosystem` and leads on `crm`, so a lead query takes these ids, never a join.
+     *
+     * @return list<int>
+     */
+    public static function getAiStateManualFollowUpLeadIds(CompanyInterface $company): array
+    {
+        return AppsCustomFields::query()
+            ->where('companies_id', $company->getId())
+            ->where('model_name', People::class)
+            ->where('name', PeopleAiState::FIELD)
+            ->where('is_deleted', 0)
+            ->where('value->ai_follow_up_manual', true)
+            ->where('value->ai_follow_up', true)
+            ->pluck('value')
+            ->map(fn (array $state): int => (int) $state['current_lead_id'])
+            ->filter()
+            ->values()
+            ->all();
     }
 
     public static function getByDaysCreated(int $days, Apps $app): Collection

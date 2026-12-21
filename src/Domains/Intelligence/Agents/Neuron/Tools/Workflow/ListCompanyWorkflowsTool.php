@@ -23,7 +23,7 @@ use Override;
  * never fires. It looks completely healthy in the database. Nothing errors, nothing logs, and the
  * symptom is an absence — which is indistinguishable from "no message qualified".
  */
-#[AgentTool(name: 'List Company Workflows', category: 'workflow')]
+#[AgentTool(name: 'List Company Workflows', category: 'workflow', readOnly: true)]
 class ListCompanyWorkflowsTool extends Tool
 {
     use ResolvesWorkflowCatalogForTool;

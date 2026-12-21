@@ -10,7 +10,7 @@ use Kanvas\Intelligence\Agents\Services\EntityContextBriefService;
 use NeuronAI\Tools\Tool;
 use Override;
 
-#[AgentTool(name: 'Read Entity Context', category: 'ecosystem')]
+#[AgentTool(name: 'Read Entity Context', category: 'ecosystem', readOnly: true)]
 class ReadEntityContextTool extends Tool
 {
     protected string $name = 'read_entity_context';

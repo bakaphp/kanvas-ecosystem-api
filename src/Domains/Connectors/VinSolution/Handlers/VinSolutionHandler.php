@@ -9,9 +9,15 @@ use Baka\Contracts\DefaultRule;
 use Kanvas\Connectors\SalesAssist\Concerns\DeclaresSalesAssistPullRules;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Importers\VinSolutionLeadsImporter;
+use Kanvas\Connectors\VinSolution\Importers\VinSolutionUsersImporter;
+use Kanvas\Connectors\VinSolution\Workflow\LogCustomerRespondedActivity;
 use Kanvas\Connectors\VinSolution\Workflow\StopResponseClockActivity;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Enums\WorkflowEnum;
+use Kanvas\Workflow\Integrations\Imports\DataTransferObject\Importable;
+use Kanvas\Workflow\Integrations\Imports\DataTransferObject\ImportOption;
+use Kanvas\Workflow\Integrations\Imports\Enums\ImportOptionTypeEnum;
 use Override;
 
 class VinSolutionHandler extends BaseIntegration
@@ -31,6 +37,49 @@ class VinSolutionHandler extends BaseIntegration
                 activity: StopResponseClockActivity::class,
                 name: 'VinSolution stop the response clock',
                 isAsync: true,
+            ),
+            new DefaultRule(
+                trigger: WorkflowEnum::CUSTOMER_RESPONDED,
+                model: Lead::class,
+                activity: LogCustomerRespondedActivity::class,
+                name: 'VinSolution log the customer response',
+                isAsync: true,
+            ),
+        ];
+    }
+
+    #[Override]
+    public function importables(): array
+    {
+        return [
+            new Importable(
+                entity: 'users',
+                label: 'Users',
+                importer: VinSolutionUsersImporter::class,
+                options: [
+                    new ImportOption(
+                        name: 'create_missing',
+                        type: ImportOptionTypeEnum::BOOLEAN,
+                        label: 'Create the users that are missing and email them their password',
+                    ),
+                    new ImportOption(
+                        name: 'skip_credentials_email',
+                        type: ImportOptionTypeEnum::BOOLEAN,
+                        label: "Don't email the created users their password",
+                    ),
+                ],
+            ),
+            new Importable(
+                entity: 'leads',
+                label: 'Active leads',
+                importer: VinSolutionLeadsImporter::class,
+                options: [
+                    new ImportOption(
+                        name: 'start_conversation',
+                        type: ImportOptionTypeEnum::BOOLEAN,
+                        label: 'Start the AI conversation on new internet leads',
+                    ),
+                ],
             ),
         ];
     }

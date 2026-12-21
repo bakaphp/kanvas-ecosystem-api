@@ -57,8 +57,16 @@ class CustomerPoParser
     ];
 
     private const array IDENTIFIER_FIELDS = ['upc', 'sku', 'customer_code', 'description'];
+
+    private const array ITEM_CODE_FIELDS = ['upc', 'sku', 'customer_code'];
     private const array SPREADSHEET_FORMATS = ['xlsx', 'xls', 'ods'];
     private const array DELIMITED_FORMATS = ['csv', 'tsv', 'txt'];
+
+    /**
+     * What may reach the document agent as text. Intake's own list, not whatever FileTextExtractor reads: a
+     * format added there for reading or indexing (a slide deck) must not become a way to register an order.
+     */
+    private const array TEXT_DOCUMENT_FORMATS = ['txt', 'csv', 'tsv', 'docx', 'json', 'ndjson', 'xml'];
     private const int SAMPLE_ROWS = 20;
     private const int DOCUMENT_CHUNK_CHARS = 12000;
     private const float CHECK_PASS_RATE = 0.8;
@@ -180,6 +188,10 @@ class CustomerPoParser
                 $format,
                 'A PDF or a picture is read from its stored file: store it first.'
             );
+        }
+
+        if (! in_array($format, self::TEXT_DOCUMENT_FORMATS, true)) {
+            return ParsedCustomerPo::unreadable($format, 'The file is not a type a PO can be read from.');
         }
 
         $text = $this->extractor->extractFrom($bytes, $format);
@@ -396,22 +408,23 @@ class CustomerPoParser
         $lines = [];
 
         foreach ($rows as $row) {
-            if ($this->isSkipped($row, $skipPatterns)) {
-                continue;
-            }
-
             $value = fn (string $field): ?string => isset($mapping[$field])
                 ? $this->cleanText(FilesystemRowMapper::resolveText($mapping[$field], $row))
                 : null;
 
             $quantityText = $value('quantity');
+            $quantity = MappedCsvService::number($quantityText);
+            $hasItemCode = array_any(self::ITEM_CODE_FIELDS, fn (string $field): bool => $value($field) !== null);
+
+            if (! ($hasItemCode && $quantity !== null) && $this->isSkipped($row, $skipPatterns)) {
+                continue;
+            }
+
             $identified = array_filter(self::IDENTIFIER_FIELDS, fn (string $field): bool => $value($field) !== null);
 
             if ($identified === [] && $quantityText === null) {
                 continue;
             }
-
-            $quantity = MappedCsvService::number($quantityText);
 
             $lines[] = new ParsedCustomerPoLine(
                 position: count($lines) + 1,

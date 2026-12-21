@@ -13,6 +13,7 @@ Run once per environment, per app that sells insurance. Keep this file in sync w
 6. Set `souk_check_expired_orders = 1` on the app and keep the scheduler running (reminders, `kanvas-souk:order-finish-expired`).
 7. DOP region on the selling company, and the insurer integration (Universal Seguros credentials) on the app and company.
 8. Create the workflow rules below.
+9. Installments: `composer migrate-insurance` (creates `insurance_installments`), then re-run step 4 (seeds the four `insurance-installment-*` templates). The daily `kanvas:insurance-send-installment-reminders` (09:05) needs the scheduler; no workflow rule is involved. Policies active before this deploy have no schedule.
 
 ## Optional per-app settings
 
@@ -29,10 +30,11 @@ Nothing is seeded. Create one rule per row, filtered by the `insurance` order ty
 | `UploadInsuranceDocumentsActivity` | File attached to the order | Only if the insurer inspects (Universal) | Emission waits for documents |
 | `ReportInsurancePaymentActivity` | Order `after-payment-authorized` | Yes | Emit refuses to run |
 | `EmitInsurancePolicyActivity` | `status-transition` to `payment_reported` | Yes | No policy, hold never captured |
-| `InvoiceInsurancePolicyActivity` | `status-transition` to `emitted` | Only if the insurer invoices (Universal) | Policy is not invoiced |
 | `GenerateInsuranceCarnetActivity` | `status-transition` to `policy_active` | Yes | No carnet, no email |
 | `SendInsurancePolicyEmailActivity` | After the carnet | Yes | Customer is never emailed |
 | `SyncInsurancePolicyActivity` | Schedule | No | Pending emissions are not retried |
 | `CancelInsuranceOrderActivity` | `status-transition` to `cancelled` | Recommended | Hold stays until the bank expires it |
+
+The `Insurance Invoice Policy` action is gone: emission already records the first installment with Universal, and invoicing right after it added a second one. Delete any rule that still runs it before deploying.
 
 Full domain notes: [CLAUDE.md](CLAUDE.md).

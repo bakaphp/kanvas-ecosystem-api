@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Integration\Mailgun;
 
+use Baka\Http\SafeUrlFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
@@ -25,8 +26,10 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendEmailTool;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Users\Models\Users;
+use RuntimeException;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\TestCase;
+use Tests\Traits\MakesFilesystemRows;
 
 /**
  * The outbound half of the agent mailbox: an agent that owns an address writes to the prospect from
@@ -37,6 +40,7 @@ final class AgentMailboxOutboundLeadEmailTest extends TestCase
 {
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
+    use MakesFilesystemRows;
 
     protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
 
@@ -266,6 +270,72 @@ final class AgentMailboxOutboundLeadEmailTest extends TestCase
         $this->assertSame('success', $result['status']);
         $this->assertSame($this->addressOf($agent), $result['from']);
         Notification::assertNothingSent();
+    }
+
+    /**
+     * A stored file's URL ends in a generated name, so the attachment is named after the file itself.
+     */
+    public function testSendEmailToolAttachesAFileUnderItsOwnName(): void
+    {
+        Notification::fake();
+        SafeUrlFetcher::fake(fn (string $url): string => '%PDF-1.4 the tender terms');
+        $agent = $this->agentWithMailbox();
+        $lead = $this->leadWithEmail('prospect@example.com');
+        $file = $this->makeFilesystemRowForCurrentCompany('terms.pdf');
+        $file->url = 'https://cdn.example.test/' . uniqid() . '.pdf';
+        $file->saveOrFail();
+
+        $result = new SendEmailTool()
+            ->withContext(
+                $this->kanvasApp,
+                $this->company,
+                $this->user,
+                $agent
+            )
+            ->__invoke(
+                lead_id: $lead->getId(),
+                subject: 'The tender terms',
+                body: 'The terms are attached.',
+                attachment_filesystem_ids: [$file->getId()],
+            );
+
+        $this->assertSame('success', $result['status'], json_encode($result));
+        $this->assertSame(1, $result['attachments_count']);
+        Http::assertSent(fn ($request): bool => str_contains($request->url(), '/messages')
+            && str_contains((string) $request->body(), 'filename="terms.pdf"')
+            && str_contains((string) $request->body(), '%PDF-1.4 the tender terms'));
+    }
+
+    /**
+     * A failed delivery is a result, not a throw: read as a send, the agent tells the person the
+     * email is on its way and the lead gets a note for mail that never left.
+     */
+    public function testAnEmailWhoseFileCannotBeReadIsNotReportedAsSent(): void
+    {
+        Notification::fake();
+        SafeUrlFetcher::fake(fn (string $url): string => throw new RuntimeException('The file is gone'));
+        $agent = $this->agentWithMailbox();
+        $lead = $this->leadWithEmail('prospect@example.com');
+        $file = $this->makeFilesystemRowForCurrentCompany('terms.pdf');
+
+        $result = new SendEmailTool()
+            ->withContext(
+                $this->kanvasApp,
+                $this->company,
+                $this->user,
+                $agent
+            )
+            ->__invoke(
+                lead_id: $lead->getId(),
+                subject: 'The tender terms',
+                body: 'The terms are attached.',
+                attachment_filesystem_ids: [$file->getId()],
+            );
+
+        $this->assertSame('error', $result['status'], json_encode($result));
+        $this->assertStringContainsString('NOT sent', $result['message']);
+        $this->assertArrayNotHasKey('message_id', $result);
+        Http::assertNotSent(fn ($request): bool => str_contains($request->url(), '/messages'));
     }
 
     private function leadWithEmail(string $email): Lead

@@ -15,4 +15,9 @@ enum RuleConditionOperatorEnum: string
     case IN = 'in';
     case NOT_IN = 'not in';
     case MATCHES = 'matches';
+
+    public function acceptsEmptyValue(): bool
+    {
+        return $this === self::EQUAL || $this === self::NOT_EQUAL;
+    }
 }

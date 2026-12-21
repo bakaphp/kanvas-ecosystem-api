@@ -216,7 +216,13 @@ class SetupRolesCommand extends Command
                 RolesEnums::OWNER,
                 RolesEnums::ADMIN,
             ],
+            'internal-panel' => [
+                RolesEnums::OWNER,
+                RolesEnums::ADMIN,
+                MovipassRolesEnum::OPERATIONS,
+            ],
             'insurance-client' => [
+                RolesEnums::ADMIN,
                 RolesEnums::INSURANCE_CLIENT,
             ],
         ];

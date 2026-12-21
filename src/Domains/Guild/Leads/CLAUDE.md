@@ -137,3 +137,27 @@ purpose; keep the names the same in both.
 When `guild_lead_timeline_events_enabled` is on for the company, `LeadObserver` writes a `lead-event` message (`lead.opened` / `lead.closed` / `lead.reopened`) through [`WriteLeadEventMessageAction`](Actions/Timeline/WriteLeadEventMessageAction.php). The message carries only the event name and a link to the lead (`addEntity($lead)`): never title, status or role, the app reads those from the lead when it draws the event.
 
 It is filed on the buyer's and every co-buyer's `people-channel-{id}` with `PeopleChannelService::placeOnPersonChannel` (raw attach). A co-buyer added later gets the lead's existing events from `LeadParticipantObserver::created`, not from `AddLeadParticipantAction`: the CRM pulls add co-buyers with `Lead::addCoBuyerParticipant()`, which never runs that action. Do not use `attachMessageToPeopleChannel` or `Channel::addMessage` for it: the first links the message to the person (the lead link would become ambiguous), the second moves `last_message_id` and broadcasts. The verb is in `NOT_CONVERSATION_VERBS` / `INTERNAL_VERBS`, so events stay out of the lead summary and the agent history. Slugs are `lead-event-{id}-opened` and `lead-event-{id}-closed-{ts}` / `-reopened-{ts}`, which is what makes `kanvas-guild:backfill-lead-timeline` idempotent.
+
+## Contacted is two fields
+
+`guild_lead_contacted` (`waiting` / `contacted`) mixed two facts and is deprecated: still written by
+its old writers and read by `hasBeenContacted()`, not to be used in new code. `HasConnectedStatus`
+on the lead holds the split, both booleans:
+
+- `connected_crm`: what the CRM says. Written on every pull by the eLead (`hasSalesAgentReachedOut`)
+  and VinSolutions (`GroupCategory`) pull actions, false included, with or without AI on the company.
+- `connected_engage`: the customer wrote to us through Engage. Set by `ReceiveMessageAction` and the
+  WaSender inbound, never cleared.
+
+`markConnectedOnEngage()` returns true only when it flips the field, which is the customer's first
+reply on the lead. Both inbound paths then call `$lead->announceCustomerResponded($message)` once the
+message is filed (never on a STOP), firing `customer-responded` with `message_id`. A CRM reacts with a
+rule its integration declares: VinSolutions logs a contacted call (`LogCustomerRespondedActivity`).
+The backfill marks the field and fires nothing.
+
+A person writing from Engage and the notes contact checker still write only the deprecated field:
+neither is the CRM's answer nor a customer reply.
+
+Leads from before the split are filled by `kanvas-guild:backfill-lead-connected-status {apps_id}`:
+`connected_engage` from `guild_is_engagement`; `connected_crm` from the deprecated field only with
+`--crm-from-contacted`, and only where the CRM has not answered yet.

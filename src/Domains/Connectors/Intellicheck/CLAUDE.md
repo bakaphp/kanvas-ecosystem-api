@@ -130,6 +130,18 @@ And `executeIntegration` needs an `integrations_companies` row for `INTELLICHECK
 
 `ProcessWorkflowEventAction` iterates **every** matching rule (including a global one with `companies_id = 0`) and `DynamicRuleWorkflow` iterates **every** activity on each. Two activities creating an engagement is a second folder that no code change fixes — check the config first.
 
+## One report per scan — only the verb renders it
+
+Every client hands one scan to the backend **twice**: it fires the verb (web `generate-id-verification`, mobile
+`after-id-verification`) and it saves `intellicheckResponse` (mobile also `driver_license_images`) on the lead or
+the co-buyer, which fires the SalesAssist rules (`LeadProcessDriverLicenseImageActivity` on lead created/updated,
+`PeopleProcessDriverLicenseImageActivity`). So the report PDF and the manager email belong to `VerifyPeopleIdAction`
+alone: one rendered on the SalesAssist side is a second `pdf_<uniqid>.pdf` and a second email for the same scan.
+
+The SalesAssist actions still score the response into `id_verification`, update the person and file the license
+images. On mobile the main buyer's images arrive only through them, because `IdVerificationReportActivity` reads
+`driver_license_images` from the person and mobile writes it on the lead.
+
 ## Custom-field and file keys that cannot be renamed
 
 Downstream consumers (CRM push, frontend, checklist) read these:
@@ -138,7 +150,7 @@ Downstream consumers (CRM push, frontend, checklist) read these:
 - **Lead only:** `file-count` — jitsubai's per-lead counter (`LeadFileCountService::FILE_COUNT_FIELD`), `[{name, count}]`, one entry per file-name base. Kanvas bases: `id-verification-report`, `drivers-license-front`, `drivers-license-back`, `drivers-license-combined`
 - **Company:** `company_manager`, `disable_id_verification_email`, `default_checklist_id`
 - **Filesystem:** `id_verify`, `id_expired`, `id_verification_status`, `id_verification_msg`
-- **Message:** `engagement_status`, `hashtagVisited`, `text`, `source`
+- **Message:** `engagement_status`, `hashtagVisited`, `text`, `source`, `contact_uuid` — the checklist reads a submitted `id-verification` message with no `contact_uuid` as the main buyer's, so every path that writes one (the showroom scan included) names the verified person
 - **`field_name`:** `drivers_license_front`, `drivers_license_back`, `drivers_license_combined`, `face_image`, `id-verification`
 
 `intellicheck_workflow_response` diverges between the legacy (raw report value) and `VerifyPeopleIdAction` (`'passed'` where the status is `'green'`). Confirm with consumers before changing either.
@@ -190,6 +202,5 @@ setting `id_verification_files` picks what the lead's files show:
   unaffected. The late `AttachDriverLicenseImagesJob` and `DriverLicenseVerificationService::processDriverLicenseImages`
   (rule 218, Elead, people-only actions) hold no lead and keep their old names; `DriverLicenseCombinedPdfService` only numbers
   when it is given one.
-- **Not covered:** repeats across runs (rule 218's second PDF on every lead edit, and the folder per scan that PR #11426
-  adds) and non-canonical names such as `AttachIdVerificationFilesToMessageActivity`'s
-  `<slug>-N` fallback. Set the key like `disable_id_verification_email`, as a company setting.
+- **Not covered:** repeats across runs (the folder per scan that PR #11426 adds) and non-canonical names such as
+  `AttachIdVerificationFilesToMessageActivity`'s `<slug>-N` fallback. Set the key like `disable_id_verification_email`, as a company setting.

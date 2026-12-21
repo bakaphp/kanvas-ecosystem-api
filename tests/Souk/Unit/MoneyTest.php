@@ -128,4 +128,11 @@ final class MoneyTest extends TestCaseUnit
 
         $this->assertSame('12.35', $result->__toString());
     }
+
+    public function testPlainHasTwoDecimalsAndNoGrouping(): void
+    {
+        $this->assertSame('1250.50', Money::plain('1250.5'));
+        $this->assertSame('0.00', Money::plain(0));
+        $this->assertSame('-3.13', Money::plain(Money::of('-3.125')));
+    }
 }

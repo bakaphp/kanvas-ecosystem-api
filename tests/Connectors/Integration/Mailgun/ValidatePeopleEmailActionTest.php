@@ -75,6 +75,7 @@ final class ValidatePeopleEmailActionTest extends TestCase
         $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
         $this->assertNull($contact->bounced_at);
         $this->assertTrue($contact->isDeliverable());
+        $this->assertNotNull($contact->verified_at, 'a deliverable address is verified');
     }
 
     public function test_catch_all_leaves_the_contact_untouched(): void
@@ -96,6 +97,7 @@ final class ValidatePeopleEmailActionTest extends TestCase
         $contact = $people->contacts()->where('value', $email)->firstOrFail();
         $this->assertSame(ContactValidationStatusEnum::VALID, $contact->validation_status);
         $this->assertNull($contact->bounced_at);
+        $this->assertNull($contact->verified_at, 'a catch-all proves nothing about the mailbox');
     }
 
     public function test_records_validation_attempt_and_respects_the_cooldown(): void

@@ -37,6 +37,7 @@ use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
 use Kanvas\Guild\Concerns\HasNotesChannel;
 use Kanvas\Guild\Concerns\IsBillable;
 use Kanvas\Guild\Concerns\IsPayee;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
@@ -85,6 +86,7 @@ class Organization extends BaseModel implements BillableInterface, PayeeInterfac
     use HasNotesChannel;
     use HasTagsTrait;
     use IsPayee;
+    use TracksLastActivity;
     use UuidTrait;
 
     public const string EMAIL_DOMAINS_CUSTOM_FIELD = 'email_domains';

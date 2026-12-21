@@ -11,6 +11,7 @@ use Baka\Traits\SoftDeletesTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Collection;
@@ -28,16 +29,22 @@ use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Event\Events\Concerns\HasEventResources;
 use Kanvas\Event\Participants\Models\Participant;
+use Kanvas\Event\Programs\Models\ProgramProgress;
 use Kanvas\Filesystem\Models\FilesystemEntities;
 use Kanvas\Filesystem\Repositories\FilesystemEntitiesRepository;
+use Kanvas\Guild\Concerns\HasDefaultChannel;
 use Kanvas\Guild\Concerns\HasNotesChannel;
+use Kanvas\Guild\Concerns\TracksLastActivity;
 use Kanvas\Guild\Customers\DataTransferObject\Address as DataTransferObjectAddress;
 use Kanvas\Guild\Customers\DataTransferObject\DriverLicense;
+use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
 use Kanvas\Guild\Customers\Enums\AddressTypeEnum;
 use Kanvas\Guild\Customers\Enums\ContactCustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Enums\ContactValidationStatusEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
@@ -46,6 +53,7 @@ use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Locations\Models\Countries;
+use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Scribe\Quotes\Models\Quote;
 use Kanvas\Social\Interactions\Traits\LikableTrait;
 use Kanvas\Social\Interactions\Traits\SocialInteractionsTrait;
@@ -56,6 +64,7 @@ use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Override;
+use Throwable;
 
 /**
  * Class People.
@@ -90,6 +99,8 @@ class People extends BaseModel implements ExposesTemplateData
     use DynamicSearchableTrait {
         search as public traitSearch;
     }
+    use EmitsLedgerEventsForEntity;
+    use HasDefaultChannel;
     use HasEventResources;
     use HasLightHouseCache;
     use HasNotesChannel;
@@ -98,6 +109,7 @@ class People extends BaseModel implements ExposesTemplateData
     use Notifiable;
     use SocialInteractionsTrait;
     use SoftDeletesTrait;
+    use TracksLastActivity;
     use UuidTrait;
 
     public const string DELETED_AT = 'is_deleted';
@@ -182,6 +194,11 @@ class People extends BaseModel implements ExposesTemplateData
     public function peopleType(): BelongsTo
     {
         return $this->belongsTo(PeopleType::class, 'people_types_id');
+    }
+
+    public function programProgress(): HasMany
+    {
+        return $this->hasMany(ProgramProgress::class, 'people_id', 'id');
     }
 
     public function participants(): HasMany
@@ -331,6 +348,27 @@ class People extends BaseModel implements ExposesTemplateData
                     ContactType::getByName(ContactTypeEnum::PHONE->getName())->getId()
                 )
                 ->get();
+    }
+
+    /**
+     * The person's contact of the first given kind they have one of, highest `weight` first. For a
+     * reader that shows one phone or one email and a writer that must correct that same record.
+     */
+    public function getPriorityContact(ContactTypeEnum ...$types): ?Contact
+    {
+        foreach ($types as $type) {
+            $contact = $this->contacts()
+                ->where('contacts_types_id', $type->value)
+                ->orderByDesc('weight')
+                ->orderBy('id')
+                ->first();
+
+            if ($contact !== null) {
+                return $contact;
+            }
+        }
+
+        return null;
     }
 
     public function getCellPhones(): Collection
@@ -614,11 +652,71 @@ class People extends BaseModel implements ExposesTemplateData
         );
     }
 
-    public function markEmailBounced(string $email): int
+    /**
+     * @return int the contacts that changed
+     */
+    public function markEmailBounced(string $email, ?CarbonInterface $at = null): int
     {
-        return $this->emailContactsMatching($email)
-            ->each(fn (Contact $contact): bool => $contact->markBounce(permanent: true))
-            ->count();
+        $changed = new Collection();
+        $newlyBounced = new Collection();
+
+        // A second bounce on an address already hard-bounced moves its date only, not its status.
+        foreach ($this->emailContactsMatching($email) as $contact) {
+            $wasBounced = $contact->validation_status === ContactValidationStatusEnum::HARD_BOUNCE;
+
+            if (! $contact->markBounce(permanent: true, at: $at)) {
+                continue;
+            }
+
+            $changed->push($contact);
+
+            if (! $wasBounced) {
+                $newlyBounced->push($contact);
+            }
+        }
+
+        $this->recordEmailStatus('bounced', $newlyBounced);
+
+        return $changed->count();
+    }
+
+    /**
+     * @return int the contacts that changed
+     */
+    public function markEmailVerified(string $email, ?CarbonInterface $at = null): int
+    {
+        $changed = $this->emailContactsMatching($email)
+            ->filter(fn (Contact $contact): bool => $contact->markVerified($at));
+
+        $this->recordEmailStatus('verified', $changed);
+
+        return $changed->count();
+    }
+
+    protected function sourceDomainForLedger(): string
+    {
+        return 'Guild';
+    }
+
+    /**
+     * On the person's ledger only when a contact changed, never per email event: a campaign would
+     * otherwise write an entry for every delivery. Best-effort, the contact is already saved.
+     */
+    private function recordEmailStatus(string $status, Collection $changed): void
+    {
+        if ($changed->isEmpty()) {
+            return;
+        }
+
+        try {
+            $this->emitLedgerEvent(
+                'guild.people.email_status',
+                payload: ['status' => $status, 'contact_ids' => $changed->modelKeys()],
+                actorType: 'System',
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     protected function emailContactsMatching(string $email): Collection
@@ -1163,7 +1261,19 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function getAiMode(): ?IntelligenceModeEnum
     {
+        if ($state = $this->aiState()) {
+            return new PeopleAiStateService()->effectiveMode($state, $this);
+        }
+
         return IntelligenceModeEnum::tryFrom((string) $this->get(IntelligenceConfigurationEnum::AI_MODE->value));
+    }
+
+    /**
+     * Null while each lead still keeps its own settings: the setting is off, or the person was never enrolled.
+     */
+    public function aiState(): ?PeopleAiState
+    {
+        return new PeopleAiStateService()->read($this);
     }
 
     /**
@@ -1174,6 +1284,10 @@ class People extends BaseModel implements ExposesTemplateData
      */
     public function isAiMuted(?Lead $lead = null): bool
     {
+        if ($state = $this->aiState()) {
+            return new PeopleAiStateService()->effectiveMode($state, $this, $lead)->isOff();
+        }
+
         $lead ??= LeadsRepository::getPeopleActiveLead($this);
 
         if ($lead?->isAiMuted()) {

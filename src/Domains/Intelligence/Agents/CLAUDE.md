@@ -653,6 +653,9 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   tool-layer mirror of `@guardByAdmin`) — not on the agent's own user. A surface that knows nobody
   identified is asking calls `forUnidentifiedRequester()`, and the guard then denies instead of falling
   back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
+  Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
+  context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
+  as a contact or lead.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
@@ -699,8 +702,10 @@ that picks the destination can be prompt-injected into mailing a quote to `attac
   param at all. Say so in the description ("you cannot choose the recipient").
 - **A destination MAY be an LLM param only if the tool validates it against a closed set before sending.**
   Two allowed shapes:
-  - Verified membership — `send_email_to_user` / `send_slack_direct_message` take `recipient_email` but
-    resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`; a non-member errors out.
+  - Verified membership — `send_email_to_user` / `send_slack_direct_message` / `send_slack_file` take
+    `recipient_email` but resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`;
+    a non-member errors out. Without one, `send_slack_file` has a single destination the model cannot
+    change: the Slack thread the turn came from, read off the session's `canal_id`.
   - Allowlist against on-file contacts — `send_lead_email`'s optional `cc` is filtered by `resolveCcRecipients()`
     to addresses that case-insensitively match an existing deliverable contact on the lead's **person, its
     participants, or its organization**; unknown addresses are silently dropped and returned in
@@ -730,6 +735,7 @@ There is no approved path for a free-text external recipient.
 | `create_lead_campaign` / `add_people_to_campaign` | People by id, no lead needed, admin-only, via `ProcessLeadCampaignJob` | message on the person's (or lead's) email channel + note |
 | `create_people_campaign` | People by id with per-person `variables` + `attachment_urls`, files paired by name to a custom field, admin-only, same job. `test_to` goes only to a user of the company and creates nothing (`Guild/Campaigns/CLAUDE.md`) | message on the person's email channel + note; a test send leaves none |
 | `send_batch_message` | Leads by id, admin-only, same job | message on the lead's channel + lead note |
+| `retry_lead_campaign` | The failed recipients of a finished campaign whose send certainly never left, admin-only, same job | as the campaign's own sends |
 | `send_lead_sms` | **Leads only** — the lead's on-file phone | message on the lead's SMS channel + lead note |
 | `send_email_to_user` | A Kanvas user in the company (internal) | assistant turn in the recipient's own chat with the agent (Social channel **and** `agent_conversation_messages`) + `agent.email.sent_to_user` ledger event |
 | `gmail_reply_to_thread` | The bill/invoice approver, inside an existing Gmail thread | the Gmail thread itself |
@@ -742,6 +748,16 @@ agent's mailbox, Reply-To included, and only otherwise the company SMTP sender
 (`SmtpRuntimeConfiguration::getFromEmail()`). That sender is one identity for the whole company — a
 company whose `from_email_name` is its outreach agent put Sofia's teammate email in the inbox as "Sally
 Castro" (2026-10-28) — so a new send path takes the mailbox branch first, never the SMTP sender alone.
+
+**Attaching a file** is `attachment_filesystem_ids` on `send_email_to_user`, `send_lead_email` and
+`send_person_email` (`Neuron/Tools/Concerns/AttachesFilesToEmail`): ids from the attachment markers,
+resolved inside the tool's app and company, at most 10 files and 18 MB together. One id that does not
+resolve refuses the whole send, because an email that says "attached" and carries nothing is the
+failure it exists for (Sofia mailed two teammates a tender with no PDFs, 2026-12-10). On
+`send_lead_email` the input is declared and honoured only for an agent known not to be customer-facing
+(`mayAttachFiles()`): any file of the company resolves by id, so on a customer surface it would mail
+one prospect another's document. The files are also saved on the message that records the send. A new
+email tool takes files through this trait, never through a URL the model writes.
 
 Every send writes its history through `PersistOutboundMessageAction` (Lead or People) or, for a teammate,
 into their chat with the agent — an email that leaves no record is invisible to the activity timeline and to
@@ -822,7 +838,9 @@ array_diff(array_unique($m[0]), $toolNames);   // → names the model is told ab
 The crash itself is now contained: every provider `AgentProviderService` builds uses
 [`RecoversUnknownToolCalls`](Neuron/Providers/RecoversUnknownToolCalls.php), which answers an unknown
 name with a stand-in tool whose result names the tools the agent *does* have, so the model
-self-corrects on the next round instead of the turn dying. **That is a safety net, not a licence** — a
+self-corrects on the next round instead of the turn dying. Voice agents get no round to spare, so
+`VoiceAgentSpecService::withoutMentionsOf()` drops the sentences of a tool's description that name a
+catalog tool the agent doesn't have. **That is a safety net, not a licence** — a
 dangling reference still burns a round-trip and pushes the model toward a capability it doesn't have.
 `ReceptionistAgent` currently dangles `set_lead_status`, `set_lead_custom_fields`, `find_crm_records`,
 `list_people`, `create_organization`; `SalesManagerAgent` dangles `find_leads_bulk`,
@@ -906,6 +924,11 @@ new request in `conversation_summary`. A resend only notifies the lead's owner: 
 lead type and handoff fields belong to the first call. It is not capped yet (Max, 2026-12-01); each
 one writes its `lead_handoff_notifications` row, and `ai_handoff_max_notifications = 0` still refuses it.
 
+Every handoff that notifies someone, the first and each resend, also leaves a private `system` note on
+the lead, tagged `handoff`: the type, who was notified and the `conversation_summary`. It is the only
+record of the recipients, since the owner can change right after. Private is what keeps it in Kanvas:
+every CRM note push skips a message that is not public. A call that notifies nobody leaves no note.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
@@ -969,6 +992,63 @@ validation error. The flag is cleared in `finally` on every exit, so a stop that
 reply cannot cancel the resend. The key is the thread, and userChat threads by session uuid, which
 is why the mutation takes a session: a channel turn (threaded by the entity) is out of its reach.
 Frontend contract: `docs/intelligence/agent-chat-cancel-frontend.md`.
+
+## Streaming a turn
+
+`userChat` with `stream: true` queues the turn whatever `async` says and answers `streaming: true`;
+`ProcessAgentChatTurnJob` passes `streams` to the kernel, which hands `RunNeuronChatAction` the Pusher
+channel factory from `AgentChatBroadcastChannel::streamFor()`. The run then calls `chat(stream: true)`
+with `AgentChatStreamAdapter` and pushes each piece to the session's `broadcast_channel`. Rules:
+
+- **Opt-in per request, `userChat` only.** Pusher bills every event to every subscriber, so a client
+  that did not ask must not receive them. Channel responders, mentions and the sync path never stream.
+- **A stream that cannot be given is answered as if never asked.** `Agent::streamsReplies()` (an
+  in-process Neuron agent that is not in coding-chat mode; a runtime or laravel/ai agent answers whole),
+  a Pusher-shaped broadcaster (`pusher`, `reverb`) and a queue that is not `sync` (a sync queue runs the
+  job inside the request, so the stream ends before the client knows the channel) all have to hold
+  before the mutation queues anything. Queued on
+  `stream` alone, a server with no broadcaster leaves the client waiting for a reply that never comes.
+- **The stream is a draft; `agent.chat.response` is the reply.** The cut-off check, artifact rendering,
+  `extractTextFromResponse()` and the failure fallback act on the finished reply, and the router can
+  fail over only before the first chunk. An agent that answers in a JSON envelope streams the envelope.
+  Never move work onto the stream that the persisted reply does not also carry.
+- **How a turn ended is told once**, by `agent.chat.response` / `.failed` / `.cancelled`. The adapter
+  sends no `error` frame: a failed turn is usually still answered with the fallback reply, and a
+  stopped turn is not a failure.
+- **Tool inputs and outputs never go on the wire.** The channel is public, so the adapter sends a
+  tool's name and call id only, and drops argument pieces. Keep it that way until the channel is
+  `private-encrypted-*`.
+- **`batchSize: 1`.** A partial batch waits for the next event, so a tool call would appear only after
+  the tool ran. Batching saves requests, not Pusher messages.
+- **A provider's checks on `chat()` do not run on `stream()`.** `KanvasGemini::stream()` repeats the
+  malformed-call retry and the safety-block check on the finished message, because the stream never
+  reaches `processChatResult()`; without them both end the turn as an empty reply. A new check added
+  to a provider's buffered path needs its streamed twin. A missing `promptTokenCount` is derived on
+  both paths; streamed, `GeminiUsageHttpClient` fills it on each SSE line, since Neuron reads streamed
+  usage inline and records none without it.
+
+Frontend contract: `docs/intelligence/agent-chat-streaming-frontend.md`. Coverage:
+`RunNeuronChatStreamingTest`, `UserAgentChatAsyncTest`, `AgentChatBroadcastChannelTest`,
+`GeminiStreamSafeguardsTest`.
+
+## Cards the model typed, and the saved reply
+
+`RunNeuronChatAction` checks the finished reply before anyone reads it: malformed cards are removed
+(`stripInvalidBlocks`), a card that points at a record (`ArtifactComponentEnum::pointsAtRecords()`:
+`entity`, `approvals`, `actions`) is kept only when `render_artifact` returned it this turn
+(`stripUnissuedBlocks`, the fake "AR Invoice Created" card), and unbacked claims get a warning. A
+display card the model typed (`table`, `chart`, `stats`, …) stays; an id written in it is checked like
+one in prose.
+
+- **What was shown is what is saved.** On `ConversationMessageStore` the reply row is written before the
+  checks run, so `ConversationMessageStore::replaceReplyContent()` writes the checked text over it.
+  Without it a reload showed the card the checks had removed. A draft the correction retry replaced is
+  set `is_public = 0` (`hideReply()`), like the correction turn itself: it was never shown, and it
+  names the record the correction was about.
+- **The model replays its own words** (`meta.model_content`), never the notice or a warning: a model
+  writes its next reply in the shape of its past ones. Cards in them still replay as markers.
+
+Coverage: `CheckedReplyIsWhatIsSavedTest`, `RenderArtifactToolTest`.
 
 ## Don't break
 
@@ -1091,8 +1171,34 @@ agent(...)->prompt($prompt, provider: $llm->provider(), model: $llm->model);
   "Document format is required". Neuron (`AttachmentDescriptionService`), laravel/ai chat and the Scribe
   inbox all use it.
 - **Migrating a pinned call** is replacing `provider: Lab::Gemini, model: '...'` with the two lines above.
-  ~30 files still pin Gemini; `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the
-  converted references. `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+  `SummarizeAgentDailyLearningAction` and `AuthorSkillProposalAction` are the converted references.
+  `KanvasLaravelAgent` still swaps the key into global config for its own prompts.
+
+### The platform default is Bedrock; what stays on Gemini on purpose
+
+An app with no `kanvas-intelligence-ai-provider` runs on `AgentProviderService::defaultProvider()`, which is
+laravel/ai's `ai.default` (env `AI_DEFAULT_PROVIDER`, **`bedrock`**). Neuron agents, `llm()` / `llmForApp()`,
+an `AgentLlmConfig` row with an unknown provider and the agent-less structured agents
+(`ResolvesTenantLlmWithoutAgent`) all fall back to it. Set the app setting to `gemini` to keep one app on
+Gemini. On Bedrock the agent runs on the app's `BEDROCK_KEY`, else the platform `AWS_BEARER_TOKEN_BEDROCK`;
+the Gemini trial key (`TrialLlmService`) applies only to an app set to Gemini.
+
+A task that wants a cheap model still passes `LIGHT_GEMINI_MODEL` as its choice
+(`llm($agent, AgentProviderService::LIGHT_GEMINI_MODEL)`): a Gemini app gets Flash-Lite, a Bedrock app ignores
+the id and runs its own model.
+
+**Never write `provider: Lab::Gemini` in new code.** The only calls left pinned to Gemini are the ones Bedrock
+cannot serve, or that are not agents:
+
+| Stays on Gemini | Why |
+|---|---|
+| `ai.default_for_images` / `_audio` / `_transcription`, PromptMine (image/video generation, its tagging and model wizard), `CleanScrapperImageCommand`, `GeminiTagService` | image/video generation and the PromptMine product run on Gemini's own models |
+| `AgentProviderService::audioProvider()` | a voice note goes to Gemini when the agent's own model cannot hear (`BEDROCK_AUDIO_MODELS`) |
+| `LaravelAiKnowledgeEmbedder` (`gemini-embedding-2`) | another embedder changes the vector dimension; every knowledge chunk would need re-embedding |
+| `VoiceAgentSpecService` (no voice LLM config) | the voice runtime holds its own provider keys and speaks Gemini; give the agent a voice LLM config to move it |
+| `LicensePlateExtractor` `GeminiDriver` | one driver among several, chosen by `ProviderEnum` |
+| Hermes / OpenClaw / AgentRuntime compose builders | container runtime config, not a Kanvas model call |
+| `SetsGeminiThinkingLevel`, `withGeminiThinking()` | only act when the provider already is Gemini |
 - **Never write a Gemini id in a call.** Google retires an id by rerouting it to a smaller model or shutting
   it down, and nothing fails loudly. A call that must name a small model of its own (a chat title, a slug)
   passes `AgentProviderService::LIGHT_GEMINI_MODEL`; a floor for the platform default is

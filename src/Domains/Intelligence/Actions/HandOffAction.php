@@ -10,7 +10,9 @@ use Exception;
 use Illuminate\Support\Collection;
 use Kanvas\Companies\Services\CompanyManagerService;
 use Kanvas\Guild\Leads\Actions\CreateLeadTypeAction;
+use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadType as LeadTypeDto;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadHandOffNotification;
 use Kanvas\Guild\Leads\Models\LeadRotation;
@@ -22,7 +24,9 @@ use Kanvas\Intelligence\Notifications\HandOffNotification;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Users\Models\Users;
+use Throwable;
 
 class HandOffAction
 {
@@ -35,6 +39,7 @@ class HandOffAction
     private const string LEGACY_DEDUP_FIELD = 'handoff_dedup';
     private const string MAX_NOTIFICATIONS_SETTING = 'ai_handoff_max_notifications';
     private const int DEFAULT_MAX_NOTIFICATIONS = 1;
+    public const string NOTE_TAG = 'handoff';
 
     /** How far past the count a resend looks for a free sequence when a concurrent one took the next. */
     private const int RESEND_CLAIM_ATTEMPTS = 5;
@@ -73,6 +78,7 @@ class HandOffAction
         }
 
         $leadOwner = $this->getLeadOwner();
+        $this->recordAssignee($claimedSequence, $leadOwner);
         $handOffUserRole = $this->getHandOffUserRole($handOffType);
 
         $this->fireHandOffWorkflow($handOffType);
@@ -86,8 +92,10 @@ class HandOffAction
             $handOffType,
         );
         $managers = $this->handOffManagers($leadOwner, $handOffUserRole);
+        $recipients = collect([$leadOwner])->merge($managers);
 
-        $this->notify(collect([$leadOwner])->merge($managers), $handOffNotification);
+        $this->notify($recipients, $handOffNotification);
+        $this->recordNote('Handoff', $handOffType, $recipients);
 
         return [
             'success' => true,
@@ -158,10 +166,13 @@ class HandOffAction
         }
 
         $owner = $this->currentOwner();
+        $this->recordAssignee($sequence, $owner);
         $notification = $this->createHandOffNotification($owner, $handOffType);
         $notification->setSubject('Lead Handoff Update - ' . $this->lead->people->name);
 
-        $this->notify(collect([$owner]), $notification);
+        $recipients = collect([$owner]);
+        $this->notify($recipients, $notification);
+        $this->recordNote('Handoff update', $handOffType, $recipients);
 
         return $this->ok([
             'message' => 'Resent to ' . $owner->displayname,
@@ -177,6 +188,37 @@ class HandOffAction
             $recipients,
             $notification,
             fn (string $fromCompany) => $notification->getSubject() . $fromCompany
+        );
+    }
+
+    /**
+     * Private, so no CRM note push carries it out of Kanvas. It names who could be notified when it
+     * ran: the lead's owner can change a second later, and nothing else keeps the recipients.
+     */
+    private function recordNote(string $title, HandOffTypeEnum $handOffType, Collection $recipients): void
+    {
+        $notified = $recipients
+            ->filter(fn (Users $user): bool => NotificationRecipients::canReceive($user, $this->lead->app))
+            ->map(fn (Users $user): string => (string) $user->displayname)
+            ->implode(', ');
+        $summary = Str::trimToNull($this->params['conversation_summary'] ?? null);
+
+        $lines = [
+            $title . ' (' . str_replace('_', ' ', $handOffType->value) . ')',
+            'Notified: ' . ($notified !== '' ? $notified : 'nobody'),
+        ];
+
+        if ($summary !== null) {
+            $lines[] = 'Summary: ' . $summary;
+        }
+
+        new RecordLeadNoteAction($this->lead)->execute(
+            body: implode("\n", $lines),
+            tag: self::NOTE_TAG,
+            isPublic: false,
+            // Without a notes channel the note lands on the lead's default channel, where only an
+            // internal verb keeps the rollup from replaying it to the agent as its own reply.
+            messageTypeVerb: LeadMessageTypeEnum::INTERNAL->value,
         );
     }
 
@@ -340,6 +382,22 @@ class HandOffAction
     }
 
     /**
+     * Reporting metadata on a slot already claimed: a failed write must not stop the notification,
+     * or the claim would turn every retry into a duplicate and nobody would be told.
+     */
+    private function recordAssignee(int $sequence, Users $owner): void
+    {
+        try {
+            LeadHandOffNotification::query()
+                ->where('leads_id', $this->lead->getKey())
+                ->where('sequence', $sequence)
+                ->update(['assigned_users_id' => $owner->getKey()]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
      * Take the next notification slot, or return null when there is none left to take.
      *
      * `UNIQUE(leads_id, sequence)` is the lock. insertOrIgnore reports how many rows it wrote, so
@@ -360,6 +418,8 @@ class HandOffAction
                 'leads_id' => $this->lead->getKey(),
                 'sequence' => $sequence,
                 'handoff_type' => $handOffType->value,
+                'reason' => Str::trimToNull($this->params['reason_code'] ?? null),
+                'summary' => Str::trimToNull($this->params['conversation_summary'] ?? null),
                 'created_at' => now(),
             ]);
 

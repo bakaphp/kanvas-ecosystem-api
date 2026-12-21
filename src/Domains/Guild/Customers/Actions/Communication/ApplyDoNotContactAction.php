@@ -7,12 +7,14 @@ namespace Kanvas\Guild\Customers\Actions\Communication;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Actions\UpdatePeopleAiStateAction;
 use Kanvas\Guild\Customers\DataTransferObject\ConsentOutcome;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ConsentMatchEnum;
 use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
+use Kanvas\Guild\Customers\Services\PeopleAiStateService;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Actions\HandOffAction;
@@ -98,18 +100,25 @@ final class ApplyDoNotContactAction
         $contactsOptedOut = $this->people->optOutContactsOfTypes();
 
         $leadsFlagged = 0;
+        $ownsAiState = new PeopleAiStateService()->isEnabled($this->people->app, $this->people->company);
 
         // The person-level flag above is what protects leads created AFTER this point; this loop
         // covers the ones that already exist, since every outbound guard reads the lead.
         foreach ($this->people->leads()->fromApp($this->people->app)->get() as $lead) {
             try {
-                if ($this->flagLead($lead)) {
+                if ($this->flagLead($lead, $ownsAiState)) {
                     $leadsFlagged++;
                 }
             } catch (Throwable $e) {
                 // One lead failing must not leave the remaining ones contactable.
                 report($e);
             }
+        }
+
+        // The mode getters mute through the consent flag only for a person who has a state, so one
+        // never enrolled gets theirs here. Last and rescued: the flags above already block every send.
+        if ($ownsAiState) {
+            rescue(fn () => new UpdatePeopleAiStateAction($this->people)->execute());
         }
 
         return [$contactsOptedOut, $leadsFlagged];
@@ -119,7 +128,7 @@ final class ApplyDoNotContactAction
      * Returns whether the lead was newly flagged. An already-flagged lead keeps its original stamp
      * but is still silenced and noted: its AI may have been turned back on since.
      */
-    private function flagLead(Lead $lead): bool
+    private function flagLead(Lead $lead, bool $ownsAiState): bool
     {
         $isNewlyFlagged = ! (bool) $lead->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value);
 
@@ -128,6 +137,12 @@ final class ApplyDoNotContactAction
         }
 
         new RecordLeadNoteAction($lead)->recordAiControl('Opt Out');
+
+        // A person who owns their AI settings is muted by the mode getters reading the consent flag,
+        // so their saved choice is left alone and comes back as it was on a re-subscribe.
+        if ($ownsAiState) {
+            return $isNewlyFlagged;
+        }
 
         // AI_MODE alone does not hold: resolveAiMode() lets the lead-type config outrank the stored
         // mode unless the manual flag is set, so a muted lead would quietly start replying again.

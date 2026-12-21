@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Connectors\HubSpot\Enums\ConfigurationEnum;
 use Kanvas\Connectors\HubSpot\Support\HubSpotClient;
+use Kanvas\Connectors\HubSpot\Support\HubSpotOwners;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -17,6 +18,11 @@ use Throwable;
  */
 final class MirrorHubSpotOwnersAction
 {
+    private int $matched = 0;
+
+    /** @var list<string> */
+    private array $unmatched = [];
+
     public function __construct(
         private readonly HubSpotClient $client,
     ) {
@@ -35,12 +41,35 @@ final class MirrorHubSpotOwnersAction
 
             if ($user instanceof Users && $this->belongsToCompany($user)) {
                 $map[(string) $owner['id']] = $user->getId();
+                $this->matched++;
+            } elseif (HubSpotOwners::pinnedUser($this->client->company, (string) $owner['id']) !== null) {
+                $this->matched++;
+            } else {
+                $this->unmatched[] = $email ?? (string) $owner['id'];
             }
         }
 
         $this->client->company->set(ConfigurationEnum::OWNERS->value, $map);
 
         return $map;
+    }
+
+    /**
+     * Owners the last run matched to a user of the company, by email or by a pin.
+     */
+    public function matched(): int
+    {
+        return $this->matched;
+    }
+
+    /**
+     * The owners the last run matched to no user of the company, by email (or id when they have none).
+     *
+     * @return list<string>
+     */
+    public function unmatched(): array
+    {
+        return $this->unmatched;
     }
 
     private function belongsToCompany(Users $user): bool

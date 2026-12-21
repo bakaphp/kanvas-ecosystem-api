@@ -151,6 +151,28 @@ final class LeadRefToolLinksTest extends TestCase
         }
     }
 
+    public function testTheOwnerPhoneStaysOutUntilTheCompanyAllowsIt(): void
+    {
+        $owner = Users::factory()->create(['phone_number' => '555-0100', 'cell_phone_number' => '555-0199']);
+        $lead = $this->createLead($owner);
+
+        $this->assertArrayNotHasKey('phone', $this->refOf($lead)['owner']);
+
+        $this->company->set(ConfigurationEnum::AGENT_SHARES_OWNER_PHONE->value, true);
+
+        $this->assertSame('555-0100', $this->refOf($lead)['owner']['phone']);
+    }
+
+    public function testAnOwnerWithOnlyACellNumberGivesThatOne(): void
+    {
+        $this->company->set(ConfigurationEnum::AGENT_SHARES_OWNER_PHONE->value, true);
+        $withCell = Users::factory()->create(['phone_number' => ' ', 'cell_phone_number' => ' 555-0199 ']);
+        $withNone = Users::factory()->create(['phone_number' => null, 'cell_phone_number' => null]);
+
+        $this->assertSame('555-0199', $this->refOf($this->createLead($withCell))['owner']['phone']);
+        $this->assertArrayNotHasKey('phone', $this->refOf($this->createLead($withNone))['owner']);
+    }
+
     /**
      * @return array<string, mixed>
      */

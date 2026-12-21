@@ -19,7 +19,6 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Reynolds\Actions\FindLeadCandidatesAction;
 use Kanvas\Connectors\Reynolds\Enums\ConfigurationEnum as ReynoldsConfigurationEnum;
 use Kanvas\Connectors\Reynolds\Enums\CustomFieldEnum as ReynoldsCustomFieldEnum;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Actions\PullLeadAction as ActionsPullLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Services\ContactRejectionService;
@@ -158,13 +157,7 @@ class PullLeadActivity extends KanvasActivity implements WorkflowActivityInterfa
 
         try {
             if ($resolvedLead instanceof Lead) {
-                $agentName = $company->get(SalesAssistConfigurationEnum::AGENT_NAME->value)
-                    ?? SalesAssistConfigurationEnum::DEFAULT_AGENT_NAME;
-                $agent = Agent::where('name', $agentName)
-                    ->fromApp($app)
-                    ->fromCompany($company)
-                    ->notDeleted()
-                    ->firstOrFail();
+                $agent = Agent::query()->conversationDefaultOf($app, $company)->firstOrFail();
 
                 new CreateLeadSocialChannelsAction(
                     $resolvedLead,
@@ -175,7 +168,7 @@ class PullLeadActivity extends KanvasActivity implements WorkflowActivityInterfa
 
                 new ApplyLeadClosingStatusAction($resolvedLead)->execute();
 
-                if ($resolvedLead->get('ai_mode') == null) {
+                if ($resolvedLead->getAiModeValue() == null) {
                     $resolvedLead->announceAiTrigger(TriggersEnum::NEW_LEAD->value);
                 }
             }

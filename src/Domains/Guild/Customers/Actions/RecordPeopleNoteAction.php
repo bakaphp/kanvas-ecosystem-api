@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Actions;
 
-use Kanvas\Guild\Actions\CreateEntityNotesChannelAction;
 use Kanvas\Guild\Actions\RecordEntityNoteAction;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Models\BaseModel;
@@ -26,13 +25,14 @@ class RecordPeopleNoteAction extends RecordEntityNoteAction
     }
 
     /**
-     * Never falls back to the people-channel-{id} conversation channel: that one is replayed to the
-     * LLM as agent history, and a human note dropped in it would read back as something the agent said.
+     * The person's default channel, as on a lead; the notes channel keeps what a rep types. Never the
+     * people-channel-{id} conversation channel: that one is replayed to the LLM as agent history, and
+     * a note written there would read back as something the agent said. A note also filed there for
+     * a rep to see stays out of that history because it is on this channel.
      */
     #[Override]
     protected function resolveNotesChannel(Users $user): ?Channel
     {
-        return $this->people->notes
-            ?? new CreateEntityNotesChannelAction($this->people)->execute($user);
+        return $this->people->findOrCreateDefaultChannel();
     }
 }

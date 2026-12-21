@@ -13,8 +13,14 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\CurrentTimeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CalendarEventTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\EventConfigurationTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\FindPeopleBulkTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Events\ListEventsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\CategorySearchTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\InventorySearchTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\ListAvailableProductsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\ProductDetailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\VariantDetailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\VariantSearchTool;
@@ -29,6 +35,7 @@ use Kanvas\NervousSystem\Capability\Enums\ToolTypeEnum;
 use Kanvas\Souk\Enums\ConfigurationEnum as SoukConfigurationEnum;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool as NeuronTool;
+use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
@@ -64,6 +71,25 @@ final class VoiceAgentToolsTest extends TestCase
 
         $this->assertFalse(AgentTool::isReadOnly(AddLeadNoteTool::class));
         $this->assertFalse(AgentTool::isReadOnly(DynamicallyNamedVoiceTool::class), 'no attribute means write');
+    }
+
+    /**
+     * Lookups a sales agent runs mid-call. Marked as writes, an interruption cancelled them and the
+     * agent kept saying "still checking" with the answer already back (dev call, 2026-12-16).
+     */
+    public function testSalesLookupsAreReadOnly(): void
+    {
+        foreach ([
+            ListAvailableProductsTool::class,
+            ListEventsTool::class,
+            ListPeopleTool::class,
+            FindPeopleBulkTool::class,
+            EventConfigurationTool::class,
+        ] as $readTool) {
+            $this->assertTrue(AgentTool::isReadOnly($readTool), "{$readTool} should be read-only");
+        }
+
+        $this->assertFalse(AgentTool::isReadOnly(CalendarEventTool::class), 'booking is a write');
     }
 
     public function testSpecAdvertisesReadOnlyAsABooleanOnEveryTool(): void
@@ -134,6 +160,26 @@ final class VoiceAgentToolsTest extends TestCase
 
         $this->assertSame('invalid_request', $result['reason']);
         $this->assertSame('That date is in the past.', $result['message']);
+    }
+
+    public function testAMissingArgumentIsPassedToTheModel(): void
+    {
+        $agent = $this->agentWithTools([CrashingVoiceTool::class]);
+
+        $result = new RunVoiceAgentToolAction($agent, 'crashing_voice_tool', [])->execute();
+
+        $this->assertSame('error', $result['status']);
+        $this->assertSame('invalid_request', $result['reason']);
+        $this->assertSame('Parameter "kind" is required.', $result['message']);
+    }
+
+    public function testAToolAnsweringWithAnOutputIsDecoded(): void
+    {
+        $agent = $this->agentWithTools([OutputVoiceTool::class]);
+
+        $result = new RunVoiceAgentToolAction($agent, 'output_voice_tool', [])->execute();
+
+        $this->assertSame(['ok' => true], $result);
     }
 
     public function testVariantDetailNeedsACompany(): void
@@ -279,5 +325,22 @@ final class CrashingVoiceTool extends NeuronTool
         }
 
         throw new RuntimeException('SQLSTATE[42S22]: Column not found: 1054 Unknown column');
+    }
+}
+
+/**
+ * A tool that answers with a ToolOutput, as MCP tools do, instead of a JSON string.
+ */
+final class OutputVoiceTool extends NeuronTool
+{
+    public function __construct()
+    {
+        $this->name = 'output_voice_tool';
+        $this->description = 'Test tool that answers with a ToolOutput.';
+    }
+
+    public function __invoke(): ToolOutput
+    {
+        return ToolOutput::text('{"ok":true}');
     }
 }

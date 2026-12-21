@@ -38,6 +38,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\System\ReadMyLedgerTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\ReadUserActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendEmailToUserTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackDirectMessageTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\System\SendSlackFileTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\System\WhoIsUserTool;
 use Kanvas\Intelligence\Agents\Services\EntityContextBriefService;
 use Kanvas\Intelligence\Agents\Traits\MergesRegisteredTools;
@@ -427,6 +428,12 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
 
         if ((string) ($agent->get(AgentChannelTokenEnum::SLACK_BOT_TOKEN->value) ?? '') !== '') {
             $tools[] = new SendSlackDirectMessageTool($agent, $this->session)->withContext(
+                $this->app,
+                $this->company,
+                $human,
+                $agent,
+            );
+            $tools[] = new SendSlackFileTool($agent, $this->session, $this->inboundMessageId)->withContext(
                 $this->app,
                 $this->company,
                 $human,

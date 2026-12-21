@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace App\Console\Commands\Analytics;
 
 use Baka\Traits\KanvasJobsTrait;
+use Carbon\CarbonInterface;
+use Carbon\CarbonInterval;
 use Illuminate\Console\Command;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use InvalidArgumentException;
 use Kanvas\Analytics\Reporting\Contracts\RefreshableReportInterface;
 use Kanvas\Analytics\Reporting\Contracts\ReportDefinitionInterface;
+use Kanvas\Analytics\Reporting\Contracts\WindowedReportInterface;
 use Kanvas\Analytics\Reporting\Services\ReportRefreshService;
 use Kanvas\Analytics\Reporting\Services\ReportSchemaService;
 use Kanvas\Analytics\Reporting\Support\ReportRegistry;
@@ -21,52 +26,94 @@ use Throwable;
  *
  * Full rebuild is the reconciliation pass — it is the only run that can tell "deleted at source"
  * from "not in this batch", so it is the only one that prunes.
+ *
+ * `--since` re-reads a recent window instead, for the reports too large to rebuild whole. It never
+ * prunes, and it keeps no record of the last run: the window is a look-back from now.
  */
 class ReportingRebuildCommand extends Command
 {
     use KanvasJobsTrait;
 
     protected $signature = 'kanvas:reporting-rebuild
-                            {app_id : The application ID}
+                            {app_id? : The application ID}
+                            {--all-apps : Every app that has reporting models, instead of one app id}
                             {--company= : Only this company; omit for every company with rows}
                             {--model= : Only this model; omit for all}
+                            {--since= : Only what changed in this look-back, e.g. 20m, 6h, 35d}
                             {--no-prune : Keep rows the source no longer produces}';
 
     protected $description = 'Rebuild the flat reporting tables for an app';
 
+    /** @var array<string, true> */
+    private array $synced = [];
+
+    /** @var array<int, array<int, Companies>> app id => its companies */
+    private array $appCompanies = [];
+
     public function handle(): int
     {
-        $app = Apps::getById((int) $this->argument('app_id'));
+        if ($this->argument('app_id') === null && ! $this->option('all-apps')) {
+            $this->error('Give an app id, or --all-apps to run every app that has reporting models.');
 
-        // Operates on one app; Bouncer scope leaks between runs without this.
-        $this->overwriteAppService($app);
-
-        $definitions = $this->definitions($app);
-
-        if ($definitions === []) {
-            $this->warn('No reporting models registered for app ' . $app->getId());
-
-            return self::SUCCESS;
+            return self::FAILURE;
         }
 
+        $since = $this->since();
         $failed = 0;
 
-        foreach ($this->companies($app) as $company) {
-            foreach ($definitions as $definition) {
-                if ($this->option('model') !== null && $definition->model() !== $this->option('model')) {
-                    continue;
-                }
+        foreach ($this->apps() as $app) {
+            // Bouncer scope leaks from one app to the next without this.
+            $this->overwriteAppService($app);
 
-                if (! $definition instanceof RefreshableReportInterface) {
-                    $this->line(sprintf('  %-14s skipped — no refresh implementation yet', $definition->model()));
+            $definitions = $this->definitions($app);
 
-                    continue;
-                }
+            if ($definitions === [] && $this->argument('app_id') !== null) {
+                $this->warn('No reporting models registered for app ' . $app->getId());
+            }
 
+            // Before the company lookup: the scheduled run visits every app for one model.
+            $wanted = array_filter(
+                $definitions,
+                fn (ReportDefinitionInterface $definition): bool => $this->wants($definition, $since)
+            );
+
+            if ($wanted !== []) {
+                $failed += $this->rebuildApp($app, $wanted, $since);
+            }
+        }
+
+        if ($failed > 0) {
+            $this->error(sprintf('%d report rebuild(s) failed; every other one ran.', $failed));
+
+            return self::FAILURE;
+        }
+
+        return self::SUCCESS;
+    }
+
+    /**
+     * @param array<string, ReportDefinitionInterface> $definitions
+     *
+     * @return int failed rebuilds
+     */
+    protected function rebuildApp(Apps $app, array $definitions, ?CarbonInterface $since): int
+    {
+        $failed = 0;
+
+        foreach ($definitions as $definition) {
+            if (! $definition instanceof RefreshableReportInterface) {
+                $this->line(sprintf('  %-14s skipped — no refresh implementation yet', $definition->model()));
+
+                continue;
+            }
+
+            foreach ($this->companiesFor($definition, $app, $since) as $company) {
                 // One report's bad row must not leave every report and company after it stale, so a
                 // failure is counted and the run carries on.
                 try {
-                    [$written, $pruned] = $this->rebuild($definition, $app, $company);
+                    [$written, $pruned] = $since !== null
+                        ? [$this->rebuildSince($definition, $app, $company, $since), 0]
+                        : $this->rebuild($definition, $app, $company);
 
                     $this->info(sprintf(
                         '  company %-8d %-14s %d rows, %d stale removed',
@@ -87,13 +134,74 @@ class ReportingRebuildCommand extends Command
             }
         }
 
-        if ($failed > 0) {
-            $this->error(sprintf('%d report rebuild(s) failed; every other one ran.', $failed));
+        return $failed;
+    }
 
-            return self::FAILURE;
+    /**
+     * A look-back asks the report which companies have anything in the window. A full rebuild, or one
+     * company named on the command line, goes through `companies()`.
+     *
+     * @return array<int, Companies>
+     */
+    protected function companiesFor(
+        RefreshableReportInterface $definition,
+        Apps $app,
+        ?CarbonInterface $since
+    ): array {
+        $asksTheReport = $since !== null
+            && $this->option('company') === null
+            && $definition instanceof WindowedReportInterface;
+
+        if (! $asksTheReport) {
+            return $this->appCompanies[$app->getId()] ??= $this->companies($app);
         }
 
-        return self::SUCCESS;
+        $companyIds = $definition->companiesSince($app, $since);
+
+        return $companyIds === [] ? [] : Companies::query()->whereIn('id', $companyIds)->get()->all();
+    }
+
+    protected function wants(ReportDefinitionInterface $definition, ?CarbonInterface $since): bool
+    {
+        if ($this->option('model') !== null && $definition->model() !== $this->option('model')) {
+            return false;
+        }
+
+        return $since === null || $definition instanceof WindowedReportInterface;
+    }
+
+    /**
+     * @return iterable<Apps>
+     */
+    protected function apps(): iterable
+    {
+        if ($this->argument('app_id') !== null) {
+            return [Apps::getById((int) $this->argument('app_id'))];
+        }
+
+        return Apps::query()->notDeleted()->cursor();
+    }
+
+    protected function since(): ?CarbonInterface
+    {
+        $lookBack = $this->option('since');
+
+        if ($lookBack === null) {
+            return null;
+        }
+
+        // fromString() reads anything it cannot parse as an empty interval, which would run as a
+        // look-back of nothing and report success.
+        $interval = CarbonInterval::fromString((string) $lookBack);
+
+        if ($interval->totalSeconds <= 0) {
+            throw new InvalidArgumentException(sprintf(
+                '--since "%s" is not a look-back such as 20m, 6h or 35d.',
+                $lookBack
+            ));
+        }
+
+        return Carbon::now()->sub($interval);
     }
 
     /**
@@ -109,18 +217,50 @@ class ReportingRebuildCommand extends Command
      */
     protected function rebuild(RefreshableReportInterface $definition, Apps $app, Companies $company): array
     {
-        $schema = new ReportSchemaService();
-        $refresh = new ReportRefreshService($schema);
+        $refresh = new ReportRefreshService($this->syncedSchema($definition, $app));
         $startedAt = date('Y-m-d H:i:s');
 
-        $schema->sync($definition, $app->getId());
         $written = $refresh->refresh($definition, $app, $company);
 
         $pruned = $this->option('no-prune')
             ? 0
             : $refresh->pruneStale($definition, $app, $company, $startedAt);
 
+        $refresh->markFilled($definition, $app, $company);
+
         return [$written, $pruned];
+    }
+
+    /**
+     * @return int rows written
+     */
+    protected function rebuildSince(
+        WindowedReportInterface $definition,
+        Apps $app,
+        Companies $company,
+        CarbonInterface $since
+    ): int {
+        $refresh = new ReportRefreshService($this->syncedSchema($definition, $app));
+        $written = $refresh->refreshSince($definition, $app, $company, $since);
+        $refresh->markFilled($definition, $app, $company);
+
+        return $written;
+    }
+
+    /**
+     * Once per table and run: the diff reads `information_schema`, and a run visits every company.
+     */
+    protected function syncedSchema(RefreshableReportInterface $definition, Apps $app): ReportSchemaService
+    {
+        $schema = new ReportSchemaService();
+        $table = $schema->tableFor($definition, $app->getId());
+
+        if (! isset($this->synced[$table])) {
+            $schema->sync($definition, $app->getId());
+            $this->synced[$table] = true;
+        }
+
+        return $schema;
     }
 
     /**

@@ -6,7 +6,10 @@ namespace Tests\Scribe\SalesOrders\Intake;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
+use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
+use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\PoSourceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\ReceiveCustomerPoAction;
@@ -87,6 +90,52 @@ class ReceiveCustomerPoActionTest extends TestCase
         $this->assertSame(2, $stored->open_differences_count);
         $this->assertSame(0, Order::query()->where('companies_id', $this->clientCompany->getId())->count(), 'Nothing reaches the client before confirmation.');
         $this->assertSame(0, FakeErpCatalog::$refreshes, 'Prices synced today must not be refreshed.');
+    }
+
+    public function testALineWithNoPriceInTheCatalogIsAnOpenDifferenceEvenWhenThePoStatesNoPrice(): void
+    {
+        $free = $this->variant('4511338002490', price: 0.0);
+
+        $salesOrder = $this->submit($this->csv([
+            [$free->barcode, 'Free item', 2, '', ''],
+        ]))->salesOrder;
+
+        $this->assertContains('line_1_no_price', $salesOrder->openDifferenceKeys());
+        $this->assertContains('price_missing', $salesOrder->lines->first()->match['flags']);
+    }
+
+    public function testAnAnswerToEveryPriceNeverBillsALineWithNoCatalogPriceAtZero(): void
+    {
+        $free = $this->variant('4511338002490', price: 0.0);
+        $priced = $this->variant('4511338002483', price: 3.50);
+
+        $salesOrder = $this->submit($this->csv([
+            [$free->barcode, 'Free item', 2, '3.14', '6.28'],
+            [$priced->barcode, 'Priced item', 3, '3.14', '9.42'],
+        ]))->salesOrder;
+
+        $this->assertEqualsCanonicalizing(
+            ['line_1_unit_price', 'line_1_no_price', 'line_2_unit_price'],
+            $salesOrder->openDifferenceKeys()
+        );
+
+        $order = new ResolveSalesOrderDifferencesAction(
+            $salesOrder,
+            [],
+            null,
+            price: DifferencePriceEnum::OURS
+        )->execute();
+
+        $this->assertSame(['line_1_no_price'], $order->openDifferenceKeys());
+
+        $this->expectException(ValidationException::class);
+
+        new ResolveSalesOrderDifferencesAction(
+            $order,
+            ['line_1_no_price'],
+            null,
+            price: DifferencePriceEnum::OURS
+        )->execute();
     }
 
     public function testAPoWithNoNumberOrDateTakesOurs(): void
@@ -206,7 +255,31 @@ class ReceiveCustomerPoActionTest extends TestCase
 
         $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
         $this->assertStringContainsString('Nobody Known', $result->problems[0]);
+        $this->assertStringNotContainsString('Similar customers', $result->problems[0]);
         $this->assertSame($before, SalesOrder::query()->where('companies_id', $this->seller->getId())->count());
+    }
+
+    public function testAnUnknownClientNamedLikeACustomerSuggestsThatCustomerButNeverPicksIt(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoColumnMapAgent::fake([[
+            'mapping' => self::MAP,
+            'skip_row_patterns' => [],
+            'buyer_name' => $this->customer->name . ' Monroe',
+        ]]);
+
+        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'email',
+            fileBytes: $this->csv([[$black->barcode, 'Black', 3, '2.90', '8.70']]),
+        ))->execute();
+
+        $this->assertSame(CustomerPoIntakeResult::NEEDS_ATTENTION, $result->outcome);
+        $this->assertNull($result->salesOrder);
+        $this->assertStringContainsString('Similar customers: ' . $this->customer->name . '.', $result->problems[0]);
+        $this->assertStringContainsString('Which client is it?', $result->problems[0]);
     }
 
     public function testAClientIsFoundByTheBuyerNameOnThePo(): void

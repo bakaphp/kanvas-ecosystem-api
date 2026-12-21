@@ -5,16 +5,18 @@ declare(strict_types=1);
 namespace Tests\Guild\Integration;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Meta\Enums\ConfigurationEnum as MetaConfigurationEnum;
 use Kanvas\Connectors\Meta\Handlers\MetaWhatsAppHandler;
-use Kanvas\Connectors\SalesAssist\Enums\ConfigurationEnum as SalesAssistConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleAiAssistChannelService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Sessions\Models\Session as SessionModel;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Regions\Models\Regions;
@@ -44,7 +46,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
         app(Apps::class)->set(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value, true);
-        $company->set(SalesAssistConfigurationEnum::AGENT_NAME->value, 'contact-observer-agent');
+        $company->set(ConversationAgentEnum::NAME_SETTING->value, 'contact-observer-agent');
 
         $this->createAgent('contact-observer-agent');
     }
@@ -53,7 +55,8 @@ final class ContactObserverSocialChannelsTest extends TestCase
     {
         $company = auth()->user()->getCurrentCompany();
         $company->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
-        $company->del(SalesAssistConfigurationEnum::AGENT_NAME->value);
+        $company->del(ConversationAgentEnum::NAME_SETTING->value);
+        $company->del(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value);
         app(Apps::class)->del(ConfigurationEnum::CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE->value);
         $company->del(MetaConfigurationEnum::PHONE_NUMBER_ID->value);
         // Not in a transaction (the observers write on several connections), so the row goes by hand.
@@ -182,7 +185,7 @@ final class ContactObserverSocialChannelsTest extends TestCase
     public function testDoesNothingWhenTheDefaultAgentDoesNotExist(): void
     {
         auth()->user()->getCurrentCompany()->set(
-            SalesAssistConfigurationEnum::AGENT_NAME->value,
+            ConversationAgentEnum::NAME_SETTING->value,
             'contact-observer-missing-' . uniqid()
         );
 
@@ -196,6 +199,39 @@ final class ContactObserverSocialChannelsTest extends TestCase
         $contact = $people->addCellPhone($this->uniquePhone());
 
         $this->assertTrue($contact->exists);
+    }
+
+    /**
+     * Created before AI Assist was on, so the channel can only come from the contact.
+     */
+    public function testAPersonWithoutALeadGetsTheirAiAssistChannelWhenItIsOn(): void
+    {
+        $company = auth()->user()->getCurrentCompany();
+        $company->set(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value, false);
+        $people = $this->createPerson();
+        $company->set(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+
+        $people->addCellPhone($this->uniquePhone());
+
+        $this->assertNotNull(new PeopleAiAssistChannelService()->findForPeople($people));
+    }
+
+    public function testAPersonCreatedWithNoContactGetsTheirAiAssistChannelWhenItIsOn(): void
+    {
+        auth()->user()->getCurrentCompany()->set(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value, true);
+
+        $people = $this->createPerson();
+
+        $this->assertNotNull(new PeopleAiAssistChannelService()->findForPeople($people));
+    }
+
+    public function testAPersonCreatedWhileAiAssistIsOffGetsNoAiAssistChannel(): void
+    {
+        auth()->user()->getCurrentCompany()->set(IntelligenceConfigurationEnum::AI_ASSIST_ENABLED->value, false);
+
+        $people = $this->createPerson();
+
+        $this->assertNull(new PeopleAiAssistChannelService()->findForPeople($people));
     }
 
     public function testCellphoneOpensAWhatsAppChannelWhenTheIntegrationIsOn(): void

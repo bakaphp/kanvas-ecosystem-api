@@ -22,8 +22,8 @@ use Kanvas\Workflow\KanvasActivity;
  */
 #[WorkflowAction(
     name: 'Agents Respond On AI Assist Channel',
-    description: 'The agent answers a teammate\'s message on a lead\'s AI Assist channel (runs on the channel '
-        . 'updated event, param message, conditions from_human and the channel name)',
+    description: 'The agent answers a teammate\'s message on a lead\'s or a person\'s AI Assist channel '
+        . '(runs on the channel updated event, param message, conditions from_human and the channel name)',
     requiredParams: ['message'],
 )]
 class RespondOnAiAssistChannelActivity extends KanvasActivity
@@ -49,11 +49,7 @@ class RespondOnAiAssistChannelActivity extends KanvasActivity
             return $this->skipWorkflow('The channel is not an agent\'s AI Assist conversation');
         }
 
-        $session = Session::query()
-            ->fromApp($entity->app)
-            ->where('channel_id', $entity->getId())
-            ->notDeleted()
-            ->first();
+        $session = Session::query()->answeringOn($entity)->first();
 
         if ($session?->agent === null) {
             return $this->skipWorkflow('No agent session on the channel');

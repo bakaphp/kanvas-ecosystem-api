@@ -13,18 +13,43 @@ type FilesystemMapper {
     updated_at: DateTime
 }
 
+enum FilesystemImportOrigin {
+    UPLOAD @enum(value: "upload")
+    SCHEDULED @enum(value: "scheduled")
+    API @enum(value: "api")
+    INLINE @enum(value: "inline")
+}
+
+type FilesystemImportSummary {
+    total_items: Int!
+    succeeded: Int!
+    failed: Int!
+}
+
 type FilesystemImportHistory {
     id: ID!
     uuid: String!
-    user: User!
-    company: Company!
+    user: User! @belongsTo(relation: "user")
+    company: Company! @belongsTo(relation: "company")
+    branch: CompanyBranch @belongsTo(relation: "companiesBranches")
+    region: Region @belongsTo(relation: "regions")
+    "Null on imports created before the origin was recorded."
+    origin: FilesystemImportOrigin
+    import_source: ImportSource @belongsTo(relation: "importSource")
+    "Counts from results.summary; null until the import finishes. Use this in lists instead of results."
+    summary: FilesystemImportSummary @method(name: "summary")
+    errors_count: Int! @method(name: "errorsCount")
+    "Failed, or pending/processing for more than 2 hours, and not an API import."
+    retryable: Boolean! @method(name: "isRetryable")
+    "Every processed entity: heavy, select it on the detail page only."
     results: Mixed
     exception: Mixed
     status: String
-    filesystem: Filesystem
+    filesystem: Filesystem @belongsTo(relation: "filesystem")
     filesystem_mapper: FilesystemMapper @belongsTo(relation: "filesystemMapper")
     created_at: DateTime!
     updated_at: DateTime
+    finished_at: DateTime
 }
 
 input FilesystemMapperInput {
@@ -125,6 +150,10 @@ extend type Query @guard {
                     "companies_id"
                     "filesystem_mapper_id"
                     "status"
+                    "origin"
+                    "import_sources_id"
+                    "users_id"
+                    "created_at"
                 ]
             )
         hasSystemModule: _ @whereHasConditions(relation: "filesystemMapper.systemModule", columns: ["id"])
@@ -134,5 +163,12 @@ extend type Query @guard {
             model: "Kanvas\\Filesystem\\Models\\FilesystemImports"
             scopes: ["fromCompany", "notDeleted", "fromApp"]
             defaultCount: 25
+        )
+}
+
+extend type Mutation @guardByAdmin {
+    retryFilesystemImport(id: ID!): FilesystemImportHistory!
+        @field(
+            resolver: "App\\GraphQL\\Ecosystem\\Mutations\\Filesystem\\FilesystemImportMutation@retry"
         )
 }

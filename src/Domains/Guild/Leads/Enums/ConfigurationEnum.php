@@ -14,7 +14,10 @@ enum ConfigurationEnum: string
     case FIRST_MESSAGE = 'guild_first_message';
     case SENT_FIRST_MESSAGE_AT = 'guild_first_message_sent_at';
     case IS_ENGAGEMENT = 'guild_is_engagement';
+    /** @deprecated split into CONNECTED_CRM and CONNECTED_ENGAGE; kept and still written for its readers. */
     case CONTACTED = 'guild_lead_contacted';
+    case CONNECTED_CRM = 'connected_crm';
+    case CONNECTED_ENGAGE = 'connected_engage';
     case FOLLOW_UP_LEAD_TYPE = 'guild_follow_up_lead_type';
     case PREFERRED_CHANNEL = 'guild_preferred_channel';
     case IS_FROM_WHATSAPP = 'guild_is_from_whatsapp';
@@ -39,11 +42,14 @@ enum ConfigurationEnum: string
     case EMAIL_THREAD_SUBJECT = 'title_email_follow_up';
     case CRM_DOWNLOAD_SERVICE_LEADS = 'guild_crm_download_service_leads';
     case LEAD_LINKS = 'guild_lead_links';
+    case AGENT_SHARES_OWNER_PHONE = 'guild_agent_shares_owner_phone';
     case LEAD_TIMELINE_EVENTS_ENABLED = 'guild_lead_timeline_events_enabled';
 
     // App settings named when Twilio was the only carrier; the keys stay so saved values still apply.
     case SMS_MEDIA_BATCH_SIZE = 'twilio-mms-batch-size';
     case SMS_MEDIA_MAX_TOTAL = 'twilio-mms-max-total-media';
+
+    case ADF_SOURCES_CRM_INFORMATION = 'adf_sources_crm_information';
 
     /**
      * A dealer CRM files service-department visits as leads of type SERVICE (VinSolutions) or

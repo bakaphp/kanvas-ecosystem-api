@@ -13,6 +13,7 @@ use Kanvas\Auth\Notifications\SignupAnomalyNotification;
 use Kanvas\Auth\Services\RegistrationAbuseReportService;
 use Kanvas\Auth\Services\SignupCounterService;
 use Kanvas\Auth\Services\SignupProtectionSettingsService;
+use Kanvas\Notifications\Support\NotificationRecipients;
 use Kanvas\Users\Models\UsersAssociatedApps;
 use Throwable;
 
@@ -123,7 +124,7 @@ class DetectSignupAnomalyCommand extends Command
         float $baseline,
         int $blocked
     ): void {
-        $recipients = $settings->anomalyAlertEmails();
+        $recipients = NotificationRecipients::filterEmails($settings->anomalyAlertEmails(), $app);
 
         if ($recipients === []) {
             $this->warn(

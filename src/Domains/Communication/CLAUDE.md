@@ -29,6 +29,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 ```
 
 - The recipient is a `People`; the address comes from their contacts. A `Lead` sends to `$lead->people`.
+- **A colleague is not a `People`.** A notification's text to a user's own phone goes through
+  `sendToAddress($phone, $text, ChannelTypeEnum::SMS, tag: ...)` (`Notifications\Channels\SmsChannel`
+  is its caller): a request with no person, so no consent record is read, sent inline and filed in
+  no conversation. It is still a delivery on the ledger, on the company's default connection for
+  the channel, so the vendor's own send rules and receipts apply. What a transport would keep on
+  the person's contact it has to keep somewhere else for these (Twilio: `LineMemoryService`). Never
+  use it to reach a customer: that skips their consent.
 - A domain that writes to a customer and needs "sent or not" as its answer does not call the facade
   itself: a person with no lead goes through `Guild\Customers\Actions\Communication\SendMessageToPeopleAction` (any
   channel; an email is composed by `SendEmailToPeopleAction`, which sends through it), a lead through
@@ -45,6 +52,23 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   Three channels is still one message to an agent: its history and the lead summary read the
   message's record links, and `Message::addEntity()` keeps one link per record however many paths
   file it (`ConversationHistoryHasEachMessageOnceTest`).
+- **AI Assist is on the lead and on the person.** A lead's channel is `ai-assist-{lead id}`, the
+  person's is `ai-assist-people-{people id}` (`SessionChannelService::aiAssistSlug()` names both),
+  both opened by `CreateAIAssistChannelAction` (a lead's opens the person's; a person with no lead
+  gets theirs from `CreatePeopleSocialChannelsAction`). Neither has a listener that answers: one workflow rule on the
+  channel's `updated` event runs `RespondOnAiAssistChannelActivity` for both. Whatever is added to a
+  lead's with `Channel::addMessage()` is copied to the person's by
+  `CopyLeadAiAssistMessageToPersonListener` with `Channel::attachMessage()`, which runs no rule, so
+  the assistant answers once. The greeting is one message per person: a lead whose person was
+  already greeted gets that message attached and writes none of its own (the first message of the
+  person's channel, when it is the assistant's and has the greeting's text). Nothing else goes the other way: a message typed on the person's channel
+  stays there, is linked to the person (the assistant reads its history by record link, not by
+  channel) and is answered about the person's newest open lead
+  (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
+  each time the person's channel is opened (`copyLeadsHistory()`), never per message.
+- **A message on a second channel is attached, not posted.** `Channel::attachMessage()` is the one
+  way: no rule, no announcement, the last message stays. `Channel::addMessage()`, the lead and
+  person conversation services and the AI Assist copy all go through it.
 - **The conversation is the person's, never one lead's.** It is found by slug alone, so one a
   person's earlier lead opened (the legacy per-lead channels) is where a message about a later lead
   lands, and a lead lists the channels it owns (`Lead::socialChannels()`): the earlier lead then shows
@@ -68,6 +92,9 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - `reply()` never falls back to the company default: an answer from another number is a new
   conversation to whoever receives it.
 - A delivery whose outcome was lost is `unknown` and is never retried automatically.
+  Built-in mail files a send failed only when the refusal is certain (`MailTransport::certainlyNotSent()`:
+  an error answer, or no connection or login); a timeout or a dropped connection may come after the
+  server took the message, so it is `unknown`, and a campaign retry leaves it alone.
 - Which connection: `fromAccount` when the caller names the number or mailbox, else the one the
   speaking agent owns (`from: Sender::agent($agent)`), else the channel's default. A named account
   the company does not have is no connection, never a fallback to another number.
@@ -147,6 +174,15 @@ when the company has no default connection for email — a connected provider al
   the map, else the one built from the company's own address, phone and website, and only for a
   company with neither, the one the person saved for themselves (`UserEmailSignature`). The
   SalesAssist clients preview the built signature, so the cascade must not drift from theirs.
+- The two template names every email falls back to (`EmailComposer::DEFAULT_TEMPLATE`,
+  `REPLY_TEMPLATE`) also exist as global rows (apps_id 0, `EmailComposer::GLOBAL_TEMPLATES`,
+  `views/emails/communication/message.twig`), so an app or company with none of its own sends instead of
+  failing with "Template not found". `communication:setup` ensures them on every run
+  (`EnsureGlobalTemplatesAction`), and `CommunicationEmailTemplateSeeder` on a fresh database. An app's
+  or a company's own row of the same name still wins.
+- A template that cannot be found or rendered is a failed send (`email_not_composed`), never an unknown
+  one: `EmailComposer::html()` / `renderedNotification()` render before anything reaches a mailer and
+  throw `EmailNotComposedException`, which `DispatchDeliveryAction` files as failed, so a retry is allowed.
 - `MailTransport` sends in the delivery's own process (`notifyNow`), so the outcome on the ledger is
   the server's answer. It fixes the Message-ID itself: that is what a host's later events carry.
 - `'all'` channels reads chosen defaults only, so it never starts emailing through the built-in.
@@ -169,6 +205,10 @@ A provider is a connector, never a folder in this domain:
    `use` `Contracts\Concerns\HasInboundDefaults` / `HasProvisionerDefaults` and write only the
    methods where the vendor differs.
 3. Add the handler to `providers` in `config/communication.php`, and its retention.
+4. `outcomeOf($providerStatus)` says what each of its delivery events proves (`DeliveryOutcomeEnum`):
+   delivered, opened, clicked, bounced, complained, unsubscribed, or null. A provider whose words
+   map to our statuses returns `DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus(...))`;
+   the reports and their backfill read it, so a word left out never shows in a report.
 
 The pieces every provider would otherwise write again:
 
@@ -197,6 +237,53 @@ extend the contract, not the core.
 - A vendor with no webhook API returns `onboardable(): false` and registers nothing (`RespondIOProvisioner`).
 - A receiver's configuration can say how the leads it opens are filed: `lead_type`, `receiver_id`
   (the lead receiver whose rotation owns them) and `pipeline_id`. Without them a Warm lead is opened.
+
+## Reports: what became of each send
+
+The ledger is the report. `RecordDeliveryEventAction` writes each outcome a provider event proves
+on the delivery (`delivered_at`, `opened_at`, `clicked_at`, `bounced_at`, `complained_at`,
+`unsubscribed_at`, the earliest time an event proved it, plus `open_count` / `click_count`) through
+`Delivery::outcomeChanges()`, the one method the backfill (`communication:backfill-reports`) uses too.
+`status` stays what callers see; it holds one value and only moves forward, so it cannot count.
+
+- What a send is reported under is written when it is filed, on `communication_requests`: the person,
+  the sender (`users_id`), the lead (`leads_id`, from `Tracking`, else the email's lead, else the
+  lead the message is filed on), the campaign (`lead_campaigns_id`, from the campaign slot), the
+  record it concerns (`entity_type` / `entity_id`, a morph), and the person's organizations at that
+  moment (`communication_request_organizations`, with `organizations_recorded_at` set even when there
+  were none). Leads, campaigns and organizations live on crm: a report never joins there.
+- A caller that knows the lead, the campaign slot or the record passes `tracking: new Tracking(...)`
+  to `send()`. The lead send does on every channel, Scribe's document sender names the invoice or
+  quote; an email's `EmailOptions` lead and slot stand in otherwise. A model that wants its sends uses
+  `Concerns/HasCommunicationRequests`; reports name it by its key in `communication.report_entities`.
+- **Daily totals.** `communication_daily_stats` holds one row per company, day, channel and campaign.
+  A delivery write never updates those rows: its `created` / `updated` hooks insert the change as a
+  new row in `communication_daily_stat_changes`, in the same transaction (`DailyStat::recordCreated()`
+  / `recordUpdated()`). Every send of a company and day updating one shared row is what deadlocked.
+  `communication:fold-daily-stats` (every minute, one worker) moves the changes in; a report reads
+  both tables, so it is exact between folds. The insert is best effort, in a savepoint: a failed
+  totals write is reported and never rolls back the send or event that made it (an unsubscribe must
+  still reach the person); the rebuild repairs the totals. A write that bypasses the model calls
+  `DailyStat::recordUpdate()` (`RetryDeliveryAction`, `SetConnectionEnabledAction::skipPending()`).
+  The rebuild reads deliveries without locking them, so a send being accepted never waits on it. The
+  fold and the rebuild take the MySQL named lock `communication_daily_stats` (`GET_LOCK`), which does
+  not expire mid-rebuild the way a cache lock would.
+- `stats_day` is the company's date at creation, so every later event lands on the same row. Only a
+  new delivery is dated on save; one older than the totals is dated by the rebuild alone, so a copy
+  loaded before the rebuild cannot count it twice. A company that changes its timezone keeps old days on the old clock until a rebuild with the days
+  recomputed. `DailyStat::counts()` is the one definition of each counter: the changes, the live count
+  (`AnalyticsCount` as SQL) and the rebuild all read it. `failed` is only a send that never left; a
+  failure after the provider took it is a bounce.
+- `BuildCommunicationStatsAction` reads the totals for a company's own report over whole days on its
+  own clock (or a campaign's lifetime); narrowed to a person, organization, lead, teammate or record,
+  it counts the deliveries through `Delivery::scopeMatchingReport(ReportFilter)`, the filter the
+  history list uses too. The period before is the same number of whole days. Campaign counts are read
+  from here, never copied onto the campaign.
+- In an app that shows each user only some leads (`LeadFilterEnum::narrowsLeadsPerUser()`), a teammate
+  who is not an admin sees only the sends they made: in the history, the stats, a campaign's
+  `delivery_stats` and its recipients' `delivery`.
+- A contact's email status changing (verified, bounced) is one `guild.people.email_status` ledger entry
+  on the person; a repeat of the same status writes none, and the per-email events stay on the delivery.
 
 ## How a message arrives and gets answered
 
@@ -369,6 +456,9 @@ starts no run at all; all of an entry's conditions must hold.
   it: eLead's `StopResponseClockActivity`, and SalesAssist's `RecordAgentReachOutActivity` (the
   legacy per-protocol channels) for every dealer CRM through `DeclaresSalesAssistPullRules`. The
   reach-out names no vendor.
+- The customer's first reply on a lead is `customer-responded` (`Lead::announceCustomerResponded()`,
+  see [Guild/Leads/CLAUDE.md](../Guild/Leads/CLAUDE.md) → "Contacted is two fields"), declared the
+  same way: VinSolutions' `LogCustomerRespondedActivity` logs it as a contacted call.
 - A lead a conversation opened is never reached out to. `OpenLeadFromConversationAction` writes
   `guild_opened_from_conversation` with the lead and `AgentReachOutAction` skips it
   (`conversation_already_open`): whoever wrote in is answered in that conversation, and a first

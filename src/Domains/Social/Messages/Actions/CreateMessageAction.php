@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Social\Messages\Actions;
 
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Kanvas\Exceptions\ValidationException;
@@ -30,6 +31,8 @@ class CreateMessageAction
         public MessageInput $messageInput,
         public ?SystemModules $systemModule = null,
         public mixed $entityId = null,
+        // Linked like $systemModule/$entityId, but without narrowing which channel the message joins.
+        public ?Model $linkedEntity = null,
     ) {
     }
 
@@ -93,6 +96,10 @@ class CreateMessageAction
                 $associateMessage->execute();
             }
 
+            if ($this->linkedEntity !== null) {
+                $message->addEntity($this->linkedEntity);
+            }
+
             // Upload files before adding to channel so workflow can access them
             if (! empty($this->messageInput->files)) {
                 $this->constrainMessageFiles();
@@ -107,6 +114,7 @@ class CreateMessageAction
 
             if ($this->messageInput->channel_uuid !== null || $this->messageInput->channel_slug !== null) {
                 $allowAppWideChannel = (bool) $this->messageInput->app->get(AppEnum::ALLOW_APP_WIDE_USER_CHANNEL_ASSIGNMENT->value);
+                $bindsToEntity = $this->entityId !== null && $this->systemModule !== null;
 
                 $channel = ModelsChannel::query()
                     ->when(
@@ -116,7 +124,7 @@ class CreateMessageAction
                     )
                     ->fromApp($this->messageInput->app)
                     ->when(! $allowAppWideChannel, fn (Builder $q) => $q->fromCompany($this->messageInput->company))
-                    ->when($this->entityId !== null && $this->systemModule !== null, fn (Builder $q) => $q
+                    ->when($bindsToEntity, fn (Builder $q) => $q
                         ->where('entity_id', $this->entityId)
                         ->where('entity_namespace', $this->systemModule->model_name))
                     ->notDeleted()
@@ -124,15 +132,14 @@ class CreateMessageAction
                 if ($channel) {
                     $channel->addMessage($message, $message->user);
                 } else {
-                    $modelName = $this->systemModule?->model_name;
+                    // Owned by the entity the lookup above filters on, or the next message misses this channel
+                    // and opens another; with no entity, the message stands in and the lookup is by slug alone.
                     new CreateChannelAction(new Channel(
                         apps: $message->app,
                         companies: $message->company,
                         users: $message->user,
-                        //entity_id: $this->entityId ?? $message->getId(),
-                        entity_id: $message->getId(),
-                        //entity_namespace: $this->systemModule?->model_name ?? Message::class,
-                        entity_namespace: Message::class,
+                        entity_id: $bindsToEntity ? $this->entityId : $message->getId(),
+                        entity_namespace: $bindsToEntity ? $this->systemModule->model_name : Message::class,
                         name: $this->messageInput->channel_slug,
                         description: $this->messageInput->channel_slug,
                         slug: $this->messageInput->channel_slug,

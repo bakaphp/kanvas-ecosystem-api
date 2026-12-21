@@ -97,10 +97,11 @@ class RequestCallAction
         }
 
         $today = $hours->now()->toDateString();
+        $perDay = $this->callsPerPersonPerDay();
         $log = new CallRequestLog($people);
-        $earlier = $log->reachedOn($today);
+        $earlier = $log->reachedOn($today, $perDay);
         if ($earlier !== null) {
-            return $this->alreadyCalled($people, $earlier);
+            return $this->alreadyCalled($people, $earlier, $perDay);
         }
 
         $call = [
@@ -145,8 +146,8 @@ class RequestCallAction
         // Written before dialing, so a status the runtime posts right away finds its request. The
         // daily check runs again under the lock: two confirmations at once place one call.
         try {
-            $earlier = $log->locked(function (CallRequestLog $log) use ($today, $entry): ?array {
-                $earlier = $log->reachedOn($today);
+            $earlier = $log->locked(function (CallRequestLog $log) use ($today, $perDay, $entry): ?array {
+                $earlier = $log->reachedOn($today, $perDay);
                 if ($earlier === null) {
                     $log->add($entry);
                 }
@@ -160,7 +161,7 @@ class RequestCallAction
             );
         }
         if ($earlier !== null) {
-            return $this->alreadyCalled($people, $earlier);
+            return $this->alreadyCalled($people, $earlier, $perDay);
         }
 
         try {
@@ -212,15 +213,30 @@ class RequestCallAction
     }
 
     /**
-     * @param array<string, mixed> $earlier
+     * How many calls on request may reach one person a day: the company's
+     * `voice-calls-per-person-per-day`, else 1. 0 lifts the limit (testing, internal use).
+     */
+    private function callsPerPersonPerDay(): int
+    {
+        $perDay = $this->request->company->get(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value);
+
+        return is_numeric($perDay) ? max(0, (int) $perDay) : 1;
+    }
+
+    /**
+     * @param array<string, mixed> $earlier The latest call that counts for today.
      * @return array<string, mixed>
      */
-    private function alreadyCalled(People $people, array $earlier): array
+    private function alreadyCalled(People $people, array $earlier, int $perDay): array
     {
+        $name = $people->getDisplayName();
+        $when = $perDay === 1
+            ? "{$name} was already called on request today, at {$earlier['local_time']}. "
+            : "{$name} was already called on request {$perDay} times today, the last at {$earlier['local_time']}. ";
+
         return $this->refused(
             'already_called_today',
-            "{$people->getDisplayName()} was already called on request today, at {$earlier['local_time']}. "
-                . 'Calls that went unanswered can be tried again; this one can be tried tomorrow.'
+            $when . 'Calls that went unanswered can be tried again; this one can be tried tomorrow.'
         );
     }
 

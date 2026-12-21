@@ -81,7 +81,7 @@ class GetEleadOpportunityTool extends Tool
             return $this->eleadFailure($e, $lead);
         }
 
-        $timezone = $this->timezone($lead);
+        $timezone = $lead->company->getTimezoneOrUtc();
 
         return $this->ok([
             'lead_id' => $lead->getId(),

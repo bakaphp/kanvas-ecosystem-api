@@ -25,9 +25,11 @@ use Kanvas\ActionEngine\Tasks\Models\TaskList;
 use Kanvas\AdminLinks\Enums\AdminLinkSectionEnum;
 use Kanvas\AdminLinks\Traits\HasAdminLink;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Enums\ConversationAgentEnum;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Filesystem\Traits\HasFilesystemTrait;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Contracts\ConversesWithUser;
 use Kanvas\Intelligence\Agents\Enums\AgentPhoneChannelEnum;
@@ -44,6 +46,7 @@ use Kanvas\Templates\Support\TemplateSandbox;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Integrations\Models\IntegrationsCompany;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
+use NeuronAI\Agent\Agent as NeuronAgent;
 use Nevadskiy\Tree\AsTree;
 use Override;
 
@@ -357,6 +360,15 @@ class Agent extends BaseModel
         );
     }
 
+    /**
+     * The name a customer knows the agent by: its user's first name, which is the name it introduces
+     * itself with (HasCustomerPersona), else the agent's own name.
+     */
+    public function firstName(): ?string
+    {
+        return Str::trimToNull($this->user?->firstname) ?? Str::trimToNull($this->name);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(
@@ -559,6 +571,35 @@ class Agent extends BaseModel
             ->notDeleted();
     }
 
+    /**
+     * The company's own agent of that name, never the app's template; the oldest when two share it.
+     */
+    public function scopeNamedIn(
+        Builder $query,
+        AppInterface $app,
+        CompanyInterface $company,
+        string $name
+    ): Builder {
+        return $query
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->where('name', $name)
+            ->notDeleted()
+            ->orderBy('id');
+    }
+
+    /**
+     * The agent a company's lead and person channels are opened under: the one its
+     * `sales_assist_agent_name` setting names, "Sally" when it names none.
+     */
+    public function scopeConversationDefaultOf(Builder $query, AppInterface $app, CompanyInterface $company): Builder
+    {
+        $name = $company->get(ConversationAgentEnum::NAME_SETTING->value)
+            ?? ConversationAgentEnum::DEFAULT_NAME->value;
+
+        return $query->namedIn($app, $company, $name);
+    }
+
     public function isContainerRuntime(): bool
     {
         if ($this->activeDeployment instanceof AgentDeployment) {
@@ -599,6 +640,17 @@ class Agent extends BaseModel
 
         return ! $this->isContainerRuntime()
             && is_a($handler, BehavesAsKanvasAgent::class, true);
+    }
+
+    /**
+     * Only an in-process Neuron agent can push its reply piece by piece; a runtime or laravel/ai agent
+     * hands the kernel a finished answer. Mirrors the kernel's own routing.
+     */
+    public function streamsReplies(): bool
+    {
+        return ! $this->isContainerRuntime()
+            && ! CodingChatSettingEnum::isEnabledFor($this)
+            && is_a((string) $this->type?->handler, NeuronAgent::class, true);
     }
 
     /**

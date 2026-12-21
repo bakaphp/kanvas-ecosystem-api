@@ -21,7 +21,7 @@ use Override;
  * Answered from the session rows, so nothing reaches a container and asking is free. Scoped to this
  * agent: one agent must not be able to enumerate another's work, even within the same tenant.
  */
-#[AgentTool(name: 'List Self-Hosted Coding Jobs', category: 'coding')]
+#[AgentTool(name: 'List Self-Hosted Coding Jobs', category: 'coding', readOnly: true)]
 class ListHarnessCodingJobsTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

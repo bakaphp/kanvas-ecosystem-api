@@ -18,10 +18,12 @@ use Kanvas\Communication\Connections\DataTransferObject\Retention;
 use Kanvas\Communication\Connections\Models\Connection;
 use Kanvas\Communication\Contracts\CommunicationProvider;
 use Kanvas\Communication\Messages\Enums\ChannelTypeEnum;
+use Kanvas\Communication\Messages\Enums\DeliveryOutcomeEnum;
 use Kanvas\Connectors\Meta\Client;
 use Kanvas\Connectors\Meta\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Meta\MetaInbound;
 use Kanvas\Connectors\Meta\MetaProvisioner;
+use Kanvas\Connectors\Meta\StatusMap;
 use Kanvas\Connectors\Meta\WhatsAppTransport;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -248,6 +250,12 @@ class MetaWhatsAppHandler extends BaseIntegration implements CommunicationProvid
             window: CarbonInterval::hours((int) config('communication.retention.meta', 168)),
             terminalEvents: ['failed', 'read']
         );
+    }
+
+    #[Override]
+    public static function outcomeOf(string $providerStatus): ?DeliveryOutcomeEnum
+    {
+        return DeliveryOutcomeEnum::fromStatus(StatusMap::toDeliveryStatus($providerStatus));
     }
 
     /**

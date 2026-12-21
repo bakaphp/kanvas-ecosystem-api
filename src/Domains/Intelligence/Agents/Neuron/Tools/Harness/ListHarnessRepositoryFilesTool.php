@@ -23,7 +23,7 @@ use Override;
  * The companion to reading a file: you cannot read the right file until you know it exists. A path an
  * LLM invents produces a task about a file that is not there, and the coding agent has no way to ask.
  */
-#[AgentTool(name: 'List Coding Repository Files', category: 'coding')]
+#[AgentTool(name: 'List Coding Repository Files', category: 'coding', readOnly: true)]
 class ListHarnessRepositoryFilesTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

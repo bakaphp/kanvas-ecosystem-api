@@ -3,6 +3,11 @@ enum ImportDriver {
     SFTP @enum(value: "sftp")
 }
 
+enum ImportRunTrigger {
+    SCHEDULE @enum(value: "schedule")
+    MANUAL @enum(value: "manual")
+}
+
 enum ImportRunStatus {
     QUEUED @enum(value: "queued")
     RUNNING @enum(value: "running")
@@ -65,8 +70,33 @@ type ImportSource {
     channel: Channel @belongsTo(relation: "channel")
     last_import: FilesystemImportHistory
         @belongsTo(relation: "lastFilesystemImport")
+    "Every run, newest first, skipped and failed ones included."
+    runs: [ImportSourceRun!]!
+        @hasMany(relation: "runs", type: PAGINATOR, defaultCount: 10)
     created_at: DateTime!
     updated_at: DateTime
+}
+
+type ImportSourceRun {
+    id: ID!
+    uuid: String!
+    import_source: ImportSource! @belongsTo(relation: "importSource")
+    trigger: ImportRunTrigger!
+    "Who pressed Run now; null for a scheduled run."
+    user: User @belongsTo(relation: "user")
+    status: ImportRunStatus!
+    message: String
+    files: [ImportRunFile!]!
+    rows: Int!
+    skipped_rows: Int!
+    "Null when the source does not unpublish missing rows."
+    unpublished_count: Int
+    "The import this run queued; null when it was skipped or failed first."
+    filesystem_import: FilesystemImportHistory
+        @belongsTo(relation: "filesystemImport")
+    started_at: DateTime
+    finished_at: DateTime
+    created_at: DateTime!
 }
 
 type ImportConnectionTest {
@@ -153,6 +183,25 @@ extend type Query @guardByAdmin {
     ): [ImportSource!]!
         @paginate(
             model: "Kanvas\\Imports\\Models\\ImportSource"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+
+    importSourceRuns(
+        where: _
+            @whereConditions(
+                columns: [
+                    "id"
+                    "import_sources_id"
+                    "status"
+                    "trigger"
+                    "created_at"
+                ]
+            )
+        orderBy: _ @orderBy(columns: ["id", "created_at"])
+    ): [ImportSourceRun!]!
+        @paginate(
+            model: "Kanvas\\Imports\\Models\\ImportSourceRun"
             scopes: ["fromApp", "fromCompany", "notDeleted"]
             defaultCount: 25
         )

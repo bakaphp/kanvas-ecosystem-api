@@ -105,6 +105,8 @@ final class ReceiveMessageActionTest extends TestCase
         $this->assertSame('fake-whatsapp', $message->messageType->verb);
         $this->assertInstanceOf(Lead::class, $lead);
         $this->assertSame('whatsapp', $lead->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+        $this->assertTrue($lead->isConnectedOnEngage(), 'the customer wrote in');
+        $this->assertFalse($lead->isConnectedOnCrm(), 'which says nothing about the CRM');
         $this->assertTrue(
             Channel::query()
                 ->where('slug', 'lead-channel-' . $lead->getId())
@@ -259,6 +261,31 @@ final class ReceiveMessageActionTest extends TestCase
         $free = Cache::lock($key, 5);
         $this->assertTrue($free->get(), 'released once the message is in its conversation');
         $free->release();
+    }
+
+    public function testTheCustomersFirstReplyOnALeadIsAnnouncedOnce(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $first = $this->receive($this->inbound('+18095550714', 'wamid.14', 'Hola'));
+        $this->receive($this->inbound('+18095550714', 'wamid.15', 'Sigue disponible?'));
+
+        $runs = $this->firedWith($responded);
+        $this->assertCount(1, $runs, 'only the first reply');
+        $this->assertSame($first['message_id'], $runs->first()['message_id']);
+    }
+
+    public function testAStopIsNotAnnouncedAsTheCustomerResponding(): void
+    {
+        $responded = $this->watchWorkflowEvent(WorkflowEnum::CUSTOMER_RESPONDED->value, Lead::class);
+
+        $result = $this->receive($this->inbound('+18095550716', 'wamid.16', 'STOP'));
+
+        $this->assertCount(0, $this->firedWith($responded));
+        $this->assertTrue(
+            Message::query()->findOrFail($result['message_id'])->entity(Lead::class)->isConnectedOnEngage(),
+            'a STOP is still the customer writing in'
+        );
     }
 
     public function testAStopIsFiledButNeverAnswered(): void

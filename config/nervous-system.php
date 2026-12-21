@@ -2,7 +2,24 @@
 
 declare(strict_types=1);
 
+use Kanvas\Connectors\Granola\GranolaSignalAdapter;
+use Kanvas\Connectors\ReadAi\ReadAiSignalAdapter;
+use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\PlainTranscriptSignalAdapter;
+use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\WebVttSignalAdapter;
+
 return [
+    /*
+     * The adapter for each orchestrator signal source (SignalSourceEnum value → SignalSourceAdapter). A vendor's
+     * adapter lives in its connector; this file is where the orchestrator and the connectors are joined.
+     */
+    'signal_sources' => [
+        'read_ai' => ReadAiSignalAdapter::class,
+        'granola' => GranolaSignalAdapter::class,
+        'webvtt' => WebVttSignalAdapter::class,
+        'plain_transcript' => PlainTranscriptSignalAdapter::class,
+        'transcript' => PlainTranscriptSignalAdapter::class,
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Ledger
@@ -71,6 +88,9 @@ return [
             [
                 ...explode(',', (string) env('NERVOUS_SYSTEM_PRESERVE_EVENT_TYPES', 'people.enriched,people.email_validated,agent.knowledge.saved')),
                 'scribe.invoice.amended',
+                // A person's lead and AI-setting history, read long after the fact (PeopleAiStateService).
+                'people.lead.changed',
+                'people.ai.state.changed',
             ],
         )))),
     ],

@@ -22,7 +22,7 @@ use Override;
  * the type is only useful if the caller can first see which names exist and which of them this
  * company can actually run.
  */
-#[AgentTool(name: 'List Agent Types', category: 'nervous_system')]
+#[AgentTool(name: 'List Agent Types', category: 'nervous_system', readOnly: true)]
 class ListAgentTypesTool extends Tool
 {
     use HasKanvasContext;

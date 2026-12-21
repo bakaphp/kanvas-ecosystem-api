@@ -200,7 +200,7 @@ final class ProvisionOnboardingItemsJobTest extends TestCase
         $this->assertFalse((bool) $sally->is_deleted);
 
         $slugs = array_column(array_column(new OnboardingStateService()->state($row->refresh())->items, 'template'), 'slug');
-        $this->assertSame(['accounts_payable'], $slugs);
+        $this->assertSame(['ginny', 'accounts_payable'], $slugs);
         $this->assertSame('ready', $row->dataGet('provisioning.sally.status'));
     }
 
@@ -251,7 +251,11 @@ final class ProvisionOnboardingItemsJobTest extends TestCase
         $data = $response->json('data.provisionOnboardingItems');
         $this->assertNotNull($data, json_encode($response->json()));
         $this->assertSame('PROVISIONING', $data['status']);
-        $this->assertSame(['WAITING', 'WAITING'], array_column($data['items'], 'status'));
+        $this->assertSame(
+            ['ginny', 'sally', 'approvals'],
+            array_column(array_column($data['items'], 'template'), 'slug'),
+        );
+        $this->assertSame(['WAITING', 'WAITING', 'WAITING'], array_column($data['items'], 'status'));
 
         $row = CompanyOnboarding::forCompany($this->kanvasApp, $this->company);
         $this->assertSame('waiting', $row->dataGet('provisioning.ginny.status'));
@@ -328,8 +332,12 @@ final class ProvisionOnboardingItemsJobTest extends TestCase
      * @param list<array<string, mixed>> $agents
      * @param list<array<string, mixed>> $modules
      */
-    private function section(string $base, int $order, array $agents, array $modules = []): OnboardingSection
-    {
+    private function section(
+        string $base,
+        int $order,
+        array $agents,
+        array $modules = []
+    ): OnboardingSection {
         return OnboardingSection::query()->create([
             'apps_id' => $this->kanvasApp->getId(),
             'slug' => $this->prefix . $base,

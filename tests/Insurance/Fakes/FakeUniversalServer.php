@@ -10,6 +10,7 @@ use Kanvas\Connectors\UniversalSeguros\Enums\DocumentOperationEnum;
 use Kanvas\Connectors\UniversalSeguros\Enums\DocumentTransactionEnum;
 use Kanvas\Connectors\UniversalSeguros\Services\UniversalSegurosService;
 use Kanvas\Exceptions\ValidationException;
+use RuntimeException;
 
 class FakeUniversalServer extends UniversalSegurosService
 {
@@ -40,6 +41,10 @@ class FakeUniversalServer extends UniversalSegurosService
     public array $calls = [];
 
     public bool $refuseEmission = false;
+
+    public bool $refuseInvoicing = false;
+
+    public bool $outage = false;
 
     public const array PERIODS = [
         'A' => [5239.67, 838.33, 6078.0],
@@ -83,6 +88,10 @@ class FakeUniversalServer extends UniversalSegurosService
     public function getQuote(string $numeroCotizacion): array
     {
         $this->calls[] = 'getQuote';
+
+        if ($this->outage) {
+            throw new RuntimeException('Universal is down');
+        }
 
         return $this->present($this->existing($numeroCotizacion));
     }
@@ -186,6 +195,11 @@ class FakeUniversalServer extends UniversalSegurosService
     public function invoicePolicy(PaymentInformation $payment): array
     {
         $this->calls[] = 'invoicePolicy';
+
+        if ($this->refuseInvoicing) {
+            throw new ValidationException('Server error: 500 Internal Server Error');
+        }
+
         $this->invoices[] = $payment->toArray();
 
         return [];
@@ -204,8 +218,14 @@ class FakeUniversalServer extends UniversalSegurosService
         $data['producto'] = $quote['producto'];
         $data['pago'] = ['pagado' => $quote['paid']];
         $periods = self::PERIODS;
-        $selected = $periods[$data['terminos']['fraccionamientoPago'] ?? 'A'] ?? $periods['A'];
-        $data['terminos'] = ($data['terminos'] ?? []) + ['prima' => $selected[0], 'impuesto' => $selected[1], 'totalCobro' => $selected[2]];
+        $term = $data['terminos']['fraccionamientoPago'] ?? 'A';
+        $selected = $periods[$term === 'CP' ? 'T' : $term] ?? $periods['A'];
+        $data['terminos'] = ($data['terminos'] ?? []) + [
+            'prima' => $selected[0],
+            'impuesto' => $selected[1],
+            'totalCobro' => $selected[2],
+            'rentCar' => ['codCategoria' => null, 'categoria' => '', 'codDias' => null, 'descDias' => '', 'dias' => 0, 'prima' => 0],
+        ];
         $data['primas'] = array_map(
             fn (string $code, array $period): array => ['fraccionamientoPago' => $code, 'prima' => $period[0], 'impuesto' => $period[1], 'cobro' => $period[2]],
             array_keys($periods),
