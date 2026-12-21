@@ -33,44 +33,69 @@ class SplitHeaderRows
             return $rows;
         }
 
-        $dataIndex = $this->firstDataRowIndex($rows);
+        foreach (array_keys(array_slice($rows, 0, self::SCAN_ROWS, true)) as $dataIndex) {
+            if (! $this->startsTheTable($rows, $dataIndex)) {
+                continue;
+            }
 
-        if ($dataIndex === null) {
-            return $rows;
+            $start = $this->stackStart($rows, $dataIndex);
+
+            if (
+                $dataIndex - $start >= self::MIN_STACKED_ROWS
+                && $this->labelsANumberColumn($rows[$dataIndex - 1], $rows[$dataIndex])
+            ) {
+                return [
+                    ...array_slice($rows, 0, $start),
+                    $this->merge(array_slice($rows, $start, $dataIndex - $start)),
+                    ...array_slice($rows, $dataIndex),
+                ];
+            }
         }
 
+        return $rows;
+    }
+
+    /**
+     * @param list<list<string|null>> $rows
+     */
+    private function startsTheTable(array $rows, int $index): bool
+    {
+        if (! $this->isDataRow($rows[$index])) {
+            return false;
+        }
+
+        $next = array_find(array_slice($rows, $index + 1), fn (array $row): bool => $this->filledIn($row) > 0);
+
+        return $next === null || ($this->isDataRow($next) && ! $this->labelsAColumnOf($rows[$index], $next));
+    }
+
+    /**
+     * @param list<list<string|null>> $rows
+     */
+    private function stackStart(array $rows, int $dataIndex): int
+    {
         $start = $dataIndex;
 
         while ($start > 0 && $this->isLabelRow($rows[$start - 1])) {
             $start--;
         }
 
-        if (
-            $dataIndex - $start < self::MIN_STACKED_ROWS
-            || ! $this->labelsANumberColumn($rows[$dataIndex - 1], $rows[$dataIndex])
-        ) {
-            return $rows;
-        }
-
-        return [
-            ...array_slice($rows, 0, $start),
-            $this->merge(array_slice($rows, $start, $dataIndex - $start)),
-            ...array_slice($rows, $dataIndex),
-        ];
+        return $start;
     }
 
     /**
-     * @param list<list<string|null>> $rows
+     * @param list<string|null> $row
+     * @param list<string|null> $below
      */
-    private function firstDataRowIndex(array $rows): ?int
+    private function labelsAColumnOf(array $row, array $below): bool
     {
-        foreach (array_slice($rows, 0, self::SCAN_ROWS, true) as $index => $row) {
-            if ($this->isDataRow($row) && (! isset($rows[$index + 1]) || $this->isDataRow($rows[$index + 1]))) {
-                return $index;
-            }
-        }
-
-        return null;
+        return array_any(
+            $row,
+            fn ($cell, $column): bool => trim((string) $cell) !== ''
+                && ! $this->isNumber($cell)
+                && ! $this->cannotBeALabel((string) $cell)
+                && $this->isNumber($below[$column] ?? null)
+        );
     }
 
     /**

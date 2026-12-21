@@ -177,4 +177,54 @@ class SplitHeaderRowsTest extends TestCase
 
         $this->assertSame(['SKU #', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], new SplitHeaderRows()->collapse($rows)[0]);
     }
+
+    public function testKeepsAHeaderWhoseColumnNamesAreNumbersUntouched(): void
+    {
+        $rows = [
+            ['VENDOR', 'ACME', null, 'RETAIL'],
+            ['BUYER', null, 'STORE', 'DOMESTIC'],
+            ['SKU', '2025', '2026', 'PRICE'],
+            ['A1', '3', '6', '2.89'],
+            ['A2', '4', '7', '3.14'],
+        ];
+
+        $this->assertSame($rows, new SplitHeaderRows()->collapse($rows));
+    }
+
+    public function testFoldsAHeaderWhenABlankRowSitsBetweenProductRows(): void
+    {
+        $rows = [
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', '4511338002506', 'ONE', '3', '2.89'],
+            [],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+            ['A3', 'P3', '4511338002520', 'THREE', '2', '1.57'],
+        ];
+
+        $collapsed = new SplitHeaderRows()->collapse($rows);
+
+        $this->assertCount(5, $collapsed);
+        $this->assertSame(['SKU', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[0]);
+        $this->assertSame($rows[2], $collapsed[1]);
+        $this->assertSame([], $collapsed[2]);
+    }
+
+    public function testFoldsAHeaderBelowTwoPreambleRowsThatEachHoldNumbers(): void
+    {
+        $rows = [
+            ['PO', '10001', 'ACCOUNT', '20002'],
+            ['QTY', '5', 'BOX', '12'],
+            ['SKU', null, 'UPC', 'DESCRIPTION', 'ORDER'],
+            [null, 'PART', null, null, 'QTY', 'COST'],
+            ['A1', 'P1', '4511338002506', 'ONE', '3', '2.89'],
+            ['A2', 'P2', '4511338002513', 'TWO', '6', '3.14'],
+        ];
+
+        $collapsed = new SplitHeaderRows()->collapse($rows);
+
+        $this->assertSame($rows[0], $collapsed[0]);
+        $this->assertSame($rows[1], $collapsed[1]);
+        $this->assertSame(['SKU', 'PART', 'UPC', 'DESCRIPTION', 'ORDER QTY', 'COST'], $collapsed[2]);
+    }
 }
