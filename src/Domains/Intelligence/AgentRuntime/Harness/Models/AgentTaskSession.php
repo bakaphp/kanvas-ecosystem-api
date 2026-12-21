@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Models;
 
+use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Baka\Traits\UuidTrait;
 use Illuminate\Database\Eloquent\Builder;
@@ -192,6 +193,21 @@ class AgentTaskSession extends BaseModel
     {
         /** @var self|null */
         return self::query()->where('id', $id)->fromApp($app)->first();
+    }
+
+    /**
+     * The latest session whose job opened that pull request: a continuation reuses the branch and the
+     * pull request, so the newest one holds the work a reviewer is looking at.
+     */
+    public static function forPullRequest(string $url, Apps $app, CompanyInterface $company): ?self
+    {
+        /** @var self|null */
+        return self::query()
+            ->where('pull_request_url', $url)
+            ->fromApp($app)
+            ->fromCompany($company)
+            ->latest('id')
+            ->first();
     }
 
     public static function liveChatFor(Agent $agent, Session $chat): ?self
