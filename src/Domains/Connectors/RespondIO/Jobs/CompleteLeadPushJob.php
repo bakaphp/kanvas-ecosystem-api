@@ -45,7 +45,8 @@ final class CompleteLeadPushJob implements ShouldQueue, ShouldBeUnique
 
     public function __construct(
         public readonly Lead $lead,
-        public readonly ?string $lifecycleStage = null
+        public readonly ?string $lifecycleStage = null,
+        public readonly ?int $firstMessageChannelId = null
     ) {
     }
 
@@ -63,7 +64,7 @@ final class CompleteLeadPushJob implements ShouldQueue, ShouldBeUnique
         $this->overwriteAppService($this->lead->app);
 
         try {
-            new PushLeadAction($this->lead, $this->lifecycleStage)->push();
+            new PushLeadAction($this->lead, $this->lifecycleStage, $this->firstMessageChannelId)->push();
         } catch (ContactNotReadyException $exception) {
             $delay = self::RETRY_DELAYS_IN_SECONDS[$this->attempts() - 1] ?? null;
 

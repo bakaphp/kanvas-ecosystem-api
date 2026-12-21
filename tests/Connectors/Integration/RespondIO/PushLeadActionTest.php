@@ -17,7 +17,9 @@ use Kanvas\Connectors\RespondIO\Exceptions\ContactNotReadyException;
 use Kanvas\Connectors\RespondIO\Jobs\CompleteLeadPushJob;
 use Kanvas\Guild\Actions\CreateEntityNotesChannelAction;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
@@ -375,6 +377,86 @@ final class PushLeadActionTest extends TestCase
         $this->assertStringEndsWith(PushLeadAction::TRUNCATION_MARKER, end($comments));
     }
 
+    public function testTheFirstMessageIsEmailedOnceWhenTheRuleNamesAChannel(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(
+            LeadConfigurationEnum::FIRST_MESSAGE->value,
+            "Hi! Thanks for writing in.\n\n" . SmsOptOutNoticeService::NOTICE
+        );
+        $this->fakeRespondIO();
+
+        $first = new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
+        $second = new PushLeadAction($lead->fresh(), firstMessageChannelId: 4321)->execute();
+
+        $this->assertSame('sent', $first['follow_up']['first_message']);
+        $this->assertSame('already_sent', $second['follow_up']['first_message']);
+
+        $sent = $this->sentMessages();
+
+        $this->assertCount(1, $sent);
+        $this->assertSame(4321, $sent[0]['channelId']);
+        $this->assertSame('email', $sent[0]['message']['type']);
+        $this->assertSame('Hi! Thanks for writing in.', $sent[0]['message']['text']);
+        $this->assertNotSame('', $sent[0]['message']['subject']);
+    }
+
+    public function testNothingIsSentToTheCustomerUnlessTheRuleNamesAChannel(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(LeadConfigurationEnum::FIRST_MESSAGE->value, 'Hi! Thanks for writing in.');
+        $this->fakeRespondIO();
+
+        $result = new PushLeadAction($lead)->execute();
+
+        $this->assertNull($result['follow_up']['first_message']);
+        $this->assertSame([], $this->sentMessages());
+    }
+
+    /**
+     * The greeting is written by another step of the workflow; a push that runs before it sends on a later push.
+     */
+    public function testAFirstMessageNotWrittenYetIsLeftForALaterPush(): void
+    {
+        $lead = $this->leadWithContacts();
+        $this->fakeRespondIO();
+
+        $result = new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
+
+        $this->assertSame('not_written_yet', $result['follow_up']['first_message']);
+        $this->assertSame([], $this->sentMessages());
+    }
+
+    public function testARefusedFirstMessageIsReportedAndDoesNotFailThePush(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(LeadConfigurationEnum::FIRST_MESSAGE->value, 'Hi! Thanks for writing in.');
+
+        $this->fakeRespondIO([
+            'api.respond.io/v2/contact/*/message' => Http::response(['message' => 'Channel not found'], 400),
+        ]);
+
+        $result = new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
+
+        $this->assertStringStartsWith('refused: ', $result['follow_up']['first_message']);
+        $this->assertSame('New Lead', $result['follow_up']['lifecycle']);
+    }
+
+    public function testADeferredPushKeepsTheFirstMessageChannel(): void
+    {
+        Queue::fake([CompleteLeadPushJob::class]);
+        $lead = $this->leadWithContacts();
+
+        $this->fakeRespondIO(['api.respond.io/v2/contact/create_or_update/*' => $this->stillBeingCreated()]);
+
+        new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
+
+        Queue::assertPushed(
+            CompleteLeadPushJob::class,
+            fn (CompleteLeadPushJob $job): bool => $job->firstMessageChannelId === 4321
+        );
+    }
+
     private function leadWithContacts(): Lead
     {
         $app = app(Apps::class);
@@ -429,6 +511,17 @@ final class PushLeadActionTest extends TestCase
             ->all();
     }
 
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    private function sentMessages(): array
+    {
+        return Http::recorded(fn (Request $request): bool => str_ends_with($request->url(), '/message'))
+            ->map(fn (array $pair): array => $pair[0]->data())
+            ->values()
+            ->all();
+    }
+
     private function stillBeingCreated(): PromiseInterface
     {
         return Http::response(['code' => 449, 'message' => self::QUEUED_MESSAGE], 449);
@@ -448,6 +541,7 @@ final class PushLeadActionTest extends TestCase
             'api.respond.io/v2/contact/*/lifecycle/update' => Http::response(['code' => 200], 200),
             'api.respond.io/v2/contact/*/tag' => Http::response(['contactId' => 7], 200),
             'api.respond.io/v2/contact/*/comment' => Http::response(['contactId' => 7], 200),
+            'api.respond.io/v2/contact/*/message' => Http::response(['messageId' => 99], 200),
             'api.respond.io/v2/contact/phone*' => Http::response(['id' => 7, 'lifecycle' => null], 200),
         ]);
     }

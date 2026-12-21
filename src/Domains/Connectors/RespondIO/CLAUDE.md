@@ -125,6 +125,15 @@ After the contact:
    (the latest 10, 1000 characters a comment, at most 3 comments a note; a longer note is cut and ends in
    `PushLeadAction::TRUNCATION_MARKER`). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
    of the last one sent, which is what stops a retry or a second push from posting them again.
+5. **First message, only when the rule asks.** The inbox orders conversations by their last
+   **message**, and a comment is not one: a pushed contact with no message sits under every other
+   conversation in "Newest" (checked in a live workspace). With the rule's `first_message_channel_id`
+   param (the id of one of the workspace's email channels), the lead's `guild_first_message` is
+   emailed through Respond.io once; `RESPONDIO_FIRST_MESSAGE_ID` on the lead is the guard. That
+   message is written by the first-message workflow step, so the push has to run after it: before it
+   the result says `first_message: "not_written_yet"` and a later push sends it. The customer still
+   gets whatever that step sends itself, so drop its email template for the company or they get the
+   greeting twice. A WhatsApp first message would need an approved template and is not built.
 
 A comment we post comes back as `comment.created`. Ours start with `PushLeadAction::COMMENT_PREFIX`,
 and `ProcessCommentAction` drops those; notes that Respond.io filed (any `respondio-*` verb: its
