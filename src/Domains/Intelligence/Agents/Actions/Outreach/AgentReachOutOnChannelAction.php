@@ -239,9 +239,8 @@ class AgentReachOutOnChannelAction
     }
 
     /**
-     * Each channel is its own turn and a turn does not keep its conversation, so without this the
-     * email is written blind to the text sent a second earlier, and the two can disagree on the
-     * opening hours or the day.
+     * Each channel is its own turn and keeps no conversation: without this the email is written
+     * blind to the text filed a second earlier, and the two can disagree on the day or the hours.
      */
     private function whatWasAlreadySent(): string
     {
@@ -251,11 +250,13 @@ class AgentReachOutOnChannelAction
             return '';
         }
 
+        $channel = Str::trimToNull((string) $this->sentOnAnotherChannel->get('communicationChannel'));
+
         return sprintf(
-            'You already sent this lead a %s a moment ago: "%s". This message must agree with it: the same '
-            . 'facts, the same day and time for when the team will follow up. Do not contradict it, and leave '
-            . 'out its opt-out line, which is for texts only. ',
-            (string) ($this->sentOnAnotherChannel->get('communicationChannel') ?? 'message'),
+            'A moment ago you wrote this lead%s: "%s". This message must agree with it: the same facts, '
+            . 'the same day and time for when the team will follow up. Do not contradict it, and leave out '
+            . 'its opt-out line, which is for texts only. ',
+            $channel !== null ? ' by ' . $channel : '',
             $text,
         );
     }

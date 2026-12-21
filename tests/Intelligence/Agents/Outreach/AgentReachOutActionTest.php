@@ -294,34 +294,33 @@ class AgentReachOutActionTest extends TestCase
     public function testTheSecondChannelIsToldWhatTheFirstOneSaid(): void
     {
         $lead = $this->makeLeadWithCellphone();
+        $lead->people->contacts()->create([
+            'contacts_types_id' => ContactTypeEnum::EMAIL->value,
+            'value' => 'lead@example.com',
+            'weight' => 1,
+        ]);
         $agent = $this->makeAgentWithStub();
         $lead->company->set(
             IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value,
             auth()->user()->getId(),
         );
 
-        $first = new AgentReachOutOnChannelAction(
+        $result = new AgentReachOutAction(
             lead: $lead,
-            agent: $agent,
-            channelType: 'sms',
-            recipient: '+15551234567',
+            params: ['agent_id' => $agent->getId()],
             deferDelivery: true,
         )->execute();
 
-        new AgentReachOutOnChannelAction(
-            lead: $lead,
-            agent: $agent,
-            channelType: 'email',
-            recipient: 'lead@example.com',
-            deferDelivery: true,
-            mayDecline: false,
-            sentOnAnotherChannel: $first,
-        )->execute();
+        $this->assertCount(2, $result['channels_scheduled']);
 
-        $trigger = (string) end(FakeNeuronProvider::$lastMessages)->getContent();
+        $first = Message::getById($result['message_ids_scheduled'][0], $lead->app);
+        $lastTrigger = (string) end(FakeNeuronProvider::$lastMessages)->getContent();
 
-        $this->assertStringContainsString('You already sent this lead a sms a moment ago', $trigger);
-        $this->assertStringContainsString($first->contentText(), $trigger);
+        $this->assertStringContainsString(
+            'A moment ago you wrote this lead by ' . $result['channels_scheduled'][0],
+            $lastTrigger
+        );
+        $this->assertStringContainsString($first->contentText(), $lastTrigger);
     }
 
     public function testTheFirstChannelIsNotToldAboutAnyEarlierMessage(): void
@@ -343,7 +342,7 @@ class AgentReachOutActionTest extends TestCase
 
         $trigger = (string) end(FakeNeuronProvider::$lastMessages)->getContent();
 
-        $this->assertStringNotContainsString('You already sent this lead', $trigger);
+        $this->assertStringNotContainsString('A moment ago you wrote this lead', $trigger);
     }
 
     public function testSupportModeCreatesLockedDelayedFirstMessage(): void

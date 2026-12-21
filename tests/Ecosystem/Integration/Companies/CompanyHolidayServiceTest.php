@@ -80,6 +80,38 @@ class CompanyHolidayServiceTest extends TestCase
         $this->assertFalse($result['is_a_working_day']);
     }
 
+    public function testANamedDayTheCompanyDoesNotCloseForFollowsTheSchedule(): void
+    {
+        $company = $this->companyOpenOnSaturdays();
+
+        // Halloween 2026 is a Saturday: not a public holiday, and not one this company recognizes.
+        $result = new CompanyHolidayService($company)->check(Carbon::parse('2026-10-31', 'America/New_York'));
+
+        $this->assertFalse($result['is_holiday']);
+        $this->assertTrue($result['is_a_working_day']);
+    }
+
+    public function testAPublicHolidayTheCompanyDoesNotWorkIsNotAWorkingDay(): void
+    {
+        $company = $this->companyOpenOnSaturdays();
+
+        // Independence Day 2026 is a Saturday the schedule has hours for.
+        $result = new CompanyHolidayService($company)->check(Carbon::parse('2026-07-04', 'America/New_York'));
+
+        $this->assertFalse($result['is_a_working_day']);
+    }
+
+    public function testAGivenDateIsReadAsACalendarDateWhateverItsTimezone(): void
+    {
+        $company = $this->companyOpenOnSaturdays();
+
+        // Midnight UTC on Saturday is still Friday in New York; the caller asked about Saturday.
+        $result = new CompanyHolidayService($company)->check(Carbon::create(2026, 12, 19));
+
+        $this->assertSame('2026-12-19', $result['date_checked']);
+        $this->assertTrue($result['is_a_working_day']);
+    }
+
     public function testTodayIsTheCompanysDateNotTheServers(): void
     {
         $company = $this->companyOpenOnSaturdays();

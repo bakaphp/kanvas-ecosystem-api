@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Actions\Outreach;
 
+use Illuminate\Support\Arr;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
@@ -221,7 +222,7 @@ class AgentReachOutAction
                     // The first answer decides for the lead. Once a message is filed nobody is asked
                     // again whether to write, so a filed message never has to be taken back.
                     mayDecline: $outbounds === [],
-                    sentOnAnotherChannel: array_values($outbounds)[0] ?? null,
+                    sentOnAnotherChannel: Arr::first($outbounds),
                 )->execute();
             } catch (AgentMessageNotSentException $e) {
                 $followUpTurnedOff = $unsent->execute(

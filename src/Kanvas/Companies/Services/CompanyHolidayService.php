@@ -22,20 +22,24 @@ class CompanyHolidayService
      * open that day and whether the company recognizes it for the AI to acknowledge
      * (recognized_holiday_days).
      *
-     * On an ordinary day `is_a_working_day` follows the schedule: agents read false as "closed today".
+     * Agents read `is_a_working_day: false` as "closed today", so it is false only when the company
+     * is: on a holiday BusinessHours closes for, or a day the schedule leaves out. The other named
+     * days (Halloween, Valentine's Day) follow the schedule like any ordinary day.
+     *
+     * @param Carbon|null $date read as a calendar date, whatever its timezone; today on the company's clock when null
      */
     public function check(?Carbon $date = null): array
     {
         $hours = new BusinessHours($this->company);
-        $date ??= $hours->local(Carbon::now())->startOfDay();
+        $date = Carbon::parse(($date ?? $hours->local(Carbon::now()))->toDateString(), $hours->timezone());
 
         $workingHolidays = $this->company->get(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value) ?? [];
         $recognizedHolidays = $this->company->get(ConfigurationEnum::RECOGNIZED_HOLIDAY_DAYS->value) ?? [];
 
         $holidayName = $this->resolveHolidayName($date);
-        $isWorkingDay = $holidayName !== null
-            ? $this->matches($holidayName, $workingHolidays)
-            : ! $hours->hasSchedule() || $hours->isOpenOn($date);
+        $closesForTheHoliday = $hours->holidayOn($date)['is_holiday'];
+        $isWorkingDay = $this->matches($holidayName, $workingHolidays)
+            || (! $closesForTheHoliday && $hours->isOpenOn($date));
         $isRecognizedHoliday = $this->matches($holidayName, $recognizedHolidays);
 
         //@todo this is a temp solution till frontend changes to use is_recognized

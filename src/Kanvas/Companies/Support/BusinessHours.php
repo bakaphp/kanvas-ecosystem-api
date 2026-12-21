@@ -215,22 +215,26 @@ final class BusinessHours
     }
 
     /**
-     * Whether the company opens at all on `$at`'s day: a working day with hours. Holidays are left
-     * to the caller.
+     * Whether `$at`'s day is one the company opens on: a working day, with hours when it keeps a
+     * schedule. A company with no hours set is not read as closed all week. Holidays are left to
+     * the caller.
      */
     public function isOpenOn(Carbon $at): bool
     {
+        if (! $this->isWorkingDay($this->local($at))) {
+            return false;
+        }
+
         [$opensAt, $closesAt] = $this->openCloseOn($at);
 
-        return $this->isWorkingDay($this->local($at)) && $opensAt !== null && $closesAt !== null;
+        return ! $this->hasSchedule() || ($opensAt !== null && $closesAt !== null);
     }
 
     /**
      * What the work-hours tools tell an agent about `$now`.
      *
-     * `after_hours` covers both "closed for the night" and "opens later today". Agents read the first
-     * into an early-morning lead ("we're out for the day, we'll follow up today at 8"), so
-     * `opens_later_today` and a `next_open_human` that says "today" spell the second out.
+     * `after_hours` is also the hour before opening, which agents word as "out for the day":
+     * `opens_later_today` and the "today, " in `next_open_human` tell the two apart.
      *
      * @return array{
      *     status: string,
@@ -249,24 +253,29 @@ final class BusinessHours
         $openWindow = $this->openWindowAt($local);
         [$opensAt, $closesAt] = $openWindow ?? $this->openCloseOn($local);
         $nextOpen = $this->nextOpenAfter($local);
+        $relativeDay = $this->relativeDay($nextOpen, $local);
 
         return [
             'status' => $openWindow !== null ? 'work_hours' : 'after_hours',
-            'opens_later_today' => $openWindow === null && $nextOpen->isSameDay($local) && $nextOpen->gt($local),
+            'opens_later_today' => $openWindow === null && $relativeDay === 'today, ',
             'weekday' => $local->englishDayOfWeek,
             'opens_at_local' => $opensAt?->format('H:i') ?? '',
             'closes_at_local' => $closesAt?->format('H:i') ?? '',
             'next_open_iso' => $nextOpen->toIso8601String(),
-            'next_open_human' => $this->relativeDay($nextOpen, $local) . $nextOpen->format('l jS \\a\\t h:i A'),
+            'next_open_human' => $relativeDay . $nextOpen->format('l jS \\a\\t h:i A'),
             'current_time' => $local->format('Y-m-d H:i:s'),
         ];
     }
 
-    private function relativeDay(Carbon $day, Carbon $local): string
+    /**
+     * nextOpenAfter() hands `$local` back when it finds no opening, and that is not "today".
+     */
+    private function relativeDay(Carbon $nextOpen, Carbon $local): string
     {
         return match (true) {
-            $day->isSameDay($local) => 'today, ',
-            $day->isSameDay($local->copy()->addDay()) => 'tomorrow, ',
+            $nextOpen->lte($local) => '',
+            $nextOpen->isSameDay($local) => 'today, ',
+            $nextOpen->isSameDay($local->copy()->addDay()) => 'tomorrow, ',
             default => '',
         };
     }

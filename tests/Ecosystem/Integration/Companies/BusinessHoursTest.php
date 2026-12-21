@@ -264,6 +264,31 @@ final class BusinessHoursTest extends TestCase
         $hours = new BusinessHours($this->company);
 
         $this->assertTrue($hours->isOpenOn(Carbon::parse('2026-01-07 05:00:00', 'America/New_York')));
-        $this->assertFalse($hours->isOpenOn(Carbon::parse('2026-01-10 12:00:00', 'America/New_York')), 'Saturday is closed');
+        $this->assertFalse(
+            $hours->isOpenOn(Carbon::parse('2026-01-10 12:00:00', 'America/New_York')),
+            'Saturday is closed'
+        );
+    }
+
+    public function testWithNoHoursSetIsOpenOnStillFollowsTheWorkingDays(): void
+    {
+        $company = Companies::factory()->create();
+        $company->timezone = 'America/New_York';
+        $company->set(ConfigurationEnum::WORKING_DAYS->value, ['monday']);
+
+        $hours = new BusinessHours($company);
+
+        $this->assertTrue($hours->isOpenOn(Carbon::parse('2026-01-05 12:00:00', 'America/New_York')));
+        $this->assertFalse($hours->isOpenOn(Carbon::parse('2026-01-11 12:00:00', 'America/New_York')));
+    }
+
+    public function testWithNoOpeningFoundTheNextOpeningIsNotCalledToday(): void
+    {
+        $status = new BusinessHours(Companies::factory()->create())->statusAt(
+            Carbon::parse('2026-01-07 12:00:00', 'UTC')
+        );
+
+        $this->assertFalse($status['opens_later_today']);
+        $this->assertStringStartsNotWith('today, ', $status['next_open_human']);
     }
 }
