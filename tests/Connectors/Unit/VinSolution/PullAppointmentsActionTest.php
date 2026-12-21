@@ -9,6 +9,7 @@ use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Appointments\AppointmentClient;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -61,6 +62,60 @@ final class PullAppointmentsActionTest extends TestCase
         $synced = $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
 
         $this->assertSame($booked->getId(), $synced['900200300']->getId());
+    }
+
+    public function testAnAppointmentBookedHereIsTakenAsTheCrmOneAtTheSameTimeInsteadOfMirroredAgain(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $booked = $this->makeAppointmentBookedInKanvas($lead, self::ACTIVE_APPOINTMENT['startTimeUtc']);
+
+        $synced = $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertSame($booked->getId(), $synced['900200300']->getId());
+        $this->assertSame('900200300', (string) $booked->get(CustomFieldEnum::APPOINTMENT_ID->value));
+        $this->assertSame(0, $lead->events()->count());
+    }
+
+    public function testACancellationInTheCrmCancelsTheAppointmentBookedHereForTheSameTime(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $booked = $this->makeAppointmentBookedInKanvas($lead, self::ACTIVE_APPOINTMENT['startTimeUtc']);
+
+        $this->action($lead, [['status' => 'CANCELLED'] + self::ACTIVE_APPOINTMENT], strict: true)->execute();
+
+        $this->assertTrue($booked->fresh()->isCancelled());
+    }
+
+    public function testAnAppointmentBookedHereForAnotherTimeIsLeftAlone(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $booked = $this->makeAppointmentBookedInKanvas($lead, '2026-12-01T18:00:00Z');
+
+        $synced = $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertNotSame($booked->getId(), $synced['900200300']->getId());
+        $this->assertEmpty($booked->get(CustomFieldEnum::APPOINTMENT_ID->value));
+    }
+
+    public function testAnAppointmentCancelledHereIsNotTakenAsTheCrmOne(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $booked = $this->makeAppointmentBookedInKanvas($lead, self::ACTIVE_APPOINTMENT['startTimeUtc']);
+        new CancelEventAction($booked->latestVersion())->disableWorkflow()->withoutNotifications()->execute();
+
+        $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertEmpty($booked->fresh()->get(CustomFieldEnum::APPOINTMENT_ID->value));
+    }
+
+    public function testAnAppointmentAlreadyLinkedToTheCrmIsNotTakenByAnotherOneAtTheSameTime(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+        $linked = $this->action($lead, [self::ACTIVE_APPOINTMENT])->execute()['900200300'];
+
+        $this->action($lead, [['id' => 900200301] + self::ACTIVE_APPOINTMENT])->execute();
+
+        $this->assertSame('900200300', (string) $linked->fresh()->get(CustomFieldEnum::APPOINTMENT_ID->value));
     }
 
     public function testCancelsTheKanvasEventWhenTheAppointmentIsCancelled(): void
