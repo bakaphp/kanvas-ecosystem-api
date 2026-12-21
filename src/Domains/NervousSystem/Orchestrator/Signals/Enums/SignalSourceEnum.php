@@ -25,6 +25,7 @@ enum SignalSourceEnum: string
     case PLAIN_TRANSCRIPT = 'plain_transcript';
     case TRANSCRIPT = 'transcript';
     case GRANOLA = 'granola';
+    case SENTRY = 'sentry';
 
     public function adapter(): SignalSourceAdapter
     {

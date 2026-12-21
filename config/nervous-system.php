@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Kanvas\Connectors\Granola\GranolaSignalAdapter;
 use Kanvas\Connectors\ReadAi\ReadAiSignalAdapter;
+use Kanvas\Connectors\Sentry\SentrySignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\PlainTranscriptSignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\WebVttSignalAdapter;
 
@@ -15,6 +16,7 @@ return [
     'signal_sources' => [
         'read_ai' => ReadAiSignalAdapter::class,
         'granola' => GranolaSignalAdapter::class,
+        'sentry' => SentrySignalAdapter::class,
         'webvtt' => WebVttSignalAdapter::class,
         'plain_transcript' => PlainTranscriptSignalAdapter::class,
         'transcript' => PlainTranscriptSignalAdapter::class,
