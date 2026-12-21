@@ -7,6 +7,8 @@ namespace Kanvas\Connectors\VinSolution\Appointments;
 use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
 use Carbon\CarbonInterface;
+use Carbon\Exceptions\InvalidFormatException;
+use Illuminate\Support\Carbon;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Actions\PullAppointmentsAction;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
@@ -51,15 +53,17 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
         CarbonInterface $to
     ): array {
         $dealerId = self::dealerIdOf($company);
+        $timezone = $company->getTimezoneOrUtc();
 
+        // The log takes whole days in the dealer's own timezone, which the company's may not be (one with
+        // none set reads as UTC). A day wider each side, cut back to the two instants, answers the same
+        // either way.
         try {
-            $rows = new SessionTokenService($app, $company)->withAccessToken(
-                fn (string $token): array => $this->visits->visits(
-                    $token,
-                    $dealerId,
-                    $from,
-                    $to
-                )
+            $rows = $this->visits->visits(
+                new SessionTokenService($app, $company)->cookies(),
+                $dealerId,
+                $from->copy()->setTimezone($timezone)->subDay(),
+                $to->copy()->setTimezone($timezone)->addDay()
             );
         } catch (AppointmentOutcomeUnavailableException $e) {
             throw $e;
@@ -71,6 +75,10 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
 
         // A row we cannot name would read as nobody came, and turn a visitor into a no-show.
         foreach ($rows as $row) {
+            if (is_array($row) && ! self::startedBetween($row, $from, $to)) {
+                continue;
+            }
+
             $visit = is_array($row) ? self::visitFrom($row) : null;
 
             if ($visit === null || ($visit->customerId === null && $visit->leadId === null)) {
@@ -146,19 +154,43 @@ class VinSolutionAppointmentOutcomeProvider implements AppointmentOutcomeProvide
     }
 
     /**
+     * A row whose start cannot be read stays in: a visit counted from the day beside is the safe mistake.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function startedBetween(array $row, CarbonInterface $from, CarbonInterface $to): bool
+    {
+        $startedAt = $row['timing']['startUtc'] ?? null;
+
+        if (! is_string($startedAt) || $startedAt === '') {
+            return true;
+        }
+
+        try {
+            return Carbon::parse($startedAt, 'UTC')->betweenIncluded($from, $to);
+        } catch (InvalidFormatException) {
+            return true;
+        }
+    }
+
+    /**
      * @param array<string, mixed> $row
      */
     private static function visitFrom(array $row): ShowroomVisit
     {
         $customer = is_array($row['customer'] ?? null) ? $row['customer'] : [];
-        $lead = is_array($row['lead'] ?? null) ? $row['lead'] : [];
-
-        $customerId = $customer['customerId'] ?? $customer['id'] ?? $row['customerId'] ?? '';
-        $leadId = $row['leadId'] ?? $lead['leadId'] ?? $lead['id'] ?? '';
 
         return new ShowroomVisit(
-            customerId: Str::trimToNull((string) $customerId),
-            leadId: Str::trimToNull((string) $leadId),
+            customerId: self::idOrNull($customer['globalCustomerId'] ?? null),
+            leadId: self::idOrNull($row['leadId'] ?? null),
         );
+    }
+
+    /**
+     * The log writes an id it does not have as 0, as it does for every row's `customer.customerId`.
+     */
+    private static function idOrNull(mixed $id): ?string
+    {
+        return is_numeric($id) && (int) $id > 0 ? (string) (int) $id : null;
     }
 }
