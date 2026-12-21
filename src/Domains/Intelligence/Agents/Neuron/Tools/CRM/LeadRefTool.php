@@ -38,6 +38,8 @@ class LeadRefTool extends Tool
         in for this lead and shortened.
         `owner.phone`, present only when the company lets its agents give it out, is the direct number of the
         person the lead is assigned to.
+        `original_adf`, present only when the CRM kept it, is the lead as its provider first sent it: the
+        comments the customer wrote, the vehicle and price they asked about, and the provider.
         Call this once at the start of the conversation to know who you are talking to. Do not call it again.';
 
     #[Override]
@@ -139,7 +141,18 @@ class LeadRefTool extends Tool
             'appointments' => $this->buildAppointmentsList($lead),
             ...$this->buildCustomerType($lead),
             ...array_filter(['links' => LeadLinkService::linksFor($lead)]),
+            ...array_filter(['original_adf' => $this->originalAdfOf($lead)]),
         ];
+    }
+
+    /**
+     * The parsed form when the CRM gave one: the XML says the same and costs more to read.
+     */
+    private function originalAdfOf(Lead $lead): mixed
+    {
+        $adf = $lead->originalAdf();
+
+        return ($adf['parsed'] ?? null) ?: ($adf['raw'] ?? null);
     }
 
     /**

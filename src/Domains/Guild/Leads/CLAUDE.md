@@ -122,6 +122,11 @@ Connect the company's short.io **before** setting `guild_lead_links`. The cache 
 short.io account made a link, so one made on the app's fallback domain stays on that domain for 30 days
 after the company connects its own.
 
+A lead whose CRM pull kept its original ADF (a `leads_attempt` row with `format = adf`, one per lead)
+carries it in `get_lead_ref` as `original_adf`: the provider's parsed JSON, or the XML when nothing was
+parsed. [`Lead::originalAdf()`](Models/Lead.php) reads it; the key is left out for a lead without one.
+It goes to the agent as stored, unfiltered and uncapped.
+
 A lead's owner can carry their own booking page: the `calendar` custom field on the user (a user's custom
 fields are `user_config` rows). `LeadLinkService::ownerCalendarLink()` returns it as
 `owner.calendar_link` in `get_lead_ref`, as typed (never shortened). The key is left out when the field
