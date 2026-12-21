@@ -7,7 +7,9 @@ namespace Tests\Intelligence\Tools;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Models\LeadSource;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -69,6 +71,16 @@ class LeadIntentAgentToolTest extends TestCase
     {
         $this->company->set(ConfigurationEnum::USE_AGENT_LEAD_INTENT_TOOL->value, true);
         $this->leadIntentAgent();
+        LeadAttempt::create([
+            'companies_id' => $this->company->getId(),
+            'apps_id' => $this->kanvasApp->getId(),
+            'leads_id' => $this->lead->getId(),
+            'source' => 'vinsolution',
+            'format' => LeadAttemptFormatEnum::ADF,
+            'processed' => 1,
+            'request' => ['raw' => '<adf><comments>Trade my car</comments></adf>'],
+            'header' => [],
+        ]);
         $provider = $this->answerWith(
             '```json' . "\n"
             . '{"lead_intent": "VALUE_MY_TRADE", "intent_completion_status": "Complete"}'
@@ -89,6 +101,7 @@ class LeadIntentAgentToolTest extends TestCase
         $question = (string) end(FakeNeuronProvider::$lastMessages)->getContent();
         $this->assertStringContainsString('"source":"Contact Us"', $question);
         $this->assertStringContainsString('"sub_source":"Website"', $question);
+        $this->assertStringContainsString('"raw":"<adf><comments>Trade my car<\\/comments><\\/adf>"', $question);
     }
 
     public function testTheAgentToolCarriesTheAgentAnswer(): void

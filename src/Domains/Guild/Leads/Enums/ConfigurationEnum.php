@@ -49,8 +49,6 @@ enum ConfigurationEnum: string
     case SMS_MEDIA_BATCH_SIZE = 'twilio-mms-batch-size';
     case SMS_MEDIA_MAX_TOTAL = 'twilio-mms-max-total-media';
 
-    case ADF_SOURCES_CRM_INFORMATION = 'adf_sources_crm_information';
-
     /**
      * A dealer CRM files service-department visits as leads of type SERVICE (VinSolutions) or
      * Service (eLeads). The downloads leave them out unless the company turns the setting on.
