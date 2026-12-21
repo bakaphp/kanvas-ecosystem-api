@@ -215,10 +215,30 @@ final class BusinessHours
     }
 
     /**
+     * Whether `$at`'s day is one the company opens on: a working day, with hours when it keeps a
+     * schedule. A company with no hours set is not read as closed all week. Holidays are left to
+     * the caller.
+     */
+    public function isOpenOn(Carbon $at): bool
+    {
+        if (! $this->isWorkingDay($this->local($at))) {
+            return false;
+        }
+
+        [$opensAt, $closesAt] = $this->openCloseOn($at);
+
+        return ! $this->hasSchedule() || ($opensAt !== null && $closesAt !== null);
+    }
+
+    /**
      * What the work-hours tools tell an agent about `$now`.
+     *
+     * `after_hours` is also the hour before opening, which agents word as "out for the day":
+     * `opens_later_today` and the "today, " in `next_open_human` tell the two apart.
      *
      * @return array{
      *     status: string,
+     *     opens_later_today: bool,
      *     weekday: string,
      *     opens_at_local: string,
      *     closes_at_local: string,
@@ -233,16 +253,31 @@ final class BusinessHours
         $openWindow = $this->openWindowAt($local);
         [$opensAt, $closesAt] = $openWindow ?? $this->openCloseOn($local);
         $nextOpen = $this->nextOpenAfter($local);
+        $relativeDay = $this->relativeDay($nextOpen, $local);
 
         return [
             'status' => $openWindow !== null ? 'work_hours' : 'after_hours',
+            'opens_later_today' => $openWindow === null && $relativeDay === 'today, ',
             'weekday' => $local->englishDayOfWeek,
             'opens_at_local' => $opensAt?->format('H:i') ?? '',
             'closes_at_local' => $closesAt?->format('H:i') ?? '',
             'next_open_iso' => $nextOpen->toIso8601String(),
-            'next_open_human' => $nextOpen->format('l jS \\a\\t h:i A'),
+            'next_open_human' => $relativeDay . $nextOpen->format('l jS \\a\\t h:i A'),
             'current_time' => $local->format('Y-m-d H:i:s'),
         ];
+    }
+
+    /**
+     * nextOpenAfter() hands `$local` back when it finds no opening, and that is not "today".
+     */
+    private function relativeDay(Carbon $nextOpen, Carbon $local): string
+    {
+        return match (true) {
+            $nextOpen->lte($local) => '',
+            $nextOpen->isSameDay($local) => 'today, ',
+            $nextOpen->isSameDay($local->copy()->addDay()) => 'tomorrow, ',
+            default => '',
+        };
     }
 
     private function isOpenDay(Carbon $local, bool $honourHolidays = true): bool

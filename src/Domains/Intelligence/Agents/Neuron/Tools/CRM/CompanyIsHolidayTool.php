@@ -19,7 +19,7 @@ class CompanyIsHolidayTool extends Tool
 
     protected string $name = 'check_company_holiday';
 
-    protected ?string $description = 'Check if today is a holiday, whether the company stays open on it (working day), and whether the company recognizes it for the AI to acknowledge.';
+    protected ?string $description = 'Check if today is a holiday, whether the company opens today (is_a_working_day: its schedule on an ordinary day, whether it stays open on a holiday), and whether the company recognizes the holiday for the AI to acknowledge.';
 
     #[Override]
     protected function properties(): array

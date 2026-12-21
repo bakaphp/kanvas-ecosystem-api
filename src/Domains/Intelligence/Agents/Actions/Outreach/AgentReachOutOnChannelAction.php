@@ -36,6 +36,8 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
  */
 class AgentReachOutOnChannelAction
 {
+    private ?string $refusal = null;
+
     public function __construct(
         protected readonly Lead $lead,
         protected readonly Agent $agent,
@@ -44,7 +46,19 @@ class AgentReachOutOnChannelAction
         protected readonly bool $deferDelivery = false,
         protected readonly ?string $from = null,
         protected readonly bool $mayDecline = true,
+        protected readonly ?string $instruction = null,
+        protected readonly array $tags = ['agent-reach-out', 'first-touch', 'first-message'],
+        protected readonly ?Message $sentOnAnotherChannel = null,
     ) {
+    }
+
+    /**
+     * Why the provider did not take the send. Null when it did, and for a draft held for approval.
+     * The message is filed either way, so a caller that falls back to another channel reads this.
+     */
+    public function refusal(): ?string
+    {
+        return $this->refusal;
     }
 
     public function execute(): Message
@@ -97,11 +111,14 @@ class AgentReachOutOnChannelAction
             $this->lead->anchorEmailThread($emailSubject);
         }
 
-        // No first-outbound gate: this lane is the first touch by construction, and its
-        // $channel is the cross-protocol People channel — a prior email would wrongly
-        // suppress it. Applied before persisting so deferDelivery locks the body it ships.
+        // A first message is the first touch by construction, so it skips the first-outbound gate: its
+        // $channel is the cross-protocol People channel, where a prior email would wrongly suppress it.
+        // A caller's own instruction writes to someone already contacted, so the gate applies there.
+        // Applied before persisting so deferDelivery locks the body it ships.
         if ($this->channelType === ChannelCategoryEnum::SMS->value) {
-            $responseText = SmsOptOutNoticeService::appendTo($responseText);
+            $responseText = $this->instruction === null
+                ? SmsOptOutNoticeService::appendTo($responseText)
+                : SmsOptOutNoticeService::appendIfFirstOutbound($channel, $responseText);
         }
 
         $messageTypeVerb = $this->resolveMessageTypeVerb();
@@ -125,9 +142,7 @@ class AgentReachOutOnChannelAction
                 is_public: 1,
                 tags: array_values(array_filter([
                     $this->recipient,
-                    'agent-reach-out',
-                    'first-touch',
-                    'first-message',
+                    ...$this->tags,
                     $this->deferDelivery ? 'agent-reach-out-delayed' : null,
                 ])),
                 type: $type,
@@ -196,20 +211,55 @@ class AgentReachOutOnChannelAction
                     fromAgent: $this->agent,
                 );
             new LinkDeliveryMessageAction($outbound)->execute($providerResponse);
+
+            if (($providerResponse['success'] ?? true) === false) {
+                $this->refusal = (string) ($providerResponse['error'] ?? 'The provider refused the send');
+            }
         }
 
         return $outbound;
     }
 
     /**
-     * The opening sentence is fixed: tenant prompts are written against it.
+     * The opening sentence of a first message is fixed: tenant prompts are written against it. A caller
+     * with its own reason to write (a missed appointment) passes the instruction instead.
      */
     private function buildTriggerMessage(): string
     {
+        if ($this->instruction !== null) {
+            return $this->instruction . ' ' . AgentSendDecision::instruction($this->isEmail(), $this->mayDecline);
+        }
+
         return sprintf(
             'Send the first reach-out %s message to this lead now. Use get_lead_ref to load context. ',
             $this->channelType,
-        ) . $this->whatThisLeadIs() . AgentSendDecision::instruction($this->isEmail(), $this->mayDecline);
+        ) . $this->whatThisLeadIs()
+            . $this->whatWasAlreadySent()
+            . AgentSendDecision::instruction($this->isEmail(), $this->mayDecline);
+    }
+
+    /**
+     * Each channel is its own turn and keeps no conversation: without this the email is written
+     * blind to the text filed a second earlier, and the two can disagree on the day or the hours.
+     */
+    private function whatWasAlreadySent(): string
+    {
+        $text = Str::trimToNull($this->sentOnAnotherChannel?->contentText());
+
+        if ($text === null) {
+            return '';
+        }
+
+        $channel = Str::trimToNull((string) $this->sentOnAnotherChannel->get('communicationChannel'));
+
+        return sprintf(
+            'A moment ago you wrote this lead%s: "%s". This message must agree with it: the same facts, '
+            . 'the same day and time for when the team will follow up. Do not contradict it, and leave out '
+            . 'its opt-out line, which is for texts only. It may not have reached them yet, so this message '
+            . 'has to stand on its own: do not refer to the earlier one. ',
+            $channel !== null ? ' by ' . $channel : '',
+            $text,
+        );
     }
 
     /**
