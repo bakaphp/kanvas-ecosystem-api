@@ -7,29 +7,42 @@ namespace Kanvas\Companies\Services;
 use Carbon\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Support\BusinessHours;
 use Yasumi\Yasumi;
 
 class CompanyHolidayService
 {
+    /** A company turns this one on itself (`holiday_epiphany`), so it closes for it like a public holiday. */
+    private const string EPIPHANY = 'Epiphany';
+
     public function __construct(
         private readonly Companies $company,
     ) {
     }
 
     /**
-     * Resolve the holiday status for a given date: whether it is a holiday, whether
-     * the company stays open on it (working_holiday_days) and whether the company
-     * recognizes it for the AI to acknowledge (recognized_holiday_days).
+     * Resolve the holiday status for a given date: whether it is a holiday, whether the company is
+     * open that day and whether the company recognizes it for the AI to acknowledge
+     * (recognized_holiday_days).
+     *
+     * Agents read `is_a_working_day: false` as "closed today", so it is false only when the company
+     * is: on a holiday it closes for (BusinessHours' list, plus Epiphany when turned on), or a day the
+     * schedule leaves out. The other named days (Halloween, Valentine's Day) follow the schedule.
+     *
+     * @param Carbon|null $date read as a calendar date, whatever its timezone; today on the company's clock when null
      */
     public function check(?Carbon $date = null): array
     {
-        $date ??= Carbon::today();
+        $hours = new BusinessHours($this->company);
+        $date = Carbon::parse(($date ?? $hours->local(Carbon::now()))->toDateString(), $hours->timezone());
 
         $workingHolidays = $this->company->get(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value) ?? [];
         $recognizedHolidays = $this->company->get(ConfigurationEnum::RECOGNIZED_HOLIDAY_DAYS->value) ?? [];
 
         $holidayName = $this->resolveHolidayName($date);
-        $isWorkingDay = $this->matches($holidayName, $workingHolidays);
+        $closesForTheHoliday = $hours->holidayOn($date)['is_holiday'] || $holidayName === self::EPIPHANY;
+        $isWorkingDay = $this->matches($holidayName, $workingHolidays)
+            || (! $closesForTheHoliday && $hours->isOpenOn($date));
         $isRecognizedHoliday = $this->matches($holidayName, $recognizedHolidays);
 
         //@todo this is a temp solution till frontend changes to use is_recognized
@@ -69,7 +82,7 @@ class CompanyHolidayService
         }
 
         if ($this->company->get('holiday_epiphany') && $date->format('m-d') === '01-06') {
-            return 'Epiphany';
+            return self::EPIPHANY;
         }
 
         return null;

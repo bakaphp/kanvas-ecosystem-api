@@ -131,6 +131,81 @@ class PeopleAIAssistChannelTest extends TestCase
         $this->assertSame($this->messageIdsOn($leadChannel), $this->messageIdsOn($personChannel));
     }
 
+    public function testALeadOfAGreetedPersonGetsThatGreetingInsteadOfItsOwn(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $lead->company->set(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value, 'Ask me about this customer.');
+
+        $personChannel = new CreateAIAssistChannelAction(
+            $people,
+            app(Apps::class),
+            (int) $agent->getId()
+        )->execute()['channel'];
+        $greeting = $this->messageIdsOn($personChannel);
+        $this->assertCount(1, $greeting);
+
+        $leadChannel = $this->openLeadChannel($lead, $agent)['channel'];
+
+        $this->assertSame($greeting, $this->messageIdsOn($leadChannel));
+        $this->assertSame($greeting, $this->messageIdsOn($personChannel));
+        $this->assertSame($greeting[0], (int) $leadChannel->fresh()->last_message_id);
+        $this->assertTrue(Message::getById($greeting[0])->appModuleMessages()->forEntity($lead)->exists());
+    }
+
+    public function testALeadOfAPersonWhoseChannelStartsWithAQuestionWritesItsOwnGreeting(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $personChannel = new CreateAIAssistChannelAction(
+            $people,
+            app(Apps::class),
+            (int) $agent->getId()
+        )->execute()['channel'];
+        $question = $this->message('What do we know about her?', fromHuman: true);
+        $personChannel->addMessage($question);
+        $lead->company->set(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value, 'Ask me about this customer.');
+
+        $onLead = $this->messageIdsOn($this->openLeadChannel($lead, $agent)['channel']);
+
+        $this->assertCount(1, $onLead);
+        $this->assertSame([(int) $question->getId(), $onLead[0]], $this->messageIdsOn($personChannel));
+    }
+
+    public function testAQuestionWordedLikeTheGreetingIsNotReusedAsOne(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $personChannel = new CreateAIAssistChannelAction(
+            $people,
+            app(Apps::class),
+            (int) $agent->getId()
+        )->execute()['channel'];
+        $question = $this->message('Ask me about this customer.', fromHuman: true);
+        $personChannel->addMessage($question);
+        $lead->company->set(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value, 'Ask me about this customer.');
+
+        $onLead = $this->messageIdsOn($this->openLeadChannel($lead, $agent)['channel']);
+
+        $this->assertCount(1, $onLead);
+        $this->assertNotSame((int) $question->getId(), $onLead[0]);
+    }
+
+    public function testASecondLeadReusesTheGreetingThePersonAlreadyHas(): void
+    {
+        [$lead, $people, $agent] = $this->scaffold();
+        $lead->company->set(ConfigurationEnum::AI_ASSIST_GREETING_MSG->value, 'Ask me about this customer.');
+        $this->openLeadChannel($lead, $agent);
+        $personChannel = new PeopleAiAssistChannelService()->findForPeople($people);
+        $greeting = $this->messageIdsOn($personChannel);
+
+        $secondLead = Lead::factory()
+            ->withAppAndCompany(app(Apps::class)->getId(), $lead->companies_id)
+            ->create(['people_id' => $people->getId()]);
+        $secondChannel = $this->openLeadChannel($secondLead, $agent)['channel'];
+
+        $this->assertCount(1, $greeting);
+        $this->assertSame($greeting, $this->messageIdsOn($secondChannel));
+        $this->assertSame($greeting, $this->messageIdsOn($personChannel));
+    }
+
     /**
      * A returning customer: their channel is older than the new lead's, and whatever asks a message
      * for its channel (a mention, the stakeholders' notice) has to get the lead's, where it was written.

@@ -4,11 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\Connectors\Traits;
 
+use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
+use Kanvas\Event\Events\Actions\CreateEventAction;
+use Kanvas\Event\Events\DataTransferObject\Event as EventData;
+use Kanvas\Event\Events\Enums\EventTypeEnum;
+use Kanvas\Event\Events\Models\Event;
+use Kanvas\Event\Events\Models\EventCategory;
+use Kanvas\Event\Events\Models\EventType;
+use Kanvas\Event\Support\Setup;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Users\Models\Users;
@@ -58,6 +66,51 @@ trait CreatesVinSolutionAppointmentLead
         }
 
         return $lead;
+    }
+
+    /**
+     * An appointment made in Kanvas: no CRM pull wrote it, and it carries no CRM id.
+     */
+    protected function makeAppointmentBookedInKanvas(Lead|People $attendee, string $startsAtUtc): Event
+    {
+        $app = app(Apps::class);
+        $user = auth()->user();
+        $company = $user->getCurrentCompany();
+        $start = Carbon::parse($startsAtUtc);
+        $end = $start->copy()->addMinutes(30);
+
+        if (! EventCategory::fromApp($app)->fromCompany($company)->where('is_default', 1)->exists()) {
+            new Setup($app, $user, $company)->run();
+        }
+
+        $type = EventType::fromApp($app)
+            ->fromCompany($company)
+            ->where('name', EventTypeEnum::APPOINTMENT->value)
+            ->firstOrFail();
+
+        $data = EventData::from(
+            $app,
+            $user,
+            $company,
+            [
+                'name' => 'Appointment',
+                'description' => 'Appointment',
+                'slug' => uniqid('booked-appointment-'),
+                'resource' => $attendee,
+                'type_id' => $type->getId(),
+                'dates' => [
+                    [
+                        'date' => $start->toDateString(),
+                        'start_time' => $start->format('H:i'),
+                        'end_time' => $end->format('H:i'),
+                    ],
+                ],
+                'start_at' => $start->toIso8601String(),
+                'end_at' => $end->toIso8601String(),
+            ]
+        );
+
+        return new CreateEventAction($data)->disableWorkflow()->withoutNotifications()->execute();
     }
 
     protected function vinSolutionSessionReturning(string $token = 'token-xyz'): SessionTokenService

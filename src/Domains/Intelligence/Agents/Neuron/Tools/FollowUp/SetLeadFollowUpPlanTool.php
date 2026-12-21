@@ -240,7 +240,10 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
                 'prompt' => $plan->prompt,
                 'every_hours' => intdiv($plan->intervalMinutes, 60),
                 'max_attempts' => $plan->maxAttempts,
-                'start_at_local' => $plan->startAt->copy()->setTimezone($this->companyTimezone())->format('Y-m-d H:i'),
+                'start_at_local' => $plan->startAt
+                    ->copy()
+                    ->setTimezone($this->company->getTimezoneOrUtc())
+                    ->format('Y-m-d H:i'),
                 'stop_on_reply' => $plan->stopOnReply,
                 'follow_up_turned_on' => $followUpOff,
                 'first_sms_carries_opt_out_notice' => $plan->channel === LeadCommunicationChannelEnum::SMS->value,
@@ -263,14 +266,9 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         }
 
         try {
-            return Carbon::parse($startAt, $this->companyTimezone())->utc();
+            return Carbon::parse($startAt, $this->company->getTimezoneOrUtc())->utc();
         } catch (Throwable) {
             return $this->invalidArgs('start_at must be "YYYY-MM-DD HH:MM" in the company\'s local time.');
         }
-    }
-
-    private function companyTimezone(): string
-    {
-        return $this->company->getTimezone() ?? 'UTC';
     }
 }

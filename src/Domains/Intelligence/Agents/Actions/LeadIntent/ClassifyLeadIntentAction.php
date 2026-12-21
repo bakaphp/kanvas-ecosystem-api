@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Guild\Leads\Enums\ConfigurationEnum as EnumsConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\CRM\LeadIntentAgent;
@@ -94,7 +94,20 @@ class ClassifyLeadIntentAction
             'sub_source' => $this->lead->get('sub_source'),
             'lead_type' => $this->lead->type?->name,
             'context' => $this->lead->getAiContextInfo(),
-            'lead' => $this->lead->get(EnumsConfigurationEnum::ADF_SOURCES_CRM_INFORMATION->value),
+            'lead' => $this->originalAdf(),
         ];
+    }
+
+    /**
+     * The lead as its provider sent it, when the CRM pull kept it as an attempt on the lead.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function originalAdf(): ?array
+    {
+        return $this->lead->attempts()
+            ->where('format', LeadAttemptFormatEnum::ADF->value)
+            ->first()
+            ?->request;
     }
 }

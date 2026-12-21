@@ -7,7 +7,7 @@ namespace Kanvas\Connectors\VinSolution\Workflow\Concerns;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
+use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
@@ -37,7 +37,7 @@ trait LogsCallOnVinSolutionsLead
             return $this->skipWorkflow('Not a VinSolutions lead; no call to log');
         }
 
-        if (empty($entity->company->get(ConfigurationEnum::SESSION_COOKIES->value))) {
+        if (! SessionTokenService::isStored($entity->company)) {
             return $this->skipWorkflow('Company has no VinSolutions browser session to log the call with');
         }
 
