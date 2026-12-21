@@ -59,7 +59,9 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   channel's `updated` event runs `RespondOnAiAssistChannelActivity` for both. Whatever is added to a
   lead's with `Channel::addMessage()` is copied to the person's by
   `CopyLeadAiAssistMessageToPersonListener` with `Channel::attachMessage()`, which runs no rule, so
-  the assistant answers once. Nothing goes the other way: a message typed on the person's channel
+  the assistant answers once. The greeting is one message per person: a lead whose person was
+  already greeted gets that message attached and writes none of its own (the first message of the
+  person's channel, when it is the assistant's and has the greeting's text). Nothing else goes the other way: a message typed on the person's channel
   stays there, is linked to the person (the assistant reads its history by record link, not by
   channel) and is answered about the person's newest open lead
   (`AIAssistAgentResponderAction::currentLead()`). What the leads' channels already hold is copied
