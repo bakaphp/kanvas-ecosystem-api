@@ -211,7 +211,8 @@ class PushLeadAction
      */
     protected function sendFirstMessage(): ?string
     {
-        if ($this->firstMessageChannelId === null) {
+        // 0 is what a rule param left empty arrives as.
+        if (! $this->firstMessageChannelId) {
             return null;
         }
 

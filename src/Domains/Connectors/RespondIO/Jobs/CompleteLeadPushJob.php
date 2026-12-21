@@ -64,7 +64,9 @@ final class CompleteLeadPushJob implements ShouldQueue, ShouldBeUnique
         $this->overwriteAppService($this->lead->app);
 
         try {
-            new PushLeadAction($this->lead, $this->lifecycleStage, $this->firstMessageChannelId)->push();
+            // A job queued by a release without a property is unserialized with it uninitialized,
+            // and reading it bare is a fatal on every attempt.
+            new PushLeadAction($this->lead, $this->lifecycleStage, $this->firstMessageChannelId ?? null)->push();
         } catch (ContactNotReadyException $exception) {
             $delay = self::RETRY_DELAYS_IN_SECONDS[$this->attempts() - 1] ?? null;
 

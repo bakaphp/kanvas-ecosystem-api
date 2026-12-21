@@ -23,6 +23,7 @@ use Kanvas\Guild\Leads\Services\SmsOptOutNoticeService;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use ReflectionClass;
 use Tests\TestCase;
 
 final class PushLeadActionTest extends TestCase
@@ -414,6 +415,37 @@ final class PushLeadActionTest extends TestCase
     }
 
     /**
+     * A rule param left empty reaches the action as 0, which is no channel.
+     */
+    public function testAnEmptyChannelParamSendsNothingToTheCustomer(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(LeadConfigurationEnum::FIRST_MESSAGE->value, 'Hi! Thanks for writing in.');
+        $this->fakeRespondIO();
+
+        $result = new PushLeadAction($lead, firstMessageChannelId: 0)->execute();
+
+        $this->assertNull($result['follow_up']['first_message']);
+        $this->assertSame([], $this->sentMessages());
+    }
+
+    /**
+     * A job queued by the release before this one carries no channel property at all.
+     */
+    public function testADeferredJobQueuedWithoutAChannelStillFinishesThePush(): void
+    {
+        $lead = $this->leadWithContacts();
+        $this->fakeRespondIO();
+
+        $job = new ReflectionClass(CompleteLeadPushJob::class)->newInstanceWithoutConstructor();
+        $job->__unserialize(['lead' => $lead, 'lifecycleStage' => null]);
+        $job->handle();
+
+        Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/conversation/status'));
+        $this->assertSame([], $this->sentMessages());
+    }
+
+    /**
      * The greeting is written by another step of the workflow; a push that runs before it sends on a later push.
      */
     public function testAFirstMessageNotWrittenYetIsLeftForALaterPush(): void
@@ -424,6 +456,19 @@ final class PushLeadActionTest extends TestCase
         $result = new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
 
         $this->assertSame('not_written_yet', $result['follow_up']['first_message']);
+        $this->assertSame([], $this->sentMessages());
+    }
+
+    public function testAContactWithNoEmailIsNotSentTheFirstMessage(): void
+    {
+        $lead = $this->leadWithContacts();
+        $lead->set(LeadConfigurationEnum::FIRST_MESSAGE->value, 'Hi! Thanks for writing in.');
+        $lead->people->getEmails()->each->delete();
+        $this->fakeRespondIO();
+
+        $result = new PushLeadAction($lead, firstMessageChannelId: 4321)->execute();
+
+        $this->assertSame('no_email', $result['follow_up']['first_message']);
         $this->assertSame([], $this->sentMessages());
     }
 
