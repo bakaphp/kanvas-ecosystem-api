@@ -33,14 +33,10 @@ use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
 use Kanvas\Event\Appointments\Enums\OutreachEnum;
 use Kanvas\Event\Appointments\Exceptions\AppointmentOutcomeUnavailableException;
 use Kanvas\Event\Appointments\Support\AppointmentReconciliation;
-use Kanvas\Event\Events\Actions\CreateEventAction;
-use Kanvas\Event\Events\DataTransferObject\Event as EventData;
 use Kanvas\Event\Events\Enums\EventStatusEnum;
 use Kanvas\Event\Events\Enums\EventTypeEnum;
 use Kanvas\Event\Events\Models\Event;
-use Kanvas\Event\Events\Models\EventCategory;
 use Kanvas\Event\Events\Models\EventType;
-use Kanvas\Event\Support\Setup;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Appointments\Actions\FollowUpMissedAppointmentsAction;
 use Kanvas\Guild\Appointments\Actions\RescheduleMissedAppointmentAction;
@@ -548,7 +544,7 @@ final class AppointmentReconciliationTest extends TestCase
     public function testAnAppointmentBookedHereAndNeverSentToTheCrmIsDecidedToo(): void
     {
         $lead = $this->lead();
-        $event = $this->bookedAppointment($lead, '2026-12-02T15:00:00Z');
+        $event = $this->makeAppointmentBookedInKanvas($lead, '2026-12-02T15:00:00Z');
 
         $this->reconcile($this->provider());
 
@@ -557,7 +553,7 @@ final class AppointmentReconciliationTest extends TestCase
 
     public function testNothingIsMarkedInVinSolutionsForAnAppointmentItDoesNotHave(): void
     {
-        $event = $this->bookedAppointment($this->lead(), '2026-12-02T15:00:00Z');
+        $event = $this->makeAppointmentBookedInKanvas($this->lead(), '2026-12-02T15:00:00Z');
         $client = Mockery::mock(AppointmentClient::class);
         $client->shouldNotReceive('markMissed');
 
@@ -570,8 +566,8 @@ final class AppointmentReconciliationTest extends TestCase
     public function testAPersonsAppointmentIsDecidedByTheirOwnVisit(): void
     {
         $came = $this->person();
-        $shown = $this->bookedAppointment($came, '2026-12-02T15:00:00Z');
-        $missed = $this->bookedAppointment($this->person(), '2026-12-02T16:00:00Z');
+        $shown = $this->makeAppointmentBookedInKanvas($came, '2026-12-02T15:00:00Z');
+        $missed = $this->makeAppointmentBookedInKanvas($this->person(), '2026-12-02T16:00:00Z');
 
         $this->reconcile($this->provider([new ShowroomVisit('customer-' . $came->getId(), null)]));
 
@@ -582,7 +578,7 @@ final class AppointmentReconciliationTest extends TestCase
     public function testAPersonsMissGoesToTheCompanyOwnerWhileNobodyHoldsTheRole(): void
     {
         Notification::fake();
-        $event = $this->bookedAppointment($this->person(), '2026-12-02T15:00:00Z');
+        $event = $this->makeAppointmentBookedInKanvas($this->person(), '2026-12-02T15:00:00Z');
 
         $this->reconcile($this->provider());
         $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'UTC'));
@@ -597,7 +593,7 @@ final class AppointmentReconciliationTest extends TestCase
         Notification::fake();
         $holder = auth()->user();
         $this->giveMissedAppointmentReportRoleTo($holder);
-        $this->bookedAppointment($this->person(), '2026-12-02T15:00:00Z');
+        $this->makeAppointmentBookedInKanvas($this->person(), '2026-12-02T15:00:00Z');
 
         $this->reconcile($this->provider());
         $this->travelTo(Carbon::parse('2026-12-03 09:00:00', 'UTC'));
@@ -609,7 +605,7 @@ final class AppointmentReconciliationTest extends TestCase
     public function testNoRescheduleMessageForAPersonWithNoOpenLead(): void
     {
         $person = $this->person();
-        $event = $this->bookedAppointment($person, '2026-12-02T15:00:00Z');
+        $event = $this->makeAppointmentBookedInKanvas($person, '2026-12-02T15:00:00Z');
         new RecordAppointmentOutcomeAction($event, EventStatusEnum::MISSED, OutcomeSourceEnum::VISIT)->execute();
 
         $this->assertRescheduleSkipped($event, $person, 'no_open_lead');
@@ -713,40 +709,6 @@ final class AppointmentReconciliationTest extends TestCase
             ->withAppId($this->kanvasApp->getId())
             ->withCompanyId($this->company->getId())
             ->create();
-    }
-
-    /**
-     * An appointment made in Kanvas: no CRM pull wrote it, and it carries no CRM id.
-     */
-    private function bookedAppointment(Lead|People $attendee, string $startsAtUtc): Event
-    {
-        $user = auth()->user();
-        $start = Carbon::parse($startsAtUtc);
-        $end = $start->copy()->addMinutes(30);
-
-        if (! EventCategory::fromApp($this->kanvasApp)->fromCompany($this->company)->where('is_default', 1)->exists()) {
-            new Setup($this->kanvasApp, $user, $this->company)->run();
-        }
-
-        $type = EventType::fromApp($this->kanvasApp)
-            ->fromCompany($this->company)
-            ->where('name', EventTypeEnum::APPOINTMENT->value)
-            ->firstOrFail();
-
-        return new CreateEventAction(EventData::from($this->kanvasApp, $user, $this->company, [
-            'name' => 'Appointment',
-            'description' => 'Appointment',
-            'slug' => 'booked-appointment-' . ++$this->appointmentIds,
-            'resource' => $attendee,
-            'type_id' => $type->getId(),
-            'dates' => [[
-                'date' => $start->toDateString(),
-                'start_time' => $start->format('H:i'),
-                'end_time' => $end->format('H:i'),
-            ]],
-            'start_at' => $start->toIso8601String(),
-            'end_at' => $end->toIso8601String(),
-        ]))->disableWorkflow()->withoutNotifications()->execute();
     }
 
     private function giveMissedAppointmentReportRoleTo(Users $user): void

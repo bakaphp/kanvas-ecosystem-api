@@ -15,6 +15,7 @@ use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Event\Appointments\Actions\RecordAppointmentOutcomeAction;
 use Kanvas\Event\Appointments\Enums\OutcomeSourceEnum;
+use Kanvas\Event\Appointments\Repositories\AppointmentRepository;
 use Kanvas\Event\Events\Actions\CancelEventAction;
 use Kanvas\Event\Events\Actions\CreateEventAction;
 use Kanvas\Event\Events\Actions\UpdateEventAction;
@@ -176,7 +177,7 @@ class PullAppointmentsAction
 
     protected function applyItem(array $item, string $id, UserInterface $user): ?Event
     {
-        $event = $this->findEvent($id);
+        $event = $this->findEvent($id) ?? $this->adoptBookedHere($item, $id);
 
         if ($this->isCancelled($item)) {
             // A cancellation that arrives after the outcome does not undo it.
@@ -219,6 +220,25 @@ class PullAppointmentsAction
             $appointmentId,
             $this->lead->company
         );
+    }
+
+    /**
+     * A rep enters in the CRM the appointment the agent already booked here: one appointment, two
+     * records. Taking the Event as that appointment keeps the pull from mirroring a second one, and lets
+     * a cancellation or an outcome set in the CRM reach it.
+     */
+    protected function adoptBookedHere(array $item, string $id): ?Event
+    {
+        if (empty($item['startTimeUtc'])) {
+            return null;
+        }
+
+        $event = AppointmentRepository::openStartingAt($this->lead, Carbon::parse($item['startTimeUtc'])->utc())
+            ->first(fn (Event $event): bool => empty($event->get(CustomFieldEnum::APPOINTMENT_ID->value)));
+
+        $event?->set(CustomFieldEnum::APPOINTMENT_ID->value, $id);
+
+        return $event;
     }
 
     protected function createEvent(

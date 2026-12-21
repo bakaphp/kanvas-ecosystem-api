@@ -78,6 +78,31 @@ class AppointmentRepository
     }
 
     /**
+     * The attendee's appointments still open that start at that instant, whichever way the Event carries
+     * the attendee: a booking made here can hold it only as the primary resource.
+     *
+     * @return Collection<int, Event>
+     */
+    public static function openStartingAt(Lead|People $attendee, Carbon $start): Collection
+    {
+        $isAttendee = fn (Builder $query) => $query
+            ->where('resources_type', $attendee::class)
+            ->where('resources_id', $attendee->getId());
+
+        return Event::query()
+            ->fromApp($attendee->app)
+            ->fromCompany($attendee->company)
+            ->notDeleted()
+            ->ofType(EventTypeEnum::APPOINTMENT)
+            ->whereStatusNotIn(EventStatusEnum::finished())
+            ->where(fn (Builder $event) => $event->where($isAttendee)->orWhereHas('resources', $isAttendee))
+            ->whereHas('versions', fn (Builder $version) => $version->where('start_at', $start->copy()->utc()))
+            ->get()
+            ->filter(fn (Event $event): bool => $event->startsAt()?->equalTo($start) ?? false)
+            ->values();
+    }
+
+    /**
      * Who the appointment is with: the lead when the Event carries one, else the person.
      */
     public static function attendeeOf(Event $event): Lead|People|null
