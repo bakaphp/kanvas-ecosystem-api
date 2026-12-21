@@ -16,6 +16,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbPushedHarnessEventsAc
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Runner\Actions\RecordRunnerCheckInAction;
 use Kanvas\Intelligence\AgentRuntime\Runner\DataTransferObject\RuntimeArtifact;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineComputerService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerSubscriptionService;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -52,7 +53,10 @@ class RunnerMachineController extends BaseController
             'workspace_root' => CodingWorkspaceService::rootFor($machine),
             'provision' => array_map(
                 fn (RuntimeArtifact $artifact): array => $artifact->toArray(),
-                HostRuntimeArtifactsService::forMachine($machine)
+                [
+                    ...HostRuntimeArtifactsService::forMachine($machine),
+                    ...MachineComputerService::artifactsFor($machine),
+                ]
             ),
         ]);
     }

@@ -1,0 +1,299 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Intelligence\AgentRuntime\Runner;
+
+use App\Http\Middleware\AuthenticateRunnerMachine;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineComputerService;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentMachine;
+use Kanvas\Intelligence\Agents\Models\AgentType;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerClickTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerTypeTool;
+use Kanvas\Users\Models\Users;
+use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
+use NeuronAI\Tools\ToolOutput;
+use Override;
+use Tests\TestCase;
+
+/**
+ * Seeing and using a Mac's screen through NOCA, which the machine's kanvas-agent runs: the model sees a
+ * scaled-down screenshot, and its coordinates reach NOCA in the capture's own pixels.
+ */
+final class MachineComputerTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'intelligence'];
+
+    public function testTheModelSeesAScaledScreenAndItsClicksLandInCapturePixels(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine);
+        $computer = new MachineComputerService($machine, $noca);
+
+        $shot = $computer->screenshot();
+        $computer->click(100, 50);
+
+        $this->assertSame(MachineComputerService::MODEL_IMAGE_MAX_WIDTH, $shot['width']);
+        $this->assertSame(800, $shot['height']);
+        $click = $noca->requestsTo('/mouse/click')[0];
+        $this->assertSame('state-1', $click['body']['state_id']);
+        $this->assertSame(['space' => 'capture_px', 'x' => 200, 'y' => 100], $click['body']['target']['point']);
+        $this->assertCount(1, $noca->requestsTo('/screenshot/'), 'the click used the state the model saw');
+    }
+
+    public function testAStateTooOldToActOnIsObservedAgainFirst(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine);
+        $stale = ['state_id' => 'stale', 'scale' => 2.0, 'taken_at' => time() - 25];
+        Cache::put('machine-computer-state:' . $machine->getId(), $stale, 60);
+
+        new MachineComputerService($machine, $noca)->type('Hello');
+
+        $this->assertCount(1, $noca->requestsTo('/screenshot/'));
+        $this->assertSame('state-1', $noca->requestsTo('/keyboard/type')[0]['body']['state_id']);
+        $this->assertSame(['focused' => true], $noca->requestsTo('/keyboard/type')[0]['body']['target']);
+    }
+
+    public function testAKeyIsAPressAndSeveralArePressedTogether(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine);
+        $computer = new MachineComputerService($machine, $noca);
+
+        $computer->keys('enter');
+        $computer->keys('Cmd + S');
+
+        $this->assertSame('enter', $noca->requestsTo('/keyboard/keyPress')[0]['body']['key']);
+        $this->assertSame(['cmd', 's'], $noca->requestsTo('/keyboard/hotkey')[0]['body']['keys']);
+    }
+
+    public function testAnActionNocaDidNotDispatchReadsAsAFailure(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine, actionStatus: 'refused');
+
+        $result = new ComputerClickTool($this->agent(), $this->user(), $noca)($machine->getId(), 10, 10);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('refused', $result['error']);
+    }
+
+    /**
+     * `cleanup.status` shares words with `execution.status`; a click that happened is not a failure
+     * because its cleanup could not be confirmed.
+     */
+    public function testAFailedCleanupDoesNotUndoADispatchedAction(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine, cleanupStatus: 'failed');
+
+        $result = new ComputerTypeTool($this->agent(), $this->user(), $noca)($machine->getId(), 'Hello');
+
+        $this->assertTrue($result['success']);
+    }
+
+    public function testAMissingMacPermissionIsNamed(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine, screenshotError: 'unsupported_capability');
+
+        $result = new ComputerScreenshotTool($this->agent(), $this->user(), $noca)($machine->getId());
+
+        $this->assertIsArray($result);
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('Accessibility', $result['error']);
+    }
+
+    public function testTheScreenshotToolHandsTheModelTheImage(): void
+    {
+        $machine = $this->machine();
+
+        $result = new ComputerScreenshotTool($this->agent(), $this->user(), $this->noca($machine))($machine->getId());
+
+        $this->assertInstanceOf(ToolOutput::class, $result);
+        $images = array_filter($result->getBlocks(), fn ($block) => $block instanceof ImageContent);
+        $this->assertCount(1, $images);
+        $this->assertStringContainsString('"width":1280', $result->getText());
+    }
+
+    public function testNocaIsInstalledOnlyOnAMacItWasTurnedOnFor(): void
+    {
+        $mac = $this->machine();
+        $linux = $this->machine(os: 'linux');
+
+        $this->assertSame([], MachineComputerService::artifactsFor($mac));
+
+        $mac->set(MachineComputerService::ENABLED_KEY, 1);
+        $linux->set(MachineComputerService::ENABLED_KEY, 1);
+
+        $artifacts = MachineComputerService::artifactsFor($mac);
+        $this->assertSame('noca', $artifacts[0]->name);
+        $this->assertSame(MachineComputerService::NOCA_ARCHIVE_SHA256, $artifacts[0]->sha256);
+        $this->assertSame([], MachineComputerService::artifactsFor($linux));
+    }
+
+    public function testTheHelloOfAMacWithTheDesktopWorkerListsNoca(): void
+    {
+        $token = (string) $this->postJson('/v1/runner/enroll', [
+            'name' => 'mac-' . uniqid(),
+            'hostname' => 'mac.local',
+            'os' => 'darwin',
+            'arch' => 'arm64',
+        ])->assertCreated()->json('token');
+        $headers = [AuthenticateRunnerMachine::HEADER => $token];
+        $hello = ['capabilities' => ['machine' => ['os' => 'darwin']]];
+
+        $this->postJson('/v1/runner/hello', $hello, $headers)->assertOk();
+        AgentMachine::findRunnerByToken($token)->set(MachineComputerService::ENABLED_KEY, 1);
+
+        $provision = $this->postJson('/v1/runner/hello', $hello, $headers)->assertOk()->json('provision');
+        $names = array_column($provision, 'name');
+
+        $this->assertContains('noca', $names);
+    }
+
+    private function agent(): Agent
+    {
+        $app = app(Apps::class);
+        $type = AgentType::factory()->withAppId($app->getId())->create([
+            'provider' => 'neuron',
+            'handler' => SelfHostedProgrammingAgent::class,
+        ]);
+
+        return Agent::factory()
+            ->withAppId($app->getId())
+            ->withCompanyId($this->user()->getCurrentCompany()->getId())
+            ->create([
+                'agent_type_id' => $type->getId(),
+                'user_id' => $this->user()->getId(),
+            ]);
+    }
+
+    private function machine(string $os = 'darwin'): AgentMachine
+    {
+        $machine = new AgentMachine();
+        $machine->apps_id = app(Apps::class)->getId();
+        $machine->companies_id = $this->user()->getCurrentCompany()->getId();
+        $machine->scope = 'company';
+        $machine->name = 'mac-' . uniqid();
+        $machine->slug = $machine->name;
+        $machine->host = 'mac.local';
+        $machine->ssh_user = '';
+        $machine->ssh_private_key = '';
+        $machine->network_mode = MachineNetworkModeEnum::RUNNER->value;
+        $machine->runtime = 'host';
+        $machine->runner_capabilities = ['machine' => ['os' => $os]];
+        $machine->is_active = true;
+        $machine->is_connected = true;
+        $machine->last_ping_at = now()->toDateTimeString();
+        $machine->saveOrFail();
+
+        return $machine;
+    }
+
+    /**
+     * NOCA as the machine's agent relays it: a 2560×1600 screen and actions that report their execution.
+     */
+    private function noca(
+        AgentMachine $machine,
+        string $actionStatus = 'dispatched',
+        string $cleanupStatus = 'completed',
+        ?string $screenshotError = null,
+    ): RunnerCommandService {
+        $canvas = imagecreatetruecolor(2560, 1600);
+        ob_start();
+        imagejpeg($canvas);
+        $jpeg = (string) ob_get_clean();
+
+        return new class (
+            $machine,
+            $jpeg,
+            $actionStatus,
+            $cleanupStatus,
+            $screenshotError
+        ) extends RunnerCommandService {
+            /** @var list<array{method: string, path: string, query: mixed, body: mixed}> */
+            public array $requests = [];
+
+            private int $captures = 0;
+
+            public function __construct(
+                AgentMachine $machine,
+                private readonly string $jpeg,
+                private readonly string $actionStatus,
+                private readonly string $cleanupStatus,
+                private readonly ?string $screenshotError,
+            ) {
+                parent::__construct($machine);
+            }
+
+            #[Override]
+            public function send(string $type, array $payload, int $timeoutSeconds): array
+            {
+                $this->requests[] = $payload;
+
+                $json = $this->answer((string) $payload['path']);
+
+                return ['status' => 200, 'json' => $json, 'body_base64' => null];
+            }
+
+            /**
+             * @return list<array<string, mixed>>
+             */
+            public function requestsTo(string $path): array
+            {
+                return array_values(array_filter(
+                    $this->requests,
+                    fn (array $request): bool => $request['path'] === $path
+                ));
+            }
+
+            /**
+             * @return array<string, mixed>
+             */
+            private function answer(string $path): array
+            {
+                if ($path === '/screenshot/screen') {
+                    return ['ok' => true, 'data' => ['displays' => [['display_id' => '1', 'primary' => true]]]];
+                }
+
+                if ($path === '/screenshot/') {
+                    if ($this->screenshotError !== null) {
+                        $error = ['code' => $this->screenshotError, 'message' => 'Unavailable.'];
+
+                        return ['ok' => false, 'error' => $error];
+                    }
+
+                    $this->captures++;
+
+                    return ['ok' => true, 'data' => ['state' => [
+                        'header' => ['state_id' => 'state-' . $this->captures],
+                        'image' => ['disposition' => 'inline', 'base64' => base64_encode($this->jpeg)],
+                        'geometry' => ['image_width_px' => 2560, 'image_height_px' => 1600],
+                    ]]];
+                }
+
+                return ['ok' => true, 'data' => ['results' => [[
+                    'execution' => ['status' => $this->actionStatus],
+                    'cleanup' => ['status' => $this->cleanupStatus],
+                ]]]];
+            }
+        };
+    }
+
+    private function user(): Users
+    {
+        return auth()->user();
+    }
+}

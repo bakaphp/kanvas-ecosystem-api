@@ -1,0 +1,53 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Intelligence\Agents\Neuron\Concerns;
+
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerClickTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerKeysTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScrollTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerTypeTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ListMachinesTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
+
+trait UsesComputers
+{
+    /**
+     * personAsking, not requestingHuman: a turn nobody typed must not reach a person's own computer.
+     *
+     * @return list<object>
+     */
+    protected function computerTools(Agent $agent): array
+    {
+        $person = $this->personAsking();
+
+        return [
+            new ListMachinesTool($agent, $person),
+            new OpenOnMachineTool($agent, $person),
+            new TakeMachineScreenshotTool($agent, $person),
+            new ComputerScreenshotTool($agent, $person),
+            new ComputerClickTool($agent, $person),
+            new ComputerTypeTool($agent, $person),
+            new ComputerKeysTool($agent, $person),
+            new ComputerScrollTool($agent, $person),
+        ];
+    }
+
+    protected function computersPromptBlock(): string
+    {
+        return <<<'PROMPT'
+            COMPUTERS:
+            - list_machines shows the computers connected through kanvas-agent that you may use. On a Mac,
+              open_on_machine opens an app, a web address or a file, and take_machine_screenshot shows you
+              its screen and gives the person a link to it.
+            - On a machine with the desktop worker you can also use the apps: computer_screenshot, then
+              computer_click / computer_type / computer_keys / computer_scroll, with x and y read from the
+              latest computer_screenshot. Work in small steps and look again after each change. Never type a
+              password; ask the person to do that part.
+            PROMPT;
+    }
+}
