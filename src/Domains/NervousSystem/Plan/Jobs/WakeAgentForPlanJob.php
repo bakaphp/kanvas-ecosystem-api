@@ -76,12 +76,22 @@ class WakeAgentForPlanJob implements ShouldQueue
     public const string REASON_CHILD_OUTCOME = 'child_outcome';
 
     /**
+     * GitHub reported something on a pull request a coding job of this plan opened: a review, a
+     * comment, a failed check, a merge. The event rides `$userMessage`.
+     */
+    public const string REASON_PULL_REQUEST = 'pull_request';
+
+    /**
      * Reasons that carry something the agent must answer. The loop may not swallow these into a band
      * dispatch or a skipped wait: a person asked, or a result landed, and either needs the turn.
      *
      * @var list<string>
      */
-    private const array REASONS_THAT_NEED_A_TURN = [self::REASON_COMMENT, self::REASON_CHILD_OUTCOME];
+    private const array REASONS_THAT_NEED_A_TURN = [
+        self::REASON_COMMENT,
+        self::REASON_CHILD_OUTCOME,
+        self::REASON_PULL_REQUEST,
+    ];
 
     /** Enough to see a board, short of pasting a long plan into every wake. */
     private const int INVENTORY_LIMIT = 30;
@@ -121,7 +131,9 @@ class WakeAgentForPlanJob implements ShouldQueue
         $this->plan->increment('wake_count');
         $this->plan->refresh();
 
-        $decision = PlanLoopSettings::continuationEnabled($agent)
+        // A pull request event is about finished work: verifying or dispatching the plan around it
+        // would settle the board before the agent has read what the reviewer or CI said.
+        $decision = $this->reason !== self::REASON_PULL_REQUEST && PlanLoopSettings::continuationEnabled($agent)
             ? new PlanContinuationAction($this->plan)->execute()
             : null;
 
@@ -369,6 +381,20 @@ class WakeAgentForPlanJob implements ShouldQueue
                 . 'done with the result; if more is needed, dispatch or add exactly that; if it failed '
                 . 'in a way you cannot fix, mark it blocked with the reason. Do not re-dispatch the same '
                 . 'work and do not report it as finished before the parent task is.',
+                $this->plan->id,
+                $this->plan->uuid,
+                (string) $this->userMessage,
+            );
+        }
+
+        if ($this->reason === self::REASON_PULL_REQUEST) {
+            return sprintf(
+                "[NS:pull_request] plan_id=%d plan_uuid=%s\n\n%s\n\n"
+                . 'GitHub reported this on a pull request one of your coding jobs opened. Read it in full with '
+                . 'read_coding_pull_request_feedback before acting. If it asks for a change or a check failed, '
+                . 'fix it with continue_self_hosted_coding_job on that job, so the same pull request gets the '
+                . 'commits, then answer the reviewer once with reply_to_coding_pull_request. If it was merged or '
+                . 'closed, report it to whoever asked. Never start a new job for the same pull request.',
                 $this->plan->id,
                 $this->plan->uuid,
                 (string) $this->userMessage,

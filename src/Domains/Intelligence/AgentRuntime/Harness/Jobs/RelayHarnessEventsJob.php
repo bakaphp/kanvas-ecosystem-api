@@ -11,14 +11,12 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessActivity;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\RelayHarnessActivityAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessEventTranslator;
 use Kanvas\Intelligence\AgentRuntime\Harness\Transports\SshExecHarnessTransport;
-use Kanvas\Intelligence\Agents\Events\AgentChatActivityEvent;
-use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Throwable;
 
 /**
@@ -110,29 +108,12 @@ class RelayHarnessEventsJob implements ShouldQueue
         }
 
         $translator = new HarnessEventTranslator($external);
-        $channel = AgentChatBroadcastChannel::nameFor($agent, (string) $conversation->uuid);
+        $relay = new RelayHarnessActivityAction($session);
 
         try {
             $transport->streamEvents(
                 self::WINDOW_SECONDS,
-                function (string $chunk) use ($translator, $channel, $agent, $conversation, $session): bool {
-                    foreach ($translator->feed($chunk) as $activity) {
-                        AgentChatActivityEvent::dispatch(
-                            $channel,
-                            $agent->getId(),
-                            (string) $conversation->uuid,
-                            $session->task_id,
-                            $activity->kind,
-                            $activity->text,
-                        );
-
-                        if ($activity->kind === HarnessActivity::DONE) {
-                            return true;
-                        }
-                    }
-
-                    return false;
-                }
+                fn (string $chunk): bool => $relay->execute($translator->feed($chunk))
             );
         } catch (HarnessTransportException) {
             // A dropped stream is a gap in the live view, not a fault in the job: the poller owns that.

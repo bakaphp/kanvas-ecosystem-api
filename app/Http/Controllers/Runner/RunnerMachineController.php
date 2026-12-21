@@ -12,9 +12,12 @@ use Illuminate\Support\Facades\Broadcast;
 use Kanvas\Connectors\OpenCode\Services\CodingRuntimeReadinessService;
 use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
 use Kanvas\Connectors\OpenCode\Services\HostRuntimeArtifactsService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbPushedHarnessEventsAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Runner\Actions\RecordRunnerCheckInAction;
 use Kanvas\Intelligence\AgentRuntime\Runner\DataTransferObject\RuntimeArtifact;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerSubscriptionService;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
 /**
@@ -117,6 +120,42 @@ class RunnerMachineController extends BaseController
         return new RunnerCommandService($this->machine($request))->appendChunk($id, $input['chunk_base64'])
             ? response()->noContent()
             : response()->json(['message' => 'Nobody is listening to command ' . $id . ' any more.'], 404);
+    }
+
+    /**
+     * A batch of events the machine's agent follows for a run (see `RunnerSubscriptionService`). 410
+     * tells the agent to close the stream: the subscription is unknown, not this machine's, or its run
+     * is over.
+     */
+    public function subscriptionEvents(Request $request, string $id): Response|JsonResponse
+    {
+        $input = $request->validate([
+            'chunk_base64' => ['required', 'string'],
+        ]);
+
+        $machine = $this->machine($request);
+        $subscriptions = new RunnerSubscriptionService($machine);
+        $sessionId = (int) ($subscriptions->contextFor($id)['harness_session_id'] ?? 0);
+        $session = $sessionId > 0 ? AgentTaskSession::findInApp($sessionId, $machine->app) : null;
+        $events = base64_decode($input['chunk_base64'], true);
+
+        if ($session === null || $session->agent_machine_id !== $machine->getId()) {
+            $subscriptions->forget($id);
+
+            return response()->json(['message' => 'Nobody follows subscription ' . $id . '.'], 410);
+        }
+
+        if ($events === false) {
+            return response()->json(['message' => 'chunk_base64 is not base64.'], 422);
+        }
+
+        if (! new AbsorbPushedHarnessEventsAction($session)->execute($events)) {
+            $subscriptions->forget($id);
+
+            return response()->json(['message' => 'The run is over.'], 410);
+        }
+
+        return response()->noContent();
     }
 
     /**
