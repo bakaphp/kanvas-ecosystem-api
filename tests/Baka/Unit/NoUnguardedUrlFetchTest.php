@@ -48,6 +48,8 @@ final class NoUnguardedUrlFetchTest extends TestCaseUnit
         // CLI: reads the coding-agent Docker build context (Dockerfile, entrypoint.sh) out of
         // base_path('docker/opencode'), by hardcoded file name and gated by is_readable().
         'app/Console/Commands/NervousSystem/Agents/Coding/BuildCodingImageCommand.php',
+        // Admin CLI: reads a local secrets file the operator names with --from.
+        'app/Console/Commands/NervousSystem/Agents/Coding/SetCodingRepoSecretsCommand.php',
         // Reads that same Dockerfile to derive the pinned opencode version from its FROM line — one
         // base_path() constant, gated by is_readable().
         'src/Domains/Connectors/OpenCode/Services/CodingRuntimeVersionService.php',

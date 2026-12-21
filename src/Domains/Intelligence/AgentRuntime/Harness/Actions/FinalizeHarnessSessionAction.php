@@ -179,7 +179,7 @@ class FinalizeHarnessSessionAction
             $plan = Str::trimToNull((string) ($this->tick?->turnReply ?? $this->tick?->lastSaid));
 
             return $plan !== null
-                ? CodingOutcome::planned($plan)
+                ? CodingOutcome::planned($this->redacted($this->session, $plan))
                 : CodingOutcome::failed($diff, 'The plan run ended without writing a plan.');
         }
 
@@ -256,7 +256,8 @@ class FinalizeHarnessSessionAction
             $handoff = trim(implode("\n", $tick->narration));
 
             if ($handoff !== '') {
-                $this->session->handoff = $handoff;
+                // It becomes the pull request's body and the repository's memories.
+                $this->session->handoff = $this->redacted($this->session, $handoff);
                 $this->session->saveOrFail();
 
                 // Distilled now, while the handoff is in hand: the session row ages out, a memory
@@ -325,7 +326,7 @@ class FinalizeHarnessSessionAction
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
 
-        $message = $this->announceCodingResult($plan, $title, $body);
+        $message = $this->announceCodingResult($plan, $title, $this->redacted($this->session, $body));
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
     }
