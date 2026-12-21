@@ -6,7 +6,9 @@ namespace Tests\Guild\Integration;
 
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Guild\Customers\Events\PeopleCompanyUpdateEvent;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Listeners\UpdatePeopleMessageTimestampsListener;
 use Kanvas\Guild\Customers\Models\People;
@@ -211,6 +213,41 @@ final class PeopleMessageTimestampsTest extends TestCase
             (int) $people->get('unread_message'),
             'An AI/agent (from_ia) message must not mark the people record as unread',
         );
+    }
+
+    public function testInboundCustomerMessageAnnouncesThePersonOnTheCompanyChannel(): void
+    {
+        [$people, $lead] = $this->createPeopleAndLead();
+        Event::fake([PeopleCompanyUpdateEvent::class]);
+
+        $this->runListener($this->makeMessage(
+            $lead,
+            $this->communicationMessageType(),
+            $lead->apps_id,
+            $lead->companies_id,
+            ['content' => 'Is it still available?', 'from_me' => false, 'from_ia' => false],
+        ));
+
+        Event::assertDispatched(
+            PeopleCompanyUpdateEvent::class,
+            fn (PeopleCompanyUpdateEvent $event): bool => $event->broadcastWith()['id'] === $people->getId(),
+        );
+    }
+
+    public function testOurOwnMessageAnnouncesNothing(): void
+    {
+        [, $lead] = $this->createPeopleAndLead();
+        Event::fake([PeopleCompanyUpdateEvent::class]);
+
+        $this->runListener($this->makeMessage(
+            $lead,
+            $this->communicationMessageType(),
+            $lead->apps_id,
+            $lead->companies_id,
+            ['content' => 'How can I help?', 'from_me' => true, 'from_ia' => false],
+        ));
+
+        Event::assertNotDispatched(PeopleCompanyUpdateEvent::class);
     }
 
     public function testPeoplesQueryCanOrderByLastMessageAt(): void

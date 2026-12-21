@@ -159,6 +159,12 @@ of a customer-facing agent's history by its channel: `Channel::isInternalChannel
 default channel beside Notes and AI Assist. Without it a `system` note reads back to the model as the
 agent's own turn. A lead's default channel is not counted.
 
+A customer's message flags the person `unread_message = 1` (`UpdatePeopleMessageTimestampsListener`)
+and announces them as `people.updated` on `company-{companies_id}-app-{apps_id}-peoples`
+(`PeopleCompanyUpdateEvent`), so a customer list shows the dot without a reload. The flag is a custom
+field and the timestamps are raw SQL: neither saves the person, so the listener dispatches the event
+itself.
+
 ## People-owned AI state (pilot)
 
 With the `guild_people_owned_ai_state` setting on, AI Mode and Follow-Up belong to the person, not to
