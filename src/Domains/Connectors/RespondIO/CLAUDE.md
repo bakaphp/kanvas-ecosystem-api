@@ -132,9 +132,11 @@ After the contact:
    `guild_first_message` is emailed through Respond.io once; `RESPONDIO_FIRST_MESSAGE_ID` on the lead
    is the guard. That message is written by the first-message workflow step, so the push has to run
    after it: before it the result says `first_message: "not_written_yet"` and a later push sends it.
-   The customer still gets whatever that step sends itself, so drop its email template for the
-   company or they get the greeting twice. A WhatsApp first message would need an approved template
-   and is not built.
+   That step writes the message only for a channel with a stage template and sends on every channel
+   it writes for; it has no "write, do not send" for one channel (`disable_sending` stops them all).
+   So with its email template the customer gets the greeting twice, and without it the stored
+   message is the SMS one: a lead with no cell phone then has none and stays `not_written_yet`.
+   A WhatsApp first message would need an approved template and is not built.
 
 A comment we post comes back as `comment.created`. Ours start with `PushLeadAction::COMMENT_PREFIX`,
 and `ProcessCommentAction` drops those; notes that Respond.io filed (any `respondio-*` verb: its
