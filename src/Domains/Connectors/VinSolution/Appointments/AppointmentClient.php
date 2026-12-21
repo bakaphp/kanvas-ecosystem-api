@@ -17,16 +17,17 @@ class AppointmentClient extends SessionTokenClient
     private const MEDIA_TYPE = 'application/vnd.coxauto.v2+json';
 
     /**
-     * dealerId, UserId and CustomerId are all required, and limit is the literal "(page,size)" string.
+     * No UserId on purpose: with one, only the appointments held under that rep come back, and a dealer
+     * whose BDC books for its salespeople holds almost none under the lead's own rep. The list is then
+     * the customer's, across every lead they have had. limit is the literal "(page,size)" string.
      * Items read back under other names than the create payload: startTimeUtc/endTimeUtc, status
-     * ACTIVE|CANCELLED, purpose "SALES_APPOINTMENT".
+     * ACTIVE|CANCELLED|COMPLETED|MISSED, purpose "SALES_APPOINTMENT", lead.id.
      *
      * @return array<int, array<string, mixed>>
      */
     public function listAppointments(
         string $accessToken,
         int $dealerId,
-        int $userId,
         int $customerId,
         int $pageNumber = 1,
         int $pageSize = 50,
@@ -38,7 +39,6 @@ class AppointmentClient extends SessionTokenClient
                 'headers' => $this->headers($accessToken, self::MEDIA_TYPE),
                 'query' => [
                     'dealerId' => $dealerId,
-                    'UserId' => $userId,
                     'CustomerId' => $customerId,
                     'limit' => '(' . $pageNumber . ',' . $pageSize . ')',
                 ],
@@ -49,6 +49,11 @@ class AppointmentClient extends SessionTokenClient
         $items = is_array($data) ? ($data['items'] ?? null) : null;
 
         if (is_array($items)) {
+            // A full page may be a cut list, and the lead's appointment could be on the next one.
+            if ($failIfUnreadable && count($items) >= $pageSize) {
+                throw new ValidationException('VinSolutions appointment list does not fit in one page');
+            }
+
             return $items;
         }
 

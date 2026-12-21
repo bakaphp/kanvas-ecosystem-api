@@ -184,6 +184,32 @@ final class PullAppointmentsActionTest extends TestCase
         $this->assertSame(EventStatusEnum::MISSED->value, $event->fresh()->eventStatus->name);
     }
 
+    public function testAsksForTheCustomersAppointmentsWhoeverTheRep(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+
+        $client = Mockery::mock(AppointmentClient::class);
+        $client->shouldReceive('listAppointments')
+            ->once()
+            ->withArgs(fn (mixed ...$args): bool => array_slice($args, 0, 3) === ['token-xyz', 50010, 800200300])
+            ->andReturn([]);
+
+        new PullAppointmentsAction($lead, $client, $this->vinSolutionSessionReturning())->execute();
+    }
+
+    public function testAnAppointmentOfAnEarlierLeadOfTheSameCustomerIsNotMirroredOnThisOne(): void
+    {
+        $lead = $this->makeVinSolutionMappedLead();
+
+        $ofAnEarlierLead = ['id' => 900200111, 'lead' => ['id' => 700200111]] + self::ACTIVE_APPOINTMENT;
+        $ofThisLead = ['lead' => ['id' => 700200300]] + self::ACTIVE_APPOINTMENT;
+
+        $synced = $this->action($lead, [$ofAnEarlierLead, $ofThisLead], strict: true)->execute();
+
+        $this->assertSame(['900200300'], array_map(strval(...), array_keys($synced)));
+        $this->assertSame(1, $lead->events()->count());
+    }
+
     public function testReturnsEmptyAndNeverCallsTheApiWhenTheLeadIsNotFullyMapped(): void
     {
         $this->assertNeverCallsTheApi($this->makeVinSolutionMappedLead(contactId: null));

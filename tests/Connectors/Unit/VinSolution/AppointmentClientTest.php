@@ -45,7 +45,7 @@ final class AppointmentClientTest extends TestCase
         $client->createSalesAppointment('token', $this->sampleAppointment());
     }
 
-    public function testListAppointmentsSendsTheRequiredContractAndReturnsItems(): void
+    public function testListAppointmentsAsksForTheCustomerUnderAnyRepAndReturnsItems(): void
     {
         $client = $this->clientReturning(new Response(200, [], json_encode([
             'href' => '...',
@@ -57,7 +57,6 @@ final class AppointmentClientTest extends TestCase
         $items = $client->listAppointments(
             'token',
             50010,
-            60020,
             800200300
         );
 
@@ -66,7 +65,7 @@ final class AppointmentClientTest extends TestCase
 
         parse_str($this->recorded[0]['request']->getUri()->getQuery(), $query);
         $this->assertSame('50010', $query['dealerId']);
-        $this->assertSame('60020', $query['UserId']);
+        $this->assertArrayNotHasKey('UserId', $query);
         $this->assertSame('800200300', $query['CustomerId']);
         $this->assertSame('(1,50)', $query['limit']);
     }
@@ -75,12 +74,7 @@ final class AppointmentClientTest extends TestCase
     {
         $client = $this->clientReturning(new Response(200, [], json_encode(['count' => 0])));
 
-        $items = $client->listAppointments(
-            'token',
-            1,
-            2,
-            3
-        );
+        $items = $client->listAppointments('token', 1, 3);
 
         $this->assertSame([], $items);
     }
@@ -94,8 +88,31 @@ final class AppointmentClientTest extends TestCase
         $client->listAppointments(
             'token',
             1,
-            2,
             3,
+            failIfUnreadable: true
+        );
+    }
+
+    public function testAFullPageIsNotTakenForTheWholeListWhenTheCallerDecidesFromIt(): void
+    {
+        $page = json_encode(['items' => [['id' => 900200300], ['id' => 900200301]]]);
+        $client = $this->clientReturning(new Response(200, [], $page), new Response(200, [], $page));
+
+        $unchecked = $client->listAppointments(
+            'token',
+            1,
+            3,
+            pageSize: 2
+        );
+        $this->assertCount(2, $unchecked);
+
+        $this->expectException(ValidationException::class);
+
+        $client->listAppointments(
+            'token',
+            1,
+            3,
+            pageSize: 2,
             failIfUnreadable: true
         );
     }
@@ -109,7 +126,6 @@ final class AppointmentClientTest extends TestCase
         $client->listAppointments(
             'token',
             1,
-            2,
             3,
             failIfUnreadable: true
         );
@@ -122,7 +138,6 @@ final class AppointmentClientTest extends TestCase
         $items = $client->listAppointments(
             'token',
             1,
-            2,
             3,
             failIfUnreadable: true
         );
@@ -142,9 +157,9 @@ final class AppointmentClientTest extends TestCase
         );
     }
 
-    private function clientReturning(Response $response): AppointmentClient
+    private function clientReturning(Response ...$responses): AppointmentClient
     {
-        $stack = HandlerStack::create(new MockHandler([$response]));
+        $stack = HandlerStack::create(new MockHandler($responses));
         $stack->push(Middleware::history($this->recorded));
 
         return new AppointmentClient(new GuzzleClient(['handler' => $stack]));
