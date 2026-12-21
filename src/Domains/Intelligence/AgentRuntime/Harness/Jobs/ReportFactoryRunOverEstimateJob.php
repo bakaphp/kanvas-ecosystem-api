@@ -49,7 +49,9 @@ class ReportFactoryRunOverEstimateJob implements ShouldQueue
     public static function checkRun(AgentTaskSession $run): void
     {
         try {
-            if (! $run->isTaskRun()) {
+            $said = 'factory-run-over-estimate:' . $run->getId();
+
+            if (! $run->isTaskRun() || Cache::has($said)) {
                 return;
             }
 
@@ -69,7 +71,7 @@ class ReportFactoryRunOverEstimateJob implements ShouldQueue
                 return;
             }
 
-            if (! Cache::add('factory-run-over-estimate:' . $run->getId(), true, self::SAID_FOR_SECONDS)) {
+            if (! Cache::add($said, true, self::SAID_FOR_SECONDS)) {
                 return;
             }
 

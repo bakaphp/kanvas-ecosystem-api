@@ -151,6 +151,15 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
+     * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
+     * that asked it.
+     */
+    public function steps(): HasMany
+    {
+        return $this->tasks()->whereNull('parent_task_id');
+    }
+
+    /**
      * Handed off from a person's chat to another agent and running now: what `PostStillWorkingUpdateJob`
      * reports on. An agent working its own plan (a coding chat) answers in that chat itself. A step
      * "running" for hours has stopped, and the stalled-task sweep owns that, not a cheerful update.
@@ -175,15 +184,12 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
-     * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
-     * that asked it, so a question left blocked never keeps a finished plan from reporting.
+     * A question left blocked never keeps a finished plan from reporting.
      */
     public function everyTaskFinished(): bool
     {
-        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
-
-        return $steps()->exists()
-            && ! $steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+        return $this->steps()->exists()
+            && ! $this->steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
     }
 
     /**
@@ -196,7 +202,7 @@ class Plan extends BaseModel implements HandlesAgentMention
         $from = $this->status;
 
         if (! in_array($from, [PlanStatusEnum::BLOCKED->value, PlanStatusEnum::DONE->value], true)
-            || $this->tasks()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
+            || $this->steps()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
         ) {
             return;
         }
@@ -221,12 +227,11 @@ class Plan extends BaseModel implements HandlesAgentMention
     public function blockIfNothingCanMove(): void
     {
         $from = $this->status;
-        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
         $settled = [...TaskStatusEnum::completedStatusValues(), TaskStatusEnum::BLOCKED->value];
 
         if ($from !== PlanStatusEnum::ACTIVE->value
-            || ! $steps()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
-            || $steps()->whereNotIn('status', $settled)->exists()
+            || ! $this->steps()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
+            || $this->steps()->whereNotIn('status', $settled)->exists()
         ) {
             return;
         }

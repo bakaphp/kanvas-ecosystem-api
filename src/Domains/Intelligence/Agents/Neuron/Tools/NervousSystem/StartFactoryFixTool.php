@@ -154,7 +154,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
         $project = $this->resolveProjectOrError($project_id);
 
         if (is_array($project)) {
-            return $project;
+            return $this->notFound($project);
         }
 
         $open = $this->openChangesOf($project);
@@ -304,8 +304,7 @@ class StartFactoryFixTool extends Tool implements RequiresSystemAgent
             'title' => $plan->title,
             'kind' => FactoryChangeKindEnum::fromTitle((string) $plan->title)?->value,
             'status' => $plan->status,
-            'steps' => $plan->tasks()
-                ->whereNull('parent_task_id')
+            'steps' => $plan->steps()
                 ->orderBy('sequence')
                 ->get()
                 ->map(fn (Task $step): array => array_filter([

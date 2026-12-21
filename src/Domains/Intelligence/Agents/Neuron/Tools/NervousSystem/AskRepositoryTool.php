@@ -41,9 +41,8 @@ class AskRepositoryTool extends Tool implements RequiresSystemAgent
     use TrackByInputs;
 
     /**
-     * The base branch, `develop` for a factory app, lacks a day of work landed and not released: a planner
-     * asked about the app got an answer about the older one. The run opens on the repository's working
-     * branch, which is that newest work, and only brings it up to date.
+     * The base branch (`develop` for a factory app) lacks work landed and not yet released, so a question
+     * reads the repository's working branch, brought up to date.
      */
     private const string NEWEST_WORK = 'Read the newest work: the checkout is on the repository\'s working branch ('
         . '`' . FactoryStage::INTEGRATION_BRANCH . '` for an app). Run `git fetch origin` and, if `origin/'
@@ -100,8 +99,12 @@ class AskRepositoryTool extends Tool implements RequiresSystemAgent
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $task_id, string $repository, string $question, ?string $branch = null): array
-    {
+    public function __invoke(
+        int $task_id,
+        string $repository,
+        string $question,
+        ?string $branch = null
+    ): array {
         $task = $this->resolveTaskOrError($task_id, "Task {$task_id} was not found. Use the id of the task you are working.");
 
         if (is_array($task)) {
@@ -139,7 +142,7 @@ class AskRepositoryTool extends Tool implements RequiresSystemAgent
 
         $branch = Str::trimToNull($branch);
 
-        if ($branch !== null && ! FactoryStage::isBaseBranch($branch) && ! self::isBranchName($branch)) {
+        if ($branch !== null && ! TaskDirectives::isProtectedBranch($branch) && ! self::isBranchName($branch)) {
             return $this->invalidArgs(
                 '"' . $branch . '" is not a branch name. Pass the branch exactly as the person named it.'
             );
@@ -219,7 +222,7 @@ class AskRepositoryTool extends Tool implements RequiresSystemAgent
         string $question,
         ?string $branch
     ): Task {
-        $onItsOwnBranch = $branch !== null && ! FactoryStage::isBaseBranch($branch);
+        $onItsOwnBranch = $branch !== null && ! TaskDirectives::isProtectedBranch($branch);
         $question = TaskDirectives::neutralize($question);
         $asking = TaskDirectives::neutralize($task->title);
 

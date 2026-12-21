@@ -37,7 +37,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
 
     protected string $name = 'check_self_hosted_coding_job';
 
-    protected ?string $description = 'Check a coding job: one you started with dispatch_self_hosted_coding_task, or a '
+    protected ?string $description = 'Check a coding job: one you started, or a '
         . 'factory run (its job id is the task id of the "Factory run" plan). Returns whether it is running, '
         . 'waiting on a human, finished or failed, elapsed time, tokens and cost, and, while it is running, '
         . 'changes_so_far: the files it has changed, committed or not, read live from the machine. This is what '
@@ -61,7 +61,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'job_id',
                 type: PropertyType::INTEGER,
-                description: 'The job id returned by dispatch_self_hosted_coding_task.',
+                description: 'The job id a dispatch returned, or the task id of a factory run.',
                 required: true,
             ),
         ];
@@ -78,7 +78,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
         if ($session === null) {
             return $this->notFound(
                 ['job_id' => $job_id],
-                guidance: "Coding job {$job_id} does not belong to you. Do not guess another id."
+                guidance: "No coding job {$job_id} of yours or of a factory run you can see. Do not guess another id."
             );
         }
 

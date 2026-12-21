@@ -205,7 +205,7 @@ class PostStillWorkingUpdateJob implements ShouldQueue
     /** What the silence guard (`RecoverSilentHarnessRunAction`) has done about it, or will. */
     private function recoveryOf(AgentTaskSession $runSession, string $agent): string
     {
-        return $this->unansweredNudgeAt($runSession) !== null
+        return RecoverSilentHarnessRunAction::unansweredNudgeAt($runSession) !== null
             ? 'its hung step was stopped and ' . $agent . ' was told to carry on; the run is given up if it does'
                 . ' not answer within ' . RecoverSilentHarnessRunAction::ANSWER_AFTER_NUDGE_MINUTES . ' min'
             : 'the step is stopped at ' . SessionPostMortemService::WEDGED_AFTER_MINUTES . ' min with no step';
@@ -218,16 +218,9 @@ class PostStillWorkingUpdateJob implements ShouldQueue
      */
     private function justToldToCarryOn(AgentTaskSession $runSession): bool
     {
-        $nudgedAt = $this->unansweredNudgeAt($runSession);
+        $nudgedAt = RecoverSilentHarnessRunAction::unansweredNudgeAt($runSession);
 
         return $nudgedAt !== null && AgentTaskSession::minutesSince($nudgedAt) < intdiv(self::SILENT_SECONDS, 60);
-    }
-
-    private function unansweredNudgeAt(AgentTaskSession $runSession): ?int
-    {
-        $nudgedAt = (int) $runSession->get(RecoverSilentHarnessRunAction::NUDGED_AT);
-
-        return $nudgedAt > (int) $runSession->last_message_at ? $nudgedAt : null;
     }
 
     /** The step on this plan itself, never a sub-step under it. */

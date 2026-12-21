@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace App\GraphQL\Intelligence\Mutations\AgentRuntime;
 
 use App\GraphQL\Concerns\ResolvesActingContext;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StopFactoryRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\ProjectFactoryRuns;
@@ -22,13 +21,7 @@ class FactoryRunMutation
     {
         $ctx = $this->actingContext();
 
-        /** @var AgentTaskSession $run */
-        $run = AgentTaskSession::query()
-            ->fromApp($ctx->app)
-            ->fromCompany($ctx->company)
-            ->notDeleted()
-            ->whereKey((int) $args['id'])
-            ->first() ?? throw new ModelNotFoundException('Factory run not found.');
+        $run = AgentTaskSession::getByIdFromCompanyApp((int) $args['id'], $ctx->company, $ctx->app);
 
         return ProjectFactoryRuns::present(new StopFactoryRunAction($run, $ctx->user)->execute());
     }

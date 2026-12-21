@@ -1127,6 +1127,35 @@ class CodingChatTest extends TestCase
         );
     }
 
+    /** Another ask holding the teammate is the teammate being busy, not out of reach. */
+    public function testATeammateAnotherAskHoldsIsAskedAgainNotHandedToThePerson(): void
+    {
+        Queue::fake();
+        [$asking, $working] = $this->teammatesAtWork();
+        $transport = $this->transport([]);
+        $held = Cache::lock('factory-colleague:' . $working->getId(), 60);
+        $held->get();
+
+        try {
+            new AskFactoryColleagueJob(
+                asker: $asking,
+                colleague: $working->agent,
+                questionId: 'frm_1',
+                question: '@Designer which blue is the primary button?',
+                transport: $transport,
+            )->handle();
+        } finally {
+            $held->release();
+        }
+
+        $this->assertSame([], $transport->requests);
+        $this->assertSame(HarnessStatusEnum::AWAITING_ANSWER, $asking->refresh()->harnessStatus());
+        Queue::assertPushed(
+            AskFactoryColleagueJob::class,
+            fn (AskFactoryColleagueJob $job): bool => $job->attempt === 2
+        );
+    }
+
     /** Designer pauses ticket #2, answers Builder from its own session, and goes back to ticket #2. */
     public function testABusyTeammatePausesAnswersAndGoesBackToItsTask(): void
     {
@@ -2085,7 +2114,10 @@ class CodingChatTest extends TestCase
         $this->assertStringContainsString('Read-only', (string) $question->description);
         // The base branch is the released app: what landed today is only on the integration branch.
         $this->assertStringContainsString('if `origin/factory/integration` exists', (string) $question->description);
-        $this->assertStringContainsString('git merge --ff-only origin/factory/integration', (string) $question->description);
+        $this->assertStringContainsString(
+            'git merge --ff-only origin/factory/integration',
+            (string) $question->description
+        );
         // The asker cannot read the repository, so the rules it must plan by come back in the answer.
         $this->assertStringContainsString('Open your answer with those rules', (string) $question->description);
         $this->assertStringContainsString('specs/README.md', (string) $question->description);
@@ -2119,7 +2151,11 @@ class CodingChatTest extends TestCase
         $this->factoryAgent(defaultRepo: 'SecondLook-app');
         $task = $this->kanvasWorkerTask();
 
-        $asked = $this->askRepository()(task_id: $task->getId(), repository: 'SecondLook-app', question: 'How is it sold?');
+        $asked = $this->askRepository()(
+            task_id: $task->getId(),
+            repository: 'SecondLook-app',
+            question: 'How is it sold?',
+        );
         $question = Task::query()->findOrFail($asked['question_task_id']);
 
         $this->assertTrue(TaskDirectives::isQuestion($question->fullText()));
@@ -2142,7 +2178,10 @@ class CodingChatTest extends TestCase
         $question = Task::query()->findOrFail($asked['question_task_id']);
 
         $this->assertSame('feat/paywall', $this->startFactoryRun($question)->taskRunBranch());
-        $this->assertStringContainsString('bring this branch to `origin/feat/paywall`', (string) $question->description);
+        $this->assertStringContainsString(
+            'bring this branch to `origin/feat/paywall`',
+            (string) $question->description
+        );
         $this->assertStringNotContainsString('origin/factory/integration', (string) $question->description);
     }
 
@@ -2202,7 +2241,10 @@ class CodingChatTest extends TestCase
         Queue::assertPushed(
             ReportTaskProgressJob::class,
             fn (ReportTaskProgressJob $job): bool => $job->progress === TaskProgressEnum::ASKED
-                && str_contains($job->line, $task->agent->name . ' asked ' . $reader->name . ' to read SecondLook-app: How is it sold?')
+                && str_contains(
+                    $job->line,
+                    $task->agent->name . ' asked ' . $reader->name . ' to read SecondLook-app: How is it sold?'
+                )
         );
     }
 

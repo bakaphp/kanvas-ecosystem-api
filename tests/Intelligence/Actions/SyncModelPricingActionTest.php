@@ -161,7 +161,11 @@ class SyncModelPricingActionTest extends TestCase
             [
                 'id' => 'factorytest/flash-1017',
                 'context_length' => 1000000,
-                'pricing' => ['prompt' => '0.000000036', 'completion' => '0.0000005', 'input_cache_read' => '0.00000001'],
+                'pricing' => [
+                    'prompt' => '0.000000036',
+                    'completion' => '0.0000005',
+                    'input_cache_read' => '0.00000001',
+                ],
             ],
             [
                 'id' => 'factorytest/auto',
@@ -179,7 +183,10 @@ class SyncModelPricingActionTest extends TestCase
         $purge();
 
         $this->assertSame('injected+openrouter', $result['source']);
-        $this->assertSame(['factorytest/flash-1017', 'factorytest/listed-by-both'], $rows->keys()->sort()->values()->all());
+        $this->assertSame(
+            ['factorytest/flash-1017', 'factorytest/listed-by-both'],
+            $rows->keys()->sort()->values()->all()
+        );
         $this->assertSame('1.0000', (string) $rows['factorytest/listed-by-both']->input_per_million, 'LiteLLM wins');
         $this->assertSame('openrouter', $rows['factorytest/flash-1017']->source);
         $this->assertEqualsWithDelta(0.036, (float) $rows['factorytest/flash-1017']->input_per_million, 0.0001);

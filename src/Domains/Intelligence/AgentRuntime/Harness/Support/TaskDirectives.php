@@ -81,8 +81,8 @@ final class TaskDirectives
 
     /**
      * Opens the text of a question an agent in Kanvas put to the factory (`ask_repository`). A question
-     * reads, so it works where the checkout already is instead of on a branch of its own: a branch per
-     * question switched the app's checkout under the running app.
+     * only reads, so it works where the checkout already is: a branch of its own would switch the app's
+     * checkout under the running app.
      */
     public const string QUESTION_OPENING = 'Read-only question from task #';
 
@@ -112,7 +112,7 @@ final class TaskDirectives
             throw new ValidationException('"' . $branch . '" is not a usable branch name.');
         }
 
-        if (in_array(strtolower($branch), self::PROTECTED_BRANCHES, true)) {
+        if (self::isProtectedBranch($branch)) {
             throw new ValidationException(
                 'The task names "' . $branch . '" as its branch. A task never works on an integration branch: '
                 . 'name a branch of its own, for example "Branch: ticket/12-login-screen".'
@@ -120,6 +120,12 @@ final class TaskDirectives
         }
 
         return $branch;
+    }
+
+    /** A branch a person merges into or deploys from. */
+    public static function isProtectedBranch(string $branch): bool
+    {
+        return in_array(strtolower($branch), self::PROTECTED_BRANCHES, true);
     }
 
     /** The lines a stage opens a factory task with: where its run works. */
@@ -134,8 +140,8 @@ final class TaskDirectives
     /**
      * A factory task's text is only ever added to. Its brief carries where the run works and the rules it
      * works by (read the app's rules, test both platforms, land on the integration branch, never push to
-     * develop), and an orchestrator that retried a fix with instructions of its own sent it to the
-     * agent's default checkout with none of them. So a rewrite lands under the brief as a correction, its
+     * develop), which a rewrite in the orchestrator's own words would drop. So a rewrite lands under the
+     * brief as a correction, its
      * own placement lines quoted: a different checkout is a new stage, and a different environment is the
      * one ContinueFactoryStageAction writes when the person names it, which adds to the brief like this.
      */

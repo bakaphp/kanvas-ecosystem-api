@@ -85,7 +85,6 @@ class StartFactoryPullRequestTool extends Tool implements RequiresSystemAgent
                 $repository,
                 $notes,
             ),
-            null,
         );
     }
 }

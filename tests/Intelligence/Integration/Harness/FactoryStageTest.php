@@ -154,11 +154,14 @@ final class FactoryStageTest extends TestCase
         [, $configure] = $this->stepsOf((int) $result['plan_id']);
         $text = (string) $configure->description;
         $this->assertStringContainsString(
-            '`curl -fsSL https://files.example.com/monetization-plan.md -o specs/monetization.md`',
+            '`curl -fsSL \'https://files.example.com/monetization-plan.md\' -o specs/monetization.md`',
             $text
         );
         $this->assertStringNotContainsString('- Billing:', $text);
-        $this->assertMatchesRegularExpression('/^4\. Follow `specs\/workflows\/new-project-kickoff\.spec\.md`/m', $text);
+        $this->assertMatchesRegularExpression(
+            '/^4\. Follow `specs\/workflows\/new-project-kickoff\.spec\.md`/m',
+            $text
+        );
 
         $ticket = $this->ticket()(
             project_id: $project->getId(),
@@ -733,6 +736,33 @@ final class FactoryStageTest extends TestCase
         $this->assertSame('blocked', $plan->refresh()->status, 'step 2 is still blocked');
 
         $status($configure->getId(), 'pending');
+        $this->assertSame('active', $plan->refresh()->status);
+    }
+
+    /** A question a step asked belongs to that step: left blocked, it does not hold the plan back. */
+    public function testABlockedQuestionDoesNotKeepThePlanBlockedOnceItsStepIsSentBack(): void
+    {
+        Queue::fake();
+        [$project] = $this->factoryProject();
+        $result = $this->kickoff()(
+            $project->getId(),
+            'example-app',
+            'Example App',
+            'com.example.app',
+        );
+        $plan = Plan::query()->findOrFail($result['plan_id']);
+        [$create] = $this->stepsOf($plan->getId());
+        $user = static::$cachedUser;
+        $status = new UpdateNervousSystemTaskStatusTool()->withContext(app(Apps::class), $user->getCurrentCompany(), $user);
+
+        $question = $this->makeTask($plan, TaskStatusEnum::BLOCKED, blockedReason: 'Nobody answered.');
+        $question->parent_task_id = $create->getId();
+        $question->saveOrFail();
+        $status($create->getId(), 'blocked', blocked_reason: 'The run was interrupted.');
+        $plan->update(['status' => 'blocked']);
+
+        $status($create->getId(), 'pending');
+
         $this->assertSame('active', $plan->refresh()->status);
     }
 

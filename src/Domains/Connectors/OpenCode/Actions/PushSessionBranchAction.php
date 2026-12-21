@@ -124,7 +124,7 @@ class PushSessionBranchAction
 
         $normalised = mb_strtolower(trim($branch, "/ \t\n\r\0\x0B"));
 
-        if ($normalised === mb_strtolower($this->baseBranch) || in_array($normalised, TaskDirectives::PROTECTED_BRANCHES, true)) {
+        if ($normalised === mb_strtolower($this->baseBranch) || TaskDirectives::isProtectedBranch($normalised)) {
             throw new ValidationException(
                 'Refusing to push: "' . $branch . '" is a base or protected branch, and this agent is not '
                 . 'allowed to push to one. Set ' . AgentCustomFieldEnum::ALLOW_TRUNK_PUSH->value

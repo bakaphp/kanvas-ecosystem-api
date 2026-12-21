@@ -46,7 +46,7 @@ class ContinueFactoryStageAction
 
     public function execute(): void
     {
-        $steps = $this->plan->tasks()->whereNull('parent_task_id')->orderBy('sequence')->get();
+        $steps = $this->plan->steps()->orderBy('sequence')->get();
         $this->atWork = $steps->contains(fn (Task $step): bool => ! $this->isFinished($step));
 
         if ($this->atWork) {

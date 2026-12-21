@@ -54,14 +54,14 @@ trait StartsFactoryStage
         int $projectId,
         ?string $repository,
         Closure $build,
-        ?FactoryEnvironmentEnum $environment,
+        ?FactoryEnvironmentEnum $environment = null,
         ?string $askedAgain = null,
         ?Closure $whenStarted = null
     ): array {
         $project = $this->resolveProjectOrError($projectId);
 
         if (is_array($project)) {
-            return $project;
+            return $this->notFound($project);
         }
 
         $orchestrator = $this->contextAgent();
@@ -155,7 +155,7 @@ trait StartsFactoryStage
         $environment = FactoryEnvironmentEnum::fromAsked($asked);
 
         if ($environment === null) {
-            return $this->askWhichEnvironment();
+            return $named ?? $this->askWhichEnvironment();
         }
 
         if ($environment === FactoryEnvironmentEnum::LOCAL) {
@@ -329,6 +329,7 @@ trait StartsFactoryStage
 
             $session = Plan::query()
                 ->fromApp($session->apps_id)
+                ->fromCompany($session->companies_id)
                 ->whereKey($session->entity_id)
                 ->first()
                 ?->originSession;

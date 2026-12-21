@@ -107,6 +107,6 @@ final class FactoryRunProgress
     /** Once opencode answers, a run is as far as its steps went; before that, `$before`. */
     private function workPhase(AgentTaskSession $run, FactoryRunPhaseEnum $before): FactoryRunPhaseEnum
     {
-        return $run->isProvisioned() ? $this->reached ?? FactoryRunPhaseEnum::WORKING : $before;
+        return $run->isProvisioned() ? ($this->reached ?? FactoryRunPhaseEnum::WORKING) : $before;
     }
 }

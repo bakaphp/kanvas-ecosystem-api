@@ -172,7 +172,9 @@ final class FactoryCostTest extends TestCase
         Bus::fake();
         [$project, $builder] = $this->factoryProject();
         $ticket = $this->stage($project, 'Ticket 2: home (example-app)');
-        $ticket->input = [FactoryCostService::PLAN_INPUT_KEY => ['estimate' => ['build_usd' => 0.5, 'total_usd' => 0.5]]];
+        $ticket->input = [
+            FactoryCostService::PLAN_INPUT_KEY => ['estimate' => ['build_usd' => 0.5, 'total_usd' => 0.5]],
+        ];
         $ticket->saveQuietly();
         $step = $this->step($ticket, $builder);
         $within = $this->macRun($step, tokens: 900_000);
@@ -211,7 +213,9 @@ final class FactoryCostTest extends TestCase
     {
         [$project, $builder] = $this->factoryProject();
         $ticket = $this->landedTicket($project, FactoryJobSizeEnum::M, ['design' => 1_000_000, 'build' => 1_000_000]);
-        $ticket->input = [FactoryCostService::PLAN_INPUT_KEY => ['job_size' => 'M', 'estimate' => ['total_usd' => 1.5]]];
+        $ticket->input = [
+            FactoryCostService::PLAN_INPUT_KEY => ['job_size' => 'M', 'estimate' => ['total_usd' => 1.5]],
+        ];
         $ticket->saveQuietly();
         $fix = $this->stage($project, 'Fix: wrong title (example-app)');
         $this->macRun($this->step($fix, $builder), tokens: 500_000);
@@ -219,7 +223,10 @@ final class FactoryCostTest extends TestCase
         $table = (string) new FactoryCostService()->releaseTable($project);
 
         $this->assertStringContainsString($ticket->title . ': 2.0M tokens · $2.00 (estimate $1.50)', $table);
-        $this->assertStringContainsString('Other work on the Mac (kickoff, fixes, runs, questions): 500.0K tokens · $0.50', $table);
+        $this->assertStringContainsString(
+            'Other work on the Mac (kickoff, fixes, runs, questions): 500.0K tokens · $0.50',
+            $table
+        );
         $this->assertStringContainsString('Total: 2.5M tokens · $2.50', $table);
     }
 
@@ -230,7 +237,9 @@ final class FactoryCostTest extends TestCase
         [$project, $builder] = $this->factoryProject();
         $ticket = $this->stage($project, 'Ticket 3: profile (example-app)');
         $ticket->update(['agent_id' => $builder->getId()]);
-        $ticket->input = [FactoryCostService::PLAN_INPUT_KEY => ['job_size' => 'S', 'estimate' => ['total_usd' => 0.25]]];
+        $ticket->input = [
+            FactoryCostService::PLAN_INPUT_KEY => ['job_size' => 'S', 'estimate' => ['total_usd' => 0.25]],
+        ];
         $ticket->saveQuietly();
         $step = $this->step($ticket, $builder, TaskStatusEnum::IN_PROGRESS);
         $step->update(['description' => 'Land it with `git push origin HEAD:factory/integration`.']);
@@ -254,7 +263,10 @@ final class FactoryCostTest extends TestCase
     {
         $ticket = $this->stage($project, 'Ticket ' . random_int(100, 99999) . ': screen (example-app)');
         FactoryCostService::record($ticket, $size, null);
-        $this->macRun($this->step($ticket, FactoryProjectSettingEnum::designerFor($project)), tokens: $tokens['design']);
+        $this->macRun(
+            $this->step($ticket, FactoryProjectSettingEnum::designerFor($project)),
+            tokens: $tokens['design']
+        );
         $build = $this->step($ticket, FactoryProjectSettingEnum::builderFor($project));
         $this->macRun($build, tokens: $tokens['build']);
 

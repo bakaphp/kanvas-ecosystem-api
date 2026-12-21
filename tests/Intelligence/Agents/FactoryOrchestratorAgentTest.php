@@ -170,7 +170,10 @@ final class FactoryOrchestratorAgentTest extends TestCase
         $instructions = $this->instructionsOf($agent, $this->factoryOrchestrator());
 
         $this->assertStringContainsString('"make a PR", "open a pull request"', $instructions);
-        $this->assertStringContainsString('never test the app first, and never refuse because of the board', $instructions);
+        $this->assertStringContainsString(
+            'never test the app first, and never refuse because of the board',
+            $instructions
+        );
         $this->assertStringContainsString('start_factory_pull_request', $instructions);
         $this->assertContains('start_factory_pull_request', $this->toolNamesOf($agent, $this->factoryOrchestrator()));
     }

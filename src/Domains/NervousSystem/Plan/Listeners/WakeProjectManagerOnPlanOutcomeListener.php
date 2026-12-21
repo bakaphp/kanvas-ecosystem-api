@@ -263,7 +263,7 @@ class WakeProjectManagerOnPlanOutcomeListener
      */
     private function nextFactoryStage(Plan $plan): string
     {
-        $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
+        $landed = $plan->steps()->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );
 
@@ -312,7 +312,7 @@ class WakeProjectManagerOnPlanOutcomeListener
      */
     private function stillBlockedOnTheApp(Plan $plan, Agent $creator): string
     {
-        $ranInTheFactory = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
+        $ranInTheFactory = $plan->steps()->get()->contains(
             fn (Task $task): bool => $task->runsInFactory()
         );
 
@@ -351,10 +351,14 @@ class WakeProjectManagerOnPlanOutcomeListener
     /** The first line of a blocked step's reason: a factory step's is its whole report. */
     private function blockedReasonOf(Plan $plan): string
     {
-        $reason = (string) $plan->tasks()->where('status', TaskStatusEnum::BLOCKED->value)->value('blocked_reason');
-        $firstLine = Str::trimToNull(strtok($reason, "\n") ?: '');
+        $firstLine = Str::trimToNull(strtok($this->fullBlockedReasonOf($plan), "\n") ?: '');
 
         return Str::limit($firstLine ?? 'no reason recorded', 160);
+    }
+
+    private function fullBlockedReasonOf(Plan $plan): string
+    {
+        return (string) $plan->tasks()->where('status', TaskStatusEnum::BLOCKED->value)->value('blocked_reason');
     }
 
     private function outcomeFact(Plan $plan, PlanChangeTypeEnum $changeType): string
@@ -371,7 +375,7 @@ class WakeProjectManagerOnPlanOutcomeListener
         }
 
         $refused = $plan->status === PlanStatusEnum::BLOCKED->value
-            && ProviderRefusal::blocked($this->blockedReasonOf($plan));
+            && ProviderRefusal::blocked($this->fullBlockedReasonOf($plan));
 
         return sprintf(
             'Plan %d ("%s") is now %s, worked by %s.',

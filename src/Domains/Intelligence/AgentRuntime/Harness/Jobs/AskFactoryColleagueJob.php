@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Jobs;
 
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
@@ -84,6 +85,8 @@ class AskFactoryColleagueJob implements ShouldQueue
         try {
             $handled = Cache::lock('factory-colleague:' . $run->getId(), 60)
                 ->block(10, fn (): bool => $this->askUnlessBusy($run, $asker));
+        } catch (LockTimeoutException) {
+            $handled = false;
         } catch (Throwable $e) {
             report($e);
             $this->leaveItToThePerson($asker, $this->colleague->name . ' could not be reached on the factory Mac');
@@ -149,7 +152,12 @@ class AskFactoryColleagueJob implements ShouldQueue
         $tick = $harness->poll($run);
 
         if (! in_array($tick->status, self::PAUSABLE, true)) {
-            $this->leaveItToThePerson($asker, $this->colleague->name . ' is waiting on an answer of its own');
+            $this->leaveItToThePerson(
+                $asker,
+                $this->colleague->name . ($tick->status->isWaitingOnAHuman()
+                    ? ' is waiting on an answer of its own'
+                    : ' has nothing running on the factory Mac to answer from')
+            );
 
             return true;
         }

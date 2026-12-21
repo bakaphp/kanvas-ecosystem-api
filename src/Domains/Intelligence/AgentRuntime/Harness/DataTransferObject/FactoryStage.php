@@ -201,8 +201,8 @@ final readonly class FactoryStage
                 'Run `.kanvas/new-app identity --name "' . $displayName . '" --bundle ' . $bundleId . '`.',
                 $monetizationUrl !== null
                     ? 'Save the approved Monetization Plan as the app\'s `specs/monetization.md`, exactly as written: '
-                        . '`curl -fsSL ' . $monetizationUrl . ' -o specs/monetization.md`. Link it from '
-                        . '`specs/README.md`. It says how the app charges and what is free or paid; change nothing '
+                        . '`curl -fsSL ' . escapeshellarg($monetizationUrl) . ' -o specs/monetization.md`. '
+                        . 'Link it from `specs/README.md`. It says how the app charges and what is free or paid; change nothing '
                         . 'in the app for it now, the tickets do that.'
                     : null,
                 'Follow `specs/workflows/new-project-kickoff.spec.md` from "Re-theme" on.',
@@ -325,7 +325,12 @@ final readonly class FactoryStage
             throw new ValidationException('The ticket number must be the plan\'s ticket number, 1 or higher.');
         }
 
-        self::assertNumberIsFree($project, $repository, $number, $shortName);
+        self::assertNumberIsFree(
+            $project,
+            $repository,
+            $number,
+            $shortName
+        );
 
         $builder = self::builder($project);
         $designer = FactoryProjectSettingEnum::designerFor($project) ?? $builder;
@@ -383,8 +388,8 @@ final readonly class FactoryStage
 
     /**
      * A ticket's number names its section of the app's design README, so a number another ticket of the app
-     * already has points the designer at that ticket's mockups: an improvement numbered 1 was sent to the
-     * timeline screens of the app's first ticket. The same ticket started again keeps its number.
+     * already has points the designer at that ticket's mockups. The same ticket started again keeps its
+     * number.
      */
     private static function assertNumberIsFree(
         Project $project,
@@ -701,7 +706,7 @@ final readonly class FactoryStage
         $repository = self::folder($repository);
         $request = TaskDirectives::neutralize(self::required($request, 'request'));
         $branch = Str::trimToNull((string) $branch);
-        $onBase = $branch === null || self::isBaseBranch($branch);
+        $onBase = $branch === null || TaskDirectives::isProtectedBranch($branch);
 
         $text = implode("\n", [
             'Repo: ' . $repository,
@@ -740,19 +745,13 @@ final readonly class FactoryStage
         );
     }
 
-    /** A branch a person merges into or deploys from: a step that changes nothing only looks at it. */
-    public static function isBaseBranch(string $branch): bool
-    {
-        return in_array(strtolower($branch), TaskDirectives::PROTECTED_BRANCHES, true);
-    }
-
     /**
      * How a step that changes nothing gets onto the branch the person named. A base branch is only looked
      * at detached, then the checkout goes back to `$backTo`, or to the branch it was on when that is null.
      */
     public static function namedBranchStep(string $branch, ?string $backTo = null): string
     {
-        if (! self::isBaseBranch($branch)) {
+        if (! TaskDirectives::isProtectedBranch($branch)) {
             return 'Work on `' . $branch . '` as it is on GitHub: run `git fetch origin` and bring this branch '
                 . 'to `origin/' . $branch . '`. Never push.';
         }

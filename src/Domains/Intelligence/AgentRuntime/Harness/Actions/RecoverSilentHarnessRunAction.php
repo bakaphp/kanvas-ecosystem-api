@@ -58,11 +58,11 @@ final class RecoverSilentHarnessRunAction
     public function execute(): ?string
     {
         $silent = $this->session->minutesSinceLastMessage();
-        $nudgedAt = (int) $this->session->get(self::NUDGED_AT);
+        $nudgedAt = self::unansweredNudgeAt($this->session);
 
         // Checked before the silence below: a cut `execute` leaves no running tool and only minutes of
         // silence, and the run still has just these minutes to answer.
-        if ($nudgedAt > (int) $this->session->last_message_at) {
+        if ($nudgedAt !== null) {
             $sinceNudge = AgentTaskSession::minutesSince($nudgedAt);
 
             return $sinceNudge < self::ANSWER_AFTER_NUDGE_MINUTES ? null : sprintf(
@@ -89,6 +89,14 @@ final class RecoverSilentHarnessRunAction
         return null;
     }
 
+    /** When the run was told to carry on and has said nothing since, or null. */
+    public static function unansweredNudgeAt(AgentTaskSession $session): ?int
+    {
+        $nudgedAt = (int) $session->get(self::NUDGED_AT);
+
+        return $nudgedAt > (int) $session->last_message_at ? $nudgedAt : null;
+    }
+
     private function nudge(string $prompt, int $stuckMinutes): void
     {
         $offset = (int) $this->session->turn_offset;
@@ -98,16 +106,25 @@ final class RecoverSilentHarnessRunAction
         $this->session->turn_offset = $this->tick->closedTurns + 1;
         $this->session->saveOrFail();
 
+        $harness = $this->harness ?? HarnessFactory::forSession($this->session);
+
         try {
-            $harness = $this->harness ?? HarnessFactory::forSession($this->session);
             $harness->stop($this->session);
-            $harness->ask($this->session, $prompt);
         } catch (Throwable $e) {
             report($e);
 
             // Nothing was cut, so no interrupted turn is coming: the next real one must still count.
             $this->session->turn_offset = $offset;
             $this->session->saveOrFail();
+
+            return;
+        }
+
+        try {
+            $harness->ask($this->session, $prompt);
+        } catch (Throwable $e) {
+            // The turn was cut, so the offset stays past it; the next silent tick nudges again.
+            report($e);
 
             return;
         }

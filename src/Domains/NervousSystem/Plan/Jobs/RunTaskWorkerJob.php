@@ -404,7 +404,8 @@ class RunTaskWorkerJob implements ShouldQueue
         }
 
         return 'An earlier run of this task stopped before it finished. What it left uncommitted is saved as the '
-            . 'git stash "factory: left uncommitted by task run ' . $stopped->uuid . ' on ' . $stopped->branch
+            . 'git stash "factory: left uncommitted by task run ' . $stopped->uuid
+            . ($stopped->branch !== null ? ' on ' . $stopped->branch : '')
             . '": find it with `git stash list` and, if it is there, `git stash apply` it before anything else '
             . 'and carry on from where that run stopped instead of redoing its work. Leave the stash in the list.';
     }

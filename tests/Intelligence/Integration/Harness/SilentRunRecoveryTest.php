@@ -16,6 +16,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\SessionPostMortemService;
 use Override;
+use RuntimeException;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
 use Tests\TestCase;
 
@@ -164,6 +165,18 @@ class SilentRunRecoveryTest extends TestCase
         $this->assertNull($session->get(RecoverSilentHarnessRunAction::NUDGED_AT));
     }
 
+    public function testAStepCutButNotToldKeepsItsTurnSkipped(): void
+    {
+        $session = $this->runSilentFor(SessionPostMortemService::WEDGED_AFTER_MINUTES + 10);
+        $transport = $this->transport(failOn: '/prompt');
+
+        $this->assertNull($this->recover($session, $transport, closedTurns: 2));
+
+        $session->refresh();
+        $this->assertSame(3, (int) $session->turn_offset, 'the cut turn is still coming, so it stays skipped');
+        $this->assertNull($session->get(RecoverSilentHarnessRunAction::NUDGED_AT));
+    }
+
     private function runSilentFor(int $minutes): AgentTaskSession
     {
         return $this->createTaskSession(HarnessStatusEnum::RUNNING, [
@@ -197,11 +210,16 @@ class SilentRunRecoveryTest extends TestCase
         )->execute();
     }
 
-    private function transport(): HarnessTransport
+    private function transport(?string $failOn = null): HarnessTransport
     {
-        return new class () implements HarnessTransport {
+        return new class ($failOn) implements HarnessTransport {
             /** @var list<array{0: string, 1: string, 2: array<string, mixed>|null}> */
             public array $requests = [];
+
+            public function __construct(
+                private readonly ?string $failOn,
+            ) {
+            }
 
             #[Override]
             public function request(
@@ -211,6 +229,10 @@ class SilentRunRecoveryTest extends TestCase
                 int $timeout = 30
             ): array {
                 $this->requests[] = [$method, $path, $body];
+
+                if ($this->failOn !== null && str_ends_with($path, $this->failOn)) {
+                    throw new RuntimeException('The runtime refused ' . $path);
+                }
 
                 return [];
             }
