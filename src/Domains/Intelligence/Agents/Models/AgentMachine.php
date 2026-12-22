@@ -18,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineRuntimeEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineScopeEnum;
 use Kanvas\Intelligence\Models\BaseModel;
+use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Override;
 
 /**
@@ -53,6 +54,7 @@ use Override;
 class AgentMachine extends BaseModel
 {
     use CascadeSoftDeletes;
+    use EmitsLedgerEventsForEntity;
     use DatabaseSearchableTrait;
     use SlugTrait;
     use UuidTrait;

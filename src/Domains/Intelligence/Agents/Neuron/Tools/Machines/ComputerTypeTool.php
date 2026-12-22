@@ -33,20 +33,28 @@ class ComputerTypeTool extends MachineComputerTool
                 description: 'The text to type.',
                 required: true,
             ),
+            ...$this->consequenceProperties(),
         ];
     }
 
     /**
      * @return array<string, mixed>|ToolOutput
      */
-    public function __invoke(?int $machine_id = null, ?string $text = null): array|ToolOutput
-    {
+    public function __invoke(
+        ?int $machine_id = null,
+        ?string $text = null,
+        ?string $consequence = null,
+        ?string $confirmation_token = null
+    ): array|ToolOutput {
         if ($text === null || $text === '') {
             return $this->invalidArgs('Give the text to type.');
         }
 
-        return $this->onMachine(
+        return $this->act(
             $machine_id,
+            ['text' => $text],
+            $consequence,
+            $confirmation_token,
             fn (MachineComputerService $computer): array => $this->ok($computer->type($text))
         );
     }

@@ -48,6 +48,9 @@ trait UsesComputers
               computer_click / computer_type / computer_keys / computer_scroll, with x and y read from the
               latest computer_screenshot. Work in small steps and look again after each change. Never type a
               password; ask the person to do that part.
+            - A click, key or text that sends, submits, deletes, pays or publishes something: say so in its
+              consequence. The person sees what you are about to do and confirms it in a new message before it
+              happens; with nobody in the conversation it is refused. Every action you take is recorded.
             PROMPT;
     }
 }
