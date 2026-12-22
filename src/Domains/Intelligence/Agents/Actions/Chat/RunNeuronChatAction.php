@@ -696,9 +696,16 @@ class RunNeuronChatAction
 
         // Any tool can trip the run budget, not just the people lookups — a reporting tool looping on an
         // empty date range hits it too (KANVAS-ECOSYSTEM-682).
+        // Named, because the old "same lookup" wording read as nonsense when it was a screenshot that ran out
+        // in the middle of a desktop task.
         if ($e instanceof ToolRunsExceededException) {
-            return 'I kept retrying the same lookup without getting anywhere. Could you narrow it down for me — '
-                . 'an exact name, email, or date range — and ask again?';
+            $tool = preg_match('/^Tool (\S+) has been executed too many times/', $e->getMessage(), $match) === 1
+                ? $match[1]
+                : null;
+
+            return ($tool !== null ? 'I used ' . $tool . ' as many times as one turn allows' : 'I hit the limit of '
+                . 'how many times one turn may use a tool') . ', so I stopped before finishing. Ask me to carry on '
+                . 'and I will continue from where I am; if it was a search, an exact name, email or date range helps.';
         }
 
         // Asking again in the same words is cut at the same place; a smaller ask or a file is what fits.

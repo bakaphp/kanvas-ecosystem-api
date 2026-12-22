@@ -40,6 +40,13 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
     /** What an action does beyond the screen. Anything but `none` is confirmed with the person first. */
     public const array CONSEQUENCES = ['none', 'sends', 'submits', 'deletes', 'pays', 'publishes'];
 
+    /**
+     * Neuron's default is 10 runs of one tool with the same input per turn, and computer use repeats inputs by
+     * nature: a screenshot after almost every step takes only the machine, and Enter or Escape is pressed again
+     * and again. Found in testing: writing and saving one TextEdit file took 11 screenshots and ended the turn.
+     */
+    protected ?int $maxRuns = 60;
+
     /** Typed text is kept in the record up to this length: enough to audit, short of a document. */
     private const int RECORDED_TEXT_LIMIT = 200;
 

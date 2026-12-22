@@ -160,6 +160,13 @@ final class MachineComputerTest extends TestCase
         $this->assertSame(200, mb_strlen($recorded[0]['details']['text']), 'Typed text is kept short.');
     }
 
+    /** Found in testing: one TextEdit file took 11 screenshots, past Neuron's default of 10 per turn. */
+    public function testComputerToolsAllowTheRepeatsComputerUseNeeds(): void
+    {
+        $this->assertSame(60, new ComputerScreenshotTool($this->agent(), $this->user())->getMaxRuns());
+        $this->assertSame(60, new ComputerKeysTool($this->agent(), $this->user())->getMaxRuns());
+    }
+
     public function testAMissingMacPermissionIsNamed(): void
     {
         $machine = $this->machine();

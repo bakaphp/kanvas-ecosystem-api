@@ -103,12 +103,12 @@ Never print a credential while debugging — check presence (`rawToken() !== nul
 ## Tools that start background jobs (`async_jobs`)
 
 **Getting this wrong is not cosmetic.** Without the declaration the model polls the status tool itself,
-and Neuron's per-turn run cap (10 identical calls) kills the turn with "I kept retrying the same lookup…"
+and Neuron's per-turn run cap (10 identical calls) kills the turn with "I used <tool> as many times as one turn allows…"
 while the vendor's job finishes unseen and unpaid-for work is thrown away.
 
 Some tools start a job and return before it finishes — Browser Use's `run_session` ran ~10 minutes. Left to
 the model, it polls the status tool until Neuron's per-turn run cap (10 identical calls) kills the turn with
-"I kept retrying the same lookup…". A server row declares those tools under `metadata.async_jobs.{remote
+"I used <tool> as many times as one turn allows…". A server row declares those tools under `metadata.async_jobs.{remote
 tool}` (`status_tool`, `id_field`, `status_field`, `done_statuses`, `live_url_field`, `poll_seconds`,
 `timeout_seconds`); an incomplete block is ignored. `id_field` is the job id in the start tool's result
 and the status tool's argument; when the vendor names the two differently (Pomerado: `id` and
