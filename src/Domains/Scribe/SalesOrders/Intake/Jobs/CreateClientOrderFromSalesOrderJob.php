@@ -18,7 +18,8 @@ use Throwable;
 
 /**
  * After confirmation, creates the order and either an ERP quote or a draft invoice. Retries reuse the order;
- * when the tries run out, the owner is told.
+ * when the tries run out, the owner is told and the quote is marked failed. A try the worker killed (a timeout)
+ * never reached the action's own record, so the mark is made here too.
  */
 final class CreateClientOrderFromSalesOrderJob implements ShouldQueue
 {
@@ -56,5 +57,6 @@ final class CreateClientOrderFromSalesOrderJob implements ShouldQueue
         $this->overwriteAppService($this->app);
 
         new CustomerPoIntakeNotifier()->quoteFailed($this->salesOrder, $exception->getMessage());
+        new CreateClientOrderFromSalesOrderAction($this->salesOrder)->recordFailure($exception);
     }
 }

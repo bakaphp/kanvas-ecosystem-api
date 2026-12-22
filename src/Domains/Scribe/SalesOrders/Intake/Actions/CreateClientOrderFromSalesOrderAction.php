@@ -32,6 +32,7 @@ use Kanvas\Souk\Orders\Enums\OrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\DataCollection;
+use Throwable;
 
 /**
  * A confirmed customer PO becomes an order at the prices the sales order was confirmed at, with workflows off so
@@ -47,7 +48,8 @@ use Spatie\LaravelData\DataCollection;
  * The sales order row is locked while the order is made and linked (`sales_orders.order_id`), so a retry or a
  * second job reuses the order instead of making another; the quote is pushed after, and the push is safe to repeat
  * (ErpCatalog::pushQuote). A refused quote is recorded on the sales order and thrown, for the job to retry and,
- * in the end, tell a person.
+ * in the end, tell a person. A run that fails before the ERP is asked (the order could not be made) is recorded
+ * the same way: left as pending it would show a quote on its way for good, with no way to send it again.
  */
 class CreateClientOrderFromSalesOrderAction
 {
@@ -57,6 +59,9 @@ class CreateClientOrderFromSalesOrderAction
 
     public const array CONFIRMED_STATUSES = [SalesOrderStatusEnum::CONFIRMED, SalesOrderStatusEnum::ACCEPTED];
 
+    public const string FAILED_ON_OUR_SIDE = 'Something failed on our side before the ERP answered. '
+        . 'It was reported; send it again once it is fixed.';
+
     public function __construct(
         protected readonly SalesOrder $salesOrder,
     ) {
@@ -64,8 +69,14 @@ class CreateClientOrderFromSalesOrderAction
 
     public function execute(): Order
     {
-        $order = $this->withRowLocked($this->salesOrder, fn (): Order => $this->clientOrder());
-        $erp = CustomerPoErpCatalogs::for($this->salesOrder->app, $this->salesOrder->company);
+        try {
+            $order = $this->withRowLocked($this->salesOrder, fn (): Order => $this->clientOrder());
+            $erp = CustomerPoErpCatalogs::for($this->salesOrder->app, $this->salesOrder->company);
+        } catch (Throwable $e) {
+            $this->recordFailure($e);
+
+            throw $e;
+        }
 
         if ($erp === null) {
             $this->expectNoQuote();
@@ -76,8 +87,8 @@ class CreateClientOrderFromSalesOrderAction
 
         try {
             $quote = $erp->pushQuote($order, $this->customer());
-        } catch (ValidationException $e) {
-            $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $e->getMessage()]);
+        } catch (Throwable $e) {
+            $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $this->reasonFor($e)]);
 
             throw $e;
         }
@@ -85,6 +96,29 @@ class CreateClientOrderFromSalesOrderAction
         $this->recordQuote(CustomerPoQuoteStatusEnum::SENT, ['number' => $quote]);
 
         return $order;
+    }
+
+    /**
+     * For a failure that is not the ERP's refusal: the order could not be made, or the job ran out of tries or
+     * time. Only an order still waiting for its quote is marked; one already quoted, or expecting none, is left.
+     */
+    public function recordFailure(Throwable $e): void
+    {
+        $waiting = [CustomerPoQuoteStatusEnum::PENDING, CustomerPoQuoteStatusEnum::FAILED];
+
+        if (! in_array($this->salesOrder->erp_quote_status, $waiting, true)) {
+            return;
+        }
+
+        $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $this->reasonFor($e)]);
+    }
+
+    /**
+     * The error is shown on the order's screen: only a message written for a person is quoted.
+     */
+    private function reasonFor(Throwable $e): string
+    {
+        return $e instanceof ValidationException ? $e->getMessage() : self::FAILED_ON_OUR_SIDE;
     }
 
     /**
@@ -149,6 +183,7 @@ class CreateClientOrderFromSalesOrderAction
         $order = Order::query()
             ->where('apps_id', $this->salesOrder->apps_id)
             ->where('companies_id', $company->getId())
+            ->withJsonMetadata()
             ->where('metadata->customer_po->sales_order_id', $this->salesOrder->getId())
             ->where('metadata->customer_po->seller_companies_id', (int) $this->salesOrder->companies_id)
             ->first();

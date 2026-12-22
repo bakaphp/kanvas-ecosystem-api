@@ -480,6 +480,15 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
         return $query->where('status', 'draft');
     }
 
+    /**
+     * `metadata` is a longtext and some rows hold '' or text that is not JSON: a JSON path read on one of them
+     * fails the whole query (MySQL 3141). Put this before any `metadata->` condition.
+     */
+    public function scopeWithJsonMetadata(Builder $query): Builder
+    {
+        return $query->whereRaw('JSON_VALID(' . $query->qualifyColumn('metadata') . ')');
+    }
+
     public function scopeDuplicate(Builder $query): Builder
     {
         return $query->whereNotNull('metadata->data->duplicate_of_order_id');

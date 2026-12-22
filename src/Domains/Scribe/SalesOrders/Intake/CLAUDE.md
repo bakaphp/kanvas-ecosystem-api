@@ -176,8 +176,8 @@ A screen does what the agent tools do, through the same actions:
   - `ResolveCustomerPoLineAction` and this action share `Actions\Concerns\ChangesCustomerPoLines`.
 - **Follow the quote.** `erp_quote` (`SalesOrder::erpQuote()`). Its status is the column `erp_quote_status`, a
   filter column, so "quote failed" is a list: `pending` is written at confirmation when the seller has an ERP
-  (`SalesOrder::expectsErpQuote()`), `sent` or `failed` when the push answers (`recordQuote()`), null when no quote
-  is expected. The quote's number and the ERP's error stay in the `customer_po_quote` custom field. Never work the
+  (`SalesOrder::expectsErpQuote()`), `sent` or `failed` when the push answers (`recordQuote()`), `failed` as well when the run
+  fails before the push (`recordFailure()`), null when no quote is expected. The quote's number and the ERP's error stay in the `customer_po_quote` custom field. Never work the
   status out from that field. `resendScribeCustomerPoQuote` sends it again, in the request, so the refusal comes
   back as the error.
 - **A list row.** `lines_count` and `first_lines` (the first 3, `SalesOrder::firstLines()`) each cost one query for
@@ -237,7 +237,9 @@ record. The quote goes to `converted`; asked twice, it answers with the same sal
 The job locks the sales order row, reuses `order_id`, makes the client's order only when there is none, and
 pushes the quote through the ERP contract after.
 - **Orders span two databases** (`accounting`, `commerce`). An order made by a run that died before the link
-  was saved is found by `metadata.customer_po.sales_order_id`, not made twice.
+  was saved is found by `metadata.customer_po.sales_order_id`, not made twice. That lookup reads every order of
+  the company, and `orders.metadata` is a longtext where some rows hold `''`: it goes through
+  `Order::scopeWithJsonMetadata()`, or one such row fails the query (MySQL 3141) and no order is ever made.
 - **The order is made like a portal checkout** (`CreateOrderAction`, `COMPLETED`/`PENDING`, `manual`):
   - It is placed for the sender when they are a user of the client company, otherwise for the client's owner.
   - Workflows are **off**: the order-created workflow would push a quote for the user's current company.
@@ -252,6 +254,11 @@ pushes the quote through the ERP contract after.
 - **A refused quote** is recorded in the `customer_po_quote` custom field and retried. When the retries run out
   the owner is told, and `send_customer_po_quote` sends it again. The NetSuite push is safe to repeat: an
   already-quoted order is skipped, and the estimate's `externalId` is the order uuid, looked up before every add.
+- **A run that fails before the ERP is asked is `failed` too** (the order could not be made, or the job ran out
+  of tries or time): `recordFailure()`, called by the action and by the job's `failed()`. Left as `pending` the
+  screen shows "Sending quote…" for good, with no "Send again" (SO-19 on beta). Only a `ValidationException` is
+  quoted as the error; anything else is `FAILED_ON_OUR_SIDE` and goes to the report. An order already `sent`, or
+  expecting no quote, is never marked.
 - **Editing the sales order's lines afterwards** (`UpdateSalesOrderAction` replaces them) drops their `match`.
   The client order then finds each variant again by SKU, and a line naming no product of the seller stops it.
 
