@@ -18,6 +18,8 @@ use Kanvas\Connectors\Dhl\Providers\DhlShippingProvider;
 use Kanvas\Souk\Orders\Activities\NotifyDeliveryOrderStatusActivity;
 use Kanvas\Souk\Orders\Enums\DeliveryOrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Shipping\Details\Actions\RecordShippingBookingAction;
+use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Throwable;
 
@@ -86,6 +88,7 @@ class CreateDhlShipmentAction
         $response = $this->book($consignee, $meta);
 
         $this->persistBooking($response);
+        $this->recordShippingBooking($response);
         $this->attachDocuments($response);
         $this->storeTrackingUrl($response);
         $this->moveToDispatched();
@@ -157,6 +160,34 @@ class CreateDhlShipmentAction
 
         $this->order->set(CustomFieldEnum::DISPATCH_CONFIRMATION_NUMBER->value, $response['dispatchConfirmationNumber'] ?? null);
         $this->order->set(CustomFieldEnum::BOOKING_STATE->value, BookingStateEnum::BOOKED->value);
+    }
+
+    private function recordShippingBooking(array $response): void
+    {
+        try {
+            $detail = new ResolveOrderShippingDetailAction(
+                $this->order,
+                DhlShippingProvider::NAME,
+                $this->order->metadata['shipping'][ShippingConditionEnum::SERVICE->value] ?? null
+            )->execute();
+
+            new RecordShippingBookingAction(
+                detail: $detail,
+                trackingNumber: (string) $response['shipmentTrackingNumber'],
+                trackingUrl: $response['trackingUrl'] ?? null,
+                carrierCharge: $this->billedCharge($response),
+            )->execute();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    private function billedCharge(array $response): ?float
+    {
+        $charges = collect($response['shipmentCharges'] ?? []);
+        $billed = $charges->firstWhere('currencyType', 'BILLC') ?? $charges->first();
+
+        return isset($billed['price']) ? (float) $billed['price'] : null;
     }
 
     private function assertCustomsData(Consignee $consignee): void

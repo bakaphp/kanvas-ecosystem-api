@@ -30,6 +30,7 @@ use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Kanvas\Souk\Orders\Models\OrderItem as OrderItemModel;
 use Kanvas\Souk\Payments\DataTransferObject\CreditCardBilling;
 use Kanvas\Souk\Shipping\Actions\RequoteCartShippingAction;
+use Kanvas\Souk\Shipping\Details\Actions\RecordOrderShippingDetailsAction;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ApplyFreeShippingRuleAction;
 use Kanvas\Souk\Shipping\FreeShipping\Actions\ResolveFreeShippingCouponAction;
@@ -172,6 +173,8 @@ class CreateBaseOrderAction
         );
 
         $order = new CreateOrderAction($order)->disableWorkflow()->execute();
+
+        $this->recordShippingDetails($order, $providerShipping, $totalShipping);
 
         $this->saveOrderDiscountsFromCart($order);
 
@@ -384,6 +387,7 @@ class CreateBaseOrderAction
             ShippingConditionEnum::CURRENCY->value => $providerShipping[ShippingConditionEnum::CURRENCY->value] ?? null,
             ShippingConditionEnum::QUOTED_AT->value => $providerShipping[ShippingConditionEnum::QUOTED_AT->value] ?? null,
             ...ShippingConditionEnum::freeShippingValues($providerShipping),
+            ...ShippingConditionEnum::tierValues($providerShipping),
         ];
 
         if (! empty($providerShipping[ShippingConditionEnum::BOOKING_META->value])) {
@@ -447,6 +451,19 @@ class CreateBaseOrderAction
     {
         return $order->payments()->exists()
             || $this->cart->getConditions()->contains(fn ($condition) => $condition->getType() === 'wallet');
+    }
+
+    private function recordShippingDetails(ModelsOrder $order, array $providerShipping, float $totalShipping): void
+    {
+        try {
+            new RecordOrderShippingDetailsAction(
+                order: $order,
+                shipping: $providerShipping,
+                customerAmount: $totalShipping,
+            )->execute();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     private function dropFreeShippingCouponThatNoLongerApplies(): void

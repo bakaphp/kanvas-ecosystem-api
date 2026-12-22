@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use Illuminate\Support\Carbon;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingMixedCartEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Models\FreeShippingRule as FreeShippingRuleModel;
+use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Kanvas\Users\Models\Users;
 use Spatie\LaravelData\Data;
 
@@ -96,27 +97,7 @@ class FreeShippingRule extends Data
 
     public function normalizedServices(): array
     {
-        $services = [];
-
-        foreach ($this->services as $service) {
-            $service = self::canonicalService($service);
-            $services[strtolower($service)] ??= $service;
-        }
-
-        return array_values($services);
-    }
-
-    private static function canonicalService(string $service): string
-    {
-        $service = trim($service);
-
-        if (strcasecmp($service, FreeShippingRuleEvaluator::CHEAPEST_SERVICE) === 0) {
-            return FreeShippingRuleEvaluator::CHEAPEST_SERVICE;
-        }
-
-        [$provider, $code] = array_pad(explode(':', $service, 2), 2, '');
-
-        return strtolower($provider) . ':' . $code;
+        return ShippingServiceKey::normalize($this->services);
     }
 
     private static function sentFields(array $data): array

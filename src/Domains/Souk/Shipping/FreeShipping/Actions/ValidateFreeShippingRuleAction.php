@@ -12,6 +12,8 @@ use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRule as Fre
 use Kanvas\Souk\Shipping\FreeShipping\DataTransferObject\FreeShippingRuleEvaluator;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionOperatorEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionTypeEnum;
+use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
+use Kanvas\Souk\Shipping\Tiers\Models\ShippingTier;
 
 class ValidateFreeShippingRuleAction
 {
@@ -71,14 +73,31 @@ class ValidateFreeShippingRuleAction
         foreach ($this->data->services as $service) {
             $name = is_string($service) ? strtolower(trim($service)) : '';
 
-            $isProviderService = preg_match('/^[^:\s]+:[^:\s]+$/', $name) === 1;
+            $isProviderService = ShippingServiceKey::isValid($name);
 
             if ($name !== FreeShippingRuleEvaluator::CHEAPEST_SERVICE && ! $isProviderService) {
                 throw new ValidationException(
                     'Invalid service "' . (is_string($service) ? $service : '')
-                    . '": use "cheapest" or "provider:service"'
+                    . '": use "cheapest", "provider:service" or "tier:code"'
                 );
             }
+
+            if ($isProviderService) {
+                $this->assertTierExists($name);
+            }
+        }
+    }
+
+    private function assertTierExists(string $service): void
+    {
+        [$provider, $code] = explode(':', $service, 2);
+
+        if ($provider !== ShippingServiceKey::TIER_PROVIDER) {
+            return;
+        }
+
+        if (ShippingTier::findByCode($this->data->app->getId(), $this->data->company->getId(), $code) === null) {
+            throw new ValidationException('Unknown shipping tier "' . $code . '" in services');
         }
     }
 

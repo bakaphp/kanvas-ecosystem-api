@@ -11,6 +11,7 @@ use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionOperatorEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingConditionTypeEnum;
 use Kanvas\Souk\Shipping\FreeShipping\Enums\FreeShippingMixedCartEnum;
+use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Spatie\LaravelData\Data;
 
 class FreeShippingRuleEvaluator extends Data
@@ -153,9 +154,10 @@ class FreeShippingRuleEvaluator extends Data
         return in_array(self::CHEAPEST_SERVICE, $this->services, true);
     }
 
-    public function coversService(string $provider, string $serviceCode): bool
+    public function coversService(string $provider, string $serviceCode, ?string $tier = null): bool
     {
-        return in_array(strtolower($provider . ':' . $serviceCode), $this->services, true);
+        return in_array(strtolower($provider . ':' . $serviceCode), $this->services, true)
+            || ($tier !== null && in_array(ShippingServiceKey::forTier($tier), $this->services, true));
     }
 
     private static function amountsOf(array $snapshot, FreeShippingConditionTypeEnum $type): array
