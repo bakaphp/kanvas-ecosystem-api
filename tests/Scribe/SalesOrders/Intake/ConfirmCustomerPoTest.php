@@ -289,9 +289,15 @@ class ConfirmCustomerPoTest extends TestCase
         $first = new CreateClientOrderFromSalesOrderAction(
             $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']])
         )->execute();
-        DB::connection('commerce')->table('orders')->where('id', $first->getId())->update(['metadata' => '']);
+        DB::connection('commerce')
+            ->table('orders')
+            ->where('id', $first->getId())
+            ->update(['metadata' => '']);
 
-        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 12, '2.90', '34.80']], poNumber: 'PO-SECOND');
+        $salesOrder = $this->confirmed(
+            [[$black->barcode, 'Black', 12, '2.90', '34.80']],
+            poNumber: 'PO-SECOND'
+        );
         $second = new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
 
         $this->assertNotSame($first->getId(), $second->getId());
@@ -324,6 +330,7 @@ class ConfirmCustomerPoTest extends TestCase
     {
         $black = $this->variant('4511338002490');
         $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        Notification::fake();
 
         new CreateClientOrderFromSalesOrderJob($this->kanvasApp, $salesOrder)
             ->failed(new Exception('SQLSTATE[HY000]: General error'));
@@ -331,6 +338,14 @@ class ConfirmCustomerPoTest extends TestCase
         $quote = $salesOrder->fresh()->erpQuote();
         $this->assertSame('failed', $quote['status']);
         $this->assertSame(CreateClientOrderFromSalesOrderAction::FAILED_ON_OUR_SIDE, $quote['error']);
+        Notification::assertSentTo(
+            $this->user,
+            CustomerPoIntakeNotification::class,
+            static fn (CustomerPoIntakeNotification $mail): bool => ! str_contains(
+                $mail->getData()['message'],
+                'SQLSTATE'
+            )
+        );
     }
 
     public function testAFailedRunNeverMarksAQuoteAlreadySentOrAnOrderExpectingNone(): void
@@ -338,7 +353,10 @@ class ConfirmCustomerPoTest extends TestCase
         $black = $this->variant('4511338002490');
         $sent = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
         new CreateClientOrderFromSalesOrderAction($sent)->execute();
-        $received = $this->receive([[$black->barcode, 'Black', 12, '2.90', '34.80']], poNumber: 'PO-NOT-CONFIRMED');
+        $received = $this->receive(
+            [[$black->barcode, 'Black', 12, '2.90', '34.80']],
+            poNumber: 'PO-NOT-CONFIRMED'
+        );
 
         new CreateClientOrderFromSalesOrderAction($sent->fresh())->recordFailure(new Exception('Timed out'));
         new CreateClientOrderFromSalesOrderAction($received)->recordFailure(new Exception('Timed out'));

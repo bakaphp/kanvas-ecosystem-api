@@ -108,19 +108,20 @@ class CustomerPoIntakeNotifier
             return;
         }
 
-        $orderMade = $salesOrder->order_id !== null;
+        $orderLinked = $salesOrder->order_id !== null;
 
         $this->send($recipient, new CustomerPoIntakeNotification(
             seller: $salesOrder->company,
             kind: CustomerPoIntakeNotification::QUOTE_FAILED,
-            headline: $orderMade
+            headline: $orderLinked
                 ? "The quote for {$salesOrder->order_number} was refused by the ERP"
-                : "The order for {$salesOrder->order_number} could not be made",
+                : "The order for {$salesOrder->order_number} was not completed",
             details: [
                 $error,
-                $orderMade
+                $orderLinked
                     ? 'The client order exists; once the cause is fixed, the quote can be sent again.'
-                    : 'No client order was made and nothing reached the ERP; once the cause is fixed, send it again.',
+                    : 'The client order was not made or not linked, and nothing reached the ERP; '
+                        . 'once the cause is fixed, send it again.',
             ],
             link: CustomerPoConfigurationEnum::reviewUrlFor($salesOrder),
         ));

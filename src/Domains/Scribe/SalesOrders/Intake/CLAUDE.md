@@ -257,7 +257,8 @@ pushes the quote through the ERP contract after.
 - **A run that fails before the ERP is asked is `failed` too** (the order could not be made, or the job ran out
   of tries or time): `recordFailure()`, called by the action and by the job's `failed()`. Left as `pending` the
   screen shows "Sending quote…" for good, with no "Send again" (SO-19 on beta). Only a `ValidationException` is
-  quoted as the error; anything else is `FAILED_ON_OUR_SIDE` and goes to the report. An order already `sent`, or
+  quoted as the error, on the screen and in the owner's mail (`reasonFor()`); anything else is
+  `FAILED_ON_OUR_SIDE` and goes to the report. An order already `sent`, or
   expecting no quote, is never marked.
 - **Editing the sales order's lines afterwards** (`UpdateSalesOrderAction` replaces them) drops their `match`.
   The client order then finds each variant again by SKU, and a line naming no product of the seller stops it.
