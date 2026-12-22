@@ -25,8 +25,10 @@ use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Intelligence\Agents\Actions\Voice\BuildVoiceAgentLeadContextAction;
 use Kanvas\Intelligence\Agents\Actions\Voice\RecordVoiceTranscriptAction;
+use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\RequestCallTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\RequestedCallStatusTool;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
@@ -92,6 +94,142 @@ class RequestCallTest extends TestCase
         $this->company->del(ConfigurationEnum::VOICE_CALLS_PER_PERSON_PER_DAY->value);
 
         parent::tearDown();
+    }
+
+    public function testTheBriefOpensWithWhoAskedAndWhy(): void
+    {
+        $maria = $this->person('María', '8095550140');
+        $placed = $this->request($maria);
+
+        $brief = $this->leadContext($this->caller, $maria, $placed['request_ref'])['call_brief'];
+
+        $requester = auth()->user()->fullName();
+        $this->assertStringContainsString("on behalf of {$requester}", $brief);
+        $this->assertStringContainsString("say that {$requester} asked you to call and pass on the reason", $brief);
+        $this->assertStringContainsString('Earlier contacts are background', $brief);
+        $this->assertStringContainsString('Do not start your own sales pitch', $brief);
+        $this->assertStringContainsString('do not say an email, invite or message was sent', $brief);
+    }
+
+    public function testASpanishCallingAgentGetsTheBriefInSpanish(): void
+    {
+        $this->caller->voice_config = [...$this->caller->voice_config, 'language' => 'es'];
+        $this->caller->saveOrFail();
+        $maria = $this->person('María', '8095550141');
+        $placed = $this->request($maria);
+
+        $brief = $this->leadContext($this->caller, $maria, $placed['request_ref'])['call_brief'];
+
+        $this->assertStringContainsString('transmite el motivo antes de cualquier otro tema', $brief);
+        $this->assertStringContainsString('Los contactos anteriores son contexto', $brief);
+    }
+
+    public function testThePlacedCallSaysWhatHappensNext(): void
+    {
+        $result = $this->request($this->person('María', '8095550142'));
+
+        $this->assertSame('placed', $result['status']);
+        $this->assertStringContainsString("You can't follow the call", $result['message']);
+        $this->assertStringContainsString(
+            auth()->user()->fullName() . ' gets a notification with the outcome',
+            $result['message']
+        );
+        $this->assertStringContainsString('requested_call_status', $result['message']);
+    }
+
+    public function testAnUnconfirmedCallSaysWhatHappensNext(): void
+    {
+        $this->runtime = 'silent';
+
+        $result = $this->request($this->person('María', '8095550143'));
+
+        $this->assertSame('unconfirmed', $result['status']);
+        $this->assertStringContainsString("Don't ask for another call today.", $result['message']);
+        $this->assertStringContainsString('requested_call_status', $result['message']);
+    }
+
+    public function testTheRequesterCanAskHowTheCallWent(): void
+    {
+        Notification::fake();
+        $maria = $this->person('María', '8095550144');
+        $placed = $this->request($maria);
+        $this->transcript(people: $maria, requestRef: $placed['request_ref'], summary: 'She will pay Friday.');
+
+        $result = $this->statusTool()();
+
+        $this->assertSame('success', $result['status']);
+        $this->assertCount(1, $result['calls']);
+        $call = $result['calls'][0];
+        $this->assertSame($maria->getId(), $call['people_id']);
+        $this->assertSame('answered', $call['status']);
+        $this->assertFalse($call['under_way']);
+        $this->assertSame('10:00', $call['requested_at']);
+        $this->assertSame('10:00', $call['ended_at']);
+        $this->assertStringContainsString('She will pay Friday.', $call['summary']);
+        $this->assertSame('follow up on her quote', $call['reason']);
+    }
+
+    public function testACallStillUnderWayIsSaidToBe(): void
+    {
+        $this->request($this->person('María', '8095550145'));
+
+        $result = $this->statusTool()();
+
+        $this->assertSame('placed', $result['calls'][0]['status']);
+        $this->assertTrue($result['calls'][0]['under_way']);
+        $this->assertNull($result['calls'][0]['summary']);
+        $this->assertStringContainsString('gets a notification with the outcome when it does', $result['message']);
+    }
+
+    public function testOnlyTheRequestersOwnCallsAreShown(): void
+    {
+        $member = $this->memberWhoMayRequestCalls();
+        $this->request($this->person('María', '8095550146'), requester: $member);
+
+        $this->assertSame([], $this->statusTool()()['calls']);
+        $this->assertCount(1, $this->statusTool($member)()['calls']);
+    }
+
+    public function testOnlyTodaysCallsAreShown(): void
+    {
+        $this->request($this->person('María', '8095550147'));
+
+        $this->travelTo(Carbon::parse('2026-12-09 10:00', new CallingHours($this->company)->timezone()));
+
+        $this->assertSame([], $this->statusTool()()['calls']);
+    }
+
+    public function testThePeopleIdNarrowsTheAnswerAndNewestComesFirst(): void
+    {
+        $maria = $this->person('María', '8095550148');
+        $juan = $this->person('Juan', '8095550149');
+        $this->request($maria);
+        $this->travel(5)->minutes();
+        $this->request($juan);
+
+        $all = $this->statusTool()()['calls'];
+        $onlyMaria = $this->statusTool()($maria->getId())['calls'];
+
+        $this->assertSame([$juan->getId(), $maria->getId()], array_column($all, 'people_id'));
+        $this->assertSame([$maria->getId()], array_column($onlyMaria, 'people_id'));
+    }
+
+    public function testTheStatusNeedsAnIdentifiedPerson(): void
+    {
+        $this->request($this->person('María', '8095550150'));
+        $tool = new RequestedCallStatusTool();
+        $tool->withContext($this->testApp, $this->company, auth()->user());
+
+        $result = $tool();
+
+        $this->assertSame('no_requester', $result['reason']);
+        $this->assertArrayNotHasKey('calls', $result);
+    }
+
+    public function testTheStatusToolIsReadOnly(): void
+    {
+        $this->assertTrue(AgentTool::isReadOnly(RequestedCallStatusTool::class));
+        $this->assertTrue(WorkerToolPolicy::permits('requested_call_status'));
     }
 
     public function testThePreviewDialsNothing(): void
@@ -728,6 +866,15 @@ class RequestCallTest extends TestCase
     /**
      * What the runtime sends for the call's status (`recordRequestedCallStatus`).
      */
+    private function statusTool(?Users $human = null): RequestedCallStatusTool
+    {
+        $tool = new RequestedCallStatusTool();
+        $tool->withContext($this->testApp, $this->company, auth()->user());
+        $tool->forConversationHuman($human ?? auth()->user());
+
+        return $tool;
+    }
+
     private function reportStatus(
         People $people,
         string $requestRef,

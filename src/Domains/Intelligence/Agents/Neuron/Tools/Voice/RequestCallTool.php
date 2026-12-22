@@ -9,10 +9,10 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Voice\Concerns\ActsForPresentRequester;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RequestCallAction;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallSubjects;
-use Kanvas\Intelligence\Services\KanvasConversationStore;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolProperty;
@@ -28,6 +28,7 @@ use Override;
 #[AgentTool(name: 'Request Call', category: 'voice')]
 class RequestCallTool extends Tool implements RequiresPersonPresent
 {
+    use ActsForPresentRequester;
     use HasConversationHuman;
     use HasKanvasContext;
 
@@ -103,24 +104,9 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
             return $this->tenantContextMissingError('call request');
         }
 
-        // Email, scheduled and @mention turns hand over the agent's own user as the "human": nobody
-        // asked, so nothing is dialed, whatever that user's role.
-        $actingAgent = $this->contextAgent();
-        $requester = $this->conversationHuman;
-        $actedByTheAgent = $requester !== null
-            && $actingAgent !== null
-            && KanvasConversationStore::actsAsAi($requester, $actingAgent);
-        if ($actedByTheAgent) {
-            $requester = null;
-        }
-
+        $requester = $this->presentRequester();
         if ($requester === null) {
-            return [
-                'status' => 'refused',
-                'reason' => 'no_requester',
-                'message' => 'Nothing was dialed. I can only place a call for a person I can identify; '
-                    . 'ask them to request it from their own chat or from the phone on their profile.',
-            ];
+            return $this->noRequester('Nothing was dialed.');
         }
 
         try {

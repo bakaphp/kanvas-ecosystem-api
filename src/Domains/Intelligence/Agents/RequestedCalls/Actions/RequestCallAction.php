@@ -186,7 +186,7 @@ class RequestCallAction
                 ...$call,
                 'request_ref' => $requestRef,
                 'message' => "The phone system didn't confirm the call, so {$people->getDisplayName()} may be "
-                    . "getting it now. Don't ask for another call today; the outcome is noted if it went out.",
+                    . "getting it now. Don't ask for another call today. {$this->whatHappensNext()}",
             ];
         } catch (ValidationException $e) {
             $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log) => $log->remove($requestRef)));
@@ -207,9 +207,20 @@ class RequestCallAction
             ...$call,
             'call_id' => $placed['call_id'] ?? null,
             'request_ref' => $requestRef,
-            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. "
-                . 'The outcome is recorded on their contact.',
+            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. {$this->whatHappensNext()}",
         ];
+    }
+
+    /**
+     * Said with every call that went (or may have gone) out: the agent that took the request can't
+     * follow the call, and claimed it was "monitoring" it when nothing told it otherwise.
+     */
+    private function whatHappensNext(): string
+    {
+        $requester = $this->request->requester->fullName();
+
+        return "You can't follow the call or report on it while it's going. When it ends, {$requester} "
+            . 'gets a notification with the outcome, and can ask you later with requested_call_status.';
     }
 
     /**
@@ -460,8 +471,10 @@ class RequestCallAction
     }
 
     /**
-     * The goal and the facts, nothing more: an offer the agent has no tool for would be a promise
-     * it can't keep.
+     * Who asked, the goal and the facts, and how to open: the reason comes first, and earlier
+     * contacts are background. On dev the calling agent opened with the person's last contact,
+     * never passed the message on, pitched its own demo and promised emails nobody sent. An offer
+     * the agent has no tool for would be a promise it can't keep.
      *
      * @param array<string, string> $facts
      */
@@ -489,8 +502,17 @@ class RequestCallAction
         }
 
         return $brief . ($spanish
-            ? ' No ofrezcas nada que no puedas hacer con tus herramientas.'
-            : ' Do not offer anything you have no tool to do.');
+            ? " Después del saludo, di que llamas de parte de {$requester} y transmite el motivo antes de"
+                . ' cualquier otro tema. Los contactos anteriores son contexto, no el tema de la llamada. No'
+                . ' empieces tu propia venta ni agendes nada a menos que la persona lo pida. No prometas nada'
+                . " en nombre de {$requester} ni de {$company}, y no digas que se envió un correo, una"
+                . ' invitación o un mensaje si no lo hizo una herramienta. No ofrezcas nada que no puedas'
+                . ' hacer con tus herramientas.'
+            : " After your hello, say that {$requester} asked you to call and pass on the reason before"
+                . ' any other topic. Earlier contacts are background, not the topic of this call. Do not'
+                . ' start your own sales pitch or book anything unless the person asks. Do not promise'
+                . " anything on behalf of {$requester} or {$company}, and do not say an email, invite or"
+                . ' message was sent unless a tool did it. Do not offer anything you have no tool to do.');
     }
 
     /**
