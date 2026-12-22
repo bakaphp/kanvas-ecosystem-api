@@ -19,9 +19,12 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\Support\CompanyTeam;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
+use Kanvas\Users\Models\Users;
 use Silber\Bouncer\BouncerFacade as Bouncer;
+use Throwable;
 
 /**
  * Have a voice agent phone a person because someone asked: the `request_call` tool and the admin's
@@ -66,12 +69,25 @@ class RequestCallAction
             return $this->refused('subject', $subjectRefusal);
         }
 
-        $people = $this->person();
+        if ($this->request->userId !== null && $this->request->peopleId !== null) {
+            return $this->refused(
+                'one_person',
+                'Pass people_id for a contact or user_id for a colleague, not both.'
+            );
+        }
+
+        $teamMember = $this->request->userId !== null ? $this->teamMember($this->request->userId) : null;
+        if (is_array($teamMember)) {
+            return $teamMember;
+        }
+
+        $people = $teamMember !== null ? $this->contactOf($teamMember) : $this->person();
         if (is_array($people)) {
             return $people;
         }
 
-        $number = $this->callableNumber($people);
+        // A colleague is called on the phone on their profile, whatever their contact record holds.
+        $number = $teamMember !== null ? $this->profileNumber($teamMember) : $this->callableNumber($people);
         if ($number === null) {
             return $this->refused(
                 'no_number',
@@ -105,7 +121,11 @@ class RequestCallAction
         }
 
         $call = [
-            'person' => ['people_id' => $people->getId(), 'name' => $people->getDisplayName()],
+            'person' => [
+                'people_id' => $people->getId(),
+                'name' => $people->getDisplayName(),
+                ...($teamMember !== null ? ['team_member' => true, 'user_id' => $this->request->userId] : []),
+            ],
             'number' => $number,
             'agent' => ['agent_id' => $agent->getId(), 'name' => $agent->name],
             'reason' => $reason,
@@ -318,7 +338,10 @@ class RequestCallAction
 
         $candidates = $this->request->subject?->people() ?? [];
         if ($candidates === []) {
-            return $this->refused('no_person', 'Say who to call: find the contact first and pass its people_id.');
+            return $this->refused(
+                'no_person',
+                'Say who to call: pass the people_id of a contact, or the user_id of a colleague.'
+            );
         }
         if (count($candidates) > 1) {
             return [
@@ -336,6 +359,66 @@ class RequestCallAction
         }
 
         return $candidates[0];
+    }
+
+    /**
+     * A colleague to call: an active member of the request's company in its app, with a phone on
+     * their profile that can be called.
+     *
+     * @return Users|array<string, mixed> the member, or the result to return
+     */
+    private function teamMember(int $userId): Users|array
+    {
+        $member = new CompanyTeam($this->request->app, $this->request->company)->member($userId);
+        if ($member === null) {
+            return $this->refused(
+                'not_a_team_member',
+                "User {$userId} doesn't work at {$this->request->company->name}: find them with find_team_member."
+            );
+        }
+
+        if ($this->profileNumber($member) === null) {
+            return $this->refused(
+                'no_number',
+                "{$member->fullName()} has no phone number on their profile that can be called."
+            );
+        }
+
+        return $member;
+    }
+
+    /**
+     * The company's contact record for a colleague, found or created from their profile.
+     *
+     * @return People|array<string, mixed> the contact, or the result to return
+     */
+    private function contactOf(Users $member): People|array
+    {
+        try {
+            return new FindOrCreateTeamMemberContactAction(
+                member: $member,
+                app: $this->request->app,
+                company: $this->request->company,
+                createdBy: $this->request->requester,
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->refused(
+                'no_contact',
+                "{$member->fullName()} couldn't be set up as a contact to call, so nothing was dialed."
+            );
+        }
+    }
+
+    /**
+     * The phone on a member's profile as a valid E.164 number, or null.
+     */
+    private function profileNumber(Users $member): ?string
+    {
+        $number = Str::toE164(CompanyTeam::phoneOf($member));
+
+        return Str::isE164($number) ? $number : null;
     }
 
     /**
