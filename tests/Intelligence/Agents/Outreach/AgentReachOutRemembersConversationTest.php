@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Agents\Outreach;
 
+use App\Console\Commands\Intelligence\Messaging\SendDelayMessageCommand;
+use Illuminate\Console\OutputStyle;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\DataTransferObject\TransportResult;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
@@ -18,6 +21,9 @@ use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Models\SystemModules;
+use ReflectionMethod;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
@@ -79,6 +85,51 @@ final class AgentReachOutRemembersConversationTest extends TestCase
                 ->where('slug', 'fake-18095550171')
                 ->exists()
         );
+    }
+
+    public function testADelayedReachOutIsRememberedOnlyWhenItLeft(): void
+    {
+        $transport = $this->useFakeProvider();
+        $this->defaultSmsConnection();
+        $refused = $this->leadWithCellphone('+18095550172');
+        $sent = $this->leadWithCellphone('+18095550173');
+
+        $transport->sendResult = TransportResult::failed('30003', 'unreachable');
+        $this->sendDelayed($refused, '8095550172');
+
+        $transport->sendResult = null;
+        $conversation = $this->sendDelayed($sent, '8095550173');
+
+        $this->assertNull($refused->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertSame(
+            $conversation->uuid,
+            $sent->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
+        );
+    }
+
+    private function sendDelayed(Lead $lead, string $number): Channel
+    {
+        $conversation = $this->conversationChannel($lead);
+        $conversation->slug = 'twilio-' . $number;
+        $conversation->saveOrFail();
+        $message = $this->fileInConversation(
+            $conversation,
+            $lead,
+            'fake-sms',
+            ['content' => 'Hello', 'from_me' => true, 'chat_jid' => $number]
+        );
+        $message->set('communicationChannel', 'sms');
+
+        $command = new SendDelayMessageCommand();
+        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
+        new ReflectionMethod(SendDelayMessageCommand::class, 'sendDelayedMessage')->invoke(
+            $command,
+            $lead,
+            $message,
+            'Hello'
+        );
+
+        return $conversation;
     }
 
     private function reachOut(Lead $lead, string $to): Message

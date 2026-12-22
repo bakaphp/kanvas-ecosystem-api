@@ -109,12 +109,17 @@ final class ReceiveMessageActionTest extends TestCase
         $this->assertFalse($lead->isConnectedOnCrm(), 'which says nothing about the CRM');
         $this->assertSame('whatsapp', $person->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
 
+        $this->assertSame(
+            $channel->uuid,
+            $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+            'the conversation they wrote on, never a history channel'
+        );
+        $this->assertNull(
+            $lead->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+            'the person\'s conversation is never the lead\'s channel'
+        );
+
         foreach ([$lead, $person] as $entity) {
-            $this->assertSame(
-                $channel->uuid,
-                $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
-                'the conversation they wrote on, never a history channel'
-            );
             $this->assertSame($channel->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
         }
 
@@ -348,12 +353,13 @@ final class ReceiveMessageActionTest extends TestCase
             ->where('slug', 'fake-18095550740')
             ->sole();
 
+        $this->assertSame(
+            $textConversation->uuid,
+            $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
+        );
+
         foreach ([$person, $lead] as $entity) {
             $this->assertSame($textConversation->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
-            $this->assertSame(
-                $textConversation->uuid,
-                $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
-            );
             $this->assertSame('email', $entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         }
     }

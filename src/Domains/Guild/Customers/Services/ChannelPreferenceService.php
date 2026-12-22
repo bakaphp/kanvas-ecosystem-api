@@ -12,12 +12,17 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
  * Where a customer is reached is the person's first and their lead's second: a conversation is held
  * with the person, so what is remembered lands on the person and on the lead it concerns.
+ *
+ * The preferred channel differs between the two. The person keeps the conversation itself; a lead
+ * keeps its own SMS, email or WhatsApp channel, because that is the list the reply box selects from.
  *
  * Two kinds of writer. A message that was really exchanged (`remember*`) is the latest word and
  * overwrites both. A default or a guess (`suggest*`: a new lead's default channel, a medium read
@@ -29,7 +34,11 @@ class ChannelPreferenceService
     /**
      * @var list<string> slugs of the channels that are a record's history or its assistant, never a conversation
      */
-    protected const array NOT_A_CONVERSATION = ['lead-channel-', 'people-channel-', 'ai-assist-'];
+    protected const array NOT_A_CONVERSATION = [
+        LeadChannelService::SLUG_PREFIX,
+        PeopleChannelService::SLUG_PREFIX,
+        'ai-assist-',
+    ];
 
     /**
      * Two deliveries of one send (a text and an email) finish together and each writes several
@@ -93,15 +102,6 @@ class ChannelPreferenceService
     }
 
     /**
-     * @return bool false when the channel is not a customer conversation, or the person was busy
-     */
-    public function rememberPreferredChannel(Channel $channel): bool
-    {
-        return self::isCustomerConversation($channel)
-            && $this->remember([ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid]);
-    }
-
-    /**
      * A message to or from the customer just went through this conversation.
      *
      * @param string|null $medium sms, email or whatsapp, when the customer wrote on it; a message of
@@ -113,11 +113,13 @@ class ChannelPreferenceService
     public function rememberChannelUsed(Channel $channel, ?string $medium = null): bool
     {
         return self::isCustomerConversation($channel)
-            && $this->remember(array_filter([
-                ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value => $medium,
-                ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid,
-                ConfigurationEnum::LAST_CHANNEL_USED->value => $channel->uuid,
-            ]));
+            && $this->remember(
+                array_filter([
+                    ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value => $medium,
+                    ConfigurationEnum::LAST_CHANNEL_USED->value => $channel->uuid,
+                ]),
+                preferred: $channel
+            );
     }
 
     /**
@@ -135,9 +137,38 @@ class ChannelPreferenceService
     {
         return self::isCustomerConversation($channel)
             && $this->remember(
-                [ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid],
+                [],
+                preferred: $channel,
                 onlyWherePersonHasNone: true
             );
+    }
+
+    /**
+     * The lead's channel for the medium of this conversation: the conversation when it is the
+     * lead's, else the lead's one for the same address, else its first on that medium. Null leaves
+     * the lead's preference as it was.
+     */
+    protected function leadChannelFor(Lead $lead, Channel $conversation): ?Channel
+    {
+        $channels = $lead->socialChannels()
+            ->orderBy('id')
+            ->get()
+            ->filter(fn (Channel $channel): bool => self::isCustomerConversation($channel));
+        $medium = self::mediumOf($conversation);
+
+        return $channels->firstWhere('uuid', $conversation->uuid)
+            ?? $channels->firstWhere('slug', $conversation->slug)
+            ?? ($medium === null
+                ? null
+                : $channels->first(fn (Channel $channel): bool => self::mediumOf($channel) === $medium));
+    }
+
+    /**
+     * Null for a slug that names no medium, so two unknown ones never pass for the same.
+     */
+    protected static function mediumOf(Channel $channel): ?ChannelCategoryEnum
+    {
+        return ChannelCategoryEnum::tryFrom(ChannelCategoryEnum::getLeadChannelName((string) $channel->slug));
     }
 
     /**
@@ -151,16 +182,38 @@ class ChannelPreferenceService
      *
      * @return bool false when another write held the person and theirs was skipped
      */
-    protected function remember(array $preferences, bool $onlyWherePersonHasNone = false): bool
-    {
+    protected function remember(
+        array $preferences,
+        ?Channel $preferred = null,
+        bool $onlyWherePersonHasNone = false
+    ): bool {
         $wroteOnPeople = $this->people === null
-            || $this->rememberOnPeople($this->people, $preferences, $onlyWherePersonHasNone);
+            || $this->rememberOnPeople(
+                $this->people,
+                $this->withPreferred($preferences, $preferred),
+                $onlyWherePersonHasNone
+            );
 
         if ($this->lead !== null) {
-            $this->writeOn($this->lead, $preferences);
+            $this->writeOn($this->lead, $this->withPreferred(
+                $preferences,
+                $preferred !== null ? $this->leadChannelFor($this->lead, $preferred) : null
+            ));
         }
 
         return $wroteOnPeople;
+    }
+
+    /**
+     * @param array<string, string> $preferences
+     *
+     * @return array<string, string>
+     */
+    protected function withPreferred(array $preferences, ?Channel $channel): array
+    {
+        return $channel === null
+            ? $preferences
+            : [...$preferences, ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid];
     }
 
     /**

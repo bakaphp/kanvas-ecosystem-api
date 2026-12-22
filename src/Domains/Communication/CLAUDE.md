@@ -88,7 +88,10 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
 - **The conversation a person last used is remembered on the person and on their active lead**
   (`guild_prefered_channel_uuid` and `guild_last_channel_used`, through
   `Guild\Customers\Services\ChannelPreferenceService::rememberChannelUsed()`): the person first, then
-  the lead the message is about, else their active lead. No caller writes it. `ReceiveMessageAction`
+  the lead the message is about, else their active lead. The person's preferred channel is that
+  conversation; **the lead's is always one of the lead's own channels** (same address, else its first
+  on the same medium), because the reply box selects among those. A lead with no channel on that
+  medium keeps the preference it had. No caller writes it. `ReceiveMessageAction`
   does once an inbound message is filed (a STOP included), and it alone also writes the medium
   (`guild_agent_communication_channel`): a message of ours never moves the medium, because agents
   read it to pick their channel and the CRM pulls read it as "already started". A send is

@@ -54,8 +54,9 @@ final class ChannelPreferenceServiceTest extends TestCase
 
         $this->assertTrue(new ChannelPreferenceService($person)->rememberChannelUsed($channel));
 
+        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+
         foreach ([$person, $lead] as $entity) {
-            $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
             $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
             $this->assertNull(
                 $entity->get(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value),
@@ -68,7 +69,7 @@ final class ChannelPreferenceServiceTest extends TestCase
     {
         $person = $this->person();
         $lead = $this->leadOf($person);
-        $channel = $this->conversation('twilio-18095550101');
+        $channel = $this->conversation('twilio-18095550101', owner: $lead);
 
         new ChannelPreferenceService($person, $lead)->rememberChannelUsed($channel, 'sms');
 
@@ -79,17 +80,47 @@ final class ChannelPreferenceServiceTest extends TestCase
         }
     }
 
-    public function testAPreferredChannelIsNotRecordedAsTheLastOneUsed(): void
+    /**
+     * The reply box selects among the lead's own channels, so the person's conversation is never
+     * what the lead keeps.
+     */
+    public function testALeadKeepsItsOwnChannelOfTheMediumAndNeverThePersonsConversation(): void
     {
         $person = $this->person();
         $lead = $this->leadOf($person);
-        $channel = $this->conversation('twilio-18095550102');
+        $email = $this->conversation('email-buyer-example-com', owner: $lead);
+        $otherNumber = $this->conversation('twilio-8095550120', owner: $lead);
+        $sameNumber = $this->conversation('twilio-8095550121', owner: $lead);
+        $remembered = fn (): ?string => $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value);
 
-        new ChannelPreferenceService($lead)->rememberPreferredChannel($channel);
+        $text = $this->conversation('twilio-8095550121', owner: $person);
+        new ChannelPreferenceService($person, $lead)->rememberChannelUsed($text);
+        $this->assertSame($sameNumber->uuid, $remembered(), 'the lead\'s channel for the same number');
+        $this->assertSame($text->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
 
-        foreach ([$person, $lead] as $entity) {
-            $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-            $this->assertNull($entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        $mail = $this->conversation('email-other-example-com', owner: $person);
+        new ChannelPreferenceService($person, $lead)->rememberChannelUsed($mail);
+        $this->assertSame($email->uuid, $remembered(), 'the lead\'s email channel');
+
+        $newNumber = $this->conversation('twilio-8095550122', owner: $person);
+        new ChannelPreferenceService($person, $lead)->rememberChannelUsed($newNumber);
+        $this->assertSame($otherNumber->uuid, $remembered(), 'the lead\'s first SMS channel');
+    }
+
+    public function testALeadWithoutAChannelOfTheMediumKeepsThePreferenceItHad(): void
+    {
+        $person = $this->person();
+        $lead = $this->leadOf($person);
+        $sms = $this->conversation('twilio-8095550123', owner: $lead);
+        $this->conversation('unknown-1', owner: $lead);
+        new ChannelPreferenceService($lead)->rememberChannelUsed($sms);
+
+        foreach (['wa-chat-8095550123-at-swhatsappnet', 'unknown-2'] as $slug) {
+            $conversation = $this->conversation($slug, owner: $person);
+            new ChannelPreferenceService($person, $lead)->rememberChannelUsed($conversation);
+
+            $this->assertSame($sms->uuid, $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+            $this->assertSame($conversation->uuid, $lead->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
         }
     }
 
@@ -146,7 +177,7 @@ final class ChannelPreferenceServiceTest extends TestCase
         $used = $this->conversation('email-someone@example.com');
         new ChannelPreferenceService($person)->rememberChannelUsed($used, 'email');
         $newLead = $this->leadOf($person);
-        $default = $this->conversation('twilio-18095550106');
+        $default = $this->conversation('twilio-18095550106', owner: $newLead);
 
         new ChannelPreferenceService($newLead)->suggestMedium('sms');
         new ChannelPreferenceService($newLead)->suggestPreferredChannel($default);
@@ -176,7 +207,6 @@ final class ChannelPreferenceServiceTest extends TestCase
         $channel = $this->conversation(...$attributes);
 
         $this->assertFalse(new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'sms'));
-        $this->assertFalse(new ChannelPreferenceService($lead)->rememberPreferredChannel($channel));
         $this->assertFalse(new ChannelPreferenceService($lead)->suggestPreferredChannel($channel));
 
         foreach ([$person, $lead] as $entity) {
@@ -206,7 +236,7 @@ final class ChannelPreferenceServiceTest extends TestCase
     {
         $person = $this->person();
         $lead = $this->leadOf($person);
-        $channel = $this->conversation('twilio-18095550108');
+        $channel = $this->conversation('twilio-18095550108', owner: $lead);
         new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'sms');
 
         $writes = 0;
@@ -276,8 +306,12 @@ final class ChannelPreferenceServiceTest extends TestCase
         return $lead;
     }
 
-    private function conversation(string $slug, ?string $name = null, bool $deleted = false): Channel
-    {
+    private function conversation(
+        string $slug,
+        ?string $name = null,
+        bool $deleted = false,
+        Lead|People|null $owner = null
+    ): Channel {
         $channel = new Channel()->forceFill([
             'apps_id' => app(Apps::class)->getId(),
             'companies_id' => auth()->user()->getCurrentCompany()->getId(),
@@ -285,6 +319,9 @@ final class ChannelPreferenceServiceTest extends TestCase
             'name' => $name ?? 'Conversation ' . $slug,
             'description' => 'Conversation ' . $slug,
             'slug' => $slug,
+            ...($owner !== null
+                ? ['entity_id' => (string) $owner->getId(), 'entity_namespace' => $owner::class]
+                : []),
             'is_deleted' => $deleted ? 1 : 0,
         ]);
         $channel->saveOrFail();

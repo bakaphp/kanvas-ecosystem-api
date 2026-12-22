@@ -81,9 +81,13 @@ final class DispatchDeliveryActionTest extends TestCase
         $this->communication()->send($person, 'Your quote is ready', channels: ['sms']);
 
         $channel = $this->conversationBySlug('fake-18095550143');
+        $this->assertSame($channel->uuid, $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertNull(
+            $lead->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+            'the person\'s conversation is never the lead\'s channel'
+        );
 
         foreach ([$person, $lead] as $entity) {
-            $this->assertSame($channel->uuid, $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
             $this->assertSame($channel->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
             $this->assertNull($entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         }
