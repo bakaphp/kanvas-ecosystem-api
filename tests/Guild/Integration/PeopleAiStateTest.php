@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Tests\Guild\Integration;
 
 use Baka\Contracts\AppInterface;
+use Bouncer;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Context;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Redis;
 use InvalidArgumentException;
+use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Zoho\Workflows\ZohoPullLeadActivity;
@@ -32,6 +34,7 @@ use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Guild\Leads\Services\CrmLeadSourceSynchronizer;
+use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\FollowUp\Actions\SetLeadFollowUpPlanAction;
@@ -42,6 +45,7 @@ use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
@@ -534,6 +538,22 @@ final class PeopleAiStateTest extends TestCase
         );
     }
 
+    public function testAnotherRepsCustomerIsEditedOnlyByAManagerOrALeadOwner(): void
+    {
+        $this->openLead();
+        $rep = $this->userWithRole(RolesEnums::USER->value);
+
+        $this->assertFalse($this->service->canEdit($rep, $this->people));
+
+        foreach ([RolesEnums::MANAGER->value, NotifyLeadStakeholdersService::MANAGER_ROLE] as $role) {
+            $this->assertTrue($this->service->canEdit($this->userWithRole($role), $this->people), $role);
+        }
+
+        $this->openLead(['leads_owner_id' => $rep->getId()]);
+
+        $this->assertTrue($this->service->canEdit($rep, $this->people));
+    }
+
     public function testAFollowUpPlanIsRefusedOffTheCurrentLead(): void
     {
         $this->openLead();
@@ -657,6 +677,19 @@ final class PeopleAiStateTest extends TestCase
     private function update(?IntelligenceModeEnum $aiMode = null, ?bool $followUp = null): PeopleAiState
     {
         return new UpdatePeopleAiStateAction($this->people, $aiMode, $followUp, auth()->user())->execute();
+    }
+
+    /**
+     * The test app signs every new user up as an admin, who may edit anyone.
+     */
+    private function userWithRole(string $role): Users
+    {
+        $user = $this->createUser();
+        Bouncer::retract(RolesEnums::ADMIN->value)->from($user);
+        Bouncer::assign($role)->to($user);
+        Bouncer::refreshFor($user);
+
+        return $user;
     }
 
     private function person(): People
