@@ -17,6 +17,7 @@ use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerSubscriptionService;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Override;
+use ReflectionClass;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
 use Tests\TestCase;
 
@@ -107,7 +108,7 @@ class LiveHarnessEventsTest extends TestCase
 
         $this->assertNotNull(
             new RunnerSubscriptionService($machine)->contextFor($subscription),
-            'Found in review: the refusal also deleted the owner\'s subscription, ending its stream.'
+            'The owner keeps its subscription.'
         );
     }
 
@@ -196,6 +197,13 @@ class LiveHarnessEventsTest extends TestCase
         $this->assertSame(HarnessStatusEnum::COMPLETED->value, $returned->status);
         $this->assertSame('first finalize', $returned->handoff);
         $this->assertNull($returned->error_message);
+    }
+
+    public function testAPollQueuedBeforeNudgesExistedIsRestoredAsARegularTick(): void
+    {
+        $job = new ReflectionClass(PollHarnessSessionJob::class)->newInstanceWithoutConstructor();
+
+        $this->assertFalse($job->nudge);
     }
 
     public function testAChatIsNeverNudged(): void

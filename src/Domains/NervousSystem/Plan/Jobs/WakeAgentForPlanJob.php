@@ -14,6 +14,7 @@ use Illuminate\Support\Str;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\DispatchTaskBandAction;
@@ -119,6 +120,23 @@ class WakeAgentForPlanJob implements ShouldQueue
     ) {
     }
 
+    /**
+     * A pull request event or a waiting run is about one run: verifying or dispatching the plan around it
+     * would settle the board before the agent has read what the reviewer, CI or the run said. A spent budget
+     * still stops it.
+     */
+    private function decision(Agent $agent): ?ContinuationDecision
+    {
+        if (! PlanLoopSettings::continuationEnabled($agent)) {
+            return null;
+        }
+
+        $decision = new PlanContinuationAction($this->plan)->execute();
+        $aboutOneRun = in_array($this->reason, self::REASONS_ABOUT_ONE_RUN, true) || $this->approvesACodingPlan();
+
+        return $aboutOneRun && $decision->verdict !== ContinuationDecisionEnum::ABANDON ? null : $decision;
+    }
+
     public function handle(): void
     {
         // Reset Bouncer scope + app to this plan's app — else the agent/channel Role lookups
@@ -147,12 +165,7 @@ class WakeAgentForPlanJob implements ShouldQueue
         $this->plan->increment('wake_count');
         $this->plan->refresh();
 
-        // A pull request event or a waiting run is about one run: verifying or dispatching the plan around
-        // it would settle the board before the agent has read what the reviewer, CI or the run said.
-        $aboutOneRun = in_array($this->reason, self::REASONS_ABOUT_ONE_RUN, true) || $this->approvesACodingPlan();
-        $decision = ! $aboutOneRun && PlanLoopSettings::continuationEnabled($agent)
-            ? new PlanContinuationAction($this->plan)->execute()
-            : null;
+        $decision = $this->decision($agent);
 
         if ($decision !== null) {
             $this->plan->emitLedgerEvent('plan.continuation.decided', payload: $decision->toLedgerPayload());

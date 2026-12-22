@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Support;
 
 use Baka\Support\Str;
+use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\Cache;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -88,6 +90,34 @@ final readonly class ApprovedCodingPlan
     }
 
     /**
+     * Starts the build at most once: two calls racing for one plan are serialized and the second finds it
+     * done. A build that fails to start leaves the plan as it was, to be built again.
+     *
+     * @param Closure(): Task $dispatch
+     */
+    public function build(Closure $dispatch): Task
+    {
+        $lock = Cache::lock('coding-plan-build:' . $this->plan->getId(), 300);
+
+        if (! $lock->get()) {
+            throw new ValidationException('This plan is already being built.');
+        }
+
+        try {
+            if ($this->plan->refresh()->status !== PlanStatusEnum::ACTIVE->value) {
+                throw new ValidationException('This plan has already been built.');
+            }
+
+            $build = $dispatch();
+            $this->markBuilt($build);
+
+            return $build;
+        } finally {
+            $lock->release();
+        }
+    }
+
+    /**
      * The planning job is done once its plan is being built, and so is its plan, through the ordinary plan
      * update; the build carries the work from here.
      */
@@ -116,6 +146,9 @@ final readonly class ApprovedCodingPlan
             )->execute();
         } catch (Throwable $e) {
             report($e);
+
+            // The status is what keeps a second build out, so it is written even when the update failed.
+            Plan::query()->whereKey($this->plan->getId())->update(['status' => PlanStatusEnum::DONE->value]);
         }
     }
 

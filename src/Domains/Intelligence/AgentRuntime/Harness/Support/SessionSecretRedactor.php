@@ -87,7 +87,12 @@ final readonly class SessionSecretRedactor
 
         if (preg_match_all('/"[^"]+"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $line, $matches) > 0) {
             // Both spellings: `cat` prints the escaped one, a value read and echoed by a program the decoded one.
-            return [...$matches[1], ...array_map(stripcslashes(...), $matches[1])];
+            $decoded = array_map(
+                fn (string $raw): string => (string) json_decode('"' . $raw . '"', flags: JSON_INVALID_UTF8_SUBSTITUTE),
+                $matches[1]
+            );
+
+            return [...$matches[1], ...$decoded];
         }
 
         return [trim($line, " \t\"',")];

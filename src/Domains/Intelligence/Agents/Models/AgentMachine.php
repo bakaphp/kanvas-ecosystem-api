@@ -253,8 +253,15 @@ class AgentMachine extends BaseModel
         return false;
     }
 
+    /**
+     * Reloads once before refusing: a copy held for minutes misses the heartbeats that landed in the database.
+     */
     public function assertRunnerOnline(): void
     {
+        if (! $this->isRunnerOnline()) {
+            $this->refresh();
+        }
+
         if (! $this->isRunnerOnline()) {
             throw new AgentRuntimeUnreachableException('Machine ' . $this->name . ' is offline: its kanvas-agent has not checked in.');
         }

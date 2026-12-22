@@ -73,6 +73,8 @@ final class CodingRepositorySecretsTest extends TestCase
             'recipe' => ['.kanvas-setup/setup.sh'],
             'git' => ['.git/config'],
             'opencode config' => ['opencode.json'],
+            'opencode config behind ./' => ['./opencode.json'],
+            'kanvas scratch behind ./' => ['./.kanvas/agent.md'],
             'empty' => ['  '],
         ];
     }
@@ -98,16 +100,16 @@ final class CodingRepositorySecretsTest extends TestCase
     {
         $redactor = SessionSecretRedactor::fromFiles([
             '.env' => "export API_TOKEN='tok-1234567890'\n",
-            'config/service.json' => '{"client_email": "bot@acme.iam", "private_key": "line-one\\nline-two-secret"}',
+            'config/service.json' => '{"client_email": "bot@acme.iam", "private_key": "line-one\\nline-two-secret", "token": "\\u0041BCDEFGHIJ"}',
             'config/key.pem' => "-----BEGIN KEY-----\nTWFueSBoYW5kcyBtYWtlIGxpZ2h0IHdvcms=\n-----END KEY-----",
         ]);
 
         $said = $redactor->redact(
             'tok-1234567890 / bot@acme.iam / line-one\\nline-two-secret / line-one' . "\n" . 'line-two-secret'
-            . ' / TWFueSBoYW5kcyBtYWtlIGxpZ2h0IHdvcms='
+            . ' / TWFueSBoYW5kcyBtYWtlIGxpZ2h0IHdvcms= / ABCDEFGHIJ'
         );
 
-        $this->assertSame('[secret] / [secret] / [secret] / [secret] / [secret]', $said);
+        $this->assertSame('[secret] / [secret] / [secret] / [secret] / [secret] / [secret]', $said);
     }
 
     public function testAPushKeepsTheSecretFilesOutOfTheCommit(): void
@@ -138,6 +140,52 @@ final class CodingRepositorySecretsTest extends TestCase
         $this->assertSame('K=value12345', $ssh->files['/ws/config/test.env'] ?? null);
         $this->assertStringContainsString("chmod 600 '/ws/config/test.env'", $ssh->commandStartingWith("mkdir -p '/ws/config'"));
         $this->assertNotSame('', $ssh->commandStartingWith("grep -qxF '/config/test.env'"), 'Added to .git/info/exclude.');
+    }
+
+    public function testASecretIsNeverWrittenThroughASymlinkOrOverATrackedFile(): void
+    {
+        [$run] = $this->codingJobInAConversation();
+        $action = new ProvisionCodingSessionAction($run, app(Apps::class), static::$cachedUser->getCurrentCompany());
+        $write = new ReflectionMethod($action, 'writeSecrets');
+
+        foreach (['link' => 'symlink', 'tracked' => 'tracked'] as $answer => $message) {
+            $ssh = new FakeCodingSshClient(["cd '/ws' && for p" => $answer]);
+
+            try {
+                $write->invoke($action, $ssh, '/ws', ['config/test.env' => 'K=value12345']);
+                $this->fail('A ' . $answer . ' destination must be refused.');
+            } catch (ValidationException $e) {
+                $this->assertStringContainsString($message, $e->getMessage());
+                $this->assertSame([], $ssh->files, 'Nothing was written.');
+            }
+        }
+    }
+
+    public function testASecretPathIsExcludedFromGitLiterally(): void
+    {
+        $ssh = new FakeCodingSshClient(['git -C' => '/ws/.git']);
+        [$run] = $this->codingJobInAConversation();
+        $action = new ProvisionCodingSessionAction($run, app(Apps::class), static::$cachedUser->getCurrentCompany());
+
+        new ReflectionMethod($action, 'excludeFromGit')->invoke($action, $ssh, '/ws', ['config/test[1].env']);
+
+        $this->assertNotSame('', $ssh->commandStartingWith("grep -qxF '/config/test\\[1\\].env'"));
+    }
+
+    public function testAPushIsRefusedWhenACommitOnTheBranchCarriesASecretFile(): void
+    {
+        [$run] = $this->codingJobInAConversation();
+        $run->repo_slug = self::REPO;
+        $run->saveOrFail();
+        new SetCodingRepositorySecretsAction($run->agent, self::REPO, '.env', self::ENV)->execute();
+        $push = new PushSessionBranchAction($run->refresh(), 'Change');
+        $check = new ReflectionMethod($push, 'assertNoSecretsInHistory');
+
+        $check->invoke($push, new FakeCodingSshClient(), '/ws');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessageMatches('/secret file/');
+        $check->invoke($push, new FakeCodingSshClient(["cd '/ws' && base=" => 'abc123']), '/ws');
     }
 
     public function testWhatARunSaysIsPostedWithTheSecretsMasked(): void

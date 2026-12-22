@@ -46,6 +46,16 @@ class CodingPushApprovalHandler implements ApprovalHandlerInterface, ApprovalRej
             return self::NO_SESSION;
         }
 
+        $workInProgress = $request->payload['work_in_progress'] ?? null;
+
+        if (is_string($workInProgress) && $workInProgress !== '') {
+            // A stopped run's work, saved to its branch with no pull request. Its task already ended blocked.
+            return [
+                ...new PushSessionAction($session, workInProgress: $workInProgress)->execute(),
+                'approved_by' => $approver?->getId(),
+            ];
+        }
+
         $push = new PushSessionAction($session)->execute();
 
         new RecordCodingOutcomeAction(

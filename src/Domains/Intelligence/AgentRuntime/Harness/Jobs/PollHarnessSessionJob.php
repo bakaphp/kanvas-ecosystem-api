@@ -67,17 +67,22 @@ class PollHarnessSessionJob implements ShouldQueue
     private const int NUDGE_RETRIES = 3;
 
     /**
-     * @param bool $nudge one extra tick because the runtime just said something changed (a question,
-     *                    a permission, the end of the turn). It never schedules the next tick and never
-     *                    counts toward the time limit: the regular chain still owns both. On a nudge,
-     *                    `attempt` counts its retries while another tick holds the lock.
+     * One extra tick because the runtime just said something changed (a question, a permission, the end of
+     * the turn). It never schedules the next tick and never counts toward the time limit: the regular chain
+     * still owns both. On a nudge, `attempt` counts its retries while another tick holds the lock.
+     *
+     * A declared default, not a promoted one: a job queued before this property existed is restored without
+     * it, and only a declared default survives that.
      */
+    public bool $nudge = false;
+
     public function __construct(
         public readonly Apps $app,
         public readonly int $sessionId,
         public readonly int $attempt = 1,
-        public readonly bool $nudge = false,
+        bool $nudge = false,
     ) {
+        $this->nudge = $nudge;
         $this->onQueue('coding');
     }
 

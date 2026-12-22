@@ -37,7 +37,7 @@ class MachineDesktopService
     {
         return AgentMachine::query()
             ->fromApp($agent->app)
-            ->fromCompany($agent->company)
+            ->where('companies_id', $agent->companies_id)
             ->notDeleted()
             ->where('is_active', 1)
             ->where('network_mode', MachineNetworkModeEnum::RUNNER->value)

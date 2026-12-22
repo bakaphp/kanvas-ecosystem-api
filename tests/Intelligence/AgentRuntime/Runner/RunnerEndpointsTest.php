@@ -63,9 +63,8 @@ final class RunnerEndpointsTest extends TestCase
     }
 
     /**
-     * Found in review: a valid app key held by someone else made any logged-in user an "admin key" caller, so a
-     * company machine could be enrolled into a company they do not belong to; with the key ignored, the membership
-     * check still let them in, because it waves through anyone who reads as an app owner.
+     * An app key on the request speaks only for the person who holds it; anyone else enrolls only where they are a
+     * member.
      */
     public function testAnAppKeyThatIsNotTheCallersCannotEnrollIntoAnotherCompany(): void
     {
@@ -130,6 +129,19 @@ final class RunnerEndpointsTest extends TestCase
         $this->assertTrue($machine->isRunnerOnline());
         $this->assertSame('Xcode 17.2', $machine->runner_capabilities['xcode']['version']);
         $this->assertSame('max-mac.local', $machine->host);
+    }
+
+    public function testACopyHeldSinceBeforeTheLastHeartbeatIsNotRefusedAsOffline(): void
+    {
+        [$machine] = $this->enrollOnline();
+        $stale = $machine->replicate();
+        $stale->exists = true;
+        $stale->id = $machine->getId();
+        $stale->last_ping_at = now()->subMinutes(10);
+
+        $stale->assertRunnerOnline();
+
+        $this->assertTrue($stale->isRunnerOnline(), 'Reloaded from the row the heartbeat wrote.');
     }
 
     public function testHelloOnAMacListsNodeAndOpencodeUnderTheMachinesOwnFolder(): void

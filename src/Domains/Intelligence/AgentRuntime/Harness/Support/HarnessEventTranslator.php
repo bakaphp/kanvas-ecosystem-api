@@ -18,7 +18,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessActivity;
  */
 final class HarnessEventTranslator
 {
-    private const int MAX_TEXT = 300;
+    /** Cut where it is shown, after the secrets are masked: a value split here would no longer match. */
+    public const int MAX_TEXT = 300;
 
     private string $buffer = '';
 
@@ -126,7 +127,7 @@ final class HarnessEventTranslator
     {
         $text = Str::trimToNull($text);
 
-        return $text === null ? null : new HarnessActivity(HarnessActivity::NOTE, Str::limit($text, self::MAX_TEXT));
+        return $text === null ? null : new HarnessActivity(HarnessActivity::NOTE, $text);
     }
 
     /**
@@ -147,8 +148,6 @@ final class HarnessEventTranslator
             }
         }
 
-        $text = $first === null ? $name : $name . ' ' . preg_replace('/\s+/', ' ', $first);
-
-        return Str::limit((string) $text, self::MAX_TEXT);
+        return $first === null ? $name : $name . ' ' . preg_replace('/\s+/', ' ', $first);
     }
 }

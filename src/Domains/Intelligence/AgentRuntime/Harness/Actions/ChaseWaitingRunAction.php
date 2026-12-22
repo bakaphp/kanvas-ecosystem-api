@@ -272,15 +272,21 @@ final class ChaseWaitingRunAction
             return 'It had not changed any files yet.';
         }
 
+        $workInProgress = $this->redacted($this->session, 'waiting on ' . $ask->describe());
+
         try {
-            if (new RequestPushApprovalAction($this->session, $diff)->execute() !== null) {
-                return 'Its unfinished work waits for push approval to branch ' . $this->session->branch . '.';
-            }
+            $approval = new RequestPushApprovalAction($this->session, $diff, $workInProgress)->execute();
         } catch (Throwable $e) {
             report($e);
+
+            return 'Its unfinished work could not be put up for push approval and is still on the machine for 24 hours.';
         }
 
-        $result = new PushSessionAction($this->session, workInProgress: $this->redacted($this->session, 'waiting on ' . $ask->describe()))->execute();
+        if ($approval !== null) {
+            return 'Its unfinished work waits for push approval to branch ' . $this->session->branch . '.';
+        }
+
+        $result = new PushSessionAction($this->session, workInProgress: $workInProgress)->execute();
 
         return $result['pushed']
             ? 'Its unfinished work was pushed to branch ' . $this->session->branch . '.'

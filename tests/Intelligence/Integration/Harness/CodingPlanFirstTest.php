@@ -19,10 +19,12 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ApproveHarnessCodingPlanTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ContinueHarnessCodingJobTool;
 use Kanvas\NervousSystem\Plan\Actions\ApprovePlanAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use ReflectionMethod;
 use Tests\Intelligence\Integration\Harness\Concerns\MakesCodingJobs;
 use Tests\TestCase;
@@ -114,18 +116,50 @@ final class CodingPlanFirstTest extends TestCase
         $this->assertStringContainsString(self::PLAN, $brief);
 
         $build = $this->makeTask($this->makePlan([], $run->agent), TaskStatusEnum::IN_PROGRESS);
-        $approved->markBuilt($build);
+        $this->assertSame($build, $approved->build(fn (): Task => $build));
 
         $planning = $run->task->refresh();
         $this->assertSame(TaskStatusEnum::DONE->value, $planning->status);
         $this->assertSame($build->getId(), $planning->result['built_as_job'] ?? null);
-        $this->assertSame(PlanStatusEnum::DONE->value, $planning->plan->refresh()->status, 'Found in testing: it stayed active.');
+        $this->assertSame(PlanStatusEnum::DONE->value, $planning->plan->refresh()->status);
 
         $this->expectException(ValidationException::class);
-        ApprovedCodingPlan::forJob($run->agent, $run->task_id); // Found in review: an approved plan could be built twice.
+        ApprovedCodingPlan::forJob($run->agent, $run->task_id);
     }
 
-    /** Found in review: a rejection stamps the same reviewer fields as an approval, so it read as approved. */
+    public function testAPlanIsBuiltOnceEvenWhenTwoCallsHoldItApproved(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+        new ApprovePlanAction($run->plan->refresh(), static::$cachedUser, approved: true, reviewOutcome: 'go')->execute();
+        $first = ApprovedCodingPlan::forJob($run->agent, $run->task_id);
+        $second = ApprovedCodingPlan::forJob($run->agent, $run->task_id);
+        $build = $this->makeTask($this->makePlan([], $run->agent), TaskStatusEnum::IN_PROGRESS);
+
+        $first->build(fn (): Task => $build);
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('already been built');
+        $second->build(fn (): Task => $this->fail('A second build must not start.'));
+    }
+
+    public function testAPlanRunCannotBeContinuedIntoABuild(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        $run->branch = 'agent/plan-' . $run->task_id;
+        $run->saveOrFail();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+
+        $result = new ContinueHarnessCodingJobTool($run->agent, requestedBy: static::$cachedUser)
+            ->__invoke($run->task_id, 'Now build it.');
+
+        $this->assertFalse($result['success'] ?? true);
+        $this->assertStringContainsString('plan run', (string) ($result['error'] ?? ''));
+    }
+
+    /** A rejection stamps the same reviewer fields as an approval. */
     public function testARejectedPlanIsNeverBuilt(): void
     {
         Notification::fake();
@@ -162,8 +196,8 @@ final class CodingPlanFirstTest extends TestCase
     }
 
     /**
-     * Found in testing: the generic approve tool takes the plan record's id, which the Engineer never sees,
-     * so "I agree" could not be recorded. The coding tool takes the job id it already holds.
+     * The generic approve tool takes the plan record's id, which the Engineer never sees; the coding tool takes
+     * the job id it already holds.
      */
     public function testTheEngineerRecordsThePersonsApprovalByTheJobId(): void
     {
@@ -184,7 +218,7 @@ final class CodingPlanFirstTest extends TestCase
         [$build] = $this->codingJobInAConversation();
         $this->assertSame('invalid_args', $tool($build->task_id, true)['outcome'], 'A normal job has no plan to approve.');
 
-        // Found in review: anyone present in the conversation could be recorded as the approver.
+        // Only the asker or the plan's owner is recorded as the approver.
         [$another] = $this->planRun();
         new FinalizeHarnessSessionAction($another, $this->finished(self::PLAN))->execute();
         $bystander = new ApproveHarnessCodingPlanTool($another->agent, $this->makeAgentUser(app(Apps::class)));

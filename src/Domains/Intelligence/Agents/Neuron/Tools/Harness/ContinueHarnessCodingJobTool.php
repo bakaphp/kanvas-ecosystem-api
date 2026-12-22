@@ -103,6 +103,16 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
             );
         }
 
+        // A plan run continued would build from a plan nobody approved; continuing a build (review feedback,
+        // a failed check) stays open, its scope was agreed when it started.
+        if ($previous->isPlanOnly()) {
+            return $this->invalidArgs(
+                'Job ' . $job_id . ' is a plan run, not a build.',
+                guidance: 'Build it with dispatch_self_hosted_coding_task and approved_plan_of=' . $job_id
+                    . ' once a person approves the plan. Nothing was started.'
+            );
+        }
+
         if ($previous->branch === null) {
             return $this->invalidArgs(
                 'Job ' . $job_id . ' has no branch, so there is nothing to continue.',

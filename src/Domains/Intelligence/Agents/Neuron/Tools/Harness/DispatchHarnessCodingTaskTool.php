@@ -17,6 +17,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsInternalDisp
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\SplitsReferenceSlugs;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -163,20 +164,20 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        try {
-            $record = new DispatchHarnessTaskAction(
-                agent: $this->agent,
-                task: $approved?->brief($task) ?? $task,
-                repoSlug: $repository,
-                requestedBy: $this->requestedBy,
-                session: $this->session,
-                referenceSlugs: $this->splitReferenceSlugs($references),
-                attachmentIds: $this->splitAttachmentIds($attachments),
-                expectsChanges: $expectsChanges,
-                planOnly: $planOnly,
-            )->execute();
+        $dispatch = fn (): Task => new DispatchHarnessTaskAction(
+            agent: $this->agent,
+            task: $approved?->brief($task) ?? $task,
+            repoSlug: $repository,
+            requestedBy: $this->requestedBy,
+            session: $this->session,
+            referenceSlugs: $this->splitReferenceSlugs($references),
+            attachmentIds: $this->splitAttachmentIds($attachments),
+            expectsChanges: $expectsChanges,
+            planOnly: $planOnly,
+        )->execute();
 
-            $approved?->markBuilt($record);
+        try {
+            $record = $approved?->build($dispatch) ?? $dispatch();
         } catch (HarnessTransportException $e) {
             // A ValidationException by type, but an unreachable runtime is nothing the model can act on.
             return $this->internalFailure($e);

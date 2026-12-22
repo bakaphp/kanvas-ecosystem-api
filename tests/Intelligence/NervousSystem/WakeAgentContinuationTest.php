@@ -6,6 +6,7 @@ namespace Tests\Intelligence\NervousSystem;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\NervousSystem\Plan\Actions\PlanContinuationAction;
+use Kanvas\NervousSystem\Plan\Enums\ContinuationDecisionEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanLoopConfigEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
@@ -123,6 +124,24 @@ class WakeAgentContinuationTest extends TestCase
         $this->assertStringContainsString('Checks failure on the PR.', $message);
         $this->assertStringContainsString('continue_self_hosted_coding_job', $message);
         $this->assertStringNotContainsString('verdict=', $message);
+    }
+
+    public function test_a_wake_about_one_run_still_stops_on_a_spent_budget(): void
+    {
+        $agent = $this->makeAgent();
+        $agent->set(PlanLoopConfigEnum::CONTINUATION_ENABLED->value, '1');
+        $decision = new ReflectionMethod(WakeAgentForPlanJob::class, 'decision');
+
+        $spent = $this->makePlan(['wake_count' => 30, 'max_wakes' => 5]);
+        $this->makeTask($spent, TaskStatusEnum::PENDING);
+        $stop = $decision->invoke(new WakeAgentForPlanJob($spent, WakeAgentForPlanJob::REASON_PULL_REQUEST, 'Review.'), $agent->refresh());
+
+        $open = $this->makePlan();
+        $this->makeTask($open, TaskStatusEnum::PENDING);
+        $none = $decision->invoke(new WakeAgentForPlanJob($open, WakeAgentForPlanJob::REASON_RUN_WAITING, 'Asked.'), $agent);
+
+        $this->assertSame(ContinuationDecisionEnum::ABANDON, $stop?->verdict);
+        $this->assertNull($none, 'Anything but a stop is left to the agent.');
     }
 
     private function buildMessage(Plan $plan, string $reason, ?string $userMessage): string

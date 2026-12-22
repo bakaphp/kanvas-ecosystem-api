@@ -66,11 +66,17 @@ class SetCodingRepositorySecretsAction
 
     private function validPath(string $path): string
     {
-        $path = trim(str_replace('\\', '/', $path));
-        $segments = explode('/', $path);
+        $given = trim(str_replace('\\', '/', $path));
+        // `./opencode.json` is opencode.json: without the `.` segments dropped, a reserved name slips past.
+        $segments = array_values(array_filter(
+            explode('/', $given),
+            fn (string $segment): bool => $segment !== '' && $segment !== '.'
+        ));
+        $absolute = str_starts_with($given, '/');
+        $path = implode('/', $segments);
 
         if ($path === ''
-            || str_starts_with($path, '/')
+            || $absolute
             || in_array('..', $segments, true)
             || in_array($segments[0], self::RESERVED, true)
         ) {

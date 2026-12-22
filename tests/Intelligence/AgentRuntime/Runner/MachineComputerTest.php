@@ -156,7 +156,7 @@ final class MachineComputerTest extends TestCase
         $this->assertSame($this->user()->getId(), $recorded[0]['confirmed_by_users_id']);
     }
 
-    /** Found in review: a confirmation for one text must not send another. */
+    /** A confirmation for one text must not send another. */
     public function testAConfirmationCoversOnlyTheTextThePersonSaw(): void
     {
         $machine = $this->machine();

@@ -92,6 +92,7 @@ class PushSessionBranchAction
 
             $this->assertNoProtectedPaths($changed);
             $this->commit($client, $workspace);
+            $this->assertNoSecretsInHistory($client, $workspace);
             $this->push($client, $workspace, $branch);
         } finally {
             $this->forgetGitCredential($client, $this->credentialPath());
@@ -197,6 +198,37 @@ class PushSessionBranchAction
         }
 
         return $steps === [] ? '' : ' && ' . implode(' && ', $steps);
+    }
+
+    /**
+     * The index cleanup covers only the commit made here: one the agent made itself (`git add -f`, then commit)
+     * would carry a secret file past it. Any commit not on the base branch touching a secret path stops the push.
+     */
+    private function assertNoSecretsInHistory(SshClient $client, string $workspace): void
+    {
+        $paths = $this->secretPaths();
+
+        if ($paths === []) {
+            return;
+        }
+
+        $quoted = implode(' ', array_map('escapeshellarg', $paths));
+        $base = escapeshellarg($this->baseBranch);
+        $found = trim($client->exec(
+            'cd ' . escapeshellarg($workspace)
+            . ' && base=$(git rev-parse -q --verify refs/remotes/origin/' . $base
+            . ' || git rev-parse -q --verify refs/heads/' . $base . ')'
+            . '; if [ -n "$base" ]; then git log --format=%H "$base"..HEAD -- ' . $quoted
+            . '; else git ls-tree -r --name-only HEAD -- ' . $quoted . '; fi',
+            60
+        ));
+
+        if ($found !== '') {
+            throw new ValidationException(
+                'Refusing to push: a commit on this branch contains a repository secret file ('
+                . implode(', ', $paths) . '). Remove it from the branch history, then push again.'
+            );
+        }
     }
 
     /**

@@ -154,11 +154,6 @@ class RunnerCommandService
      */
     public function queue(string $type, array $payload, int $timeoutSeconds): string
     {
-        // A session keeps one client for minutes while heartbeats land in the database, not on this copy.
-        if (! $this->machine->isRunnerOnline()) {
-            $this->machine->refresh();
-        }
-
         $this->machine->assertRunnerOnline();
 
         $id = (string) Str::ulid();

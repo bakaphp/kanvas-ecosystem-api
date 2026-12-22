@@ -72,6 +72,12 @@ class ProvisionCodingSessionAction
 
     private function attachTo(string $endpoint): AgentTaskSession
     {
+        if ($this->session->isPlanOnly()) {
+            throw new ValidationException(
+                'A plan run needs its own read-only workspace, which an attached runtime cannot give it.'
+            );
+        }
+
         $this->session->endpoint = rtrim($endpoint, '/');
         $this->session->server_password = (string) $this->app->get(ConfigurationEnum::STATIC_PASSWORD->value);
 
@@ -259,6 +265,7 @@ class ProvisionCodingSessionAction
     {
         foreach ($files as $path => $content) {
             $file = $workspace . '/' . $path;
+            $this->assertSafeSecretDestination($client, $workspace, $path);
 
             $client->exec(
                 'mkdir -p ' . escapeshellarg(dirname($file)) . ' && touch ' . escapeshellarg($file)
@@ -269,6 +276,37 @@ class ProvisionCodingSessionAction
             if (! $client->writeFile($file, $content)) {
                 throw new ValidationException('Secret file ' . $path . ' could not be written to the workspace.');
             }
+        }
+    }
+
+    /**
+     * A symlinked folder would take the write outside the checkout, and a tracked file would put the secret in
+     * the agent's diff: both are refused before anything is written.
+     */
+    private function assertSafeSecretDestination(SshClient $client, string $workspace, string $path): void
+    {
+        $prefixes = [];
+        $segments = explode('/', $path);
+
+        foreach (array_keys($segments) as $i) {
+            $prefixes[] = escapeshellarg(implode('/', array_slice($segments, 0, $i + 1)));
+        }
+
+        $found = trim($client->exec(
+            'cd ' . escapeshellarg($workspace) . ' && for p in ' . implode(' ', $prefixes)
+            . '; do [ -L "$p" ] && echo link; done; git ls-files --error-unmatch -- ' . escapeshellarg($path)
+            . ' >/dev/null 2>&1 && echo tracked; true',
+            30
+        ));
+
+        if (str_contains($found, 'link')) {
+            throw new ValidationException('Secret file ' . $path . ' would be written through a symlink in the repository.');
+        }
+
+        if (str_contains($found, 'tracked')) {
+            throw new ValidationException(
+                'Secret file ' . $path . ' is tracked by the repository; give the secret a path the repository does not track.'
+            );
         }
     }
 
@@ -304,7 +342,8 @@ class ProvisionCodingSessionAction
         );
 
         foreach ($paths as $path) {
-            $line = '/' . ltrim($path, '/');
+            // Literal, not a pattern: `config/test[1].env` would otherwise match some other name.
+            $line = '/' . addcslashes(ltrim($path, '/'), '\\[]*?!#');
 
             $client->exec(
                 'grep -qxF ' . escapeshellarg($line) . ' ' . escapeshellarg($exclude) . ' 2>/dev/null'

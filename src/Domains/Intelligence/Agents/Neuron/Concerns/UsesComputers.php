@@ -17,13 +17,14 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
 trait UsesComputers
 {
     /**
-     * personAsking, not requestingHuman: a turn nobody typed must not reach a person's own computer.
+     * personAtKeyboard: a turn nobody is present for (a schedule, a webhook run as the person who set it up)
+     * must not reach a person's own computer.
      *
      * @return list<object>
      */
     protected function computerTools(Agent $agent): array
     {
-        $person = $this->personAsking();
+        $person = $this->personAtKeyboard();
 
         return [
             new ListMachinesTool($agent, $person),
