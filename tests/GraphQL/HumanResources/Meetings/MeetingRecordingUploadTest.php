@@ -1,0 +1,349 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\GraphQL\HumanResources\Meetings;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\HumanResources\Meetings\Models\Meeting;
+use Kanvas\HumanResources\Meetings\Recordings\Actions\AssembleMeetingRecordingUploadAction;
+use Kanvas\HumanResources\Meetings\Recordings\Actions\CompleteMeetingRecordingUploadAction;
+use Kanvas\HumanResources\Meetings\Recordings\Actions\StartMeetingRecordingUploadAction;
+use Kanvas\HumanResources\Meetings\Recordings\Actions\StoreMeetingRecordingUploadPartAction;
+use Kanvas\HumanResources\Meetings\Recordings\Actions\UploadMeetingRecordingAction;
+use Kanvas\HumanResources\Meetings\Recordings\Enums\RecordingUploadStatusEnum;
+use Kanvas\HumanResources\Meetings\Recordings\Jobs\AssembleMeetingRecordingJob;
+use Kanvas\HumanResources\Meetings\Recordings\Models\MeetingRecordingUpload;
+use Kanvas\HumanResources\Meetings\Transcripts\Jobs\TranscribeMeetingJob;
+use RuntimeException;
+use Tests\TestCase;
+
+class MeetingRecordingUploadTest extends TestCase
+{
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'hr'];
+
+    private string $disk;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->disk = (string) config('filesystems.default');
+        Storage::fake($this->disk);
+        Bus::fake([AssembleMeetingRecordingJob::class, TranscribeMeetingJob::class]);
+    }
+
+    private function meeting(?int $usersId = null): Meeting
+    {
+        return Meeting::query()->create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => auth()->user()->getCurrentCompany()->getId(),
+            'users_id' => $usersId ?? auth()->user()->getId(),
+            'title' => 'Streamed meeting',
+        ]);
+    }
+
+    private function start(Meeting $meeting): MeetingRecordingUpload
+    {
+        return new StartMeetingRecordingUploadAction($meeting, 'video/webm')->execute();
+    }
+
+    private function sendPart(MeetingRecordingUpload $upload, int $index, string $content, ?string $sha256 = null): void
+    {
+        new StoreMeetingRecordingUploadPartAction(
+            $upload,
+            $index,
+            UploadedFile::fake()->createWithContent('part.webm', $content),
+            $sha256 ?? hash('sha256', $content),
+        )->execute();
+    }
+
+    public function testPartsSentOutOfOrderAreJoinedInOrderIntoTheMeetingsRecording(): void
+    {
+        $meeting = $this->meeting();
+        $upload = $this->start($meeting);
+
+        $this->sendPart($upload, 1, 'BBBB');
+        $this->sendPart($upload, 0, 'AAAA');
+        $this->sendPart($upload, 2, 'CC');
+
+        new CompleteMeetingRecordingUploadAction($upload, 3, 61000)->execute();
+        Bus::assertDispatched(AssembleMeetingRecordingJob::class);
+        $this->assertSame(RecordingUploadStatusEnum::ASSEMBLING, $upload->refresh()->status);
+
+        $recording = new AssembleMeetingRecordingUploadAction($upload)->execute();
+
+        $this->assertSame('AAAABBBBCC', Storage::disk($this->disk)->get($recording->storage_key));
+        $this->assertSame(hash('sha256', 'AAAABBBBCC'), $recording->sha256);
+        $this->assertSame(10, $recording->size_bytes);
+        $this->assertSame('video/webm', $recording->mime_type);
+        $this->assertEquals(61000, $recording->duration_ms);
+        $this->assertSame('uploaded', $meeting->refresh()->status->value);
+        $this->assertSame(RecordingUploadStatusEnum::COMPLETED, $upload->refresh()->status);
+        $this->assertSame([$recording->storage_key], Storage::disk($this->disk)->allFiles());
+        Bus::assertDispatched(TranscribeMeetingJob::class);
+    }
+
+    public function testCompletingIsRefusedWhileAPartIsMissing(): void
+    {
+        $upload = $this->start($this->meeting());
+
+        $this->sendPart($upload, 0, 'AAAA');
+        $this->sendPart($upload, 2, 'CC');
+
+        try {
+            new CompleteMeetingRecordingUploadAction($upload, 3)->execute();
+            $this->fail('An upload with a missing part was completed');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('2 of 3 parts arrived', $e->getMessage());
+        }
+
+        $this->assertSame(RecordingUploadStatusEnum::OPEN, $upload->refresh()->status);
+        Bus::assertNotDispatched(AssembleMeetingRecordingJob::class);
+    }
+
+    public function testAPartSentAgainIsARetryAndOtherBytesForItAreRefused(): void
+    {
+        $upload = $this->start($this->meeting());
+
+        $this->sendPart($upload, 0, 'AAAA');
+        $this->sendPart($upload, 0, 'AAAA');
+        $this->assertSame(1, $upload->partsReceived());
+        $this->assertSame(4, $upload->sizeBytes());
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('Part 0 was already uploaded with other content');
+        $this->sendPart($upload, 0, 'ZZZZ');
+    }
+
+    public function testAPartThatDoesNotMatchItsSha256IsNotStored(): void
+    {
+        $upload = $this->start($this->meeting());
+
+        try {
+            $this->sendPart($upload, 0, 'AAAA', hash('sha256', 'other bytes'));
+            $this->fail('A part with the wrong sha256 was stored');
+        } catch (ValidationException $e) {
+            $this->assertSame('The uploaded part does not match its sha256', $e->getMessage());
+        }
+
+        $this->assertSame(0, $upload->partsReceived());
+        $this->assertSame([], Storage::disk($this->disk)->allFiles());
+    }
+
+    public function testStartingAgainAnswersWithTheSameUploadAndWhatAlreadyArrived(): void
+    {
+        $meeting = $this->meeting();
+        $upload = $this->start($meeting);
+        $this->sendPart($upload, 0, 'AAAA');
+
+        $again = $this->graphQL('
+            mutation($meetingId: ID!) {
+                startMeetingRecordingUpload(meeting_id: $meetingId, mime_type: "video/webm") {
+                    id status parts_received size_bytes
+                }
+            }
+        ', ['meetingId' => $meeting->getId()])->assertSuccessful()->json('data.startMeetingRecordingUpload');
+
+        $this->assertSame((string) $upload->getId(), $again['id']);
+        $this->assertSame('OPEN', $again['status']);
+        $this->assertSame(1, $again['parts_received']);
+        $this->assertEquals(4, $again['size_bytes']);
+    }
+
+    public function testACompletedUploadTakesNoMorePartsAndCompletingAgainChangesNothing(): void
+    {
+        $upload = $this->start($this->meeting());
+        $this->sendPart($upload, 0, 'AAAA');
+        new CompleteMeetingRecordingUploadAction($upload, 1)->execute();
+        $recording = new AssembleMeetingRecordingUploadAction($upload)->execute();
+
+        $this->assertSame(
+            RecordingUploadStatusEnum::COMPLETED,
+            new CompleteMeetingRecordingUploadAction($upload->refresh(), 1)->execute()->status
+        );
+        $this->assertSame($recording->getId(), new AssembleMeetingRecordingUploadAction($upload)->execute()->getId());
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('This recording upload no longer takes parts');
+        $this->sendPart($upload->refresh(), 1, 'BBBB');
+    }
+
+    public function testAFailedJoinKeepsThePartsAndCompletingAgainRetriesIt(): void
+    {
+        $upload = $this->start($this->meeting());
+        $this->sendPart($upload, 0, 'AAAA');
+        new CompleteMeetingRecordingUploadAction($upload, 1)->execute();
+
+        new AssembleMeetingRecordingJob($upload)->failed(null);
+        $this->assertSame(RecordingUploadStatusEnum::FAILED, $upload->refresh()->status);
+        $this->assertSame('assembly_failed', $upload->error_code);
+        $this->assertSame(1, $upload->partsReceived());
+
+        new CompleteMeetingRecordingUploadAction($upload, 1)->execute();
+        $this->assertSame(RecordingUploadStatusEnum::ASSEMBLING, $upload->refresh()->status);
+        $this->assertNull($upload->error_code);
+        $this->assertNotNull(new AssembleMeetingRecordingUploadAction($upload)->execute());
+    }
+
+    public function testAPartThatChangedInStorageFailsTheJoinAndSendingItAgainRepairsIt(): void
+    {
+        $upload = $this->start($this->meeting());
+
+        $this->sendPart($upload, 0, 'AAAA');
+        $this->sendPart($upload, 1, 'BBBB');
+        new CompleteMeetingRecordingUploadAction($upload, 2)->execute();
+        Storage::disk($this->disk)->put($upload->partKey(1), 'ZZZZ');
+
+        try {
+            new AssembleMeetingRecordingUploadAction($upload)->execute();
+            $this->fail('A part with other bytes than its sha256 was joined');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Part 1 changed in storage', $e->getMessage());
+        }
+
+        new AssembleMeetingRecordingJob($upload)->failed($e);
+        $upload->refresh();
+        $this->assertSame(RecordingUploadStatusEnum::FAILED, $upload->status);
+
+        $this->sendPart($upload, 1, 'BBBB');
+        new CompleteMeetingRecordingUploadAction($upload, 2)->execute();
+        $recording = new AssembleMeetingRecordingUploadAction($upload)->execute();
+
+        $this->assertSame('AAAABBBB', Storage::disk($this->disk)->get($recording->storage_key));
+    }
+
+    public function testAPartThatArrivesAfterCompletingIsNotInTheFile(): void
+    {
+        $upload = $this->start($this->meeting());
+        $stale = MeetingRecordingUpload::query()->findOrFail($upload->getId());
+
+        $this->sendPart($upload, 0, 'AAAA');
+        new CompleteMeetingRecordingUploadAction($upload, 1)->execute();
+        $this->sendPart($stale, 1, 'BBBB');
+
+        $recording = new AssembleMeetingRecordingUploadAction($upload)->execute();
+
+        $this->assertSame('AAAA', Storage::disk($this->disk)->get($recording->storage_key));
+    }
+
+    public function testCompletingWithAnImpossibleNumberOfPartsIsRefusedCheaply(): void
+    {
+        $upload = $this->start($this->meeting());
+        $this->sendPart($upload, 0, 'AAAA');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('The number of parts is not valid');
+        new CompleteMeetingRecordingUploadAction($upload, 2147483647)->execute();
+    }
+
+    public function testAnEmptyPartIsRefused(): void
+    {
+        $upload = $this->start($this->meeting());
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('A part cannot be empty');
+        $this->sendPart($upload, 0, '');
+    }
+
+    public function testTheWholeFileIsRefusedWhileTheRecordingArrivesInParts(): void
+    {
+        $meeting = $this->meeting();
+        $upload = $this->start($meeting);
+        $this->sendPart($upload, 0, 'AAAA');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('is receiving its recording in parts');
+        new UploadMeetingRecordingAction(
+            $meeting,
+            UploadedFile::fake()->createWithContent('meeting.webm', 'WHOLE'),
+            ['sha256' => hash('sha256', 'WHOLE'), 'mime_type' => 'video/webm'],
+        )->execute();
+    }
+
+    public function testAJoinHeldByAnotherWorkerIsLeftForLater(): void
+    {
+        $upload = $this->start($this->meeting());
+        $this->sendPart($upload, 0, 'AAAA');
+        new CompleteMeetingRecordingUploadAction($upload, 1)->execute();
+
+        $lock = Cache::lock('meeting-recording-assemble:' . $upload->getId(), 60);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->assertNull(new AssembleMeetingRecordingUploadAction($upload)->execute());
+        } finally {
+            $lock->release();
+        }
+
+        $this->assertSame(RecordingUploadStatusEnum::ASSEMBLING, $upload->refresh()->status);
+        $this->assertNotNull(new AssembleMeetingRecordingUploadAction($upload)->execute());
+    }
+
+    public function testARecordingOverTheSizeLimitIsRefused(): void
+    {
+        config(['meetings.recording_upload.max_bytes' => 6]);
+        $upload = $this->start($this->meeting());
+        $this->sendPart($upload, 0, 'AAAA');
+
+        $this->expectException(ValidationException::class);
+        $this->expectExceptionMessage('This recording is larger than the limit');
+        $this->sendPart($upload, 1, 'BBBB');
+    }
+
+    public function testTheUploadOfAnotherUsersMeetingIsOutOfReach(): void
+    {
+        $theirs = $this->start($this->meeting(auth()->user()->getId() + 999999));
+        $this->sendPart($theirs, 0, 'AAAA');
+
+        $this->graphQL('
+            mutation($id: ID!) {
+                completeMeetingRecordingUpload(upload_id: $id, input: { parts: 1 }) { id }
+            }
+        ', ['id' => $theirs->getId()])->assertGraphQLErrorMessage('No recording upload found with ID ' . $theirs->getId());
+
+        $this->graphQL('
+            mutation($meetingId: ID!) {
+                startMeetingRecordingUpload(meeting_id: $meetingId, mime_type: "video/webm") { id }
+            }
+        ', ['meetingId' => $theirs->meetings_id])->assertGraphQLErrorMessage('No meeting found with ID ' . $theirs->meetings_id);
+
+        $this->assertSame(RecordingUploadStatusEnum::OPEN, $theirs->refresh()->status);
+    }
+
+    public function testAPartIsUploadedThroughGraphQL(): void
+    {
+        // multipartGraphQL file uploads hang with concurrent paratest workers (see FilesystemTest).
+        if (getenv('TEST_TOKEN') !== false) {
+            $this->markTestSkipped('Upload test skipped under paratest');
+        }
+
+        $upload = $this->start($this->meeting());
+
+        $answer = $this->multipartGraphQL(
+            [
+                'query' => '
+                    mutation($id: ID!, $file: Upload!, $sha256: String!) {
+                        uploadMeetingRecordingPart(upload_id: $id, index: 0, file: $file, sha256: $sha256) {
+                            parts_received size_bytes status
+                        }
+                    }
+                ',
+                'variables' => ['id' => $upload->getId(), 'file' => null, 'sha256' => hash('sha256', 'AAAA')],
+            ],
+            ['0' => ['variables.file']],
+            ['0' => UploadedFile::fake()->createWithContent('part-0.webm', 'AAAA')],
+        )->assertSuccessful()->json('data.uploadMeetingRecordingPart');
+
+        $this->assertSame(['parts_received' => 1, 'size_bytes' => 4, 'status' => 'OPEN'], $answer);
+        $this->assertSame('AAAA', Storage::disk($this->disk)->get($upload->partKey(0)));
+    }
+}

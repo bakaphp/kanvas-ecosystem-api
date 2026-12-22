@@ -107,6 +107,7 @@ Sub-directory `CLAUDE.md` files load additively when work touches their tree:
 - `src/Domains/Connectors/Stripe/CLAUDE.md` — which Stripe account a company pays on, the three webhooks (who registers each, where its signing secret lives, how an endpoint gets a new event), Stripe receipts filed on `invoice.paid` (lead deposit, order, Scribe invoice), and the steps to turn receipts on for a company.
 - `src/Domains/Connectors/NetSuite/CLAUDE.md` — the on-demand NetSuite import: chunked self-queuing job, locations mapped onto warehouses, saved-search resolution, the follow-up stock import, and the account-specific leftovers.
 - `scripts/deploy/CLAUDE.md` — host scripts: `update-images.sh` is the one command that updates nginx and the PHP base image on a server (a deploy never does), what it restarts, and why it removes-then-creates instead of `--force-recreate`.
+- `src/Domains/HumanResources/Meetings/CLAUDE.md` — recorded meetings inside the HR domain (recording, transcript versions with speakers/segments, notes) on the `hr` connection: owner-only access through the meeting, no soft delete (so no `getById*` helpers), idempotent create/upload, transcription through the "Transcript" agent type (`gemini-3.5-transcribe`, 25-minute chunks, speakers without timestamps), enhanced notes through the "Meeting Notes" agent type once a transcript completes, and what is not built yet (presigned upload, purge, delete).
 
 ### Where to put new conventions (don't bloat this file)
 
