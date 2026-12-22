@@ -6,6 +6,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 
 use Exception;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Exceptions\ValidationException;
@@ -282,6 +283,70 @@ class ConfirmCustomerPoTest extends TestCase
         Notification::assertSentTo($this->user, CustomerPoIntakeNotification::class);
     }
 
+    public function testAnOrderOfTheCompanyWithUnreadableMetadataDoesNotStopTheNextOne(): void
+    {
+        $black = $this->variant('4511338002490');
+        $first = new CreateClientOrderFromSalesOrderAction(
+            $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']])
+        )->execute();
+        DB::connection('commerce')->table('orders')->where('id', $first->getId())->update(['metadata' => '']);
+
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 12, '2.90', '34.80']], poNumber: 'PO-SECOND');
+        $second = new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
+
+        $this->assertNotSame($first->getId(), $second->getId());
+        $this->assertSame('sent', $salesOrder->fresh()->erpQuote()['status']);
+    }
+
+    public function testAnOrderThatCannotBeMadeStopsShowingAQuoteOnItsWay(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        $line = $salesOrder->lines()->firstOrFail();
+        $line->inventory_variant_id = null;
+        $line->sku = 'NOT-IN-THE-CATALOG';
+        $line->saveOrFail();
+
+        try {
+            new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
+            $this->fail('An order was made for a line that names no product.');
+        } catch (ValidationException) {
+        }
+
+        $quote = $salesOrder->fresh()->erpQuote();
+        $this->assertSame('failed', $quote['status']);
+        $this->assertStringContainsString('is not a product of the catalog', $quote['error']);
+        $this->assertNull($salesOrder->fresh()->order_id);
+        $this->assertSame([], FakeErpCatalog::$quotes);
+    }
+
+    public function testAFailureOnOurSideIsRecordedInPlainWords(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+
+        new CreateClientOrderFromSalesOrderJob($this->kanvasApp, $salesOrder)
+            ->failed(new Exception('SQLSTATE[HY000]: General error'));
+
+        $quote = $salesOrder->fresh()->erpQuote();
+        $this->assertSame('failed', $quote['status']);
+        $this->assertSame(CreateClientOrderFromSalesOrderAction::FAILED_ON_OUR_SIDE, $quote['error']);
+    }
+
+    public function testAFailedRunNeverMarksAQuoteAlreadySentOrAnOrderExpectingNone(): void
+    {
+        $black = $this->variant('4511338002490');
+        $sent = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        new CreateClientOrderFromSalesOrderAction($sent)->execute();
+        $received = $this->receive([[$black->barcode, 'Black', 12, '2.90', '34.80']], poNumber: 'PO-NOT-CONFIRMED');
+
+        new CreateClientOrderFromSalesOrderAction($sent->fresh())->recordFailure(new Exception('Timed out'));
+        new CreateClientOrderFromSalesOrderAction($received)->recordFailure(new Exception('Timed out'));
+
+        $this->assertSame('sent', $sent->fresh()->erpQuote()['status']);
+        $this->assertNull($received->fresh()->erpQuote());
+    }
+
     public function testACustomerWithNoPortalCompanyIsPricedFromTheCatalogAndItsOrderStaysWithTheSeller(): void
     {
         /** @var Organization $walkIn */
@@ -323,9 +388,9 @@ class ConfirmCustomerPoTest extends TestCase
     /**
      * @param list<array{0: string, 1: string, 2: int, 3: string, 4: string}> $rows
      */
-    private function confirmed(array $rows): SalesOrder
+    private function confirmed(array $rows, ?string $poNumber = null): SalesOrder
     {
-        $salesOrder = $this->receive($rows);
+        $salesOrder = $this->receive($rows, $poNumber);
         Queue::fake();
         new ConfirmSalesOrderAction($salesOrder, feasibilityConfirmed: true)->execute();
 

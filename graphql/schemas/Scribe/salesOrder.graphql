@@ -161,7 +161,7 @@ input ScribeCustomerPoLineChangeInput {
 enum ScribeCustomerPoQuoteStatus {
     PENDING @enum(value: "pending")
     SENT @enum(value: "sent")
-    "The ERP refused it; error says why. resendScribeCustomerPoQuote sends it again."
+    "The ERP refused it, or the order could not be made before the ERP was asked; error says why. resendScribeCustomerPoQuote sends it again."
     FAILED @enum(value: "failed")
 }
 

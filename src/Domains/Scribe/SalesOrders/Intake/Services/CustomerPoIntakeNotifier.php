@@ -108,11 +108,20 @@ class CustomerPoIntakeNotifier
             return;
         }
 
+        $orderMade = $salesOrder->order_id !== null;
+
         $this->send($recipient, new CustomerPoIntakeNotification(
             seller: $salesOrder->company,
             kind: CustomerPoIntakeNotification::QUOTE_FAILED,
-            headline: "The quote for {$salesOrder->order_number} was refused by the ERP",
-            details: [$error, 'The client order exists; once the cause is fixed, the quote can be sent again.'],
+            headline: $orderMade
+                ? "The quote for {$salesOrder->order_number} was refused by the ERP"
+                : "The order for {$salesOrder->order_number} could not be made",
+            details: [
+                $error,
+                $orderMade
+                    ? 'The client order exists; once the cause is fixed, the quote can be sent again.'
+                    : 'No client order was made and nothing reached the ERP; once the cause is fixed, send it again.',
+            ],
             link: CustomerPoConfigurationEnum::reviewUrlFor($salesOrder),
         ));
     }
