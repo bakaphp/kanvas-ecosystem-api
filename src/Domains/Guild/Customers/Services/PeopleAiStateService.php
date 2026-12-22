@@ -36,6 +36,15 @@ final class PeopleAiStateService
     public const string CLOSED_DEFAULTS = 'guild_ai_state_closed_defaults';
     public const string NO_LEAD_DEFAULTS = 'guild_ai_state_no_lead_defaults';
 
+    /**
+     * Besides admins, the customer's creator and the owners of their leads.
+     */
+    private const array EDITOR_ROLES = [
+        RolesEnums::MANAGER->value,
+        RolesEnums::MANAGER_SINGULAR->value,
+        NotifyLeadStakeholdersService::MANAGER_ROLE,
+    ];
+
     public function isEnabled(Apps $app, CompanyInterface $company): bool
     {
         return $app->getBool(self::FLAG) || $company->getBool(self::FLAG);
@@ -44,7 +53,7 @@ final class PeopleAiStateService
     public function canEdit(Users $user, People $people): bool
     {
         return $user->isAdmin()
-            || $user->isAn(RolesEnums::MANAGER->value, NotifyLeadStakeholdersService::MANAGER_ROLE)
+            || $user->isAn(...self::EDITOR_ROLES)
             || (int) $people->users_id === $user->getId()
             || LeadsRepository::getPeopleOwnLeads($people)->where('leads_owner_id', $user->getId())->exists();
     }

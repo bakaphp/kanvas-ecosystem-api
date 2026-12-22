@@ -545,7 +545,13 @@ final class PeopleAiStateTest extends TestCase
 
         $this->assertFalse($this->service->canEdit($rep, $this->people));
 
-        foreach ([RolesEnums::MANAGER->value, NotifyLeadStakeholdersService::MANAGER_ROLE] as $role) {
+        $managerRoles = [
+            RolesEnums::MANAGER->value,
+            RolesEnums::MANAGER_SINGULAR->value,
+            NotifyLeadStakeholdersService::MANAGER_ROLE,
+        ];
+
+        foreach ($managerRoles as $role) {
             $this->assertTrue($this->service->canEdit($this->userWithRole($role), $this->people), $role);
         }
 
