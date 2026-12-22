@@ -18,6 +18,7 @@ use Kanvas\Approvals\Enums\ApprovalStatusEnum;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ChaseWaitingRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CloseCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverCodingChatTurnAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DeliverSessionFilesAction;
@@ -176,9 +177,15 @@ class PollHarnessSessionJob implements ShouldQueue
         }
 
         if ($tick->status->isWaitingOnAHuman()) {
-            if (! $this->nudge) {
-                $this->pollAgain($session, $this->attempt);
+            if ($this->nudge) {
+                return;
             }
+
+            if (ChaseWaitingRunAction::appliesTo($session) && new ChaseWaitingRunAction($session, $tick)->execute()) {
+                return;
+            }
+
+            $this->pollAgain($session, $this->attempt);
 
             return;
         }

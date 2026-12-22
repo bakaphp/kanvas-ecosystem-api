@@ -31,6 +31,7 @@ class AbsorbHarnessTickAction
     public function execute(): AgentTaskSession
     {
         $usage = $this->tick->usage;
+        $wasWaiting = $this->session->harnessStatus()->isWaitingOnAHuman();
 
         $this->session->input_tokens = $usage->inputTokens;
         $this->session->output_tokens = $usage->outputTokens;
@@ -47,6 +48,10 @@ class AbsorbHarnessTickAction
 
         $this->session->touchHeartbeat();
         $this->session->saveOrFail();
+
+        if ($wasWaiting && ! $this->tick->status->isWaitingOnAHuman()) {
+            ChaseWaitingRunAction::end($this->session);
+        }
 
         if ($this->announce) {
             $this->say();
@@ -68,12 +73,14 @@ class AbsorbHarnessTickAction
         foreach ($this->tick->questions as $question) {
             if ($this->firstTimeAsked($question->id)) {
                 $this->postQuestion($this->session, $question);
+                ChaseWaitingRunAction::begin($this->session, $question);
             }
         }
 
         foreach ($this->tick->permissions as $permission) {
             if ($this->firstTimeAsked($permission->id)) {
                 $this->postPermissionRequest($this->session, $permission);
+                ChaseWaitingRunAction::begin($this->session, $permission);
             }
         }
     }
