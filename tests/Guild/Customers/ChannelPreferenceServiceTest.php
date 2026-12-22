@@ -24,7 +24,7 @@ final class ChannelPreferenceServiceTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'crm', 'social'];
 
     public function testAMediumRememberedOnALeadLandsOnItsPersonToo(): void
     {

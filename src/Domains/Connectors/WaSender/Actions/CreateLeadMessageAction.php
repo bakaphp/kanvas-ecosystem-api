@@ -32,6 +32,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Throwable;
 
 /**
  * The lead 1:1 ingest: every counterparty is (or becomes) a Lead and stakeholders are notified. The
@@ -115,7 +116,13 @@ class CreateLeadMessageAction
         $channel->addMessage($message);
 
         if ($isFromMe === false) {
-            new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'whatsapp');
+            // A lost preference must not stop the message here: a STOP is only read below.
+            try {
+                new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'whatsapp');
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+
             new NotifyLeadStakeholdersService($lead)->onCustomerEngagement($message);
         }
 

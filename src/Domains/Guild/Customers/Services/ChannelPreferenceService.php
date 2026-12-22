@@ -136,11 +136,7 @@ class ChannelPreferenceService
     public function suggestPreferredChannel(Channel $channel): bool
     {
         return self::isCustomerConversation($channel)
-            && $this->remember(
-                [],
-                preferred: $channel,
-                onlyWherePersonHasNone: true
-            );
+            && $this->remember([], preferred: $channel, onlyWherePersonHasNone: true);
     }
 
     /**

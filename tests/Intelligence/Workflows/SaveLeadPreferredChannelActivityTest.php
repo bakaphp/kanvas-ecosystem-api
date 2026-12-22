@@ -25,7 +25,7 @@ final class SaveLeadPreferredChannelActivityTest extends TestCase
     use DatabaseTransactions;
     use RegistersInternalIntegration;
 
-    protected $connectionsToTransact = [null, 'crm', 'social', 'workflow'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'crm', 'social', 'workflow'];
 
     protected function setUp(): void
     {

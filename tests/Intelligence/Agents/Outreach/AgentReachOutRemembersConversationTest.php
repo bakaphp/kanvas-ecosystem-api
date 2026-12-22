@@ -37,7 +37,7 @@ final class AgentReachOutRemembersConversationTest extends TestCase
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social', 'intelligence'];
 
     public function testAReachOutIsRememberedOnTheConversationItLeftThrough(): void
     {

@@ -36,7 +36,7 @@ final class DispatchDeliveryActionTest extends TestCase
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social'];
 
     public function testAnAcceptedDeliveryIsFiledInTheConversation(): void
     {
