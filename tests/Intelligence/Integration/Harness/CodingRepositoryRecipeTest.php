@@ -59,10 +59,11 @@ final class CodingRepositoryRecipeTest extends TestCase
         $planOnRecipe = $this->bash(recipe: new CodingRecipe(true, ['make test']), planOnly: true);
 
         $this->assertSame('deny', $plain['*']);
-        $this->assertArrayNotHasKey('docker compose *', $plain);
+        $this->assertArrayNotHasKey('docker compose -p kanvas-agent-*', $plain);
 
         $this->assertSame('ask', $setup['*']);
-        $this->assertSame('allow', $setup['docker compose *']);
+        $this->assertSame('allow', $setup['docker compose -p kanvas-agent-*']);
+        $this->assertArrayNotHasKey('docker compose *', $setup, 'A compose command outside the job\'s own project asks the person.');
         $this->assertSame('deny', $setup['git push*']);
         $this->assertSame(
             array_keys(CodingRecipe::NEVER_ALLOW),

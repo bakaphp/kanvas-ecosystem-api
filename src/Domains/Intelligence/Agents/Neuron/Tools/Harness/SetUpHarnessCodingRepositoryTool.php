@@ -116,6 +116,9 @@ class SetUpHarnessCodingRepositoryTool extends Tool implements RequiresSystemAge
             3. Start the services the tests need with Docker Compose under the project name `{$project}`
                (always `docker compose -p {$project} ...`). Do not publish fixed host ports (3306, 6379, ...):
                a person's own stack may be using them on this machine. Use an override file if needed.
+               If the repository's compose file names its containers (`container_name:`), do not use it:
+               write a small compose file of your own for only the services the tests need. Never stop,
+               remove or recreate a container that is not in `{$project}`; ask the person if one is in the way.
             4. Run ONE test suite until it passes. If something fails, fix the setup, not the tests.
             5. Write, and commit as your change:
                - `.kanvas-setup/setup.sh`: brings the project and its services up from a fresh checkout, safe

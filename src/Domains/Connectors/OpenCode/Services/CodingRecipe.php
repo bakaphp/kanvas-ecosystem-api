@@ -27,7 +27,9 @@ final readonly class CodingRecipe
      * @var array<string, string>
      */
     public const array SETUP_BASH_RULES = [
-        'docker compose *' => 'allow',
+        // Only under the job's own project (`projectName()`): a person's own stack runs on the same Docker.
+        'docker compose -p kanvas-agent-*' => 'allow',
+        'docker compose --project-name kanvas-agent-*' => 'allow',
         'docker ps*' => 'allow',
         'docker logs *' => 'allow',
         'php artisan *' => 'allow',
