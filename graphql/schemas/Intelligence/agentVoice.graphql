@@ -18,6 +18,10 @@ type VoiceAgentPrompts {
 type VoiceAgentModels {
     stt: VoiceAgentSttModel
     llm: VoiceAgentLlmModel!
+    "The company's backup model for calls (company setting voice_backup_llm_config_id); null when unset or the same as llm."
+    backup_llm: VoiceAgentLlmModel
+    "The model that writes the end-of-call summary (company setting voice_summary_llm_config_id); null when unset."
+    summary_llm: VoiceAgentLlmModel
     tts: VoiceAgentTtsModel
 }
 
