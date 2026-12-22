@@ -45,6 +45,19 @@ class DispatchHarnessTaskAction
 {
     public const string PLAN_TYPE = 'coding_job';
 
+    /**
+     * Asked of the plan run in fixed sections, so a person reads every plan the same way and the build
+     * gets a brief it can follow.
+     */
+    public const string PLAN_REQUEST = "\n\n---\nDo NOT change any file. Read the repository and answer with a "
+        . "plan for this work, in these sections:\n"
+        . "1. What changes: each file to add or change, and why.\n"
+        . "2. Approach: how it will work, and what you considered and rejected.\n"
+        . "3. Tests: which tests you will add or run, and what each proves.\n"
+        . "4. Risks: what could break, and anything you are unsure of.\n"
+        . "5. Open questions: decisions only the person can make, as questions.\n"
+        . 'Your final message must be the plan itself, complete; it is shown to the person as written.';
+
     private const int DEFAULT_MAX_CONCURRENT = 2;
 
     public function __construct(
@@ -88,6 +101,11 @@ class DispatchHarnessTaskAction
          * (`run_browser_job`). Off, it reports only through its plan, as coding jobs do.
          */
         private readonly bool $attended = false,
+        /**
+         * Read the repository and answer with a plan for a person to approve; edits are denied and
+         * nothing is pushed (`AgentTaskSession::isPlanOnly()`).
+         */
+        private readonly bool $planOnly = false,
     ) {
     }
 
@@ -111,7 +129,7 @@ class DispatchHarnessTaskAction
             LaunchTaskSessionJob::dispatch(
                 app: $this->agent->app,
                 sessionId: $session->getId(),
-                brief: $brief,
+                brief: $this->launchBrief($brief),
                 repoSlug: $this->repoSlug(),
                 persona: Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::SYSTEM_PROMPT->value)),
                 referenceSlugs: $this->referenceSlugs,
@@ -121,7 +139,7 @@ class DispatchHarnessTaskAction
             return $task;
         }
 
-        $this->startNow($session, $brief, $repository);
+        $this->startNow($session, $this->launchBrief($brief), $repository);
 
         PollHarnessSessionJob::dispatch($this->agent->app, $session->getId());
 
@@ -209,6 +227,7 @@ class DispatchHarnessTaskAction
                 'attachment_ids' => $attachmentIds,
                 // Kept so a retry can hand the same references to its session.
                 'reference_slugs' => $this->referenceSlugs,
+                AgentTaskSession::PLAN_ONLY => $this->planOnly,
             ]),
             // Carries where this was asked for, so the outcome is reported back into that conversation
             // rather than only onto a plan board nobody is subscribed to.
@@ -230,6 +249,11 @@ class DispatchHarnessTaskAction
         return $task;
     }
 
+    private function launchBrief(string $brief): string
+    {
+        return $this->planOnly ? $brief . self::PLAN_REQUEST : $brief;
+    }
+
     private function newSession(Task $task): AgentTaskSession
     {
         $app = $this->agent->app;
@@ -245,7 +269,7 @@ class DispatchHarnessTaskAction
         $session->harness = $this->harness->value;
         $session->repo_slug = $this->repoSlug();
         $session->status = HarnessStatusEnum::STARTING->value;
-        $session->expects_changes = $this->expectsChanges;
+        $session->expects_changes = $this->expectsChanges && ! $this->planOnly;
         $session->attended_session_id = $this->attended ? $this->session?->getId() : null;
         $resolver = new CodingModelResolver($app, $this->agent);
         $session->provider = $resolver->provider();

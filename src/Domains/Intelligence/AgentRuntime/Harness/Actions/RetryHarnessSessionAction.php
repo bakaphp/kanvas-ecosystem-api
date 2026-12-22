@@ -45,6 +45,7 @@ class RetryHarnessSessionAction
             attachmentIds: array_map(intval(...), (array) ($input['attachment_ids'] ?? [])),
             retryOf: $this->failed,
             expectsChanges: $this->failed->expectsChanges(),
+            planOnly: $this->failed->isPlanOnly(),
         )->execute();
 
         /** @var AgentTaskSession $retry */

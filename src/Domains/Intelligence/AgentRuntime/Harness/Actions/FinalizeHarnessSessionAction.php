@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
+use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
 use Kanvas\Approvals\Models\ApprovalRequest;
@@ -58,7 +59,10 @@ class FinalizeHarnessSessionAction
 
         // An attended job has no repository to leave notes about, and its answer is already in the
         // conversation: asking for a handoff would only buy one more paid turn.
-        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended()) {
+        $planOnly = $this->session->isPlanOnly();
+
+        // A plan run's answer is its plan; a handoff would be one more paid turn saying it again.
+        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended() && ! $planOnly) {
             $this->captureHandoff();
         }
 
@@ -67,7 +71,7 @@ class FinalizeHarnessSessionAction
 
         // "Could not read the diff" is not "no changes". Recording it as empty turned a workspace
         // hiccup into a failed run with a post-mortem a person then chased.
-        if ($status === HarnessStatusEnum::COMPLETED && $diff === null) {
+        if ($status === HarnessStatusEnum::COMPLETED && $diff === null && ! $planOnly) {
             $this->parkForDiffVerification();
 
             return $this->session;
@@ -169,6 +173,16 @@ class FinalizeHarnessSessionAction
      */
     private function completedOutcome(HarnessDiff $diff): CodingOutcome
     {
+        // Never pushed: a plan run's edits are denied, and anything a shell command left behind is not
+        // what the person approves.
+        if ($this->session->isPlanOnly()) {
+            $plan = Str::trimToNull((string) ($this->tick?->turnReply ?? $this->tick?->lastSaid));
+
+            return $plan !== null
+                ? CodingOutcome::planned($plan)
+                : CodingOutcome::failed($diff, 'The plan run ended without writing a plan.');
+        }
+
         // A browser job's files are its result, not a change awaiting approval: it has no repository to
         // push them to.
         if (! $this->session->expectsChanges() && ($diff->isEmpty() || $this->session->isAttended())) {
@@ -291,6 +305,7 @@ class FinalizeHarnessSessionAction
 
         $detail = match (true) {
             $browserResult => 'Its answer is in its notes above; what it saved is attached.',
+            $outcome->kind === CodingOutcomeEnum::PLANNED => (string) $outcome->reply . "\n\n" . $outcome->line(),
             $status === HarnessStatusEnum::COMPLETED => 'Changes: ' . $diff->summary()
                 . ($diff->isEmpty() ? '' : "\n" . implode("\n", array_map(
                     static fn (string $path): string => '· ' . $path,

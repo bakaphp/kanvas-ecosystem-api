@@ -198,6 +198,7 @@ class ProvisionCodingSessionAction
             agent: $this->session->agent,
             hostTools: $hostTools,
             mcpServers: $browser !== null ? [AgentBrowser::SERVER_NAME => $browser->mcpServer($workspace)] : [],
+            planOnly: $this->session->isPlanOnly(),
         )->toJson();
 
         $client->writeFile($workspace . '/opencode.json', $config);

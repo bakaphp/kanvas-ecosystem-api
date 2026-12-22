@@ -28,6 +28,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetHarnessCommitIdentityTool
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ApproveNervousSystemPlanTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
@@ -148,6 +149,20 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - Two or three reads is orienting. Reading the whole repository is not — dispatch the job and
               let the coding agent explore from inside it.
 
+            PLAN FIRST — the way a teammate agrees a change before writing it:
+            - For anything that is not a one-line fix, dispatch with plan_only set to true first. The coding
+              agent reads the repository and answers with a plan; it is posted to the person, who approves
+              it or asks for changes. Skip the plan only for a trivial fix, or when the person said to just
+              do it, and say which you chose.
+            - Feedback on a plan is a new plan_only run: the original request, the previous plan and what
+              they want changed.
+            - When the person says to go ahead, record it with approve_nervous_system_plan on that job's
+              plan (their words as review_outcome). Never approve on your own, and never because nobody
+              answered. Approval wakes you to build: dispatch with approved_plan_of set to the plan run's
+              job id, the same repository and the original request.
+            - During the build, a question the approved plan already answers is yours to answer; anything
+              it does not settle goes to the person.
+
             DISPATCHING:
             - Write the task as a complete, self-contained instruction. The coding agent cannot ask you
               follow-up questions once it starts, so include what to change, where, acceptance criteria and
@@ -240,7 +255,11 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             return [];
         }
 
-        return $this->mergeRegisteredTools(
+        // Approving records a person's decision, so it exists only while one is at the keyboard; filtered
+        // from the finished list too, or a registry grant would bring it back on an unattended turn.
+        $person = $this->personAtKeyboard();
+
+        $tools = $this->mergeRegisteredTools(
             [
                 ...$this->identityTools(),
                 new DispatchHarnessCodingTaskTool($agent, $this->session, $this->user),
@@ -266,9 +285,15 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 // requestingHuman, not $this->user: on @mention surfaces the latter is the agent itself.
                 new SetHarnessCommitIdentityTool($agent, $this->requestingHuman()),
                 ...$this->computerTools($agent),
+                ...($person !== null ? [new ApproveNervousSystemPlanTool()] : []),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON
         );
+
+        return $person !== null ? $tools : array_values(array_filter(
+            $tools,
+            static fn (object $tool): bool => ! $tool instanceof ApproveNervousSystemPlanTool
+        ));
     }
 }

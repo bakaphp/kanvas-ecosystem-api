@@ -79,6 +79,18 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   cancelled run is otherwise never pushed, so without that push a later `continue` would start from
   the base branch. Chats and attended jobs are skipped: the person is in the conversation. State lives
   in the session's `waiting_chase` custom field and is cleared when the run leaves the waiting state.
+- **A plan run agrees the change before any code** (`plan_only` on `dispatch_self_hosted_coding_task`,
+  `AgentTaskSession::isPlanOnly()`, read off the plan's input so a retry stays a plan run). Its
+  `opencode.json` denies `edit` and allows only reading shell commands (`SessionConfigBuilder::PLAN_BASH_RULES`:
+  no php/npm/composer, no `git *`, since any of them can write), it never expects changes, skips the
+  handoff and the diff check, and is never pushed. It ends as `CodingOutcomeEnum::PLANNED`: the run's
+  last reply is the plan, kept as the task's `worker_summary`, the task WAITING, the plan
+  `awaiting_approval`, and the plan posted where the work was asked. A person approves it on the board or
+  through the Engineer's `approve_nervous_system_plan` (loaded only with a person at the keyboard); the
+  `REASON_APPROVED` wake for a coding plan (`[NS:coding_plan_approved]`, no continuation decision) has the
+  Engineer dispatch with `approved_plan_of`, and `ApprovedCodingPlan` refuses a build whose plan record
+  carries no approval, writes the plan into the brief and closes the planning task. Company setting
+  `coding_plan_first`: `auto` (default), `always` (a build without an approved plan is refused), `never`.
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there
@@ -622,6 +634,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `coding_max_session_cost_usd` | no | Per session ceiling; default $10. `0` = uncapped. |
 | `coding_max_session_minutes` | no | Active minutes before the poller interrupts the run; default 180 (3h). Company wins over app. Ticks spent waiting on a human answer/permission don't count. |
 | `coding_fallback_model` | no | The model the one retry of an empty run uses. Unset = the same model. Same provider either way. Company wins over app. |
+| `coding_plan_first` | no | `auto` (default: the Engineer plans first unless the task is trivial or the person said just do it), `always` (a build without an approved plan is refused), `never`. Company wins over app. |
 | `coding_question_remind_minutes` / `_escalate_minutes` / `_stop_minutes` | no | Open business minutes before an unanswered question or permission is reminded (15), escalated (60) and the run is pushed as WIP and stopped (240). Company wins over app. |
 | `opencode_static_endpoint` / `_password` | no | Attach mode only. Leave unset for the real path, or provisioning attaches instead of launching. |
 
