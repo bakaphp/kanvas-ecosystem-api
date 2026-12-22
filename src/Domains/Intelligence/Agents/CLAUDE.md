@@ -1206,6 +1206,14 @@ cannot serve, or that are not agents:
   retired id and lists the few that may (an external API's own model list, the container runtime's
   catalogue). When Google retires another id, add it to that test's `RETIRED` list.
 
+Voice calls take two more models from **company** settings, each the id of one of the admin's LLM configs
+(the company's own or a global one, resolved by `AgentProviderService::tenantConfig()`):
+`voice_backup_llm_config_id` (`ConfigurationEnum::VOICE_BACKUP_LLM_CONFIG`, the model a call switches to
+when its own errors or stalls) and `voice_summary_llm_config_id` (`VOICE_SUMMARY_LLM_CONFIG`, the
+end-of-call summary). `voiceAgentSpec` sends them as `models.backup_llm` / `models.summary_llm` —
+provider, model and base URL, never the key, as for `models.llm`. A setting that no longer resolves is
+null, never an error; a backup equal to the call's own model is null too.
+
 ## Laravel agents: a tool result must never be empty, and a sub-agent needs steps to answer in
 
 Gemini's Interactions API rejects the whole follow-up request when a `function_result` carries an empty
