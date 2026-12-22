@@ -87,6 +87,9 @@ final class MachineComputerTest extends TestCase
         $noca = $this->noca($machine, actionStatus: 'refused');
 
         $result = new ComputerClickTool($this->agent(), $this->user(), $noca)($machine->getId(), 10, 10);
+        $recorded = $this->recorded($machine);
+        $this->assertFalse($recorded[0]['succeeded']);
+        $this->assertStringContainsString('did not go through', (string) $recorded[0]['error'], 'The record says why.');
 
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('refused', $result['error']);

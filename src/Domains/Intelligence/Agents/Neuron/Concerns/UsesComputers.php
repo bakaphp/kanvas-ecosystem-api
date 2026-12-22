@@ -55,6 +55,8 @@ trait UsesComputers
               Leave those alone unless the person asked for exact text; do not spend steps fighting them.
             - To save into a folder on a Mac, press cmd+shift+g in the Save dialog and type the folder's full path
               (for example ~/Desktop), then the file name. Check with a screenshot that the file was saved.
+            - A shortcut (cmd+q, cmd+w, cmd+s) goes to whichever app is in front, which may not be the one you
+              mean. Bring the app forward first with open_on_machine and its name, then press the shortcut.
             PROMPT;
     }
 }

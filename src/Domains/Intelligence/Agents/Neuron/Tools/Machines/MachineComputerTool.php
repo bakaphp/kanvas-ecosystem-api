@@ -211,6 +211,9 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                     'consequence' => $record['consequence'],
                     'confirmed_by_users_id' => $record['consequence'] !== 'none' ? $this->personAsking?->getId() : null,
                     'succeeded' => $succeeded,
+                    // Why it failed, as the agent was told: found in testing, a refused cmd+q left only
+                    // "failed" behind and nothing to tell why.
+                    'error' => is_array($result) && ! $succeeded ? ($result['error'] ?? null) : null,
                 ],
                 actorType: 'Agent',
                 actorId: $this->agent->getId(),
