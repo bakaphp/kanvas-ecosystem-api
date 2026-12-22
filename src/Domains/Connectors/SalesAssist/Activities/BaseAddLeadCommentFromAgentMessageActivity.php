@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\SalesAssist\Concerns\ResolvesMessageLead;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
@@ -15,6 +17,8 @@ use Throwable;
 
 abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
 {
+    use ResolvesMessageLead;
+
     public $tries = 1;
 
     /**
@@ -51,15 +55,29 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
     }
 
     /**
+     * Whether a note typed on a person only goes to a lead still being worked. Override to true for
+     * connectors whose note push can close the lead it lands on (e.g., Elead).
+     */
+    protected function personNoteNeedsActiveLead(): bool
+    {
+        return false;
+    }
+
+    /**
      * Build the formatted note with agent/customer prefix and channel info.
+     *
+     * A `notes` message is what a rep types on a lead or on a person: the customer never writes
+     * one, so it carries its author whatever `from_me` says.
      */
     protected function buildFormattedNote(Message $message, string $note, bool $fromAgent): string
     {
         $verb = $message->messageType?->verb;
         $isNote = strtolower((string) $verb) === 'note';
+        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value;
         $fromWho = match (true) {
             $isNote => 'Agent Note',
-            $fromAgent => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') ' . $this->agentDisplayName($message),
+            $fromAgent || $isRepNote => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') '
+                . $this->agentDisplayName($message),
             default => 'Customer',
         };
 
@@ -128,7 +146,7 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
             integration: $this->getIntegration(),
             additionalParams: $params,
             integrationOperation: function (Message $message, Apps $app, mixed $integrationCompany, array $additionalParams): array {
-                $lead = $message->entity(Lead::class);
+                $lead = $this->resolveMessageLead($message, $this->personNoteNeedsActiveLead());
 
                 if (! $lead instanceof Lead) {
                     return $this->failWorkflow([

@@ -13,6 +13,8 @@ use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Kanvas\Workflow\Enums\WorkflowEnum;
+use Throwable;
 
 /**
  * Notes-channel plumbing for the Guild entities that expose a `notes` thread. Kept in one place
@@ -36,7 +38,7 @@ trait RecordsEntityNotes
             ? $this->resolveEntityChannel($entity, (int) $input['channel_id'])
             : $this->resolveNotesChannel($entity, $user);
 
-        $message = new CreateMessageAction(
+        $createMessage = new CreateMessageAction(
             new MessageInput(
                 app: $app,
                 company: $entity->company,
@@ -44,12 +46,30 @@ trait RecordsEntityNotes
                 type: MessageTypeService::getOrCreate($app, $input['message_verb'] ?? 'comment'),
                 message: $input['message'],
             ),
-        )->execute();
+        );
+        $createMessage->runWorkflow = false;
+        $message = $createMessage->execute();
 
         // Attaching by hand rather than through MessageInput::channel_slug: on a slug miss
         // CreateMessageAction creates a throwaway channel bound to the Message itself, which
         // would orphan the note off its entity. Same reason PostChannelMessageAction exists.
         $channel->addMessage($message, $user);
+
+        // Fired here, not by CreateMessageAction: the rules that copy a note into a CRM find its
+        // person through this channel, and a worker can pick the job up before the attach.
+        // The note is already saved, so a failed dispatch is reported and the note still returned:
+        // an error here would have the client post it a second time.
+        try {
+            $message->fireWorkflow(
+                WorkflowEnum::CREATED->value,
+                true,
+                [
+                    'app' => $app,
+                ]
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         return $message;
     }
