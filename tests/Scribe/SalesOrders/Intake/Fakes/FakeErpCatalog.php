@@ -39,6 +39,8 @@ class FakeErpCatalog implements ErpCatalog
 
     public static ?string $refuseQuote = null;
 
+    public static ?Closure $onPush = null;
+
     public function __construct(Apps $app, Companies $seller)
     {
     }
@@ -53,6 +55,7 @@ class FakeErpCatalog implements ErpCatalog
         self::$imported = [];
         self::$quotes = [];
         self::$refuseQuote = null;
+        self::$onPush = null;
     }
 
     public function findItemByUpc(string $upc): ?string
@@ -84,6 +87,10 @@ class FakeErpCatalog implements ErpCatalog
 
     public function pushQuote(Order $order, Organization $customer): string
     {
+        if (self::$onPush !== null) {
+            (self::$onPush)();
+        }
+
         if (self::$refuseQuote !== null) {
             throw new ValidationException(self::$refuseQuote);
         }

@@ -114,7 +114,7 @@ class CustomerPoIntakeNotifier
             seller: $salesOrder->company,
             kind: CustomerPoIntakeNotification::QUOTE_FAILED,
             headline: $orderLinked
-                ? "The quote for {$salesOrder->order_number} was refused by the ERP"
+                ? "The quote for {$salesOrder->order_number} was not sent"
                 : "The order for {$salesOrder->order_number} was not completed",
             details: [
                 $error,
