@@ -104,6 +104,11 @@ class LiveHarnessEventsTest extends TestCase
             ['chunk_base64' => base64_encode($this->event('permission.asked'))],
             [AuthenticateRunnerMachine::HEADER => $otherToken]
         )->assertStatus(410);
+
+        $this->assertNotNull(
+            new RunnerSubscriptionService($machine)->contextFor($subscription),
+            'Found in review: the refusal also deleted the owner\'s subscription, ending its stream.'
+        );
     }
 
     public function testARunOnAMachineWhoseAgentPushesIsFollowedByTheAgent(): void

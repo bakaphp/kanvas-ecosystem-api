@@ -94,6 +94,22 @@ class ApproveHarnessCodingPlanTool extends Tool implements RequiresSystemAgent
             return $this->invalidArgs('Job ' . $job_id . ' is not a plan run, so it has no plan to approve.');
         }
 
+        if ((int) $plan->agent_id !== $this->agent->getId()) {
+            return $this->invalidArgs('Job ' . $job_id . ' is not one of your plan runs.');
+        }
+
+        // The person who asked for the work or the plan's owner, not whoever is in the conversation. Not "an admin"
+        // either: isAdmin() is about the user's own current company, not this plan's; an admin approves on the board.
+        $mayDecide = in_array($this->person->getId(), [(int) $plan->origin_users_id, (int) $plan->users_id], true);
+
+        if (! $mayDecide) {
+            return $this->denied(
+                $this->person->displayname . ' did not ask for this work, so they cannot approve it here.',
+                ['recorded' => false],
+                guidance: 'Ask the person who requested it to approve the plan.'
+            );
+        }
+
         if ($plan->status !== PlanStatusEnum::AWAITING_APPROVAL->value) {
             return $this->noop(
                 ['job_id' => $job_id, 'plan_status' => $plan->status],

@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessActivity;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
 use Kanvas\Intelligence\Agents\Events\AgentChatActivityEvent;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 
@@ -60,7 +61,7 @@ class RelayHarnessActivityAction
             (string) $conversation->uuid,
             $this->session->task_id,
             $activity->kind,
-            $activity->text,
+            SessionSecretRedactor::for($this->session)->redact((string) $activity->text),
         );
     }
 }

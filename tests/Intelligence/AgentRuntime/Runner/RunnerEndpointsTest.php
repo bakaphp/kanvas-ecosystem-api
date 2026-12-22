@@ -8,6 +8,8 @@ use App\Http\Middleware\AuthenticateRunnerMachine;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Event;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Auth\Actions\RegisterUsersAction;
+use Kanvas\Auth\DataTransferObject\RegisterInput;
 use Kanvas\Connectors\OpenCode\Concerns\ResolvesAgentMachine;
 use Kanvas\Connectors\OpenCode\Services\CodingRuntimeVersionService;
 use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
@@ -58,6 +60,39 @@ final class RunnerEndpointsTest extends TestCase
             ->assertJsonPath('machine.scope', MachineScopeEnum::COMPANY->value)
             ->assertJsonPath('machine.runtime', 'container')
             ->assertJsonPath('machine.company.id', $branch->companies_id);
+    }
+
+    /**
+     * Found in review: a valid app key held by someone else made any logged-in user an "admin key" caller, so a
+     * company machine could be enrolled into a company they do not belong to; with the key ignored, the membership
+     * check still let them in, because it waves through anyone who reads as an app owner.
+     */
+    public function testAnAppKeyThatIsNotTheCallersCannotEnrollIntoAnotherCompany(): void
+    {
+        $branch = $this->user()->getCurrentCompany()->defaultBranch;
+        $outsider = new RegisterUsersAction(RegisterInput::from([
+            'email' => 'outsider-' . fake()->unique()->uuid() . '@example.test',
+            'password' => bin2hex(random_bytes(8)),
+            'firstname' => 'Out',
+            'lastname' => 'Sider',
+        ]))->execute();
+        // Their own login token beside someone else's key, as a real client sends it. The test's pinned login is
+        // dropped so the token is what the guard reads; with no token at all, the key's holder is the caller.
+        $token = $outsider->createToken('test')->toArray()['token'];
+        auth()->forgetGuards();
+
+        $name = 'intruder-' . fake()->unique()->lexify('??????');
+
+        $this->postJson('/v1/runner/enroll', $this->machineBody($name, os: 'linux'), [
+            ...$this->appKeyHeader(),
+            AppEnums::KANVAS_APP_BRANCH_HEADER->getValue() => $branch->uuid,
+            'Authorization' => 'Bearer ' . $token,
+        ])->assertForbidden();
+
+        $this->assertFalse(
+            AgentMachine::query()->where('companies_id', $branch->companies_id)->where('host', $name . '.local')->exists(),
+            'Someone else\'s key must not put a machine into a company the caller does not belong to.'
+        );
     }
 
     public function testAdminKeyWithoutABranchIsRefused(): void

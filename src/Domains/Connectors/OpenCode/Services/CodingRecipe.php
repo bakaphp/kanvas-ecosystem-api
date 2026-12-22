@@ -12,8 +12,9 @@ use Kanvas\Intelligence\AgentRuntime\SshClient;
  * project and its services up, `test.sh` runs the tests, `allow.txt` lists the extra shell commands its
  * jobs may run (one opencode pattern per line).
  *
- * Read from the MIRROR's base branch, never the checkout: a job edits its own branch, so reading there
- * would let an agent widen its own shell. The recipe changes only through a reviewed, merged pull request.
+ * Read from the MIRROR's base branch, never the checkout, so a job's own edits never change its allow-list.
+ * The allow-list keeps an honest agent on the commands the repository expects; it is not a sandbox: `test.sh`
+ * and the allowed interpreters run code the job wrote. The machine and the git token are the boundary.
  */
 final readonly class CodingRecipe
 {

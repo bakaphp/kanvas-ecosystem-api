@@ -54,11 +54,17 @@ final readonly class ApprovedCodingPlan
         if ($plan === null
             || $plan->plan_type !== DispatchHarnessTaskAction::PLAN_TYPE
             || ! ($input[AgentTaskSession::PLAN_ONLY] ?? false)
+            || (int) $plan->agent_id !== $agent->getId()
         ) {
             throw new ValidationException('Job ' . $jobId . ' is not a plan run, so it has no plan to build from.');
         }
 
-        if ($plan->approved_by_user_id === null || $plan->approved_at === null) {
+        // Active, not only stamped: a rejection stamps the same reviewer fields and cancels the plan, and a plan
+        // already built is done. Either way there is nothing to build from.
+        if ($plan->approved_by_user_id === null
+            || $plan->approved_at === null
+            || $plan->status !== PlanStatusEnum::ACTIVE->value
+        ) {
             throw new ValidationException(
                 'The plan of job ' . $jobId . ' has not been approved by a person yet. Ask them to approve it, '
                 . 'or revise it from their feedback with another plan run.'

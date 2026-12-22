@@ -17,6 +17,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Notifications\PlanProgressNotification;
@@ -87,14 +88,14 @@ final class ChaseWaitingRunAction
         WakeAgentForPlanJob::dispatch(
             $plan,
             WakeAgentForPlanJob::REASON_RUN_WAITING,
-            sprintf(
+            SessionSecretRedactor::for($session)->redact(sprintf(
                 "Coding job %d is waiting on a %s (%s `%s`):\n\n%s",
                 $session->task_id,
                 $kind,
                 $kind,
                 $ask->id,
                 $ask->describe()
-            ),
+            )),
         );
     }
 
@@ -244,14 +245,14 @@ final class ChaseWaitingRunAction
         HarnessFactory::interrupt($this->session);
 
         $saved = $this->saveTheWork($ask);
-        $reason = sprintf(
+        $reason = $this->redacted($this->session, sprintf(
             'Nobody answered its %s for %d open minutes: %s %s Reply with the answer and the agent picks it up '
             . 'again on the same branch.',
             $ask instanceof HarnessQuestion ? 'question' : 'permission request',
             $minutes,
             $ask->describe(),
             $saved,
-        );
+        ));
 
         self::end($this->session);
         $this->session->error_message = $reason;
@@ -279,7 +280,7 @@ final class ChaseWaitingRunAction
             report($e);
         }
 
-        $result = new PushSessionAction($this->session, workInProgress: 'waiting on ' . $ask->describe())->execute();
+        $result = new PushSessionAction($this->session, workInProgress: $this->redacted($this->session, 'waiting on ' . $ask->describe()))->execute();
 
         return $result['pushed']
             ? 'Its unfinished work was pushed to branch ' . $this->session->branch . '.'

@@ -96,8 +96,11 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   `set_up_coding_repository` dispatches a setup job (plan input `setup`, `AgentTaskSession::isSetup()`) whose
   brief has the agent get the project running under the compose project `kanvas-agent-<agent>-<repo>` with no
   fixed host ports, run one suite green, and commit `setup.sh`, `test.sh`, `NOTES.md`, `allow.txt` as its
-  change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so an
-  agent cannot widen its own shell in its branch: it changes only through a merged pull request. A setup job,
+  change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so a job's
+  own edits never change its allow-list: the list changes only through a merged pull request. **The
+  allow-list is a guardrail for an honest agent, not a sandbox**: `test.sh`, `setup.sh` and allowed
+  interpreters (php, node, npm) run code the job itself wrote. The boundary is the machine and the
+  agent's git token. A setup job,
   or any job on a repository whose base branch has `.kanvas-setup/setup.sh`, gets `'*' => 'ask'` (an unlisted
   command becomes a permission request, answered or chased through P1), `CodingRecipe::SETUP_BASH_RULES` and
   the recipe's `allow.txt` lines, with `CodingRecipe::NEVER_ALLOW` (sudo, ssh/scp, curl/wget, git push,

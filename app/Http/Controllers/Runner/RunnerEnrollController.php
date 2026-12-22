@@ -11,12 +11,11 @@ use Illuminate\Http\Request;
 use Kanvas\Apps\Models\AppKey;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
-use Kanvas\Companies\Repositories\CompaniesRepository;
-use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineScopeEnum;
 use Kanvas\Intelligence\AgentRuntime\Runner\Actions\EnrollRunnerMachineAction;
 use Kanvas\Intelligence\AgentRuntime\Runner\DataTransferObject\RunnerEnrollment;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersAssociatedCompanies;
 
 /**
  * Two ways in. An admin key (`X-Kanvas-Key`) plus a branch (`X-Kanvas-Location`) enrolls a company
@@ -42,8 +41,10 @@ class RunnerEnrollController extends BaseController
         }
 
         $branch = app()->bound(CompaniesBranches::class) ? app(CompaniesBranches::class) : null;
-        // Bound only once the middleware has validated the key; the header alone proves nothing.
-        $usesAdminKey = app()->bound(AppKey::class);
+        // Bound only once the middleware has validated the key; the header alone proves nothing. A valid key is
+        // still not this user's authority unless they hold it; otherwise the request is a plain login and enrolls a
+        // personal machine in a company they belong to. No "owner" shortcut: a machine runs the company's agents.
+        $usesAdminKey = app()->bound(AppKey::class) && app(AppKey::class)->isHeldBy($user->getId());
 
         if ($usesAdminKey && $branch === null) {
             return response()->json(
@@ -54,12 +55,15 @@ class RunnerEnrollController extends BaseController
 
         $company = $branch?->company ?? $user->getCurrentCompany();
 
-        if (! $usesAdminKey) {
-            try {
-                CompaniesRepository::userMemberOfCompany($company, $user);
-            } catch (ModelNotFoundException) {
-                return response()->json(['message' => 'You are not a member of that company.'], 403);
-            }
+        // The caller's own membership row, read directly: a machine joins only a company its person belongs to.
+        $isMember = UsersAssociatedCompanies::query()
+            ->where('users_id', $user->getId())
+            ->where('companies_id', $company->getId())
+            ->where('is_deleted', 0)
+            ->exists();
+
+        if (! $usesAdminKey && ! $isMember) {
+            return response()->json(['message' => 'You are not a member of that company.'], 403);
         }
 
         $enrolled = new EnrollRunnerMachineAction(

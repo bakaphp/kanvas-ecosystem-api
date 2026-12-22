@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Actions\ProvisionCodingSessionAction;
+use Kanvas\Connectors\OpenCode\Actions\PushSessionBranchAction;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\SetCodingRepositorySecretsAction;
@@ -91,6 +92,38 @@ final class CodingRepositorySecretsTest extends TestCase
         $said = $redactor->redact('Connected with s3cret-db-pass and sk_test_abcdefgh123 in local mode.');
 
         $this->assertSame('Connected with [secret] and [secret] in local mode.', $said);
+    }
+
+    public function testTheRedactorReadsExportLinesJsonCredentialsAndKeyFiles(): void
+    {
+        $redactor = SessionSecretRedactor::fromFiles([
+            '.env' => "export API_TOKEN='tok-1234567890'\n",
+            'config/service.json' => '{"client_email": "bot@acme.iam", "private_key": "line-one\\nline-two-secret"}',
+            'config/key.pem' => "-----BEGIN KEY-----\nTWFueSBoYW5kcyBtYWtlIGxpZ2h0IHdvcms=\n-----END KEY-----",
+        ]);
+
+        $said = $redactor->redact(
+            'tok-1234567890 / bot@acme.iam / line-one\\nline-two-secret / line-one' . "\n" . 'line-two-secret'
+            . ' / TWFueSBoYW5kcyBtYWtlIGxpZ2h0IHdvcms='
+        );
+
+        $this->assertSame('[secret] / [secret] / [secret] / [secret] / [secret]', $said);
+    }
+
+    public function testAPushKeepsTheSecretFilesOutOfTheCommit(): void
+    {
+        [$run] = $this->codingJobInAConversation();
+        $run->repo_slug = self::REPO;
+        $run->saveOrFail();
+        new SetCodingRepositorySecretsAction($run->agent, self::REPO, 'config/test.env', self::ENV)->execute();
+        $push = new PushSessionBranchAction($run->refresh(), 'Change');
+
+        $stage = new ReflectionMethod($push, 'keepSecretsOutOfTheCommit')->invoke($push, '/ws');
+
+        $this->assertStringContainsString("cat-file -e HEAD:'config/test.env'", $stage);
+        $this->assertStringContainsString("restore --source=HEAD --staged -- 'config/test.env'", $stage);
+        $this->assertStringContainsString("rm --cached -q --ignore-unmatch -- 'config/test.env'", $stage);
+        $this->assertTrue(new ReflectionMethod($push, 'isKanvasArtifact')->invoke($push, 'config/test.env'));
     }
 
     public function testTheProvisionerWritesSecretsPrivateAndHidesThemFromGit(): void

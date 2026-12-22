@@ -156,6 +156,20 @@ final class MachineComputerTest extends TestCase
         $this->assertSame($this->user()->getId(), $recorded[0]['confirmed_by_users_id']);
     }
 
+    /** Found in review: a confirmation for one text must not send another. */
+    public function testAConfirmationCoversOnlyTheTextThePersonSaw(): void
+    {
+        $machine = $this->machine();
+        $type = new ComputerTypeTool($this->agent(), $this->user(), $this->noca($machine));
+
+        $type->withTurn('thread-1', 'turn-1')($machine->getId(), 'Hello team', consequence: 'sends');
+        $other = $type->withTurn('thread-1', 'turn-2')($machine->getId(), 'Something else', consequence: 'sends');
+
+        $this->assertFalse($other['executed']);
+        $this->assertSame('confirmation_required', $other['status']);
+        $this->assertSame([], $this->recorded($machine));
+    }
+
     public function testARiskyActionWithNobodyThereIsRefused(): void
     {
         $machine = $this->machine();

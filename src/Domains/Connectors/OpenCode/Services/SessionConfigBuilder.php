@@ -76,6 +76,20 @@ class SessionConfigBuilder
         'git status*' => 'allow',
         'git grep *' => 'allow',
         'git blame *' => 'allow',
+        // Last, because opencode takes the last matching rule: a reading command can still write or run
+        // another through the shell or its own options (`cat a > b`, `find -exec`, `git diff --output`).
+        '*>*' => 'deny',
+        '*|*' => 'deny',
+        '*;*' => 'deny',
+        '*&*' => 'deny',
+        '*`*' => 'deny',
+        '*$(*' => 'deny',
+        'find *-exec*' => 'deny',
+        'find *-ok*' => 'deny',
+        'find *-delete*' => 'deny',
+        'find *-fprint*' => 'deny',
+        'find *-fls*' => 'deny',
+        'git *--output*' => 'deny',
     ];
 
     /**

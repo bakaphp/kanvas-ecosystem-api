@@ -54,6 +54,18 @@ final class CodingPlanFirstTest extends TestCase
         $this->assertSame('allow', $build['bash']['php *']);
     }
 
+    public function testAPlanRunCannotWriteThroughTheShellOrAReadingCommandsOptions(): void
+    {
+        $bash = $this->permissions(planOnly: true)['bash'];
+        $rules = array_keys($bash);
+        $lastAllow = max(array_keys(array_filter(array_values($bash), fn (string $rule): bool => $rule === 'allow')));
+
+        foreach (['*>*', '*|*', '*;*', '*&*', '*`*', '*$(*', 'find *-exec*', 'find *-delete*', 'git *--output*'] as $pattern) {
+            $this->assertSame('deny', $bash[$pattern] ?? null, $pattern . ' is refused.');
+            $this->assertGreaterThan($lastAllow, array_search($pattern, $rules, true), $pattern . ' comes after every allow: the last match wins.');
+        }
+    }
+
     public function testAFinishedPlanRunIsPostedAndKeptAndWaitsForApproval(): void
     {
         Notification::fake();
@@ -108,6 +120,21 @@ final class CodingPlanFirstTest extends TestCase
         $this->assertSame(TaskStatusEnum::DONE->value, $planning->status);
         $this->assertSame($build->getId(), $planning->result['built_as_job'] ?? null);
         $this->assertSame(PlanStatusEnum::DONE->value, $planning->plan->refresh()->status, 'Found in testing: it stayed active.');
+
+        $this->expectException(ValidationException::class);
+        ApprovedCodingPlan::forJob($run->agent, $run->task_id); // Found in review: an approved plan could be built twice.
+    }
+
+    /** Found in review: a rejection stamps the same reviewer fields as an approval, so it read as approved. */
+    public function testARejectedPlanIsNeverBuilt(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+        new ApprovePlanAction($run->plan->refresh(), static::$cachedUser, approved: false, reviewOutcome: 'no')->execute();
+
+        $this->expectException(ValidationException::class);
+        ApprovedCodingPlan::forJob($run->agent, $run->task_id);
     }
 
     public function testAJobThatIsNotAPlanRunHasNoPlanToBuildFrom(): void
@@ -156,6 +183,13 @@ final class CodingPlanFirstTest extends TestCase
 
         [$build] = $this->codingJobInAConversation();
         $this->assertSame('invalid_args', $tool($build->task_id, true)['outcome'], 'A normal job has no plan to approve.');
+
+        // Found in review: anyone present in the conversation could be recorded as the approver.
+        [$another] = $this->planRun();
+        new FinalizeHarnessSessionAction($another, $this->finished(self::PLAN))->execute();
+        $bystander = new ApproveHarnessCodingPlanTool($another->agent, $this->makeAgentUser(app(Apps::class)));
+        $this->assertSame('denied', $bystander($another->task_id, true)['outcome']);
+        $this->assertSame(PlanStatusEnum::AWAITING_APPROVAL->value, $another->plan->refresh()->status);
     }
 
     public function testTheEngineerMayRecordAnApprovalOnlyWithAPersonAtTheKeyboard(): void

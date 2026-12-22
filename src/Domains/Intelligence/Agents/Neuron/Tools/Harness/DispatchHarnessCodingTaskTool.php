@@ -154,7 +154,8 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        if ($approved === null && ! $planOnly && $expectsChanges && $this->plansFirstAlways()) {
+        // Every build, run-only included: a run-only job that does change files is pushed like any other.
+        if ($approved === null && ! $planOnly && $this->plansFirstAlways()) {
             return $this->denied(
                 'This company builds only from a plan a person approved.',
                 guidance: 'Start with plan_only set to true, show the person the plan, and build with '

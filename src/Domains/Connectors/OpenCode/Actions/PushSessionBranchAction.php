@@ -12,6 +12,7 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\SshClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 
@@ -162,7 +163,40 @@ class PushSessionBranchAction
 
     private function isKanvasArtifact(string $path): bool
     {
-        return HarnessDiff::pathMatches($path, self::KANVAS_ARTIFACTS);
+        return HarnessDiff::pathMatches($path, [...self::KANVAS_ARTIFACTS, ...$this->secretPaths()]);
+    }
+
+    /**
+     * Never committed: `info/exclude` alone does not stop a path the repository already tracks, or `git add -f`.
+     *
+     * @return list<string>
+     */
+    private function secretPaths(): array
+    {
+        $agent = $this->session->agent;
+
+        return $agent !== null
+            ? array_keys(AgentCodingRepositorySecret::filesFor($agent, $this->session->repo_slug))
+            : [];
+    }
+
+    /**
+     * A tracked path is staged back to the repository's own version, an untracked one is unstaged. The checkout
+     * keeps the file either way.
+     */
+    private function keepSecretsOutOfTheCommit(string $workspace): string
+    {
+        $git = 'git -C ' . escapeshellarg($workspace);
+        $steps = [];
+
+        foreach ($this->secretPaths() as $path) {
+            $quoted = escapeshellarg($path);
+            $steps[] = '(if ' . $git . ' cat-file -e HEAD:' . $quoted . ' 2>/dev/null; then '
+                . $git . ' restore --source=HEAD --staged -- ' . $quoted . '; else '
+                . $git . ' rm --cached -q --ignore-unmatch -- ' . $quoted . '; fi)';
+        }
+
+        return $steps === [] ? '' : ' && ' . implode(' && ', $steps);
     }
 
     /**
@@ -197,7 +231,8 @@ class PushSessionBranchAction
             // HEAD for `reset` to resolve.
             'git -C ' . escapeshellarg($workspace) . ' add -A'
             . ' && git -C ' . escapeshellarg($workspace) . ' rm -r --cached -q --ignore-unmatch -- '
-            . implode(' ', array_map('escapeshellarg', self::KANVAS_ARTIFACTS)),
+            . implode(' ', array_map('escapeshellarg', self::KANVAS_ARTIFACTS))
+            . $this->keepSecretsOutOfTheCommit($workspace),
             'stage the changes'
         );
         $this->runChecked(

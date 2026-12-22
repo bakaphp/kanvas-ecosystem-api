@@ -128,7 +128,12 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
             // not to the pixels: the agent looks again before it acts, the button lands a few pixels
             // elsewhere, and a confirmation tied to the coordinates asked the person again on every turn
             // (found in testing). The token is still one use, a later turn, and minutes long.
-            $arguments = ['machine_id' => $machineId, 'consequence' => $consequence];
+            // The text or keys are part of what the person approved; a click's pixels are not (see above).
+            $arguments = [
+                'machine_id' => $machineId,
+                'consequence' => $consequence,
+                ...array_intersect_key($details, array_flip(['text', 'keys'])),
+            ];
 
             // Found in testing: the agent never has the token on the turn that confirms (see pendingToken()), so
             // it previewed again on every "yes". The person's new message is what makes it a later turn.

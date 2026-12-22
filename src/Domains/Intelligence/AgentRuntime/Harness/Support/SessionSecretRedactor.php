@@ -55,13 +55,10 @@ final readonly class SessionSecretRedactor
                     continue;
                 }
 
-                // `KEY=value` (dotenv) or a bare line (a key file); quotes around a dotenv value are not
-                // part of it.
-                $value = str_contains($line, '=') ? substr($line, strpos($line, '=') + 1) : $line;
-                $value = trim($value, " \t\"'");
-
-                if (strlen($value) >= self::MIN_LENGTH) {
-                    $values[] = $value;
+                foreach (self::valuesOf($line) as $value) {
+                    if (strlen($value) >= self::MIN_LENGTH) {
+                        $values[] = $value;
+                    }
                 }
             }
         }
@@ -70,6 +67,30 @@ final readonly class SessionSecretRedactor
         usort($values, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
 
         return new self($values);
+    }
+
+    /**
+     * `KEY=value` (dotenv, quotes not part of the value), `"key": "value"` (a JSON credential), or else the whole
+     * line (a key file). A base64 line is checked first: its `=` padding reads like an empty dotenv value.
+     *
+     * @return list<string>
+     */
+    private static function valuesOf(string $line): array
+    {
+        if (preg_match('/^[A-Za-z0-9+\/]{16,}={1,2}$/', $line) === 1) {
+            return [$line];
+        }
+
+        if (preg_match('/^(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*(.*)$/', $line, $match) === 1) {
+            return [trim($match[1], " \t\"'")];
+        }
+
+        if (preg_match_all('/"[^"]+"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $line, $matches) > 0) {
+            // Both spellings: `cat` prints the escaped one, a value read and echoed by a program the decoded one.
+            return [...$matches[1], ...array_map(stripcslashes(...), $matches[1])];
+        }
+
+        return [trim($line, " \t\"',")];
     }
 
     public function redact(string $text): string

@@ -116,7 +116,10 @@ class ProcessGithubPullRequestWebhookJob extends ProcessWebhookJob
         $review = (array) ($payload['review'] ?? []);
         $reviewer = (string) ($review['user']['login'] ?? '');
 
-        if ($reviewer === '' || $reviewer === ($pullRequest['user']['login'] ?? null)) {
+        if ($reviewer === ''
+            || $reviewer === ($pullRequest['user']['login'] ?? null)
+            || ! $this->trusted((string) ($review['author_association'] ?? ''))
+        ) {
             return null;
         }
 
@@ -144,7 +147,11 @@ class ProcessGithubPullRequestWebhookJob extends ProcessWebhookJob
         $author = (string) ($payload['comment']['user']['login'] ?? '');
 
         // Comments on plain issues arrive on the same event; only a pull request carries this key.
-        if (! isset($issue['pull_request']) || $author === '' || $author === ($issue['user']['login'] ?? null)) {
+        if (! isset($issue['pull_request'])
+            || $author === ''
+            || $author === ($issue['user']['login'] ?? null)
+            || ! $this->trusted((string) ($payload['comment']['author_association'] ?? ''))
+        ) {
             return null;
         }
 
@@ -207,6 +214,14 @@ class ProcessGithubPullRequestWebhookJob extends ProcessWebhookJob
                 ? sprintf('%s was merged by %s.', $url, $by)
                 : sprintf('%s was closed without merging by %s.', $url, $by),
         ];
+    }
+
+    /**
+     * On a public repository anyone can comment, and a comment becomes a prompt to an agent with push access.
+     */
+    private function trusted(string $association): bool
+    {
+        return in_array($association, ['OWNER', 'MEMBER', 'COLLABORATOR'], true);
     }
 
     private function quote(string $body): string

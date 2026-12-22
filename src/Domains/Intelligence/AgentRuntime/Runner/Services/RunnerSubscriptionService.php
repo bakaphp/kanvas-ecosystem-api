@@ -74,11 +74,14 @@ class RunnerSubscriptionService
     }
 
     /**
-     * Forgetting the key is what stops it: the agent's next post is refused and it closes the stream.
+     * Forgetting the key is what stops it: the agent's next post is refused and it closes the stream. Only this
+     * machine's own: a machine posting to someone else's id must not end their stream.
      */
     public function forget(string $id): void
     {
-        Redis::del($this->key($id));
+        if ($this->contextFor($id) !== null) {
+            Redis::del($this->key($id));
+        }
     }
 
     private function key(string $id): string

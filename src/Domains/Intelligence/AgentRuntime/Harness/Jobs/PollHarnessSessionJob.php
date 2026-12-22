@@ -160,7 +160,9 @@ class PollHarnessSessionJob implements ShouldQueue
             return;
         }
 
-        if ($this->stopForCost($session, $tick)) {
+        // Regular ticks only: a nudge that reaches a limit would open a second polling chain through the
+        // extension request. The next regular tick enforces it.
+        if (! $this->nudge && $this->stopForCost($session, $tick)) {
             return;
         }
 
