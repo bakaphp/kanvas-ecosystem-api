@@ -9,6 +9,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Contracts\AgentTypeHandler;
 use Kanvas\Intelligence\Agents\Contracts\ProvidesToolDependencies;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Agent\AgentInterface;
@@ -54,6 +55,9 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
 
     /** Whether the reply lands on a surface that renders `kanvas-artifact` blocks (the admin userChat). */
     public function setRendersArtifacts(bool $renders): void;
+
+    /** Answer this turn on one of the agent's other LLM configs (null = the agent's own). */
+    public function setTurnLlmConfig(?AgentLlmConfig $config): void;
 
     public function persistsTurnsToConversationStore(): bool;
 

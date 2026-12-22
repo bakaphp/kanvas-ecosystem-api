@@ -60,9 +60,10 @@ class AgentProviderService
         AgentLlmProviderEnum::XAI->value => KanvasGrok::class,
     ];
 
-    public static function resolve(Agent $agent): AIProviderInterface
+    /** `$turnConfig` answers one turn on another of the agent's configs; the agent row is never changed. */
+    public static function resolve(Agent $agent, ?AgentLlmConfig $turnConfig = null): AIProviderInterface
     {
-        $source = self::resolveSource($agent);
+        $source = self::resolveSource($agent, $turnConfig);
 
         return self::makeProvider($agent, $source);
     }
@@ -349,9 +350,9 @@ class AgentProviderService
      * The concrete model name the agent will call, following the same precedence as resolve().
      * Exposed so the chat path records the same model for usage/cost rollups.
      */
-    public static function resolveModel(Agent $agent): string
+    public static function resolveModel(Agent $agent, ?AgentLlmConfig $turnConfig = null): string
     {
-        return self::modelFrom(self::resolveSource($agent), $agent->app);
+        return self::modelFrom(self::resolveSource($agent, $turnConfig), $agent->app);
     }
 
     /**
@@ -469,9 +470,11 @@ class AgentProviderService
      * when nothing explicit is configured. Shared so the Laravel runtime falls
      * back the same way this (Neuron) service does instead of resolving to null.
      */
-    public static function resolveProviderEnum(Agent $agent): AgentLlmProviderEnum
-    {
-        return self::providerFrom(self::resolveSource($agent));
+    public static function resolveProviderEnum(
+        Agent $agent,
+        ?AgentLlmConfig $turnConfig = null
+    ): AgentLlmProviderEnum {
+        return self::providerFrom(self::resolveSource($agent, $turnConfig));
     }
 
     /**
@@ -480,11 +483,11 @@ class AgentProviderService
      *
      * @return array{provider: ?string, base_uri: ?string, key: ?string, model: ?string, parameters: array}
      */
-    private static function resolveSource(Agent $agent): array
+    private static function resolveSource(Agent $agent, ?AgentLlmConfig $turnConfig = null): array
     {
         $config = $agent->config ?? [];
 
-        $selected = self::selectedConfig($agent);
+        $selected = $turnConfig ?? self::selectedConfig($agent);
         if ($selected !== null) {
             return self::sourceFromConfig($selected);
         }
@@ -569,7 +572,13 @@ class AgentProviderService
             return null;
         }
 
-        return self::activeConfig($agent, (int) $agent->agent_llm_config_id, includeGlobal: false);
+        return self::chatConfig($agent, (int) $agent->agent_llm_config_id);
+    }
+
+    /** An active LLM config of the agent's own company: the set its chat config is picked from. */
+    public static function chatConfig(Agent $agent, int $configId): ?AgentLlmConfig
+    {
+        return self::activeConfig($agent, $configId, includeGlobal: false);
     }
 
     /**
