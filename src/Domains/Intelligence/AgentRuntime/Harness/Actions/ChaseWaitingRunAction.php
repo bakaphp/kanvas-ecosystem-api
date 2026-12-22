@@ -197,7 +197,7 @@ final class ChaseWaitingRunAction
         }
 
         $who = $this->escalationTargets($plan);
-        $body = sprintf(
+        $body = $this->redacted($this->session, sprintf(
             "⚠️ Nobody has answered this coding job for %d min. Can you decide?\n\n%s\n\n"
             . 'Job %d. Reply on this board and the agent will pass it on. Unanswered, the work is pushed to its '
             . 'branch and the job stops in %d more open minutes.',
@@ -205,7 +205,7 @@ final class ChaseWaitingRunAction
             $ask->describe(),
             $this->session->task_id,
             max(0, $this->stopMinutes() - $minutes),
-        );
+        ));
 
         $mentions = $who
             ->map(fn (Users $user): ?string => MentionHandle::forUser($user, $plan->app))

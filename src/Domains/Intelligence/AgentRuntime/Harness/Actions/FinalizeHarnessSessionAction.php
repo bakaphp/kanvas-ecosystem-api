@@ -179,7 +179,7 @@ class FinalizeHarnessSessionAction
             $plan = Str::trimToNull((string) ($this->tick?->turnReply ?? $this->tick?->lastSaid));
 
             return $plan !== null
-                ? CodingOutcome::planned($plan)
+                ? CodingOutcome::planned($this->redacted($this->session, $plan))
                 : CodingOutcome::failed($diff, 'The plan run ended without writing a plan.');
         }
 
@@ -256,7 +256,8 @@ class FinalizeHarnessSessionAction
             $handoff = trim(implode("\n", $tick->narration));
 
             if ($handoff !== '') {
-                $this->session->handoff = $handoff;
+                // It becomes the pull request's body and the repository's memories.
+                $this->session->handoff = $this->redacted($this->session, $handoff);
                 $this->session->saveOrFail();
 
                 // Distilled now, while the handoff is in hand: the session row ages out, a memory
@@ -321,13 +322,35 @@ class FinalizeHarnessSessionAction
             : [];
 
         $body = $title . "\n\n" . $detail
+            . $this->testsLine()
             . $this->fileLines('Files', $files)
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
 
-        $message = $this->announceCodingResult($plan, $title, $body);
+        $message = $this->announceCodingResult($plan, $title, $this->redacted($this->session, $body));
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
+    }
+
+    /**
+     * What the run said about the tests it ran, from its handoff. Said either way, so a pull request
+     * whose suite is red never reads as a clean finish.
+     */
+    private function testsLine(): string
+    {
+        $handoff = json_decode((string) $this->session->handoff, true);
+        $tests = is_array($handoff) && is_array($handoff['tests'] ?? null) ? $handoff['tests'] : null;
+
+        if ($tests === null || ! array_key_exists('passed', $tests)) {
+            return '';
+        }
+
+        $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
+        $command = Str::trimToNull((string) ($tests['command'] ?? ''));
+
+        return "\n\n" . ($tests['passed'] === true ? '🧪 Tests passed' : '❌ Tests failing')
+            . ($summary !== null ? ': ' . $summary : '')
+            . ($command !== null ? ' (`' . $command . '`)' : '');
     }
 
     private function costLine(): string
