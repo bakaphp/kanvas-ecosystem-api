@@ -251,6 +251,10 @@ pushes the quote through the ERP contract after.
 - **The ERP quote names the customer organization** (`ErpCatalog::pushQuote(Order, Organization)`): the ERP
   customer is the seller's client, portal or not. NetSuite reads its customer id on the organization, then on
   the portal company (`NetSuiteErpCatalog::customerIdFor()`).
+- **The customer's PO number reaches NetSuite in the quote's memo.** Its own PO # field is set only when the
+  app setting `NET_SUITE_QUOTE_SEND_PO_NUMBER` is on, off by default: a quote form that hides or locks that
+  field refuses the whole quote ("You do not have permissions to set a value for element otherrefnum"). Turn
+  it on once the account's preferred quote form shows PO # as an editable field.
 - **A refused quote** is recorded in the `customer_po_quote` custom field and retried. When the retries run out
   the owner is told, and `send_customer_po_quote` sends it again. The NetSuite push is safe to repeat: an
   already-quoted order is skipped, and the estimate's `externalId` is the order uuid, looked up before every add.
