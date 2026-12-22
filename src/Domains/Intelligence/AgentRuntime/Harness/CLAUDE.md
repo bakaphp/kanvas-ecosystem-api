@@ -86,7 +86,7 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   handoff and the diff check, and is never pushed. It ends as `CodingOutcomeEnum::PLANNED`: the run's
   last reply is the plan, kept as the task's `worker_summary`, the task WAITING, the plan
   `awaiting_approval`, and the plan posted where the work was asked. A person approves it on the board or
-  through the Engineer's `approve_nervous_system_plan` (loaded only with a person at the keyboard); the
+  through the Engineer's `approve_coding_plan` (by the plan run's job id, the id the Engineer holds; the plan record's own id is another number it never sees; built only with a person at the keyboard, who is recorded as the approver); the
   `REASON_APPROVED` wake for a coding plan (`[NS:coding_plan_approved]`, no continuation decision) has the
   Engineer dispatch with `approved_plan_of`, and `ApprovedCodingPlan` refuses a build whose plan record
   carries no approval, writes the plan into the brief and closes the planning task. Company setting

@@ -18,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Support\ApprovedCodingPlan;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ApproveHarnessCodingPlanTool;
 use Kanvas\NervousSystem\Plan\Actions\ApprovePlanAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -132,12 +133,36 @@ final class CodingPlanFirstTest extends TestCase
         $this->assertStringContainsString('approved_plan_of=' . $run->task_id, $prompt);
     }
 
+    /**
+     * Found in testing: the generic approve tool takes the plan record's id, which the Engineer never sees,
+     * so "I agree" could not be recorded. The coding tool takes the job id it already holds.
+     */
+    public function testTheEngineerRecordsThePersonsApprovalByTheJobId(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+        $tool = new ApproveHarnessCodingPlanTool($run->agent, static::$cachedUser);
+
+        $result = $tool($run->task_id, true, 'I agree, also add a footer');
+
+        $this->assertTrue($result['success']);
+        $plan = $run->plan->refresh();
+        $this->assertSame(PlanStatusEnum::ACTIVE->value, $plan->status);
+        $this->assertSame(static::$cachedUser->getId(), $plan->approved_by_user_id);
+        $this->assertSame('I agree, also add a footer', $plan->review_outcome);
+        $this->assertSame('noop', $tool($run->task_id, true)['outcome'], 'A second approval records nothing.');
+
+        [$build] = $this->codingJobInAConversation();
+        $this->assertSame('invalid_args', $tool($build->task_id, true)['outcome'], 'A normal job has no plan to approve.');
+    }
+
     public function testTheEngineerMayRecordAnApprovalOnlyWithAPersonAtTheKeyboard(): void
     {
         $agent = $this->engineer();
 
-        $this->assertContains('approve_nervous_system_plan', $this->toolNames($agent, unattended: false));
-        $this->assertNotContains('approve_nervous_system_plan', $this->toolNames($agent, unattended: true));
+        $this->assertContains('approve_coding_plan', $this->toolNames($agent, unattended: false));
+        $this->assertNotContains('approve_coding_plan', $this->toolNames($agent, unattended: true));
     }
 
     /**

@@ -457,8 +457,9 @@ class WakeAgentForPlanJob implements ShouldQueue
                 "[NS:coding_plan_approved] plan_id=%d plan_uuid=%s\n\n"
                 . 'The person approved the plan your plan run (job %d) wrote.%s Start the build now with '
                 . 'dispatch_self_hosted_coding_task: the same repository and the original request as the task, '
-                . 'and approved_plan_of=%d, which adds the approved plan to the brief. Then tell them in one line '
-                . 'that the build started from their approved plan.',
+                . 'and approved_plan_of=%d, which adds the approved plan to the brief; anything they added when '
+                . 'approving goes in the task too. Then tell them in one line that the build started from their '
+                . 'approved plan.',
                 $this->plan->id,
                 $this->plan->uuid,
                 (int) $job,

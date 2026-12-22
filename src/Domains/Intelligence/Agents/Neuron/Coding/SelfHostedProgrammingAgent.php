@@ -9,6 +9,7 @@ use Kanvas\Intelligence\Agents\Neuron\Concerns\UsesComputers;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingQuestionTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ApproveHarnessCodingPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CancelHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingSetupTool;
@@ -29,7 +30,6 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetUpHarnessCodingRepository
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
-use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ApproveNervousSystemPlanTool;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Override;
 
@@ -165,9 +165,9 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               do it, and say which you chose.
             - Feedback on a plan is a new plan_only run: the original request, the previous plan and what
               they want changed.
-            - When the person says to go ahead, record it with approve_nervous_system_plan on that job's
-              plan (their words as review_outcome). Never approve on your own, and never because nobody
-              answered. Approval wakes you to build: dispatch with approved_plan_of set to the plan run's
+            - When the person says to go ahead, record it with approve_coding_plan and the plan run's job
+              id (their words as review_outcome, including anything they added). Never approve on your own,
+              and never because nobody answered. Approval wakes you to build: dispatch with approved_plan_of set to the plan run's
               job id, the same repository and the original request.
             - During the build, a question the approved plan already answers is yours to answer; anything
               it does not settle goes to the person.
@@ -295,7 +295,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 // requestingHuman, not $this->user: on @mention surfaces the latter is the agent itself.
                 new SetHarnessCommitIdentityTool($agent, $this->requestingHuman()),
                 ...$this->computerTools($agent),
-                ...($person !== null ? [new ApproveNervousSystemPlanTool()] : []),
+                ...($person !== null ? [new ApproveHarnessCodingPlanTool($agent, $person)] : []),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON
@@ -303,7 +303,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
 
         return $person !== null ? $tools : array_values(array_filter(
             $tools,
-            static fn (object $tool): bool => ! $tool instanceof ApproveNervousSystemPlanTool
+            static fn (object $tool): bool => ! $tool instanceof ApproveHarnessCodingPlanTool
         ));
     }
 }
