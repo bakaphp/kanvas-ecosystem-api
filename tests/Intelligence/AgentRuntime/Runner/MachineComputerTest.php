@@ -57,33 +57,21 @@ final class MachineComputerTest extends TestCase
     }
 
     /**
-     * Found in testing: typing into a Mailgun form in Chrome was refused, because "the focused field" goes
-     * through macOS accessibility, which Chrome does not offer its pages by default. A point does not need it.
+     * Found in testing: typing into a Mailgun form in Chrome was refused, and the agent could only say "refused".
+     * NOCA reports why beside the result's execution, as error: {code, message}.
      */
-    public function testTextIsTypedAtAPointWhenOneIsGivenAndIntoTheFocusOtherwise(): void
-    {
-        $machine = $this->machine();
-        $noca = $this->noca($machine);
-        $computer = new MachineComputerService($machine, $noca);
-
-        $computer->screenshot();
-        $computer->type('sa.example.com', 100, 50);
-        $computer->type('more');
-
-        [$atPoint, $intoFocus] = $noca->requestsTo('/keyboard/type');
-        $this->assertSame(['space' => 'capture_px', 'x' => 200, 'y' => 100], $atPoint['body']['target']['point']);
-        $this->assertSame(['focused' => true], $intoFocus['body']['target']);
-    }
-
     public function testARefusalSaysWhyWhenNocaDoes(): void
     {
         $machine = $this->machine();
-        $noca = $this->noca($machine, actionStatus: 'refused', actionReason: 'focused element unavailable');
+        $noca = $this->noca($machine, actionStatus: 'refused', actionReason: 'The captured root does not own current focus.');
 
         $result = new ComputerTypeTool($this->agent(), $this->user(), $noca)($machine->getId(), 'Hello');
 
-        $this->assertStringContainsString('(refused): focused element unavailable', $result['error']);
-        $this->assertStringContainsString('focused element unavailable', (string) $this->recorded($machine)[0]['error']);
+        $this->assertStringContainsString(
+            '(refused): visual_focus_precondition_failed: The captured root does not own current focus.',
+            $result['error']
+        );
+        $this->assertStringContainsString('visual_focus_precondition_failed', (string) $this->recorded($machine)[0]['error']);
     }
 
     public function testAStateTooOldToActOnIsObservedAgainFirst(): void
@@ -403,7 +391,10 @@ final class MachineComputerTest extends TestCase
                 }
 
                 return ['ok' => true, 'data' => ['results' => [[
-                    'execution' => array_filter(['status' => $this->actionStatus, 'reason' => $this->actionReason]),
+                    'execution' => ['status' => $this->actionStatus],
+                    'error' => $this->actionReason !== null
+                        ? ['code' => 'visual_focus_precondition_failed', 'message' => $this->actionReason]
+                        : null,
                     'cleanup' => ['status' => $this->cleanupStatus],
                 ]]]];
             }

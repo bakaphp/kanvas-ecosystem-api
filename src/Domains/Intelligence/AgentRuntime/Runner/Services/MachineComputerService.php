@@ -101,19 +101,15 @@ class MachineComputerService
      * @return array<string, mixed>
      */
     /**
-     * At x, y when given, else into whatever has focus. Found in testing: NOCA refused "focused" typing into a
-     * web page, since Chrome does not expose its pages to macOS accessibility unless asked, so the focused
-     * field could not be resolved; a point needs no accessibility.
+     * Into whatever has focus: NOCA's typing takes only a focused or a semantic target, never a point.
      *
      * @return array<string, mixed>
      */
-    public function type(string $text, ?int $x = null, ?int $y = null): array
+    public function type(string $text): array
     {
-        $state = $this->freshState();
-
         return $this->act('/keyboard/type', [
-            'state_id' => $state['state_id'],
-            'target' => $x !== null && $y !== null ? $this->point($state, $x, $y) : ['focused' => true],
+            'state_id' => $this->freshState()['state_id'],
+            'target' => ['focused' => true],
             'text' => $text,
         ]);
     }
@@ -306,8 +302,9 @@ class MachineComputerService
     }
 
     /**
-     * NOCA's own words next to a status that is not "dispatched" (`execution.reason`, `.message`, `.error`, an
-     * error code), so a refusal says why instead of only that it happened.
+     * NOCA's own reason for an action that was not dispatched, which it reports beside the result's
+     * `execution` as `error: {code, message}` (e.g. visual_focus_precondition_failed: "The captured root does
+     * not own current focus"), so a refusal says why instead of only that it happened.
      *
      * @param array<int|string, mixed> $node
      * @return list<string>
@@ -315,18 +312,14 @@ class MachineComputerService
     private function executionReasons(array $node): array
     {
         $reasons = [];
-        $execution = is_array($node['execution'] ?? null) ? $node['execution'] : [];
+        $error = is_array($node['execution'] ?? null) && is_array($node['error'] ?? null) ? $node['error'] : [];
+        $text = trim(implode(': ', array_filter([
+            is_string($error['code'] ?? null) ? $error['code'] : null,
+            is_string($error['message'] ?? null) ? $error['message'] : null,
+        ])));
 
-        foreach (['reason', 'message', 'error', 'code', 'detail'] as $key) {
-            $value = $execution[$key] ?? null;
-
-            if (is_array($value)) {
-                $value = $value['message'] ?? $value['code'] ?? null;
-            }
-
-            if (is_string($value) && trim($value) !== '') {
-                $reasons[] = trim($value);
-            }
+        if ($text !== '') {
+            $reasons[] = $text;
         }
 
         foreach ($node as $child) {
