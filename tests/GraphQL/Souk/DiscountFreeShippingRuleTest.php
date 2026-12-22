@@ -111,6 +111,60 @@ class DiscountFreeShippingRuleTest extends TestCase
         $this->assertNull(Discount::findOrFail($id)->free_shipping_rule_id);
     }
 
+    public function testAFreeShippingCouponNeedsNoValueAndKeepsNoAmountFields(): void
+    {
+        $response = $this->createDiscountWith($this->freeShippingType(), [
+            'is_percentage' => true,
+            'max_discount_amount' => 25,
+        ]);
+
+        $discount = Discount::findOrFail($response->json('data.createDiscount.id'));
+        $this->assertEquals(0, $discount->value);
+        $this->assertFalse((bool) $discount->is_percentage);
+        $this->assertNull($discount->max_discount_amount);
+    }
+
+    public function testAnAmountDiscountStillNeedsAValue(): void
+    {
+        $type = DiscountType::firstOrCreate(['name' => 'Percentage'], ['description' => 'Percentage off']);
+
+        $response = $this->createDiscountWith($type, []);
+
+        $this->assertSame('A Percentage discount needs a value', $response->json('errors.0.message'));
+    }
+
+    public function testAFreeShippingCouponEditWithoutAValueSaves(): void
+    {
+        $id = $this->createDiscountWith($this->freeShippingType(), [])->json('data.createDiscount.id');
+
+        $this->graphQL('
+            mutation($id: ID!, $input: DiscountInput!) {
+                updateDiscount(id: $id, input: $input) { id name }
+            }
+        ', ['id' => $id, 'input' => [
+            'name' => 'Renamed coupon',
+            'description' => 'Renamed coupon',
+            'discount_type_id' => $this->freeShippingType()->getId(),
+        ]], [], $this->appKeyHeader())->assertJsonPath('data.updateDiscount.name', 'Renamed coupon');
+    }
+
+    private function createDiscountWith(DiscountType $type, array $input): TestResponse
+    {
+        $code = strtoupper(uniqid('SHIP'));
+
+        return $this->graphQL('
+            mutation($input: DiscountInput!) {
+                createDiscount(input: $input) { id }
+            }
+        ', ['input' => [
+            'name' => $code,
+            'description' => $code,
+            'discount_type_id' => $type->getId(),
+            'code' => $code,
+            ...$input,
+        ]], [], $this->appKeyHeader());
+    }
+
     private function company(): Companies
     {
         $id = $this->createDiscount($this->freeShippingType(), null)->json('data.createDiscount.id');

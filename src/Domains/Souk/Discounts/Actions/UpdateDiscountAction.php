@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Discounts\Actions;
 use Illuminate\Support\Carbon;
 use Kanvas\Souk\Discounts\DataTransferObject\DiscountData;
 use Kanvas\Souk\Discounts\Models\Discount;
+use Kanvas\Souk\Discounts\Models\DiscountType;
 
 class UpdateDiscountAction
 {
@@ -18,6 +19,8 @@ class UpdateDiscountAction
 
     public function execute(): Discount
     {
+        $this->data = $this->data->forType(DiscountType::getById($this->data->discount_type_id));
+
         new AssertDiscountFreeShippingRuleAction(
             $this->discount->app,
             $this->discount->company,

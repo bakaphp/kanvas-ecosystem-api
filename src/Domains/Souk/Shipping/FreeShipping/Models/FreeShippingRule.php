@@ -58,6 +58,16 @@ class FreeShippingRule extends BaseModel
         return $this->hasMany(FreeShippingRuleCondition::class, 'free_shipping_rules_id');
     }
 
+    public function startsAtInCompanyTimezone(): ?Carbon
+    {
+        return $this->starts_at?->setTimezone($this->company->getTimezoneOrUtc());
+    }
+
+    public function endsAtInCompanyTimezone(): ?Carbon
+    {
+        return $this->ends_at?->setTimezone($this->company->getTimezoneOrUtc());
+    }
+
     public function snapshot(): array
     {
         return [

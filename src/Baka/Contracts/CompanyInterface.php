@@ -24,4 +24,6 @@ interface CompanyInterface extends HashTableInterface
     public function groups(): BelongsToMany;
 
     public function user(): BelongsTo;
+
+    public function getTimezoneOrUtc(): string;
 }

@@ -78,6 +78,8 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   grants nothing, so a role that already exists still has to be given them, and Owner has everything);
   every write goes through `ValidateFreeShippingRuleAction`
   and throws a `ValidationException`, nothing is silently ignored. The old `shipping_free_rule` setting is gone.
+  `starts_at`/`ends_at` are wall time in the company's timezone (`getTimezoneOrUtc()`): the DTO converts them to
+  UTC for storage and the type returns them converted back, so the admin never handles an offset.
 - **Conditions.** Types: `product`, `category`, `collection` (a tag id), `region` (a Kanvas sales `Regions` id,
   the region of the cart, not a country), `country` (ISO-2 destination), `min_subtotal`, `max_subtotal`
   and `min_item_price` (each `amount` + `currency`, one per currency per type, looked up by the region currency; they
@@ -122,6 +124,7 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   `discount` conditions, never the Shipping or tax condition (`CalculateFreeShippingSubtotalAction`; `getSubTotal()` includes
   Shipping).
 - **The coupon** is a discount whose type is `Free Shipping`, with an optional `discounts.free_shipping_rule_id`.
+  It takes no `value`: `DiscountData::forType()` stores 0, no percentage and no max for that type.
   `cartDiscountCodesUpdate` adds a `-0` marker condition (attributes `free_shipping`, `free_shipping_rule_id` and
   `free_shipping_company_id`, the issuing company) instead of an amount, keeps every coupon check, and re-quotes
   shipping itself (`RequoteCartShippingForShopperAction`, the same action the cart listener runs), since cart

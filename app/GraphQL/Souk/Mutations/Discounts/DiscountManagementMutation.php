@@ -48,7 +48,7 @@ class DiscountManagementMutation
             name: $request['input']['name'],
             description: $request['input']['description'],
             discount_type_id: (int) $request['input']['discount_type_id'],
-            value: (float) $request['input']['value'],
+            value: isset($request['input']['value']) ? (float) $request['input']['value'] : null,
             is_percentage: $request['input']['is_percentage'] ?? false,
             min_order_value: isset($request['input']['min_order_value']) ? (float) $request['input']['min_order_value'] : null,
             max_discount_amount: isset($request['input']['max_discount_amount']) ? (float) $request['input']['max_discount_amount'] : null,

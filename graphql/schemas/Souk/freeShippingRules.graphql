@@ -44,8 +44,8 @@ type FreeShippingRule {
     is_active: Boolean!
     mixed_cart: FreeShippingMixedCart!
     services: [String!]!
-    starts_at: DateTime
-    ends_at: DateTime
+    starts_at: DateTime @method(name: "startsAtInCompanyTimezone")
+    ends_at: DateTime @method(name: "endsAtInCompanyTimezone")
     conditions: [FreeShippingRuleCondition!]! @hasMany(relation: "conditions")
     created_at: DateTime!
     updated_at: DateTime!
