@@ -46,7 +46,9 @@ class CalendarEventTool extends Tool
         . 'time instead of booking a second (the result says rescheduled: true, and the event is the same one). '
         . 'Pass separate_appointment=true only when the lead needs another appointment in addition to the one '
         . 'already booked. '
-        . 'Use cancel_calendar_event to cancel.';
+        . 'Use cancel_calendar_event to cancel. '
+        . 'Confirm the booking with the result\'s booked_time_spoken (the day and time in words), never a '
+        . 'weekday you worked out yourself.';
 
     #[Override]
     protected function properties(): array
@@ -349,6 +351,7 @@ class CalendarEventTool extends Tool
                 return $this->appointmentSaved([
                     'status' => 'success',
                     'lead_id' => $lead->getId(),
+                    'booked_time_spoken' => self::spokenTime($start),
                     'event' => [
                         'id' => $event->getId(),
                         'uuid' => $event->uuid,
@@ -454,6 +457,7 @@ class CalendarEventTool extends Tool
                 [
                     'status' => 'success',
                     'lead_id' => $lead->getId(),
+                    'booked_time_spoken' => self::spokenTime($start),
                     'event' => ['id' => $existing->getId(), ...$describe($existing)],
                     'message' => 'This lead is already booked for exactly this time. Nothing was added.',
                 ],
