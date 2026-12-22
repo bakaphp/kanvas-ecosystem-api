@@ -14,6 +14,7 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\Actions\RecordCallOutcomeAction;
+use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
 use Kanvas\Intelligence\Agents\Services\VoiceCallerLookupService;
 use Kanvas\Intelligence\Support\SummarySections;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
@@ -45,8 +46,10 @@ use function Sentry\captureException;
  * staffCaller()): their call is not a customer conversation, and filing it would create a contact
  * from their number. When Kanvas placed the call for a named person (`$peopleId`), the
  * call goes on that person, see VoiceCallerLookupService::resolve(). A call placed on someone's
- * request (`$requestRef`) also tells them how it went. The slug is the call's CallSid, so a re-sent
- * call saves nothing twice (and uploads no second file). A file the storage refuses is reported and
+ * request (`$requestRef`) also tells them how it went; one placed to a colleague
+ * (`request_call(user_id)`) only does that: it isn't a customer conversation, so no message is filed
+ * on anyone. The slug is the call's CallSid, so a re-sent call saves nothing twice (and uploads no
+ * second file). A file the storage refuses is reported and
  * left out: the message still saves. No Message workflow fires: these are records of a call that
  * already happened, not messages to answer.
  * Best-effort: returns a structured result; never throws.
@@ -130,12 +133,26 @@ class RecordVoiceTranscriptAction
         }
 
         $user = $company->getAiAgentUser() ?? $this->agent->user;
-        $people = VoiceCallerLookupService::resolve(
+        $resolved = VoiceCallerLookupService::resolve(
             $this->agent->app,
             $company,
             $this->phone,
-            $this->peopleId
-        ) ?? new CreateVoiceCallerPeopleAction($this->agent, $this->phone, $user)->execute();
+            $this->peopleId,
+            $this->requestRef
+        );
+        if ($resolved !== null && $this->isColleagueCall($resolved)) {
+            $this->recordOutcome($resolved, $summary);
+
+            return [
+                'status' => 'success',
+                'people_id' => $resolved->getId(),
+                'lead_id' => null,
+                'saved' => 0,
+                'reason' => 'colleague_call',
+            ];
+        }
+
+        $people = $resolved ?? new CreateVoiceCallerPeopleAction($this->agent, $this->phone, $user)->execute();
 
         $lead = LeadsRepository::getPeopleActiveLead($people);
         $saved = Message::query()
@@ -167,15 +184,7 @@ class RecordVoiceTranscriptAction
             );
         }
 
-        // A call someone requested: they hear how it went (RecordCallOutcomeAction announces it once).
-        if ($this->requestRef !== null) {
-            new RecordCallOutcomeAction(
-                people: $people,
-                requestRef: $this->requestRef,
-                outcome: $this->callOutcome($summary),
-                summary: $summary,
-            )->execute();
-        }
+        $this->recordOutcome($people, $summary);
 
         return [
             'status' => 'success',
@@ -183,6 +192,35 @@ class RecordVoiceTranscriptAction
             'lead_id' => $lead?->getId(),
             'saved' => $saved ? 0 : 1,
         ];
+    }
+
+    /**
+     * A call someone requested: they hear how it went (RecordCallOutcomeAction announces it once).
+     */
+    private function recordOutcome(People $people, ?string $summary): void
+    {
+        if ($this->requestRef === null) {
+            return;
+        }
+
+        new RecordCallOutcomeAction(
+            people: $people,
+            requestRef: $this->requestRef,
+            outcome: $this->callOutcome($summary),
+            summary: $summary,
+        )->execute();
+    }
+
+    /**
+     * A call placed on request to a colleague (its request names the team member).
+     */
+    private function isColleagueCall(People $people): bool
+    {
+        if ($this->requestRef === null) {
+            return false;
+        }
+
+        return CallRequestLog::teamMemberOf(new CallRequestLog($people)->find($this->requestRef)) !== null;
     }
 
     /**
