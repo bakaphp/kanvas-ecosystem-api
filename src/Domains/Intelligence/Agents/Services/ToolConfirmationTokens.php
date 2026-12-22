@@ -63,6 +63,19 @@ final class ToolConfirmationTokens
         return ToolConfirmationResultEnum::CONFIRMED;
     }
 
+    /**
+     * The token of the preview waiting for this exact call, for a caller that cannot expect the model to carry
+     * it: history between turns keeps the agent's words, not its tool results, so a token handed back in a
+     * result is gone by the turn that confirms. `consume()` still applies every rule (a later turn, unexpired,
+     * one use).
+     */
+    public function pendingToken(string $threadId, int $userId, string $tool, array $arguments): ?string
+    {
+        $pending = Cache::get($this->key($threadId, $userId, $tool, $arguments));
+
+        return is_array($pending) && ! $this->expired($pending) ? (string) $pending['token'] : null;
+    }
+
     private function expired(array $pending): bool
     {
         return now()->getTimestamp() - (int) $pending['issued_at'] > self::TTL_MINUTES * 60;

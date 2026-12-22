@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\RequiresTurnConfirmation;
+use Kanvas\Intelligence\Agents\Services\ToolConfirmationTokens;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
@@ -127,9 +128,22 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
             // not to the pixels: the agent looks again before it acts, the button lands a few pixels
             // elsewhere, and a confirmation tied to the coordinates asked the person again on every turn
             // (found in testing). The token is still one use, a later turn, and minutes long.
+            $arguments = ['machine_id' => $machineId, 'consequence' => $consequence];
+
+            // Found in testing: the agent never has the token on the turn that confirms (see pendingToken()), so
+            // it previewed again on every "yes". The person's new message is what makes it a later turn.
+            $confirmationToken ??= $this->hasTurnContext()
+                ? new ToolConfirmationTokens()->pendingToken(
+                    (string) $this->turnThreadId,
+                    $this->confirmingUserId(),
+                    $this->getName() . ':' . $machineId,
+                    $arguments,
+                )
+                : null;
+
             $gate = $this->requireConfirmation(
                 (string) $machineId,
-                ['machine_id' => $machineId, 'consequence' => $consequence],
+                $arguments,
                 $confirmationToken,
                 $this->summary($consequence, $details),
             );

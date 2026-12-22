@@ -50,7 +50,8 @@ trait UsesComputers
               password; ask the person to do that part.
             - A click, key or text that sends, submits, deletes, pays or publishes something: say so in its
               consequence. The person sees what you are about to do and confirms it in a new message before it
-              happens; with nobody in the conversation it is refused. Every action you take is recorded.
+              happens; with nobody in the conversation it is refused. Repeat the action only after the person
+              agreed in their reply; if they said no or something else, do not. Every action you take is recorded.
             - Apps change what you type in small ways (TextEdit capitalizes the first letter, autocorrect fixes words).
               Leave those alone unless the person asked for exact text; do not spend steps fighting them.
             - To save into a folder on a Mac, press cmd+shift+g in the Save dialog and type the folder's full path
