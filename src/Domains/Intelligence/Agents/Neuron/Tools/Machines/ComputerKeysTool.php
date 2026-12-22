@@ -34,16 +34,24 @@ class ComputerKeysTool extends MachineComputerTool
                 description: 'e.g. "enter" or "cmd+s".',
                 required: true,
             ),
+            ...$this->consequenceProperties(),
         ];
     }
 
     /**
      * @return array<string, mixed>|ToolOutput
      */
-    public function __invoke(?int $machine_id = null, ?string $keys = null): array|ToolOutput
-    {
-        return $this->onMachine(
+    public function __invoke(
+        ?int $machine_id = null,
+        ?string $keys = null,
+        ?string $consequence = null,
+        ?string $confirmation_token = null
+    ): array|ToolOutput {
+        return $this->act(
             $machine_id,
+            ['keys' => (string) $keys],
+            $consequence,
+            $confirmation_token,
             fn (MachineComputerService $computer): array => $this->ok($computer->keys((string) $keys))
         );
     }

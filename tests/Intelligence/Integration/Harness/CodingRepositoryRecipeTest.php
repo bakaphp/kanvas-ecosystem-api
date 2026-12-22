@@ -123,6 +123,9 @@ final class CodingRepositoryRecipeTest extends TestCase
         $run->handoff = '{"done":["x"],"tests":{"passed":true,"summary":"42 passed"}}';
         $this->assertSame("\n\n🧪 Tests passed: 42 passed", $this->testsLine($run));
 
+        $run->handoff = '{"done":["x"],"tests":{"passed":null,"summary":"eslint was not found"}}';
+        $this->assertSame("\n\n⚠️ Tests could not run: eslint was not found", $this->testsLine($run));
+
         $run->handoff = '{"done":["x"]}';
         $this->assertSame('', $this->testsLine($run));
     }

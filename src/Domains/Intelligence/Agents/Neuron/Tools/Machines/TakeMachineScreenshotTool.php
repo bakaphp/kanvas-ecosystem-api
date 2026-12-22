@@ -40,9 +40,17 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
 
     protected string $name = 'take_machine_screenshot';
 
-    protected ?string $description = 'Look at the screen of a computer from list_machines: returns a picture of its main '
-        . 'display. Use it to check that something you opened is showing, or when the person asks what is on '
-        . 'their screen. macOS machines only. Describe only what you can see in the picture.';
+    protected ?string $description = 'Show the PERSON the screen of a computer from list_machines: saves a picture of its '
+        . 'main display and returns a link to it. Use it when they ask to see the screen, or once at the end to '
+        . 'show a result. While you are working on the screen step by step, use computer_screenshot instead: it '
+        . 'is the one made for looking after each action. macOS machines only. Describe only what you can see.';
+
+    /**
+     * Found in testing: a browsing task looked at the screen with this tool after every step and ran out
+     * at Neuron's default of 10 per turn, uploading a file each time. The description now steers step-by-step
+     * looking to computer_screenshot; this still allows a long task that has only this tool.
+     */
+    protected ?int $maxRuns = 30;
 
     public function __construct(
         private readonly Agent $agent,

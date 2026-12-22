@@ -53,6 +53,7 @@ class ComputerClickTool extends MachineComputerTool
                 description: '1 (default), 2 or 3 clicks.',
                 required: false,
             ),
+            ...$this->consequenceProperties(),
         ];
     }
 
@@ -64,17 +65,23 @@ class ComputerClickTool extends MachineComputerTool
         ?int $x = null,
         ?int $y = null,
         ?string $button = null,
-        ?int $count = null
+        ?int $count = null,
+        ?string $consequence = null,
+        ?string $confirmation_token = null
     ): array|ToolOutput {
         if ($x === null || $y === null) {
             return $this->invalidArgs('Give x and y from the last computer_screenshot.');
         }
 
-        return $this->onMachine(
+        $button = $button === 'right' ? 'right' : 'left';
+        $count ??= 1;
+
+        return $this->act(
             $machine_id,
-            fn (MachineComputerService $computer): array => $this->ok(
-                $computer->click($x, $y, $button === 'right' ? 'right' : 'left', $count ?? 1)
-            )
+            ['x' => $x, 'y' => $y, 'button' => $button, 'count' => $count],
+            $consequence,
+            $confirmation_token,
+            fn (MachineComputerService $computer): array => $this->ok($computer->click($x, $y, $button, $count))
         );
     }
 }

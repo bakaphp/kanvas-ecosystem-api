@@ -35,6 +35,9 @@ class OpenOnMachineTool extends Tool implements RequiresSystemAgent
         . 'It opens things; it cannot click or type inside them. Take a screenshot afterwards if you need to see '
         . 'the result.';
 
+    /** Opening a page or bringing an app forward repeats in a long task; Neuron's default of 10 is too few. */
+    protected ?int $maxRuns = 30;
+
     public function __construct(
         private readonly Agent $agent,
         private readonly ?Users $personAsking = null,

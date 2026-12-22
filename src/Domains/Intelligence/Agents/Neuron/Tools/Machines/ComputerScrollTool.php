@@ -69,11 +69,14 @@ class ComputerScrollTool extends MachineComputerTool
             return $this->invalidArgs('Give x, y and a direction (up, down, left or right).');
         }
 
-        return $this->onMachine(
+        $amount ??= 3;
+
+        return $this->act(
             $machine_id,
-            fn (MachineComputerService $computer): array => $this->ok(
-                $computer->scroll($x, $y, $direction, $amount ?? 3)
-            )
+            ['x' => $x, 'y' => $y, 'direction' => $direction, 'amount' => $amount],
+            consequence: null,
+            confirmationToken: null,
+            use: fn (MachineComputerService $computer): array => $this->ok($computer->scroll($x, $y, $direction, $amount))
         );
     }
 }
