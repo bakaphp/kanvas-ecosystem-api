@@ -134,6 +134,7 @@ class TransitionOrderStateAction
             return [
                 'status' => 'success',
                 'message' => 'Order status transitioned successfully',
+                'transitioned' => $transitioned,
             ];
         } catch (Exception $e) {
             if ($processQuietly) {

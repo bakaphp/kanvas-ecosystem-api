@@ -238,6 +238,42 @@ final class CreateDhlShipmentTest extends TestCase
         $this->assertSame('dispatched', $this->statusSlugOf($order));
     }
 
+    public function testAnOrderCancelledWhileDhlRefusesTheBookingStaysCancelled(): void
+    {
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
+        Http::fake([self::DHL_HOST . '/shipments' => function () use ($order) {
+            $order->transitionToStatus($this->company->user, 'cancelled');
+
+            return Http::response(['detail' => 'Booking Pickup Failed'], 422);
+        }]);
+
+        $result = $this->runBooking($order, 'ready-for-dispatch');
+
+        $this->assertNull($result['reverted_to']);
+        $this->assertSame('cancelled', $this->statusSlugOf($order));
+    }
+
+    public function testARefusedBookingIsNotRevertedWhileAnotherRunHoldsTheBookingLock(): void
+    {
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
+        $lockKey = CreateDhlShipmentAction::LOCK_PREFIX . $order->uuid;
+        Http::fake([self::DHL_HOST . '/shipments' => function () use ($lockKey) {
+            Cache::lock($lockKey)->forceRelease();
+            Cache::lock($lockKey, 60)->get();
+
+            return Http::response(['detail' => 'Booking Pickup Failed'], 422);
+        }]);
+
+        try {
+            $result = $this->runBooking($order, 'ready-for-dispatch');
+        } finally {
+            Cache::lock($lockKey)->forceRelease();
+        }
+
+        $this->assertNull($result['reverted_to']);
+        $this->assertSame('ready-for-dispatch', $this->statusSlugOf($order));
+    }
+
     public function testABookingThatMayExistAtDhlKeepsTheOrderInReadyForDispatch(): void
     {
         $this->fakeDhl();

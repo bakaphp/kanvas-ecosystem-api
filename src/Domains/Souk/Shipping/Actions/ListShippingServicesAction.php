@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Shipping\Actions;
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
 use Kanvas\Souk\Shipping\Contracts\ShippingServiceCatalogInterface;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 use Kanvas\Souk\Shipping\Providers\ShippingProviderFactory;
 
 class ListShippingServicesAction
@@ -27,7 +28,9 @@ class ListShippingServicesAction
             }
 
             foreach ($provider->services() as $service) {
-                $services[$service->code()] ??= $service;
+                if (ShippingService::isValidCode($service->code())) {
+                    $services[$service->code()] ??= $service;
+                }
             }
         }
 
