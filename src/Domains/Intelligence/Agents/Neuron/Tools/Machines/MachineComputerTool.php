@@ -123,9 +123,13 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                 );
             }
 
+            // Bound to what the person approved (this kind of consequence, with this tool, on this machine),
+            // not to the pixels: the agent looks again before it acts, the button lands a few pixels
+            // elsewhere, and a confirmation tied to the coordinates asked the person again on every turn
+            // (found in testing). The token is still one use, a later turn, and minutes long.
             $gate = $this->requireConfirmation(
                 (string) $machineId,
-                ['machine_id' => $machineId, 'consequence' => $consequence, ...$details],
+                ['machine_id' => $machineId, 'consequence' => $consequence],
                 $confirmationToken,
                 $this->summary($consequence, $details),
             );

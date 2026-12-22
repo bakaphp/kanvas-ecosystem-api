@@ -122,10 +122,11 @@ final class MachineComputerTest extends TestCase
         $this->assertStringContainsString('click at 10, 10, which sends something', $asked['summary']);
         $this->assertSame([], $this->recorded($machine), 'Nothing happened, so nothing is recorded.');
 
+        // Looked again before acting: the same button, a few pixels away.
         $done = $click->withTurn('thread-1', 'turn-2')(
             $machine->getId(),
-            10,
-            10,
+            12,
+            9,
             consequence: 'sends',
             confirmation_token: $asked['confirmation_token'],
         );
