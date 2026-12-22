@@ -69,7 +69,9 @@ Customer item codes a person taught the intake are remembered on that Organizati
   - `send_customer_po_quote` re-sends a refused quote.
 
 No agent task is made. The mailbox's owner gets a mail (`CustomerPoIntakeNotifier`): a sales order to review,
-a PO that needs a person (unreadable, unknown client), or a quote the ERP refused.
+a PO that needs a person (unreadable, unknown client), or a quote the ERP refused. A PO that needs a person also
+lands in the owner's in-app notifications; the sender is never written to, since a rep who forwards a PO is not
+the customer.
 
 ## A PO that made no sales order waits on the inbox log
 
