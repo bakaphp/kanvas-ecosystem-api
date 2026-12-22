@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Http;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\VideoProcessingPushNotification;
 use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Filesystem\Models\Filesystem;
@@ -37,8 +38,10 @@ class VideoProcessingService
     public function __construct(
         protected Message $entity,
         protected Apps $app,
-        protected array $config = []
+        protected array $config = [],
+        protected ?GeneratedContentModerationService $moderation = null,
     ) {
+        $this->moderation ??= new GeneratedContentModerationService($this->app);
     }
 
     public function checkVideoProcessingStatus(
@@ -103,10 +106,7 @@ class VideoProcessingService
             message: html_entity_decode($result['error'] ?? 'Video processing failed', ENT_QUOTES, 'UTF-8'),
             title: 'Video processing failed',
             via: $endViaList,
-            templates: [
-                'email_template' => $params['email_template'],
-                'push_template' => $params['push_template'],
-            ],
+            templates: $this->notificationTemplates($params),
         );
 
         //send to the user profile when it fails
@@ -261,27 +261,83 @@ class VideoProcessingService
 
     protected function processCompletedVideo(string $videoUrl, string $requestId, array $params): void
     {
-        try {
-            // Download and upload video
-            $fileSystemRecord = $this->downloadAndUploadVideo($videoUrl);
+        $tempFile = null;
 
-            // Finalize processing
+        try {
+            $tempFile = $this->downloadVideo($videoUrl);
+            // Moderate before the upload: a rejected video never reaches our storage, the feed or followers.
+            $verdict = $this->moderation->checkVideoFile($tempFile);
+
+            if (! $verdict->isAllowed()) {
+                $this->rejectVideo($verdict, $params);
+
+                return;
+            }
+
+            $fileSystemRecord = $this->uploadVideo($tempFile);
             $this->finalizeProcessing($fileSystemRecord, $videoUrl, $params, $requestId);
         } catch (Exception $e) {
             report($e);
             $this->updateVideoProcessingStatus('FAILED', $e->getMessage());
+        } finally {
+            if ($tempFile !== null) {
+                @unlink($tempFile);
+            }
         }
     }
 
-    protected function downloadAndUploadVideo(string $videoUrl): Filesystem
+    protected function rejectVideo(ModerationVerdictEnum $verdict, array $params): void
     {
-        // Download the video file
-        $videoContent = SafeUrlFetcher::fetch($videoUrl);
-        $filename = 'video_' . uniqid() . '.mp4';
+        $isBlocked = $verdict->isBlocked();
+        $reason = $isBlocked
+            ? 'Video flagged as NSFW by content moderation'
+            : 'Content moderation is unavailable, the video was not published';
+        $moderationFields = $isBlocked
+            ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
+            : ['error' => true, 'error_reason' => $reason];
 
-        // Create a temporary file
+        $this->entity->message = [
+            ...$this->entity->message,
+            ...$moderationFields,
+            'video_processing_status' => $isBlocked ? 'BLOCKED' : 'FAILED',
+            'video_error' => $reason,
+        ];
+        $this->entity->is_public = 0;
+
+        if (! $isBlocked) {
+            new MessageOrderFulfillmentAction($this->entity)->execute('video', true);
+        }
+
+        $this->entity->save();
+
+        $chatResponse = $this->entity->children()->first();
+        if ($chatResponse instanceof Message) {
+            $chatResponse->message = [...$chatResponse->message, ...$moderationFields];
+            $chatResponse->save();
+        }
+
+        try {
+            $this->failedNotification([
+                'error' => $isBlocked
+                    ? 'Your video was flagged as not safe for work and was not published.'
+                    : 'We could not publish your video, please try again.',
+            ], $params);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    protected function downloadVideo(string $videoUrl): string
+    {
         $tempFile = tempnam(sys_get_temp_dir(), 'video_');
-        file_put_contents($tempFile, $videoContent);
+        file_put_contents($tempFile, SafeUrlFetcher::fetch($videoUrl));
+
+        return $tempFile;
+    }
+
+    protected function uploadVideo(string $tempFile): Filesystem
+    {
+        $filename = 'video_' . uniqid() . '.mp4';
 
         // Get the file's mime type
         $finfo = new finfo(FILEINFO_MIME_TYPE);
@@ -296,12 +352,8 @@ class VideoProcessingService
         );
 
         $filesystem = new FilesystemServices($this->entity->app);
-        $fileSystemRecord = $filesystem->upload($uploadedFile, $this->entity->user);
 
-        // Clean up temporary file
-        @unlink($tempFile);
-
-        return $fileSystemRecord;
+        return $filesystem->upload($uploadedFile, $this->entity->user);
     }
 
     protected function finalizeProcessing(
@@ -349,21 +401,22 @@ class VideoProcessingService
 
         $title = trim($title);
 
+        // A failed notification must not stop the video from reaching the user's followers.
         try {
-            // Send notification to the user
             $newMessageNotification = new VideoProcessingPushNotification(
                 user: $this->entity->user,
                 entity: $this->entity,
                 message: 'Tap to view your AI-generated video on PromptMine.',
                 title: html_entity_decode('Video is ready ' . $title, ENT_QUOTES, 'UTF-8'),
                 via: $endViaList,
-                templates: [
-                    'email_template' => $params['email_template'] ?? null,
-                    'push_template' => $params['push_template'] ?? null,
-                ],
+                templates: $this->notificationTemplates($params),
             );
             $this->entity->user->notify($newMessageNotification);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
+        try {
             $this->entity->addTag('video');
 
             $totalDelivery = new DistributeMessagesToUsersAction($this->entity, $this->entity->app)->execute();
@@ -385,6 +438,17 @@ class VideoProcessingService
             'nugget_message_id' => $createNuggetMessage->getId(),
             'processed_video_url' => $processedVideoUrl,
             'request_id' => $requestId,
+        ];
+    }
+
+    /**
+     * The video job's params never carry templates, and the notification requires a push template.
+     */
+    private function notificationTemplates(array $params): array
+    {
+        return [
+            'email_template' => $params['email_template'] ?? 'email-new-message-nugget',
+            'push_template' => $params['push_template'] ?? 'push-new-message-nugget',
         ];
     }
 

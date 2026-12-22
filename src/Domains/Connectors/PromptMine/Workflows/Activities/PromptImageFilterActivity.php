@@ -19,7 +19,9 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Connectors\PromptMine\Actions\CreateNuggetMessageAction;
 use Kanvas\Connectors\PromptMine\Actions\MessageOrderFulfillmentAction;
+use Kanvas\Connectors\PromptMine\Enums\ModerationVerdictEnum;
 use Kanvas\Connectors\PromptMine\Notifications\ImageProcessingPushNotification;
+use Kanvas\Connectors\PromptMine\Services\GeneratedContentModerationService;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Exceptions\ModelNotFoundException;
@@ -48,6 +50,7 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
     protected ?string $apiUrl = null;
     protected ?string $openaiApiUrl = null;
     protected ?Apps $app = null;
+    protected ?MessageOrderFulfillmentAction $charge = null;
     protected const int MAX_STATUS_CHECKS = 30;
     protected const int STATUS_CHECK_DELAY = 2;
     public $tries = 3;
@@ -100,8 +103,19 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
                     ]);
                 }
 
+                $inputImageUrls = $messageFiles->map(fn ($file) => $file->url)->all();
+
+                if (new GeneratedContentModerationService($this->app)->checkImageUrls($inputImageUrls)->isBlocked()) {
+                    return $this->failWorkflow([
+                        'result' => false,
+                        'message_id' => $entity->getId(),
+                        'message' => 'Input image flagged as NSFW by content moderation',
+                    ]);
+                }
+
                 // Deduct user credit based on the selected image filter
-                new MessageOrderFulfillmentAction($entity)->execute('image');
+                $this->charge = new MessageOrderFulfillmentAction($entity);
+                $this->charge->execute('image');
 
                 $fileUrl = $messageFiles->first()->url;
                 $fileSystemRecord = null;
@@ -545,8 +559,14 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         $user = Users::getById($entity->users_id);
         $user->set('images_generated', ($user->get('images_generated', 0) + 1), true);
 
-        // Create a new nugget message with the processed image
         $cdnImageUrl = $entity->app->get('cloud-cdn') . '/' . $fileSystemRecord->path;
+
+        $verdict = new GeneratedContentModerationService($this->app)->checkImageUrl($cdnImageUrl);
+        if (! $verdict->isAllowed()) {
+            return $this->rejectProcessedImage($entity, $verdict);
+        }
+
+        // Create a new nugget message with the processed image
         $createNuggetMessage = (new CreateNuggetMessageAction(
             parentMessage: $entity,
             messageData: [
@@ -628,6 +648,33 @@ class PromptImageFilterActivity extends KanvasActivity implements WorkflowActivi
         $entity->update();
 
         return $result;
+    }
+
+    protected function rejectProcessedImage(Model $entity, ModerationVerdictEnum $verdict): array
+    {
+        $isBlocked = $verdict->isBlocked();
+        $reason = $isBlocked
+            ? 'Processed image flagged as NSFW by content moderation'
+            : 'Content moderation is unavailable, the image was not published';
+
+        $entity->message = [
+            ...$entity->message,
+            ...($isBlocked
+                ? ['nsfw_flag' => true, 'nsfw_reason' => $reason]
+                : ['error' => true, 'error_reason' => $reason]),
+        ];
+        $entity->is_public = 0;
+        $entity->save();
+
+        if (! $isBlocked) {
+            $this->charge?->refundDeducted('image');
+        }
+
+        return $this->failWorkflow([
+            'result' => false,
+            'message_id' => $entity->getId(),
+            'message' => $reason,
+        ]);
     }
 
     /**

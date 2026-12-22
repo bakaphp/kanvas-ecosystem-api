@@ -27,11 +27,23 @@ class VideoCreationService
         $this->entity->setPrivate();
 
         try {
-            $orderCredit = new MessageOrderFulfillmentAction($this->entity)->execute('video');
+            $charge = new MessageOrderFulfillmentAction($this->entity);
+            $orderCredit = $charge->execute('video');
 
             // Use the ProcessVideoRequestAction for the core logic
             $processVideoAction = new ProcessVideoRequestAction($this->entity, $this->app, $this->params);
             $result = $processVideoAction->execute();
+
+            if (! ($result['result'] ?? false)) {
+                $charge->refundDeducted('video');
+
+                return [
+                    'result' => false,
+                    'nsfw_flag' => $result['nsfw_flag'] ?? false,
+                    'message_id' => $this->entity->getId(),
+                    'message' => $result['message'] ?? 'Failed to submit video processing request',
+                ];
+            }
 
             $params['video_url_key'] = isset($result['is_google_service']) && $result['is_google_service'] ? 'videoUri' : 'video_url';
             $params['videoKey'] = $result['videoKey'] ?? null;

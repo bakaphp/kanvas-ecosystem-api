@@ -266,6 +266,10 @@ jobs:
           extensions: ${{ env.extensions }}
           tools: pecl
 
+      - name: Install ffmpeg
+        if: matrix.testsuite == 'Connectors'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Get Composer Cache Directory
         id: composer-cache
         run: echo "::set-output name=dir::$(composer config cache-files-dir)"
