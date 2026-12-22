@@ -106,6 +106,11 @@ class DispatchHarnessTaskAction
          * nothing is pushed (`AgentTaskSession::isPlanOnly()`).
          */
         private readonly bool $planOnly = false,
+        /**
+         * Get the repository running and write its recipe (`set_up_coding_repository`): the session gets
+         * the wider setup shell (`AgentTaskSession::isSetup()`).
+         */
+        private readonly bool $setup = false,
     ) {
     }
 
@@ -228,6 +233,7 @@ class DispatchHarnessTaskAction
                 // Kept so a retry can hand the same references to its session.
                 'reference_slugs' => $this->referenceSlugs,
                 AgentTaskSession::PLAN_ONLY => $this->planOnly,
+                AgentTaskSession::SETUP => $this->setup,
             ]),
             // Carries where this was asked for, so the outcome is reported back into that conversation
             // rather than only onto a plan board nobody is subscribed to.

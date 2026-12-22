@@ -91,6 +91,8 @@ class SessionConfigBuilder
         private readonly array $hostTools = [],
         private readonly array $mcpServers = [],
         private readonly bool $planOnly = false,
+        private readonly ?CodingRecipe $recipe = null,
+        private readonly bool $setup = false,
     ) {
     }
 
@@ -242,6 +244,23 @@ class SessionConfigBuilder
         $bash = $this->planOnly
             ? self::PLAN_BASH_RULES
             : [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
+
+        // Setting a project up, or working on one that has a recipe, needs more than reading and the
+        // toolchain: what is listed runs, anything else asks a person instead of failing, and the never
+        // list comes last so no recipe line can reopen it.
+        if (! $this->planOnly && ($this->setup || ($this->recipe?->exists ?? false))) {
+            $bash['*'] = 'ask';
+            $bash = [...$bash, ...CodingRecipe::SETUP_BASH_RULES];
+
+            foreach ($this->recipe?->allow ?? [] as $pattern) {
+                $bash[$pattern] = 'allow';
+            }
+
+            foreach (CodingRecipe::NEVER_ALLOW as $pattern => $rule) {
+                unset($bash[$pattern]);
+                $bash[$pattern] = $rule;
+            }
+        }
 
         // A browser job's only way to hand back a file, which the deny-all would otherwise refuse.
         if (array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers)) {

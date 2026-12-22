@@ -91,6 +91,20 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   Engineer dispatch with `approved_plan_of`, and `ApprovedCodingPlan` refuses a build whose plan record
   carries no approval, writes the plan into the brief and closes the planning task. Company setting
   `coding_plan_first`: `auto` (default), `always` (a build without an approved plan is refused), `never`.
+- **A repository's recipe is `.kanvas-setup/`, never `.kanvas/`** (`CodingRecipe`). `.kanvas/` is Kanvas's
+  scratch in every checkout, hidden from git and stripped from every diff, so nothing there could be committed.
+  `set_up_coding_repository` dispatches a setup job (plan input `setup`, `AgentTaskSession::isSetup()`) whose
+  brief has the agent get the project running under the compose project `kanvas-agent-<agent>-<repo>` with no
+  fixed host ports, run one suite green, and commit `setup.sh`, `test.sh`, `NOTES.md`, `allow.txt` as its
+  change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so an
+  agent cannot widen its own shell in its branch: it changes only through a merged pull request. A setup job,
+  or any job on a repository whose base branch has `.kanvas-setup/setup.sh`, gets `'*' => 'ask'` (an unlisted
+  command becomes a permission request, answered or chased through P1), `CodingRecipe::SETUP_BASH_RULES` and
+  the recipe's `allow.txt` lines, with `CodingRecipe::NEVER_ALLOW` (sudo, ssh/scp, curl/wget, git push,
+  docker run, --privileged, rm -rf /) appended last, and allow lines matching it dropped when read. A plan run
+  ignores all of it. The agent document tells a job on such a repository to run `setup.sh` first and
+  `test.sh` before finishing; the handoff carries `tests` and the result shows "🧪 Tests passed" or
+  "❌ Tests failing" (P3).
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there

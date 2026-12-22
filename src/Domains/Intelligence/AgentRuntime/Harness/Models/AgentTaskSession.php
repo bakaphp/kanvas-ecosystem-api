@@ -79,6 +79,9 @@ class AgentTaskSession extends BaseModel
     /** The plan-input key marking a plan run (`DispatchHarnessTaskAction`). */
     public const string PLAN_ONLY = 'plan_only';
 
+    /** The plan-input key marking a repository setup job (`set_up_coding_repository`). */
+    public const string SETUP = 'setup';
+
     /** The line a factory task run ends its final reply with; without it a stopped turn is not a finish. */
     public const string RUN_FINISHED_MARKER = 'TASK COMPLETE';
 
@@ -254,6 +257,11 @@ class AgentTaskSession extends BaseModel
     public function isPlanOnly(): bool
     {
         return (bool) (((array) ($this->plan?->input ?? []))[self::PLAN_ONLY] ?? false);
+    }
+
+    public function isSetup(): bool
+    {
+        return (bool) (((array) ($this->plan?->input ?? []))[self::SETUP] ?? false);
     }
 
     public function harnessName(): HarnessEnum
