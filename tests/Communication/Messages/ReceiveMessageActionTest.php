@@ -107,6 +107,17 @@ final class ReceiveMessageActionTest extends TestCase
         $this->assertSame('whatsapp', $lead->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         $this->assertTrue($lead->isConnectedOnEngage(), 'the customer wrote in');
         $this->assertFalse($lead->isConnectedOnCrm(), 'which says nothing about the CRM');
+        $this->assertSame('whatsapp', $person->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+
+        foreach ([$lead, $person] as $entity) {
+            $this->assertSame(
+                $channel->uuid,
+                $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+                'the conversation they wrote on, never a history channel'
+            );
+            $this->assertSame($channel->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+        }
+
         $this->assertTrue(
             Channel::query()
                 ->where('slug', 'lead-channel-' . $lead->getId())
@@ -294,6 +305,57 @@ final class ReceiveMessageActionTest extends TestCase
 
         $this->assertTrue($result['automated_response_suppressed']);
         Queue::assertNotPushed(FlushMessageBurstJob::class);
+    }
+
+    public function testAStopIsStillTheConversationThePersonLastUsed(): void
+    {
+        $result = $this->receive($this->inbound('+18095550718', 'wamid.18', 'STOP'));
+
+        $channel = Channel::query()->findOrFail($result['channel_id']);
+        $lead = Message::query()->findOrFail($result['message_id'])->entity(Lead::class);
+
+        $this->assertTrue($result['automated_response_suppressed']);
+        $this->assertSame($channel->uuid, $lead->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertSame($channel->uuid, $lead->people->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+    }
+
+    /**
+     * Whichever came last names the conversation; the medium stays the one the customer wrote on,
+     * because a message of ours never moves it.
+     */
+    public function testATextOfOursAfterTheirEmailIsTheLastConversationAndLeavesTheirMedium(): void
+    {
+        $received = $this->receive($this->email('buyer@example.com', 'e-40', 'Is it still available?'));
+        $message = Message::query()->findOrFail($received['message_id']);
+        $person = $message->entity(People::class);
+        $lead = $message->entity(Lead::class);
+        $emailConversation = Channel::query()->findOrFail($received['channel_id']);
+        $this->assertSame($emailConversation->uuid, $person->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+
+        $person->contacts()->create([
+            'contacts_types_id' => ContactTypeEnum::CELLPHONE->value,
+            'value' => '+18095550740',
+            'weight' => 0,
+        ]);
+        $this->useFakeProvider();
+        $this->defaultSmsConnection();
+
+        $this->communication()->send($person, 'Yes, it is', channels: ['sms'], sync: true);
+
+        $textConversation = Channel::query()
+            ->fromApp($this->currentApp())
+            ->fromCompany($this->currentCompany())
+            ->where('slug', 'fake-18095550740')
+            ->sole();
+
+        foreach ([$person, $lead] as $entity) {
+            $this->assertSame($textConversation->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertSame(
+                $textConversation->uuid,
+                $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
+            );
+            $this->assertSame('email', $entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
+        }
     }
 
     public function testAStopWordThatCouldMeanSomethingElseIsFlaggedForReview(): void
@@ -565,8 +627,24 @@ final class ReceiveMessageActionTest extends TestCase
 
         $message = Message::query()->findOrFail($result['message_id']);
 
-        $this->assertInstanceOf(People::class, $message->entity(People::class));
+        $person = $message->entity(People::class);
+
+        $this->assertInstanceOf(People::class, $person);
         $this->assertNull($message->entity(Lead::class));
+        $this->assertSame(
+            'email',
+            $person->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value),
+            'the medium they wrote on is remembered on the person when there is no lead to keep it'
+        );
+        $this->assertSame(
+            Channel::query()->findOrFail($result['channel_id'])->uuid,
+            $person->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value),
+            'and so is the conversation'
+        );
+        $this->assertSame(
+            $person->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value),
+            $person->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
+        );
     }
 
     /**
