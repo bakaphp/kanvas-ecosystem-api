@@ -263,7 +263,8 @@ pushes the quote through the ERP contract after.
   screen shows "Sending quote…" for good, with no "Send again" (SO-19 on beta). Only a `ValidationException` is
   quoted as the error, on the screen and in the owner's mail (`reasonFor()`); anything else is
   `FAILED_ON_OUR_SIDE` and goes to the report. An order already `sent`, or
-  expecting no quote, is never marked.
+  expecting no quote, is never marked. The ERP's own refusal never replaces a `sent` quote either: two runs can
+  overlap, and the second is refused for what the first one sent.
 - **Editing the sales order's lines afterwards** (`UpdateSalesOrderAction` replaces them) drops their `match`.
   The client order then finds each variant again by SKU, and a line naming no product of the seller stops it.
 

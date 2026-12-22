@@ -88,7 +88,7 @@ class CreateClientOrderFromSalesOrderAction
         try {
             $quote = $erp->pushQuote($order, $this->customer());
         } catch (Throwable $e) {
-            $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $this->reasonFor($e)]);
+            $this->markFailed($e, [CustomerPoQuoteStatusEnum::SENT]);
 
             throw $e;
         }
@@ -101,15 +101,22 @@ class CreateClientOrderFromSalesOrderAction
     /**
      * For a failure that is not the ERP's refusal: the order could not be made, or the job ran out of tries or
      * time. Only an order still waiting for its quote is marked; one already quoted, or expecting none, is left.
-     * Checked on the locked row: another run (a retry, "Send again") may have sent the quote since this copy
-     * was read, and marking from the copy would replace the quote's number with the error.
      */
     public function recordFailure(Throwable $e): void
     {
-        $this->withRowLocked($this->salesOrder, function () use ($e): void {
-            $waiting = [CustomerPoQuoteStatusEnum::PENDING, CustomerPoQuoteStatusEnum::FAILED];
+        $this->markFailed($e, [CustomerPoQuoteStatusEnum::SENT, null]);
+    }
 
-            if (in_array($this->salesOrder->erp_quote_status, $waiting, true)) {
+    /**
+     * Checked on the locked row: another run (a retry, "Send again") may have sent the quote since this copy
+     * was read, and marking from the copy would replace the quote's number with the error.
+     *
+     * @param list<CustomerPoQuoteStatusEnum|null> $settled the statuses a failure leaves alone
+     */
+    private function markFailed(Throwable $e, array $settled): void
+    {
+        $this->withRowLocked($this->salesOrder, function () use ($e, $settled): void {
+            if (! in_array($this->salesOrder->erp_quote_status, $settled, true)) {
                 $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $this->reasonFor($e)]);
             }
         });

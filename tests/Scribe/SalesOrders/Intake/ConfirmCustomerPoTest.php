@@ -257,6 +257,27 @@ class ConfirmCustomerPoTest extends TestCase
         $this->assertCount(1, FakeErpCatalog::$quotes);
     }
 
+    public function testARefusalNeverReplacesAQuoteAnotherRunSentMeanwhile(): void
+    {
+        $black = $this->variant('4511338002490');
+        $salesOrder = $this->confirmed([[$black->barcode, 'Black', 6, '2.90', '17.40']]);
+        FakeErpCatalog::$onPush = function () use ($salesOrder): void {
+            FakeErpCatalog::$onPush = null;
+            new CreateClientOrderFromSalesOrderAction($salesOrder->fresh())->execute();
+            FakeErpCatalog::$refuseQuote = 'This record already exists';
+        };
+
+        try {
+            new CreateClientOrderFromSalesOrderAction($salesOrder)->execute();
+            $this->fail('A refused quote was taken as sent.');
+        } catch (ValidationException) {
+        }
+
+        $quote = $salesOrder->fresh()->erpQuote();
+        $this->assertSame('sent', $quote['status']);
+        $this->assertSame('EST-' . $salesOrder->order_id, $quote['number']);
+    }
+
     public function testAnOrderMadeBeforeItsLinkWasSavedIsNotMadeTwice(): void
     {
         $black = $this->variant('4511338002490');
