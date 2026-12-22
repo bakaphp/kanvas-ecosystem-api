@@ -100,11 +100,20 @@ class MachineComputerService
     /**
      * @return array<string, mixed>
      */
-    public function type(string $text): array
+    /**
+     * At x, y when given, else into whatever has focus. Found in testing: NOCA refused "focused" typing into a
+     * web page, since Chrome does not expose its pages to macOS accessibility unless asked, so the focused
+     * field could not be resolved; a point needs no accessibility.
+     *
+     * @return array<string, mixed>
+     */
+    public function type(string $text, ?int $x = null, ?int $y = null): array
     {
+        $state = $this->freshState();
+
         return $this->act('/keyboard/type', [
-            'state_id' => $this->freshState()['state_id'],
-            'target' => ['focused' => true],
+            'state_id' => $state['state_id'],
+            'target' => $x !== null && $y !== null ? $this->point($state, $x, $y) : ['focused' => true],
             'text' => $text,
         ]);
     }
@@ -284,14 +293,49 @@ class MachineComputerService
 
         if ($failed !== [] || ! in_array('dispatched', $statuses, true)) {
             $seen = implode(', ', $statuses ?: ['no result']);
+            $why = $this->executionReasons($data);
 
             throw new ValidationException(
-                'The action did not go through on ' . $this->machine->name . ' (' . $seen . '). '
+                'The action did not go through on ' . $this->machine->name . ' (' . $seen . ')'
+                . ($why !== [] ? ': ' . implode('; ', $why) : '') . '. '
                 . 'Take a new screenshot: the window may have moved, lost focus or closed.'
             );
         }
 
         return ['dispatched' => true];
+    }
+
+    /**
+     * NOCA's own words next to a status that is not "dispatched" (`execution.reason`, `.message`, `.error`, an
+     * error code), so a refusal says why instead of only that it happened.
+     *
+     * @param array<int|string, mixed> $node
+     * @return list<string>
+     */
+    private function executionReasons(array $node): array
+    {
+        $reasons = [];
+        $execution = is_array($node['execution'] ?? null) ? $node['execution'] : [];
+
+        foreach (['reason', 'message', 'error', 'code', 'detail'] as $key) {
+            $value = $execution[$key] ?? null;
+
+            if (is_array($value)) {
+                $value = $value['message'] ?? $value['code'] ?? null;
+            }
+
+            if (is_string($value) && trim($value) !== '') {
+                $reasons[] = trim($value);
+            }
+        }
+
+        foreach ($node as $child) {
+            if (is_array($child)) {
+                $reasons = [...$reasons, ...$this->executionReasons($child)];
+            }
+        }
+
+        return array_values(array_unique($reasons));
     }
 
     /**

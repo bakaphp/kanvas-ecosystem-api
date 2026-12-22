@@ -56,6 +56,36 @@ final class MachineComputerTest extends TestCase
         $this->assertCount(1, $noca->requestsTo('/screenshot/'), 'the click used the state the model saw');
     }
 
+    /**
+     * Found in testing: typing into a Mailgun form in Chrome was refused, because "the focused field" goes
+     * through macOS accessibility, which Chrome does not offer its pages by default. A point does not need it.
+     */
+    public function testTextIsTypedAtAPointWhenOneIsGivenAndIntoTheFocusOtherwise(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine);
+        $computer = new MachineComputerService($machine, $noca);
+
+        $computer->screenshot();
+        $computer->type('sa.example.com', 100, 50);
+        $computer->type('more');
+
+        [$atPoint, $intoFocus] = $noca->requestsTo('/keyboard/type');
+        $this->assertSame(['space' => 'capture_px', 'x' => 200, 'y' => 100], $atPoint['body']['target']['point']);
+        $this->assertSame(['focused' => true], $intoFocus['body']['target']);
+    }
+
+    public function testARefusalSaysWhyWhenNocaDoes(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine, actionStatus: 'refused', actionReason: 'focused element unavailable');
+
+        $result = new ComputerTypeTool($this->agent(), $this->user(), $noca)($machine->getId(), 'Hello');
+
+        $this->assertStringContainsString('(refused): focused element unavailable', $result['error']);
+        $this->assertStringContainsString('focused element unavailable', (string) $this->recorded($machine)[0]['error']);
+    }
+
     public function testAStateTooOldToActOnIsObservedAgainFirst(): void
     {
         $machine = $this->machine();
@@ -295,6 +325,7 @@ final class MachineComputerTest extends TestCase
         string $actionStatus = 'dispatched',
         string $cleanupStatus = 'completed',
         ?string $screenshotError = null,
+        ?string $actionReason = null,
     ): RunnerCommandService {
         $canvas = imagecreatetruecolor(2560, 1600);
         ob_start();
@@ -306,7 +337,8 @@ final class MachineComputerTest extends TestCase
             $jpeg,
             $actionStatus,
             $cleanupStatus,
-            $screenshotError
+            $screenshotError,
+            $actionReason
         ) extends RunnerCommandService {
             /** @var list<array{method: string, path: string, query: mixed, body: mixed}> */
             public array $requests = [];
@@ -319,6 +351,7 @@ final class MachineComputerTest extends TestCase
                 private readonly string $actionStatus,
                 private readonly string $cleanupStatus,
                 private readonly ?string $screenshotError,
+                private readonly ?string $actionReason,
             ) {
                 parent::__construct($machine);
             }
@@ -370,7 +403,7 @@ final class MachineComputerTest extends TestCase
                 }
 
                 return ['ok' => true, 'data' => ['results' => [[
-                    'execution' => ['status' => $this->actionStatus],
+                    'execution' => array_filter(['status' => $this->actionStatus, 'reason' => $this->actionReason]),
                     'cleanup' => ['status' => $this->cleanupStatus],
                 ]]]];
             }

@@ -19,8 +19,10 @@ class ComputerTypeTool extends MachineComputerTool
 
     protected string $name = 'computer_type';
 
-    protected ?string $description = 'Type text on a computer, into whatever has the keyboard focus (click the '
-        . 'field or document first). Use computer_keys for Enter, Tab or shortcuts. Never type a password or a secret.';
+    protected ?string $description = 'Type text on a computer. Give x and y of the field (from the last '
+        . 'computer_screenshot) to type there: always do that in a web page, where typing into the focus can be '
+        . 'refused. Without x and y it types into whatever has the keyboard focus. Use computer_keys for Enter, Tab '
+        . 'or shortcuts. Never type a password or a secret.';
 
     #[Override]
     protected function properties(): array
@@ -33,6 +35,18 @@ class ComputerTypeTool extends MachineComputerTool
                 description: 'The text to type.',
                 required: true,
             ),
+            new ToolProperty(
+                name: 'x',
+                type: PropertyType::INTEGER,
+                description: 'Pixels from the left of the last screenshot: the field to type into.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'y',
+                type: PropertyType::INTEGER,
+                description: 'Pixels from the top of the last screenshot: the field to type into.',
+                required: false,
+            ),
             ...$this->consequenceProperties(),
         ];
     }
@@ -44,7 +58,9 @@ class ComputerTypeTool extends MachineComputerTool
         ?int $machine_id = null,
         ?string $text = null,
         ?string $consequence = null,
-        ?string $confirmation_token = null
+        ?string $confirmation_token = null,
+        ?int $x = null,
+        ?int $y = null
     ): array|ToolOutput {
         if ($text === null || $text === '') {
             return $this->invalidArgs('Give the text to type.');
@@ -52,10 +68,10 @@ class ComputerTypeTool extends MachineComputerTool
 
         return $this->act(
             $machine_id,
-            ['text' => $text],
+            array_filter(['text' => $text, 'x' => $x, 'y' => $y], static fn (mixed $value): bool => $value !== null),
             $consequence,
             $confirmation_token,
-            fn (MachineComputerService $computer): array => $this->ok($computer->type($text))
+            fn (MachineComputerService $computer): array => $this->ok($computer->type($text, $x, $y))
         );
     }
 }
