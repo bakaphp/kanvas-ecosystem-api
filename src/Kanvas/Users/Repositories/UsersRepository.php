@@ -306,6 +306,22 @@ class UsersRepository
         AppInterface $app,
         array $phoneDigits
     ): Builder {
+        return self::getActiveCompanyAppUsers($company, $app)
+            ->where(function (Builder $query) use ($phoneDigits) {
+                foreach ($phoneDigits as $digits) {
+                    $query->orWhereRaw("REGEXP_REPLACE(cell_phone_number, '[^0-9]', '') = ?", [$digits])
+                        ->orWhereRaw("REGEXP_REPLACE(phone_number, '[^0-9]', '') = ?", [$digits]);
+                }
+            });
+    }
+
+    /**
+     * Every active member of the company in the app (active, not banned, not deleted), the same
+     * membership the staff caller check uses. Membership is read first and on its own, for the
+     * reason given on getActiveCompanyAppUsersByPhone().
+     */
+    public static function getActiveCompanyAppUsers(CompanyInterface $company, AppInterface $app): Builder
+    {
         $memberIds = self::activeMembership(UsersAssociatedApps::query(), 'users_associated_apps')
             ->where('apps_id', $app->getId())
             ->where('companies_id', $company->getId())
@@ -314,12 +330,6 @@ class UsersRepository
 
         return Users::query()
             ->whereKey($memberIds)
-            ->where(function (Builder $query) use ($phoneDigits) {
-                foreach ($phoneDigits as $digits) {
-                    $query->orWhereRaw("REGEXP_REPLACE(cell_phone_number, '[^0-9]', '') = ?", [$digits])
-                        ->orWhereRaw("REGEXP_REPLACE(phone_number, '[^0-9]', '') = ?", [$digits]);
-                }
-            })
             ->notDeleted();
     }
 

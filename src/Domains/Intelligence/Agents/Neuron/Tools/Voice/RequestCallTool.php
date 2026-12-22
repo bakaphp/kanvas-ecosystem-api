@@ -34,11 +34,14 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
 
     protected string $name = 'request_call';
 
-    protected ?string $description = 'Has a voice agent phone a contact for the person you are talking to, '
-        . 'for any reason ("call María back about her quote", "call Acme about invoice 1042"). Find the '
-        . 'contact first and pass its people_id. The first call never dials: it returns who would be called, '
-        . 'from which number, by which agent, or why not. Read that back, and only after a clear yes call '
-        . 'again with confirmed: true.';
+    // One sentence per tool named: the voice spec drops a sentence that names a tool the agent lacks.
+    protected ?string $description = 'Has a voice agent phone someone for the person you are talking to, '
+        . 'for any reason ("call María back about her quote", "call Acme about invoice 1042"). '
+        . 'Pass the people_id of a contact from a contact search. '
+        . 'For a colleague, pass the user_id from find_team_member instead. '
+        . 'Call it right away, without confirmed, and don\'t ask the person before calling it: it dials nothing '
+        . 'and returns who would be called, from which number, by which agent, or why not. That preview is the '
+        . 'only confirmation question: read it back once, and pass confirmed: true only after they say yes to it.';
 
     /**
      * @return array<int, ToolProperty>
@@ -58,7 +61,15 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
                 name: 'people_id',
                 type: PropertyType::INTEGER,
                 description: 'The contact to call, from a contact search result; never guess or make one up. '
-                    . 'Optional only for a call about a record (subject): then its contacts are offered.',
+                    . 'Leave it out when calling a colleague by user_id, or for a call about a record (subject): '
+                    . 'then its contacts are offered.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'user_id',
+                type: PropertyType::INTEGER,
+                description: 'The colleague to call, from a team member search; never guess one. '
+                    . 'Use it instead of people_id: their profile phone is called.',
                 required: false,
             ),
             new ToolProperty(
@@ -83,7 +94,8 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
             new ToolProperty(
                 name: 'confirmed',
                 type: PropertyType::BOOLEAN,
-                description: 'true only after the person confirmed the preview. Without it nothing is dialed.',
+                description: 'Leave it out the first time. true only after the person said yes to the preview. '
+                    . 'Without it nothing is dialed.',
                 required: false,
             ),
         ];
@@ -99,6 +111,7 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
         ?string $subject_type = null,
         ?int $subject_id = null,
         ?bool $confirmed = null,
+        ?int $user_id = null,
     ): array {
         if (! $this->hasTenantContext()) {
             return $this->tenantContextMissingError('call request');
@@ -135,6 +148,7 @@ class RequestCallTool extends Tool implements RequiresPersonPresent
             agentId: $agent_id,
             subject: $subject,
             confirmed: $confirmed === true,
+            userId: $user_id,
         ))->execute();
     }
 }
