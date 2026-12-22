@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Souk;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Kanvas\AccessControlList\Enums\RolesEnums;
@@ -82,7 +83,7 @@ class FreeShippingRuleCrudTest extends TestCase
         $this->assertSame('Spring', $rule['name']);
         $this->assertTrue($rule['is_active']);
         $this->assertSame('PRORATED', $rule['mixed_cart']);
-        $this->assertSame(['cheapest', 'dhl:n'], $rule['services']);
+        $this->assertSame(['cheapest', 'dhl:N'], $rule['services']);
         $this->assertCount(6, $conditions);
         $this->assertSame('IN', $conditions['PRODUCT']['operator']);
         $this->assertSame($productId, (int) $conditions['PRODUCT']['target']['id']);
@@ -388,6 +389,67 @@ class FreeShippingRuleCrudTest extends TestCase
         $stored = FreeShippingRule::findOrFail($created['id']);
         $this->assertSame('Renamed elsewhere', $stored->name);
         $this->assertFalse($stored->is_active);
+    }
+
+    public function testTheWindowIsReadAndShownInTheCompanyTimezone(): void
+    {
+        $this->company->timezone = 'America/Santo_Domingo';
+        $this->company->saveQuietly();
+
+        $created = $this->graphQLData($this->createRule([
+            'name' => 'Local window',
+            'starts_at' => '2027-01-01 00:00:00',
+            'ends_at' => '2027-01-31 23:59:00',
+        ]), 'createFreeShippingRule');
+        $stored = FreeShippingRule::findOrFail($created['id']);
+
+        $this->assertSame('2027-01-01 00:00:00', $created['starts_at']);
+        $this->assertSame('2027-01-31 23:59:00', $created['ends_at']);
+        $this->assertSame('2027-01-01 04:00:00', $stored->starts_at->utc()->toDateTimeString());
+        $this->assertSame('2027-02-01 03:59:00', $stored->ends_at->utc()->toDateTimeString());
+
+        try {
+            Carbon::setTestNow('2027-02-01 02:00:00');
+            $this->assertCount(1, FreeShippingRulesRepository::forCompany($this->apps, $this->company));
+
+            Carbon::setTestNow('2027-02-01 04:30:00');
+            $this->assertCount(0, FreeShippingRulesRepository::forCompany($this->apps, $this->company));
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
+    public function testAnUpdatedEndIsReadInTheCompanyTimezone(): void
+    {
+        $this->company->timezone = 'America/Santo_Domingo';
+        $this->company->saveQuietly();
+        $created = $this->graphQLData($this->createRule(['name' => 'Moved end']), 'createFreeShippingRule');
+
+        $updated = $this->graphQLData(
+            $this->updateRule($created['id'], ['ends_at' => '2027-03-15 18:30:00']),
+            'updateFreeShippingRule'
+        );
+
+        $this->assertSame('2027-03-15 18:30:00', $updated['ends_at']);
+        $this->assertSame(
+            '2027-03-15 22:30:00',
+            FreeShippingRule::findOrFail($created['id'])->ends_at->utc()->toDateTimeString()
+        );
+    }
+
+    public function testAServiceKeepsTheCatalogCaseAndStillMatchesTheQuote(): void
+    {
+        $created = $this->graphQLData(
+            $this->createRule(['name' => 'Express', 'services' => ['dhl:P', 'DHL:p', 'Cheapest', 'inposdom:ems']]),
+            'createFreeShippingRule'
+        );
+
+        $rule = FreeShippingRulesRepository::forCompany($this->apps, $this->company)[0];
+
+        $this->assertSame(['dhl:P', 'cheapest', 'inposdom:ems'], $created['services']);
+        $this->assertTrue($rule->coversService('dhl', 'P'));
+        $this->assertTrue($rule->coversService('INPOSDOM', 'EMS'));
+        $this->assertTrue($rule->wantsCheapestOnly());
     }
 
     public function testTheNotInOperatorIsRefusedOnSave(): void
