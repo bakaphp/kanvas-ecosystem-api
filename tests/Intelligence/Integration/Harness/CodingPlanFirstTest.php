@@ -286,8 +286,9 @@ final class CodingPlanFirstTest extends TestCase
      */
     private function toolNames(Agent $agent, bool $unattended): array
     {
+        // A person of its own: CI's test user is the company's AI user, which never counts as a person present.
         $handler = new SelfHostedProgrammingAgent();
-        $handler->setConfiguration($agent, user: static::$cachedUser);
+        $handler->setConfiguration($agent, user: $this->makeAgentUser(app(Apps::class)));
         $handler->setUnattendedTurn($unattended);
 
         $tools = new ReflectionMethod($handler, 'tools')->invoke($handler);
