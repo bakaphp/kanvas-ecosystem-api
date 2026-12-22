@@ -121,10 +121,24 @@ After the contact:
    back to the start. A stage the workspace does not have is skipped (`lifecycle: null` in the run's
    result), not a failed push.
 3. **Tags**, the lead's.
-4. **Notes as comments.** The lead's description once, then the notes-channel messages not sent yet
+4. **Notes as comments.** The lead's description once (with none, its `message` custom field: a
+   website form posted to a receiver with no template leaves its text there), then the notes-channel
+   messages not sent yet
    (the latest 10, 1000 characters a comment, at most 3 comments a note; a longer note is cut and ends in
    `PushLeadAction::TRUNCATION_MARKER`). `RESPONDIO_LAST_PUSHED_NOTE_ID` on the lead is the id
    of the last one sent, which is what stops a retry or a second push from posting them again.
+5. **First message, only when the rule asks.** The inbox orders conversations by their last
+   **message**, and a comment is not one: a pushed contact with no message sits under every other
+   conversation in "Newest" (checked in a live workspace). With the rule's `first_message_channel_id`
+   param (the id of one of the workspace's email channels; left empty it is off), the lead's
+   `guild_first_message` is emailed through Respond.io once; `RESPONDIO_FIRST_MESSAGE_ID` on the lead
+   is the guard. That message is written by the first-message workflow step, so the push has to run
+   after it: before it the result says `first_message: "not_written_yet"` and a later push sends it.
+   That step writes the message only for a channel with a stage template and sends on every channel
+   it writes for; it has no "write, do not send" for one channel (`disable_sending` stops them all).
+   So with its email template the customer gets the greeting twice, and without it the stored
+   message is the SMS one: a lead with no cell phone then has none and stays `not_written_yet`.
+   A WhatsApp first message would need an approved template and is not built.
 
 A comment we post comes back as `comment.created`. Ours start with `PushLeadAction::COMMENT_PREFIX`,
 and `ProcessCommentAction` drops those; notes that Respond.io filed (any `respondio-*` verb: its
