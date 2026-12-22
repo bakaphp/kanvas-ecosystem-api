@@ -5,7 +5,8 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Workflows;
 
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
@@ -15,8 +16,8 @@ use Kanvas\Workflow\KanvasActivity;
 
 #[WorkflowAction(
     name: 'Save Lead Preferred Channel',
-    description: 'Records which channel a lead actually replied on, so later outreach uses the one they use. '
-        . 'Writes to the lead only; sends nothing.',
+    description: 'Records which channel a customer actually replied on, so later outreach uses the one they use. '
+        . 'Writes to the lead and its person, or to the person alone when the message has no lead; sends nothing.',
 )]
 class SaveLeadPreferredChannelActivity extends KanvasActivity
 {
@@ -70,22 +71,30 @@ class SaveLeadPreferredChannelActivity extends KanvasActivity
             app: $app,
             integration: IntegrationsEnum::INTERNAL,
             integrationOperation: function () use ($message, $channel) {
-                $messageEntity = $message->entity(Lead::class);
+                $messageEntity = $message->preferredEntity(Lead::class, People::class);
 
-                if (! $messageEntity instanceof Lead) {
+                if (! $messageEntity instanceof Lead && ! $messageEntity instanceof People) {
                     return $this->failWorkflow([
-                        'message' => 'Message entity is not a Lead',
+                        'message' => 'Message entity is not a Lead or a People',
                         'entity' => null,
                     ]);
                 }
 
-                $messageEntity->set(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value, $channel->uuid);
-                $messageEntity->set(ConfigurationEnum::LAST_CHANNEL_USED->value, $channel->uuid);
+                if (! ChannelPreferenceService::isCustomerConversation($channel)) {
+                    return $this->skipWorkflow('Channel is not a customer conversation');
+                }
+
+                if (! new ChannelPreferenceService($messageEntity)->rememberChannelUsed($channel)) {
+                    return $this->skipWorkflow('Another write held the person: their preference was not saved');
+                }
 
                 return [
                     'success' => true,
                     'message' => 'Preferred channel saved successfully',
-                    'lead_id' => $messageEntity->getId(),
+                    'lead_id' => $messageEntity instanceof Lead ? $messageEntity->getId() : null,
+                    'people_id' => $messageEntity instanceof People
+                        ? $messageEntity->getId()
+                        : $messageEntity->people_id,
                     'channel_uuid' => $channel->uuid,
                 ];
             },

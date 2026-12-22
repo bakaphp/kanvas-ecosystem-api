@@ -14,6 +14,7 @@ use Kanvas\Connectors\WaSender\Services\ConversationChannelService;
 use Kanvas\Guild\Customers\Actions\Communication\ProcessInboundConsentAction;
 use Kanvas\Guild\Customers\DataTransferObject\ConsentOutcome;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Actions\Communication\OpenLeadFromConversationAction;
 use Kanvas\Guild\Leads\Actions\Communication\SendOptOutConfirmationAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
@@ -114,6 +115,7 @@ class CreateLeadMessageAction
         $channel->addMessage($message);
 
         if ($isFromMe === false) {
+            new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'whatsapp');
             new NotifyLeadStakeholdersService($lead)->onCustomerEngagement($message);
         }
 
@@ -266,7 +268,7 @@ class CreateLeadMessageAction
         $lead = $this->createLeadFromPeople($people);
 
         if (! $this->inbound->isFromMe) {
-            $lead->set(LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, 'whatsapp');
+            new ChannelPreferenceService($lead)->rememberMedium('whatsapp');
             $lead->set(LeadsEnumsConfigurationEnum::IS_ENGAGEMENT->value, true);
 
             return [$lead, false];

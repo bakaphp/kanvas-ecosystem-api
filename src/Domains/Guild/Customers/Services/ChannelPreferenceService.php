@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Guild\Customers\Services;
+
+use Baka\Support\Str;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
+
+/**
+ * Where a customer is reached is the person's first and their lead's second: a conversation is held
+ * with the person, so what is remembered lands on the person and on the lead it concerns.
+ *
+ * Two kinds of writer. A message that was really exchanged (`remember*`) is the latest word and
+ * overwrites both. A default or a guess (`suggest*`: a new lead's default channel, a medium read
+ * off the contacts a CRM sent) is written on its lead as always and fills the person only where
+ * they have nothing yet, so it never replaces what a real message said.
+ */
+class ChannelPreferenceService
+{
+    /**
+     * @var list<string> slugs of the channels that are a record's history or its assistant, never a conversation
+     */
+    protected const array NOT_A_CONVERSATION = ['lead-channel-', 'people-channel-', 'ai-assist-'];
+
+    /**
+     * Two deliveries of one send (a text and an email) finish together and each writes several
+     * keys: held for the few writes only, and never waited on for long.
+     */
+    protected const int LOCK_SECONDS = 10;
+    protected const int LOCK_WAIT_SECONDS = 1;
+
+    protected ?Lead $lead;
+    protected ?People $people;
+
+    /**
+     * @param Lead|People $entity a lead stands for its person too
+     * @param Lead|null $about for a person, the lead the message is about; without one, or with one
+     *                         that is not theirs, their active lead
+     */
+    public function __construct(Lead|People $entity, ?Lead $about = null)
+    {
+        if ($entity instanceof Lead) {
+            $this->lead = $entity;
+            $this->people = $entity->people;
+
+            return;
+        }
+
+        $this->people = $entity;
+        $this->lead = $about !== null && (int) $about->people_id === (int) $entity->getId()
+            ? $about
+            : LeadsRepository::getPeopleActiveLead($entity);
+    }
+
+    /**
+     * The conversation a message is in, among the channels it is attached to: a lead's message is
+     * also on its lead's and its person's history.
+     */
+    public static function conversationOf(Message $message): ?Channel
+    {
+        return $message->channels()
+            ->get()
+            ->first(fn (Channel $channel): bool => self::isCustomerConversation($channel));
+    }
+
+    /**
+     * Notes, AI Assist and a record's default channel are staff's, and a record's history channels
+     * only mirror what a conversation already holds: none is a place the customer was reached on.
+     */
+    public static function isCustomerConversation(Channel $channel): bool
+    {
+        return ! $channel->is_deleted
+            && ! $channel->isDefaultChannel()
+            && ! $channel->isInternalChannel()
+            && ! Str::startsWith((string) $channel->slug, self::NOT_A_CONVERSATION);
+    }
+
+    /**
+     * @param string $medium sms, email or whatsapp
+     */
+    public function rememberMedium(string $medium): bool
+    {
+        return $this->remember([ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value => $medium]);
+    }
+
+    /**
+     * @return bool false when the channel is not a customer conversation, or the person was busy
+     */
+    public function rememberPreferredChannel(Channel $channel): bool
+    {
+        return self::isCustomerConversation($channel)
+            && $this->remember([ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid]);
+    }
+
+    /**
+     * A message to or from the customer just went through this conversation.
+     *
+     * @param string|null $medium sms, email or whatsapp, when the customer wrote on it; a message of
+     *                            ours leaves the medium alone, because the medium is what an agent
+     *                            reads to pick its channel and an import reads as "already started"
+     *
+     * @return bool false when the channel is not a customer conversation, or the person was busy
+     */
+    public function rememberChannelUsed(Channel $channel, ?string $medium = null): bool
+    {
+        return self::isCustomerConversation($channel)
+            && $this->remember(array_filter([
+                ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value => $medium,
+                ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid,
+                ConfigurationEnum::LAST_CHANNEL_USED->value => $channel->uuid,
+            ]));
+    }
+
+    /**
+     * @param string $medium sms, email or whatsapp
+     */
+    public function suggestMedium(string $medium): bool
+    {
+        return $this->remember(
+            [ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value => $medium],
+            onlyWherePersonHasNone: true
+        );
+    }
+
+    public function suggestPreferredChannel(Channel $channel): bool
+    {
+        return self::isCustomerConversation($channel)
+            && $this->remember(
+                [ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value => $channel->uuid],
+                onlyWherePersonHasNone: true
+            );
+    }
+
+    /**
+     * The person first: an import reads the medium on the lead as "already started", so the lead
+     * is written last and a write that fails halfway is done again on the retry.
+     *
+     * Only the person's write waits its turn, and gives up rather than hold a send: the lead's is
+     * always made, because that marker is what keeps a pull from starting the lead a second time.
+     *
+     * @param array<string, string> $preferences
+     *
+     * @return bool false when another write held the person and theirs was skipped
+     */
+    protected function remember(array $preferences, bool $onlyWherePersonHasNone = false): bool
+    {
+        $wroteOnPeople = $this->people === null
+            || $this->rememberOnPeople($this->people, $preferences, $onlyWherePersonHasNone);
+
+        if ($this->lead !== null) {
+            $this->writeOn($this->lead, $preferences);
+        }
+
+        return $wroteOnPeople;
+    }
+
+    /**
+     * @param array<string, string> $preferences
+     */
+    protected function rememberOnPeople(People $people, array $preferences, bool $onlyWhereTheyHaveNone): bool
+    {
+        $write = function () use ($people, $preferences, $onlyWhereTheyHaveNone): void {
+            $this->writeOn(
+                $people,
+                $onlyWhereTheyHaveNone
+                    ? array_filter(
+                        $preferences,
+                        fn (string $key): bool => $people->get($key) === null,
+                        ARRAY_FILTER_USE_KEY
+                    )
+                    : $preferences
+            );
+        };
+
+        try {
+            Cache::lock('guild:channel-preference:people-' . $people->getId(), self::LOCK_SECONDS)
+                ->block(self::LOCK_WAIT_SECONDS, $write);
+        } catch (LockTimeoutException) {
+            Log::info('Channel preference not saved on the person: another write held it', [
+                'people_id' => $people->getId(),
+                'lead_id' => $this->lead?->getId(),
+                'keys' => array_keys($preferences),
+            ]);
+
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
+     * set() is a Redis write plus custom-field upserts, and the inbound pipeline calls this on
+     * every message for the life of the conversation: only a value that changed is written.
+     *
+     * @param array<string, string> $preferences
+     */
+    protected function writeOn(Lead|People $entity, array $preferences): void
+    {
+        foreach ($preferences as $key => $value) {
+            if ($entity->get($key) !== $value) {
+                $entity->set($key, $value);
+            }
+        }
+    }
+}

@@ -23,6 +23,7 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum as EnumsCustomFieldEnum;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -319,10 +320,7 @@ class SendDelayMessageCommand extends Command
             ->first();
 
         if ($existingChannel) {
-            $lead->set(
-                LeadsEnumsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value,
-                $existingChannel->uuid
-            );
+            new ChannelPreferenceService($lead)->rememberChannelUsed($existingChannel);
         }
     }
 

@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Triggers\Actions\ApplyLeadClosingStatusAction;
@@ -101,7 +102,7 @@ class ImportLeadAction
         };
 
         if ($channel !== null) {
-            $lead->set(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $channel);
+            new ChannelPreferenceService($lead)->suggestMedium($channel);
         }
 
         $lead->fireWorkflow(
