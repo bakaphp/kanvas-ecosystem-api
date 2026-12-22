@@ -5,10 +5,14 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Souk;
 
 use Illuminate\Testing\TestResponse;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Locations\Models\Countries;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
+use Kanvas\Souk\Shipping\Actions\RequoteCartShippingAction;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
+use Kanvas\Souk\Wallet\Enums\ConfigurationEnum as WalletConfigurationEnum;
 use Wearepixel\Cart\CartCondition;
 
 class OrderProviderShippingTest extends ShippingOrderBase
@@ -77,6 +81,78 @@ class OrderProviderShippingTest extends ShippingOrderBase
         $this->assertNotEquals($staleAmount, $freshAmount);
         $this->assertEquals($freshAmount, (float) $order->shipping_price_net_amount);
         $this->assertEquals($freshAmount, $order->metadata['shipping']['quoted_amount']);
+    }
+
+    public function testShippingIsRepricedForTheCheckoutAddress(): void
+    {
+        $spain = Countries::firstOrCreate(['code' => 'es'], ['name' => 'Spain']);
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote()->assertSuccessful();
+        $quotedAmount = (float) ltrim($this->cartShipping()['value'], '+');
+        $checkoutAmount = $this->shippingQuotes('ES')['ems']['amount'];
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart(address: ['country' => $spain->name]));
+
+        $this->assertNotEquals($quotedAmount, $checkoutAmount);
+        $this->assertEquals($checkoutAmount, (float) $order->shipping_price_net_amount);
+        $this->assertEquals($checkoutAmount, $order->metadata['shipping']['quoted_amount']);
+    }
+
+    public function testOrderCreationFailsWhenTheServiceDoesNotServeTheCheckoutAddress(): void
+    {
+        $unserved = Countries::firstOrCreate(['code' => 'va'], ['name' => 'Vatican City']);
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote()->assertSuccessful();
+
+        $response = $this->placeOrderFromCart(address: ['country' => $unserved->name]);
+
+        $this->assertSame(RequoteCartShippingAction::UNAVAILABLE_MESSAGE, $response->json('errors.0.message'));
+        $this->assertSame(0, OrderItem::query()->where('variant_id', $this->variantId)->count());
+    }
+
+    public function testWalletCheckoutChecksTheBalanceAgainstTheRepricedShipping(): void
+    {
+        $spain = Countries::firstOrCreate(['code' => 'es'], ['name' => 'Spain']);
+        $walletCompany = Companies::factory()->create();
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote()->assertSuccessful();
+        $quotedTotal = (float) $this->graphQL('query { cart { total } }', [], [], $this->cartHeaders())->json('data.cart.total');
+        $walletCompany->createAppWallet($this->apps, ['name' => WalletConfigurationEnum::WALLET_DEFAULT_NAME->value])
+            ->depositFloat($quotedTotal);
+
+        $response = $this->graphQL('
+            mutation createOrderFromWalletCart($input: OrderCartInput!) {
+                createOrderFromWalletCart(input: $input) {
+                    order {
+                        id
+                    }
+                }
+            }
+        ', [
+            'input' => [
+                'cartId' => 0,
+                'customer' => ['email' => fake()->email()],
+                'shipping_address' => [
+                    'address' => fake()->address(),
+                    'country' => $spain->name,
+                ],
+                'metadata' => ['user_company_id' => $walletCompany->getId()],
+            ],
+        ], [], $this->cartHeaders());
+
+        $this->assertStringContainsString('Insufficient wallet balance', (string) $response->json('errors.0.message'));
+        $this->assertSame(0, OrderItem::query()->where('variant_id', $this->variantId)->count());
+    }
+
+    public function testOrderWithoutShippingAddressKeepsTheQuotedDestination(): void
+    {
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote()->assertSuccessful();
+        $quotedAmount = (float) ltrim($this->cartShipping()['value'], '+');
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart(address: null));
+
+        $this->assertEquals($quotedAmount, (float) $order->shipping_price_net_amount);
     }
 
     public function testUnsupportedServiceFailsOrderCreation(): void

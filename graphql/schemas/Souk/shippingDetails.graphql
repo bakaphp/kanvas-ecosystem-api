@@ -1,0 +1,67 @@
+enum OrderShippingStatus {
+    PENDING @enum(value: "pending")
+    BOOKED @enum(value: "booked")
+    IN_TRANSIT @enum(value: "in_transit")
+    OUT_FOR_DELIVERY @enum(value: "out_for_delivery")
+    DELIVERED @enum(value: "delivered")
+    EXCEPTION @enum(value: "exception")
+    RETURNED @enum(value: "returned")
+    CANCELLED @enum(value: "cancelled")
+}
+
+type OrderShippingEvent {
+    id: ID!
+    status: OrderShippingStatus!
+    raw_code: String
+    description: String
+    location: String
+    occurred_at: DateTime!
+}
+
+type OrderShippingDetail {
+    id: ID!
+    uuid: String!
+    carrier: String!
+    service: String! @rename(attribute: "shipping_service")
+    tier: ShippingTier @belongsTo(relation: "tier")
+    customer_amount: Float!
+    carrier_amount: Float @adminOnlyField
+    carrier_charge: Float @adminOnlyField
+    currency: String!
+    free_shipping_reason: String
+    free_shipping_rule: FreeShippingRule
+        @belongsTo(relation: "freeShippingRule")
+    tracking_number: String
+    tracking_url: String
+    status: OrderShippingStatus!
+    booked_at: DateTime
+    delivered_at: DateTime
+    events: [OrderShippingEvent!]! @hasMany(relation: "events")
+    created_at: DateTime!
+    updated_at: DateTime!
+}
+
+extend type Order {
+    shipping_details: [OrderShippingDetail!]!
+        @hasMany(relation: "shippingDetails")
+}
+
+type ShippingMarginRow {
+    month: String!
+    carrier: String!
+    tier: String
+    free_shipping_rule_id: ID
+    free_shipping_rule_name: String
+    currency: String!
+    shipments: Int!
+    customer_total: Float!
+    carrier_total: Float!
+    margin: Float!
+}
+
+extend type Query @guardByAdmin {
+    shippingMarginReport(from: Date, to: Date): [ShippingMarginRow!]!
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\ShippingMarginQuery@report"
+        )
+}

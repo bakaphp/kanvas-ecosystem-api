@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Tookan\Webhook;
 
 use Exception;
+use Kanvas\Connectors\Tookan\Actions\RecordTookanTaskStatusAction;
 use Kanvas\Connectors\Tookan\Enums\OrderStatusEnum;
 use Kanvas\Souk\Orders\Actions\SendOrderEmailsAction;
 use Kanvas\Souk\Orders\Actions\TransitionOrderStateAction;
@@ -14,6 +15,7 @@ use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Override;
+use Throwable;
 
 #[WorkflowAction(
     name: 'Tookan Delivery Status Webhook',
@@ -50,6 +52,8 @@ class PullTaskStatusWebhookJob extends ProcessWebhookJob
         $order = Order::fromApp($this->receiver->app)
             ->where('id', $orderId)
             ->firstOrFail();
+
+        $this->recordShippingStatus($order, $tookanJobStatus, $payload);
 
         $isMainOrder = $order->parent_id === null;
         $newStatus = $this->mapTookanStatusToOrderStatus($tookanJobStatus);
@@ -183,6 +187,15 @@ class PullTaskStatusWebhookJob extends ProcessWebhookJob
             'tookan_status' => $tookanJobStatus,
             'mapped_status' => $newStatus,
         ];
+    }
+
+    private function recordShippingStatus(Order $order, int $jobStatus, array $payload): void
+    {
+        try {
+            new RecordTookanTaskStatusAction($order, $jobStatus, $payload)->execute();
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     /**

@@ -5,12 +5,19 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Cart\Services;
 
 use Baka\Support\Money;
+use Illuminate\Support\Arr;
 use Kanvas\Inventory\Variants\Models\Variants;
+use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Taxes\Enums\TaxConditionEnum;
 use Wearepixel\Cart\Cart;
 
 class CartService
 {
+    private const array CARRIER_COST_ATTRIBUTES = [
+        ShippingConditionEnum::QUOTED_AMOUNT->value,
+        ShippingConditionEnum::CARRIER_AMOUNT->value,
+    ];
+
     public function __construct(
         protected Cart $cart
     ) {
@@ -92,7 +99,7 @@ class CartService
             $response['shipping'] = [
                 'name' => $shipping->getName(),
                 'value' => $shipping->getValue(),
-                'attributes' => $shipping->getAttributes(),
+                'attributes' => Arr::except($shipping->getAttributes(), self::CARRIER_COST_ATTRIBUTES),
             ];
         }
 
