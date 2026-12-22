@@ -37,6 +37,7 @@ use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Concerns\HasConnectedStatus;
 use Kanvas\Guild\Leads\Concerns\HasPeopleAiState;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
@@ -395,6 +396,19 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function attempts(): HasMany
     {
         return $this->hasMany(LeadAttempt::class, 'leads_id', 'id');
+    }
+
+    /**
+     * The lead as its provider sent it, when a CRM pull kept it as an attempt on the lead.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function originalAdf(): ?array
+    {
+        return $this->attempts()
+            ->where('format', LeadAttemptFormatEnum::ADF->value)
+            ->first()
+            ?->request;
     }
 
     public function branch(): BelongsTo
