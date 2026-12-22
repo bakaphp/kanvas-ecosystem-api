@@ -20,6 +20,8 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerKeysTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerTypeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\MachineComputerTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
 use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
@@ -167,6 +169,8 @@ final class MachineComputerTest extends TestCase
     {
         $this->assertSame(60, new ComputerScreenshotTool($this->agent(), $this->user())->getMaxRuns());
         $this->assertSame(60, new ComputerKeysTool($this->agent(), $this->user())->getMaxRuns());
+        $this->assertSame(30, new TakeMachineScreenshotTool($this->agent(), $this->user())->getMaxRuns());
+        $this->assertSame(30, new OpenOnMachineTool($this->agent(), $this->user())->getMaxRuns());
     }
 
     public function testAMissingMacPermissionIsNamed(): void
