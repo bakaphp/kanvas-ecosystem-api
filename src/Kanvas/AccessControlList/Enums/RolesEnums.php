@@ -21,6 +21,7 @@ enum RolesEnums: string
     case AGENT_DEVELOPER = 'AgentDeveloper';
     case DEVELOPER = 'Developer';
     case MANAGER = 'Managers';
+    case MANAGER_SINGULAR = 'Manager';
     case INVENTORY_MANAGER = 'InventoryManager';
     case INSURANCE_CLIENT = 'InsuranceClient';
     case NOTIFICATION_MANAGER = 'NotificationAllEngagement';
