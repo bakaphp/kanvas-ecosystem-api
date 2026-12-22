@@ -55,7 +55,23 @@ class ComputerTypeTool extends MachineComputerTool
             ['text' => $text],
             $consequence,
             $confirmation_token,
-            fn (MachineComputerService $computer): array => $this->ok($computer->type($text))
+            fn (MachineComputerService $computer): array => $this->typed($computer->type($text))
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $result
+     * @return array<string, mixed>
+     */
+    private function typed(array $result): array
+    {
+        $app = $result['typed_into'] ?? null;
+
+        return $this->ok(
+            $result,
+            guidance: is_string($app)
+                ? 'Typed through the Mac\'s keyboard into ' . $app . '. Take a screenshot to check it landed where you meant.'
+                : null
         );
     }
 }

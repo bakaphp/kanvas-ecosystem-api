@@ -6,10 +6,12 @@ namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\PushSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
@@ -157,6 +159,40 @@ final class CodingPlanFirstTest extends TestCase
 
         $this->assertFalse($result['success'] ?? true);
         $this->assertStringContainsString('plan run', (string) ($result['error'] ?? ''));
+    }
+
+    public function testAPullRequestIsTitledByTheRunNotByTheBriefCutMidWord(): void
+    {
+        [$run] = $this->codingJobInAConversation(HarnessStatusEnum::COMPLETED);
+        $run->task->title = 'In the root of this repository, open the file hello_world.txt and add a greeting line';
+        $run->task->saveOrFail();
+        $run->refresh();
+        $title = fn (): string => new ReflectionMethod(PushSessionAction::class, 'title')
+            ->invoke(new PushSessionAction($run));
+
+        $run->handoff = (string) json_encode(['title' => 'Add a greeting to hello_world.txt', 'done' => ['Added it']]);
+        $this->assertSame('Add a greeting to hello_world.txt', $title());
+
+        $run->handoff = (string) json_encode(['done' => ['Added a greeting line to hello_world.txt']]);
+        $this->assertSame('Added a greeting line to hello_world.txt', $title());
+
+        $run->handoff = null;
+        $this->assertSame('In the root of this repository, open the file hello_world.txt and add...', $title());
+    }
+
+    public function testAJobsWorkCanBeRunWithoutChangingIt(): void
+    {
+        Queue::fake();
+        Notification::fake();
+        [$build] = $this->codingJobInAConversation(HarnessStatusEnum::COMPLETED, agent: $this->engineer());
+        $build->branch = 'agent/build-' . $build->task_id;
+        $build->saveOrFail();
+
+        $result = new ContinueHarnessCodingJobTool($build->agent, requestedBy: static::$cachedUser)
+            ->__invoke($build->task_id, 'Run the app and take a screenshot of the home page.', expects_changes: false);
+
+        $this->assertTrue($result['success'] ?? false, (string) json_encode($result));
+        $this->assertFalse((bool) AgentTaskSession::query()->forTask((int) $result['job_id'])->latest('id')->first()?->expects_changes);
     }
 
     /** A rejection stamps the same reviewer fields as an approval. */

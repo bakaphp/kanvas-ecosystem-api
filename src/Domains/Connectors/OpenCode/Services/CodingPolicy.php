@@ -40,7 +40,8 @@ class CodingPolicy
     public const string HANDOFF_REQUEST = <<<'HANDOFF'
         The work is finished. Reply with ONLY a JSON object, no prose and no code fences:
 
-        {"done": ["what you actually changed"],
+        {"title": "the pull request title: what changed, in under 70 characters",
+         "done": ["what you actually changed"],
          "remaining": ["what is left, if anything"],
          "decisions": [{"what": "the choice you made", "why": "the reason"}],
          "gotchas": ["things the next agent on this repository should know"],

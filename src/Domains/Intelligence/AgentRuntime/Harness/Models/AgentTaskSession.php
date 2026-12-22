@@ -251,6 +251,18 @@ class AgentTaskSession extends BaseModel
     }
 
     /**
+     * The handoff the run wrote at its end (`CodingPolicy::HANDOFF_REQUEST`), or null when it wrote none.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function handoffData(): ?array
+    {
+        $decoded = json_decode((string) $this->handoff, true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
      * A plan run reads the repository and answers with a plan for a person to approve; it never edits.
      * Read off the plan's input, which a retry reuses, so the retry is a plan run too.
      */

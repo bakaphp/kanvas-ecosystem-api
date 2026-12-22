@@ -99,7 +99,7 @@ class PushSessionAction
         $result = new GitHubRepositoryService($token, $repository->cloneUrl)->openFor(
             $branch,
             $repository->baseBranch,
-            (string) ($this->session->task?->title ?? 'Agent change'),
+            $this->title(),
             $this->pullRequestBody()
         );
 
@@ -143,9 +143,30 @@ class PushSessionAction
         return implode("\n", $lines);
     }
 
+    /**
+     * The run's own title from its handoff, then the first thing it says it did. The task's title is the brief
+     * cut at 80 characters, so it is the last resort, and only ever cut at a word.
+     */
+    private function title(): string
+    {
+        $handoff = $this->session->handoffData() ?? [];
+        $done = (array) ($handoff['done'] ?? []);
+        $candidates = [$handoff['title'] ?? null, $done[0] ?? null, $this->session->task?->title];
+
+        foreach ($candidates as $candidate) {
+            $title = is_string($candidate) ? Str::trimToNull(Str::squish($candidate)) : null;
+
+            if ($title !== null) {
+                return Str::limit($title, 72, preserveWords: true);
+            }
+        }
+
+        return 'Agent change';
+    }
+
     private function commitMessage(): string
     {
-        $title = trim((string) ($this->session->task?->title ?? 'Agent change'));
+        $title = $this->title();
         $job = 'Dispatched by Kanvas as coding job #' . $this->session->task_id . '.';
 
         if ($this->workInProgress !== null) {

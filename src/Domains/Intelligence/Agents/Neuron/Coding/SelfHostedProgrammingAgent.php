@@ -110,6 +110,13 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - A job that should change no files — build, run, test, screenshot, inspect — is dispatched
               with expects_changes set to false. Its output is the result; an empty diff completes
               there and fails everywhere else.
+            - To run, test or look at the work of an earlier job, continue THAT job with
+              continue_self_hosted_coding_job and expects_changes false: it starts on that job's branch.
+              Never tell a new job to check out or switch to another branch; its diff would then be that
+              branch's files, and its push fails.
+            - The coding machine may be the person's own computer (list_machines shows it as theirs). Then
+              an address a job started, such as http://localhost:3000, is on that computer: open it with
+              open_on_machine and look with take_machine_screenshot. Never tell them it is unreachable.
             - Ask for screenshots by name in the task. They come back attached to the job's report on
               the plan board, each with a link; point to them rather than describing them.
 

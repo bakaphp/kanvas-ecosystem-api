@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Runner\Services;
 
+use Baka\Support\Str;
 use Illuminate\Support\Facades\Cache;
 use Imagick;
 use Kanvas\Exceptions\ValidationException;
@@ -32,6 +33,8 @@ class MachineComputerService
     private const int STATE_FRESH_SECONDS = 20;
     private const int TIMEOUT_SECONDS = 45;
     private const array FAILED_STATUSES = ['not_dispatched', 'refused', 'failed', 'unknown'];
+    private const string FOCUS_UNPROVEN = 'visual_focus_precondition_failed';
+    private const string TYPED_MARKER = 'KANVAS_TYPED:';
 
     public function __construct(
         private readonly AgentMachine $machine,
@@ -107,11 +110,57 @@ class MachineComputerService
      */
     public function type(string $text): array
     {
-        return $this->act('/keyboard/type', [
-            'state_id' => $this->freshState()['state_id'],
-            'target' => ['focused' => true],
-            'text' => $text,
-        ]);
+        try {
+            return $this->act('/keyboard/type', [
+                'state_id' => $this->freshState()['state_id'],
+                'target' => ['focused' => true],
+                'text' => $text,
+            ]);
+        } catch (ValidationException $refused) {
+            if ($text === '' || ! str_contains($refused->getMessage(), self::FOCUS_UNPROVEN)) {
+                throw $refused;
+            }
+
+            return $this->typeIntoFrontmostApp($text, $refused);
+        }
+    }
+
+    /**
+     * NOCA proves focus through macOS accessibility, and Chrome shows it no window, so a field focused in a
+     * Chrome page is refused. The Mac's own keyboard events type into the app in front instead, and the result
+     * names that app so the agent can check it with a screenshot.
+     *
+     * The text travels as an argument with one character in front, so text that starts with "-" is never read
+     * as an osascript option.
+     *
+     * @return array<string, mixed>
+     */
+    private function typeIntoFrontmostApp(string $text, ValidationException $refused): array
+    {
+        $script = [
+            'on run argv',
+            'tell application "System Events"',
+            'set appName to name of first application process whose frontmost is true',
+            'keystroke (text 2 thru -1 of (item 1 of argv))',
+            'end tell',
+            'return "' . self::TYPED_MARKER . '" & appName',
+            'end run',
+        ];
+        $output = $this->commands()->shell(
+            'osascript ' . implode(' ', array_map(fn (string $line): string => '-e ' . escapeshellarg($line), $script))
+            . ' ' . escapeshellarg('x' . $text),
+            30
+        );
+
+        if (preg_match('/' . preg_quote(self::TYPED_MARKER, '/') . '(.+)/', $output, $typed) !== 1) {
+            throw new ValidationException(
+                $refused->getMessage() . ' Typing through the Mac\'s keyboard failed too: '
+                . Str::limit(trim($output), 200) . ' If it says it is not allowed to send keystrokes, kanvas-agent '
+                . 'needs Accessibility in System Settings → Privacy & Security.'
+            );
+        }
+
+        return ['dispatched' => true, 'typed_into' => trim($typed[1]), 'via' => 'keyboard'];
     }
 
     /**

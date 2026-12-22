@@ -338,8 +338,8 @@ class FinalizeHarnessSessionAction
      */
     private function testsLine(): string
     {
-        $handoff = json_decode((string) $this->session->handoff, true);
-        $tests = is_array($handoff) && is_array($handoff['tests'] ?? null) ? $handoff['tests'] : null;
+        $tests = $this->session->handoffData()['tests'] ?? null;
+        $tests = is_array($tests) ? $tests : null;
 
         if ($tests === null || ! array_key_exists('passed', $tests)) {
             return '';

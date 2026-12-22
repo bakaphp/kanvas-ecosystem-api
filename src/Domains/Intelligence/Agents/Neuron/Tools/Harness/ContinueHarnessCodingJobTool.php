@@ -85,14 +85,25 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                     . 'again here if this change needs them.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'expects_changes',
+                type: PropertyType::BOOLEAN,
+                description: 'False to run, test or inspect that job\'s work without changing it (run the app, '
+                    . 'run its tests, take screenshots). Defaults to true.',
+                required: false,
+            ),
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $job_id, string $task, ?string $references = null): array
-    {
+    public function __invoke(
+        int $job_id,
+        string $task,
+        ?string $references = null,
+        ?bool $expects_changes = null
+    ): array {
         $previous = AgentTaskSession::forAgentJob($this->agent, $job_id);
 
         if ($previous === null) {
@@ -136,6 +147,7 @@ class ContinueHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 session: $this->session,
                 continues: $previous,
                 referenceSlugs: $this->splitReferenceSlugs($references),
+                expectsChanges: $expects_changes ?? true,
             )->execute();
         } catch (HarnessTransportException $e) {
             return $this->internalFailure($e, 'The branch is untouched.');

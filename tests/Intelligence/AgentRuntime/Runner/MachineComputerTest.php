@@ -57,7 +57,6 @@ final class MachineComputerTest extends TestCase
     }
 
     /**
-     * Found in testing: typing into a Mailgun form in Chrome was refused, and the agent could only say "refused".
      * NOCA reports why beside the result's execution, as error: {code, message}.
      */
     public function testARefusalSaysWhyWhenNocaDoes(): void
@@ -72,6 +71,42 @@ final class MachineComputerTest extends TestCase
             $result['error']
         );
         $this->assertStringContainsString('visual_focus_precondition_failed', (string) $this->recorded($machine)[0]['error']);
+    }
+
+    public function testTextNocaCannotProveFocusForIsTypedThroughTheMacsKeyboard(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca(
+            $machine,
+            actionStatus: 'refused',
+            actionReason: 'The captured root does not own current focus.',
+            shellOutput: "KANVAS_TYPED:Google Chrome\n",
+        );
+
+        $result = new ComputerTypeTool($this->agent(), $this->user(), $noca)($machine->getId(), '-hola beno');
+
+        $this->assertTrue($result['success']);
+        $this->assertSame('Google Chrome', $result['typed_into']);
+        $this->assertStringContainsString('Google Chrome', (string) $result['note']);
+        $this->assertStringContainsString('keystroke', $noca->shells[0]);
+        $this->assertStringEndsWith("'x-hola beno'", $noca->shells[0], 'Prefixed, so a leading dash is never an option.');
+    }
+
+    public function testAMacThatRefusesKeystrokesSaysWhatToGrant(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca(
+            $machine,
+            actionStatus: 'refused',
+            actionReason: 'The captured root does not own current focus.',
+            shellOutput: 'execution error: osascript is not allowed to send keystrokes. (1002)',
+        );
+
+        $result = new ComputerTypeTool($this->agent(), $this->user(), $noca)($machine->getId(), 'Hello');
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('not allowed to send keystrokes', $result['error']);
+        $this->assertStringContainsString('Accessibility', $result['error']);
     }
 
     public function testAStateTooOldToActOnIsObservedAgainFirst(): void
@@ -328,6 +363,7 @@ final class MachineComputerTest extends TestCase
         string $cleanupStatus = 'completed',
         ?string $screenshotError = null,
         ?string $actionReason = null,
+        ?string $shellOutput = null,
     ): RunnerCommandService {
         $canvas = imagecreatetruecolor(2560, 1600);
         ob_start();
@@ -340,10 +376,14 @@ final class MachineComputerTest extends TestCase
             $actionStatus,
             $cleanupStatus,
             $screenshotError,
-            $actionReason
+            $actionReason,
+            $shellOutput
         ) extends RunnerCommandService {
             /** @var list<array{method: string, path: string, query: mixed, body: mixed}> */
             public array $requests = [];
+
+            /** @var list<string> */
+            public array $shells = [];
 
             private int $captures = 0;
 
@@ -354,6 +394,7 @@ final class MachineComputerTest extends TestCase
                 private readonly string $cleanupStatus,
                 private readonly ?string $screenshotError,
                 private readonly ?string $actionReason,
+                private readonly ?string $shellOutput,
             ) {
                 parent::__construct($machine);
             }
@@ -361,6 +402,12 @@ final class MachineComputerTest extends TestCase
             #[Override]
             public function send(string $type, array $payload, int $timeoutSeconds): array
             {
+                if ($type === 'shell.exec') {
+                    $this->shells[] = (string) $payload['script'];
+
+                    return ['output_base64' => base64_encode((string) $this->shellOutput)];
+                }
+
                 $this->requests[] = $payload;
 
                 $json = $this->answer((string) $payload['path']);
