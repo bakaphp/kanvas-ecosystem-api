@@ -79,6 +79,32 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   cancelled run is otherwise never pushed, so without that push a later `continue` would start from
   the base branch. Chats and attended jobs are skipped: the person is in the conversation. State lives
   in the session's `waiting_chase` custom field and is cleared when the run leaves the waiting state.
+- **A plan run agrees the change before any code** (`plan_only` on `dispatch_self_hosted_coding_task`,
+  `AgentTaskSession::isPlanOnly()`, read off the plan's input so a retry stays a plan run). Its
+  `opencode.json` denies `edit` and allows only reading shell commands (`SessionConfigBuilder::PLAN_BASH_RULES`:
+  no php/npm/composer, no `git *`, since any of them can write), it never expects changes, skips the
+  handoff and the diff check, and is never pushed. It ends as `CodingOutcomeEnum::PLANNED`: the run's
+  last reply is the plan, kept as the task's `worker_summary`, the task WAITING, the plan
+  `awaiting_approval`, and the plan posted where the work was asked. A person approves it on the board or
+  through the Engineer's `approve_coding_plan` (by the plan run's job id, the id the Engineer holds; the plan record's own id is another number it never sees; built only with a person at the keyboard, who is recorded as the approver); the
+  `REASON_APPROVED` wake for a coding plan (`[NS:coding_plan_approved]`, no continuation decision) has the
+  Engineer dispatch with `approved_plan_of`, and `ApprovedCodingPlan` refuses a build whose plan record
+  carries no approval, writes the plan into the brief and closes the planning task. Company setting
+  `coding_plan_first`: `auto` (default), `always` (a build without an approved plan is refused), `never`.
+- **A repository's recipe is `.kanvas-setup/`, never `.kanvas/`** (`CodingRecipe`). `.kanvas/` is Kanvas's
+  scratch in every checkout, hidden from git and stripped from every diff, so nothing there could be committed.
+  `set_up_coding_repository` dispatches a setup job (plan input `setup`, `AgentTaskSession::isSetup()`) whose
+  brief has the agent get the project running under the compose project `kanvas-agent-<agent>-<repo>` with no
+  fixed host ports, run one suite green, and commit `setup.sh`, `test.sh`, `NOTES.md`, `allow.txt` as its
+  change. The recipe is read from the MIRROR's base branch at provisioning, never from the checkout, so an
+  agent cannot widen its own shell in its branch: it changes only through a merged pull request. A setup job,
+  or any job on a repository whose base branch has `.kanvas-setup/setup.sh`, gets `'*' => 'ask'` (an unlisted
+  command becomes a permission request, answered or chased through P1), `CodingRecipe::SETUP_BASH_RULES` and
+  the recipe's `allow.txt` lines, with `CodingRecipe::NEVER_ALLOW` (sudo, ssh/scp, curl/wget, git push,
+  docker run, --privileged, rm -rf /) appended last, and allow lines matching it dropped when read. A plan run
+  ignores all of it. The agent document tells a job on such a repository to run `setup.sh` first and
+  `test.sh` before finishing; the handoff carries `tests` and the result shows "🧪 Tests passed" or
+  "❌ Tests failing" (P3).
 - **Limits: the poller owns them, nothing else may.** Time is counted in *active* poll ticks (parked on
   a question/permission doesn't count), cost is Kanvas's own estimate, and both scale by
   `1 + limit_extensions`. The sweeper reaps silence (stale heartbeat) only — a wall-clock ceiling there
@@ -622,6 +648,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `coding_max_session_cost_usd` | no | Per session ceiling; default $10. `0` = uncapped. |
 | `coding_max_session_minutes` | no | Active minutes before the poller interrupts the run; default 180 (3h). Company wins over app. Ticks spent waiting on a human answer/permission don't count. |
 | `coding_fallback_model` | no | The model the one retry of an empty run uses. Unset = the same model. Same provider either way. Company wins over app. |
+| `coding_plan_first` | no | `auto` (default: the Engineer plans first unless the task is trivial or the person said just do it), `always` (a build without an approved plan is refused), `never`. Company wins over app. |
 | `coding_question_remind_minutes` / `_escalate_minutes` / `_stop_minutes` | no | Open business minutes before an unanswered question or permission is reminded (15), escalated (60) and the run is pushed as WIP and stopped (240). Company wins over app. |
 | `opencode_static_endpoint` / `_password` | no | Attach mode only. Leave unset for the real path, or provisioning attaches instead of launching. |
 
@@ -635,6 +662,7 @@ session provisions, the turn runs, and the model answers from opencode's own hos
 | `CODING_PROVIDER_ID` | no | The agent's own provider (e.g. a frontend agent on OpenRouter). **All-or-nothing**: once set, the app's base URL, npm and env var are ignored and the agent must carry its own key — the app's key is never sent to another provider. Resolved in `CodingModelResolver` only. |
 | `CODING_PROVIDER_BASE_URL` / `_NPM` / `_ENV_VAR` | with `CODING_PROVIDER_ID` | The agent's transport. Base URL is required on the compatible npm (the default). Changing the env var rebuilds the container. |
 | `CODING_PROVIDER_API_KEY` / `CODING_PROVIDER_KEY_NAME` | no | Agent's own key instead of the app's. Rotating it changes `kanvas.keyfp` and forces a container rebuild. Required with `CODING_PROVIDER_ID`. |
+| Repository secret files | no | Not a custom field: `agent_coding_repository_secrets` (agent + canonical `owner/name`, `files` encrypted with the app key). Set only by an admin, `kanvas:coding:repo-secrets --agent= --repo= --file=.env --from=<local file>` (`--list` shows paths, never values); no agent tool writes them. The provisioner writes each file `chmod 600` into every checkout of that repository and adds it to `.git/info/exclude`; `SessionSecretRedactor` masks their values (8+ characters) in everything a run posts (`PostsSessionActivity`, the result announcement, the stored handoff). Test credentials only, never production. |
 | `CODING_ALLOWED_REPOS` | no | Settings (base branch, rules, protected paths), **not** a gate — the token is the gate. |
 | `CODING_ALLOW_TRUNK_PUSH` | no | Off by default. The only way a push reaches main/master/develop/... |
 | `CODING_GIT_AUTHOR_NAME` / `_EMAIL` | no | Commit author + committer; default `{agent name} <agent@kanvas.dev>`. Set when a deploy platform (Vercel) blocks commits from an email no team member owns: any email via the admin command `kanvas:coding:git-identity`, or the agent's `set_coding_commit_identity` tool, which can only pick the requesting human (`requestingHuman()`, never the agent's own user) or reset — it deliberately takes no email input. The host's `git config` is never consulted — the push passes `-c user.*` on every commit. |

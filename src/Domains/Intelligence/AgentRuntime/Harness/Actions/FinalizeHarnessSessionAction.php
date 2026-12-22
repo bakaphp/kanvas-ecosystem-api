@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 
+use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
 use Kanvas\Approvals\Models\ApprovalRequest;
@@ -58,7 +59,10 @@ class FinalizeHarnessSessionAction
 
         // An attended job has no repository to leave notes about, and its answer is already in the
         // conversation: asking for a handoff would only buy one more paid turn.
-        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended()) {
+        $planOnly = $this->session->isPlanOnly();
+
+        // A plan run's answer is its plan; a handoff would be one more paid turn saying it again.
+        if ($status === HarnessStatusEnum::COMPLETED && ! $resuming && ! $this->session->isAttended() && ! $planOnly) {
             $this->captureHandoff();
         }
 
@@ -67,7 +71,7 @@ class FinalizeHarnessSessionAction
 
         // "Could not read the diff" is not "no changes". Recording it as empty turned a workspace
         // hiccup into a failed run with a post-mortem a person then chased.
-        if ($status === HarnessStatusEnum::COMPLETED && $diff === null) {
+        if ($status === HarnessStatusEnum::COMPLETED && $diff === null && ! $planOnly) {
             $this->parkForDiffVerification();
 
             return $this->session;
@@ -169,6 +173,16 @@ class FinalizeHarnessSessionAction
      */
     private function completedOutcome(HarnessDiff $diff): CodingOutcome
     {
+        // Never pushed: a plan run's edits are denied, and anything a shell command left behind is not
+        // what the person approves.
+        if ($this->session->isPlanOnly()) {
+            $plan = Str::trimToNull((string) ($this->tick?->turnReply ?? $this->tick?->lastSaid));
+
+            return $plan !== null
+                ? CodingOutcome::planned($this->redacted($this->session, $plan))
+                : CodingOutcome::failed($diff, 'The plan run ended without writing a plan.');
+        }
+
         // A browser job's files are its result, not a change awaiting approval: it has no repository to
         // push them to.
         if (! $this->session->expectsChanges() && ($diff->isEmpty() || $this->session->isAttended())) {
@@ -242,7 +256,8 @@ class FinalizeHarnessSessionAction
             $handoff = trim(implode("\n", $tick->narration));
 
             if ($handoff !== '') {
-                $this->session->handoff = $handoff;
+                // It becomes the pull request's body and the repository's memories.
+                $this->session->handoff = $this->redacted($this->session, $handoff);
                 $this->session->saveOrFail();
 
                 // Distilled now, while the handoff is in hand: the session row ages out, a memory
@@ -291,6 +306,7 @@ class FinalizeHarnessSessionAction
 
         $detail = match (true) {
             $browserResult => 'Its answer is in its notes above; what it saved is attached.',
+            $outcome->kind === CodingOutcomeEnum::PLANNED => (string) $outcome->reply . "\n\n" . $outcome->line(),
             $status === HarnessStatusEnum::COMPLETED => 'Changes: ' . $diff->summary()
                 . ($diff->isEmpty() ? '' : "\n" . implode("\n", array_map(
                     static fn (string $path): string => '· ' . $path,
@@ -306,13 +322,41 @@ class FinalizeHarnessSessionAction
             : [];
 
         $body = $title . "\n\n" . $detail
+            . $this->testsLine()
             . $this->fileLines('Files', $files)
             . $this->fileLines('Screenshots', $screenshots)
             . "\n\n" . $this->costLine();
 
-        $message = $this->announceCodingResult($plan, $title, $body);
+        $message = $this->announceCodingResult($plan, $title, $this->redacted($this->session, $body));
         $this->attachFiles($message, $files, 'output');
         $this->attachFiles($message, $screenshots, 'screenshot');
+    }
+
+    /**
+     * What the run said about the tests it ran, from its handoff. Said either way, so a pull request
+     * whose suite is red never reads as a clean finish.
+     */
+    private function testsLine(): string
+    {
+        $handoff = json_decode((string) $this->session->handoff, true);
+        $tests = is_array($handoff) && is_array($handoff['tests'] ?? null) ? $handoff['tests'] : null;
+
+        if ($tests === null || ! array_key_exists('passed', $tests)) {
+            return '';
+        }
+
+        $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
+        $command = Str::trimToNull((string) ($tests['command'] ?? ''));
+        $verdict = match ($tests['passed']) {
+            true => '🧪 Tests passed',
+            false => '❌ Tests failing',
+            // A runner that is not installed, a suite that would not start: not a verdict on the change.
+            default => '⚠️ Tests could not run',
+        };
+
+        return "\n\n" . $verdict
+            . ($summary !== null ? ': ' . $summary : '')
+            . ($command !== null ? ' (`' . $command . '`)' : '');
     }
 
     private function costLine(): string

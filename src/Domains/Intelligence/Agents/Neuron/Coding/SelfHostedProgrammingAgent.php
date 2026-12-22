@@ -9,6 +9,7 @@ use Kanvas\Intelligence\Agents\Neuron\Concerns\UsesComputers;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissionTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingQuestionTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ApproveHarnessCodingPlanTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CancelHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingSetupTool;
@@ -25,6 +26,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ReadHarnessRepositoryFileToo
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ReplyToHarnessPullRequestTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SearchHarnessRepositoryCodeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetHarnessCommitIdentityTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SetUpHarnessCodingRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\ShowHarnessCodingDiffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SteerHarnessCodingJobTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\SyncHarnessPullRequestBranchTool;
@@ -148,6 +150,28 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             - Two or three reads is orienting. Reading the whole repository is not — dispatch the job and
               let the coding agent explore from inside it.
 
+            A REPOSITORY THAT HAS TO RUN:
+            - A project that needs services to run or test (a database, a cache) is set up once with
+              set_up_coding_repository: it gets the project running on the machine and leaves its recipe
+              (`.kanvas-setup/`) as a pull request. After that is merged, every job on the repository runs
+              the project and its tests before finishing, and reports the result.
+            - Secret files such as `.env` come from an admin (`kanvas:coding:repo-secrets`). Never ask the
+              person to paste credentials into the conversation.
+
+            PLAN FIRST — the way a teammate agrees a change before writing it:
+            - For anything that is not a one-line fix, dispatch with plan_only set to true first. The coding
+              agent reads the repository and answers with a plan; it is posted to the person, who approves
+              it or asks for changes. Skip the plan only for a trivial fix, or when the person said to just
+              do it, and say which you chose.
+            - Feedback on a plan is a new plan_only run: the original request, the previous plan and what
+              they want changed.
+            - When the person says to go ahead, record it with approve_coding_plan and the plan run's job
+              id (their words as review_outcome, including anything they added). Never approve on your own,
+              and never because nobody answered. Approval wakes you to build: dispatch with approved_plan_of set to the plan run's
+              job id, the same repository and the original request.
+            - During the build, a question the approved plan already answers is yours to answer; anything
+              it does not settle goes to the person.
+
             DISPATCHING:
             - Write the task as a complete, self-contained instruction. The coding agent cannot ask you
               follow-up questions once it starts, so include what to change, where, acceptance criteria and
@@ -240,10 +264,15 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
             return [];
         }
 
-        return $this->mergeRegisteredTools(
+        // Approving records a person's decision, so it exists only while one is at the keyboard; filtered
+        // from the finished list too, or a registry grant would bring it back on an unattended turn.
+        $person = $this->personAtKeyboard();
+
+        $tools = $this->mergeRegisteredTools(
             [
                 ...$this->identityTools(),
                 new DispatchHarnessCodingTaskTool($agent, $this->session, $this->user),
+                new SetUpHarnessCodingRepositoryTool($agent, $this->session, $this->user),
                 new CheckHarnessCodingJobTool($agent),
                 new CheckHarnessCodingSetupTool($agent),
                 new ListHarnessCodingJobsTool($agent),
@@ -266,9 +295,15 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
                 // requestingHuman, not $this->user: on @mention surfaces the latter is the agent itself.
                 new SetHarnessCommitIdentityTool($agent, $this->requestingHuman()),
                 ...$this->computerTools($agent),
+                ...($person !== null ? [new ApproveHarnessCodingPlanTool($agent, $person)] : []),
             ],
             $agent,
             CapabilityFrameworkEnum::NEURON
         );
+
+        return $person !== null ? $tools : array_values(array_filter(
+            $tools,
+            static fn (object $tool): bool => ! $tool instanceof ApproveHarnessCodingPlanTool
+        ));
     }
 }

@@ -16,8 +16,13 @@ use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerClickTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerKeysTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerTypeTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\MachineComputerTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
 use NeuronAI\Tools\ToolOutput;
@@ -84,6 +89,9 @@ final class MachineComputerTest extends TestCase
         $noca = $this->noca($machine, actionStatus: 'refused');
 
         $result = new ComputerClickTool($this->agent(), $this->user(), $noca)($machine->getId(), 10, 10);
+        $recorded = $this->recorded($machine);
+        $this->assertFalse($recorded[0]['succeeded']);
+        $this->assertStringContainsString('did not go through', (string) $recorded[0]['error'], 'The record says why.');
 
         $this->assertFalse($result['success']);
         $this->assertStringContainsString('refused', $result['error']);
@@ -101,6 +109,68 @@ final class MachineComputerTest extends TestCase
         $result = new ComputerTypeTool($this->agent(), $this->user(), $noca)($machine->getId(), 'Hello');
 
         $this->assertTrue($result['success']);
+    }
+
+    public function testARiskyClickWaitsForThePersonToConfirmOnALaterTurn(): void
+    {
+        $machine = $this->machine();
+        $click = new ComputerClickTool($this->agent(), $this->user(), $this->noca($machine));
+
+        $asked = $click->withTurn('thread-1', 'turn-1')($machine->getId(), 10, 10, consequence: 'sends');
+
+        $this->assertIsArray($asked);
+        $this->assertFalse($asked['executed']);
+        $this->assertSame('confirmation_required', $asked['status']);
+        $this->assertStringContainsString('click at 10, 10, which sends something', $asked['summary']);
+        $this->assertSame([], $this->recorded($machine), 'Nothing happened, so nothing is recorded.');
+
+        $sameTurn = $click->withTurn('thread-1', 'turn-1')($machine->getId(), 10, 10, consequence: 'sends');
+        $this->assertFalse($sameTurn['executed'], 'Not in the turn that asked.');
+
+        // The next turn: the agent no longer has the token (history keeps its words, not tool results), and it
+        // looked again before acting, so the same button is a few pixels away.
+        $done = $click->withTurn('thread-1', 'turn-2')($machine->getId(), 12, 9, consequence: 'sends');
+
+        $this->assertTrue($done['success']);
+        $recorded = $this->recorded($machine);
+        $this->assertCount(1, $recorded);
+        $this->assertSame('sends', $recorded[0]['consequence']);
+        $this->assertSame($this->user()->getId(), $recorded[0]['confirmed_by_users_id']);
+    }
+
+    public function testARiskyActionWithNobodyThereIsRefused(): void
+    {
+        $machine = $this->machine();
+
+        $result = new ComputerKeysTool($this->agent(), null, $this->noca($machine))
+            ->withTurn('thread-1', 'turn-1')($machine->getId(), 'enter', consequence: 'pays');
+
+        $this->assertFalse($result['executed']);
+        $this->assertSame('denied', $result['outcome']);
+        $this->assertSame([], $this->recorded($machine));
+    }
+
+    public function testEveryActionIsRecordedOnTheMachine(): void
+    {
+        $machine = $this->machine();
+
+        new ComputerTypeTool($this->agent(), $this->user(), $this->noca($machine))($machine->getId(), str_repeat('a', 300));
+
+        $recorded = $this->recorded($machine);
+        $this->assertCount(1, $recorded);
+        $this->assertSame('computer_type', $recorded[0]['tool']);
+        $this->assertSame('none', $recorded[0]['consequence']);
+        $this->assertTrue($recorded[0]['succeeded']);
+        $this->assertSame(200, mb_strlen($recorded[0]['details']['text']), 'Typed text is kept short.');
+    }
+
+    /** Found in testing: one TextEdit file took 11 screenshots, past Neuron's default of 10 per turn. */
+    public function testComputerToolsAllowTheRepeatsComputerUseNeeds(): void
+    {
+        $this->assertSame(60, new ComputerScreenshotTool($this->agent(), $this->user())->getMaxRuns());
+        $this->assertSame(60, new ComputerKeysTool($this->agent(), $this->user())->getMaxRuns());
+        $this->assertSame(30, new TakeMachineScreenshotTool($this->agent(), $this->user())->getMaxRuns());
+        $this->assertSame(30, new OpenOnMachineTool($this->agent(), $this->user())->getMaxRuns());
     }
 
     public function testAMissingMacPermissionIsNamed(): void
@@ -178,6 +248,21 @@ final class MachineComputerTest extends TestCase
                 'agent_type_id' => $type->getId(),
                 'user_id' => $this->user()->getId(),
             ]);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function recorded(AgentMachine $machine): array
+    {
+        return LedgerEvent::query()
+            ->where('event_type', MachineComputerTool::LEDGER_EVENT)
+            ->where('source_entity_type', AgentMachine::class)
+            ->where('source_entity_id', $machine->getId())
+            ->orderBy('id')
+            ->get()
+            ->map(fn (LedgerEvent $event): array => (array) $event->payload)
+            ->all();
     }
 
     private function machine(string $os = 'darwin'): AgentMachine

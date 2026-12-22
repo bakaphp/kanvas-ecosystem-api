@@ -8,6 +8,7 @@ use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -24,6 +25,18 @@ use Throwable;
 trait PostsSessionActivity
 {
     use AnnouncesPlanOutcome;
+
+    /** @var array<int, SessionSecretRedactor> per session id, so a busy run reads its secrets once */
+    private array $redactors = [];
+
+    /**
+     * Every word a run says to people passes through here: the agent may have read the repository's
+     * secret files, and its notes, asks and replies are posted, notified and mirrored to Slack.
+     */
+    protected function redacted(AgentTaskSession $session, string $text): string
+    {
+        return ($this->redactors[$session->getId()] ??= SessionSecretRedactor::for($session))->redact($text);
+    }
 
     /**
      * @param list<string> $narration
@@ -138,6 +151,8 @@ trait PostsSessionActivity
             return;
         }
 
+        $body = $this->redacted($session, $body);
+
         $this->postToPlan($session, ($this->mentionFor($plan) ?? '') . $body, $verb);
         $this->notifyTheAsker($plan, $title, $body);
 
@@ -233,7 +248,7 @@ trait PostsSessionActivity
 
             return $this->alsoPostToOriginConversation(
                 plan: $plan,
-                body: $content,
+                body: $this->redacted($session, $content),
                 verb: 'coding_chat',
                 mention: false,
             );
@@ -278,7 +293,7 @@ trait PostsSessionActivity
 
             new PostPlanActivityMessageAction(
                 plan: $plan,
-                content: $content,
+                content: $this->redacted($session, $content),
                 verb: $verb,
                 // Without this an @mention in the agent's own narration wakes the agent it names, and
                 // two agents talk to each other until the budget is gone.

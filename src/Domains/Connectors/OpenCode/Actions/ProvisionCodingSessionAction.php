@@ -15,6 +15,7 @@ use Kanvas\Connectors\OpenCode\DataTransferObject\SessionAttachment;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Connectors\OpenCode\Runtime\CodingRuntimeDriverFactory;
 use Kanvas\Connectors\OpenCode\Services\CodingHostToolsService;
+use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
@@ -22,6 +23,7 @@ use Kanvas\Connectors\OpenCode\SshClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
@@ -109,11 +111,13 @@ class ProvisionCodingSessionAction
             $runtime = $driver->ensure($agent, $client);
             $this->session->markLaunchStage(LaunchStageEnum::PREPARING_WORKTREE);
             $workspace = $this->prepareWorkspace($client, $workspaceRoot, $runtime->worktreeRoot);
+            $recipe = $this->recipe($client, $workspaceRoot);
             $this->writeRuntimeConfig(
                 client: $client,
                 workspace: $workspace,
                 hostTools: $hostTools,
                 browser: $browser,
+                recipe: $recipe,
             );
         } finally {
             $client->disconnect();
@@ -126,6 +130,24 @@ class ProvisionCodingSessionAction
         $this->session->session_data_path = $runtime->sessionDirectory($workspace);
 
         return $this->markStarting();
+    }
+
+    /**
+     * Read after the worktree is prepared, because that is what fetches the mirror the recipe is read from.
+     */
+    private function recipe(SshClient $client, string $workspaceRoot): CodingRecipe
+    {
+        if ($this->repository === null) {
+            return CodingRecipe::none();
+        }
+
+        $mirror = EnsureRepositoryMirrorAction::pathFor(
+            $workspaceRoot,
+            (int) $this->session->companies_id,
+            $this->repository->slug
+        );
+
+        return CodingRecipe::fromMirror($client, $mirror, $this->repository->baseBranch);
     }
 
     private function markStarting(): AgentTaskSession
@@ -186,7 +208,8 @@ class ProvisionCodingSessionAction
         SshClient $client,
         string $workspace,
         array $hostTools,
-        ?AgentBrowser $browser
+        ?AgentBrowser $browser,
+        CodingRecipe $recipe,
     ): void {
         if ($browser?->token !== null) {
             $this->writeBrowserToken($client, $browser);
@@ -198,6 +221,9 @@ class ProvisionCodingSessionAction
             agent: $this->session->agent,
             hostTools: $hostTools,
             mcpServers: $browser !== null ? [AgentBrowser::SERVER_NAME => $browser->mcpServer($workspace)] : [],
+            planOnly: $this->session->isPlanOnly(),
+            recipe: $recipe,
+            setup: $this->session->isSetup(),
         )->toJson();
 
         $client->writeFile($workspace . '/opencode.json', $config);
@@ -207,6 +233,7 @@ class ProvisionCodingSessionAction
             workspace: $workspace,
             hostTools: $hostTools,
             browser: $browser,
+            recipe: $recipe,
         );
         $this->writeAttachments($client, $workspace);
 
@@ -214,7 +241,35 @@ class ProvisionCodingSessionAction
             return;
         }
 
-        $this->excludeFromGit($client, $workspace);
+        $secrets = $this->session->agent !== null
+            ? AgentCodingRepositorySecret::filesFor($this->session->agent, $this->session->repo_slug)
+            : [];
+
+        $this->writeSecrets($client, $workspace, $secrets);
+        $this->excludeFromGit($client, $workspace, array_keys($secrets));
+    }
+
+    /**
+     * Created private before the content goes in, like the browser token: there is never a moment the
+     * file is readable by another user on the machine.
+     *
+     * @param array<string, string> $files
+     */
+    private function writeSecrets(SshClient $client, string $workspace, array $files): void
+    {
+        foreach ($files as $path => $content) {
+            $file = $workspace . '/' . $path;
+
+            $client->exec(
+                'mkdir -p ' . escapeshellarg(dirname($file)) . ' && touch ' . escapeshellarg($file)
+                . ' && chmod 600 ' . escapeshellarg($file),
+                30
+            );
+
+            if (! $client->writeFile($file, $content)) {
+                throw new ValidationException('Secret file ' . $path . ' could not be written to the workspace.');
+            }
+        }
     }
 
     /**
@@ -224,7 +279,10 @@ class ProvisionCodingSessionAction
      * the command that consumes it runs in the SSH session's home directory, so the exclusions land
      * somewhere harmless and the config and context files reach the diff — and the customer's repository.
      */
-    private function excludeFromGit(SshClient $client, string $workspace): void
+    /**
+     * @param list<string> $paths more files to hide, the repository's secret files
+     */
+    private function excludeFromGit(SshClient $client, string $workspace, array $paths = []): void
     {
         $gitDir = trim($client->exec(
             'git -C ' . escapeshellarg($workspace) . ' rev-parse --absolute-git-dir 2>/dev/null || true',
@@ -244,6 +302,16 @@ class ProvisionCodingSessionAction
             . ' >> ' . escapeshellarg($exclude),
             30
         );
+
+        foreach ($paths as $path) {
+            $line = '/' . ltrim($path, '/');
+
+            $client->exec(
+                'grep -qxF ' . escapeshellarg($line) . ' ' . escapeshellarg($exclude) . ' 2>/dev/null'
+                . ' || printf ' . escapeshellarg($line . '\n') . ' >> ' . escapeshellarg($exclude),
+                30
+            );
+        }
     }
 
     /**
@@ -259,7 +327,8 @@ class ProvisionCodingSessionAction
         SshClient $client,
         string $workspace,
         array $hostTools,
-        ?AgentBrowser $browser
+        ?AgentBrowser $browser,
+        CodingRecipe $recipe,
     ): void {
         $agent = $this->session->agent;
 
@@ -275,6 +344,10 @@ class ProvisionCodingSessionAction
             simulatorName: CodingHostToolsService::simulatorNameFor($this->session),
             packagerPort: CodingHostToolsService::packagerPortFor($this->session),
             browser: $browser,
+            recipe: $recipe,
+            composeProject: $this->repository !== null && $this->session->agent !== null
+                ? CodingRecipe::composeProject($this->session->agent->getId(), (string) $this->session->repo_slug)
+                : null,
         );
 
         $client->exec('mkdir -p ' . escapeshellarg($workspace . '/.kanvas'), 30);

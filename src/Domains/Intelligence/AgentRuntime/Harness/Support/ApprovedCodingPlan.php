@@ -1,0 +1,124 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Intelligence\AgentRuntime\Harness\Support;
+
+use Baka\Support\Str;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Plan\Actions\UpdatePlanAction;
+use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\DataTransferObject\Plan as PlanData;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
+use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Models\Plan;
+use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\Users\Models\Users;
+use Throwable;
+
+/**
+ * A plan run's plan, once a person has approved it: what a build is allowed to start from.
+ *
+ * The approval is read off the plan record (`ApprovePlanAction` stamps who and when), never off the
+ * conversation, so a model that says "they said go" cannot start a build nobody approved.
+ */
+final readonly class ApprovedCodingPlan
+{
+    private function __construct(
+        private Task $planning,
+        private Plan $plan,
+        private string $text,
+    ) {
+    }
+
+    /**
+     * @throws ValidationException when the job is not an approved plan run of this agent's company
+     */
+    public static function forJob(Agent $agent, int $jobId): self
+    {
+        try {
+            /** @var Task $task */
+            $task = Task::getByIdFromCompanyApp($jobId, $agent->company, $agent->app);
+        } catch (ModelNotFoundException) {
+            throw new ValidationException('Job ' . $jobId . ' was not found.');
+        }
+
+        /** @var Plan|null $plan */
+        $plan = $task->plan;
+        $input = (array) ($plan?->input ?? []);
+
+        if ($plan === null
+            || $plan->plan_type !== DispatchHarnessTaskAction::PLAN_TYPE
+            || ! ($input[AgentTaskSession::PLAN_ONLY] ?? false)
+        ) {
+            throw new ValidationException('Job ' . $jobId . ' is not a plan run, so it has no plan to build from.');
+        }
+
+        if ($plan->approved_by_user_id === null || $plan->approved_at === null) {
+            throw new ValidationException(
+                'The plan of job ' . $jobId . ' has not been approved by a person yet. Ask them to approve it, '
+                . 'or revise it from their feedback with another plan run.'
+            );
+        }
+
+        $text = Str::trimToNull((string) (((array) ($task->result ?? []))['worker_summary'] ?? ''));
+
+        if ($text === null) {
+            throw new ValidationException('Job ' . $jobId . ' finished without a plan to build from.');
+        }
+
+        return new self($task, $plan, $text);
+    }
+
+    public function brief(string $task): string
+    {
+        return trim($task) . "\n\n---\nThis plan was approved by " . $this->approver() . ' on '
+            . $this->plan->approved_at?->toDateString() . '. Build exactly what it says; where the work '
+            . "shows it is wrong, keep to its intent and say what you changed and why.\n\n" . $this->text;
+    }
+
+    /**
+     * The planning job is done once its plan is being built, and so is its plan, through the ordinary plan
+     * update; the build carries the work from here.
+     */
+    public function markBuilt(Task $build): void
+    {
+        try {
+            new UpdateTaskStatusAction(
+                task: $this->planning,
+                newStatus: TaskStatusEnum::DONE,
+                result: [
+                    ...((array) ($this->planning->result ?? [])),
+                    'built_as_job' => $build->getId(),
+                ],
+                fromSync: true,
+            )->execute();
+
+            new UpdatePlanAction(
+                $this->plan,
+                PlanData::forUpdate(
+                    $this->plan,
+                    $this->plan->app,
+                    $this->plan->company,
+                    ['status' => PlanStatusEnum::DONE->value],
+                ),
+                fromSync: true,
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private function approver(): string
+    {
+        try {
+            return (string) Users::getById((int) $this->plan->approved_by_user_id)->displayname;
+        } catch (Throwable) {
+            return 'a person';
+        }
+    }
+}

@@ -11,7 +11,9 @@ use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Str;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Services\AgentTurnResponse;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\DispatchTaskBandAction;
@@ -147,7 +149,7 @@ class WakeAgentForPlanJob implements ShouldQueue
 
         // A pull request event or a waiting run is about one run: verifying or dispatching the plan around
         // it would settle the board before the agent has read what the reviewer, CI or the run said.
-        $aboutOneRun = in_array($this->reason, self::REASONS_ABOUT_ONE_RUN, true);
+        $aboutOneRun = in_array($this->reason, self::REASONS_ABOUT_ONE_RUN, true) || $this->approvesACodingPlan();
         $decision = ! $aboutOneRun && PlanLoopSettings::continuationEnabled($agent)
             ? new PlanContinuationAction($this->plan)->execute()
             : null;
@@ -448,6 +450,26 @@ class WakeAgentForPlanJob implements ShouldQueue
             );
         }
 
+        if ($this->approvesACodingPlan()) {
+            $job = $this->plan->tasks()->value('id');
+
+            return sprintf(
+                "[NS:coding_plan_approved] plan_id=%d plan_uuid=%s\n\n"
+                . 'The person approved the plan your plan run (job %d) wrote.%s Start the build now with '
+                . 'dispatch_self_hosted_coding_task: the same repository and the original request as the task, '
+                . 'and approved_plan_of=%d, which adds the approved plan to the brief; anything they added when '
+                . 'approving goes in the task too. Then tell them in one line that the build started from their '
+                . 'approved plan.',
+                $this->plan->id,
+                $this->plan->uuid,
+                (int) $job,
+                $this->plan->review_outcome !== null && $this->plan->review_outcome !== ''
+                    ? ' They said: ' . $this->plan->review_outcome . '.'
+                    : '',
+                (int) $job,
+            );
+        }
+
         if ($this->reason === self::REASON_APPROVED) {
             $reviewerNote = $this->plan->review_outcome !== null && $this->plan->review_outcome !== ''
                 ? "Reviewer note: {$this->plan->review_outcome}\n"
@@ -488,6 +510,17 @@ class WakeAgentForPlanJob implements ShouldQueue
                 ? "Description: {$this->plan->description}"
                 : '',
         );
+    }
+
+    /**
+     * A plan run's plan was approved: the build is the next step, so the plan loop must not settle a
+     * board whose only task is waiting on exactly that build.
+     */
+    private function approvesACodingPlan(): bool
+    {
+        return $this->reason === self::REASON_APPROVED
+            && $this->plan->plan_type === DispatchHarnessTaskAction::PLAN_TYPE
+            && (bool) (((array) ($this->plan->input ?? []))[AgentTaskSession::PLAN_ONLY] ?? false);
     }
 
     protected function postReplyOnActivitiesChannel(string $response): ?Message

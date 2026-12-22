@@ -9,7 +9,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
@@ -18,21 +17,14 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\ChaseWaitingRunAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
-use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
-use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
-use Kanvas\NervousSystem\Plan\Models\Plan;
-use Kanvas\Social\Channels\Actions\CreateChannelAction;
-use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelDto;
-use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
-use Kanvas\Users\Models\Users;
 use Override;
+use Tests\Intelligence\Integration\Harness\Concerns\MakesCodingJobs;
 use Tests\TestCase;
-use Tests\Traits\MakesPlans;
 
 /**
  * A question nobody answers used to hold a coding run forever: announced once on the board, the agent
@@ -41,7 +33,7 @@ use Tests\Traits\MakesPlans;
 final class WaitingRunChaseTest extends TestCase
 {
     use DatabaseTransactions;
-    use MakesPlans;
+    use MakesCodingJobs;
 
     protected $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence', 'social'];
 
@@ -59,7 +51,7 @@ final class WaitingRunChaseTest extends TestCase
     {
         Bus::fake([WakeAgentForPlanJob::class]);
         Notification::fake();
-        [$run, $channel] = $this->waitingRun();
+        [$run, $channel] = $this->codingJobInAConversation(HarnessStatusEnum::AWAITING_ANSWER);
 
         new AbsorbHarnessTickAction($run, $this->waiting('frm_1'))->execute();
         new AbsorbHarnessTickAction($run->refresh(), $this->waiting('frm_1'))->execute();
@@ -71,14 +63,14 @@ final class WaitingRunChaseTest extends TestCase
                 && str_contains((string) $job->userMessage, self::QUESTION)
                 && str_contains((string) $job->userMessage, 'frm_1'),
         );
-        $this->assertCount(1, $this->said($channel, self::QUESTION));
+        $this->assertCount(1, $this->saidIn($channel, self::QUESTION));
     }
 
     public function testAnUnansweredQuestionIsRemindedThenEscalatedThenStoppedWithTheTaskBlocked(): void
     {
         Bus::fake([WakeAgentForPlanJob::class]);
         Notification::fake();
-        [$run, $channel] = $this->waitingRun(company: $this->companyWithoutHours());
+        [$run, $channel] = $this->codingJobInAConversation(HarnessStatusEnum::AWAITING_ANSWER, runCompany: $this->companyWithoutHours());
         $start = Carbon::parse('2026-12-14 10:00:00');
 
         $this->at($start, fn () => new AbsorbHarnessTickAction($run, $this->waiting('frm_1'))->execute());
@@ -89,10 +81,10 @@ final class WaitingRunChaseTest extends TestCase
             $stopped = $this->at($start->copy()->addMinutes($minute), fn (): bool => $this->chase($run));
 
             if ($minute === 10) {
-                $this->assertCount(0, $this->said($channel, 'Still waiting on you'), 'Not before 15 minutes.');
+                $this->assertCount(0, $this->saidIn($channel, 'Still waiting on you'), 'Not before 15 minutes.');
             }
             if ($minute === 20) {
-                $this->assertCount(1, $this->said($channel, 'Still waiting on you'));
+                $this->assertCount(1, $this->saidIn($channel, 'Still waiting on you'));
                 $this->assertCount(0, $this->onTheBoard($run, 'Nobody has answered this coding job'));
             }
             if ($minute === 60) {
@@ -108,7 +100,7 @@ final class WaitingRunChaseTest extends TestCase
         $this->assertStringContainsString(self::QUESTION, (string) $run->error_message);
         $this->assertSame(TaskStatusEnum::BLOCKED->value, $run->task->refresh()->status);
         $this->assertNull($run->get(ChaseWaitingRunAction::STATE));
-        $this->assertCount(1, $this->said($channel, 'Still waiting on you'), 'Each step is said once.');
+        $this->assertCount(1, $this->saidIn($channel, 'Still waiting on you'), 'Each step is said once.');
         $this->assertCount(1, $this->onTheBoard($run, 'Nobody has answered this coding job'));
     }
 
@@ -116,7 +108,7 @@ final class WaitingRunChaseTest extends TestCase
     {
         Bus::fake([WakeAgentForPlanJob::class]);
         Notification::fake();
-        [$run] = $this->waitingRun();
+        [$run] = $this->codingJobInAConversation(HarnessStatusEnum::AWAITING_ANSWER);
 
         new AbsorbHarnessTickAction($run, $this->waiting('frm_1'))->execute();
         $this->assertNotNull($run->refresh()->get(ChaseWaitingRunAction::STATE));
@@ -139,7 +131,7 @@ final class WaitingRunChaseTest extends TestCase
             ConfigurationEnum::WORKING_DAYS->value,
             ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
         );
-        [$run, $channel] = $this->waitingRun(company: $company);
+        [$run, $channel] = $this->codingJobInAConversation(HarnessStatusEnum::AWAITING_ANSWER, runCompany: $company);
 
         $this->at(Carbon::parse('2026-12-14 16:45:00'), fn () => new AbsorbHarnessTickAction($run, $this->waiting('frm_1'))->execute());
 
@@ -147,75 +139,19 @@ final class WaitingRunChaseTest extends TestCase
             $this->at(Carbon::parse($at), fn (): bool => $this->chase($run));
         }
 
-        $this->assertCount(0, $this->said($channel, 'Still waiting on you'), '14 open minutes, then closed all night.');
+        $this->assertCount(0, $this->saidIn($channel, 'Still waiting on you'), '14 open minutes, then closed all night.');
 
         $this->at(Carbon::parse('2026-12-15 09:01:00'), fn (): bool => $this->chase($run));
 
-        $this->assertCount(1, $this->said($channel, 'Still waiting on you'), 'The 15th open minute is the next morning.');
+        $this->assertCount(1, $this->saidIn($channel, 'Still waiting on you'), 'The 15th open minute is the next morning.');
     }
 
     public function testAChatIsNotChasedBecauseThePersonIsInIt(): void
     {
-        [$run] = $this->waitingRun();
+        [$run] = $this->codingJobInAConversation(HarnessStatusEnum::AWAITING_ANSWER);
         $run->chat_session_id = random_int(900000, 999999);
 
         $this->assertFalse(ChaseWaitingRunAction::appliesTo($run));
-    }
-
-    /**
-     * @return array{0: AgentTaskSession, 1: Channel}
-     */
-    private function waitingRun(?Companies $company = null): array
-    {
-        $app = app(Apps::class);
-        $human = $this->human();
-
-        $channel = new CreateChannelAction(
-            new ChannelDto(
-                apps: $app,
-                companies: $human->getCurrentCompany(),
-                users: $human,
-                entity_id: (int) $human->getKey(),
-                entity_namespace: Users::class,
-                name: 'DM ' . fake()->unique()->lexify('?????'),
-                slug: (string) Str::uuid(),
-            ),
-        )->execute();
-
-        $agent = $this->makeAgent();
-        $conversation = Session::create([
-            'uuid' => 'chase-' . fake()->unique()->lexify('?????'),
-            'apps_id' => $app->getId(),
-            'companies_id' => $human->getCurrentCompany()->getId(),
-            'entity_namespace' => Users::class,
-            'entity_id' => $human->getId(),
-            'agents_id' => $agent->getId(),
-            'channel_id' => $channel->getId(),
-            'content' => '',
-            'user' => ['id' => $human->getId()],
-        ]);
-
-        /** @var Plan $plan */
-        $plan = $this->makePlan([
-            'created_by_agent_id' => $agent->getId(),
-            'origin_channel_id' => $channel->getId(),
-            'origin_session_id' => $conversation->getId(),
-            'origin_users_id' => $human->getId(),
-        ], $agent);
-        $task = $this->makeTask($plan, TaskStatusEnum::IN_PROGRESS);
-
-        $run = new AgentTaskSession();
-        $run->apps_id = $plan->apps_id;
-        $run->companies_id = $company?->getId() ?? $plan->companies_id;
-        $run->users_id = $human->getId();
-        $run->agent_id = $agent->getId();
-        $run->plan_id = $plan->getId();
-        $run->task_id = $task->getId();
-        $run->harness = HarnessEnum::OPENCODE->value;
-        $run->status = HarnessStatusEnum::AWAITING_ANSWER->value;
-        $run->saveOrFail();
-
-        return [$run, $channel];
     }
 
     private function companyWithoutHours(): Companies
@@ -252,14 +188,6 @@ final class WaitingRunChaseTest extends TestCase
     /**
      * @return list<string>
      */
-    private function said(Channel $channel, string $needle): array
-    {
-        return $this->contents($channel->messages()->get(), $needle);
-    }
-
-    /**
-     * @return list<string>
-     */
     private function onTheBoard(AgentTaskSession $run, string $needle): array
     {
         return $this->contents(
@@ -285,10 +213,5 @@ final class WaitingRunChaseTest extends TestCase
         }
 
         return $found;
-    }
-
-    private function human(): Users
-    {
-        return static::$cachedUser;
     }
 }
