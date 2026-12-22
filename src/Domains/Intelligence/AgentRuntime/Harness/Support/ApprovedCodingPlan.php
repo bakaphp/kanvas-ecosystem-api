@@ -10,7 +10,10 @@ use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\NervousSystem\Plan\Actions\UpdatePlanAction;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\DataTransferObject\Plan as PlanData;
+use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
@@ -79,7 +82,8 @@ final readonly class ApprovedCodingPlan
     }
 
     /**
-     * The planning job is done once its plan is being built; the build carries the work from here.
+     * The planning job is done once its plan is being built, and so is its plan, through the ordinary plan
+     * update; the build carries the work from here.
      */
     public function markBuilt(Task $build): void
     {
@@ -91,6 +95,17 @@ final readonly class ApprovedCodingPlan
                     ...((array) ($this->planning->result ?? [])),
                     'built_as_job' => $build->getId(),
                 ],
+                fromSync: true,
+            )->execute();
+
+            new UpdatePlanAction(
+                $this->plan,
+                PlanData::forUpdate(
+                    $this->plan,
+                    $this->plan->app,
+                    $this->plan->company,
+                    ['status' => PlanStatusEnum::DONE->value],
+                ),
                 fromSync: true,
             )->execute();
         } catch (Throwable $e) {

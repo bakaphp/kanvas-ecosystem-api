@@ -107,6 +107,7 @@ final class CodingPlanFirstTest extends TestCase
         $planning = $run->task->refresh();
         $this->assertSame(TaskStatusEnum::DONE->value, $planning->status);
         $this->assertSame($build->getId(), $planning->result['built_as_job'] ?? null);
+        $this->assertSame(PlanStatusEnum::DONE->value, $planning->plan->refresh()->status, 'Found in testing: it stayed active.');
     }
 
     public function testAJobThatIsNotAPlanRunHasNoPlanToBuildFrom(): void

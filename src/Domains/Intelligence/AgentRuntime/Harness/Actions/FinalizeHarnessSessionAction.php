@@ -347,8 +347,14 @@ class FinalizeHarnessSessionAction
 
         $summary = Str::trimToNull((string) ($tests['summary'] ?? ''));
         $command = Str::trimToNull((string) ($tests['command'] ?? ''));
+        $verdict = match ($tests['passed']) {
+            true => '🧪 Tests passed',
+            false => '❌ Tests failing',
+            // A runner that is not installed, a suite that would not start: not a verdict on the change.
+            default => '⚠️ Tests could not run',
+        };
 
-        return "\n\n" . ($tests['passed'] === true ? '🧪 Tests passed' : '❌ Tests failing')
+        return "\n\n" . $verdict
             . ($summary !== null ? ': ' . $summary : '')
             . ($command !== null ? ' (`' . $command . '`)' : '');
     }
