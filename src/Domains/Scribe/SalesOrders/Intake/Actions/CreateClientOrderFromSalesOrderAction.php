@@ -101,22 +101,25 @@ class CreateClientOrderFromSalesOrderAction
     /**
      * For a failure that is not the ERP's refusal: the order could not be made, or the job ran out of tries or
      * time. Only an order still waiting for its quote is marked; one already quoted, or expecting none, is left.
+     * Checked on the locked row: another run (a retry, "Send again") may have sent the quote since this copy
+     * was read, and marking from the copy would replace the quote's number with the error.
      */
     public function recordFailure(Throwable $e): void
     {
-        $waiting = [CustomerPoQuoteStatusEnum::PENDING, CustomerPoQuoteStatusEnum::FAILED];
+        $this->withRowLocked($this->salesOrder, function () use ($e): void {
+            $waiting = [CustomerPoQuoteStatusEnum::PENDING, CustomerPoQuoteStatusEnum::FAILED];
 
-        if (! in_array($this->salesOrder->erp_quote_status, $waiting, true)) {
-            return;
-        }
-
-        $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $this->reasonFor($e)]);
+            if (in_array($this->salesOrder->erp_quote_status, $waiting, true)) {
+                $this->recordQuote(CustomerPoQuoteStatusEnum::FAILED, ['error' => $this->reasonFor($e)]);
+            }
+        });
     }
 
     /**
-     * The error is shown on the order's screen: only a message written for a person is quoted.
+     * The error is shown on the order's screen and in the owner's mail: only a message written for a person is
+     * quoted, never an exception's own (SQL, a host name, a provider's reply).
      */
-    private function reasonFor(Throwable $e): string
+    public function reasonFor(Throwable $e): string
     {
         return $e instanceof ValidationException ? $e->getMessage() : self::FAILED_ON_OUR_SIDE;
     }

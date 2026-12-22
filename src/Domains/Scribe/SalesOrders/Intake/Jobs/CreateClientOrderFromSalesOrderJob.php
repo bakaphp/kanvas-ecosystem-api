@@ -56,7 +56,9 @@ final class CreateClientOrderFromSalesOrderJob implements ShouldQueue
     {
         $this->overwriteAppService($this->app);
 
-        new CustomerPoIntakeNotifier()->quoteFailed($this->salesOrder, $exception->getMessage());
-        new CreateClientOrderFromSalesOrderAction($this->salesOrder)->recordFailure($exception);
+        $action = new CreateClientOrderFromSalesOrderAction($this->salesOrder);
+
+        new CustomerPoIntakeNotifier()->quoteFailed($this->salesOrder, $action->reasonFor($exception));
+        $action->recordFailure($exception);
     }
 }

@@ -213,7 +213,8 @@ type ScribeSalesOrder {
     "Empty until the order is confirmed, and for a seller with no ERP. Its status is the filter column ERP_QUOTE_STATUS."
     erp_quote: ScribeCustomerPoQuote @method(name: "erpQuote")
     "From the cross-check of the order, invoice, packing list and draft bill of lading."
-    documents_differences: [ScribePoDifference!]! @method(name: "documentsDifferences")
+    documents_differences: [ScribePoDifference!]!
+        @method(name: "documentsDifferences")
     documents_checked_at: DateTime
     shipment: ScribeSalesOrderShipment @hasOne(relation: "shipment")
     collection_plan: [ScribeCollectionStep!]! @method(name: "collectionPlan")
@@ -231,7 +232,8 @@ type ScribeSalesOrder {
     lines: [ScribeSalesOrderLine!]! @hasMany(relation: "lines")
     lines_count: Int! @count(relation: "lines")
     "The purchase orders issued to buy for this sale."
-    purchase_orders: [ScribePurchaseOrder!]! @hasMany(relation: "purchaseOrders")
+    purchase_orders: [ScribePurchaseOrder!]!
+        @hasMany(relation: "purchaseOrders")
     "The first 3 lines by line number, for a list row: one query for the whole page, where lines loads every line."
     first_lines: [ScribeSalesOrderLine!]! @hasMany(relation: "firstLines")
     "The PO as the customer sent it, when it came as a file."
@@ -378,12 +380,18 @@ extend type Mutation @guard {
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@register"
         )
     "Edits a received or returned order; editing voids the last review."
-    updateScribeSalesOrder(id: ID!, input: UpdateScribeSalesOrderInput!): ScribeSalesOrder!
+    updateScribeSalesOrder(
+        id: ID!
+        input: UpdateScribeSalesOrderInput!
+    ): ScribeSalesOrder!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@update"
         )
     "Compares the order with its quote and the agreed terms and records every difference."
-    reviewScribeSalesOrder(id: ID!, agreement: ScribeSalesOrderAgreementInput): ScribeSalesOrder!
+    reviewScribeSalesOrder(
+        id: ID!
+        agreement: ScribeSalesOrderAgreementInput
+    ): ScribeSalesOrder!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@review"
         )
@@ -439,7 +447,10 @@ extend type Mutation @guard {
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@resendPoQuote"
         )
     "Gate 1: Commercial confirms the order. Needs a review with no open difference, a valid commitment and feasibility confirmed."
-    confirmScribeSalesOrder(id: ID!, feasibility_confirmed: Boolean!): ScribeSalesOrder!
+    confirmScribeSalesOrder(
+        id: ID!
+        feasibility_confirmed: Boolean!
+    ): ScribeSalesOrder!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\SalesOrderMutation@confirm"
         )
@@ -510,7 +521,11 @@ extend type Mutation @guard {
 
 extend type Mutation @guardByAdmin {
     "Sets a customer's credit limit in the given currency, or removes it when the amount is left out."
-    setScribeCustomerCreditLimit(customer_id: ID!, amount: Float, currency: String): ScribeCustomerCredit!
+    setScribeCustomerCreditLimit(
+        customer_id: ID!
+        amount: Float
+        currency: String
+    ): ScribeCustomerCredit!
         @field(
             resolver: "App\\GraphQL\\Scribe\\Mutations\\SalesOrders\\CustomerCreditMutation@setLimit"
         )
