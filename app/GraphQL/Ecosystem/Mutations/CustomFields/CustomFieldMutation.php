@@ -4,9 +4,13 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\CustomFields;
 
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Auth\Services\UserManagement;
 use Kanvas\CustomFields\DataTransferObject\CustomFieldInput;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
+use Kanvas\Users\Models\Users;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 
 class CustomFieldMutation
 {
@@ -17,7 +21,14 @@ class CustomFieldMutation
     {
         $customFieldInput = CustomFieldInput::viaRequest($request['input']);
 
-        $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
+        $user = auth()->user();
+        $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, $user);
+
+        if ($entity instanceof Users
+            && ! $user->isAppOwner()
+            && in_array($customFieldInput->name, UserManagement::blockedCustomFields(app(Apps::class)), true)) {
+            throw new AuthorizationException('This custom field is set by the server only.');
+        }
 
         if (method_exists($entity, 'set')) {
             $customField = $entity->set(

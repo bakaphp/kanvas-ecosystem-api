@@ -26,6 +26,7 @@ class CapturingSystemUserAgentStub extends SystemUserAgent
     public static ?bool $lastUnattended = null;
     public static ?Users $lastRequestingHuman = null;
     public static ?Users $lastPersonAtKeyboard = null;
+    public static ?string $lastResolvedModel = null;
 
     #[Override]
     protected function provider(): AIProviderInterface
@@ -54,6 +55,7 @@ class CapturingSystemUserAgentStub extends SystemUserAgent
         self::$lastUnattended = $this->isUnattendedTurn();
         self::$lastRequestingHuman = $this->requestingHuman();
         self::$lastPersonAtKeyboard = $this->personAtKeyboard();
+        self::$lastResolvedModel = $this->resolvedModelName();
 
         return [];
     }

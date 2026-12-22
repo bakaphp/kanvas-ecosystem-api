@@ -58,6 +58,7 @@ enum AppSettingsEnums implements EnumsInterface
     case REGISTRATION_RATE_LIMIT;
     case VALIDATE_EMAIL_DNS;
     case BLOCKED_EMAIL_DOMAINS;
+    case BLOCKED_USER_CUSTOM_FIELDS;
     case SIGNUP_PREFIX_BURST_LIMIT;
     case SIGNUP_PREFIX_BURST_WINDOW;
     case SIGNUP_MAILBOX_LIMIT;
@@ -129,6 +130,7 @@ enum AppSettingsEnums implements EnumsInterface
             self::REGISTRATION_RATE_LIMIT => 'registration_rate_limit',
             self::VALIDATE_EMAIL_DNS => 'validate_email_dns',
             self::BLOCKED_EMAIL_DOMAINS => 'blocked_email_domains',
+            self::BLOCKED_USER_CUSTOM_FIELDS => 'blocked_user_custom_fields',
             self::SIGNUP_PREFIX_BURST_LIMIT => 'signup_prefix_burst_limit',
             self::SIGNUP_PREFIX_BURST_WINDOW => 'signup_prefix_burst_window',
             self::SIGNUP_MAILBOX_LIMIT => 'signup_mailbox_limit',

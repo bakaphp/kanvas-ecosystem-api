@@ -20,6 +20,7 @@ use Kanvas\Intelligence\Agents\Contracts\ConversesWithCustomer;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\CancelsOnRequestMiddleware;
@@ -146,6 +147,9 @@ trait HasKanvasAgentBehavior
     protected ?int $inboundMessageId = null;
     protected ?string $turnId = null;
 
+    /** The model this turn answers on when it is not the agent's own; see AgentTurnLlmService. */
+    protected ?AgentLlmConfig $turnLlmConfig = null;
+
     /** @var list<int> */
     protected array $inboundMessageIds = [];
 
@@ -185,6 +189,7 @@ trait HasKanvasAgentBehavior
         $this->timeWithTheQuestion = null;
         $this->skillsToolkit = null;
         $this->skillsToolkitResolved = false;
+        $this->turnLlmConfig = null;
     }
 
     protected function companyScope(): ?CompanyScope
@@ -408,6 +413,12 @@ trait HasKanvasAgentBehavior
         $this->rendersArtifacts = $renders;
     }
 
+    public function setTurnLlmConfig(?AgentLlmConfig $config): void
+    {
+        $this->turnLlmConfig = $config;
+        $this->timeWithTheQuestion = null;
+    }
+
     // The record this turn is about, entity-agnostic: the kernel-plumbed currentLead
     // wins, else the entity in scope (any Model). This is the generic seam RAG and
     // any future non-Lead agent resolve against.
@@ -590,13 +601,13 @@ trait HasKanvasAgentBehavior
 
     public function resolvedModelName(): string
     {
-        return AgentProviderService::resolveModel($this->requireAgent());
+        return AgentProviderService::resolveModel($this->requireAgent(), $this->turnLlmConfig);
     }
 
     #[Override]
     protected function provider(): AIProviderInterface
     {
-        return AgentProviderService::resolve($this->requireAgent());
+        return AgentProviderService::resolve($this->requireAgent(), $this->turnLlmConfig);
     }
 
     /**
@@ -606,7 +617,7 @@ trait HasKanvasAgentBehavior
     #[Override]
     protected function contextWindow(): int
     {
-        return ModelContextWindowService::forAgent($this->agent);
+        return ModelContextWindowService::forAgent($this->agent, $this->turnLlmConfig);
     }
 
     /**
@@ -951,7 +962,10 @@ trait HasKanvasAgentBehavior
     {
         return $this->timeWithTheQuestion ??= $this->agent !== null
             && ! $this instanceof ConversesWithCustomer
-            && AgentProviderService::resolveProviderEnum($this->agent) === AgentLlmProviderEnum::BEDROCK;
+            && AgentProviderService::resolveProviderEnum(
+                $this->agent,
+                $this->turnLlmConfig
+            ) === AgentLlmProviderEnum::BEDROCK;
     }
 
     /**

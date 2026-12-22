@@ -10,6 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Neuron\Middleware\BoundToolResultsMiddleware;
 use Throwable;
 
@@ -84,7 +85,7 @@ class ModelContextWindowService
         ],
     ];
 
-    public static function forAgent(?Agent $agent): int
+    public static function forAgent(?Agent $agent, ?AgentLlmConfig $turnConfig = null): int
     {
         if ($agent === null) {
             return self::MIN_HISTORY_TOKENS;
@@ -92,8 +93,8 @@ class ModelContextWindowService
 
         try {
             return self::forModel(
-                AgentProviderService::resolveProviderEnum($agent)->value,
-                AgentProviderService::resolveModel($agent),
+                AgentProviderService::resolveProviderEnum($agent, $turnConfig)->value,
+                AgentProviderService::resolveModel($agent, $turnConfig),
                 $agent->app,
             );
         } catch (Throwable) {

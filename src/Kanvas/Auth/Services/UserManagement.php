@@ -11,6 +11,7 @@ use Kanvas\AccessControlList\Actions\AssignRoleAction;
 use Kanvas\AccessControlList\Enums\AbilityEnum;
 use Kanvas\AccessControlList\Repositories\RolesRepository;
 use Kanvas\AccessControlList\Support\RoleChangeGuard;
+use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Users\Models\UserAddress;
 use Kanvas\Users\Models\Users;
@@ -114,6 +115,19 @@ class UserManagement
     }
 
     /**
+     * The user custom fields only the server writes (an entitlement, a plan): the app setting
+     * `blocked_user_custom_fields`. Every mutation that lets a user write their own fields must honour it.
+     *
+     * @return list<string>
+     */
+    public static function blockedCustomFields(AppInterface $app): array
+    {
+        $blocked = $app->get(AppSettingsEnums::BLOCKED_USER_CUSTOM_FIELDS->getValue());
+
+        return is_array($blocked) ? array_values(array_filter($blocked, 'is_string')) : [];
+    }
+
+    /**
      * Filter custom fields to exclude blocked ones.
      * Supports both formats:
      * - Array format: [['name' => 'field', 'data' => 'value']]
@@ -121,9 +135,9 @@ class UserManagement
      */
     protected function filterPublicCustomFields(array $customFields): array
     {
-        $blockedCustomFields = $this->app->get('blocked_user_custom_fields');
+        $blockedCustomFields = self::blockedCustomFields($this->app);
 
-        if (! $blockedCustomFields || ! is_array($blockedCustomFields)) {
+        if ($blockedCustomFields === []) {
             return $customFields;
         }
 

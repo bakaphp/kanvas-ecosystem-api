@@ -18,6 +18,7 @@ use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Agents\Laravel\KanvasLaravelAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Contracts\BehavesAsKanvasAgent;
+use Kanvas\Intelligence\Agents\Services\AgentTurnLlmService;
 use Kanvas\Intelligence\Sessions\Actions\PersistChatTurnToSocialAction;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Social\Channels\Models\Channel;
@@ -304,6 +305,12 @@ class AgentChatKernel
                 $handler->setConversationHuman($this->conversationHuman);
             }
             $handler->setRendersArtifacts($this->rendersArtifacts);
+            $handler->setTurnLlmConfig(AgentTurnLlmService::forTurn(
+                agent: $this->agent,
+                user: $this->user,
+                message: $this->sourceMessage,
+                hasMedia: $this->nativeMedia() !== [],
+            ));
         }
 
         if ($this->additionalTools !== [] && $handler instanceof BehavesAsKanvasAgent) {
