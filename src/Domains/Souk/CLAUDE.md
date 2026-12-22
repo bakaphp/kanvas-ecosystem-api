@@ -54,7 +54,7 @@ The `delivery` order type is carrier-neutral: Cabinet ships some orders with DHL
 
 - **Capture on confirm.** Setup writes `capture_on_status: ["confirmed"]` into the `delivery` order type config (`OrderTypes::capturesOnStatus()`). `TransitionOrderStateAction` runs `CaptureOrderPaymentsOnTransitionAction` before its transaction for any such status: every `authorized` payment is captured through `ProcessorFactory`; a failed capture refuses the transition with the processor message and leaves the order in `verifying`; an order with only `paid` payments goes ahead without a processor call; an order with no authorized or paid payment is refused. If a later payment fails, earlier ones stay captured (the message lists them). Rerunning setup renames a legacy `paid` status to `confirmed` in place.
 
-- **Who moves it.** For a DHL order the booking moves it to `dispatched` and the hourly poller to `delivered`/`returned`. For any other carrier staff move it by hand with the normal status mutation; set `tracking_client_id` and the `tracking_url` custom field first if the shipped email should show them.
+- **Who moves it.** For a DHL order the booking moves it to `dispatched` and the hourly poller to `delivered`/`returned`; a booking DHL refuses reverts it to its previous status (`Order::revertToStatus()`, `TransitionOrderStateAction(revert: true)`: forced, no capture, no workflow). For any other carrier staff move it by hand with the normal status mutation; set `tracking_client_id` and the `tracking_url` custom field first if the shipped email should show them.
 - **Customer and owner emails** come from `NotifyDeliveryOrderStatusActivity`, a `STATUS_TRANSITION` rule named `Delivery order status notice`. The customer gets `user-order-<status>` at every status, the owner `owner-order-<status>` at placed, delivered, returned and cancelled. `dispatched` carries `tracking_number` and `tracking_url` (either may be null). The `ready-for-dispatch` notice is skipped when the order is no longer in that status.
 - **The rule is not created by the setup action.** `EnsureDeliveryOrderNoticeRuleAction` creates it: `DhlHandler::setup()` calls it when a company connects DHL, and `kanvas:souk-setup-delivery-order-type --company=<id>` calls it for every other company (needs `kanvas:workflow-sync-actions` run first). It is not one of DHL's default rules, so disconnecting DHL leaves it alive; running both paths leaves one rule.
 - **Unverified alert.** `kanvas:souk-alert-unverified-delivery-orders` (hourly) emails the owner `owner-order-unverified` once for each order still in `verifying` after 24 hours, marked by the `unverified_alerted_at` custom field. It runs for every app with a `delivery` order type, with or without a connector.
@@ -64,6 +64,10 @@ The `delivery` order type is carrier-neutral: Cabinet ships some orders with DHL
 Off unless a company has an active rule or a coupon. Two triggers, one rewrite: `ApplyFreeShippingRuleAction`. Everything
 free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositories, DataTransferObject, Enums, Models).
 
+- **Service catalog for the rule form.** `shippingServices` (`@can view` on `FreeShippingRule`) lists the
+  `provider:service_code` pairs a rule's `services` can name: `ListShippingServicesAction` asks every provider
+  `ShippingProviderFactory::forCompany()` returns that implements `ShippingServiceCatalogInterface` (rate cards
+  from their rows, DHL from `DhlProductEnum`). It never quotes.
 - **The rules are rows**, not a setting: `free_shipping_rules` (name, `is_active`, `mixed_cart`, `services`,
   `starts_at`/`ends_at`) and `free_shipping_rule_conditions` (`type`, `operator`, `value`, `amount`, `currency`),
   both on the `commerce` connection, models under `Shipping\FreeShipping\Models`. Admins manage them with

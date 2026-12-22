@@ -21,6 +21,7 @@ class TransitionOrderStateAction
         protected Users $user,
         protected ?OrderStatus $newOrderStatus = null,
         protected bool $forceCancel = false,
+        protected bool $revert = false,
     ) {
     }
 
@@ -44,8 +45,7 @@ class TransitionOrderStateAction
             ->where('to_status_id', $this->newOrderStatus->id)
             ->first();
 
-        $forcible = $this->forceCancel
-            && $this->newOrderStatus->slug === CancelOrderAction::CANCELLED_STATUS_SLUG
+        $forcible = ($this->revert || ($this->forceCancel && $this->newOrderStatus->slug === CancelOrderAction::CANCELLED_STATUS_SLUG))
             && $this->newOrderStatus->id !== $currentOrderStatus->id;
 
         if (! $orderStatusTransitions && ! $forcible) {
@@ -59,7 +59,7 @@ class TransitionOrderStateAction
             throw new Exception("The status {$this->newOrderStatus->name} is not a valid transition from {$currentOrderStatus->name}");
         }
 
-        if ($this->order->orderType->capturesOnStatus($this->newOrderStatus->slug)) {
+        if (! $this->revert && $this->order->orderType->capturesOnStatus($this->newOrderStatus->slug)) {
             try {
                 new CaptureOrderPaymentsOnTransitionAction($this->order)->execute();
             } catch (RuntimeException $e) {
@@ -116,7 +116,7 @@ class TransitionOrderStateAction
                     'order_id' => $this->order->id,
                     'from_status_id' => $currentOrderStatus->id,
                     'to_status_id' => $this->newOrderStatus->id,
-                    'description' => 'Order status ' . ($orderStatusTransitions ? 'changed' : 'forced')
+                    'description' => 'Order status ' . ($this->revert ? 'reverted' : ($orderStatusTransitions ? 'changed' : 'forced'))
                         . " from {$currentOrderStatus->slug} to {$this->newOrderStatus->slug}",
                     'metadata' => is_array($this->order->metadata) ? json_encode($this->order->metadata) : $this->order->metadata,
                     'is_current' => true,
@@ -126,7 +126,7 @@ class TransitionOrderStateAction
                 ]);
             });
 
-            if ($transitioned) {
+            if ($transitioned && ! $this->revert) {
                 $this->fulfillOnStatus();
                 $this->fireWorkflow($currentOrderStatus);
             }
