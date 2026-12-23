@@ -217,8 +217,7 @@ final class ConsentKeywordServiceTest extends TestCaseUnit
 
     /**
      * Both are FCC keywords, so they are honored like any other — but they are also what someone
-     * writes to cancel an appointment, and the opt-out they trigger is person-wide across every
-     * channel and lead. The tier is what puts the review prompt on the lead note.
+     * writes to cancel an appointment. The tier is what puts the review prompt on the lead note.
      */
     #[DataProvider('ambiguousStopKeywordProvider')]
     public function testAmbiguousStopKeywordsStillStopButAreFlaggedForReview(string $body): void

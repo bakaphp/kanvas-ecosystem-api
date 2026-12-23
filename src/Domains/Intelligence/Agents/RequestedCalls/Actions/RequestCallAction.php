@@ -333,6 +333,10 @@ class RequestCallAction
     private function callableNumber(People $people): ?string
     {
         foreach ($people->getAllPhones() as $contact) {
+            if ($contact->isOptedOut()) {
+                continue;
+            }
+
             $number = Str::toE164((string) $contact->value);
             if (Str::isE164($number)) {
                 return $number;

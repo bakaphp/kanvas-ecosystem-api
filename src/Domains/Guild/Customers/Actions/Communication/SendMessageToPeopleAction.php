@@ -170,8 +170,8 @@ final class SendMessageToPeopleAction
     }
 
     /**
-     * The person stopped this one address (a bounce, a flag pushed by a CRM). A stop request for the
-     * whole person is the consent check every send goes through.
+     * The person stopped this one address (a STOP from it, a flag pushed by a CRM). A do-not-contact
+     * for the whole person is the consent check every send goes through.
      */
     public function hasOptedOut(string $address, ChannelTypeEnum $channel): bool
     {

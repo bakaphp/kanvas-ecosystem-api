@@ -26,8 +26,7 @@ final class ConsentKeywordService
      * FCC keywords that are also ordinary words in a sales conversation. They are honored exactly
      * like the rest — the rule covers the whole set, and a customer who writes "cancel" meaning it
      * must be obeyed — but a hit is recorded as AMBIGUOUS_KEYWORD so the lead note asks a human to
-     * confirm. Someone cancelling an appointment writes the same word as someone revoking consent,
-     * and the opt-out is person-wide across every channel and lead.
+     * confirm. Someone cancelling an appointment writes the same word as someone revoking consent.
      */
     private const array AMBIGUOUS_STOP_KEYWORDS = [
         'CANCEL',
@@ -93,8 +92,8 @@ final class ConsentKeywordService
 
     /**
      * A phrase hit plus one of these is a NARROWED request, not a revocation: "text me instead" is a
-     * channel preference and "don't call before 5pm" is a time window. Opting either of them out of
-     * everything silences a customer who was still talking to us.
+     * channel preference and "don't call before 5pm" is a time window. Opting either of them out
+     * silences a customer who is still talking to us.
      */
     private const array SCOPE_QUALIFIERS = [
         'instead',

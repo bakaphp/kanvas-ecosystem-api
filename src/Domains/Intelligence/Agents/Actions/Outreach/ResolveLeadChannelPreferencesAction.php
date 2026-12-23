@@ -6,13 +6,14 @@ namespace Kanvas\Intelligence\Agents\Actions\Outreach;
 
 use Baka\Support\Str;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
  * Returns an ordered list of (channelType, recipient) pairs the agent should
  * try when reaching out to a Lead. Order comes from the company's CHANNEL_ORDER
  * config (default: ['sms', 'email']); each entry is only included if the Lead's
- * People has a matching contact value.
+ * People has a matching contact value they have not opted out.
  *
  * Pure-logic action — no DB writes, no side effects. Unit-testable in isolation.
  */
@@ -31,10 +32,11 @@ class ResolveLeadChannelPreferencesAction
      */
     public function execute(): array
     {
+        $isOpen = fn (Contact $contact): bool => ! $contact->isOptedOut();
         $cellPhone = Str::normalizePhoneNumber(
-            $this->lead->people?->getCellPhones()->first()?->value ?? ''
+            $this->lead->people?->getCellPhones()->first($isOpen)?->value ?? ''
         );
-        $email = $this->lead->people?->getEmails()->first()?->value ?? '';
+        $email = $this->lead->people?->getEmails()->first($isOpen)?->value ?? '';
 
         $available = array_filter([
             'sms' => $cellPhone !== '' ? $cellPhone : null,

@@ -13,7 +13,8 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 
 /**
- * START / UNSTOP — the inverse of ApplyDoNotContactAction, but deliberately not symmetric.
+ * START / UNSTOP — the inverse of OptOutContactAction, and of ApplyDoNotContactAction, where it is
+ * deliberately not symmetric.
  *
  * Opting back in re-enables only the address the request came from. A blanket opt-in would also
  * clear opt-outs this person never revoked here — a hard bounce, or a `doNotEmail` pushed in by a
@@ -32,7 +33,7 @@ final class RevokeDoNotContactAction
     public function execute(): ConsentOutcome
     {
         if (! (bool) $this->people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value)) {
-            return new ConsentOutcome(signal: ConsentSignalEnum::START);
+            return $this->optInAddressOnly();
         }
 
         [$contactsOptedIn, $leadsCleared] = $this->clear();
@@ -87,23 +88,32 @@ final class RevokeDoNotContactAction
         return [$contactsOptedIn, $leadsCleared];
     }
 
-    private function optInSourceContact(): int
+    /**
+     * The undo of OptOutContactAction, which flags no person and no lead.
+     */
+    private function optInAddressOnly(): ConsentOutcome
     {
-        if ($this->contactValue === null) {
-            return 0;
+        $contactsOptedIn = $this->optInSourceContact();
+
+        if ($contactsOptedIn > 0) {
+            foreach ($this->people->leads()->fromApp($this->people->app)->get() as $lead) {
+                $lead->del(ConsentConfigurationEnum::CONFIRMATION_SENT_AT->value);
+            }
         }
 
-        return $this->people->contacts()
-            ->where('is_opt_out', 1)
-            ->get()
-            ->filter(fn (Contact $contact): bool => Contact::normalizeValue(
-                $contact->value,
-                (int) $contact->contacts_types_id,
-            ) === Contact::normalizeValue(
-                $this->contactValue,
-                (int) $contact->contacts_types_id,
-            ))
-            ->each(fn (Contact $contact) => $contact->optIn())
+        return new ConsentOutcome(
+            signal: ConsentSignalEnum::START,
+            applied: $contactsOptedIn > 0,
+            contactsOptedOut: $contactsOptedIn,
+        );
+    }
+
+    private function optInSourceContact(): int
+    {
+        return $this->people
+            ->contactsMatching((string) $this->contactValue, Contact::typesForChannel($this->sourceChannel))
+            ->filter(fn (Contact $contact): bool => $contact->isOptedOut())
+            ->each(fn (Contact $contact): bool => $contact->optIn())
             ->count();
     }
 }
