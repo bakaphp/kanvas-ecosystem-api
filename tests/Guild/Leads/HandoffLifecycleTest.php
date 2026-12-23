@@ -433,13 +433,13 @@ final class HandoffLifecycleTest extends TestCase
         );
 
         $this->graphQL(
-            'query($id: Mixed) { leadHandoffs(where: { column: ID, operator: EQ, value: $id }) { data { expected_minutes initial_urgency managers_alerted_at history { event_type occurred_at payload } } } }',
+            'query($id: Mixed) { leadHandoffRecords(where: { column: ID, operator: EQ, value: $id }) { data { expected_minutes initial_urgency managers_alerted_at history { event_type occurred_at payload } } } }',
             ['id' => $handoff->getKey()]
         )
             ->assertSuccessful()
-            ->assertJsonCount(4, 'data.leadHandoffs.data.0.history')
-            ->assertJsonPath('data.leadHandoffs.data.0.history.3.event_type', 'lead.handoff.resolved')
-            ->assertJsonPath('data.leadHandoffs.data.0.initial_urgency', 'NORMAL');
+            ->assertJsonCount(4, 'data.leadHandoffRecords.data.0.history')
+            ->assertJsonPath('data.leadHandoffRecords.data.0.history.3.event_type', 'lead.handoff.resolved')
+            ->assertJsonPath('data.leadHandoffRecords.data.0.initial_urgency', 'NORMAL');
     }
 
     public function testEveryHandoffEventOutlivesTheLedgersRetention(): void
@@ -623,12 +623,12 @@ final class HandoffLifecycleTest extends TestCase
             ->assertJsonPath('data.respondToLeadHandoff.users.0.response', 'YES');
 
         $this->graphQL(
-            'query($lead: Mixed) { leadHandoffs(open: true, where: { column: LEADS_ID, operator: EQ, value: $lead }) { data { id urgency is_overdue need stage { kind } people { id } } } }',
+            'query($lead: Mixed) { leadHandoffRecords(open: true, where: { column: LEADS_ID, operator: EQ, value: $lead }) { data { id urgency is_overdue need stage { kind } people { id } } } }',
             ['lead' => $lead->getId()]
         )
             ->assertSuccessful()
-            ->assertJsonCount(1, 'data.leadHandoffs.data')
-            ->assertJsonPath('data.leadHandoffs.data.0.id', (string) $handoff->getKey());
+            ->assertJsonCount(1, 'data.leadHandoffRecords.data')
+            ->assertJsonPath('data.leadHandoffRecords.data.0.id', (string) $handoff->getKey());
 
         $this->graphQL(
             'mutation($id: ID!) { moveLeadHandoff(id: $id, stage: RESOLVED, reason: "Done") { is_open resolved_at close_reason } }',
