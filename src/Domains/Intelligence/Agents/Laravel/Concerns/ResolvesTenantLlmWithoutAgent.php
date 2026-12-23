@@ -72,14 +72,20 @@ trait ResolvesTenantLlmWithoutAgent
     #[Override]
     protected function getModel(): ?string
     {
-        $selected = $this->agentRecord === null ? $this->selectedLlmConfig() : null;
-        if ($selected !== null && $this->app !== null) {
-            return AgentProviderService::llmForConfig($selected, $this->app, $selected->model ?? $this->taskModel())->model;
-        }
-
-        return parent::getModel()
+        return $this->pickedLlm()?->model
+            ?? parent::getModel()
             ?? $this->appLlm()?->model
             ?? $this->defaultModel();
+    }
+
+    /** The LLM config the company or the app picked for this task, null when neither did. */
+    public function pickedLlm(): ?KanvasLlm
+    {
+        $selected = $this->agentRecord === null ? $this->selectedLlmConfig() : null;
+
+        return $selected !== null && $this->app !== null
+            ? AgentProviderService::llmForConfig($selected, $this->app, $selected->model ?? $this->taskModel())
+            : null;
     }
 
     private function taskModel(): string

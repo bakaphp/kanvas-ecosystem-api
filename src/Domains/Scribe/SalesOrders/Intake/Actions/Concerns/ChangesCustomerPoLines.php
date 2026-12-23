@@ -222,17 +222,9 @@ trait ChangesCustomerPoLines
         return $stock;
     }
 
-    /**
-     * A shortage that is exactly what it was keeps its answer; any other is asked again, or closed when it is gone.
-     *
-     * @param array<int, MatchedCustomerPoLine> $before
-     */
-    private function followStock(
-        SalesOrder $order,
-        Variants $variant,
-        array $before,
-        Users $user
-    ): void {
+    /** A stored answer stays only while the line asks for, and can get, exactly what it did when it was given. */
+    private function followStock(SalesOrder $order, Variants $variant, Users $user): void
+    {
         $rows = $this->linesByPosition($order);
         $reviews = new CustomerPoReviewService();
 
@@ -242,10 +234,13 @@ trait ChangesCustomerPoLines
                 $reviews->lineDifferences($matched),
                 static fn (array $difference): bool => $difference['key'] === $key
             );
-            $was = $before[$position] ?? null;
-            $same = $was !== null && [$was->eaches, $was->allocated] === [$matched->eaches, $matched->allocated];
+            $stored = array_find(
+                (array) ($order->review['differences'] ?? []),
+                static fn (array $difference): bool => $difference['key'] === $key
+            );
 
-            if ($fresh === null || ! $same) {
+            // Loose on purpose: the review is JSON, so a stored 5.0 reads back as 5.
+            if ($fresh === null || ($stored['quantities'] ?? null) != $fresh['quantities']) {
                 $this->followDifference(
                     $order,
                     $key,
@@ -271,6 +266,7 @@ trait ChangesCustomerPoLines
             ...(array) $row->match,
             'flags' => $flags,
             'status' => CustomerPoLineStatusEnum::worstOf($flags)->value,
+            'warehouses_id' => $matched->warehouseId,
             'available_quantity' => $matched->available,
             'allocated_quantity' => $matched->allocated,
         ]])->saveOrFail();

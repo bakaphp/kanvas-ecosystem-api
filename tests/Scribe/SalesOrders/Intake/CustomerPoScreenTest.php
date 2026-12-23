@@ -7,6 +7,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Inventory\Products\Factories\ProductFactory;
 use Kanvas\Inventory\Variants\Factories\VariantFactory;
@@ -540,6 +541,34 @@ class CustomerPoScreenTest extends TestCase
 
         $this->assertStringStartsWith('go on', $stockAfter($quantity(2, 5))['resolution']);
         $this->assertStringStartsWith('go on', $stockAfter(['op' => 'REMOVE', 'line' => 1])['resolution']);
+    }
+
+    public function testAShortageTheReviewNeverHeldIsHeldAfterAChangeToItsProduct(): void
+    {
+        $black = $this->variant('4511338002490', stock: 10);
+        $this->clientPrices([$black->barcode => 2.90]);
+        $line = ['upc' => $black->barcode, 'quantity' => 3, 'quantity_unit' => 'units', 'unit_price' => 2.90];
+        $salesOrder = $this->submit([$line, $line]);
+        $black->variantWarehouses()->where('warehouses_id', $this->warehouse->getId())->update(['quantity' => 2]);
+
+        $differences = array_column(
+            $this->asSeller(self::ADJUST, [
+                'id' => $salesOrder->getId(),
+                'operations' => [['op' => 'UPDATE', 'line' => 2, 'quantity' => 1]],
+            ])->assertSuccessful()->json('data.adjustScribeCustomerPoLines.differences'),
+            null,
+            'key'
+        );
+
+        $this->assertSame('2 of 3 each in stock', $differences['line_1_stock']['quote_value']);
+        $this->assertNull($differences['line_1_stock']['resolution']);
+
+        try {
+            new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), [], 'fine by us')->execute();
+            $this->fail('A blanket answer took a stock shortage.');
+        } catch (ValidationException) {
+            $this->assertContains('line_1_stock', $salesOrder->refresh()->openDifferenceKeys());
+        }
     }
 
     public function testAShortageIsAskedAgainOnAnyChangeAndClosedWhenStockArrives(): void

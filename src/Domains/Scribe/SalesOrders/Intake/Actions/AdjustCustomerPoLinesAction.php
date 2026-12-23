@@ -156,7 +156,6 @@ class AdjustCustomerPoLinesAction
             $matched = $matched->withFlag(self::ADDED_FLAG);
         }
 
-        $stock = $this->productStock($order, $variant, $this->user);
         $this->writeLine($order, $row, $matched);
 
         if ($billedAtTheirs) {
@@ -168,12 +167,7 @@ class AdjustCustomerPoLinesAction
         }
 
         $this->openNewDifferences($order, $matched);
-        $this->followStock(
-            $order,
-            $variant,
-            $stock,
-            $this->user
-        );
+        $this->followStock($order, $variant, $this->user);
 
         return $this->entry(
             $change,
@@ -197,17 +191,11 @@ class AdjustCustomerPoLinesAction
 
         PurchaseOrderLine::assertSaleLinesFree([(int) $row->id]);
         $variant = $row->variant;
-        $stock = $variant !== null ? $this->productStock($order, $variant, $this->user) : [];
         $row->delete();
         $this->closeDifferences($order, $open, 'Removed by ' . $this->user->nameOrEmail());
 
         if ($variant !== null) {
-            $this->followStock(
-                $order,
-                $variant,
-                $stock,
-                $this->user
-            );
+            $this->followStock($order, $variant, $this->user);
         }
 
         return [

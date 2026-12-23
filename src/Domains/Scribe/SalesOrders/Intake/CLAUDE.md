@@ -143,8 +143,9 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
 - a quantity that needs a person (`line_N_quantity`): a pack size it had to assume, or a quantity that is not a
   multiple of the product's minimum order quantity. The difference says which.
 - a quantity the default warehouse does not hold (`line_N_stock`): the person answers to go on, or changes or
-  removes the line. Nothing is sent to the customer. `resolve_po_difference` takes `all_stock` as the key, one
-  answer for every open stock difference and no other.
+  removes the line. Nothing is sent to the customer. `resolve_po_difference` takes several keys separated by
+  commas, one answer for the differences named and no other. A blanket answer with no keys leaves stock
+  differences open.
 
 The stored shape is the one a PO checked against its quote uses (`po_value` / `quote_value`), but there is no
 quote here: the other side is our catalog and the client's prices. Anything that shows these to a person or an
@@ -192,10 +193,11 @@ A screen does what the agent tools do, through the same actions:
   stage and currency, never added across currencies, always one company even under an app key. `intake_only`
   keeps to the orders of this flow, a PO from the intake or an accepted quote (`SalesOrder::scopeFromIntakeOrQuote()`).
   The grouping itself is `Support\Services\DocumentStatusTotalsService`, shared with `scribeQuoteStatusTotals`.
-- **One answer for several differences.** `resolveScribeSalesOrderDifferences` (`ResolveSalesOrderDifferencesAction`,
-  which the one-key action now calls): named keys, or every open difference an answer can settle. On a PO from
-  the intake a line with no product (`line_N_product`, `line_N_unreadable`) is refused when named and left open
-  otherwise: an answer would let the order be confirmed with a line that cannot be ordered.
+- **One answer for several differences.** `resolveScribeSalesOrderDifferences`
+  (`ResolveSalesOrderDifferencesAction`, which the one-key action now calls): named keys, or every open
+  difference an answer can settle, stock aside. On a PO from the intake a line with no product
+  (`line_N_product`, `line_N_unreadable`) is refused when named and left open otherwise: an answer would let the
+  order be confirmed with a line that cannot be ordered.
 
 `ConfirmSalesOrderAction` is unchanged and refuses while any of them is open. The authorized signer is ticked
 when the PO came from the client itself. On confirm it queues `CreateClientOrderFromSalesOrderJob` after the
@@ -304,10 +306,12 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   Never add a per-customer parser.
 
   A table no column map can read (no titles, titles in one cell) is read whole by the document model
-  (`StructuredRead`). The reading is kept only when it agrees with the file: every row with a barcode became a
-  line, each line's quantity × price gives its total, a price or a total printed on one line is printed on all
-  (a total never without its price), and the lines add up to the PO's total (with no total to compare, every
-  line has to be a barcode row). Otherwise the PO waits for a person, saying which check failed.
+  (`StructuredRead`), the company's or the app's picked PO reader when there is one. The reading is kept only
+  when it agrees with the file: every row with a barcode became a line whose quantity, unit price and total are
+  printed on that row, quantity × price gives the total, a price or a total printed on one line is printed on
+  all (a total never without its price), the lines add up to the total printed in the file, and the buyer's
+  email and name are in it. With no printed total, every line has to be a barcode row of a sheet read to its
+  end. Otherwise the PO waits for a person, saying which check failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

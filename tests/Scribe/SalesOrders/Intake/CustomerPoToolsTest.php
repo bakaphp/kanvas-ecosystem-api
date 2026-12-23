@@ -95,7 +95,7 @@ class CustomerPoToolsTest extends TestCase
         );
     }
 
-    public function testEveryStockShortageIsAnsweredAtOnceAndPricesStayOpen(): void
+    public function testOneAnswerCoversTheStockShortagesNamedAndNoOther(): void
     {
         $black = $this->variant('4511338002490', stock: 0);
         $blender = $this->variant('4511338002483', stock: 0);
@@ -113,12 +113,18 @@ class CustomerPoToolsTest extends TestCase
         $orderNumber = SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->order_number;
         $tool = new ResolvePoDifferenceTool()->withContext($this->kanvasApp, $this->seller, $this->user);
 
-        $resolved = $tool->__invoke(order_number: $orderNumber, key: 'all_stock', resolution: 'go on anyway');
-        $again = $tool->__invoke(order_number: $orderNumber, key: 'all_stock', resolution: 'go on anyway');
+        $one = $tool->__invoke(order_number: $orderNumber, key: 'line_1_stock', resolution: 'go on anyway');
 
-        $this->assertTrue($resolved['resolved'], json_encode($resolved));
-        $this->assertSame(['line_2_unit_price'], $resolved['open_differences']);
-        $this->assertFalse($again['resolved'], 'With no stock difference left, nothing else is answered.');
+        $this->assertContains('line_2_stock', $one['open_differences'], 'A shortage not named stays open.');
+
+        $both = $tool->__invoke(
+            order_number: $orderNumber,
+            key: 'line_1_stock, line_2_stock',
+            resolution: 'go on anyway'
+        );
+
+        $this->assertTrue($both['resolved'], json_encode($both));
+        $this->assertSame(['line_2_unit_price'], $both['open_differences']);
         $this->assertSame(
             ['line_2_unit_price'],
             SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->openDifferenceKeys()

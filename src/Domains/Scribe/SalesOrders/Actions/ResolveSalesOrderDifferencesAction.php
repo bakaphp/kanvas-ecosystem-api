@@ -134,9 +134,11 @@ class ResolveSalesOrderDifferencesAction
             ? $this->order->openDifferenceKeys()
             : $this->order->openDocumentsDifferenceKeys();
 
+        // Going on despite missing stock is its own decision, so a blanket answer never takes it.
         return array_values(array_filter(
             $open,
             fn (string $key): bool => ! $this->needsAProduct($key)
+                && ! CustomerPoReviewService::isStock($key)
                 && ($this->price === null || CustomerPoReviewService::isPrice($key))
         ));
     }

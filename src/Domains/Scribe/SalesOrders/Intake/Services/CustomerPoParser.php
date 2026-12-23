@@ -82,8 +82,8 @@ class CustomerPoParser
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
     private const int MIN_BARCODE_DIGITS = 12;
     /** A quoted CSV field is one cell, its commas and tabs included; a tab-separated row is still split on tabs. */
-    private const string CELL_PATTERN = '/ *"(?:[^"\t]|"")*" *(?=[\t,;|]|$)|(?<![^,;|]) *"(?:[^"]|"")*" *(?=[,;|]|$)'
-        . '|[^\t,;|]+/';
+    private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
+        . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
 
     public function __construct(
@@ -180,7 +180,12 @@ class CustomerPoParser
             );
 
             return $columnMap === null && $this->columnsFailed($byColumns)
-                ? $this->readWholeTable($this->sheetText($sheet), $byColumns, $notes)
+                ? $this->readWholeTable(
+                    $this->sheetText($sheet),
+                    $byColumns,
+                    $notes,
+                    cut: count($sheet) >= FileTextExtractor::MAX_SPREADSHEET_ROWS
+                )
                 : $byColumns;
         }
 
@@ -355,8 +360,12 @@ class CustomerPoParser
     /**
      * For a layout with no usable column titles. A reading that does not agree with the file waits for a person.
      */
-    private function readWholeTable(string $text, ParsedCustomerPo $byColumns, ?string $notes): ParsedCustomerPo
-    {
+    private function readWholeTable(
+        string $text,
+        ParsedCustomerPo $byColumns,
+        ?string $notes,
+        bool $cut = false
+    ): ParsedCustomerPo {
         try {
             $read = $this->parseDocument(
                 $text,
@@ -374,7 +383,12 @@ class CustomerPoParser
             return $byColumns;
         }
 
-        $problems = $this->readingProblems($read, $text);
+        $problems = $this->readingProblems(
+            $read,
+            $text,
+            $notes,
+            $cut
+        );
 
         return $problems === []
             ? $read
@@ -387,12 +401,17 @@ class CustomerPoParser
     }
 
     /**
-     * What shows a line was skipped or misread. With no total, only a barcode on every line proves none was skipped.
+     * What shows a line was skipped or misread. With no printed total, only a barcode on every line of a file read
+     * to its end proves none was skipped.
      *
      * @return list<string>
      */
-    private function readingProblems(ParsedCustomerPo $po, string $text): array
-    {
+    private function readingProblems(
+        ParsedCustomerPo $po,
+        string $text,
+        ?string $notes,
+        bool $cut
+    ): array {
         $problems = $this->mapWarnings(
             $po->lines,
             ['upc' => 'UPC', 'unit_price' => 'unit price', 'line_total' => 'line total'],
@@ -414,11 +433,27 @@ class CustomerPoParser
         [$barcodeRows, $unread] = $this->barcodeRows($po->lines, $text);
 
         if ($unread > 0) {
-            $problems[] = "The file has {$barcodeRows} rows with a barcode, but {$unread} of them were not read.";
+            $problems[] = "The file has {$barcodeRows} rows with a barcode, "
+                . "but {$unread} of them were not read as they are written.";
         }
 
-        if ($po->statedTotal === null || in_array(null, $totals, true)) {
-            if ($barcodeRows !== count($po->lines)) {
+        $source = "{$text}\n{$notes}";
+
+        $identity = array_filter([
+            'buyer email' => $po->buyerEmail,
+            'buyer name' => $po->buyerName ?? $po->shipTo['name'] ?? null,
+        ]);
+
+        foreach ($identity as $name => $value) {
+            if (! Str::contains($source, Str::squish($value), ignoreCase: true)) {
+                $problems[] = "The {$name} read, {$value}, is not in the file.";
+            }
+        }
+
+        $printedTotal = $po->statedTotal !== null && $this->isPrinted($po->statedTotal, $this->numbersIn($source));
+
+        if (! $printedTotal || in_array(null, $totals, true)) {
+            if ($cut || $barcodeRows !== count($po->lines)) {
                 $problems[] = 'Nothing shows that every line was read: there is no total to compare the lines with.';
             }
 
@@ -452,15 +487,21 @@ class CustomerPoParser
 
         foreach (preg_split('/\R/', $text) ?: [] as $row) {
             preg_match_all(self::CELL_PATTERN, $row, $found);
+            // A cell with an unpaired quote is a piece of a longer one, so what it holds is no cell of the row.
+            $whole = array_filter($found[0], static fn (string $cell): bool => substr_count($cell, '"') % 2 === 0);
             $barcodes = array_filter(
-                array_map(fn (string $cell): string => trim($cell, ' "\'='), $found[0]),
+                array_map(fn (string $cell): string => trim($cell, ' "\'='), $whole),
                 fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
             );
 
             if ($barcodes !== []) {
-                $candidates[] = array_merge(
-                    ...array_values(array_map(fn (string $code): array => $linesByCode[$code] ?? [], $barcodes))
-                );
+                $printed = $this->numbersIn($row);
+                $candidates[] = array_values(array_filter(
+                    array_merge(
+                        ...array_values(array_map(fn (string $code): array => $linesByCode[$code] ?? [], $barcodes))
+                    ),
+                    fn (int $index): bool => $this->isPrintedIn($lines[$index], $printed)
+                ));
             }
         }
 
@@ -477,6 +518,35 @@ class CustomerPoParser
         }
 
         return [count($candidates), count($candidates) - count($rowOfLine)];
+    }
+
+    /** @return list<float> every number of the text, with or without thousands separators */
+    private function numbersIn(string $text): array
+    {
+        preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?/', $text, $grouped);
+        preg_match_all('/\d*\.?\d+/', $text, $plain);
+
+        return array_map(
+            static fn (string $number): float => (float) str_replace(',', '', $number),
+            [...$grouped[0], ...$plain[0]]
+        );
+    }
+
+    /** @param list<float> $numbers */
+    private function isPrinted(float $value, array $numbers): bool
+    {
+        $wanted = Money::of($value);
+
+        return array_any($numbers, static fn (float $number): bool => $wanted->isEqualTo(Money::of($number)));
+    }
+
+    /** @param list<float> $numbers */
+    private function isPrintedIn(ParsedCustomerPoLine $line, array $numbers): bool
+    {
+        return array_all(
+            [$line->quantity, $line->unitPrice, $line->lineTotal],
+            fn (?float $value): bool => $value === null || $this->isPrinted($value, $numbers)
+        );
     }
 
     /**
@@ -590,10 +660,11 @@ class CustomerPoParser
     private function readLong(string $prompt): array
     {
         $agent = new CustomerPoDocumentAgent();
+        $agent->setConfigurationWithoutAgent($this->app, $this->seller);
 
         return (array) StructuredRead::of(fn (JsonSchema $schema): array => $agent->schema($schema), $this->app)
             ->promptOn(
-                AgentProviderService::documentReadLlm($this->app),
+                $agent->pickedLlm() ?? AgentProviderService::documentReadLlm($this->app),
                 $agent->instructions() . "\n\n" . $prompt,
                 timeout: self::WHOLE_TABLE_TIMEOUT
             )

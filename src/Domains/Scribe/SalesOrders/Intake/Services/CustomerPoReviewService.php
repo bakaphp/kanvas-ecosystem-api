@@ -177,13 +177,16 @@ class CustomerPoReviewService
         }
 
         if (array_intersect(['out_of_stock', 'short'], $line->flags) !== []) {
-            $found[] = $this->difference(
-                self::key($position, 'stock'),
-                "{$label} stock",
-                $this->asked($line->line),
-                Number::withoutTrailingZeros($line->allocated) . ' of '
-                    . Number::withoutTrailingZeros((float) $line->eaches) . ' each in stock',
-            );
+            $found[] = [
+                ...$this->difference(
+                    self::key($position, 'stock'),
+                    "{$label} stock",
+                    $this->asked($line->line),
+                    Number::withoutTrailingZeros($line->allocated) . ' of '
+                        . Number::withoutTrailingZeros((float) $line->eaches) . ' each in stock',
+                ),
+                'quantities' => [(float) $line->eaches, (float) $line->allocated],
+            ];
         }
 
         $why = array_filter([

@@ -4,12 +4,10 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
-use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
-use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\ToolProperty;
@@ -19,8 +17,6 @@ use Override;
 #[AgentTool(name: 'Resolve PO Difference', category: 'accounting')]
 class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
 {
-    private const string EVERY_STOCK_KEY = 'all_stock';
-
     protected string $name = 'resolve_po_difference';
 
     protected ?string $description = 'Records, in the person\'s words, how one difference found by review_customer_po '
@@ -29,9 +25,9 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
         . 'decision on a price or quantity is the answer (for example "billed at our price"). On such an order still '
         . 'received, a line_N_unit_price key also takes price: "customer" bills the line at the price the customer '
         . 'asked and adds up the order again, "ours" keeps our price; without it the line keeps our price whatever '
-        . 'the resolution says. When the person accepts to go on despite missing stock, the key all_stock records that '
-        . 'answer on every open line_N_stock at once. Use the key the review returned. Only record what the person '
-        . 'actually reports: never invent one.';
+        . 'the resolution says. When the person accepts to go on despite missing stock, pass in key every '
+        . 'line_N_stock you told them about, separated by commas: one answer covers those and no other. Use the '
+        . 'keys the review returned. Only record what the person actually reports: never invent one.';
 
     /**
      * @return array<int, ToolProperty>
@@ -50,7 +46,7 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
                 name: 'key',
                 type: PropertyType::STRING,
                 description: 'The key of the difference, as review_customer_po or the order\'s open_differences '
-                    . 'lists it, or all_stock for every open stock difference.',
+                    . 'lists it; several separated by commas take the same answer.',
                 required: true,
             ),
             new ToolProperty(
@@ -114,28 +110,11 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
             'resolved',
             static fn (SalesOrder $order): SalesOrder => new ResolveSalesOrderDifferencesAction(
                 order: $order,
-                keys: self::keysFor($order, $key),
+                keys: explode(',', str_replace(' ', '', $key)),
                 resolution: $resolution,
                 source: $differenceSource,
                 price: $priceAnswer,
             )->execute()
         );
-    }
-
-    /**
-     * @return list<string>
-     */
-    private static function keysFor(SalesOrder $order, string $key): array
-    {
-        if (trim($key) !== self::EVERY_STOCK_KEY) {
-            return [$key];
-        }
-
-        $keys = array_values(array_filter($order->openDifferenceKeys(), CustomerPoReviewService::isStock(...)));
-
-        // An empty list would answer every open difference, prices included.
-        return $keys !== []
-            ? $keys
-            : throw new ValidationException("Sales order {$order->order_number} has no open stock difference.");
     }
 }
