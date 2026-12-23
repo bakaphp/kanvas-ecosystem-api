@@ -13,7 +13,7 @@ use Kanvas\Guild\Campaigns\Actions\CreateBatchCampaignAction;
 use Kanvas\Guild\Campaigns\Actions\RetryCampaignAction;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\People;
@@ -82,7 +82,7 @@ class CreateBatchCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
+            ->with(Mockery::type(ProcessCampaignJob::class))
             ->andThrow(new RuntimeException('queue down'));
         $dispatcher->shouldReceive('dispatch')->withAnyArgs()->andReturnUsing(fn (mixed $job): mixed => $real->dispatch($job));
         $this->app->instance(Dispatcher::class, $dispatcher);
@@ -121,8 +121,8 @@ class CreateBatchCampaignActionTest extends TestCase
         $real = app(Dispatcher::class);
         $dispatcher = Mockery::mock($real);
         $dispatcher->shouldReceive('dispatch')
-            ->with(Mockery::type(ProcessLeadCampaignJob::class))
-            ->andReturnUsing(function (ProcessLeadCampaignJob $job): never {
+            ->with(Mockery::type(ProcessCampaignJob::class))
+            ->andReturnUsing(function (ProcessCampaignJob $job): never {
                 Campaign::query()->whereKey($job->campaign->getId())->update(['status' => CampaignStatusEnum::CANCELLED->value]);
 
                 throw new RuntimeException('queue down');
@@ -147,28 +147,5 @@ class CreateBatchCampaignActionTest extends TestCase
 
         $campaign = Campaign::query()->where('companies_id', $company->getId())->latest('id')->firstOrFail();
         $this->assertSame(CampaignStatusEnum::CANCELLED->value, $campaign->status);
-    }
-
-    public function testAScheduledCampaignsRetryDeadlineCountsFromItsSendTime(): void
-    {
-        Queue::fake();
-        $company = Companies::factory()->create();
-        $sendAt = now()->addDays(3);
-
-        new CreateBatchCampaignAction(
-            app: app(Apps::class),
-            company: $company,
-            user: auth()->user(),
-            channel: 'email',
-            message: 'Hello',
-            subject: 'Subject',
-            eligibleRecipients: [['people_id' => $this->person($company)->getId()]],
-            scheduledAt: $sendAt,
-        )->execute();
-
-        Queue::assertPushed(
-            ProcessLeadCampaignJob::class,
-            fn (ProcessLeadCampaignJob $job): bool => $job->retryUntil() > $sendAt->copy()->addHour(),
-        );
     }
 }

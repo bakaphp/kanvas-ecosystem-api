@@ -30,6 +30,7 @@ use App\Console\Commands\Ecosystem\Users\DeleteUsersRequestedCommand;
 use App\Console\Commands\Ecosystem\Users\DetectSignupAnomalyCommand;
 use App\Console\Commands\Event\GenerateUpcomingTimeSlotsCommand;
 use App\Console\Commands\Guild\GuildDailyLeadsDigestCommand;
+use App\Console\Commands\Guild\Schedules\CampaignSchedule;
 use App\Console\Commands\ImportPromptsFromDocsCommand;
 use App\Console\Commands\Insurance\SendInsuranceInstallmentRemindersCommand;
 use App\Console\Commands\Insurance\SendInsurancePolicyRemindersCommand;
@@ -183,6 +184,8 @@ class Kernel extends ConsoleKernel
 
         // Communication — the setup/cleanup sweep for messaging connections.
         CommunicationSchedule::register($schedule);
+
+        CampaignSchedule::register($schedule);
 
         /*         $schedule->command(CollectAgentTelemetryCommand::class)
                     ->everyMinute()

@@ -10,7 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RetryLeadCampaignTool;
@@ -58,7 +58,7 @@ final class RetryLeadCampaignToolTest extends TestCase
 
         $this->assertSame('ok', $result['outcome']);
         $this->assertSame(1, $result['retried']);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testNothingSafeToResendIsANoop(): void
@@ -71,7 +71,7 @@ final class RetryLeadCampaignToolTest extends TestCase
 
         $this->assertSame('noop', $result['outcome']);
         $this->assertSame(0, $result['retried']);
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testAnotherCompanysCampaignIsNotFound(): void
@@ -83,7 +83,7 @@ final class RetryLeadCampaignToolTest extends TestCase
 
         $this->assertSame('not_found', $result['outcome']);
         $this->assertSame(CampaignRecipientStatusEnum::FAILED->value, $campaign->recipients()->firstOrFail()->status);
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testANonAdminIsDenied(): void

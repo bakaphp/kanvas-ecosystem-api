@@ -91,6 +91,8 @@ forward.
 | `complained` / `unsubscribed` | event recorded, reads as `delivered` | `ApplyDoNotContactAction` — person-wide, like a STOP |
 | `opened` | `read`, pushed; campaign slot opened; a bot open is ignored. No note: the status on the message is the record | — |
 
+An event with no delivery on record that carries a campaign `recipient_uuid` (`X-Mailgun-Variables`, echoed as `user-variables`) is a user-campaign email: `RecordMailgunCampaignEventAction` maps it to the Communication delivery status and hands it to `RecordCampaignProviderEventAction` (Guild/Campaigns), which verifies the signed routing and applies it (see `Guild/Campaigns/CLAUDE.md`). An event that does have a delivery stays on the path above.
+
 A complaint or an unsubscribe is the person asking us to stop, so it follows the consent rule in
 `Guild/Customers/CLAUDE.md` rather than opting out the one address.
 

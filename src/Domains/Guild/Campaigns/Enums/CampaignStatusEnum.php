@@ -10,5 +10,8 @@ enum CampaignStatusEnum: string
     case SENDING = 'sending';
     case SENT = 'sent';
     case FAILED = 'failed';
+    case BUILDING = 'building';
+    case PENDING_APPROVAL = 'pending_approval';
+    case PAUSED = 'paused';
     case CANCELLED = 'cancelled';
 }

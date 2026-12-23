@@ -39,7 +39,8 @@ class CreateLeadCampaignTool extends Tool
 
     protected string $name = 'create_lead_campaign';
 
-    protected ?string $description = 'Send or schedule ONE identical email to specific people by id — typically the '
+    protected ?string $description = 'CRM records only; people who registered in the app are not reached by this. '
+        . 'Send or schedule ONE identical email to specific people by id — typically the '
         . 'people_ids returned by import_people_list. Everyone gets the same body and the same attachments; when each '
         . 'person needs their own attachment or their own template values (a certificate, a personal greeting), use '
         . 'create_people_campaign instead. The tool re-verifies eligibility, so opted-out / '

@@ -13,7 +13,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Campaigns\Enums\CampaignRecipientStatusEnum;
 use Kanvas\Guild\Campaigns\Enums\CampaignStatusEnum;
-use Kanvas\Guild\Campaigns\Jobs\ProcessLeadCampaignJob;
+use Kanvas\Guild\Campaigns\Jobs\ProcessCampaignJob;
 use Kanvas\Guild\Campaigns\Models\Campaign;
 use Kanvas\Guild\Campaigns\Models\CampaignRecipient;
 use Kanvas\Guild\Customers\Models\Contact;
@@ -161,7 +161,7 @@ class LeadCampaignSendTest extends TestCase
         $ownRow = $campaign->recipients()->where('peoples_id', $own->getId())->firstOrFail();
         $this->assertSame(['Saludo' => 'Hola'], $ownRow->variables);
         $this->assertSame(['https://x.test/own.pdf'], $ownRow->attachment_urls);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
     }
 
     public function testCreatesAnSmsCampaignToLeads(): void
@@ -221,7 +221,7 @@ class LeadCampaignSendTest extends TestCase
         $this->assertSame(2, $campaign->recipients()->where('reason', 'cancelled')->count());
 
         $again = $this->graphQL('mutation($id: ID!) { cancelLeadCampaign(id: $id) { status } }', ['id' => $id]);
-        $this->assertStringContainsString('Only a scheduled campaign', $this->errorOf($again));
+        $this->assertStringContainsString('Only a campaign that has not finished', $this->errorOf($again));
     }
 
     public function testTheTestSendGoesToThePersonAskingAndCreatesNothing(): void
@@ -244,7 +244,7 @@ class LeadCampaignSendTest extends TestCase
         $this->assertSame(auth()->user()->email, $test['sent_to']);
         $this->assertSame((string) $person->getId(), $test['rendered_for']['id']);
         $this->assertSame($before, Campaign::query()->where('companies_id', $company->getId())->count());
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
         Notification::assertSentOnDemand(
             Blank::class,
             fn (Blank $notification, array $channels, object $notifiable): bool => $notifiable->routes['mail'] === auth()->user()->email
@@ -270,7 +270,7 @@ class LeadCampaignSendTest extends TestCase
         $this->assertSame([], $result['left_alone']);
         $this->assertSame(CampaignStatusEnum::SENDING->value, $result['campaign']['status']);
         $this->assertSame(0, $result['campaign']['failed_count']);
-        Queue::assertPushed(ProcessLeadCampaignJob::class);
+        Queue::assertPushed(ProcessCampaignJob::class);
 
         $again = $this->graphQL('mutation($id: ID!) { retryLeadCampaign(id: $id) { retried } }', ['id' => $campaign->getId()]);
         $this->assertStringContainsString('finished sending', $this->errorOf($again));
@@ -303,7 +303,7 @@ class LeadCampaignSendTest extends TestCase
             $this->assertStringContainsString($expected, $this->errorOf($response), $name);
         }
 
-        Queue::assertNotPushed(ProcessLeadCampaignJob::class);
+        Queue::assertNotPushed(ProcessCampaignJob::class);
     }
 
     public function testPeopleAddedToACampaignThatPairedFilesMustBringTheirOwn(): void

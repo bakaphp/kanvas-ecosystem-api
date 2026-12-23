@@ -735,14 +735,26 @@ There is no approved path for a free-text external recipient.
 |---|---|---|
 | `send_lead_email` | **Leads only** — the lead's on-file address (`lead_id` required) | message on the lead's email channel (lead + person entities) + lead note |
 | `send_person_email` | A People with no lead, by `person_id`, at its on-file address. Internal agents only (`RequiresSystemAgent`): it reaches any person in the company. CC from the person's and their organizations' contacts or the domain allowlist | message on the person's email channel + person note |
-| `create_lead_campaign` / `add_people_to_campaign` | People by id, no lead needed, admin-only, via `ProcessLeadCampaignJob` | message on the person's (or lead's) email channel + note |
+| `create_lead_campaign` / `add_people_to_campaign` | People by id, no lead needed, admin-only, via `ProcessCampaignJob` | message on the person's (or lead's) email channel + note |
 | `create_people_campaign` | People by id with per-person `variables` + `attachment_urls`, files paired by name to a custom field, admin-only, same job. `test_to` goes only to a user of the company and creates nothing (`Guild/Campaigns/CLAUDE.md`) | message on the person's email channel + note; a test send leaves none |
 | `send_batch_message` | Leads by id, admin-only, same job | message on the lead's channel + lead note |
 | `retry_lead_campaign` | The failed recipients of a finished campaign whose send certainly never left, admin-only, same job | as the campaign's own sends |
+| `create_user_campaign` | The app's own registered users, picked by profile filters, never by id or address. Admin-only, internal agents only (`RequiresSystemAgent`), a person must ask (`RequiresHumanCaller`). `test_to` is the dry run (count, samples, exclusions, two test emails to a company user, nothing created); without it the campaign is built, approved by a person, then sent (`Guild/Campaigns/CLAUDE.md`). `cancel_campaign` and `resend_campaign_to_user` belong to the same family | a `user` campaign and one row per user in `lead_campaign_recipients`; no message on any channel |
 | `send_lead_sms` | **Leads only** — the lead's on-file phone | message on the lead's SMS channel + lead note |
 | `send_email_to_user` | A Kanvas user in the company (internal) | assistant turn in the recipient's own chat with the agent (Social channel **and** `agent_conversation_messages`) + `agent.email.sent_to_user` ledger event |
 | `gmail_reply_to_thread` | The bill/invoice approver, inside an existing Gmail thread | the Gmail thread itself |
 | `send_outlook_email` | From the company's connected Outlook (`microsoft` integration), to a closed set: users of the company, deliverable CRM contacts not marked do-not-contact, or the CC domain allowlist. One address outside it refuses the whole send. Internal agents only, a person must ask (`RequiresHumanCaller`), and it sends only a draft the person confirmed on a later turn | the Outlook Sent Items, plus the message on each reached CRM person's email channel; a teammate or allowlisted address gets no Kanvas record |
+
+Which tool serves which request: "our users", "everyone registered in the app", a newsletter to the app's
+customers → `create_user_campaign`; a prospect or opportunity → `send_lead_email`; a set of pipeline leads →
+`send_batch_message`; a CRM contact with no lead → `send_person_email`; a contact list, imported CSV or tagged
+people → `create_lead_campaign` / `create_people_campaign`; a colleague → `send_email_to_user`. Each description
+opens with its audience and says what it is not for, and points at another audience without naming a tool, since
+a named tool the agent was not granted is a failed call. Where "our clients" could mean registered users or CRM
+contacts, `create_user_campaign` tells the agent to ask. `UserCampaignToolDescriptionsTest` runs the
+dangling-reference scan: over an agent granted only the campaign tools it must find nothing, and over the older
+send tools it only checks that they do not name the new tools (they already dangle other names). All three new
+send tools are in `WorkerToolPolicy` and `ApprovalPolicy` by exact name.
 
 A send to a lead or a person goes through `Communication::send()`, from the mailbox the speaking
 agent owns when it has one and otherwise from the company's email connection. `send_email_to_user`
