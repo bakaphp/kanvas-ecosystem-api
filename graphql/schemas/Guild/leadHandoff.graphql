@@ -1,0 +1,120 @@
+enum LeadHandoffStageKind {
+    GENERATED @enum(value: "generated")
+    ACKNOWLEDGED @enum(value: "acknowledged")
+    ACTION_TAKEN @enum(value: "action_taken")
+    RESOLVED @enum(value: "resolved")
+    CANCELLED @enum(value: "cancelled")
+}
+
+enum LeadHandoffUserRole {
+    OWNER @enum(value: "owner")
+    MANAGER @enum(value: "manager")
+    FOLLOWER @enum(value: "follower")
+}
+
+enum LeadHandoffResponse {
+    YES @enum(value: "yes")
+    NO @enum(value: "no")
+    CANCEL @enum(value: "cancel")
+}
+
+enum LeadHandoffUrgency {
+    URGENT @enum(value: "urgent")
+    NORMAL @enum(value: "normal")
+    SPECIFIC_TIMING @enum(value: "specific_timing")
+}
+
+enum LeadHandoffResolutionTiming {
+    ON_TIME @enum(value: "on_time")
+    LATE @enum(value: "late")
+}
+
+type LeadHandoffStage {
+    id: ID!
+    name: String!
+    slug: String!
+    kind: LeadHandoffStageKind!
+}
+
+type LeadHandoffUser {
+    id: ID!
+    user: User! @belongsTo(relation: "user")
+    role: LeadHandoffUserRole!
+    notified_at: DateTime
+    "The person's answer to 'did you see this?'; null until they answer."
+    response: LeadHandoffResponse
+    responded_at: DateTime
+    last_reminded_at: DateTime
+}
+
+type LeadHandoff {
+    id: ID!
+    uuid: String!
+    lead: Lead! @belongsTo(relation: "lead")
+    people: People @hasOne(relation: "people")
+    message: Message @belongsTo(relation: "message")
+    stage: LeadHandoffStage! @belongsTo(relation: "stage")
+    users: [LeadHandoffUser!]! @hasMany(relation: "users")
+    handoff_type: String!
+    "What the handoff is about, as the agent that opened it named it."
+    need: String
+    urgency: LeadHandoffUrgency!
+    "When a person has to have resolved it by."
+    due_at: DateTime
+    "The urgency and deadline it was opened with; a later request can only make the two above stricter."
+    initial_urgency: LeadHandoffUrgency!
+    initial_due_at: DateTime
+    "Minutes a person had from when it was generated to its deadline."
+    expected_minutes: Int @method(name: "expectedMinutes")
+    is_overdue: Boolean! @method(name: "isOverdue")
+    summary: String
+    is_open: Boolean! @method(name: "isOpen")
+    reminders_count: Int!
+    last_reminded_at: DateTime
+    "Empty when the stage was skipped: nobody marked it."
+    acknowledged_at: DateTime
+    "Empty when the stage was skipped: nobody marked it."
+    action_taken_at: DateTime
+    resolved_at: DateTime
+    cancelled_at: DateTime
+    close_reason: String
+    "When it was found still open past its time."
+    escalated_at: DateTime
+    "When that reached a manager; null when the alert is off for the company or nobody could receive it."
+    managers_alerted_at: DateTime
+    "Every event of the handoff, oldest first: generated, reminders, answers, stage changes, overdue."
+    history: [LedgerEvent!]! @method(name: "history")
+    "Set when it is resolved: whether that was within its time."
+    resolution_timing: LeadHandoffResolutionTiming
+    "How many minutes past its time it was resolved; null when on time."
+    late_by_minutes: Int
+    "Whether the handoff agent found the customer got what they needed, as of the last stage change it evaluated; null until it has."
+    need_met: Boolean
+    need_evaluated_at: DateTime
+    need_evaluation: String
+    created_at: DateTime!
+    updated_at: DateTime
+}
+
+extend type Query @guard {
+    leadHandoffs(
+        where: _ @whereConditions(columns: ["id", "uuid", "leads_id", "handoff_type", "need", "urgency", "need_met", "resolution_timing", "handoff_pipeline_stage_id"])
+        open: Boolean @scope(name: "isOpenIs")
+        overdue: Boolean @scope(name: "isOverdueIs")
+        orderBy: _ @orderBy(columns: ["id", "created_at", "updated_at", "last_reminded_at", "due_at"])
+    ): [LeadHandoff!]!
+        @paginate(
+            model: "Kanvas\\Guild\\Leads\\Handoffs\\Models\\Handoff"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+}
+
+extend type Mutation @guard {
+    "Answer 'did you see this?' on a handoff you are part of: yes acknowledges it, cancel closes it, no moves nothing."
+    respondToLeadHandoff(id: ID!, response: LeadHandoffResponse!, reason: String): LeadHandoff!
+        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\HandoffMutation@respond")
+    "Only someone on the handoff can move it."
+    moveLeadHandoff(id: ID!, stage: LeadHandoffStageKind!, reason: String): LeadHandoff!
+        @field(resolver: "App\\GraphQL\\Guild\\Mutations\\Leads\\HandoffMutation@move")
+}

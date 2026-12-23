@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Actions;
 
 use Baka\Contracts\AppInterface;
 use Baka\Support\Str;
+use Carbon\CarbonImmutable;
 use Exception;
 use Illuminate\Support\Collection;
 use Kanvas\Companies\Services\CompanyManagerService;
@@ -13,6 +14,10 @@ use Kanvas\Guild\Leads\Actions\CreateLeadTypeAction;
 use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadType as LeadTypeDto;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
+use Kanvas\Guild\Leads\Handoffs\Actions\OpenHandoffAction;
+use Kanvas\Guild\Leads\Handoffs\DataTransferObject\Handoff as HandoffData;
+use Kanvas\Guild\Leads\Handoffs\Enums\HandoffUrgencyEnum;
+use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadHandOffNotification;
 use Kanvas\Guild\Leads\Models\LeadRotation;
@@ -25,6 +30,7 @@ use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\Notifications\Services\CompanyNameNotificationService;
 use Kanvas\Notifications\Support\NotificationRecipients;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -97,10 +103,18 @@ class HandOffAction
 
         $this->notify($recipients, $handOffNotification);
         $this->recordNote('Handoff', $handOffType, $recipients);
-        $this->recordOnLedger($handOffType, $recipients, $claimedSequence);
+        $handoff = $this->openHandoff($handOffType, $leadOwner, $managers);
+        $this->recordOnLedger(
+            $handOffType,
+            $recipients,
+            $claimedSequence,
+            handoff: $handoff
+        );
+        $this->askOwner($handoff, $leadOwner);
 
         return [
             'success' => true,
+            'handoff_id' => $handoff?->getKey(),
             'message' => 'Handoff processed successfully to ' . $leadOwner->displayname,
             'manager_notified' => $managers->count(),
             'notifications_sent' => $claimedSequence,
@@ -175,12 +189,20 @@ class HandOffAction
         $recipients = collect([$owner]);
         $this->notify($recipients, $notification);
         $this->recordNote('Handoff update', $handOffType, $recipients);
+        $handoff = $this->openHandoff(
+            $handOffType,
+            $owner,
+            $this->handOffManagers($owner, $this->getHandOffUserRole($handOffType)),
+            $recipients
+        );
         $this->recordOnLedger(
             $handOffType,
             $recipients,
             $sequence,
-            resend: true
+            resend: true,
+            handoff: $handoff
         );
+        $this->askOwner($handoff, $owner);
 
         return $this->ok([
             'message' => 'Resent to ' . $owner->displayname,
@@ -238,6 +260,7 @@ class HandOffAction
         Collection $recipients,
         int $sequence,
         bool $resend = false,
+        ?Handoff $handoff = null,
     ): void {
         $notified = $this->reachable($recipients)
             ->map(fn (Users $user): int => (int) $user->getId())
@@ -246,7 +269,11 @@ class HandOffAction
 
         try {
             $this->lead->emitLedgerEvent(self::LEDGER_EVENT, payload: [
+                'handoff_id' => $handoff?->getKey(),
                 'handoff_type' => $handOffType->value,
+                'need' => $handoff?->need,
+                'urgency' => $handoff?->urgency->value,
+                'due_at' => $handoff?->due_at?->toIso8601String(),
                 'sequence' => $sequence,
                 'resend' => $resend,
                 'notified' => $notified !== [],
@@ -257,6 +284,76 @@ class HandOffAction
             ]);
         } catch (Throwable $e) {
             report($e);
+        }
+    }
+
+    /**
+     * The record that follows this request until it is resolved or cancelled. A lead that already
+     * has one open gets a reminder on it instead. Never a reason to lose the handoff:
+     * the people were already notified.
+     */
+    private function openHandoff(
+        HandOffTypeEnum $handOffType,
+        Users $owner,
+        Collection $managers,
+        ?Collection $notified = null,
+    ): ?Handoff {
+        try {
+            $messageId = (int) ($this->params['message_id'] ?? 0);
+
+            return new OpenHandoffAction(new HandoffData(
+                lead: $this->lead,
+                handoffType: $handOffType->value,
+                owner: $owner,
+                managers: $managers,
+                notified: $this->reachable($notified ?? collect([$owner])->merge($managers)),
+                summary: Str::trimToNull($this->params['conversation_summary'] ?? null),
+                need: Str::trimToNull($this->params['need'] ?? null),
+                urgency: HandoffUrgencyEnum::tryFrom(strtolower((string) ($this->params['urgency'] ?? '')))
+                    ?? HandoffUrgencyEnum::NORMAL,
+                scheduledFor: $this->scheduledFor(),
+                message: $messageId > 0
+                    ? Message::query()->fromApp($this->lead->app)->notDeleted()->find($messageId)
+                    : null,
+            ))->execute();
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * Only a handoff this call generated is asked about: a reminder on one already open would ask
+     * the owner the same question again. Never a reason to fail the handoff, which is already out.
+     */
+    private function askOwner(?Handoff $handoff, Users $owner): void
+    {
+        if ($handoff === null || ! $handoff->wasRecentlyCreated) {
+            return;
+        }
+
+        try {
+            new AskOwnerAboutHandoffAction($handoff, $owner)->execute();
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** The time agreed with the customer. One that cannot be read is left out, never guessed. */
+    private function scheduledFor(): ?CarbonImmutable
+    {
+        $dueAt = Str::trimToNull($this->params['due_at'] ?? null);
+
+        if ($dueAt === null) {
+            return null;
+        }
+
+        try {
+            // Kept as the same instant in the app's zone: the column holds no offset.
+            return CarbonImmutable::parse($dueAt)->setTimezone(config('app.timezone'));
+        } catch (Throwable) {
+            return null;
         }
     }
 
@@ -355,14 +452,9 @@ class HandOffAction
         $companyHandOffOnlyMail = (bool) $this->lead->company->get('ai_human_handoff_only_mail');
         $companyComplianceHandOffOnlyPush = (bool) $this->lead->company->get('ai_compliance_handoff_only_push');
 
-        // SMS wins when a tenant sets both flags: it is the narrower channel of the two. Neither
-        // is gated on the handoff type — a tenant that says "only sms" means every handoff, not
+        // Not gated on the handoff type: a tenant that says "only sms" means every handoff, not
         // just the human ones.
-        if ($companyHandOffOnlySms) {
-            $notification->channels = ['sms'];
-        } elseif ($companyHandOffOnlyMail) {
-            $notification->channels = ['mail'];
-        }
+        $notification->narrowToCompanyChannels($this->lead->company);
 
         if ($handOffType === HandOffTypeEnum::COMPLIANCE_INTERNAL) {
             $notification->setTemplateName(HandOffTemplateEnum::COMPLIANCE_EMAIL->value);

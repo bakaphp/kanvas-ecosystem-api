@@ -27,6 +27,10 @@ class LeadHandOffTemplateSeeder extends GlobalEmailTemplateSeeder
             HandOffTemplateEnum::COMPLIANCE_EMAIL->value => 'views/emails/leadHandOffCompliance.twig',
             HandOffTemplateEnum::COMPLIANCE_PUSH->value => 'views/push/lead-handoff-compliance.twig',
             HandOffTemplateEnum::COMPLIANCE_SMS->value => 'views/push/lead-handoff-compliance-sms.twig',
+            HandOffTemplateEnum::OVERDUE_EMAIL->value => 'views/emails/leadHandOffOverdue.twig',
+            HandOffTemplateEnum::OVERDUE_PUSH->value => 'views/push/lead-handoff-overdue.twig',
+            HandOffTemplateEnum::OVERDUE_SMS->value => 'views/push/lead-handoff-overdue-sms.twig',
+            HandOffTemplateEnum::OVERDUE_DATABASE->value => 'views/push/lead-handoff-overdue-db.twig',
         ];
     }
 }

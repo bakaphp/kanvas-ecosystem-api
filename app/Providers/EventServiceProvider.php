@@ -13,6 +13,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Models\PeopleEmploymentHistory;
 use Kanvas\Guild\Customers\Observers\PeopleEmploymentHistoryObserver;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
+use Kanvas\Guild\Leads\Handoffs\Listeners\RecordHandoffNeedEvaluationListener;
 use Kanvas\Guild\Leads\Listeners\QueueVariantInterestReindexListener;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Observers\LeadObserver;
@@ -75,6 +76,7 @@ class EventServiceProvider extends ServiceProvider
         ],
         LedgerEventAppended::class => [
             WakeAgentOnLedgerEventListener::class,
+            RecordHandoffNeedEvaluationListener::class,
         ],
         PlanBroadcast::class => [
             WakeAgentOnPlanChangeListener::class,

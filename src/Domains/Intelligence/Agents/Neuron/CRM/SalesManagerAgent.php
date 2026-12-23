@@ -54,6 +54,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReadOrganizationActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReadPersonActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReassignDealOwnerTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ReassignLeadOwnerTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RespondToLeadHandoffTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RetryLeadCampaignTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
@@ -180,6 +181,14 @@ class SalesManagerAgent extends SystemUserAgent
         // A rep's own drip on a lead is a sales-manager capability, not teammate plumbing: any other
         // system-user agent gets these four from the catalog, by grant.
         $core = [...$core, ...$this->leadFollowUpPlanTools($agent, $this->requestingHuman() ?? $user)];
+
+        // The answer to the question the handoff asks the lead's owner on this assistant's channel.
+        $core[] = new RespondToLeadHandoffTool()->withContext(
+            $this->app,
+            $this->company,
+            $this->requestingHuman() ?? $user,
+            $agent,
+        );
 
         $core[] = new SetLeadAiModeTool()->withContext(
             $this->app,

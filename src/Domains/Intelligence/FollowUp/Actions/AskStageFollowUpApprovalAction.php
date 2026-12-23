@@ -9,9 +9,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\AskUserForDecisionAction;
 use Kanvas\Intelligence\FollowUp\DataTransferObject\ManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpPlanService;
-use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
-use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Throwable;
@@ -36,16 +34,9 @@ final class AskStageFollowUpApprovalAction
 
     public function execute(): ?Message
     {
-        $channel = Channel::query()
-            ->fromApp($this->lead->app)
-            ->fromCompany($this->lead->company)
-            ->notDeleted()
-            ->where('slug', SessionChannelService::aiAssistSlug($this->lead))
-            ->first();
-
-        // The same pick as the activity that answers on the channel: whoever asks is who reads the answer.
-        $session = $channel === null ? null : Session::query()->answeringOn($channel)->first();
+        $session = SessionChannelService::aiAssistSession($this->lead);
         $agent = $session?->agent;
+        $channel = $session?->channel;
 
         if ($channel === null || $agent === null) {
             return null;
