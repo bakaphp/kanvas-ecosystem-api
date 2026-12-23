@@ -528,6 +528,9 @@ class CustomerPoScreenTest extends TestCase
         $this->assertNull($stillShort['resolution']);
 
         $this->assertStringStartsWith('In stock after a change by ', $stockAfter($quantity(1, 2))['resolution']);
+        $sibling = $salesOrder->lines()->get()->firstWhere('match.position', 2)->match;
+        $this->assertNotContains('short', $sibling['flags']);
+        $this->assertEquals(5, $sibling['allocated_quantity']);
 
         $shortAgain = $stockAfter($quantity(1, 9));
         $this->assertSame('1 of 5 each in stock', $shortAgain['quote_value']);
@@ -537,6 +540,31 @@ class CustomerPoScreenTest extends TestCase
 
         $this->assertStringStartsWith('go on', $stockAfter($quantity(2, 5))['resolution']);
         $this->assertStringStartsWith('go on', $stockAfter(['op' => 'REMOVE', 'line' => 1])['resolution']);
+    }
+
+    public function testAShortageIsAskedAgainOnAnyChangeAndClosedWhenStockArrives(): void
+    {
+        $black = $this->variant('4511338002490', stock: 0);
+        $this->clientPrices([$black->barcode => 2.90]);
+        $salesOrder = $this->submit([
+            ['upc' => $black->barcode, 'quantity' => 1.001, 'quantity_unit' => 'units', 'unit_price' => 2.90],
+        ]);
+        $stockAfter = fn (float $to): array => array_column(
+            $this->asSeller(self::ADJUST, [
+                'id' => $salesOrder->getId(),
+                'operations' => [['op' => 'UPDATE', 'line' => 1, 'quantity' => $to]],
+            ])->assertSuccessful()->json('data.adjustScribeCustomerPoLines.differences'),
+            null,
+            'key'
+        )['line_1_stock'];
+
+        new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), ['line_1_stock'], 'go on')->execute();
+
+        $this->assertNull($stockAfter(1.004)['resolution']);
+
+        $black->variantWarehouses()->where('warehouses_id', $this->warehouse->getId())->update(['quantity' => 10]);
+
+        $this->assertStringStartsWith('In stock after a change by ', $stockAfter(2)['resolution']);
     }
 
     public function testASettledLineSharesTheStockOfTheProductAlreadyOnThePo(): void

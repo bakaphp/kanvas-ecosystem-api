@@ -72,14 +72,14 @@ class ResolveCustomerPoLineAction
                 $this->closeDifferences($order, $pending, "Dropped by {$who}");
             } else {
                 $matched = $this->rematch($order, $row);
-                $shortages = $this->stockShortages($order, $this->variant, $this->user);
+                $stock = $this->productStock($order, $this->variant, $this->user);
                 $this->writeLine($order, $row, $matched);
                 $this->closeDifferences($order, $pending, "Matched to {$this->variant->sku} by {$who}");
                 $this->openNewDifferences($order, $matched);
                 $this->followStock(
                     $order,
-                    $shortages,
-                    $this->stockShortages($order, $this->variant, $this->user),
+                    $this->variant,
+                    $stock,
                     $this->user
                 );
             }

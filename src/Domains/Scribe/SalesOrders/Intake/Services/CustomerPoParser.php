@@ -427,16 +427,15 @@ class CustomerPoParser
      */
     private function barcodeRows(array $lines, string $text): array
     {
-        $read = [];
+        $linesByCode = [];
 
-        foreach ($lines as $line) {
-            foreach (array_unique(array_filter([$line->upc, $line->sku, $line->customerCode])) as $code) {
-                $read[$code] = ($read[$code] ?? 0) + 1;
+        foreach ($lines as $index => $line) {
+            foreach (array_filter([$line->upc, $line->sku, $line->customerCode]) as $code) {
+                $linesByCode[$code][$index] = $index;
             }
         }
 
-        $rows = 0;
-        $unread = 0;
+        $candidates = [];
 
         foreach (preg_split('/\R/', $text) ?: [] as $row) {
             $cells = array_map(fn (string $cell): string => trim($cell, ' "\'='), preg_split('/[\t,;|]/', $row) ?: []);
@@ -445,21 +444,63 @@ class CustomerPoParser
                 fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
             );
 
-            if ($barcodes === []) {
-                continue;
-            }
-
-            $rows++;
-            $found = array_find($barcodes, fn (string $barcode): bool => ($read[$barcode] ?? 0) > 0);
-
-            if ($found === null) {
-                $unread++;
-            } else {
-                $read[$found]--;
+            if ($barcodes !== []) {
+                $candidates[] = array_merge(
+                    ...array_values(array_map(fn (string $code): array => $linesByCode[$code] ?? [], $barcodes))
+                );
             }
         }
 
-        return [$rows, $unread];
+        $rowOfLine = [];
+
+        foreach (array_keys($candidates) as $row) {
+            $tried = [];
+            $this->claimLine(
+                $row,
+                $candidates,
+                $rowOfLine,
+                $tried
+            );
+        }
+
+        return [count($candidates), count($candidates) - count($rowOfLine)];
+    }
+
+    /**
+     * Gives the row a line of its own, moving earlier rows to other lines when that is what it takes.
+     *
+     * @param list<list<int>> $candidates
+     * @param array<int, int> $rowOfLine
+     * @param array<int, bool> $tried
+     */
+    private function claimLine(
+        int $row,
+        array $candidates,
+        array &$rowOfLine,
+        array &$tried
+    ): bool {
+        foreach ($candidates[$row] as $line) {
+            if (isset($tried[$line])) {
+                continue;
+            }
+
+            $tried[$line] = true;
+
+            $free = ! isset($rowOfLine[$line]) || $this->claimLine(
+                $rowOfLine[$line],
+                $candidates,
+                $rowOfLine,
+                $tried
+            );
+
+            if ($free) {
+                $rowOfLine[$line] = $row;
+
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

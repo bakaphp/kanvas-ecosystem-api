@@ -166,7 +166,8 @@ A screen does what the agent tools do, through the same actions:
   replace-all, which is what drops every line's `match` and voids the review:
   - A person gives a product and a quantity, never a price: the matcher prices the line
     (`CustomerPoLineMatcher::match(chosen:)` takes the product as given, with no code lookup).
-  - Lines the call does not name are never rewritten, so their differences keep their resolutions.
+  - Lines the call does not name keep their product, quantity and price, so their differences keep their
+    resolutions. Only what their `match` says about stock is rewritten, for the lines sharing a changed product.
   - A line is named by its position. An added line takes a position no line of the PO ever had, because a
     removed line's differences and its history entries stay under its number.
   - A changed line keeps `match.line` as the customer wrote it and gets the `quantity_changed` flag; an added

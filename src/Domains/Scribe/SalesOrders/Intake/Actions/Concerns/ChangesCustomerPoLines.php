@@ -14,6 +14,7 @@ use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\MatchedCustomerPoLine;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPoLine;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoLineStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoErpCatalogs;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoLineMatcher;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
@@ -180,8 +181,8 @@ trait ChangesCustomerPoLines
         $order->review = $review;
     }
 
-    /** @return array<string, array<string, mixed>> stock differences by key, counting every line of the product */
-    private function stockShortages(SalesOrder $order, Variants $variant, Users $user): array
+    /** @return array<int, MatchedCustomerPoLine> every line of the product by position, all sharing its stock */
+    private function productStock(SalesOrder $order, Variants $variant, Users $user): array
     {
         $rows = $this->linesByPosition($order)->where('inventory_variant_id', $variant->getId())->sortKeys();
 
@@ -211,49 +212,68 @@ trait ChangesCustomerPoLines
             user: $user,
             chosen: array_fill_keys(array_keys($written), $variant),
         );
-        $reviews = new CustomerPoReviewService();
-        $shortages = [];
+        $stock = [];
 
         foreach ($matches as $matched) {
             $position = $matched->line->position;
-            $key = CustomerPoReviewService::key($position, 'stock');
-            $found = array_find(
-                $reviews->lineDifferences($matched->withLine(ParsedCustomerPoLine::fromArray($written[$position]))),
-                static fn (array $difference): bool => $difference['key'] === $key
-            );
-
-            if ($found !== null) {
-                $shortages[$key] = $found;
-            }
+            $stock[$position] = $matched->withLine(ParsedCustomerPoLine::fromArray($written[$position]));
         }
 
-        return $shortages;
+        return $stock;
     }
 
     /**
-     * Only a shortage the change altered is touched, so an answer stays on a line the change did not affect.
+     * A shortage that is exactly what it was keeps its answer; any other is asked again, or closed when it is gone.
      *
-     * @param array<string, array<string, mixed>> $before
-     * @param array<string, array<string, mixed>> $after
+     * @param array<int, MatchedCustomerPoLine> $before
      */
     private function followStock(
         SalesOrder $order,
+        Variants $variant,
         array $before,
-        array $after,
         Users $user
     ): void {
-        foreach (array_keys($before + $after) as $key) {
-            $now = $after[$key] ?? null;
+        $rows = $this->linesByPosition($order);
+        $reviews = new CustomerPoReviewService();
 
-            if (($before[$key]['quote_value'] ?? null) !== ($now['quote_value'] ?? null)) {
+        foreach ($this->productStock($order, $variant, $user) as $position => $matched) {
+            $key = CustomerPoReviewService::key($position, 'stock');
+            $fresh = array_find(
+                $reviews->lineDifferences($matched),
+                static fn (array $difference): bool => $difference['key'] === $key
+            );
+            $was = $before[$position] ?? null;
+            $same = $was !== null && [$was->eaches, $was->allocated] === [$matched->eaches, $matched->allocated];
+
+            if ($fresh === null || ! $same) {
                 $this->followDifference(
                     $order,
                     $key,
-                    $now,
+                    $fresh,
                     "In stock after a change by {$user->nameOrEmail()}"
                 );
             }
+
+            $this->writeStock($rows->get($position), $matched);
         }
+    }
+
+    /** Only what a line says about stock is rewritten: its price, its quantity and its other flags stay. */
+    private function writeStock(SalesOrderLine $row, MatchedCustomerPoLine $matched): void
+    {
+        $stockFlags = [CustomerPoLineStatusEnum::OUT_OF_STOCK->value, CustomerPoLineStatusEnum::SHORT->value];
+        $flags = [
+            ...array_diff((array) ($row->match['flags'] ?? []), $stockFlags),
+            ...array_intersect($matched->flags, $stockFlags),
+        ];
+
+        $row->fill(['match' => [
+            ...(array) $row->match,
+            'flags' => $flags,
+            'status' => CustomerPoLineStatusEnum::worstOf($flags)->value,
+            'available_quantity' => $matched->available,
+            'allocated_quantity' => $matched->allocated,
+        ]])->saveOrFail();
     }
 
     /**

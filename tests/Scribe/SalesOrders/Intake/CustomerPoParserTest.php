@@ -412,6 +412,32 @@ CSV));
         $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
     }
 
+    public function testOneLineCarryingTwoRowsBarcodesDoesNotCoverBoth(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        $reading['lines'][0]['sku'] = '4511338002506';
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testARowWithTwoBarcodesLeavesTheOtherRowItsOnlyOne(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 27.51)]);
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c"' . "\n" . '"4511338002483","4511338002506","3"' . "\n" . '"4511338002483","x","6"' . "\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+    }
+
     public function testAFailedWholeReadingKeepsThePoWaiting(): void
     {
         Exceptions::fake();
