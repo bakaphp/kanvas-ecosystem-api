@@ -311,8 +311,9 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   when it agrees with the file: every row with a barcode became a line whose quantity, unit price and total are
   printed on that row, quantity × price gives the total, a price or a total printed on one line is printed on
   all (a total never without its price), the lines add up to the PO's total, and the PO number and the buyer's
-  email and name are in the file. The total counts only on a row that says "total" and is no line's row; without
-  one, every line has to be a barcode row of a sheet read to its end. Otherwise the PO waits for a person,
+  email and name are in the file. The total counts only on a row with a cell labelled "Total", "PO Total",
+  "Grand Total" or "Order Total" (never a subtotal) and no barcode; without one, every line has to be a barcode
+  row of a sheet read to its end. Otherwise the PO waits for a person,
   saying which check failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the

@@ -81,6 +81,7 @@ class CustomerPoParser
     private const string TOTAL_TOLERANCE = '0.05';
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
     private const int MIN_BARCODE_DIGITS = 12;
+    private const string TOTAL_LABEL = '/^(?:(?:po|grand|order) )?total(?: amount| due)? *(?::|\$|$)/i';
     /** A quoted CSV field is one cell, its commas and tabs included; a tab-separated row is still split on tabs. */
     private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
         . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
@@ -534,24 +535,32 @@ class CustomerPoParser
      */
     private function numbersIn(string $row): array
     {
-        if (str_contains($row, "\t")) {
-            $cells = explode("\t", $row);
-        } else {
-            preg_match_all(self::CELL_PATTERN, $row, $split);
-            $cells = $split[0];
-        }
-
-        preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+/', implode("\t", $cells), $found);
+        preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+/', implode("\t", $this->cellsIn($row)), $found);
 
         return array_map(static fn (string $number): float => (float) str_replace(',', '', $number), $found[0]);
     }
 
-    /** A total is the PO's only on a row that says so: a line's own amount is not one. */
+    /** @return list<string> */
+    private function cellsIn(string $row): array
+    {
+        if (str_contains($row, "\t")) {
+            return explode("\t", $row);
+        }
+
+        preg_match_all(self::CELL_PATTERN, $row, $found);
+
+        return $found[0];
+    }
+
+    /** Only a cell labelled as the total counts: a subtotal or a product named "Total ..." does not. */
     private function isPrintedAsTotal(float $total, string $text): bool
     {
         return array_any(
             preg_split('/\R/', $text) ?: [],
-            fn (string $row): bool => Str::contains($row, 'total', ignoreCase: true)
+            fn (string $row): bool => array_any(
+                $this->cellsIn($row),
+                static fn (string $cell): bool => preg_match(self::TOTAL_LABEL, trim($cell, ' "\'=')) === 1
+            )
                 && $this->barcodesIn($row) === []
                 && $this->isPrinted($total, $this->numbersIn($row))
         );

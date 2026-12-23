@@ -576,6 +576,31 @@ CSV));
         );
     }
 
+    #[TestWith(['"PO TOTAL","","","8.67"', true])]
+    #[TestWith(['"Grand Total:","","","8.67"', true])]
+    #[TestWith(['"Total: $8.67","","",""', true])]
+    #[TestWith(['"Subtotal","","","8.67"', false])]
+    #[TestWith(['"SUB TOTAL:","","","8.67"', false])]
+    #[TestWith(['"Total cereal","1","8.67","8.67"', false])]
+    public function testOnlyARowLabelledAsTheTotalProvesTheReading(string $closingRow, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [['description' => 'Widget', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67]],
+            'po_total' => 8.67,
+        ]]);
+
+        $po = $this->parser()->parseBytes(
+            $this->xlsxFrom('"a","b","c","d"' . "\n" . '"Widget","3","2.89","8.67"' . "\n" . $closingRow)
+        );
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
     #[TestWith([1, 2000.0, false])]
     #[TestWith([1000, 2.0, true])]
     public function testAGroupedNumberIsNeverReadAsOneOfItsPieces(int $quantity, float $price, bool $accepted): void
