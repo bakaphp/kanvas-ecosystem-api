@@ -168,7 +168,9 @@ class CustomerPoParser
         if (in_array($format, self::SPREADSHEET_FORMATS, true)) {
             $sheets = $this->extractor->sheetRows($bytes, $format);
             [$po, $doubts] = $this->parseWorkbook($format, $sheets, $buyer, $notes, $columnMap);
-            $rows = array_merge(...array_column($sheets, 'rows'));
+            $copies = array_column($sheets, 'rows');
+            // An exact copy of a sheet is read once here too, or the reading could order its lines twice.
+            $rows = array_merge(...array_intersect_key($copies, array_unique(array_map(serialize(...), $copies))));
 
             return $columnMap === null && $rows !== [] && $this->columnsFailed($po)
                 ? $this->readWholeTable(
@@ -403,7 +405,7 @@ class CustomerPoParser
                 $doubts[] = "Sheet \"{$sheet['name']}\" also looks like a table and could not be read.";
             }
 
-            array_push($above, $peek['header'], ...$peek['sample_rows']);
+            $above = [...$above, ...$peek['preamble'], $peek['header'], ...$peek['sample_rows']];
             $unread ??= $po;
         }
 

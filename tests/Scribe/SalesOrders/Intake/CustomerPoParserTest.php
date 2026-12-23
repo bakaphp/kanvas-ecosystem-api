@@ -234,7 +234,7 @@ CSV));
                 : ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => [], 'po_number' => '3848'];
         });
 
-        $po = $this->parser()->parseBytes($this->xlsxFrom('PO number 3848', self::FIRST_SHEET));
+        $po = $this->parser()->parseBytes($this->xlsxFrom("PO number 3848\nShip,To,Somewhere", self::FIRST_SHEET));
 
         $this->assertSame('3848', $po->poNumber);
         $this->assertStringContainsString('PO number 3848', $prompts[1]);
@@ -275,6 +275,21 @@ CSV));
 
         $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
         $this->assertSame(['WIDGET-1', 'WIDGET-2', 'WIDGET-3'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAnExactCopyOfASheetIsReadOnceByTheWholeReading(): void
+    {
+        CustomerPoColumnMapAgent::fake(fn (): array => ['mapping' => [], 'skip_row_patterns' => []]);
+        $prompts = [];
+        StructuredRead::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return $this->reading(total: 27.51);
+        });
+
+        $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES, self::ONE_CELL_TITLES));
+
+        $this->assertSame(1, substr_count(implode("\n", $prompts), 'WIDGET ONE'));
     }
 
     public function testADoubtBetweenSheetsStillMakesTheOrderForAPersonToCheck(): void
