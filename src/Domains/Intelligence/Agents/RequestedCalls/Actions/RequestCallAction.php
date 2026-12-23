@@ -161,6 +161,8 @@ class RequestCallAction
                 facts: $call['facts'],
             ),
             'call_context' => $this->callContext($people, $reason),
+            // A colleague: the call is answered as a colleague's (voiceAgentLeadContext), not a lead's.
+            ...($teamMember !== null ? [CallRequestLog::TEAM_MEMBER_USER_ID => $teamMember->getId()] : []),
         ];
 
         // Written before dialing, so a status the runtime posts right away finds its request. The

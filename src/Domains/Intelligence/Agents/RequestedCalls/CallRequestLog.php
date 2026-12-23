@@ -26,6 +26,9 @@ final class CallRequestLog
     /** Under way: the call's first end is still to come. */
     public const array UNDER_WAY = [self::PLACING, self::PLACED, self::UNCONFIRMED];
 
+    /** On a request placed to a colleague (`request_call(user_id)`): the member's user id. */
+    public const string TEAM_MEMBER_USER_ID = 'team_member_user_id';
+
     private const int LOCK_SECONDS = 10;
     private const int LOCK_WAIT_SECONDS = 5;
 
@@ -117,6 +120,18 @@ final class CallRequestLog
         }
 
         return null;
+    }
+
+    /**
+     * The colleague a request was placed to, or null for a request to a contact.
+     *
+     * @param array<string, mixed>|null $entry
+     */
+    public static function teamMemberOf(?array $entry): ?int
+    {
+        $userId = (int) ($entry[self::TEAM_MEMBER_USER_ID] ?? 0);
+
+        return $userId > 0 ? $userId : null;
     }
 
     /**

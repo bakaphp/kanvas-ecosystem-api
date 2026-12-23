@@ -655,7 +655,10 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   back to the context user: a voice call with no recognized staff caller (`RunVoiceAgentToolAction`).
   Who is a staff caller is decided only by `VoiceCallerLookupService::staffCaller()`, which the call
   context, the tools, capture and the transcript all share: a staff call is a colleague's, never filed
-  as a contact or lead.
+  as a contact or lead. The one other colleague call is outbound: a call placed by `request_call(user_id)`.
+  Its request entry names the member (`team_member_user_id`), so `voiceAgentLeadContext` answers it as staff
+  (brief, no lead) and `recordVoiceTranscript` only updates the request. Its tools still run with nobody
+  identified: Kanvas dialed the number, but the voice that answers proves nothing.
 - Honor the audience/memory-scope rule from the top of this file: a customer-facing tool must be
   entity-scoped, never company-wide `read_my_ledger`.
 - **A READ tool scopes with `fromCompany($this->auditedReadScope())`, a WRITE tool with `$this->company`.**
