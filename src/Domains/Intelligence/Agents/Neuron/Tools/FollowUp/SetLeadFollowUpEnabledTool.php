@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\FollowUp;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsLeadOwnerForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use Kanvas\Intelligence\FollowUp\Services\LeadFollowUpEligibilityService;
@@ -27,6 +28,7 @@ use Override;
 #[AgentTool(name: 'Set Lead Follow-up Enabled', category: 'crm')]
 class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
 {
+    use ConfirmsLeadOutsideConversation;
     use GuardsLeadOwnerForTool;
     use ReportsToolOutcome;
     use ResolvesLeadForTool;
@@ -38,7 +40,8 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
         . 'lead view. Off stops the stage follow-up and pauses any follow-up plan on the lead; on resumes them. '
         . 'Use it when a person says "stop following up with this lead" or "turn follow-up back on". It is also how a person '
         . 'answers the question asked when their follow-up plan sent all its messages: true when they want the regular '
-        . 'follow-up to continue, false when they want it to stay off.';
+        . 'follow-up to continue, false when they want it to stay off.'
+        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
 
     /**
      * @return array<int, ToolProperty>
@@ -59,13 +62,14 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
                 description: 'true to switch follow-up on, false to switch it off.',
                 required: true,
             ),
+            $this->confirmationTokenProperty(),
         ];
     }
 
     /**
      * @return array<string, mixed>
      */
-    public function __invoke(int $lead_id, bool $enabled): array
+    public function __invoke(int $lead_id, bool $enabled, ?string $confirmation_token = null): array
     {
         if (! $this->hasTenantContext()) {
             return $this->tenantContextMissingError('follow-up switch');
@@ -79,6 +83,15 @@ class SetLeadFollowUpEnabledTool extends Tool implements RequiresSystemAgent
         $refusal = $this->requireLeadOwnerOrAdminOrError($lead, 'switch its follow-up');
         if ($refusal !== null) {
             return $refusal;
+        }
+
+        $unconfirmed = $this->confirmLeadOutsideConversation(
+            $lead,
+            $confirmation_token,
+            $enabled ? 'switch its follow-up on' : 'switch its follow-up off',
+        );
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
         }
 
         $payload = [

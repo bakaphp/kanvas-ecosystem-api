@@ -11,6 +11,7 @@ use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\GuardsLeadOwnerForTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use Kanvas\Intelligence\FollowUp\Actions\SetLeadFollowUpPlanAction;
@@ -37,6 +38,7 @@ use Throwable;
 #[AgentTool(name: 'Set Lead Follow-up Plan', category: 'crm')]
 class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
 {
+    use ConfirmsLeadOutsideConversation;
     use GuardsLeadOwnerForTool;
     use ReportsToolOutcome;
     use ResolvesLeadForTool;
@@ -60,7 +62,8 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         . 'Any lead owner can use it, no administrator needed. It replaces the stage\'s automatic follow-up for '
         . 'that lead while it runs. Once it has sent all its messages, follow-up is switched off for the lead and the person '
         . 'is asked whether the regular follow-up should continue. If the result says the lead\'s follow-up is switched off, tell the person and '
-        . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.';
+        . 'call again with confirm_enable_follow_up=true once they agree to switch it back on.'
+        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
 
     /**
      * @return array<int, ToolProperty>
@@ -120,6 +123,7 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
                 description: 'Pass true only after the person agreed to switch the lead\'s follow-up back on.',
                 required: false,
             ),
+            $this->confirmationTokenProperty(),
         ];
     }
 
@@ -135,6 +139,7 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
         ?string $start_at = null,
         ?bool $stop_on_reply = null,
         ?bool $confirm_enable_follow_up = null,
+        ?string $confirmation_token = null,
     ): array {
         if (! $this->hasTenantContext()) {
             return $this->tenantContextMissingError('follow-up plan');
@@ -223,6 +228,12 @@ class SetLeadFollowUpPlanTool extends Tool implements RequiresSystemAgent
                     . 'be switched back on, and their plan replaces the stage default for this lead while it runs. '
                     . 'Nothing was set yet; call again with confirm_enable_follow_up=true once they agree.',
             );
+        }
+
+        // Last, so the person's one-use yes is not spent on a call another check then turns down.
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'set its follow-up plan');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
         }
 
         try {
