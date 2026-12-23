@@ -22,7 +22,7 @@ use Kanvas\Users\Models\Users;
  */
 class PeopleChannelService
 {
-    private const SLUG_PREFIX = 'people-channel-';
+    public const string SLUG_PREFIX = 'people-channel-';
 
     public function findOrCreateForPeople(
         People $people,

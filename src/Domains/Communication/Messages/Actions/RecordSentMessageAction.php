@@ -29,8 +29,18 @@ use Kanvas\Users\Models\Users;
  */
 final class RecordSentMessageAction
 {
+    private ?Channel $filedOn = null;
+
     public function __construct(private readonly Delivery $delivery, private readonly Content $content)
     {
+    }
+
+    /**
+     * The conversation execute() filed a new message on. Null for a message its caller had filed.
+     */
+    public function filedOn(): ?Channel
+    {
+        return $this->filedOn;
     }
 
     public function execute(): Message
@@ -110,7 +120,8 @@ final class RecordSentMessageAction
             $message->addEntity($lead);
         }
 
-        $this->channelFor($conversation, $user, $lead)->addMessage($message);
+        $this->filedOn = $this->channelFor($conversation, $user, $lead);
+        $this->filedOn->addMessage($message);
 
         // The person's whole conversation, and the lead's when they have one, beside the channel it
         // went out on.

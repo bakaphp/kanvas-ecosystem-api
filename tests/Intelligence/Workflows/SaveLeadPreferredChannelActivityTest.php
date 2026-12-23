@@ -1,0 +1,136 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Intelligence\Workflows;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Actions\FindOrCreateConversationChannelAction;
+use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Actions\RecordLeadNoteAction;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Workflows\SaveLeadPreferredChannelActivity;
+use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Models\Message;
+use Kanvas\SystemModules\Models\SystemModules;
+use Kanvas\Workflow\Models\StoredWorkflow;
+use Tests\Connectors\Traits\RegistersInternalIntegration;
+use Tests\TestCase;
+
+final class SaveLeadPreferredChannelActivityTest extends TestCase
+{
+    use DatabaseTransactions;
+    use RegistersInternalIntegration;
+
+    protected $connectionsToTransact = [null, 'ecosystem', 'crm', 'social', 'workflow'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        SystemModules::firstOrCreate(
+            ['model_name' => Lead::class],
+            ['name' => 'Leads', 'slug' => 'leads', 'description' => 'Leads system module']
+        );
+        $this->registerInternalIntegration();
+    }
+
+    public function testAReplyOnALeadIsRememberedOnTheLeadAndItsPerson(): void
+    {
+        $person = $this->person();
+        $lead = Lead::factory()
+            ->withAppAndCompany($person->apps_id, $person->companies_id)
+            ->withPeopleId($person->getId())
+            ->create();
+        $message = new RecordLeadNoteAction($lead)->execute('Is it still available?', fromIa: false);
+        $channel = $this->conversationOf($person);
+
+        $result = $this->save($channel, $message);
+
+        $this->assertTrue($result['success'] ?? false, json_encode($result));
+        $this->assertSame($lead->getId(), $result['lead_id']);
+        $this->assertSame($person->getId(), $result['people_id']);
+
+        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertNull(
+            $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
+            'the person\'s conversation is never the lead\'s channel'
+        );
+
+        foreach ([$lead, $person] as $entity) {
+            $this->assertSame($channel->uuid, $entity->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+        }
+    }
+
+    /**
+     * A person's own conversation carries no lead, and it is still their preference to remember.
+     */
+    public function testAReplyOnAPersonWithoutALeadIsRememberedOnThePerson(): void
+    {
+        $person = $this->person();
+        $message = new RecordPeopleNoteAction($person)->execute('Is it still available?', fromIa: false);
+        $this->assertInstanceOf(People::class, $message?->entity());
+        $channel = $this->conversationOf($person);
+
+        $result = $this->save($channel, $message);
+
+        $this->assertTrue($result['success'] ?? false, json_encode($result));
+        $this->assertNull($result['lead_id']);
+        $this->assertSame($person->getId(), $result['people_id']);
+        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+    }
+
+    private function person(): People
+    {
+        return People::factory()
+            ->withAppId(app(Apps::class)->getId())
+            ->withCompanyId(auth()->user()->getCurrentCompany()->getId())
+            ->withUserId(auth()->user()->getId())
+            ->create();
+    }
+
+    /**
+     * The fixture message is a note, whose own channel is staff's and is never remembered.
+     */
+    private function conversationOf(People $person): Channel
+    {
+        return new FindOrCreateConversationChannelAction(
+            app(Apps::class),
+            $person->company,
+            'twilio-1809555' . $person->getId()
+        )->forOutbound(
+            '+1809555' . $person->getId(),
+            auth()->user(),
+            (int) $person->getId(),
+            null
+        );
+    }
+
+    public function testAMessageOnAStaffChannelIsNobodysPreference(): void
+    {
+        $person = $this->person();
+        $message = new RecordPeopleNoteAction($person)->execute('Called, no answer', fromIa: false);
+        $this->assertNotNull($message, 'fixture must produce a message');
+
+        $result = $this->save($message->channels()->firstOrFail(), $message);
+
+        $this->assertTrue($result['skipped'] ?? false, json_encode($result));
+        $this->assertSame('Channel is not a customer conversation', $result['message']);
+        $this->assertNull($person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertNull($person->get(ConfigurationEnum::LAST_CHANNEL_USED->value));
+    }
+
+    private function save(Channel $channel, Message $message): array
+    {
+        return new SaveLeadPreferredChannelActivity(
+            0,
+            now()->toDateTimeString(),
+            new StoredWorkflow(),
+            []
+        )->execute($channel, app(Apps::class), ['message' => $message]);
+    }
+}

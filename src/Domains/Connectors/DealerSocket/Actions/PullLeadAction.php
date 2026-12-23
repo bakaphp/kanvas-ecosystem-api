@@ -13,6 +13,7 @@ use Kanvas\Connectors\DealerSocket\Enums\ConfigurationEnum;
 use Kanvas\Connectors\DealerSocket\Enums\CustomFieldEnum;
 use Kanvas\Connectors\DealerSocket\Services\DealerSocketLeadService;
 use Kanvas\Connectors\SalesAssist\Actions\RecordLeadVehicleNotesAction;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Actions\SyncLeadByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadCandidate;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
@@ -104,10 +105,7 @@ class PullLeadAction
             return;
         }
 
-        $lead->set(
-            LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value,
-            $agentNotificationChannel
-        );
+        new ChannelPreferenceService($lead)->suggestMedium($agentNotificationChannel);
 
         $lead->fireWorkflow(
             WorkflowEnum::FAKE_CONTEXT->value,
