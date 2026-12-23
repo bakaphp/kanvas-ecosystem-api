@@ -16,6 +16,7 @@ use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Guild\Concerns\SeedsPeopleWithLeads;
 use Tests\TestCase;
 
@@ -138,13 +139,15 @@ final class PeopleNotesChannelTest extends TestCase
         );
     }
 
-    public function testNoteIsLinkedToThePersonsActiveLead(): void
+    #[TestWith(['Active'])]
+    #[TestWith(['Open'])]
+    public function testNoteIsLinkedToThePersonsOpenLead(string $openStatus): void
     {
         $people = $this->seedPeople();
-        $active = $this->seedLead($people, 'Active');
+        $open = $this->seedLead($people, $openStatus);
         $this->seedLead($people, 'Lost');
 
-        $this->assertSame($active->getId(), $this->postNote($people)->entity(Lead::class)?->getId());
+        $this->assertSame($open->getId(), $this->postNote($people)->entity(Lead::class)?->getId());
     }
 
     public function testNoteIsNotLinkedToAClosedLead(): void

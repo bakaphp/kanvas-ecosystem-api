@@ -85,6 +85,17 @@ final class LinkPersonNoteToLeadActivityTest extends TestCase
         $this->assertSame([['lead_id' => $lead->getId()]], array_column(RecordingLinkedLeadActivity::$calls, 'params'));
     }
 
+    public function testALeadWhoseOpenStatusIsNotNamedActiveIsLinked(): void
+    {
+        $people = $this->seedPeople();
+        $lead = $this->seedLead($people, 'Open');
+
+        $this->assertSame(
+            $lead->getId(),
+            $this->runActivity($this->sendFromSalesAssist($people))['lead_id']
+        );
+    }
+
     public function testAClosedLeadIsNotLinked(): void
     {
         $people = $this->seedPeople();
@@ -107,6 +118,17 @@ final class LinkPersonNoteToLeadActivityTest extends TestCase
         $this->seedLead($people, 'Active');
 
         $this->assertSkippedWithoutLead($this->sendFromSalesAssist($people));
+    }
+
+    public function testAPersonOfAnotherAppIsNotLinked(): void
+    {
+        $people = $this->seedPeople();
+        $lead = $this->seedLead($people, 'Active');
+        $note = $this->sendFromSalesAssist($people);
+        $people->updateQuietly(['apps_id' => $people->apps_id + 1]);
+        $lead->updateQuietly(['apps_id' => $people->apps_id]);
+
+        $this->assertSkippedWithoutLead(Message::getById($note->getId(), app(Apps::class)));
     }
 
     private function assertSkippedWithoutLead(Message $message): void
