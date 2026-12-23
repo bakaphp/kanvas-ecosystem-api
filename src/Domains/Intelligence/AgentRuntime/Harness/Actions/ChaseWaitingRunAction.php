@@ -66,36 +66,44 @@ final class ChaseWaitingRunAction
     }
 
     /**
-     * First sight of an ask: start its clock and wake the plan's agent, which may answer it itself.
+     * First sight of what a run is waiting on: start its clock and wake the plan's agent with what it may answer.
+     *
+     * @param list<HarnessQuestion|HarnessPermissionRequest> $asks
+     * @param list<HarnessQuestion|HarnessPermissionRequest>|null $wake what the agent is woken for, all of it when null
      */
-    public static function begin(AgentTaskSession $session, HarnessQuestion|HarnessPermissionRequest $ask): void
+    public static function begin(AgentTaskSession $session, array $asks, ?array $wake = null): void
     {
-        if (! self::appliesTo($session)) {
+        if ($asks === [] || ! self::appliesTo($session)) {
             return;
         }
 
-        self::startClock($session, $ask);
+        self::startClock($session, $asks[0]);
 
         /** @var Plan|null $plan */
         $plan = $session->plan;
+        $wake ??= $asks;
 
-        if ($plan === null) {
+        if ($plan === null || $wake === []) {
             return;
         }
 
-        $kind = $ask instanceof HarnessQuestion ? 'question' : 'permission';
+        $kind = $wake[0] instanceof HarnessQuestion ? 'question' : 'permission';
+        $list = implode("\n", array_map(
+            static fn (HarnessQuestion|HarnessPermissionRequest $ask): string => sprintf(
+                '%s `%s`: %s',
+                $kind,
+                $ask->id,
+                $ask->describe()
+            ),
+            $wake
+        ));
 
         WakeAgentForPlanJob::dispatch(
             $plan,
             WakeAgentForPlanJob::REASON_RUN_WAITING,
-            SessionSecretRedactor::for($session)->redact(sprintf(
-                "Coding job %d is waiting on a %s (%s `%s`):\n\n%s",
-                $session->task_id,
-                $kind,
-                $kind,
-                $ask->id,
-                $ask->describe()
-            )),
+            SessionSecretRedactor::for($session)->redact(
+                sprintf("Coding job %d is waiting on:\n\n%s", $session->task_id, $list)
+            ),
         );
     }
 
@@ -179,12 +187,17 @@ final class ChaseWaitingRunAction
 
     private function remind(HarnessQuestion|HarnessPermissionRequest $ask, int $minutes): void
     {
+        $permissions = $ask instanceof HarnessPermissionRequest ? $this->tick->permissions : [];
+
         $this->postBlockingAsk(
             $this->session,
-            sprintf("⏰ Still waiting on you, %d min so far:\n\n", $minutes) . $ask->describe()
-                . sprintf("\n\nJob %d. Reply here and the agent will pass it on.", $this->session->task_id),
+            sprintf('⏰ Still waiting on you, %d min so far:', $minutes) . ($permissions !== []
+                ? $this->permissionText($this->session, $permissions)
+                : "\n\n" . $ask->describe()
+                    . sprintf("\n\nJob %d. Reply here and the agent will pass it on.", $this->session->task_id)),
             'coding_question_reminder',
             'Coding job still waiting on you',
+            $permissions !== [] ? $this->permissionCard($this->session, $permissions) : '',
         );
     }
 

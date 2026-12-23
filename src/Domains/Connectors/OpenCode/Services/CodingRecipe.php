@@ -30,7 +30,18 @@ final readonly class CodingRecipe
         // Only under the job's own project (`projectName()`): a person's own stack runs on the same Docker.
         'docker compose -p kanvas-agent-*' => 'allow',
         'docker compose --project-name kanvas-agent-*' => 'allow',
+        'docker exec kanvas-agent-*' => 'allow',
         'docker ps*' => 'allow',
+        'docker info*' => 'allow',
+        'docker version*' => 'allow',
+        'docker context show' => 'allow',
+        'docker compose version*' => 'allow',
+        // Looking, never changing: each piece of a chained command is matched on its own, `true` included.
+        'true' => 'allow',
+        'command -v *' => 'allow',
+        'test *' => 'allow',
+        '[ *' => 'allow',
+        'bash -n *' => 'allow',
         'docker logs *' => 'allow',
         'php artisan *' => 'allow',
         'vendor/bin/phpunit *' => 'allow',

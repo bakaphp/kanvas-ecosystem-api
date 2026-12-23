@@ -79,6 +79,13 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   cancelled run is otherwise never pushed, so without that push a later `continue` would start from
   the base branch. Chats and attended jobs are skipped: the person is in the conversation. State lives
   in the session's `waiting_chase` custom field and is cleared when the run leaves the waiting state.
+- **A permission reaches a person last, and all at once.** `PermissionRisk` reads the command: removing, installing,
+  the network, another container or writing outside the job's folder is a person's, asked at once, and
+  `answer_self_hosted_coding_permission` refuses it without a person's word. Anything else wakes the plan's agent
+  first and is asked only if still open a poll later. Whatever waits together is one message; the in-app chat gets
+  Allow once / Allow for this job / Deny buttons (an `actions` block, added to the transcript and broadcast only,
+  never to a channel row or a connector). Each button names its permission ids, and an id no longer open is refused
+  with the ones that are, so a yes never covers a request the person did not see.
 - **A plan run agrees the change before any code** (`plan_only` on `dispatch_self_hosted_coding_task`,
   `AgentTaskSession::isPlanOnly()`, read off the plan's input so a retry stays a plan run). Its
   `opencode.json` denies `edit` and allows only reading shell commands (`SessionConfigBuilder::PLAN_BASH_RULES`:

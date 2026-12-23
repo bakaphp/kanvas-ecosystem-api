@@ -9,6 +9,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissio
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
+use Kanvas\Intelligence\Agents\Enums\ArtifactComponentEnum;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Jobs\Traits\AnnouncesPlanOutcome;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -75,25 +77,74 @@ trait PostsSessionActivity
         );
     }
 
-    protected function postPermissionRequest(AgentTaskSession $session, HarnessPermissionRequest $permission): void
+    /**
+     * Everything waiting at once is one request: a run that asks for three things in a row is answered once.
+     *
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    protected function postPermissionRequests(AgentTaskSession $session, array $permissions): void
     {
         if ($this->somebodyIsInTheChat($session)) {
-            $this->postToChat(
-                $session,
-                "🔐 It wants to run:\n\n`" . $permission->describe() . "`\n\n"
-                . 'Reply **yes** (this once), **always**, or **no**.'
-            );
+            foreach ($permissions as $permission) {
+                $this->postToChat(
+                    $session,
+                    "🔐 It wants to run:\n\n`" . $permission->describe() . "`\n\n"
+                    . 'Reply **yes** (this once), **always**, or **no**.'
+                );
+            }
 
             return;
         }
 
         $this->postBlockingAsk(
             $session,
-            "🔐 The coding agent is asking permission to run:\n\n`" . $permission->describe() . '`'
-                . $this->howToAnswer($session, 'permission', $permission->id),
+            '🔐 **The coding agent needs your OK to run:**' . $this->permissionText($session, $permissions),
             'coding_permission',
             'Coding job waiting on a permission',
+            $this->permissionCard($session, $permissions),
         );
+    }
+
+    /**
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    protected function permissionText(AgentTaskSession $session, array $permissions): string
+    {
+        $commands = array_merge(...array_map(
+            static fn (HarnessPermissionRequest $permission): array => $permission->lines(),
+            $permissions
+        ));
+
+        return "\n\n```\n" . str_replace('```', '``', implode("\n", $commands)) . "\n```\n\n"
+            . 'Reply **allow once**, **allow for this job** or **deny**.' . "\n"
+            . 'Job ' . $session->task_id . ' · ' . $this->permissionIds($permissions);
+    }
+
+    /**
+     * Each button names the exact requests it answers, so a later one is never covered by an earlier yes.
+     *
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    protected function permissionCard(AgentTaskSession $session, array $permissions): string
+    {
+        $which = ' job ' . $session->task_id . ', permission ' . $this->permissionIds($permissions) . '.';
+
+        return new ArtifactBlockService()->render(ArtifactComponentEnum::ACTIONS, null, ['items' => [
+            ['label' => 'Allow once', 'message' => 'Allow once:' . $which, 'variant' => 'default'],
+            ['label' => 'Allow for this job', 'message' => 'Always allow for the rest of the job:' . $which],
+            ['label' => 'Deny', 'message' => 'Deny:' . $which, 'variant' => 'destructive'],
+        ]]);
+    }
+
+    /**
+     * @param list<HarnessPermissionRequest> $permissions
+     */
+    private function permissionIds(array $permissions): string
+    {
+        return implode(', ', array_map(
+            static fn (HarnessPermissionRequest $permission): string => $permission->id,
+            $permissions
+        ));
     }
 
     /** A task run is a chat nobody types into: an ask left there is never answered. */
@@ -142,7 +193,8 @@ trait PostsSessionActivity
         AgentTaskSession $session,
         string $body,
         string $verb,
-        string $title
+        string $title,
+        string $card = ''
     ): void {
         /** @var Plan|null $plan */
         $plan = $session->plan;
@@ -157,12 +209,22 @@ trait PostsSessionActivity
         $this->notifyTheAsker($plan, $title, $body);
 
         try {
-            $this->alsoPostToOriginConversation($plan, $body, $verb);
+            $this->alsoPostToOriginConversation(
+                plan: $plan,
+                body: $body,
+                verb: $verb,
+                card: $card,
+            );
         } catch (Throwable $e) {
             report($e);
         }
 
-        $this->alsoAskWhereTheWorkWasRequested($session, $body, $verb);
+        $this->alsoAskWhereTheWorkWasRequested(
+            $session,
+            $body,
+            $verb,
+            $card
+        );
     }
 
     /**
@@ -170,8 +232,12 @@ trait PostsSessionActivity
      * the orchestrator's bot user, which `notifyTheAsker` skips. The person who wanted the work is in the
      * conversation behind the step the run serves, so the ask goes there too, or the run waits unseen.
      */
-    private function alsoAskWhereTheWorkWasRequested(AgentTaskSession $session, string $body, string $verb): void
-    {
+    private function alsoAskWhereTheWorkWasRequested(
+        AgentTaskSession $session,
+        string $body,
+        string $verb,
+        string $card
+    ): void {
         try {
             $requested = $session->task?->parent?->plan;
 
@@ -185,6 +251,7 @@ trait PostsSessionActivity
                 plan: $requested,
                 body: ($who !== null ? '**' . $who . '** · ' : '') . $body,
                 verb: $verb,
+                card: $card,
             );
         } catch (Throwable $e) {
             report($e);

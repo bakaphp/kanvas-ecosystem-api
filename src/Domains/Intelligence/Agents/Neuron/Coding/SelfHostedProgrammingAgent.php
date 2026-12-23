@@ -212,8 +212,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               builds on your answer. When a person answers in the conversation or on the board, pass it
               on with these tools at once. Unanswered, the person is reminded, then someone else is asked,
               and after a few open hours the work is pushed to its branch and the job stops; an answer
-              after that continues it with continue_self_hosted_coding_job. You have the tools — never tell
-              someone to click Approve.
+              after that continues it with continue_self_hosted_coding_job.
             - Use cancel_self_hosted_coding_job to stop a job going the wrong way or clearly stuck. What it
               already changed is KEPT on its branch — never describe a cancelled job as undone.
             - kill_self_hosted_coding_runtime is for a broken RUNTIME, not a bad job: it destroys the

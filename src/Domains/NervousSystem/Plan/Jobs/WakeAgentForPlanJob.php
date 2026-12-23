@@ -440,7 +440,8 @@ class WakeAgentForPlanJob implements ShouldQueue
         if ($this->reason === self::REASON_RUN_WAITING) {
             return sprintf(
                 "[NS:run_waiting] plan_id=%d plan_uuid=%s\n\n%s\n\n"
-                . 'The person who asked has already been asked this where they asked for the work. If the task you '
+                . 'The person who asked is asked this too: a question already, a permission in a minute if you have not '
+                . 'answered it. If the task you '
                 . 'dispatched, or what they agreed with you, already answers it, answer it now with '
                 . 'answer_self_hosted_coding_question or answer_self_hosted_coding_permission, then say in one line '
                 . 'what you decided and why. A permission for a command the task plainly needs is "once"; never '
