@@ -26,7 +26,8 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
         . 'received, a line_N_unit_price key also takes price: "customer" bills the line at the price the customer '
         . 'asked and adds up the order again, "ours" keeps our price; without it the line keeps our price whatever '
         . 'the resolution says. When the person accepts to go on despite missing stock, pass in key every '
-        . 'line_N_stock you told them about, separated by commas: one answer covers those and no other. Use the '
+        . 'line_N_stock you told them about, separated by commas: one answer covers those and no other. The '
+        . 'file_reading key takes the person\'s word that they compared the order with the original file. Use the '
         . 'keys the review returned. Only record what the person actually reports: never invent one.';
 
     /**

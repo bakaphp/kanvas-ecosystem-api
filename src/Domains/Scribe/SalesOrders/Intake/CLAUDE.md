@@ -146,7 +146,10 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
   removes the line. Nothing is sent to the customer. `resolve_po_difference` takes several keys separated by
   commas, one answer for the differences named and no other. A blanket answer with no keys leaves stock
   differences open. An answer holds only for the quantity, stock and warehouse it was given on, and a shortage
-  that comes back after stock arrived is asked again.
+  that comes back after stock arrived is asked again. A changed shortage takes a new key (`line_N_stock_2`), so
+  an answer sent for the old one is refused.
+- a table the model read whole (`file_reading`): a person compares the client and the lines with the file, since
+  no check can tell every column or client apart. Like stock, only an answer that names it settles it.
 
 The stored shape is the one a PO checked against its quote uses (`po_value` / `quote_value`), but there is no
 quote here: the other side is our catalog and the client's prices. Anything that shows these to a person or an
@@ -313,8 +316,8 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   all (a total never without its price), the lines add up to the PO's total, and the PO number and the buyer's
   email and name are in the file. The total counts only on a row with a cell labelled "Total", "PO Total",
   "Grand Total" or "Order Total" (never a subtotal) and no barcode; without one, every line has to be a barcode
-  row of a sheet read to its end. Otherwise the PO waits for a person,
-  saying which check failed.
+  row. A sheet longer than what is read always waits. Otherwise the PO waits for a person, saying which check
+  failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

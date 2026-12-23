@@ -81,7 +81,7 @@ class CustomerPoParser
     private const string TOTAL_TOLERANCE = '0.05';
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
     private const int MIN_BARCODE_DIGITS = 12;
-    private const string TOTAL_LABEL = '/^(?:(?:po|grand|order) )?total(?: amount| due)? *(?::|\$|$)/i';
+    private const string TOTAL_LABEL = '/^(?:(?:po|grand|order) )?total(?: amount| due)? *:? *\$? *[\d,.]*$/i';
     /** A quoted CSV field is one cell, its commas and tabs included; a tab-separated row is still split on tabs. */
     private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
         . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
@@ -392,7 +392,7 @@ class CustomerPoParser
         );
 
         return $problems === []
-            ? $read
+            ? $read->asWholeTableReading()
             : new ParsedCustomerPo(
                 status: CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
                 format: $read->format,
@@ -402,8 +402,8 @@ class CustomerPoParser
     }
 
     /**
-     * What shows a line was skipped or misread. With no printed total, only a barcode on every line of a file read
-     * to its end proves none was skipped.
+     * What shows a line was skipped or misread. With no printed total, only a barcode on every line proves none
+     * was skipped.
      *
      * @return list<string>
      */
@@ -455,7 +455,11 @@ class CustomerPoParser
         $complete = $po->statedTotal !== null && ! in_array(null, $totals, true);
         $proven = $complete && $this->isPrintedAsTotal($po->statedTotal, $text);
 
-        if (! $proven && ($cut || $barcodeRows !== count($po->lines))) {
+        if ($cut) {
+            $problems[] = 'The file is longer than what is read, so the lines past that point would be missed.';
+        }
+
+        if (! $proven && $barcodeRows !== count($po->lines)) {
             $problems[] = 'Nothing shows that every line was read: there is no total to compare the lines with.';
         }
 

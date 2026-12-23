@@ -337,6 +337,7 @@ CSV));
         $this->assertCount(2, $po->lines);
         $this->assertSame(6.0, $po->lines[1]->quantity);
         $this->assertNull($po->layoutId);
+        $this->assertTrue($po->readWhole);
     }
 
     public function testAWholeReadingThatDoesNotAddUpToTheTotalWaitsForAPerson(): void
@@ -582,6 +583,7 @@ CSV));
     #[TestWith(['"Subtotal","","","8.67"', false])]
     #[TestWith(['"SUB TOTAL:","","","8.67"', false])]
     #[TestWith(['"Total cereal","1","8.67","8.67"', false])]
+    #[TestWith(['"Total: cereal","1","8.67","8.67"', false])]
     public function testOnlyARowLabelledAsTheTotalProvesTheReading(string $closingRow, bool $accepted): void
     {
         $this->fakeColumnMap([]);
@@ -655,7 +657,7 @@ CSV));
         }
     }
 
-    public function testASheetCutShortNeedsAPrintedTotal(): void
+    public function testASheetCutShortAlwaysWaits(): void
     {
         $this->fakeColumnMap([]);
         StructuredRead::fake([$this->reading(total: 27.51)]);
@@ -665,7 +667,7 @@ CSV));
         );
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
-        $this->assertStringContainsString('no total to compare', implode(' ', $po->warnings));
+        $this->assertStringContainsString('longer than what is read', implode(' ', $po->warnings));
     }
 
     public function testTheWholeTableIsReadByTheModelTheCompanyPicked(): void

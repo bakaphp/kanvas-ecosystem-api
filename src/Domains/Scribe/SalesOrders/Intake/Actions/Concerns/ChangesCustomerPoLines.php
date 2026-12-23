@@ -173,7 +173,8 @@ trait ChangesCustomerPoLines
         $known = array_column($review['differences'] ?? [], 'key');
 
         foreach (new CustomerPoReviewService()->lineDifferences($matched) as $difference) {
-            if (! in_array($difference['key'], $known, true)) {
+            // followStock() owns the stock ones.
+            if (! CustomerPoReviewService::isStock($difference['key']) && ! in_array($difference['key'], $known, true)) {
                 $review['differences'][] = $difference;
             }
         }
@@ -236,14 +237,19 @@ trait ChangesCustomerPoLines
             );
             $stored = array_find(
                 (array) ($order->review['differences'] ?? []),
-                static fn (array $difference): bool => $difference['key'] === $key
+                static fn (array $difference): bool => CustomerPoReviewService::isStock($difference['key'])
+                    && CustomerPoReviewService::positionOf($difference['key']) === $position
             );
 
             // Loose on purpose: the review is JSON, so a stored 5.0 reads back as 5.
             if ($fresh === null || ($stored['checked'] ?? null) != $fresh['checked']) {
+                if ($stored !== null && $fresh !== null) {
+                    $fresh['key'] = CustomerPoReviewService::nextStockKey($stored['key']);
+                }
+
                 $this->followDifference(
                     $order,
-                    $key,
+                    $stored['key'] ?? $key,
                     $fresh,
                     "In stock after a change by {$user->nameOrEmail()}"
                 );

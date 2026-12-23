@@ -138,6 +138,7 @@ class ReceiveCustomerPoAction
         $salesOrder->review = new CustomerPoReviewService()->review(
             $lines,
             pricesVerified: $this->pricesAreTheClients($erp, $customer),
+            readWhole: $parsed->readWhole,
         );
         $salesOrder->reviewed_at = Carbon::now();
         $salesOrder->intake_source = $this->submission->source;

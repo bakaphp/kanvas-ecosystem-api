@@ -33,7 +33,13 @@ final readonly class ParsedCustomerPo
         public ?array $columnMap = null,
         public ?int $layoutId = null,
         public ?float $statedTotal = null,
+        public bool $readWhole = false,
     ) {
+    }
+
+    public function asWholeTableReading(): self
+    {
+        return new self(...[...get_object_vars($this), 'readWhole' => true]);
     }
 
     public static function unreadable(string $format, string $reason): self

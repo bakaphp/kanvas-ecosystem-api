@@ -119,6 +119,7 @@ class AdjustCustomerPoLinesAction
 
         $this->writeLine($order, null, $matched);
         $this->openNewDifferences($order, $matched);
+        $this->restock[$variant->getId()] = $variant;
 
         return $this->entry(
             $change,

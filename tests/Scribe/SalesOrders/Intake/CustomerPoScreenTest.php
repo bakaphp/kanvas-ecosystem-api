@@ -13,6 +13,7 @@ use Kanvas\Inventory\Products\Factories\ProductFactory;
 use Kanvas\Inventory\Variants\Factories\VariantFactory;
 use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
+use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoReviewService;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Souk\Orders\Models\Order;
 use PHPUnit\Framework\Attributes\Group;
@@ -515,13 +516,12 @@ class CustomerPoScreenTest extends TestCase
         $this->clientPrices([$black->barcode => 2.90]);
         $line = ['upc' => $black->barcode, 'quantity' => 6, 'quantity_unit' => 'units', 'unit_price' => 2.90];
         $salesOrder = $this->submit([$line, $line]);
-        $stockAfter = fn (array $operation): array => array_column(
+        $stockAfter = fn (array $operation): array => $this->stockOf(
             $this->asSeller(self::ADJUST, ['id' => $salesOrder->getId(), 'operations' => [$operation]])
                 ->assertSuccessful()
                 ->json('data.adjustScribeCustomerPoLines.differences'),
-            null,
-            'key'
-        )['line_2_stock'];
+            2
+        );
         $quantity = static fn (int $line, float $to): array => ['op' => 'UPDATE', 'line' => $line, 'quantity' => $to];
 
         $stillShort = $stockAfter($quantity(2, 5));
@@ -537,7 +537,7 @@ class CustomerPoScreenTest extends TestCase
         $this->assertSame('1 of 5 each in stock', $shortAgain['quote_value']);
         $this->assertNull($shortAgain['resolution']);
 
-        new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), ['line_2_stock'], 'go on')->execute();
+        new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), [$shortAgain['key']], 'go on')->execute();
 
         $this->assertStringStartsWith('go on', $stockAfter($quantity(2, 5))['resolution']);
         $this->assertStringStartsWith('go on', $stockAfter(['op' => 'REMOVE', 'line' => 1])['resolution']);
@@ -603,22 +603,29 @@ class CustomerPoScreenTest extends TestCase
         $salesOrder = $this->submit([
             ['upc' => $black->barcode, 'quantity' => 6, 'quantity_unit' => 'units', 'unit_price' => 2.90],
         ]);
-        $resolutionAt = fn (int $quantity): ?string => array_column(
+        $resolutionAt = fn (int $quantity): ?string => $this->stockOf(
             $this->asSeller(self::ADJUST, ['id' => $salesOrder->getId(), 'operations' => [
                 ['op' => 'UPDATE', 'line' => 1, 'quantity' => $quantity],
             ]])->assertSuccessful()->json('data.adjustScribeCustomerPoLines.differences'),
-            null,
-            'key'
-        )['line_1_stock']['resolution'];
-        $answer = static fn () => new ResolveSalesOrderDifferencesAction(
+            1
+        )['resolution'];
+        $answer = fn () => new ResolveSalesOrderDifferencesAction(
             $salesOrder->refresh(),
-            ['line_1_stock'],
+            [$this->stockOf($salesOrder->differences(), 1)['key']],
             'go on'
         )->execute();
 
         $answer();
         $this->assertStringStartsWith('go on', $resolutionAt(5));
         $this->assertNull($resolutionAt(6), 'The same shortage is back after stock covered the line.');
+
+        try {
+            new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), ['line_1_stock'], 'go on')->execute();
+            $this->fail('An answer to the old shortage was taken for the new one.');
+        } catch (ValidationException) {
+            $this->assertNotSame([], $salesOrder->refresh()->openDifferenceKeys());
+        }
+
         $this->assertStringStartsWith('In stock after a change by ', $resolutionAt(5));
         $this->assertNull($resolutionAt(6));
 
@@ -638,18 +645,19 @@ class CustomerPoScreenTest extends TestCase
         $salesOrder = $this->submit([
             ['upc' => $black->barcode, 'quantity' => 1.001, 'quantity_unit' => 'units', 'unit_price' => 2.90],
         ]);
-        $stockAfter = fn (float $to): array => array_column(
+        $stockAfter = fn (float $to): array => $this->stockOf(
             $this->asSeller(self::ADJUST, [
                 'id' => $salesOrder->getId(),
                 'operations' => [['op' => 'UPDATE', 'line' => 1, 'quantity' => $to]],
             ])->assertSuccessful()->json('data.adjustScribeCustomerPoLines.differences'),
-            null,
-            'key'
-        )['line_1_stock'];
+            1
+        );
 
         new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), ['line_1_stock'], 'go on')->execute();
 
-        $this->assertNull($stockAfter(1.004)['resolution']);
+        $changed = $stockAfter(1.004);
+        $this->assertSame('line_1_stock_2', $changed['key']);
+        $this->assertNull($changed['resolution']);
 
         $black->variantWarehouses()->where('warehouses_id', $this->warehouse->getId())->update(['quantity' => 10]);
 
@@ -670,6 +678,19 @@ class CustomerPoScreenTest extends TestCase
 
         $differences = array_column($salesOrder->refresh()->differences(), null, 'key');
         $this->assertSame('4 of 6 each in stock', $differences['line_2_stock']['quote_value']);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $differences
+     * @return array<string, mixed>
+     */
+    private function stockOf(array $differences, int $line): array
+    {
+        return array_find(
+            $differences,
+            static fn (array $difference): bool => CustomerPoReviewService::isStock($difference['key'])
+                && CustomerPoReviewService::positionOf($difference['key']) === $line
+        );
     }
 
     /**

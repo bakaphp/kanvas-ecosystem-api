@@ -7,6 +7,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
@@ -326,6 +327,44 @@ class ReceiveCustomerPoActionTest extends TestCase
             (int) $result->salesOrder?->customer_organization_id,
             implode(' ', $result->problems)
         );
+    }
+
+    public function testAPoReadFromAWholeTableWaitsForAPersonToCompareItWithTheFile(): void
+    {
+        $black = $this->variant('4511338002490', stock: 100);
+        $this->clientPrices([$black->barcode => 2.90]);
+        CustomerPoColumnMapAgent::fake([['mapping' => [], 'skip_row_patterns' => []]]);
+        StructuredRead::fake([[
+            'lines' => [['upc' => $black->barcode, 'quantity' => 3, 'unit_price' => 2.90, 'line_total' => 8.70]],
+        ]]);
+
+        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'console',
+            fileBytes: "a,b,c,d\n{$black->barcode},3,2.90,8.70\n",
+            client: $this->customer,
+        ))->execute();
+
+        $salesOrder = $result->salesOrder;
+        $this->assertNotNull($salesOrder, implode(' ', $result->problems));
+        $this->assertSame([CustomerPoReviewService::FILE_READING_KEY], $salesOrder->openDifferenceKeys());
+
+        try {
+            new ResolveSalesOrderDifferencesAction($salesOrder, [], 'fine by us')->execute();
+            $this->fail('A blanket answer took the file reading check.');
+        } catch (ValidationException) {
+            $this->assertNotSame([], $salesOrder->refresh()->openDifferenceKeys());
+        }
+
+        new ResolveSalesOrderDifferencesAction(
+            $salesOrder->refresh(),
+            [CustomerPoReviewService::FILE_READING_KEY],
+            'compared with the file'
+        )->execute();
+
+        $this->assertSame([], $salesOrder->refresh()->openDifferenceKeys());
     }
 
     private function submit(string $csv, ?string $poNumber = null, ?string $sender = null): CustomerPoIntakeResult

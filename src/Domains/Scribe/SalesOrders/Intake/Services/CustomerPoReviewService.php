@@ -23,6 +23,7 @@ class CustomerPoReviewService
     use BuildsDifferences;
 
     public const string SOURCE = 'customer_po_intake';
+    public const string FILE_READING_KEY = 'file_reading';
 
     /**
      * A line's difference is keyed by the line's number on the PO and what differs: product, unreadable,
@@ -54,12 +55,28 @@ class CustomerPoReviewService
 
     public static function isPrice(string $key): bool
     {
-        return self::isLineDifference($key, 'unit_price');
+        $position = self::positionOf($key);
+
+        return $position !== null && $key === self::key($position, 'unit_price');
     }
 
     public static function isStock(string $key): bool
     {
-        return self::isLineDifference($key, 'stock');
+        return preg_match('/^line_\d+_stock(?:_\d+)?$/', $key) === 1;
+    }
+
+    /** A shortage whose terms changed takes a new key, so an answer given on the old ones is refused. */
+    public static function nextStockKey(string $key): string
+    {
+        preg_match('/^(line_\d+_stock)(?:_(\d+))?$/', $key, $found);
+
+        return $found[1] . '_' . ((int) ($found[2] ?? 1) + 1);
+    }
+
+    /** Accepting a shortage, or a file read by the model, is never part of an answer that does not name it. */
+    public static function needsItsOwnAnswer(string $key): bool
+    {
+        return $key === self::FILE_READING_KEY || self::isStock($key);
     }
 
     public static function needsAProduct(string $key): bool
@@ -69,20 +86,23 @@ class CustomerPoReviewService
         return $position !== null && in_array($key, self::productKeys($position), true);
     }
 
-    private static function isLineDifference(string $key, string $what): bool
-    {
-        $position = self::positionOf($key);
-
-        return $position !== null && $key === self::key($position, $what);
-    }
-
     /**
      * @param list<MatchedCustomerPoLine> $lines
      * @return array{source: string, agreement: array<never>, differences: list<array<string, mixed>>}
      */
-    public function review(array $lines, bool $pricesVerified): array
+    public function review(array $lines, bool $pricesVerified, bool $readWhole = false): array
     {
         $differences = [];
+
+        // The checks on a whole-table reading cannot tell every column or client apart, so a person compares it.
+        if ($readWhole) {
+            $differences[] = $this->difference(
+                self::FILE_READING_KEY,
+                'File reading',
+                null,
+                'Read from a table with no usable column titles: compare the client and every line with the file'
+            );
+        }
 
         foreach ($lines as $line) {
             array_push($differences, ...$this->lineDifferences($line));
