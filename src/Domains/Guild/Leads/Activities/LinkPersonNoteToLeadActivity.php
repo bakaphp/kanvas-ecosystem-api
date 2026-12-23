@@ -42,16 +42,20 @@ class LinkPersonNoteToLeadActivity extends KanvasActivity
 
         $people = $entity->entity(People::class);
 
-        // createMessage takes the person's id as sent, so the company is checked here.
-        if (! $people instanceof People || (int) $people->companies_id !== (int) $entity->companies_id) {
-            return $this->skipWorkflow('Not a note on a person of this company');
+        // createMessage takes the person's id as sent, so the app and the company are checked here.
+        if (
+            ! $people instanceof People
+            || (int) $people->apps_id !== (int) $entity->apps_id
+            || (int) $people->companies_id !== (int) $entity->companies_id
+        ) {
+            return $this->skipWorkflow('Not a note on a person of this app and company');
         }
 
         // Never a closed lead: a push to it can change its status.
-        $lead = LeadsRepository::getPeopleActiveLead($people);
+        $lead = LeadsRepository::getPeopleNewestOpenLead($people);
 
         if ($lead === null) {
-            return $this->skipWorkflow('The person has no active lead');
+            return $this->skipWorkflow('The person has no open lead');
         }
 
         $entity->addEntity($lead);
