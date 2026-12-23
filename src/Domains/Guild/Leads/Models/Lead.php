@@ -39,7 +39,9 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadAttemptFormatEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
+use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
+use Kanvas\Guild\Leads\Services\LeadWakeContextService;
 use Kanvas\Guild\LeadSubSources\Models\LeadSubSource;
 use Kanvas\Guild\Models\BaseModel;
 use Kanvas\Guild\Organizations\Models\Organization;
@@ -53,6 +55,8 @@ use Kanvas\Intelligence\FollowUp\Concerns\HasManualFollowUpPlan;
 use Kanvas\Intelligence\FollowUp\Traits\HasFollowUpState;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Sessions\Models\Session;
+use Kanvas\NervousSystem\Ledger\Contracts\ProvidesLedgerWakeContext;
+use Kanvas\NervousSystem\Ledger\Models\Event as LedgerEvent;
 use Kanvas\NervousSystem\Ledger\Traits\EmitsLedgerEventsForEntity;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
@@ -97,7 +101,11 @@ use Throwable;
  * @property bool $is_deleted
  * @property Carbon|null $closed_at
  */
-class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentContext, EngageableInterface
+class Lead extends BaseModel implements
+    EventResourceInterface,
+    ProvidesAgentContext,
+    EngageableInterface,
+    ProvidesLedgerWakeContext
 {
     use HasAdminLink;
     use HasDefaultChannel;
@@ -116,6 +124,13 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     use TracksClosedAt;
     use HasConnectedStatus;
     use HasPeopleAiState;
+
+    /**
+     * What a lead's ledger events say about the customer in free text: a hand-off's summary, an
+     * agent's verdict on the conversation, a provider's error (which can quote the number). The
+     * ledger channels are public, so these stay on the stored row only.
+     */
+    public const array LEDGER_BROADCAST_HIDDEN_FIELDS = ['summary', 'answer', 'error', 'instruction'];
 
     public const string REACH_OUT_APPLIES_MODE = 'reach_out_applies_mode';
 
@@ -137,6 +152,11 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
     public function people(): BelongsTo
     {
         return $this->belongsTo(People::class, 'people_id', 'id');
+    }
+
+    public function handoffs(): HasMany
+    {
+        return $this->hasMany(Handoff::class, 'leads_id')->where('is_deleted', 0);
     }
 
     public function variantInterests(): HasMany
@@ -1158,6 +1178,15 @@ class Lead extends BaseModel implements EventResourceInterface, ProvidesAgentCon
                 ...($reachOutAppliesMode ? [self::REACH_OUT_APPLIES_MODE => true] : []),
             ]
         ));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    #[Override]
+    public function ledgerWakeContext(LedgerEvent $event): array
+    {
+        return LeadWakeContextService::for($this, $event);
     }
 
     public function isServiceLead(): bool

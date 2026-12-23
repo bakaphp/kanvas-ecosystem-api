@@ -50,6 +50,27 @@ class AIAssistReplyStaysOnItsChannelTest extends TestCase
         $this->assertNull($this->peopleChannel($people), 'people channel must not be created for an AI Assist reply');
     }
 
+    public function testACardInTheReplyTravelsAsAnArtifactAndLeavesTheText(): void
+    {
+        [$channel, $inbound, $agent] = $this->scaffold('ai-assist');
+        $card = [
+            'version' => 1,
+            'component' => 'keyvalue',
+            'title' => 'Handoff',
+            'props' => ['items' => [['key' => 'Status', 'value' => 'Acknowledged']]],
+        ];
+        FollowUpAgentStub::$cannedResponse = "Recorded.\n\n```kanvas-artifact\n" . json_encode($card) . "\n```";
+
+        new AIAssistAgentResponderAction($channel, $inbound, $agent)->execute();
+
+        $reply = $channel->messages()->orderByDesc('messages.id')->first();
+
+        $this->assertSame([$card], $reply->message['artifacts']);
+        $this->assertStringContainsString('Recorded.', $reply->message['content']);
+        $this->assertStringNotContainsString('kanvas-artifact', $reply->message['content']);
+        $this->assertStringNotContainsString('kanvas-artifact', $reply->message['raw_data']);
+    }
+
     public function testCustomerFacingReplyStillMirrorsToTheLeadAndPeopleChannels(): void
     {
         [$channel, $inbound, $agent, $lead, $people] = $this->scaffold('whatsapp');

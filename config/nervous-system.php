@@ -91,6 +91,16 @@ return [
                 // A person's lead and AI-setting history, read long after the fact (PeopleAiStateService).
                 'people.lead.changed',
                 'people.ai.state.changed',
+                // A handoff's history (Handoff::history()), read and measured long after it closed.
+                'lead.handoff.created',
+                'lead.handoff.reminded',
+                'lead.handoff.asked',
+                'lead.handoff.responded',
+                'lead.handoff.acknowledged',
+                'lead.handoff.action_taken',
+                'lead.handoff.resolved',
+                'lead.handoff.cancelled',
+                'lead.handoff.overdue',
             ],
         )))),
     ],

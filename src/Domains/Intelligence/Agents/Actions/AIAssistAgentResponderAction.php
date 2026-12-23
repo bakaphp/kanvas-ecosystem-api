@@ -12,6 +12,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
+use Kanvas\Intelligence\Agents\Services\ArtifactBlockService;
 use Override;
 
 class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
@@ -20,6 +21,9 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
     protected string $communicationChannel = 'ai-assist';
     protected bool $respectsLeadAiMode = false;
     protected bool $mirrorsReplyToLeadChannels = false;
+
+    /** @var list<array<string, mixed>> the cards of the reply being filed */
+    private array $artifacts = [];
 
     #[Override]
     public function execute(array $params = []): array
@@ -39,9 +43,21 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
             sourceChannel: $this->channel,
             sourceMessage: $this->message,
             persistConversation: false,
+            // The cards leave the text before it is filed (replyPayload), so a client that draws none shows no JSON.
+            rendersArtifacts: true,
         )->execute();
 
-        $responseText = ChatHelper::extractTextFromResponse($responseContent);
+        $written = ChatHelper::extractTextFromResponse($responseContent);
+        $reply = new ArtifactBlockService()->separate($written);
+        $this->artifacts = $reply['artifacts'];
+        // A reply that is only cards still needs words for the client that draws none. One with
+        // nothing left to say at all is filed as it was written, so the person is not left unanswered.
+        $responseText = $reply['text'] !== '' ? $reply['text'] : $this->cardTitles();
+
+        if (trim($responseText) === '') {
+            $this->artifacts = [];
+            $responseText = $written;
+        }
 
         $this->createMessage(
             Str::markdown($responseText),
@@ -54,6 +70,28 @@ class AIAssistAgentResponderAction extends BaseAgentChannelReplyAction
             'message' => $messageConversation,
             'responseText' => $responseContent,
         ];
+    }
+
+    #[Override]
+    protected function replyPayload(): array
+    {
+        return $this->artifacts === [] ? [] : ['artifacts' => $this->artifacts];
+    }
+
+    private function cardTitles(): string
+    {
+        // The record a card names stays in the text: the next turn reads the text, not the card.
+        return implode("\n\n", array_filter(array_map(
+            function (array $block): string {
+                $id = $block['props']['id'] ?? null;
+                $title = $block['title'] ?? $block['component'] ?? '';
+
+                return is_string($title) && $title !== '' && is_scalar($id) && (string) $id !== ''
+                    ? $title . ' #' . $id
+                    : (is_string($title) ? $title : '');
+            },
+            $this->artifacts
+        )));
     }
 
     /**

@@ -180,6 +180,36 @@ class ArtifactBlockService
         ), 'is_array'));
     }
 
+    /**
+     * A reply split into its prose and its blocks, for a channel message: the blocks travel in the
+     * message's `artifacts` and the text stays clean, so a client that draws none shows no JSON.
+     *
+     * @return array{text: string, artifacts: list<array<string, mixed>>}
+     */
+    public function separate(string $reply): array
+    {
+        if (! str_contains($reply, self::FENCE)) {
+            return ['text' => $reply, 'artifacts' => []];
+        }
+
+        $artifacts = [];
+        $text = (string) preg_replace_callback(
+            $this->blockPattern(),
+            function (array $match) use (&$artifacts): string {
+                $block = json_decode(trim($match[1]), true);
+
+                if (is_array($block)) {
+                    $artifacts[] = $block;
+                }
+
+                return '';
+            },
+            $reply
+        );
+
+        return ['text' => trim((string) preg_replace('/\n{3,}/', "\n\n", $text)), 'artifacts' => $artifacts];
+    }
+
     private function blockPattern(): string
     {
         return '/```' . preg_quote(self::FENCE, '/') . '\s*\n(.*?)\n?```/s';
