@@ -56,6 +56,43 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         $app->set(ConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value, true);
     }
 
+    public function testAfterHoursTheAgentAnswersAtOnceWhenNobodyHasWritten(): void
+    {
+        Queue::fake();
+
+        [$app, $company, $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+            hours: null,
+            withHumanMessage: false
+        );
+
+        $result = $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+
+        $this->assertNull($result);
+        Queue::assertNotPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
+    public function testACompanyStaffedAtNightKeepsTheWaitAfterHours(): void
+    {
+        Queue::fake();
+
+        [$app, $company, $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+            hours: null,
+            withHumanMessage: false
+        );
+        $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, true);
+        $company->set(CompanyConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES->value, 15);
+
+        try {
+            $result = $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+        } finally {
+            $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, false);
+            $company->del(CompanyConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES->value);
+        }
+
+        $this->assertSame(15, $result['delay_minutes'] ?? null);
+        Queue::assertPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
     /**
      * Two inbound messages used to queue two delayed turns that fired seconds apart, and the
      * customer got two replies — `is_un_response` only closes after the first turn's model call has
@@ -176,8 +213,13 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         };
     }
 
-    private function setUpSupportModeScenario(): array
-    {
+    /**
+     * @param string|null $hours every day's hours; null closes the company all week
+     */
+    private function setUpSupportModeScenario(
+        ?string $hours = '00:00 - 23:59',
+        bool $withHumanMessage = true
+    ): array {
         $app = app(Apps::class);
         $user = auth()->user();
         /** @var Companies $company */
@@ -197,7 +239,7 @@ class SupportModeDelayedResponseToggleTest extends TestCase
                     'Saturday',
                     'Sunday',
                 ],
-                '00:00 - 23:59'
+                $hours
             )
         );
 
@@ -221,16 +263,18 @@ class SupportModeDelayedResponseToggleTest extends TestCase
             ]
         );
 
-        $humanMessage = Message::factory()
-            ->withAppId($app->getId())
-            ->withCompanyId($company->getId())
-            ->create([
-                'message' => [
-                    'content' => 'Let me check that for you',
-                    'from_human' => true,
-                ],
-            ]);
-        $channel->addMessage($humanMessage);
+        if ($withHumanMessage) {
+            $humanMessage = Message::factory()
+                ->withAppId($app->getId())
+                ->withCompanyId($company->getId())
+                ->create([
+                    'message' => [
+                        'content' => 'Let me check that for you',
+                        'from_human' => true,
+                    ],
+                ]);
+            $channel->addMessage($humanMessage);
+        }
 
         $inbound = Message::factory()
             ->withAppId($app->getId())

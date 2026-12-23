@@ -16,6 +16,7 @@ enum ConfigurationEnum: string
     case MESSAGE_MINUTES_INTERVAL = 'message_minutes_interval';
     case MAPPING_STATUS_CRM = 'mapping_status_crm';
     case UN_RESPONDED_SALESPERSON_MESSAGES = 'un_responded_salesperson_messages';
+    case SUPPORT_MODE_HOLD_AFTER_HOURS = 'support_mode_hold_after_hours';
     case AI_MODE = 'ai_mode';
     case AI_WORKING_HOURS_DEFAULT_MODE = 'ai_working_hours_default_mode';
     case ALLOW_CALL_APPOINTMENTS = 'allow_call_appointments';
