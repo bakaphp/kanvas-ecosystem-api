@@ -7,28 +7,29 @@ namespace Tests\Guild\Leads;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Activities\LinkPersonNoteToLeadActivity;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\StoredWorkflow;
-use Kanvas\Workflow\Rules\Actions\WireRuleAction;
-use Kanvas\Workflow\Rules\Enums\ActionKindEnum;
 use Kanvas\Workflow\Rules\Models\Action;
 use Kanvas\Workflow\Rules\Models\RuleAction;
-use Tests\Guild\Leads\Fixtures\RecordsLinkedLeadActivity;
+use Kanvas\Workflow\Rules\Models\RuleWorkflowAction;
+use Tests\Guild\Concerns\SeedsPeopleWithLeads;
+use Tests\Stubs\Workflow\RecordingLinkedLeadActivity;
 use Tests\TestCase;
+use Tests\Workflow\Support\BuildsSyncRules;
 
 final class LinkPersonNoteToLeadActivityTest extends TestCase
 {
+    use BuildsSyncRules;
     use DatabaseTransactions;
+    use SeedsPeopleWithLeads;
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'social', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'crm', 'social', 'workflow'];
 
     public function testANoteOnAPersonIsLinkedToTheirActiveLead(): void
     {
@@ -55,15 +56,33 @@ final class LinkPersonNoteToLeadActivityTest extends TestCase
     {
         $people = $this->seedPeople();
         $lead = $this->seedLead($people, 'Active');
-        RecordsLinkedLeadActivity::$leadIds = [];
+        RecordingLinkedLeadActivity::reset();
 
-        // Wired last and weighted first, so only the weight can put the link before the push.
-        $this->wireStep(RecordsLinkedLeadActivity::class, 2);
-        $this->wireStep(LinkPersonNoteToLeadActivity::class, 1);
+        $rule = $this->createSyncRule(
+            app: app(Apps::class),
+            event: WorkflowEnum::CREATED->value,
+            modelClass: Message::class,
+            activityClass: RecordingLinkedLeadActivity::class,
+            company: auth()->user()->getCurrentCompany(),
+        );
+        $rule->workflowActivities()->update(['weight' => 2]);
+
+        // Added after the push, so only its weight can put it first.
+        RuleAction::factory()->create([
+            'rules_id' => $rule->getId(),
+            'rules_workflow_actions_id' => RuleWorkflowAction::factory()->create([
+                'actions_id' => Action::factory()->create([
+                    'name' => 'Link Person Note To Lead',
+                    'model_name' => LinkPersonNoteToLeadActivity::class,
+                ])->getId(),
+                'system_modules_id' => $rule->systems_modules_id,
+            ])->getId(),
+            'weight' => 1,
+        ]);
 
         $this->sendFromSalesAssist($people);
 
-        $this->assertSame([$lead->getId()], RecordsLinkedLeadActivity::$leadIds);
+        $this->assertSame([['lead_id' => $lead->getId()]], array_column(RecordingLinkedLeadActivity::$calls, 'params'));
     }
 
     public function testAClosedLeadIsNotLinked(): void
@@ -106,29 +125,6 @@ final class LinkPersonNoteToLeadActivityTest extends TestCase
         )->execute($message, app(Apps::class), []);
     }
 
-    private function wireStep(string $activityClass, int $weight): void
-    {
-        $action = Action::query()->firstOrCreate(
-            ['model_name' => $activityClass],
-            ['name' => class_basename($activityClass), 'kind' => ActionKindEnum::WORKFLOW->value]
-        );
-
-        $rule = new WireRuleAction(
-            app: app(Apps::class),
-            companyId: auth()->user()->getCurrentCompany()->getId(),
-            entityClass: Message::class,
-            ruleTypeName: WorkflowEnum::CREATED->value,
-            activityClass: $activityClass,
-            name: 'Person note to CRM test',
-            description: 'test',
-        )->execute();
-
-        RuleAction::query()
-            ->where('rules_id', $rule->getId())
-            ->whereRelation('activity', 'actions_id', $action->getId())
-            ->update(['weight' => $weight]);
-    }
-
     /**
      * The generic mutation with the person as the entity: what the app sends for a note on a person.
      */
@@ -150,36 +146,5 @@ final class LinkPersonNoteToLeadActivityTest extends TestCase
         )->assertSuccessful()->assertGraphQLErrorFree()->json('data.createMessage.id');
 
         return Message::getById((int) $id, $app);
-    }
-
-    private function seedPeople(?int $companyId = null): People
-    {
-        $user = auth()->user();
-
-        /** @var People $people */
-        $people = PeopleFactory::new()
-            ->withAppId(app(Apps::class)->getId())
-            ->withCompanyId($companyId ?? $user->getCurrentCompany()->getId())
-            ->withUserId($user->getId())
-            ->create();
-
-        return $people;
-    }
-
-    private function seedLead(People $people, string $statusName): Lead
-    {
-        $status = LeadStatus::create([
-            'apps_id' => $people->apps_id,
-            'companies_id' => $people->companies_id,
-            'name' => $statusName,
-            'is_default' => 0,
-        ]);
-
-        return Lead::factory()
-            ->withUserId($people->users_id)
-            ->withAppId($people->apps_id)
-            ->withCompanyId($people->companies_id)
-            ->withPeopleId($people->getId())
-            ->create(['leads_status_id' => $status->getId()]);
     }
 }

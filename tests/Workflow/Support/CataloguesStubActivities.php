@@ -8,6 +8,7 @@ use Kanvas\Workflow\Rules\Enums\ActionKindEnum;
 use Kanvas\Workflow\Rules\Models\Action;
 use Tests\Intelligence\Agents\Tools\Support\RecordingWorkflowActivity;
 use Tests\Stubs\Workflow\RecordingActivity;
+use Tests\Stubs\Workflow\RecordingLinkedLeadActivity;
 
 /**
  * Commit stub activities before opening test transactions: the global catalog's unique
@@ -20,6 +21,7 @@ trait CataloguesStubActivities
         PlainRecordingActivity::class => 'Test Plain Recording',
         RecordingPullActivity::class => 'Test Recording Pull',
         RecordingActivity::class => 'Test Recording',
+        RecordingLinkedLeadActivity::class => 'Test Recording Linked Lead',
         RecordingWorkflowActivity::class => 'Test Recording Workflow',
     ];
 
