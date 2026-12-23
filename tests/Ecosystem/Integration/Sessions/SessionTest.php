@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ecosystem\Integration\Sessions;
 
 use Baka\Support\Str;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Models\Users;
@@ -12,6 +13,10 @@ use Tests\TestCase;
 
 final class SessionTest extends TestCase
 {
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'ecosystem'];
+
     public function testLogout()
     {
         $user = Users::where('id', '>', 0)->first();
