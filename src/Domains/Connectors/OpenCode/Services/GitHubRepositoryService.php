@@ -34,8 +34,12 @@ class GitHubRepositoryService
     /**
      * @return array{url: string, number: int}|array{error: string}|null null when this is not GitHub
      */
-    public function openFor(string $branch, string $baseBranch, string $title, string $body): ?array
-    {
+    public function openFor(
+        string $branch,
+        string $baseBranch,
+        string $title,
+        string $body
+    ): ?array {
         $repo = $this->repo();
 
         if ($repo === null) {
@@ -457,6 +461,18 @@ class GitHubRepositoryService
         }
 
         return $paths;
+    }
+
+    /**
+     * GitHub says this token's account may read the repository but not push to it. False whenever GitHub did not
+     * say so: an app installation token reads as having no permission at all, and pushes fine.
+     */
+    public function isReadOnly(): bool
+    {
+        $repo = $this->repo();
+        $permissions = $repo !== null ? ($this->get('/repos/' . $repo)['permissions'] ?? null) : null;
+
+        return is_array($permissions) && ($permissions['pull'] ?? null) === true && ($permissions['push'] ?? null) === false;
     }
 
     /**

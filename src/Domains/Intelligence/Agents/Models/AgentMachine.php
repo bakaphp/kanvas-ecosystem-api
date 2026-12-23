@@ -263,7 +263,14 @@ class AgentMachine extends BaseModel
         }
 
         if (! $this->isRunnerOnline()) {
-            throw new AgentRuntimeUnreachableException('Machine ' . $this->name . ' is offline: its kanvas-agent has not checked in.');
+            $since = $this->last_ping_at !== null
+                ? 'for ' . (int) Carbon::parse($this->last_ping_at)->diffInSeconds(now(), absolute: true) . ' seconds'
+                : 'yet';
+
+            throw new AgentRuntimeUnreachableException(
+                'Kanvas has not heard from machine ' . $this->name . ' ' . $since . ': its kanvas-agent is stopped, '
+                . 'or the machine or Kanvas is too busy to answer.'
+            );
         }
     }
 

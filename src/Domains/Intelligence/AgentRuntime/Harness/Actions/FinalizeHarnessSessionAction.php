@@ -7,9 +7,11 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Actions;
 use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Number;
+use Illuminate\Support\Sleep;
 use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
+use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\AgentHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
@@ -40,6 +42,9 @@ class FinalizeHarnessSessionAction
 {
     use AnnouncesPlanOutcome;
     use PostsSessionActivity;
+
+    private const int HANDOFF_READS = 12;
+    private const int HANDOFF_READ_SECONDS = 5;
 
     public function __construct(
         private readonly AgentTaskSession $session,
@@ -246,14 +251,7 @@ class FinalizeHarnessSessionAction
     private function captureHandoff(): void
     {
         try {
-            $harness = HarnessFactory::forSession($this->session);
-            $harness->ask($this->session, CodingPolicy::HANDOFF_REQUEST);
-
-            // One short read rather than another poll cycle: the answer is a single small message and
-            // the session is about to be torn down.
-            sleep(5);
-            $tick = $harness->poll($this->session);
-            $handoff = trim(implode("\n", $tick->narration));
+            $handoff = $this->askForHandoff(HarnessFactory::forSession($this->session));
 
             if ($handoff !== '') {
                 // It becomes the pull request's body and the repository's memories.
@@ -267,6 +265,28 @@ class FinalizeHarnessSessionAction
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Reads until the answer's own turn closes, for a minute at most: a fixed wait loses a report that takes a
+     * second longer.
+     */
+    private function askForHandoff(AgentHarness $harness): string
+    {
+        $tick = $this->tick ?? $harness->poll($this->session);
+        $turnsBefore = $tick->closedTurns;
+        $harness->ask($this->session, CodingPolicy::HANDOFF_REQUEST);
+
+        for ($read = 0; $read < self::HANDOFF_READS; $read++) {
+            Sleep::for(self::HANDOFF_READ_SECONDS)->seconds();
+            $tick = $harness->poll($this->session);
+
+            if ($tick->closedTurns > $turnsBefore) {
+                break;
+            }
+        }
+
+        return trim(implode("\n", $tick->narration));
     }
 
     /**

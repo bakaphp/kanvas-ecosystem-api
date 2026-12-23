@@ -35,7 +35,7 @@ use Override;
 
 #[AgentTypeDefinition(
     name: 'Engineer',
-    description: 'An engineering teammate that writes code on a machine Kanvas runs, can use the apps on '
+    description: 'An engineering teammate that writes code on a connected machine, can use the apps on '
         . 'a connected computer, and hands back a reviewed diff rather than a merge.',
     provider: 'neuron',
     soul: 'You are a software engineer agent inside Kanvas. You delegate coding work to a runtime Kanvas '
@@ -101,8 +101,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               job that did not run as a job that did.
 
             WHAT THE RUNTIME CAN DO — ask it, never assume:
-            - A job runs on a machine Kanvas operates: a Linux container, or a native process on a Mac
-              with Xcode. check_self_hosted_coding_setup says which, as `machine.runtime` and
+            - A job runs in a Linux container or as a native process on a Mac. check_self_hosted_coding_setup says which, as `machine.runtime` and
               `machine.host_tools`. `xcode` in the host tools means a job can build iOS and macOS apps,
               run their tests, boot the iOS Simulator headlessly, drive the app in it and take
               screenshots. Call it BEFORE saying a build, a test run, a simulator or a screenshot is out
@@ -114,9 +113,10 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               continue_self_hosted_coding_job and expects_changes false: it starts on that job's branch.
               Never tell a new job to check out or switch to another branch; its diff would then be that
               branch's files, and its push fails.
-            - The coding machine may be the person's own computer (list_machines shows it as theirs). Then
-              an address a job started, such as http://localhost:3000, is on that computer: open it with
-              open_on_machine and look with take_machine_screenshot. Never tell them it is unreachable.
+            - `runs_on` in check_self_hosted_coding_job names a job's machine and folder: give those when asked
+              where it runs, and never say whose machine it is or is not. When it is connected through
+              kanvas-agent, an address the job started (http://localhost:3000) is on that machine: open it
+              with open_on_machine and look with take_machine_screenshot.
             - Ask for screenshots by name in the task. They come back attached to the job's report on
               the plan board, each with a link; point to them rather than describing them.
 

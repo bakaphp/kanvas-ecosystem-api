@@ -42,9 +42,8 @@ class AbsorbHarnessTickAction
         $this->session->last_cursor = $this->tick->cursor ?? $this->session->last_cursor;
         $this->session->last_message_at = $this->tick->lastMessageAt ?? $this->session->last_message_at;
 
-        if ($this->tick->error !== null) {
-            $this->session->error_message = $this->tick->error;
-        }
+        // Cleared by a good tick too: an "unreachable" left by one missed poll reads as the job's current state.
+        $this->session->error_message = $this->tick->error;
 
         $this->session->touchHeartbeat();
         $this->session->saveOrFail();

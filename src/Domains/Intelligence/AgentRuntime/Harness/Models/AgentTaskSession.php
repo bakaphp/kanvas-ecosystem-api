@@ -251,6 +251,23 @@ class AgentTaskSession extends BaseModel
     }
 
     /**
+     * Where the job runs, for an agent to repeat to a person instead of guessing.
+     *
+     * @return array{machine_id: int, machine: string, connected_through_kanvas_agent: bool, folder: string|null}|null
+     */
+    public function runsOn(): ?array
+    {
+        $machine = $this->machine;
+
+        return $machine === null ? null : [
+            'machine_id' => $machine->getId(),
+            'machine' => $machine->name,
+            'connected_through_kanvas_agent' => $machine->isRunner(),
+            'folder' => $this->workspace_path,
+        ];
+    }
+
+    /**
      * The handoff the run wrote at its end (`CodingPolicy::HANDOFF_REQUEST`), or null when it wrote none.
      *
      * @return array<string, mixed>|null

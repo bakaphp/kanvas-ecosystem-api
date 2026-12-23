@@ -14,6 +14,7 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Connectors\OpenCode\Services\CodingModelResolver;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
+use Kanvas\Connectors\OpenCode\Services\GitHubRepositoryService;
 use Kanvas\Connectors\OpenCode\Services\RepoAllowListService;
 use Kanvas\Connectors\OpenCode\Services\SessionAttachmentService;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
@@ -125,6 +126,7 @@ class DispatchHarnessTaskAction
         $this->assertCapacity();
 
         $repository = $this->resolveRepository();
+        $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
         $task = $this->retryOf === null ? $this->recordAsTask($brief, $attachmentIds) : $this->taskToRetry($this->retryOf);
         $session = $this->newSession($task);
@@ -354,6 +356,25 @@ class DispatchHarnessTaskAction
         }
 
         return new RepoAllowListService($this->agent)->resolveOrFail($slug);
+    }
+
+    /**
+     * Before the work, not after it: a job whose push is going to be refused spends its whole run first.
+     */
+    private function assertCanPush(?CodingRepository $repository): void
+    {
+        $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
+
+        if ($repository === null || $token === null || ! $this->expectsChanges || $this->planOnly || $this->retryOf !== null) {
+            return;
+        }
+
+        if (new GitHubRepositoryService($token, $repository->cloneUrl)->isReadOnly()) {
+            throw new ValidationException(
+                'The agent\'s git token can read ' . $repository->slug . ' but not push to it, so the work could not '
+                . 'be delivered. An admin gives that account write access, or sets another CODING_GIT_TOKEN.'
+            );
+        }
     }
 
     /**

@@ -87,6 +87,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 ...($waiting ? $this->whatItIsWaitingOn($session) : []),
                 'elapsed_seconds' => $session->elapsedSeconds(),
                 'seconds_since_activity' => $session->secondsSinceHeartbeat(),
+                'runs_on' => $session->runsOn(),
                 'model' => $session->model,
                 'input_tokens' => $session->input_tokens,
                 'output_tokens' => $session->output_tokens,
