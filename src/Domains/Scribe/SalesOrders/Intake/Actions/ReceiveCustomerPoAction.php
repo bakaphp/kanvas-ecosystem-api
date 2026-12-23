@@ -223,7 +223,7 @@ class ReceiveCustomerPoAction
     }
 
     /**
-     * Unreadable lines (no quantity) are not lines: the review holds them as differences until a person says
+     * Unreadable lines (no quantity above zero) are not lines: the review holds them as differences until a person says
      * what they are.
      *
      * @param list<MatchedCustomerPoLine> $lines

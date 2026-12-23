@@ -372,8 +372,7 @@ class CustomerPoParser
      */
     private function documentLine(array $line, int $position): ParsedCustomerPoLine
     {
-        $quantity = is_numeric($line['quantity'] ?? null) ? (float) $line['quantity'] : 0.0;
-        $quantity = $quantity > 0 ? $quantity : null;
+        $quantity = $this->askedQuantity(is_numeric($line['quantity'] ?? null) ? (float) $line['quantity'] : null);
 
         return new ParsedCustomerPoLine(
             position: $position,
@@ -388,6 +387,14 @@ class CustomerPoParser
             lineTotal: is_numeric($line['line_total'] ?? null) ? (float) $line['line_total'] : null,
             readable: $quantity !== null,
         );
+    }
+
+    /**
+     * An order cannot hold a line of zero or less, so such a line waits for a person like one with no quantity.
+     */
+    private function askedQuantity(?float $quantity): ?float
+    {
+        return $quantity > 0 ? $quantity : null;
     }
 
     private function isDocument(string $bytes): bool
@@ -419,6 +426,8 @@ class CustomerPoParser
             if (! ($hasItemCode && $quantity !== null) && $this->isSkipped($row, $skipPatterns)) {
                 continue;
             }
+
+            $quantity = $this->askedQuantity($quantity);
 
             $identified = array_filter(self::IDENTIFIER_FIELDS, fn (string $field): bool => $value($field) !== null);
 

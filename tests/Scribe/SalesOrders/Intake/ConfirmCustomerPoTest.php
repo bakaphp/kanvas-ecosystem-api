@@ -347,6 +347,20 @@ class ConfirmCustomerPoTest extends TestCase
         $this->assertSame([], FakeErpCatalog::$quotes);
     }
 
+    public function testALineAskingForZeroWaitsForAPersonAndTheRestIsOrdered(): void
+    {
+        $black = $this->variant('4511338002490');
+        $blender = $this->variant('4511338002483');
+
+        $salesOrder = $this->receive([
+            [$black->barcode, 'Black', 6, '2.90', '17.40'],
+            [$blender->barcode, 'Blender', 0, '2.90', '0.00'],
+        ]);
+
+        $this->assertSame(6.0, (float) $salesOrder->lines()->sole()->quantity);
+        $this->assertContains('line_2_unreadable', $salesOrder->openDifferenceKeys());
+    }
+
     public function testAFailureOnOurSideIsRecordedInPlainWords(): void
     {
         $black = $this->variant('4511338002490');
