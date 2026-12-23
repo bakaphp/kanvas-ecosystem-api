@@ -81,6 +81,8 @@ class CustomerPoParser
     private const string TOTAL_TOLERANCE = '0.05';
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
     private const int MIN_BARCODE_DIGITS = 12;
+    /** A quoted CSV field is one cell, its commas included. */
+    private const string CELL_PATTERN = '/ *"(?:[^"\t]|"")*" *(?=[\t,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
 
     public function __construct(
@@ -396,6 +398,14 @@ class CustomerPoParser
             totalsPassRate: 1.0
         );
 
+        foreach (['unitPrice' => 'unit price', 'lineTotal' => 'line total'] as $field => $name) {
+            $missing = count(array_keys(array_column($po->lines, $field), null, true));
+
+            if ($missing > 0 && $missing < count($po->lines)) {
+                $problems[] = "{$missing} of the lines have no {$name} while others do, so they cannot be checked.";
+            }
+        }
+
         [$barcodeRows, $unread] = $this->barcodeRows($po->lines, $text);
 
         if ($unread > 0) {
@@ -438,9 +448,9 @@ class CustomerPoParser
         $candidates = [];
 
         foreach (preg_split('/\R/', $text) ?: [] as $row) {
-            $cells = array_map(fn (string $cell): string => trim($cell, ' "\'='), preg_split('/[\t,;|]/', $row) ?: []);
+            preg_match_all(self::CELL_PATTERN, $row, $found);
             $barcodes = array_filter(
-                $cells,
+                array_map(fn (string $cell): string => trim($cell, ' "\'='), $found[0]),
                 fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
             );
 

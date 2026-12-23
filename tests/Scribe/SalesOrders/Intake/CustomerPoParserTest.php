@@ -412,6 +412,35 @@ CSV));
         $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
     }
 
+    public function testABarcodeInsideAQuotedDescriptionIsNotARowsBarcode(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        $reading['lines'][0]['sku'] = '4511338002506';
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c"' . "\n" . '"4511338002483","x","3"' . "\n" . '"5901234123457","4511338002506, bonus","1"' . "\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testAPriceMissingOnOneLineOnlyWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        unset($reading['lines'][1]['unit_price']);
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of the lines have no unit price', implode(' ', $po->warnings));
+    }
+
     public function testOneLineCarryingTwoRowsBarcodesDoesNotCoverBoth(): void
     {
         $this->fakeColumnMap([]);
