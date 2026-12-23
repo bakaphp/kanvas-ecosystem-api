@@ -10,7 +10,7 @@ input LeadStatusInput {
     name: String!
     is_default: Int!
     is_open: Boolean
-    color: String
+    color: String @rules(apply: ["nullable", "regex:/^#[0-9A-Fa-f]{6}$/"])
 }
 
 extend type Query @guard {

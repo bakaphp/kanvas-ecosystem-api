@@ -96,6 +96,28 @@ class LeadStatusTest extends TestCase
         ]);
     }
 
+    public function testCreateLeadStatusRejectsAMalformedColor(): void
+    {
+        $response = $this->graphQL(
+            '
+            mutation createLeadStatus($input: LeadStatusInput!) {
+                createLeadStatus(input: $input){
+                    color,
+                }
+            }
+            ',
+            [
+                'input' => [
+                    'name' => fake()->word,
+                    'is_default' => 0,
+                    'color' => 'garbage',
+                ],
+            ]
+        );
+
+        $this->assertNotEmpty($response->json('errors'));
+    }
+
     public function testCreateLeadStatusWithoutColorIsNull(): void
     {
         $this->graphQL(
