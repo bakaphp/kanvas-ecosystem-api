@@ -655,6 +655,21 @@ CSV));
         );
     }
 
+    public function testACodeThatIsNotInTheFileNeverReachesTheMatcher(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][0] = [...$reading['lines'][0], 'upc' => '4006381333931', 'customer_code' => '4511338002483'];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertNull($po->lines[0]->upc);
+        $this->assertSame('4511338002483', $po->lines[0]->customerCode);
+        $this->assertStringContainsString('item codes read are not in the file', implode(' ', $po->warnings));
+    }
+
     public function testAQuotedCsvValueOverTwoLinesIsOneRow(): void
     {
         $this->fakeColumnMap([]);

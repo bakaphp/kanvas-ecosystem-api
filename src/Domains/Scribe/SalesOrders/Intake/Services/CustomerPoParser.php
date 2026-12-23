@@ -389,6 +389,12 @@ class CustomerPoParser
             return $byColumns;
         }
 
+        $lines = array_map(
+            fn (ParsedCustomerPoLine $line): ParsedCustomerPoLine => $this->withPrintedCodes($line, $text),
+            $read->lines
+        );
+        $invented = $lines !== $read->lines;
+        $read = $read->withLines($lines);
         $problems = $this->readingProblems(
             $read,
             $text,
@@ -396,9 +402,27 @@ class CustomerPoParser
             $cut
         );
 
+        if ($invented) {
+            $problems[] = 'Some item codes read are not in the file, so they were left out.';
+        }
+
         return $problems === []
             ? $read
             : $read->toBeCheckedByAPerson($problems, array_keys($this->unprintedHeader($read, "{$text}\n{$notes}")));
+    }
+
+    /** A code that is not in the file is dropped: the ERP can be asked to import a UPC before anyone reviews. */
+    private function withPrintedCodes(ParsedCustomerPoLine $line, string $text): ParsedCustomerPoLine
+    {
+        $unprinted = array_filter(
+            ['upc' => $line->upc, 'sku' => $line->sku, 'customer_code' => $line->customerCode],
+            static fn (?string $code): bool => $code !== null
+                && ! Str::contains($text, Str::squish($code), ignoreCase: true)
+        );
+
+        return $unprinted === []
+            ? $line
+            : ParsedCustomerPoLine::fromArray([...$line->toArray(), ...array_fill_keys(array_keys($unprinted), null)]);
     }
 
     /**

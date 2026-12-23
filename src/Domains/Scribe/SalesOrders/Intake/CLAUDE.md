@@ -319,7 +319,7 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   email and name are in the file. The total counts only on a row with a cell labelled "Total", "PO Total",
   "Grand Total" or "Order Total" (never a subtotal) and no barcode; without one, every line has to be a barcode
   row. A sheet longer than what is read is never confirmed. Otherwise the order is still made, with the
-  `file_reading` difference, and a header value that is not in the file is dropped. Only a failed read, or an
+  `file_reading` difference, and a header value or item code that is not in the file is dropped. Only a failed read, or an
   unknown client, leaves no order.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the

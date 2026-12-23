@@ -37,6 +37,12 @@ final readonly class ParsedCustomerPo
     ) {
     }
 
+    /** @param list<ParsedCustomerPoLine> $lines */
+    public function withLines(array $lines): self
+    {
+        return new self(...[...get_object_vars($this), 'lines' => $lines]);
+    }
+
     /**
      * For a reading the file does not confirm. A header value that is not in the file is dropped, so it never
      * picks the client or marks the PO as a duplicate.
