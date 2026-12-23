@@ -287,9 +287,15 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                                         title: $firstLeadMessage['title'] ?? null,
                                         fromAgent: $this->resolveOutreachAgent($params, $app),
                                     );
-                                    new LinkDeliveryMessageAction($createMessage)->execute($providerResponse);
 
-                                    $this->addMessageToChannel($createMessage, $channel ?? null, $lead);
+                                    // Filed before it is linked: linking reads the conversation the
+                                    // message is in, and a delivery is linked once. The message is
+                                    // out, so it is linked even when filing it fails.
+                                    try {
+                                        $this->addMessageToChannel($createMessage, $channel ?? null, $lead);
+                                    } finally {
+                                        new LinkDeliveryMessageAction($createMessage)->execute($providerResponse);
+                                    }
 
                                     $stopTheClock = true;
                                     $lead->set(LeadsEnumsConfigurationEnum::SENT_FIRST_MESSAGE_AT->value, date('Y-m-d H:i:s'));

@@ -1312,6 +1312,11 @@ class Products extends BaseModel implements EntityIntegrationInterface, EntityIm
                     'optional' => true,
                 ],
                 [
+                    'name' => 'variants.channels.discounted_price',
+                    'type' => 'float[]',
+                    'optional' => true,
+                ],
+                [
                     'name' => 'variants.rating',
                     'type' => 'float[]',
                     'optional' => true,

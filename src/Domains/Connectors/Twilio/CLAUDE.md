@@ -52,7 +52,9 @@ stakeholder texts to users) is a `Communication::sendToAddress()`, described las
   number or the carrier to it. A refused `nonFixedVoip` line reads `Non Fixed Voip` instead
   (code `non_fixed_voip`) and is marked on its phone contacts (column `peoples_contacts.is_nonfixed_voip`,
   `People::markPhoneNonFixedVoip`): every later text to it is refused with that reason before the
-  Lookup, and nothing in the SMS flow clears the mark. A refused `fixedVoip` line is not marked. A
+  Lookup, and nothing in the SMS flow clears the mark. A refused `fixedVoip` line borrows that same
+  mark for now (TODO in `refusalForLine()`: its own mark, once the frontend can show it): its first
+  refusal reads `VOIP without SMS`, every later one `Non Fixed Voip`. A
   reply is not looked up: someone who texted us is reachable on that number.
 - **A number marked invalid accepts no more texts.** `refusalForLine()` refuses,
   before the Lookup, any destination whose phone contact is a permanent failure

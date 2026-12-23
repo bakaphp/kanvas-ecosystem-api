@@ -2,16 +2,16 @@
 
 declare(strict_types=1);
 
-namespace Tests\Intelligence\NervousSystem\Orchestrator;
+namespace Tests\Connectors\ReadAi;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\NervousSystem\Orchestrator\Signals\Adapters\ReadAiSignalAdapter;
+use Kanvas\Connectors\ReadAi\Enums\ConfigurationEnum;
+use Kanvas\Connectors\ReadAi\ReadAiSignalAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
-use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceSettingEnum;
 use Kanvas\NervousSystem\Orchestrator\Webhooks\ProcessOrchestratorSignalJob;
 use Kanvas\Workflow\Actions\CreateReceiverWebhookAction;
 use Kanvas\Workflow\DataTransferObject\ReceiverWebhook as ReceiverWebhookData;
@@ -25,12 +25,12 @@ class ReadAiSignalAdapterTest extends TestCase
     use DatabaseTransactions;
     use MakesMeetingRoutingFixtures;
 
-    protected array $connectionsToTransact = ['mysql', 'workflow'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'workflow'];
 
     private function companyWithKey(string $key): Companies
     {
         $company = $this->freshCompany();
-        $company->setEncrypted(SignalSourceSettingEnum::READ_AI_SIGNING_KEY->value, $key);
+        $company->setEncrypted(ConfigurationEnum::SIGNING_KEY->value, $key);
 
         return $company;
     }

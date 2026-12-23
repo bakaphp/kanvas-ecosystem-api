@@ -31,7 +31,7 @@ use Throwable;
  * a symptom. It is a **read**: it configures nothing, and the things it reports are all admin-only by
  * design — an agent may not mint a git token or a provider key.
  */
-#[AgentTool(name: 'Check Self-Hosted Coding Setup', category: 'coding')]
+#[AgentTool(name: 'Check Self-Hosted Coding Setup', category: 'coding', readOnly: true)]
 class CheckHarnessCodingSetupTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;

@@ -157,6 +157,15 @@ class CustomerPoReviewService
             );
         }
 
+        if (in_array('price_missing', $line->flags, true)) {
+            $found[] = $this->difference(
+                self::key($position, 'no_price'),
+                "{$label} price",
+                $line->requestedEachPrice === null ? null : Number::withoutTrailingZeros($line->requestedEachPrice),
+                'no price in the catalog for this client',
+            );
+        }
+
         $why = array_filter([
             in_array('pack_guessed', $line->flags, true) ? 'pack size assumed' : null,
             in_array('not_a_multiple_of_moq', $line->flags, true)

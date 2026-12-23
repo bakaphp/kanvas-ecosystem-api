@@ -161,6 +161,7 @@ class Delivery extends BaseModel
             ->when($filter->campaignId !== null, fn (Builder $q) => $q->where('lead_campaigns_id', $filter->campaignId))
             ->when($filter->campaignsOnly, fn (Builder $q) => $q->whereNotNull('lead_campaigns_id'))
             ->when($filter->userId !== null, fn (Builder $q) => $q->where('users_id', $filter->userId))
+            ->when($filter->senderType !== null, fn (Builder $q) => $q->where('sender->type', $filter->senderType))
             ->when(
                 $filter->entityId !== null,
                 fn (Builder $q) => $q->where('entity_type', $filter->entityType)->where('entity_id', $filter->entityId)

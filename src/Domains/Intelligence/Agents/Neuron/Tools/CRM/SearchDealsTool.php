@@ -21,7 +21,7 @@ use Override;
  * by design — an internal-teammate capability, NOT for the customer-facing prospect surface (a
  * prospect must never be able to search other prospects' deals; see Agents/CLAUDE.md audience rule).
  */
-#[AgentTool(name: 'Search Deals', category: 'crm')]
+#[AgentTool(name: 'Search Deals', category: 'crm', readOnly: true)]
 class SearchDealsTool extends Tool
 {
     use HasKanvasContext;

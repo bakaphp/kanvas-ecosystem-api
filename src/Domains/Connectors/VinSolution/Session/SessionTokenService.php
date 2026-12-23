@@ -6,6 +6,7 @@ namespace Kanvas\Connectors\VinSolution\Session;
 
 use Baka\Contracts\AppInterface;
 use Baka\Contracts\CompanyInterface;
+use Baka\Support\Str;
 use GuzzleHttp\Exception\ClientException;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
@@ -26,6 +27,11 @@ class SessionTokenService
         protected CompanyInterface $company,
         protected SessionClient $client = new SessionClient(),
     ) {
+    }
+
+    public static function isStored(CompanyInterface $company): bool
+    {
+        return Str::trimToNull((string) $company->get(ConfigurationEnum::SESSION_COOKIES->value)) !== null;
     }
 
     public function getAccessToken(): string
@@ -64,7 +70,10 @@ class SessionTokenService
         return $call($this->mint($cookies));
     }
 
-    private function cookies(): string
+    /**
+     * The stored session itself, for the CarDashboard calls that are signed by it instead of the token.
+     */
+    public function cookies(): string
     {
         $cookies = (string) $this->company->get(ConfigurationEnum::SESSION_COOKIES->value);
 

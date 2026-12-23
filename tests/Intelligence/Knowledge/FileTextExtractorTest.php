@@ -16,10 +16,13 @@ use PhpOffice\PhpSpreadsheet\Writer\Ods;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Tests\Traits\BuildsDocumentFixtures;
 use ZipArchive;
 
 class FileTextExtractorTest extends TestCase
 {
+    use BuildsDocumentFixtures;
+
     #[DataProvider('supportedExtensions')]
     public function testSupportsIndexableDocumentTypes(string $name, bool $expected): void
     {
@@ -42,6 +45,8 @@ class FileTextExtractorTest extends TestCase
             'tsv' => ['export.tsv', true],
             'json' => ['payload.json', true],
             'docx' => ['contract.docx', true],
+            'pptx' => ['deck.pptx', true],
+            'legacy ppt not supported' => ['deck.ppt', false],
             'xlsx' => ['sheet.xlsx', true],
             'xls' => ['legacy.xls', true],
             'ods' => ['libreoffice.ods', true],
@@ -58,7 +63,7 @@ class FileTextExtractorTest extends TestCase
         $this->assertSame(
             [
                 'csv', 'docx', 'graphql', 'ini', 'js', 'json', 'jsx', 'log', 'markdown', 'md', 'ndjson',
-                'ods', 'pdf', 'php', 'py', 'rb', 'sh', 'sql', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'xls',
+                'ods', 'pdf', 'php', 'pptx', 'py', 'rb', 'sh', 'sql', 'toml', 'ts', 'tsv', 'tsx', 'txt', 'xls',
                 'xlsx', 'xml', 'yaml', 'yml',
             ],
             collect(FileTextExtractor::supportedExtensions())->sort()->values()->all(),
@@ -387,6 +392,59 @@ class FileTextExtractorTest extends TestCase
         @unlink($path);
 
         $this->assertSame('quarterly revenue', new FileTextExtractor()->extractFromBytes($bytes));
+    }
+
+    public function testAPresentationIsReadInTheOrderTheDeckShowsIt(): void
+    {
+        $text = new FileTextExtractor()->extractFromBytes($this->pptxBytes([
+            2 => ['Agenda'],
+            1 => ['Revenue', 'Q3 up 12%'],
+        ]));
+
+        $this->assertSame("# Slide 1\nAgenda\n# Slide 2\nRevenue\nQ3 up 12%", $text);
+    }
+
+    public function testWithoutASlideListTheFilesAreReadInNumberNotZipOrder(): void
+    {
+        $text = new FileTextExtractor()->extractFromBytes($this->pptxBytes(
+            [10 => ['Closing'], 2 => ['Revenue'], 1 => ['Agenda']],
+            listed: false
+        ));
+
+        $this->assertSame("# Slide 1\nAgenda\n# Slide 2\nRevenue\n# Slide 3\nClosing", $text);
+    }
+
+    public function testADeckPastTheByteBudgetIsCutAndSaysSo(): void
+    {
+        $text = new FileTextExtractor(maxArchiveMemberBytes: 200)->extractFromBytes($this->pptxBytes([
+            1 => [str_repeat('a', 300)],
+            2 => ['never read'],
+        ]));
+
+        $this->assertStringEndsWith('… [truncated]', $text);
+        $this->assertStringNotContainsString('never read', $text);
+    }
+
+    public function testALastSlidePastTheBudgetStillSaysItWasCut(): void
+    {
+        $text = new FileTextExtractor(maxArchiveMemberBytes: 200)->extractFromBytes($this->pptxBytes([
+            1 => [str_repeat('a', 300)],
+        ]));
+
+        $this->assertStringEndsWith('… [truncated]', $text);
+    }
+
+    public function testADamagedPdfIsASkipNotAThrow(): void
+    {
+        $this->assertSame('', new FileTextExtractor()->extractFromBytes('%PDF-1.4 truncated before any xref'));
+    }
+
+    public function testAPdfIsReadFromItsBytes(): void
+    {
+        $this->assertStringContainsString(
+            'Contrato de servicio',
+            new FileTextExtractor()->extractFromBytes($this->pdfBytes('Contrato de servicio'))
+        );
     }
 
     /** Bytes no parser here recognises are refused, not dumped into a prompt as garbage text. */

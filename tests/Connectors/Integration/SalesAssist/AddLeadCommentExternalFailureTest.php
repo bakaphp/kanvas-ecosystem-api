@@ -37,6 +37,51 @@ final class AddLeadCommentExternalFailureTest extends TestCase
      */
     public function testExternalSystemThrowBecomesFailWorkflowWithoutPropagating(): void
     {
+        [$message, $lead] = $this->messageLinkedToLead(
+            'note',
+            ['content' => 'Sally AI: Hola, interested in a car', 'from_me' => false]
+        );
+
+        $result = $this->activity(new Exception('HTTP Error: 401'))->execute($message, app(Apps::class), []);
+
+        $this->assertArrayHasKey('error', $result);
+        $this->assertStringContainsString('401', $result['error']);
+        // failWorkflow shape — proves the throw was caught in the closure, not by
+        // executeIntegration (which would report() to Sentry and add a 'trace' key).
+        $this->assertArrayHasKey('lead', $result);
+        $this->assertEquals($lead->getId(), $result['lead']);
+        $this->assertArrayNotHasKey('trace', $result);
+    }
+
+    public function testAPlainTextNoteReachesTheCrm(): void
+    {
+        [$message, $lead] = $this->messageLinkedToLead('notes', 'Wants the blue one');
+
+        $result = $this->activity()->execute($message, app(Apps::class), []);
+
+        $this->assertArrayNotHasKey('error', $result);
+        $this->assertStringEndsWith(': Wants the blue one', $result['note']);
+        $this->assertEquals($lead->getId(), $result['lead']);
+    }
+
+    public function testAMessageWithNoTextIsSkippedInsteadOfFilingItsJson(): void
+    {
+        [$message] = $this->messageLinkedToLead(
+            'twilio-sms',
+            ['content' => '', 'from_me' => false, 'files' => ['photo.jpg']]
+        );
+
+        $result = $this->activity()->execute($message, app(Apps::class), []);
+
+        $this->assertSame('Message content is empty', $result['error']);
+        $this->assertArrayNotHasKey('note', $result);
+    }
+
+    /**
+     * @return array{0: Message, 1: Lead}
+     */
+    private function messageLinkedToLead(string $verb, array|string $body): array
+    {
         $app = app(Apps::class);
         $company = auth()->user()->getCurrentCompany();
 
@@ -50,8 +95,8 @@ final class AddLeadCommentExternalFailureTest extends TestCase
         );
 
         $messageType = MessageType::firstOrCreate(
-            ['apps_id' => $app->getId(), 'languages_id' => 1, 'verb' => 'note'],
-            ['name' => 'Note']
+            ['apps_id' => $app->getId(), 'languages_id' => 1, 'verb' => $verb],
+            ['name' => ucfirst($verb)]
         );
 
         $channel = Channel::firstOrCreate(
@@ -68,7 +113,7 @@ final class AddLeadCommentExternalFailureTest extends TestCase
             ->withCompanyId($company->getId())
             ->withMessageType($messageType)
             ->create([
-                'message' => ['content' => 'Sally AI: Hola, interested in a car', 'from_me' => false],
+                'message' => $body,
                 'is_public' => 1,
                 'is_locked' => 0,
             ]);
@@ -100,17 +145,7 @@ final class AddLeadCommentExternalFailureTest extends TestCase
 
         $this->registerInternalIntegration($company->getId(), $region);
 
-        $activity = $this->activityThatThrows();
-
-        $result = $activity->execute($message, $app, []);
-
-        $this->assertArrayHasKey('error', $result);
-        $this->assertStringContainsString('401', $result['error']);
-        // failWorkflow shape — proves the throw was caught in the closure, not by
-        // executeIntegration (which would report() to Sentry and add a 'trace' key).
-        $this->assertArrayHasKey('lead', $result);
-        $this->assertEquals($lead->getId(), $result['lead']);
-        $this->assertArrayNotHasKey('trace', $result);
+        return [$message, $lead];
     }
 
     private function registerInternalIntegration(int $companiesId, Regions $region): IntegrationsCompany
@@ -128,10 +163,10 @@ final class AddLeadCommentExternalFailureTest extends TestCase
         );
     }
 
-    private function activityThatThrows(): BaseAddLeadCommentFromAgentMessageActivity
+    private function activity(?Exception $crmFailure = null): BaseAddLeadCommentFromAgentMessageActivity
     {
-        return new class () extends BaseAddLeadCommentFromAgentMessageActivity {
-            public function __construct()
+        return new class ($crmFailure) extends BaseAddLeadCommentFromAgentMessageActivity {
+            public function __construct(private readonly ?Exception $crmFailure)
             {
             }
 
@@ -152,7 +187,7 @@ final class AddLeadCommentExternalFailureTest extends TestCase
 
             protected function addNoteToExternalSystem(Lead $lead, string $note, Message $message, Apps $app): mixed
             {
-                throw new Exception('HTTP Error: 401');
+                return $this->crmFailure === null ? $note : throw $this->crmFailure;
             }
         };
     }

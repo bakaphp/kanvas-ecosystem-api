@@ -8,38 +8,26 @@ use Baka\Contracts\AppInterface;
 use Baka\Support\Number;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Eloquent\ModelNotFoundException as EloquentModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Analytics\DataTransferObject\AnalyticsRequest;
+use Kanvas\Analytics\Support\RepCredit;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\CompanyScope;
 use Kanvas\Event\Events\Models\Event;
-use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Social\Enums\MessageChannelEnum;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
 use Kanvas\Users\Models\Users;
-use Kanvas\Workflow\Models\ReceiverWebhook;
 
 /**
  * The Engage usage leaderboard. A sibling of BuildAnalyticsAction rather than a mode of it: that
  * one is count-by-group over a single table, this needs a median plus lookups across five
  * connections (social, crm, event, intelligence, workflow, ecosystem).
  *
- * Attribution splits by direction. A rep-sent message and a human response time are credited to
- * `messages.users_id` — whoever actually typed it, which is the number the leaderboard is asked
- * for. AI sends, customer replies and appointments are credited to the lead owner instead, because
- * on those rows `users_id` is a system account (inbound carries the receiver webhook's user, AI
- * sends carry the agent's) and crediting it would pile the whole company onto one fake rep.
- *
- * Two connectors write rep-sent rows as a system user as well: WaSender stores `receiver->user` on
- * a message the rep typed on their own phone, and RespondIO does the same on every outgoing. So a
- * sender that belongs to a receiver, an agent, or the company's AI user falls back to the lead
- * owner rather than inventing a phantom top performer.
+ * Who a message is credited to is RepCredit's rule; appointments go to the lead owner.
  *
  * Counting off `people_id` instead of joining `app_module_message` is what keeps totals honest —
  * one message can carry 20+ association rows, and that join multiplied every metric.
@@ -50,10 +38,8 @@ use Kanvas\Workflow\Models\ReceiverWebhook;
 class BuildEngagementLeaderboardAction
 {
     private const int MAX_RESPONSE_PAIRS = 50000;
-    private const int LOOKUP_CHUNK = 2000;
 
-    private ?int $aiAgentUserId = null;
-    private bool $aiAgentUserResolved = false;
+    private readonly RepCredit $credit;
 
     public function __construct(
         protected readonly AppInterface $app,
@@ -61,6 +47,7 @@ class BuildEngagementLeaderboardAction
         protected readonly AnalyticsRequest $request,
         protected readonly MessageChannelEnum $channel = MessageChannelEnum::ALL,
     ) {
+        $this->credit = new RepCredit($app, $company);
     }
 
     /**
@@ -85,9 +72,8 @@ class BuildEngagementLeaderboardAction
         $byRep = $this->foldByRep(
             $counts,
             $pairs,
-            $this->ownersForPeople($peopleIds),
+            $this->credit->ownersForPeople($peopleIds),
             $this->appointmentsByOwner(),
-            $this->systemUserIds(),
         );
 
         $names = $this->resolveNames(array_keys($byRep));
@@ -115,15 +101,13 @@ class BuildEngagementLeaderboardAction
      * @param  array<int, array{people_id: int, users_id: int, seconds: int}>  $pairs
      * @param  array<int, int>  $ownerByPeople
      * @param  array<int, int>  $appointments
-     * @param  array<int, true>  $systemUsers
      * @return array<int, array<string, mixed>>
      */
     private function foldByRep(
         array $counts,
         array $pairs,
         array $ownerByPeople,
-        array $appointments,
-        array $systemUsers,
+        array $appointments
     ): array {
         $byRep = [];
 
@@ -140,7 +124,7 @@ class BuildEngagementLeaderboardAction
             }
 
             $repId = $metric === 'rep_sent'
-                ? self::creditFor($row['users_id'], $row['people_id'], $ownerByPeople, $systemUsers)
+                ? $this->credit->forSender($row['users_id'], $row['people_id'], $ownerByPeople)
                 : $ownerByPeople[$row['people_id']] ?? null;
 
             if ($repId === null) {
@@ -152,7 +136,7 @@ class BuildEngagementLeaderboardAction
         }
 
         foreach ($pairs as $pair) {
-            $repId = self::creditFor($pair['users_id'], $pair['people_id'], $ownerByPeople, $systemUsers);
+            $repId = $this->credit->forSender($pair['users_id'], $pair['people_id'], $ownerByPeople);
 
             if ($repId === null) {
                 continue;
@@ -169,92 +153,12 @@ class BuildEngagementLeaderboardAction
 
         // The AI has its own Kanvas user and would otherwise rank as a rep, double-counting volume
         // that every row already reports as ai_sent.
-        $aiUserId = $this->aiAgentUserId();
+        $aiUserId = $this->credit->aiAgentUserId();
         if ($aiUserId !== null) {
             unset($byRep[$aiUserId]);
         }
 
         return $byRep;
-    }
-
-    /**
-     * Who gets the credit for a human-sent message. The sender is the honest answer, but two
-     * connectors store a system account there (see the class docblock), so those rows fall back to
-     * the lead owner — the pre-existing behaviour — instead of crowning the receiver as top rep.
-     *
-     * @param  array<int, int>  $ownerByPeople
-     * @param  array<int, true>  $systemUsers
-     */
-    private static function creditFor(
-        int $senderId,
-        int $peopleId,
-        array $ownerByPeople,
-        array $systemUsers,
-    ): ?int {
-        if ($senderId > 0 && ! isset($systemUsers[$senderId])) {
-            return $senderId;
-        }
-
-        return $ownerByPeople[$peopleId] ?? null;
-    }
-
-    /**
-     * Accounts that are not reps: the company's AI agent user, the user each connector receiver
-     * writes messages as, and every agent's own user. Not filtered by is_deleted — a retired
-     * receiver's user is still not a person who sold anything.
-     *
-     * @return array<int, true>
-     */
-    private function systemUserIds(): array
-    {
-        $ids = [
-            ...ReceiverWebhook::query()
-                ->where('apps_id', $this->app->getId())
-                ->whereIn('companies_id', CompanyScope::companyIdsOf($this->company))
-                ->pluck('users_id')
-                ->all(),
-            ...Agent::query()
-                ->where('apps_id', $this->app->getId())
-                ->whereIn('companies_id', CompanyScope::companyIdsOf($this->company))
-                ->pluck('user_id')
-                ->all(),
-        ];
-
-        $aiUserId = $this->aiAgentUserId();
-        if ($aiUserId !== null) {
-            $ids[] = $aiUserId;
-        }
-
-        $set = [];
-        foreach ($ids as $id) {
-            $set[(int) $id] = true;
-        }
-
-        return $set;
-    }
-
-    /**
-     * Throws when the configured id points at a deleted user; a dangling setting must not take the
-     * whole report down. Worst case the AI keeps a row, which is visible and fixable, unlike a 500.
-     *
-     * Memoized because both the system-user set and the final row removal need it, and each miss
-     * is a settings read plus a user lookup.
-     */
-    private function aiAgentUserId(): ?int
-    {
-        if ($this->aiAgentUserResolved) {
-            return $this->aiAgentUserId;
-        }
-
-        $this->aiAgentUserResolved = true;
-
-        try {
-            $this->aiAgentUserId = ($this->company instanceof CompanyScope ? $this->company->ownCompany : $this->company)->getAiAgentUser()?->getId();
-        } catch (ModelNotFoundException | EloquentModelNotFoundException) {
-            $this->aiAgentUserId = null;
-        }
-
-        return $this->aiAgentUserId;
     }
 
     /**
@@ -442,37 +346,6 @@ class BuildEngagementLeaderboardAction
         }
 
         return $counts;
-    }
-
-    /**
-     * `peoples.users_id` is NOT the rep — it is whoever created the row, one system user for every
-     * imported contact (~90k peoples in production). Ownership only exists on the lead.
-     *
-     * Several leads for one person credits the most recent; ascending order lets later rows win.
-     * Messages are on `social` and leads on `crm`, so this is a lookup, not a join.
-     *
-     * @param  array<int, int>  $peopleIds
-     * @return array<int, int> people id => owner user id
-     */
-    private function ownersForPeople(array $peopleIds): array
-    {
-        $owners = [];
-        foreach (array_chunk($peopleIds, self::LOOKUP_CHUNK) as $chunk) {
-            $rows = Lead::query()
-                ->whereIn('people_id', $chunk)
-                ->where('apps_id', $this->app->getId())
-                ->whereIn('companies_id', CompanyScope::companyIdsOf($this->company))
-                ->where('is_deleted', 0)
-                ->whereNotNull('leads_owner_id')
-                ->orderBy('id')
-                ->get(['people_id', 'leads_owner_id']);
-
-            foreach ($rows as $row) {
-                $owners[(int) $row->people_id] = (int) $row->leads_owner_id;
-            }
-        }
-
-        return $owners;
     }
 
     /**

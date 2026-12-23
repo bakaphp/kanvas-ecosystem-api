@@ -17,7 +17,7 @@ use Override;
  * Lists open sales orders (customer orders not yet completed/cancelled) — the receivables/commerce
  * pipeline. Optionally filtered to one customer by name or email.
  */
-#[AgentTool(name: 'List Open Sales Orders', category: 'commerce')]
+#[AgentTool(name: 'List Open Sales Orders', category: 'commerce', readOnly: true)]
 class ListOpenSalesOrdersTool extends Tool
 {
     use HasKanvasContext;

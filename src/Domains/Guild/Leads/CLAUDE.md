@@ -122,6 +122,12 @@ Connect the company's short.io **before** setting `guild_lead_links`. The cache 
 short.io account made a link, so one made on the app's fallback domain stays on that domain for 30 days
 after the company connects its own.
 
+`get_lead_ref` returns the payloads a lead arrived with (its `leads_attempt` rows, any format) as
+`leads_attempts`, oldest first: `source`, `format`, `created_at` and `request`. An attempt in ADF format
+gives the provider's parsed JSON, or the XML when nothing was parsed; any other gives its request as
+stored, without the receiver's `public_key`. The key is left out for a lead without attempts. They go to
+the agent unfiltered and uncapped.
+
 A lead's owner can carry their own booking page: the `calendar` custom field on the user (a user's custom
 fields are `user_config` rows). `LeadLinkService::ownerCalendarLink()` returns it as
 `owner.calendar_link` in `get_lead_ref`, as typed (never shortened). The key is left out when the field
@@ -148,6 +154,12 @@ on the lead holds the split, both booleans:
   and VinSolutions (`GroupCategory`) pull actions, false included, with or without AI on the company.
 - `connected_engage`: the customer wrote to us through Engage. Set by `ReceiveMessageAction` and the
   WaSender inbound, never cleared.
+
+`markConnectedOnEngage()` returns true only when it flips the field, which is the customer's first
+reply on the lead. Both inbound paths then call `$lead->announceCustomerResponded($message)` once the
+message is filed (never on a STOP), firing `customer-responded` with `message_id`. A CRM reacts with a
+rule its integration declares: VinSolutions logs a contacted call (`LogCustomerRespondedActivity`).
+The backfill marks the field and fires nothing.
 
 A person writing from Engage and the notes contact checker still write only the deprecated field:
 neither is the CRM's answer nor a customer reply.

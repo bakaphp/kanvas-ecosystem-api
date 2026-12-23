@@ -22,8 +22,10 @@ use Kanvas\Connectors\Intras\Actions\PullLookupDataFromIntrasAction;
 use Kanvas\Connectors\Intras\Actions\PullOrganizationsFromIntrasAction;
 use Kanvas\Connectors\Intras\Actions\PullParticipantsFromIntrasAction;
 use Kanvas\Connectors\Intras\Actions\PullPlansFromIntrasAction;
+use Kanvas\Connectors\Intras\Actions\PullProgramsFromIntrasAction;
 use Kanvas\Connectors\Intras\Actions\PullRegistrationsFromIntrasAction;
 use Kanvas\Connectors\Intras\Enums\CustomFieldEnum;
+use Kanvas\Event\Programs\Services\ProgramProgressService;
 use Kanvas\Users\Models\Users;
 use Throwable;
 
@@ -35,7 +37,7 @@ class ImportFromIntrasCommand extends Command
                             {app_id : The application ID}
                             {company_id : Company ID}
                             {user_id : User ID}
-                            {--entity=all : Entity to import (all, lookup-data, organizations, participants, facilitators, events, event-version-facilitators, entitlements, audit-provenance, courtesy-passes, registrations, leads, plans)}
+                            {--entity=all : Entity to import (all, lookup-data, organizations, participants, facilitators, events, event-version-facilitators, programs, entitlements, audit-provenance, courtesy-passes, registrations, leads, plans)}
                             {--agency-id= : Filter by Intras agency ID (1=INTRAS, 2=SKILLS, 3=FRANKLINCOVEY, 4=SUMMIT)}
                             {--since= : Only import records updated since this datetime (Y-m-d H:i:s)}';
 
@@ -80,6 +82,7 @@ class ImportFromIntrasCommand extends Command
                     'participants' => ['participants' => new PullParticipantsFromIntrasAction($app, $company, $user, $since, $agencyId)->execute()],
                     'facilitators' => ['facilitators' => new PullFacilitatorsFromIntrasAction($app, $company, $user, $since, $agencyId)->execute()],
                     'events' => ['events' => new PullEventsFromIntrasAction($app, $company, $user, $since, $agencyId)->execute()],
+                    'programs' => ['programs' => new PullProgramsFromIntrasAction($app, $company, $user)->execute()],
                     'event-version-facilitators' => ['event_version_facilitators' => new PullEventVersionFacilitatorsFromIntrasAction($app, $company, $user, $agencyId)->execute()],
                     'entitlements' => ['entitlements' => new PullEntitlementsFromIntrasAction($app, $company, $user, $agencyId)->execute()],
                     'audit-provenance' => ['audit_provenance' => new PullAuditProvenanceFromIntrasAction($app, $company, $user)->execute()],
@@ -92,6 +95,14 @@ class ImportFromIntrasCommand extends Command
             });
 
             $this->displayResults($result);
+
+            // Progress was not queued per registration while refresh was suppressed, and the
+            // report rebuild reads it. Still suppressed: that rebuild rewrites every row anyway.
+            $changed = ReportRefreshSuppressor::while(
+                fn (): int => new ProgramProgressService()->rebuildCompany($app, $company)
+            );
+            $this->info("Program progress: {$changed} rows changed");
+
             $this->rebuildReports($app, $company);
 
             return self::SUCCESS;

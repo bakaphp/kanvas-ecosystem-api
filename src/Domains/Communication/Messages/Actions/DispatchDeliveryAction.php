@@ -127,10 +127,15 @@ final class DispatchDeliveryAction
         // The message is out. Failing to file it is a history problem to report, never a reason to
         // tell the caller a sent message was not sent.
         try {
-            new RecordSentMessageAction($this->delivery, $content)->execute();
+            $record = new RecordSentMessageAction($this->delivery, $content);
+            $message = $record->execute();
         } catch (Throwable $exception) {
             report($exception);
+
+            return;
         }
+
+        new RememberConversationUsedAction($this->delivery)->execute($message, $record->filedOn());
     }
 
     private function fail(TransportResult $result, Recipient $recipient): void

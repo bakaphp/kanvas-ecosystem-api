@@ -18,6 +18,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\Connectors\Traits\HasThrowawayCompany;
 use Tests\TestCase;
+use Tests\Traits\BuildsDocumentFixtures;
 
 /**
  * The sample files keep the layout of real customer POs, with made-up prices: PO 3848 (pack-unit labels,
@@ -27,6 +28,7 @@ use Tests\TestCase;
 class CustomerPoParserTest extends TestCase
 {
     use DatabaseTransactions;
+    use BuildsDocumentFixtures;
     use HasThrowawayCompany;
 
     protected array $connectionsToTransact = ['mysql', 'ecosystem'];
@@ -152,6 +154,27 @@ class CustomerPoParserTest extends TestCase
         $this->assertSame(42.0, $po->lines[0]->quantity);
     }
 
+    public function testASkipPatternNeverDropsARowThatHasAnItemCodeAndAQuantity(): void
+    {
+        $csv = <<<'CSV'
+        UPC,SKU,DESCRIPTION,QTY,COST,NOTES
+        4511338002483,WIDGET-1,WIDGET ONE,3,2.89,
+        4511338002490,WIDGET-2,WIDGET TWO,24,3.14,0 Available
+        4511338002506,WIDGET-3,WIDGET THREE,6,1.57,Discontinued
+        ,,ORDER TOTAL,33,,Available in full
+        CSV;
+        $this->fakeColumnMap(
+            ['upc' => 'UPC', 'sku' => 'SKU', 'description' => 'DESCRIPTION', 'quantity' => 'QTY', 'unit_price' => 'COST'],
+            skip: ['0 Available', 'Available in full', 'ORDER TOTAL']
+        );
+
+        $po = $this->parser()->parseBytes($csv);
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-1', 'WIDGET-2', 'WIDGET-3'], array_map(fn ($line) => $line->sku, $po->lines));
+        $this->assertSame(24.0, $po->lines[1]->quantity);
+    }
+
     public function testReadsAPoTypedInAnEmail(): void
     {
         CustomerPoDocumentAgent::fake([[
@@ -205,6 +228,15 @@ class CustomerPoParserTest extends TestCase
         $this->assertSame('CM100-S', $po->lines[0]->customerCode);
         $this->assertSame(6, $po->lines[0]->unitsStatedInLabel());
         $this->assertFalse($po->lines[1]->readable, 'A line with no quantity is never given one.');
+    }
+
+    public function testASlideDeckNeverReachesTheDocumentReader(): void
+    {
+        CustomerPoDocumentAgent::fake(fn () => $this->fail('A deck is not a PO format: nothing for the model to read.'));
+
+        $po = $this->parser()->parseBytes(self::pptxBytes([1 => ['PO 3848', 'CM0-S x 2']]));
+
+        $this->assertFalse($po->isParsed());
     }
 
     public function testAPdfIsReadFromItsStoredFileNotFromBytes(): void

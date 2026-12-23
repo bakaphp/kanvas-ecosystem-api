@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\HubSpot\Mapping;
 
+use Baka\Support\Str;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
@@ -47,7 +48,7 @@ final class ContactProperties
         return [
             'firstname' => (string) $people->firstname,
             'lastname' => (string) $people->lastname,
-            'email' => (string) self::slot($people, ContactTypeEnum::EMAIL)?->value,
+            'email' => Str::bareEmail((string) self::slot($people, ContactTypeEnum::EMAIL)?->value),
             'phone' => (string) self::slot($people, ContactTypeEnum::PHONE)?->value,
             'mobilephone' => (string) self::slot($people, ContactTypeEnum::CELLPHONE)?->value,
             'address' => (string) $address?->address,

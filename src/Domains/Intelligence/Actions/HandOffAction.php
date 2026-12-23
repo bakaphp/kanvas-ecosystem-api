@@ -85,6 +85,7 @@ class HandOffAction
         }
 
         $leadOwner = $this->getLeadOwner();
+        $this->recordAssignee($claimedSequence, $leadOwner);
         $handOffUserRole = $this->getHandOffUserRole($handOffType);
 
         $this->fireHandOffWorkflow($handOffType);
@@ -181,6 +182,7 @@ class HandOffAction
         }
 
         $owner = $this->currentOwner();
+        $this->recordAssignee($sequence, $owner);
         $notification = $this->createHandOffNotification($owner, $handOffType);
         $notification->setSubject('Lead Handoff Update - ' . $this->lead->people->name);
 
@@ -517,6 +519,22 @@ class HandOffAction
     }
 
     /**
+     * Reporting metadata on a slot already claimed: a failed write must not stop the notification,
+     * or the claim would turn every retry into a duplicate and nobody would be told.
+     */
+    private function recordAssignee(int $sequence, Users $owner): void
+    {
+        try {
+            LeadHandOffNotification::query()
+                ->where('leads_id', $this->lead->getKey())
+                ->where('sequence', $sequence)
+                ->update(['assigned_users_id' => $owner->getKey()]);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /**
      * Take the next notification slot, or return null when there is none left to take.
      *
      * `UNIQUE(leads_id, sequence)` is the lock. insertOrIgnore reports how many rows it wrote, so
@@ -537,6 +555,8 @@ class HandOffAction
                 'leads_id' => $this->lead->getKey(),
                 'sequence' => $sequence,
                 'handoff_type' => $handOffType->value,
+                'reason' => Str::trimToNull($this->params['reason_code'] ?? null),
+                'summary' => Str::trimToNull($this->params['conversation_summary'] ?? null),
                 'created_at' => now(),
             ]);
 

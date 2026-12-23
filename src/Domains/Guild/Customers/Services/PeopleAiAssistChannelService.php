@@ -4,16 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Customers\Services;
 
-use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
-use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
+use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\Message;
 
 /**
@@ -33,19 +31,23 @@ class PeopleAiAssistChannelService
     }
 
     /**
-     * A message just written on a lead's AI Assist channel, on the person's too. Attached, not
-     * posted: posting runs the channel's `updated` rule, and the assistant would answer the same
-     * question a second time, on the person's channel.
+     * The first message of the person's channel, when it is the greeting: the assistant's own, with
+     * the greeting's text. A channel opened while no greeting was set starts with somebody's question.
      */
-    public function copyMessage(Message $message, Channel $personChannel): void
+    public function greetingOf(People $people, string $greeting): ?Message
     {
-        $attached = $personChannel->attachMessage($message, attachedAt: $this->afterTheOriginal());
-        $this->advanceLastMessage($personChannel, (int) $message->getId());
+        $first = $this->findForPeople($people)
+            ?->messages()
+            ->oldest('messages.id')
+            ->first();
 
-        // Whoever has the person's channel open sees it arrive, the same as on the lead's.
-        if ($attached && $message->isBroadcastable()) {
-            ChannelMessageCreatedEvent::dispatch($personChannel, $message);
+        if ($first === null || $first->contentText() !== $greeting) {
+            return null;
         }
+
+        return MessageSenderTypeEnum::fromPayload($first->getMessage()) === MessageSenderTypeEnum::AGENT
+            ? $first
+            : null;
     }
 
     /**
@@ -98,7 +100,7 @@ class PeopleAiAssistChannelService
             return;
         }
 
-        $attachedAt = $this->afterTheOriginal();
+        $attachedAt = Channel::attachedAfterTheOriginal();
 
         $personChannel->messages()->attach(
             $missing->map(fn ($usersId): array => [
@@ -108,31 +110,6 @@ class PeopleAiAssistChannelService
             ])->all()
         );
 
-        $this->advanceLastMessage($personChannel, (int) $missing->keys()->max());
-    }
-
-    /**
-     * A second after now: Message::channels() lists a message's channels in the order it reached
-     * them, and the lead's channel, where it was written this same second, has to stay the first.
-     */
-    private function afterTheOriginal(): Carbon
-    {
-        return now()->addSecond();
-    }
-
-    /**
-     * Compared in the database, not against the value this request loaded: two copies landing
-     * together must not leave the older message as the channel's last one.
-     */
-    private function advanceLastMessage(Channel $personChannel, int $messageId): void
-    {
-        Channel::query()
-            ->whereKey($personChannel->getId())
-            ->where(
-                fn (Builder $query) => $query
-                    ->whereNull('last_message_id')
-                    ->orWhere('last_message_id', '<', $messageId)
-            )
-            ->update(['last_message_id' => $messageId]);
+        $personChannel->advanceLastMessage((int) $missing->keys()->max());
     }
 }

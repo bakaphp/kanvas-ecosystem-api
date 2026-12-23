@@ -189,6 +189,8 @@ extend type Query @guard {
         lead_id: ID
         campaign_id: ID
         users_id: ID
+        "agent (the AI) or user (a teammate): who the send was recorded as coming from."
+        sender_type: String
         "A record the messages were about: invoice or quote, with entity_id."
         entity_type: String
         entity_id: ID
@@ -217,6 +219,8 @@ extend type Query @guard {
         lead_id: ID
         campaign_id: ID
         users_id: ID
+        "agent (the AI) or user (a teammate). Counted live from the sends, never from the daily totals."
+        sender_type: String
         entity_type: String
         entity_id: ID
         channel: String

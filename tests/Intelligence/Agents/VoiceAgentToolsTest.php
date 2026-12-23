@@ -13,8 +13,14 @@ use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Common\CurrentTimeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\AddLeadNoteTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\CalendarEventTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\EventConfigurationTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\FindPeopleBulkTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Events\ListEventsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\CategorySearchTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\InventorySearchTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\ListAvailableProductsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\ProductDetailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\VariantDetailTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Inventory\VariantSearchTool;
@@ -65,6 +71,25 @@ final class VoiceAgentToolsTest extends TestCase
 
         $this->assertFalse(AgentTool::isReadOnly(AddLeadNoteTool::class));
         $this->assertFalse(AgentTool::isReadOnly(DynamicallyNamedVoiceTool::class), 'no attribute means write');
+    }
+
+    /**
+     * Lookups a sales agent runs mid-call. Marked as writes, an interruption cancelled them and the
+     * agent kept saying "still checking" with the answer already back (dev call, 2026-12-16).
+     */
+    public function testSalesLookupsAreReadOnly(): void
+    {
+        foreach ([
+            ListAvailableProductsTool::class,
+            ListEventsTool::class,
+            ListPeopleTool::class,
+            FindPeopleBulkTool::class,
+            EventConfigurationTool::class,
+        ] as $readTool) {
+            $this->assertTrue(AgentTool::isReadOnly($readTool), "{$readTool} should be read-only");
+        }
+
+        $this->assertFalse(AgentTool::isReadOnly(CalendarEventTool::class), 'booking is a write');
     }
 
     public function testSpecAdvertisesReadOnlyAsABooleanOnEveryTool(): void

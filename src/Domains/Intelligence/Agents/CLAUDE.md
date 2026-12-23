@@ -702,8 +702,10 @@ that picks the destination can be prompt-injected into mailing a quote to `attac
   param at all. Say so in the description ("you cannot choose the recipient").
 - **A destination MAY be an LLM param only if the tool validates it against a closed set before sending.**
   Two allowed shapes:
-  - Verified membership — `send_email_to_user` / `send_slack_direct_message` take `recipient_email` but
-    resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`; a non-member errors out.
+  - Verified membership — `send_email_to_user` / `send_slack_direct_message` / `send_slack_file` take
+    `recipient_email` but resolve it through `UsersRepository::getUserOfAppByEmail()` + `belongsToCompany()`;
+    a non-member errors out. Without one, `send_slack_file` has a single destination the model cannot
+    change: the Slack thread the turn came from, read off the session's `canal_id`.
   - Allowlist against on-file contacts — `send_lead_email`'s optional `cc` is filtered by `resolveCcRecipients()`
     to addresses that case-insensitively match an existing deliverable contact on the lead's **person, its
     participants, or its organization**; unknown addresses are silently dropped and returned in
@@ -836,7 +838,9 @@ array_diff(array_unique($m[0]), $toolNames);   // → names the model is told ab
 The crash itself is now contained: every provider `AgentProviderService` builds uses
 [`RecoversUnknownToolCalls`](Neuron/Providers/RecoversUnknownToolCalls.php), which answers an unknown
 name with a stand-in tool whose result names the tools the agent *does* have, so the model
-self-corrects on the next round instead of the turn dying. **That is a safety net, not a licence** — a
+self-corrects on the next round instead of the turn dying. Voice agents get no round to spare, so
+`VoiceAgentSpecService::withoutMentionsOf()` drops the sentences of a tool's description that name a
+catalog tool the agent doesn't have. **That is a safety net, not a licence** — a
 dangling reference still burns a round-trip and pushes the model toward a capability it doesn't have.
 `ReceptionistAgent` currently dangles `set_lead_status`, `set_lead_custom_fields`, `find_crm_records`,
 `list_people`, `create_organization`; `SalesManagerAgent` dangles `find_leads_bulk`,

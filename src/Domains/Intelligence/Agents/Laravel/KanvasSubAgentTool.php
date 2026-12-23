@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Laravel;
 
 use Baka\Support\Str;
 use Generator;
+use Laravel\Ai\Exceptions\NoSuchToolException;
 use Laravel\Ai\Tools\AgentTool;
 use Laravel\Ai\Tools\Request;
 use Override;
@@ -20,6 +21,7 @@ use Override;
 final class KanvasSubAgentTool extends AgentTool
 {
     public const string NO_ANSWER = 'The sub-agent ended without an answer: it used all of its steps on tool calls. Treat this as no result and decide from what you already know.';
+    public const string UNKNOWN_TOOL = 'The sub-agent stopped: it called a tool it does not have (%s). Treat this as no result and decide from what you already know.';
 
     /**
      * What an agent's tool list hands laravel-ai: a sub-agent wrapped, anything else untouched.
@@ -32,13 +34,22 @@ final class KanvasSubAgentTool extends AgentTool
     #[Override]
     public function handle(Request $request): string
     {
-        return self::nonEmpty(parent::handle($request));
+        // The sub-agent's model inventing a tool name ends its run, not the parent's turn.
+        try {
+            return self::nonEmpty(parent::handle($request));
+        } catch (NoSuchToolException $e) {
+            return sprintf(self::UNKNOWN_TOOL, $e->toolName);
+        }
     }
 
     #[Override]
     public function stream(Request $request): Generator
     {
-        return self::nonEmpty(yield from parent::stream($request));
+        try {
+            return self::nonEmpty(yield from parent::stream($request));
+        } catch (NoSuchToolException $e) {
+            return sprintf(self::UNKNOWN_TOOL, $e->toolName);
+        }
     }
 
     private static function nonEmpty(string $text): string

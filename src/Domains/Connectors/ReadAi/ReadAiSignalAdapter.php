@@ -2,17 +2,18 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\NervousSystem\Orchestrator\Signals\Adapters;
+namespace Kanvas\Connectors\ReadAi;
 
 use Baka\Contracts\CompanyInterface;
 use Baka\Support\Str;
 use Illuminate\Http\Request;
+use Kanvas\Connectors\ReadAi\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Orchestrator\Signals\Contracts\SignalSourceAdapter;
 use Kanvas\NervousSystem\Orchestrator\Signals\DataTransferObject\InboundSignal;
 use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceEnum;
-use Kanvas\NervousSystem\Orchestrator\Signals\Enums\SignalSourceSettingEnum;
 use Kanvas\NervousSystem\Project\Enums\ProjectIngestTypeEnum;
 use Override;
+use Symfony\Component\HttpFoundation\HeaderBag;
 
 /**
  * Read.ai webhook → InboundSignal (kind = TRANSCRIPT). Field names verified against a real Read.ai
@@ -37,7 +38,7 @@ final class ReadAiSignalAdapter implements SignalSourceAdapter
     private const string MEETING_START = 'meeting_start';
 
     #[Override]
-    public function parse(array $payload): InboundSignal
+    public function parse(array $payload, ?CompanyInterface $company = null): InboundSignal
     {
         $data = isset($payload['data']) && is_array($payload['data']) ? $payload['data'] : $payload;
         $trigger = (string) ($data['trigger'] ?? '');
@@ -90,9 +91,19 @@ final class ReadAiSignalAdapter implements SignalSourceAdapter
         return $this->signingKey($company) !== null;
     }
 
+    /**
+     * Never: a company without a key accepts unsigned requests, so a claim by header would let anyone
+     * past the check of a receiver made for another source.
+     */
+    #[Override]
+    public function claims(HeaderBag $headers): bool
+    {
+        return false;
+    }
+
     private function signingKey(CompanyInterface $company): ?string
     {
-        return Str::trimToNull((string) $company->get(SignalSourceSettingEnum::READ_AI_SIGNING_KEY->value));
+        return Str::trimToNull((string) $company->get(ConfigurationEnum::SIGNING_KEY->value));
     }
 
     /**

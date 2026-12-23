@@ -16,7 +16,7 @@ use NeuronAI\Tools\ToolProperty;
 use Override;
 use Throwable;
 
-#[AgentTool(name: 'Check Coding Setup', category: 'coding')]
+#[AgentTool(name: 'Check Coding Setup', category: 'coding', readOnly: true)]
 class CheckCodingSetupTool extends Tool
 {
     protected string $name = 'check_coding_setup';

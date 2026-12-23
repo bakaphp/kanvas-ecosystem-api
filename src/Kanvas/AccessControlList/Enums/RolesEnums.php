@@ -17,9 +17,11 @@ enum RolesEnums: string
     case AGENT_REPORT = 'AgentReport';
     case ENGAGEMENT_USAGE_REPORT = 'EngagementUsageReport';
     case FOLLOW_UP_DEV = 'FollowUpDev';
+    case MISSED_APPOINTMENT_REPORT = 'MissedAppointmentReport';
     case AGENT_DEVELOPER = 'AgentDeveloper';
     case DEVELOPER = 'Developer';
     case MANAGER = 'Managers';
+    case MANAGER_SINGULAR = 'Manager';
     case INVENTORY_MANAGER = 'InventoryManager';
     case INSURANCE_CLIENT = 'InsuranceClient';
     case NOTIFICATION_MANAGER = 'NotificationAllEngagement';
@@ -51,6 +53,7 @@ enum RolesEnums: string
             'agentreport', 'agent_report' => self::AGENT_REPORT,
             'engagementusagereport', 'engagement_usage_report' => self::ENGAGEMENT_USAGE_REPORT,
             'followupdev', 'follow_up_dev' => self::FOLLOW_UP_DEV,
+            'missedappointmentreport', 'missed_appointment_report' => self::MISSED_APPOINTMENT_REPORT,
             'agentdeveloper', 'agent_developer' => self::AGENT_DEVELOPER,
             'developer', 'developers' => self::DEVELOPER,
             'manager', 'managers' => self::MANAGER,
@@ -71,6 +74,7 @@ enum RolesEnums: string
             self::AGENT_REPORT->value,
             self::ENGAGEMENT_USAGE_REPORT->value,
             self::FOLLOW_UP_DEV->value,
+            self::MISSED_APPOINTMENT_REPORT->value,
             self::AGENT_DEVELOPER->value,
             self::DEVELOPER->value,
             self::MANAGER->value,
