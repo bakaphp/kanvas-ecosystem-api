@@ -313,7 +313,8 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   A table no column map can read (no titles, titles in one cell) is read whole by the document model
   (`StructuredRead`), the company's or the app's picked PO reader when there is one. The reading is kept only
   when it agrees with the file: every row with a barcode became a line whose quantity, unit price and total are
-  printed on that row, quantity × price gives the total, a price or a total printed on one line is printed on
+  printed on that row (the quantity as a whole number, the price with decimals, which is what tells the two
+  apart), quantity × price gives the total, a price or a total printed on one line is printed on
   all (a total never without its price), the lines add up to the PO's total, and the PO number and the buyer's
   email and name are in the file. The total counts only on a row with a cell labelled "Total", "PO Total",
   "Grand Total" or "Order Total" (never a subtotal) and no barcode; without one, every line has to be a barcode

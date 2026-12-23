@@ -204,7 +204,11 @@ class CustomerPoParser
                 );
 
                 return $columnMap === null && $this->columnsFailed($byColumns)
-                    ? $this->readWholeTable($this->extractor->extractFrom($bytes, $format), $byColumns, $notes)
+                    ? $this->readWholeTable(
+                        $this->joinQuotedLines($this->extractor->extractFrom($bytes, $format)),
+                        $byColumns,
+                        $notes
+                    )
                     : $byColumns;
             }
         }
@@ -540,13 +544,13 @@ class CustomerPoParser
     /**
      * A tab-separated row is split on tabs only, so "1,000" is a thousand there and never a 1.
      *
-     * @return list<float>
+     * @return list<string> as written, without the thousands separators
      */
     private function numbersIn(string $row): array
     {
         preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+/', implode("\t", $this->cellsIn($row)), $found);
 
-        return array_map(static fn (string $number): float => (float) str_replace(',', '', $number), $found[0]);
+        return str_replace(',', '', $found[0]);
     }
 
     /** @return list<string> */
@@ -575,21 +579,27 @@ class CustomerPoParser
         );
     }
 
-    /** @param list<float> $numbers */
+    /** @param list<string> $numbers */
     private function isPrinted(float $value, array $numbers): bool
     {
         $wanted = Money::of($value);
 
-        return array_any($numbers, static fn (float $number): bool => $wanted->isEqualTo(Money::of($number)));
+        return array_any($numbers, static fn (string $number): bool => $wanted->isEqualTo(Money::of($number)));
     }
 
-    /** @param list<float> $numbers */
+    /**
+     * With no column titles only the way a number is written tells a count from a price: "2" and "5.00".
+     *
+     * @param list<string> $numbers
+     */
     private function isPrintedIn(ParsedCustomerPoLine $line, array $numbers): bool
     {
-        return array_all(
-            [$line->quantity, $line->unitPrice, $line->lineTotal],
-            fn (?float $value): bool => $value === null || $this->isPrinted($value, $numbers)
-        );
+        $amounts = array_filter($numbers, static fn (string $number): bool => str_contains($number, '.'));
+        $counts = array_diff($numbers, $amounts);
+
+        return ($line->quantity === null || $this->isPrinted($line->quantity, $counts))
+            && ($line->unitPrice === null || $this->isPrinted($line->unitPrice, $amounts))
+            && ($line->lineTotal === null || $this->isPrinted($line->lineTotal, $numbers));
     }
 
     /**
@@ -627,6 +637,18 @@ class CustomerPoParser
         }
 
         return false;
+    }
+
+    /** A quoted CSV value written over several lines is one row. A match that takes in a barcode line is not one. */
+    private function joinQuotedLines(string $text): string
+    {
+        return preg_replace_callback(
+            '/(?<![^,;\t\r\n])"(?:[^"]|"")*+"(?![^,;\t\r\n])/',
+            static fn (array $value): string => preg_match('/\R.*\d{' . self::MIN_BARCODE_DIGITS . '}/', $value[0]) === 1
+                ? $value[0]
+                : preg_replace('/\R/', ' ', $value[0]),
+            $text
+        ) ?? $text;
     }
 
     /**

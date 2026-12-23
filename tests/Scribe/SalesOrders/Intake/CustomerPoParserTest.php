@@ -24,6 +24,7 @@ use Laravel\Ai\AiManager;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\Connectors\Traits\HasThrowawayCompany;
@@ -607,21 +608,21 @@ CSV));
         );
     }
 
-    #[TestWith([1, 2000.0, false])]
-    #[TestWith([1000, 2.0, true])]
+    #[TestWith([1, 2500.0, false])]
+    #[TestWith([1000, 2.5, true])]
     public function testAGroupedNumberIsNeverReadAsOneOfItsPieces(int $quantity, float $price, bool $accepted): void
     {
         $this->fakeColumnMap([]);
         StructuredRead::fake([[
             'lines' => [
-                ['upc' => '4511338002483', 'quantity' => $quantity, 'unit_price' => $price, 'line_total' => 2000.0],
+                ['upc' => '4511338002483', 'quantity' => $quantity, 'unit_price' => $price, 'line_total' => 2500.0],
             ],
-            'po_total' => 2000.0,
+            'po_total' => 2500.0,
         ]]);
 
         $po = $this->parser()->parseBytes($this->xlsxFrom(
-            '"a","b","c","d"' . "\n" . '"4511338002483","1,000","2.00","2,000.00"' . "\n"
-            . '"PO TOTAL","","","2,000.00"'
+            '"a","b","c","d"' . "\n" . '"4511338002483","1,000","2.50","2,500.00"' . "\n"
+            . '"PO TOTAL","","","2,500.00"'
         ));
 
         $this->assertSame(
@@ -631,6 +632,47 @@ CSV));
         );
     }
 
+    #[TestWith([2, 5.5, true])]
+    #[TestWith([5.5, 2, false])]
+    public function testAQuantityReadAsThePriceIsNotTakenAsRead(float $quantity, float $price, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => $quantity, 'unit_price' => $price, 'line_total' => 11.0],
+            ],
+            'po_total' => 11.0,
+        ]]);
+
+        $po = $this->parser()->parseBytes(
+            $this->xlsxFrom("a,b,c,d\n4511338002483,2,5.5,11\nPO TOTAL,,,11")
+        );
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    public function testAQuotedCsvValueOverTwoLinesIsOneRow(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => 2, 'unit_price' => 5.5, 'line_total' => 11.0],
+            ],
+            'po_total' => 11.0,
+        ]]);
+
+        $po = $this->parser()->parseBytes(
+            "a,b,c,d,e\n4511338002483,\"WIDGET\nONE\",2,5.50,11.00\nPO TOTAL,,,,11.00\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+    }
+
+    #[Group('serial')]
     public function testAPickedReaderWithItsOwnUrlNeverGetsTheAppsKey(): void
     {
         $app = app(Apps::class);
