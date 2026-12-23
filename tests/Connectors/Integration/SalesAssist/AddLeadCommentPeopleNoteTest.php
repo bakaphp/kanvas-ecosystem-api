@@ -121,6 +121,36 @@ final class AddLeadCommentPeopleNoteTest extends TestCase
         );
     }
 
+    /**
+     * `message_verb` is optional on `addMessageToPeopleChannel` and defaults to `comment`.
+     */
+    public function testPersonNoteWithTheDefaultVerbNeverReadsAsTheCustomer(): void
+    {
+        $people = $this->createPerson();
+        $this->createLead($people, 'Active');
+        $user = auth()->user();
+
+        $this->push($this->repNote($people, 'Prefers a call after 5pm', fromMe: false, verb: 'comment'));
+
+        $this->assertSame(
+            '(Notes) ' . trim($user->firstname . ' ' . $user->lastname) . ': Prefers a call after 5pm',
+            $this->pushed[0]['note'] ?? null
+        );
+    }
+
+    public function testAgentAnswerOnThePersonsNotesChannelIsNotPushed(): void
+    {
+        $people = $this->createPerson();
+        $this->createLead($people, 'Active');
+
+        $result = $this->push(
+            $this->repNote($people, 'Here is what I found', verb: 'ai-agent-response', fromIa: true)
+        );
+
+        $this->assertSame('Message is not linked to a Lead entity', $result['error'] ?? null);
+        $this->assertSame([], $this->pushed);
+    }
+
     public function testPersonNoteIsPushedOnce(): void
     {
         $people = $this->createPerson();
@@ -198,7 +228,9 @@ final class AddLeadCommentPeopleNoteTest extends TestCase
         string $content,
         bool $fromMe = true,
         bool $isPublic = true,
-        bool $isLocked = false
+        bool $isLocked = false,
+        string $verb = LeadMessageTypeEnum::NOTES->value,
+        bool $fromIa = false
     ): Message {
         $app = app(Apps::class);
         $user = auth()->user();
@@ -206,13 +238,14 @@ final class AddLeadCommentPeopleNoteTest extends TestCase
         $message = Message::factory()
             ->withAppId($app->getId())
             ->withCompanyId($user->getCurrentCompany()->getId())
-            ->withMessageType(MessageTypeService::getOrCreate($app, LeadMessageTypeEnum::NOTES->value))
+            ->withMessageType(MessageTypeService::getOrCreate($app, $verb))
             ->create([
                 'message' => [
                     'content' => $content,
                     'raw' => $content,
-                    'from_human' => true,
+                    'from_human' => ! $fromIa,
                     'from_me' => $fromMe,
+                    'from_ia' => $fromIa,
                     'message_id' => uniqid('note-'),
                     'chat_jid' => null,
                     'client_ref' => uniqid('ref-'),
@@ -292,8 +325,12 @@ final class AddLeadCommentPeopleNoteTest extends TestCase
             }
 
             #[Override]
-            protected function addNoteToExternalSystem(Lead $lead, string $note, Message $message, Apps $app): mixed
-            {
+            protected function addNoteToExternalSystem(
+                Lead $lead,
+                string $note,
+                Message $message,
+                Apps $app
+            ): mixed {
                 $this->test->pushed[] = ['lead' => $lead->getId(), 'note' => $note];
 
                 return $note;

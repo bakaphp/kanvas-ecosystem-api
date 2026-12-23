@@ -34,9 +34,7 @@ trait ResolvesMessageLead
             return $lead;
         }
 
-        $notes = $message->channels->first(
-            fn (Channel $channel): bool => $channel->isNoteChannel() && $channel->entity_namespace === People::class
-        );
+        $notes = $this->personNotesChannel($message);
 
         if ($notes === null) {
             return null;
@@ -56,5 +54,20 @@ trait ResolvesMessageLead
         return $activeLeadOnly
             ? LeadsRepository::getPeopleActiveLead($people)
             : LeadsRepository::getPeopleCurrentLead($people);
+    }
+
+    /**
+     * The person's Notes channel a rep typed this message on. Null for an agent's answer to a rep there:
+     * its rules are fired before it joins the channel, so whether it was found would depend on timing.
+     */
+    protected function personNotesChannel(Message $message): ?Channel
+    {
+        if ($message->getMessage()['from_ia'] ?? false) {
+            return null;
+        }
+
+        return $message->channels->first(
+            fn (Channel $channel): bool => $channel->isNoteChannel() && $channel->entity_namespace === People::class
+        );
     }
 }

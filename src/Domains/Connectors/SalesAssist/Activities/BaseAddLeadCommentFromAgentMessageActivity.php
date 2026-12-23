@@ -66,14 +66,14 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
     /**
      * Build the formatted note with agent/customer prefix and channel info.
      *
-     * A `notes` message is what a rep types on a lead or on a person: the customer never writes
-     * one, so it carries its author whatever `from_me` says.
+     * A `notes` message, or anything a rep types on a person's Notes channel whatever its verb, is
+     * never the customer's, so it carries its author whatever `from_me` says.
      */
     protected function buildFormattedNote(Message $message, string $note, bool $fromAgent): string
     {
         $verb = $message->messageType?->verb;
         $isNote = strtolower((string) $verb) === 'note';
-        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value;
+        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value || $this->personNotesChannel($message) !== null;
         $fromWho = match (true) {
             $isNote => 'Agent Note',
             $fromAgent || $isRepNote => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') '
@@ -111,8 +111,12 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
      * Append the AI chat link to the note.
      * Can be overridden for connector-specific formatting.
      */
-    protected function appendAiChatLink(string $note, ?string $aiChatLink, Apps $app, bool $fromAgent): string
-    {
+    protected function appendAiChatLink(
+        string $note,
+        ?string $aiChatLink,
+        Apps $app,
+        bool $fromAgent
+    ): string {
         if ($aiChatLink === null) {
             return $note;
         }
