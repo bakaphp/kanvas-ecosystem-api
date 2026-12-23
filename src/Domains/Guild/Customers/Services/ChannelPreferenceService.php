@@ -13,6 +13,8 @@ use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Guild\Leads\Services\LeadChannelService;
+use Kanvas\Social\Channels\Actions\CreateChannelAction;
+use Kanvas\Social\Channels\DataTransferObject\Channel as ChannelDto;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -141,8 +143,9 @@ class ChannelPreferenceService
 
     /**
      * The lead's channel for the medium of this conversation: the conversation when it is the
-     * lead's, else the lead's one for the same address, else its first on that medium. Hidden ones
-     * are not offered to write from. Null leaves the lead's preference as it was.
+     * lead's, else the lead's one for the same address, else its first on that medium, else one
+     * opened for it. Hidden ones are not offered to write from. Null leaves the lead's preference
+     * as it was.
      */
     protected function leadChannelFor(Lead $lead, Channel $conversation): ?Channel
     {
@@ -156,7 +159,32 @@ class ChannelPreferenceService
             ?? $channels->firstWhere('slug', $conversation->slug)
             ?? ($medium === null
                 ? null
-                : $channels->first(fn (Channel $channel): bool => self::mediumOf($channel) === $medium));
+                : $channels->first(fn (Channel $channel): bool => self::mediumOf($channel) === $medium)
+                    ?? $this->openLeadChannel($lead, $conversation, $medium));
+    }
+
+    /**
+     * An inbound message turns the lead's channel into the person's conversation, which leaves the
+     * lead with none to write from. WhatsApp stays the person's alone.
+     */
+    protected function openLeadChannel(Lead $lead, Channel $conversation, ChannelCategoryEnum $medium): ?Channel
+    {
+        if (! in_array($medium, [ChannelCategoryEnum::SMS, ChannelCategoryEnum::EMAIL], true)) {
+            return null;
+        }
+
+        $channel = new CreateChannelAction(new ChannelDto(
+            apps: $lead->app,
+            companies: $lead->company,
+            users: $lead->user,
+            entity_id: $lead->getId(),
+            entity_namespace: Lead::class,
+            name: ucfirst($medium->value) . ' ' . $lead->getId(),
+            slug: $conversation->slug,
+        ))->execute();
+
+        // It answers with the lead's existing one for this address, removed or hidden included.
+        return $channel->is_public && ! $channel->is_deleted ? $channel : null;
     }
 
     /**
