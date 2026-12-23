@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\FilesystemMapper;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
@@ -51,6 +52,13 @@ class CustomerPoParserTest extends TestCase
         'unit_price' => 'Price',
         'line_total' => 'Total',
     ];
+
+    private const string ONE_CELL_TITLES = <<<'CSV'
+Suppl #:,,P.O. #:,,10001,,Page:,1 of 1
+,QTY  ITEM NUMBER  DESCRIPTION  COST  EXT COST
+3,,4511338002483,,WIDGET ONE,,2.89,8.67
+6,,4511338002506,,WIDGET TWO,,3.14,18.84
+CSV;
 
     private Companies $seller;
     private Users $user;
@@ -123,6 +131,7 @@ class CustomerPoParserTest extends TestCase
     public function testAMapThatFailsTheDataChecksIsDoubtfulAndNotSaved(): void
     {
         $this->fakeColumnMap([...self::T1015_MAP, 'quantity' => 'Total']);
+        StructuredRead::fake([['lines' => []]]);
 
         $po = $this->parser()->parseBytes($this->fixture('t1015-excerpt.csv'));
 
@@ -305,6 +314,59 @@ CSV));
     private function parser(): CustomerPoParser
     {
         return new CustomerPoParser(app(Apps::class), $this->seller, $this->user);
+    }
+
+    public function testReadsWholeATableWhoseColumnTitlesSitInOneCell(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 27.51)]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame('10001', $po->poNumber);
+        $this->assertCount(2, $po->lines);
+        $this->assertSame(6.0, $po->lines[1]->quantity);
+        $this->assertNull($po->layoutId);
+    }
+
+    public function testAWholeReadingThatDoesNotAddUpToTheTotalWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 99.0)]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('99', $po->warnings[0]);
+    }
+
+    public function testAWholeReadingThatSkipsALineWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('2 rows with a barcode', $po->warnings[0]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function reading(float $total): array
+    {
+        return [
+            'po_number' => '10001',
+            'po_total' => $total,
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67],
+                ['upc' => '4511338002506', 'quantity' => 6, 'unit_price' => 3.14, 'line_total' => 18.84],
+            ],
+        ];
     }
 
     /**

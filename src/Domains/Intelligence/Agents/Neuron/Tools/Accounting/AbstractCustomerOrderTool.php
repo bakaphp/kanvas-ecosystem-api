@@ -169,7 +169,9 @@ abstract class AbstractCustomerOrderTool extends Tool
                 $open !== [] && $order->reviewedByIntake() => 'Settle each open difference on the person\'s word: '
                     . 'a price or quantity (line_N_unit_price, line_N_quantity) with resolve_po_difference, where '
                     . 'the person\'s own decision is an answer ("billed at our price"); a product (line_N_product, '
-                    . 'line_N_unreadable) with resolve_customer_po_line.',
+                    . 'line_N_unreadable) with resolve_customer_po_line. For stock (line_N_stock) tell the person '
+                    . 'which lines are short and ask whether to go on; on a yes, resolve_po_difference with key '
+                    . 'all_stock answers them all.',
                 $open !== [] => 'Clarify each open difference with the customer and record it with '
                     . 'resolve_po_difference.',
                 default => 'Ready to confirm: confirm_customer_order once Operations has confirmed it is feasible.',

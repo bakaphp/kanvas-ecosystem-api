@@ -221,13 +221,14 @@ class ReceiveCustomerPoActionTest extends TestCase
         $matches = $salesOrder->lines->sortBy('line_number')->pluck('match')->values();
         $this->assertSame([6.0, 4.0], [(float) $matches[0]['allocated_quantity'], (float) $matches[1]['allocated_quantity']]);
         $this->assertContains('short', $matches[1]['flags']);
+        $this->assertSame(['line_2_stock'], $salesOrder->openDifferenceKeys());
         $this->assertContains('repeated_item', $matches[0]['flags']);
         $this->assertContains('repeated_item', $matches[1]['flags']);
     }
 
     public function testALineWhoseTotalIsQuantityTimesPriceIsNotAskedAboutItsPackSize(): void
     {
-        $nibs = $this->variant('4511338010082', price: 2.16);
+        $nibs = $this->variant('4511338010082', price: 2.16, stock: 100);
         $portrait = $this->variant('4511338062951', price: 11.96);
 
         $salesOrder = $this->submit($this->csv([

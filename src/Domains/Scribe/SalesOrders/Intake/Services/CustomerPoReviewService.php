@@ -26,7 +26,7 @@ class CustomerPoReviewService
 
     /**
      * A line's difference is keyed by the line's number on the PO and what differs: product, unreadable,
-     * unit_price or quantity.
+     * unit_price, no_price, quantity or stock.
      */
     public static function key(int $position, string $what): string
     {
@@ -54,9 +54,12 @@ class CustomerPoReviewService
 
     public static function isPrice(string $key): bool
     {
-        $position = self::positionOf($key);
+        return self::isLineDifference($key, 'unit_price');
+    }
 
-        return $position !== null && $key === self::key($position, 'unit_price');
+    public static function isStock(string $key): bool
+    {
+        return self::isLineDifference($key, 'stock');
     }
 
     public static function needsAProduct(string $key): bool
@@ -64,6 +67,13 @@ class CustomerPoReviewService
         $position = self::positionOf($key);
 
         return $position !== null && in_array($key, self::productKeys($position), true);
+    }
+
+    private static function isLineDifference(string $key, string $what): bool
+    {
+        $position = self::positionOf($key);
+
+        return $position !== null && $key === self::key($position, $what);
     }
 
     /**
@@ -163,6 +173,16 @@ class CustomerPoReviewService
                 "{$label} price",
                 $line->requestedEachPrice === null ? null : Number::withoutTrailingZeros($line->requestedEachPrice),
                 'no price in the catalog for this client',
+            );
+        }
+
+        if (array_intersect(['out_of_stock', 'short'], $line->flags) !== []) {
+            $found[] = $this->difference(
+                self::key($position, 'stock'),
+                "{$label} stock",
+                $this->asked($line->line),
+                Number::withoutTrailingZeros($line->allocated) . ' of '
+                    . Number::withoutTrailingZeros((float) $line->eaches) . ' each in stock',
             );
         }
 

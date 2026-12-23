@@ -142,6 +142,9 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
   no line is billed at zero without a person saying so.
 - a quantity that needs a person (`line_N_quantity`): a pack size it had to assume, or a quantity that is not a
   multiple of the product's minimum order quantity. The difference says which.
+- a quantity the default warehouse does not hold (`line_N_stock`): the person answers to go on, or changes or
+  removes the line. Nothing is sent to the customer. `resolve_po_difference` takes `all_stock` as the key, one
+  answer for every open stock difference and no other.
 
 The stored shape is the one a PO checked against its quote uses (`po_value` / `quote_value`), but there is no
 quote here: the other side is our catalog and the client's prices. Anything that shows these to a person or an
@@ -168,8 +171,8 @@ A screen does what the agent tools do, through the same actions:
     removed line's differences and its history entries stay under its number.
   - A changed line keeps `match.line` as the customer wrote it and gets the `quantity_changed` flag; an added
     one has an empty `match.line` and `added_by_seller`.
-  - Only the line's quantity difference follows a new quantity (opened, rewritten or closed). A removed line's
-    open differences close as "Removed by …".
+  - Only the line's quantity and stock differences follow a new quantity (opened, rewritten or closed). A removed
+    line's open differences close as "Removed by …".
   - Each change is appended to the intake record (`line_changes`, GraphQL `intake.line_changes`) as the last
     step under the row lock, so two people on one PO cannot lose each other's entry. The record is a custom
     field, outside the order's transaction.
@@ -297,6 +300,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   - else one the model proposes, saved only when the GTINs check and the totals add up.
 
   Never add a per-customer parser.
+
+  A table no column map can read (no titles, titles in one cell) is read whole by the document model
+  (`StructuredRead`). The reading is kept only when it agrees with the file: every row with a barcode became a
+  line and the lines add up to the PO's total. Otherwise the PO waits for a person, saying which check failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

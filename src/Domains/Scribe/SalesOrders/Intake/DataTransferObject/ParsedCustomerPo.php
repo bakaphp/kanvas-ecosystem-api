@@ -32,6 +32,7 @@ final readonly class ParsedCustomerPo
         public array $warnings = [],
         public ?array $columnMap = null,
         public ?int $layoutId = null,
+        public ?float $statedTotal = null,
     ) {
     }
 
@@ -73,6 +74,7 @@ final readonly class ParsedCustomerPo
             warnings: $warnings,
             columnMap: $columnMap,
             layoutId: $layoutId,
+            statedTotal: is_numeric($header['po_total'] ?? null) ? (float) $header['po_total'] : null,
         );
     }
 

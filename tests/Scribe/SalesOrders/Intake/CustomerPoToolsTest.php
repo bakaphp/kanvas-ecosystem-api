@@ -12,6 +12,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindCustomerOrderTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolveCustomerPoLineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolvePoDifferenceTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoQuoteTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
@@ -91,6 +92,36 @@ class CustomerPoToolsTest extends TestCase
             $blender->getId(),
             $this->customer->fresh()->get(CustomerPoLineMatcher::REFERENCES_FIELD)['cm0-s']['variant_id'],
             'The code is remembered on the client\'s organization, in the seller\'s books.'
+        );
+    }
+
+    public function testEveryStockShortageIsAnsweredAtOnceAndPricesStayOpen(): void
+    {
+        $black = $this->variant('4511338002490', stock: 0);
+        $blender = $this->variant('4511338002483', stock: 0);
+        $this->clientPrices([$black->barcode => 2.90, $blender->barcode => 2.90]);
+
+        CustomerPoDocumentAgent::fake([[
+            'buyer_name' => $this->customer->name,
+            'lines' => [
+                ['upc' => $black->barcode, 'quantity' => 6, 'unit_price' => 2.90, 'line_total' => 17.40],
+                ['upc' => $blender->barcode, 'quantity' => 6, 'unit_price' => 1.00, 'line_total' => 6.00],
+            ],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(po_text: 'two black markers and two blenders');
+        $orderNumber = SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->order_number;
+        $tool = new ResolvePoDifferenceTool()->withContext($this->kanvasApp, $this->seller, $this->user);
+
+        $resolved = $tool->__invoke(order_number: $orderNumber, key: 'all_stock', resolution: 'go on anyway');
+        $again = $tool->__invoke(order_number: $orderNumber, key: 'all_stock', resolution: 'go on anyway');
+
+        $this->assertTrue($resolved['resolved'], json_encode($resolved));
+        $this->assertSame(['line_2_unit_price'], $resolved['open_differences']);
+        $this->assertFalse($again['resolved'], 'With no stock difference left, nothing else is answered.');
+        $this->assertSame(
+            ['line_2_unit_price'],
+            SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->openDifferenceKeys()
         );
     }
 

@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesOrders\Intake\Services;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Closure;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Actions\CreateFilesystemMapperAction;
@@ -20,6 +22,8 @@ use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Imports\Services\MappedCsvService;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
@@ -35,8 +39,9 @@ use Laravel\Ai\Responses\StructuredAgentResponse;
  * Turns a customer's PO into header + lines, whatever its layout. A table (CSV, XLS, XLSX) is read by code
  * through a column map: the model proposes the map once per layout from a sample, the map is checked against
  * the data, and a map that passes is saved as a `FilesystemMapper` so the next PO in that layout needs no
- * model call for its lines. A PDF or a picture is read by the accounting inbox's classifier, the same call
- * that classifies it, never by a second extractor. Only a PO typed as text goes to the document agent.
+ * model call for its lines; a table no column map can read is read whole by the document model. A PDF or a
+ * picture is read by the accounting inbox's classifier, the same call that classifies it, never by a second
+ * extractor. A PO typed as text goes to the document agent.
  */
 class CustomerPoParser
 {
@@ -71,6 +76,9 @@ class CustomerPoParser
     private const int DOCUMENT_CHUNK_CHARS = 12000;
     private const float CHECK_PASS_RATE = 0.8;
     private const float MAX_UNREADABLE_RATE = 0.5;
+    private const int WHOLE_TABLE_TIMEOUT = 180;
+    private const string TOTAL_TOLERANCE = '0.05';
+    private const int MIN_BARCODE_DIGITS = 12;
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
 
     public function __construct(
@@ -150,25 +158,32 @@ class CustomerPoParser
         $format = $this->extractor->formatOf($bytes);
 
         if (in_array($format, self::SPREADSHEET_FORMATS, true)) {
-            $rows = new SplitHeaderRows($this->csv)->collapse($this->extractor->firstSheetRows($bytes, $format));
+            $sheet = $this->extractor->firstSheetRows($bytes, $format);
+            $rows = new SplitHeaderRows($this->csv)->collapse($sheet);
 
-            return $rows === []
-                ? ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.')
-                : $this->parseTable(
-                    $format,
-                    $this->csv->peekRows($rows, self::SAMPLE_ROWS),
-                    fn (array $mapping): ?array => $this->csv->recordsUnderHeader($rows, $mapping),
-                    $buyer,
-                    $notes,
-                    $columnMap,
-                );
+            if ($rows === []) {
+                return ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.');
+            }
+
+            $byColumns = $this->parseTable(
+                $format,
+                $this->csv->peekRows($rows, self::SAMPLE_ROWS),
+                fn (array $mapping): ?array => $this->csv->recordsUnderHeader($rows, $mapping),
+                $buyer,
+                $notes,
+                $columnMap,
+            );
+
+            return $columnMap === null && $this->columnsFailed($byColumns)
+                ? $this->readWholeTable($this->sheetText($sheet), $byColumns, $notes)
+                : $byColumns;
         }
 
         if (in_array($format, self::DELIMITED_FORMATS, true)) {
             $peek = $this->csv->peek($bytes, self::SAMPLE_ROWS);
 
             if ($this->looksTabular($peek)) {
-                return $this->parseTable(
+                $byColumns = $this->parseTable(
                     'csv',
                     $peek,
                     fn (array $mapping): ?array => $this->csv->rowsUnderHeader($bytes, $mapping),
@@ -176,6 +191,10 @@ class CustomerPoParser
                     $notes,
                     $columnMap,
                 );
+
+                return $columnMap === null && $this->columnsFailed($byColumns)
+                    ? $this->readWholeTable($this->extractor->extractFrom($bytes, $format), $byColumns, $notes)
+                    : $byColumns;
             }
         }
 
@@ -323,16 +342,126 @@ class CustomerPoParser
         );
     }
 
-    private function parseDocument(string $text, ?string $notes, string $format): ParsedCustomerPo
+    private function columnsFailed(ParsedCustomerPo $po): bool
     {
+        return $po->status === CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL || $po->lines === [];
+    }
+
+    /**
+     * For a layout with no usable column titles. A reading that does not agree with the file waits for a person.
+     */
+    private function readWholeTable(string $text, ParsedCustomerPo $byColumns, ?string $notes): ParsedCustomerPo
+    {
+        $read = $this->parseDocument(
+            $text,
+            $notes,
+            $byColumns->format,
+            $this->readLong(...)
+        );
+
+        if (! $read->isParsed()) {
+            return $byColumns;
+        }
+
+        $problems = $this->readingProblems($read, $text);
+
+        return $problems === []
+            ? $read
+            : new ParsedCustomerPo(
+                status: CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+                format: $read->format,
+                lines: $read->lines,
+                warnings: $problems,
+            );
+    }
+
+    /**
+     * What shows the model skipped or misread a line: the barcodes in the file, the PO's total, and each line's sum.
+     *
+     * @return list<string>
+     */
+    private function readingProblems(ParsedCustomerPo $po, string $text): array
+    {
+        $problems = $this->mapWarnings(
+            $po->lines,
+            ['upc' => 'UPC', 'unit_price' => 'unit price', 'line_total' => 'line total']
+        );
+
+        $rowsWithBarcode = count(array_filter(
+            preg_split('/\R/', $text) ?: [],
+            fn (string $row): bool => array_any(
+                preg_split('/[\t,;|]/', $row) ?: [],
+                fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
+            ),
+        ));
+
+        if (count($po->lines) < $rowsWithBarcode) {
+            $problems[] = "The file has {$rowsWithBarcode} rows with a barcode, but only "
+                . count($po->lines) . ' lines were read.';
+        }
+
+        $totals = array_column($po->lines, 'lineTotal');
+
+        if ($po->statedTotal === null || in_array(null, $totals, true)) {
+            return $problems;
+        }
+
+        $sum = Money::sum(...$totals);
+
+        if ($sum->minus(Money::of($po->statedTotal))->abs()->isGreaterThan(self::TOTAL_TOLERANCE)) {
+            $problems[] = "The lines read add up to {$sum}, but the PO's total is {$po->statedTotal}.";
+        }
+
+        return $problems;
+    }
+
+    /**
+     * Columns empty in every row are dropped: a layout of merged cells pads each value with dozens of them.
+     *
+     * @param list<list<string|null>> $rows
+     */
+    private function sheetText(array $rows): string
+    {
+        $used = [];
+
+        foreach ($rows as $row) {
+            foreach ($row as $column => $cell) {
+                if (trim((string) $cell) !== '') {
+                    $used[$column] = true;
+                }
+            }
+        }
+
+        ksort($used);
+
+        $compact = array_map(
+            fn (array $row): array => array_map(
+                fn (int $column): string => Str::squish((string) ($row[$column] ?? '')),
+                array_keys($used)
+            ),
+            $rows
+        );
+
+        return $this->tsv(array_values(array_filter($compact, fn (array $row): bool => implode('', $row) !== '')));
+    }
+
+    /**
+     * @param (Closure(string): array<string, mixed>)|null $reader
+     */
+    private function parseDocument(
+        string $text,
+        ?string $notes,
+        string $format,
+        ?Closure $reader = null
+    ): ParsedCustomerPo {
+        $reader ??= fn (string $prompt): array => $this->ask(new CustomerPoDocumentAgent(), $prompt);
         $header = [];
         $lines = [];
+        $total = null;
 
         foreach ($this->chunks($text) as $index => $chunk) {
-            $answer = $this->ask(
-                new CustomerPoDocumentAgent(),
-                $this->documentPrompt($chunk, $index === 0 ? $notes : null)
-            );
+            $answer = $reader($this->documentPrompt($chunk, $index === 0 ? $notes : null));
+            $total = $answer['po_total'] ?? $total;
 
             if ($index === 0) {
                 $header = $answer;
@@ -345,7 +474,25 @@ class CustomerPoParser
             }
         }
 
-        return $this->documentPo($format, $header, $lines);
+        return $this->documentPo($format, [...$header, 'po_total' => $total], $lines);
+    }
+
+    /**
+     * Every line of a long PO in one answer: the reader with an output limit, never a plain prompt.
+     *
+     * @return array<string, mixed>
+     */
+    private function readLong(string $prompt): array
+    {
+        $agent = new CustomerPoDocumentAgent();
+
+        return (array) StructuredRead::of(fn (JsonSchema $schema): array => $agent->schema($schema), $this->app)
+            ->promptOn(
+                AgentProviderService::documentReadLlm($this->app),
+                $agent->instructions() . "\n\n" . $prompt,
+                timeout: self::WHOLE_TABLE_TIMEOUT
+            )
+            ->structured;
     }
 
     /**
