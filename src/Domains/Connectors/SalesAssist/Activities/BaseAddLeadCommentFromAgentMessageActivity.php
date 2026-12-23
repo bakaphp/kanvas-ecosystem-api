@@ -148,7 +148,9 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
                     ]);
                 }
 
-                $note = $message->message['content'] ?? '';
+                // Not contentText(): with no text it returns the raw JSON, which would be filed as the note.
+                $body = $message->message;
+                $note = is_string($body) ? $body : ($body['content'] ?? '');
 
                 if (empty($note)) {
                     return $this->failWorkflow([
