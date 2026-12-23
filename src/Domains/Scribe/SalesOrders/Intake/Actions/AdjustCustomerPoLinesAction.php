@@ -156,14 +156,24 @@ class AdjustCustomerPoLinesAction
             $matched = $matched->withFlag(self::ADDED_FLAG);
         }
 
+        $shortages = $this->stockShortages($order, $variant, $this->user);
         $this->writeLine($order, $row, $matched);
 
         if ($billedAtTheirs) {
             $this->billAtTheCustomersPrice($row);
         }
 
-        $this->followQuantity($order, $matched, $quantity);
+        if ($quantity !== $from) {
+            $this->followQuantity($order, $matched, $quantity);
+        }
+
         $this->openNewDifferences($order, $matched);
+        $this->followStock(
+            $order,
+            $shortages,
+            $this->stockShortages($order, $variant, $this->user),
+            $this->user
+        );
 
         return $this->entry(
             $change,
@@ -186,8 +196,19 @@ class AdjustCustomerPoLinesAction
         ));
 
         PurchaseOrderLine::assertSaleLinesFree([(int) $row->id]);
+        $variant = $row->variant;
+        $shortages = $variant !== null ? $this->stockShortages($order, $variant, $this->user) : [];
         $row->delete();
         $this->closeDifferences($order, $open, 'Removed by ' . $this->user->nameOrEmail());
+
+        if ($variant !== null) {
+            $this->followStock(
+                $order,
+                $shortages,
+                $this->stockShortages($order, $variant, $this->user),
+                $this->user
+            );
+        }
 
         return [
             ...$this->entry(
@@ -202,31 +223,23 @@ class AdjustCustomerPoLinesAction
     }
 
     /**
-     * Quantity and stock differences follow the line's new quantity; a decision on the old one does not carry over.
+     * The quantity difference of a line follows its new quantity: it opens or is rewritten when the new one still
+     * needs a person, and closes when it no longer does. A decision taken on the old quantity does not carry over.
      */
     private function followQuantity(SalesOrder $order, MatchedCustomerPoLine $matched, float $quantity): void
     {
-        $lineDifferences = new CustomerPoReviewService()->lineDifferences($matched);
+        $key = CustomerPoReviewService::key($matched->line->position, 'quantity');
+        $fresh = array_find(
+            new CustomerPoReviewService()->lineDifferences($matched),
+            static fn (array $difference): bool => $difference['key'] === $key
+        );
 
-        foreach (['quantity', 'stock'] as $what) {
-            $key = CustomerPoReviewService::key($matched->line->position, $what);
-            $review = (array) $order->review;
-            $differences = array_values($review['differences'] ?? []);
-            $index = array_search($key, array_column($differences, 'key'), true);
-            $fresh = array_find(
-                $lineDifferences,
-                static fn (array $difference): bool => $difference['key'] === $key
-            );
-
-            if ($fresh !== null && $index !== false) {
-                $differences[$index] = $fresh;
-                $order->review = [...$review, 'differences' => $differences];
-            }
-
-            if ($fresh === null && $index !== false && ($differences[$index]['resolution'] ?? null) === null) {
-                $this->closeDifferences($order, [$key], "Quantity set to {$quantity} by {$this->user->nameOrEmail()}");
-            }
-        }
+        $this->followDifference(
+            $order,
+            $key,
+            $fresh,
+            "Quantity set to {$quantity} by {$this->user->nameOrEmail()}"
+        );
     }
 
     private function matched(SalesOrder $order, ParsedCustomerPoLine $line, Variants $variant): MatchedCustomerPoLine

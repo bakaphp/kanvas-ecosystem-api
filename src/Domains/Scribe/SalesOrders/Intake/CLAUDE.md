@@ -171,8 +171,9 @@ A screen does what the agent tools do, through the same actions:
     removed line's differences and its history entries stay under its number.
   - A changed line keeps `match.line` as the customer wrote it and gets the `quantity_changed` flag; an added
     one has an empty `match.line` and `added_by_seller`.
-  - Only the line's quantity and stock differences follow a new quantity (opened, rewritten or closed). A removed
-    line's open differences close as "Removed by …".
+  - The line's quantity difference follows a new quantity (rewritten or closed). Stock is shared by every line of
+    a product, so a change, a removal or a settled line checks all of them again, and only a shortage that changed
+    is opened or closed. A removed line's open differences close as "Removed by …".
   - Each change is appended to the intake record (`line_changes`, GraphQL `intake.line_changes`) as the last
     step under the row lock, so two people on one PO cannot lose each other's entry. The record is a custom
     field, outside the order's transaction.
@@ -303,7 +304,8 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 
   A table no column map can read (no titles, titles in one cell) is read whole by the document model
   (`StructuredRead`). The reading is kept only when it agrees with the file: every row with a barcode became a
-  line and the lines add up to the PO's total. Otherwise the PO waits for a person, saying which check failed.
+  line, each line's quantity × price gives its total, and the lines add up to the PO's total (with no total to
+  compare, every line has to be a barcode row). Otherwise the PO waits for a person, saying which check failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

@@ -34,6 +34,7 @@ use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Laravel\Ai\Responses\StructuredAgentResponse;
+use Throwable;
 
 /**
  * Turns a customer's PO into header + lines, whatever its layout. A table (CSV, XLS, XLSX) is read by code
@@ -78,6 +79,7 @@ class CustomerPoParser
     private const float MAX_UNREADABLE_RATE = 0.5;
     private const int WHOLE_TABLE_TIMEOUT = 180;
     private const string TOTAL_TOLERANCE = '0.05';
+    /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
     private const int MIN_BARCODE_DIGITS = 12;
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
 
@@ -352,12 +354,18 @@ class CustomerPoParser
      */
     private function readWholeTable(string $text, ParsedCustomerPo $byColumns, ?string $notes): ParsedCustomerPo
     {
-        $read = $this->parseDocument(
-            $text,
-            $notes,
-            $byColumns->format,
-            $this->readLong(...)
-        );
+        try {
+            $read = $this->parseDocument(
+                $text,
+                $notes,
+                $byColumns->format,
+                $this->readLong(...)
+            );
+        } catch (Throwable $e) {
+            report($e);
+
+            return $byColumns;
+        }
 
         if (! $read->isParsed()) {
             return $byColumns;
@@ -376,7 +384,7 @@ class CustomerPoParser
     }
 
     /**
-     * What shows the model skipped or misread a line: the barcodes in the file, the PO's total, and each line's sum.
+     * What shows a line was skipped or misread. With no total, only a barcode on every line proves none was skipped.
      *
      * @return list<string>
      */
@@ -384,25 +392,23 @@ class CustomerPoParser
     {
         $problems = $this->mapWarnings(
             $po->lines,
-            ['upc' => 'UPC', 'unit_price' => 'unit price', 'line_total' => 'line total']
+            ['upc' => 'UPC', 'unit_price' => 'unit price', 'line_total' => 'line total'],
+            totalsPassRate: 1.0
         );
 
-        $rowsWithBarcode = count(array_filter(
-            preg_split('/\R/', $text) ?: [],
-            fn (string $row): bool => array_any(
-                preg_split('/[\t,;|]/', $row) ?: [],
-                fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
-            ),
-        ));
+        [$barcodeRows, $unread] = $this->barcodeRows($po->lines, $text);
 
-        if (count($po->lines) < $rowsWithBarcode) {
-            $problems[] = "The file has {$rowsWithBarcode} rows with a barcode, but only "
-                . count($po->lines) . ' lines were read.';
+        if ($unread > 0) {
+            $problems[] = "The file has {$barcodeRows} rows with a barcode, but {$unread} of them were not read.";
         }
 
         $totals = array_column($po->lines, 'lineTotal');
 
         if ($po->statedTotal === null || in_array(null, $totals, true)) {
+            if ($barcodeRows !== count($po->lines)) {
+                $problems[] = 'Nothing shows that every line was read: there is no total to compare the lines with.';
+            }
+
             return $problems;
         }
 
@@ -413,6 +419,47 @@ class CustomerPoParser
         }
 
         return $problems;
+    }
+
+    /**
+     * @param list<ParsedCustomerPoLine> $lines
+     * @return array{0: int, 1: int} the file's rows with a barcode, and how many of them no line was read from
+     */
+    private function barcodeRows(array $lines, string $text): array
+    {
+        $read = [];
+
+        foreach ($lines as $line) {
+            foreach (array_unique(array_filter([$line->upc, $line->sku, $line->customerCode])) as $code) {
+                $read[$code] = ($read[$code] ?? 0) + 1;
+            }
+        }
+
+        $rows = 0;
+        $unread = 0;
+
+        foreach (preg_split('/\R/', $text) ?: [] as $row) {
+            $cells = array_map(fn (string $cell): string => trim($cell, ' "\'='), preg_split('/[\t,;|]/', $row) ?: []);
+            $barcodes = array_filter(
+                $cells,
+                fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
+            );
+
+            if ($barcodes === []) {
+                continue;
+            }
+
+            $rows++;
+            $found = array_find($barcodes, fn (string $barcode): bool => ($read[$barcode] ?? 0) > 0);
+
+            if ($found === null) {
+                $unread++;
+            } else {
+                $read[$found]--;
+            }
+        }
+
+        return [$rows, $unread];
     }
 
     /**
@@ -461,7 +508,11 @@ class CustomerPoParser
 
         foreach ($this->chunks($text) as $index => $chunk) {
             $answer = $reader($this->documentPrompt($chunk, $index === 0 ? $notes : null));
-            $total = $answer['po_total'] ?? $total;
+
+            // A later chunk may report a page subtotal: the document's total is the largest one.
+            if (is_numeric($answer['po_total'] ?? null)) {
+                $total = max((float) $answer['po_total'], $total ?? 0.0);
+            }
 
             if ($index === 0) {
                 $header = $answer;
@@ -636,7 +687,7 @@ class CustomerPoParser
      * @param array<string, string> $mapping
      * @return list<string>
      */
-    private function mapWarnings(array $lines, array $mapping): array
+    private function mapWarnings(array $lines, array $mapping, float $totalsPassRate = self::CHECK_PASS_RATE): array
     {
         $warnings = [];
 
@@ -653,9 +704,9 @@ class CustomerPoParser
                 && $line->lineTotal !== null,
         ));
 
-        if ($priced !== [] && $this->rate($priced, $this->totalAddsUp(...)) < self::CHECK_PASS_RATE) {
-            $warnings[] = "Quantity × \"{$mapping['unit_price']}\" does not give "
-                . "\"{$mapping['line_total']}\" on most lines: the quantity or price column may be the wrong one.";
+        if ($priced !== [] && $this->rate($priced, $this->totalAddsUp(...)) < $totalsPassRate) {
+            $warnings[] = "Quantity × \"{$mapping['unit_price']}\" does not give \"{$mapping['line_total']}\" "
+                . 'on every line: the quantity or price may have been read from the wrong place.';
         }
 
         return $warnings;

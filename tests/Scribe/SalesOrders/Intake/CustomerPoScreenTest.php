@@ -10,6 +10,7 @@ use Illuminate\Testing\TestResponse;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Inventory\Products\Factories\ProductFactory;
 use Kanvas\Inventory\Variants\Factories\VariantFactory;
+use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Souk\Orders\Models\Order;
@@ -505,6 +506,53 @@ class CustomerPoScreenTest extends TestCase
         $this->asSeller('mutation ($id: ID!) { cancelScribeSalesOrder(id: $id) { id } }', $id)->assertSuccessful();
         $this->asSeller(self::ADJUST, [...$id, 'operations' => $quantity(6)])
             ->assertGraphQLErrorMessage('Only a customer PO still being reviewed can be changed this way.');
+    }
+
+    public function testStockIsCountedAcrossEveryLineOfAProduct(): void
+    {
+        $black = $this->variant('4511338002490', stock: 10);
+        $this->clientPrices([$black->barcode => 2.90]);
+        $line = ['upc' => $black->barcode, 'quantity' => 6, 'quantity_unit' => 'units', 'unit_price' => 2.90];
+        $salesOrder = $this->submit([$line, $line]);
+        $stockAfter = fn (array $operation): array => array_column(
+            $this->asSeller(self::ADJUST, ['id' => $salesOrder->getId(), 'operations' => [$operation]])
+                ->assertSuccessful()
+                ->json('data.adjustScribeCustomerPoLines.differences'),
+            null,
+            'key'
+        )['line_2_stock'];
+        $quantity = static fn (int $line, float $to): array => ['op' => 'UPDATE', 'line' => $line, 'quantity' => $to];
+
+        $stillShort = $stockAfter($quantity(2, 5));
+        $this->assertSame('4 of 5 each in stock', $stillShort['quote_value']);
+        $this->assertNull($stillShort['resolution']);
+
+        $this->assertStringStartsWith('In stock after a change by ', $stockAfter($quantity(1, 2))['resolution']);
+
+        $shortAgain = $stockAfter($quantity(1, 9));
+        $this->assertSame('1 of 5 each in stock', $shortAgain['quote_value']);
+        $this->assertNull($shortAgain['resolution']);
+
+        new ResolveSalesOrderDifferencesAction($salesOrder->refresh(), ['line_2_stock'], 'go on')->execute();
+
+        $this->assertStringStartsWith('go on', $stockAfter($quantity(2, 5))['resolution']);
+        $this->assertStringStartsWith('go on', $stockAfter(['op' => 'REMOVE', 'line' => 1])['resolution']);
+    }
+
+    public function testASettledLineSharesTheStockOfTheProductAlreadyOnThePo(): void
+    {
+        $black = $this->variant('4511338002490', stock: 10);
+        $this->clientPrices([$black->barcode => 2.90]);
+        $salesOrder = $this->submit([
+            ['upc' => $black->barcode, 'quantity' => 6, 'quantity_unit' => 'units', 'unit_price' => 2.90],
+            ['description' => 'The same marker again', 'quantity' => 6, 'quantity_unit' => 'units'],
+        ]);
+
+        $this->asSeller(self::RESOLVE, ['id' => $salesOrder->getId(), 'line' => 2, 'variant' => $black->getId()])
+            ->assertSuccessful();
+
+        $differences = array_column($salesOrder->refresh()->differences(), null, 'key');
+        $this->assertSame('4 of 6 each in stock', $differences['line_2_stock']['quote_value']);
     }
 
     /**

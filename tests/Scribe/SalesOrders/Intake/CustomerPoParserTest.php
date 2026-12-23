@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Scribe\SalesOrders\Intake;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\FilesystemMapper;
@@ -17,6 +18,7 @@ use Kanvas\Users\Models\Users;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use RuntimeException;
 use Tests\Connectors\Traits\HasThrowawayCompany;
 use Tests\TestCase;
 use Tests\Traits\BuildsDocumentFixtures;
@@ -351,7 +353,88 @@ CSV));
         $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
-        $this->assertStringContainsString('2 rows with a barcode', $po->warnings[0]);
+        $this->assertStringContainsString('2 rows with a barcode, but 1 of them', $po->warnings[0]);
+    }
+
+    public function testAWholeReadingThatRepeatsOneLineInPlaceOfAnotherWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][1]['upc'] = $reading['lines'][0]['upc'];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', $po->warnings[0]);
+    }
+
+    public function testAWholeReadingWithOneMisreadQuantityWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][0]['quantity'] = 4;
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+    }
+
+    public function testAWholeReadingWithNoTotalIsKeptOnlyWhenEveryLineIsABarcodeRow(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        unset($reading['po_total']);
+        $extra = $reading;
+        $extra['lines'][] = ['description' => 'No barcode', 'quantity' => 1, 'unit_price' => 1.0, 'line_total' => 1.0];
+        StructuredRead::fake([$reading, $extra]);
+
+        $proven = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+        $unproven = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $proven->status, implode(' ', $proven->warnings));
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $unproven->status);
+    }
+
+    public function testQuotedBarcodesInACsvStillCountAsRows(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c"' . "\n" . '"4511338002483","3","2.89"' . "\n" . '"4511338002506","0","3.14"' . "\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testAFailedWholeReadingKeepsThePoWaiting(): void
+    {
+        Exceptions::fake();
+        $this->fakeColumnMap([]);
+        StructuredRead::fake(fn (): never => throw new RuntimeException('The answer was cut off.'));
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        Exceptions::assertReported(RuntimeException::class);
+    }
+
+    public function testALaterPageSubtotalDoesNotReplaceTheTotal(): void
+    {
+        $line = ['upc' => '4511338002483', 'quantity' => 1, 'unit_price' => 1.0, 'line_total' => 1.0];
+        CustomerPoDocumentAgent::fake([
+            ['po_total' => 500.0, 'lines' => [$line]],
+            ['po_total' => 40.0, 'lines' => [$line]],
+        ]);
+
+        $po = $this->parser()->parseText(str_repeat("item row\n", 2000));
+
+        $this->assertSame(500.0, $po->statedTotal);
     }
 
     /**
