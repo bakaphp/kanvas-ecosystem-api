@@ -37,6 +37,7 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\WorkflowAction;
 use LogicException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
 use Tests\Communication\Fixtures\FakeInbound;
 use Tests\Communication\Fixtures\FakeTransport;
@@ -54,7 +55,7 @@ final class ReceiveMessageActionTest extends TestCase
     use DatabaseTransactions;
     use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'workflow', 'crm', 'social', 'intelligence'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'workflow', 'crm', 'social', 'intelligence'];
 
     private ReceiverWebhook $receiver;
 
@@ -362,6 +363,52 @@ final class ReceiveMessageActionTest extends TestCase
             $this->assertSame($textConversation->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
             $this->assertSame('email', $entity->get(LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value));
         }
+    }
+
+    /**
+     * Their message makes the lead's channel the person's conversation: the lead gets its own back,
+     * once, however many times the two sides write.
+     */
+    #[TestWith([ChannelTypeEnum::SMS, '+18095550760', 'twilio-8095550760'])]
+    #[TestWith([ChannelTypeEnum::EMAIL, 'buyer60@example.com', 'email-buyer60-at-example-dot-com'])]
+    public function testAReplyLeavesTheLeadAChannelOfItsOwnSelected(
+        ChannelTypeEnum $medium,
+        string $from,
+        string $slug
+    ): void {
+        $write = fn (string $id): array => $this->receive(new InboundMessage(
+            provider: 'fake',
+            channel: $medium,
+            inboundIdentity: $medium === ChannelTypeEnum::SMS ? '+18095550700' : 'inbox@example.com',
+            from: $from,
+            providerMessageId: $id,
+            conversationSlug: $slug,
+            messageVerb: 'fake-' . $medium->value,
+            messageSlug: 'fake-' . $id,
+            text: 'Is it still available?',
+            raw: ['id' => $id]
+        ));
+        $first = $write('r-1');
+        $lead = Message::query()->findOrFail($first['message_id'])->entity(Lead::class);
+        $conversation = Channel::query()->findOrFail($first['channel_id']);
+        $own = $lead->socialChannels()->where('slug', $slug)->sole();
+
+        foreach (['r-2', 'r-3'] as $id) {
+            $this->fileInConversation($own, $lead, 'fake-reply', ['content' => 'Yes', 'from_me' => true]);
+
+            $this->assertSame($conversation->getId(), $write($id)['channel_id'], 'the conversation is still one');
+        }
+
+        $this->assertSame(People::class, $conversation->fresh()->entity_namespace);
+        $this->assertSame($own->uuid, $lead->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertSame(
+            2,
+            Channel::query()
+                ->fromApp($this->currentApp())
+                ->fromCompany($this->currentCompany())
+                ->where('slug', $slug)
+                ->count()
+        );
     }
 
     public function testAStopWordThatCouldMeanSomethingElseIsFlaggedForReview(): void

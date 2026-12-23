@@ -18,6 +18,7 @@ use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Models\Channel;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\TestCase;
 
 final class ChannelPreferenceServiceTest extends TestCase
@@ -119,6 +120,38 @@ final class ChannelPreferenceServiceTest extends TestCase
             ->rememberChannelUsed($this->conversation('twilio-8095550124', owner: $person));
 
         $this->assertSame($visible->uuid, $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+    }
+
+    public function testALeadThatLostItsSmsChannelToThePersonGetsOneAndItIsSelected(): void
+    {
+        $person = $this->person();
+        $lead = $this->leadOf($person);
+        $email = $this->conversation('email-buyer-at-example-dot-com', owner: $lead);
+        $sms = $this->conversation('twilio-8095550126', owner: $lead);
+        new ChannelPreferenceService($lead)->rememberChannelUsed($email);
+        $sms->forceFill(['entity_namespace' => People::class, 'entity_id' => (string) $person->getId()])->saveOrFail();
+
+        new ChannelPreferenceService($person, $lead)->rememberChannelUsed($sms, 'sms');
+
+        $own = $lead->socialChannels()->where('slug', $sms->slug)->sole();
+        $this->assertNotSame($sms->uuid, $own->uuid);
+        $this->assertSame($own->uuid, $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertSame($sms->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+    }
+
+    #[TestWith([['is_public' => 0]])]
+    #[TestWith([['is_deleted' => 1]])]
+    public function testAChannelStaffHidOrRemovedIsNotOpenedAgain(array $attributes): void
+    {
+        $person = $this->person();
+        $lead = $this->leadOf($person);
+        $this->conversation('twilio-8095550127', owner: $lead)->forceFill($attributes)->saveOrFail();
+
+        new ChannelPreferenceService($person, $lead)
+            ->rememberChannelUsed($this->conversation('twilio-8095550127', owner: $person));
+
+        $this->assertNull($lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+        $this->assertSame(1, Channel::query()->where('entity_id', (string) $lead->getId())->where('slug', 'twilio-8095550127')->count());
     }
 
     public function testALeadWithoutAChannelOfTheMediumKeepsThePreferenceItHad(): void

@@ -16,6 +16,7 @@ use Kanvas\Guild\Customers\Actions\Communication\CreatePeopleConversationMessage
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Repositories\LeadsRepository;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Override;
@@ -25,15 +26,21 @@ class PeopleMessageMutation
     use RecordsEntityNotes;
     use ResolvesActingContext;
 
+    /**
+     * Linked to the lead being worked as well, because a CRM files notes on leads only. Never to a closed
+     * one: a push to it can change its status.
+     */
     public function addToNotesChannel(mixed $root, array $request): Message
     {
         $user = auth()->user();
         $input = $request['input'];
+        $people = $this->peopleFor((int) $input['people_id'], $user);
 
         return $this->postNoteToEntityChannel(
-            $this->peopleFor((int) $input['people_id'], $user),
+            $people,
             $input,
-            $user
+            $user,
+            LeadsRepository::getPeopleActiveLead($people)
         );
     }
 

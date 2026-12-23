@@ -11,8 +11,12 @@ use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
 use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
+use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
+use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
@@ -132,6 +136,23 @@ final class PeopleNotesChannelTest extends TestCase
         $this->assertTrue(
             $people->notes->messages()->where('messages.id', $messageId)->exists()
         );
+    }
+
+    public function testNoteIsLinkedToThePersonsActiveLead(): void
+    {
+        $people = $this->seedPeople();
+        $active = $this->seedLead($people, 'Active');
+        $this->seedLead($people, 'Lost');
+
+        $this->assertSame($active->getId(), $this->postNote($people)->entity(Lead::class)?->getId());
+    }
+
+    public function testNoteIsNotLinkedToAClosedLead(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedLead($people, 'Sold');
+
+        $this->assertNull($this->postNote($people)->entity(Lead::class));
     }
 
     public function testMutationRejectsAChannelBelongingToSomeoneElse(): void
@@ -345,6 +366,36 @@ final class PeopleNotesChannelTest extends TestCase
             $channel->users()->where('users.id', $recordOwner->getId())->exists(),
             'the record owner must not be attached just for having created the person'
         );
+    }
+
+    private function postNote(People $people): Message
+    {
+        $messageId = $this->graphQL(self::ADD_MESSAGE_MUTATION, [
+            'input' => [
+                'people_id' => (string) $people->getId(),
+                'message_verb' => LeadMessageTypeEnum::NOTES->value,
+                'message' => ['content' => 'Wants the blue one'],
+            ],
+        ])->assertSuccessful()->assertGraphQLErrorFree()->json('data.addMessageToPeopleChannel.id');
+
+        return Message::getById((int) $messageId, app(Apps::class));
+    }
+
+    private function seedLead(People $people, string $statusName): Lead
+    {
+        $status = LeadStatus::create([
+            'apps_id' => $people->apps_id,
+            'companies_id' => $people->companies_id,
+            'name' => $statusName,
+            'is_default' => 0,
+        ]);
+
+        return Lead::factory()
+            ->withUserId($people->users_id)
+            ->withAppId($people->apps_id)
+            ->withCompanyId($people->companies_id)
+            ->withPeopleId($people->getId())
+            ->create(['leads_status_id' => $status->getId()]);
     }
 
     private function seedPeople(): People
