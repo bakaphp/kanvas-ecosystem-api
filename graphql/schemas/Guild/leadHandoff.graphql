@@ -97,7 +97,8 @@ type LeadHandoff {
 }
 
 extend type Query @guard {
-    leadHandoffs(
+    "The handoff records with their stage, deadline and people. The dashboard counts are leadHandoffs."
+    leadHandoffRecords(
         where: _ @whereConditions(columns: ["id", "uuid", "leads_id", "handoff_type", "need", "urgency", "need_met", "resolution_timing", "handoff_pipeline_stage_id"])
         open: Boolean @scope(name: "isOpenIs")
         overdue: Boolean @scope(name: "isOverdueIs")
