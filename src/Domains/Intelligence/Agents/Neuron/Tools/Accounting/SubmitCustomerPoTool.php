@@ -294,7 +294,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 . ($open !== []
                     ? 'Settle each open difference before confirming: resolve_customer_po_line for a line the '
                         . 'catalog could not match or read, resolve_po_difference for a price or quantity the person '
-                        . 'clarified.'
+                        . 'clarified. If lines are short of stock, tell the person which and ask whether to go on.'
                     : 'Nothing is open: confirm it with confirm_customer_order when the person says so.')
         );
     }
