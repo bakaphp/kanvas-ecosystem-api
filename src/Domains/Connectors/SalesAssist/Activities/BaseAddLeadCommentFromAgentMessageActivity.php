@@ -7,7 +7,6 @@ namespace Kanvas\Connectors\SalesAssist\Activities;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\MessageLeadService;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -53,26 +52,16 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
     }
 
     /**
-     * Whether a note typed on a person only goes to a lead still being worked. Override to true for
-     * connectors whose note push can close the lead it lands on (e.g., Elead).
-     */
-    protected function personNoteNeedsActiveLead(): bool
-    {
-        return false;
-    }
-
-    /**
      * Build the formatted note with agent/customer prefix and channel info.
      *
-     * A `notes` message, or anything a rep types on a person's Notes channel whatever its verb, is
-     * never the customer's, so it carries its author whatever `from_me` says.
+     * A `notes` message is what a rep types on a lead or on a person: the customer never writes
+     * one, so it carries its author whatever `from_me` says.
      */
     protected function buildFormattedNote(Message $message, string $note, bool $fromAgent): string
     {
         $verb = $message->messageType?->verb;
         $isNote = strtolower((string) $verb) === 'note';
-        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value
-            || new MessageLeadService($message)->personNotesChannel() !== null;
+        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value;
         $fromWho = match (true) {
             $isNote => 'Agent Note',
             $fromAgent || $isRepNote => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') '
@@ -110,12 +99,8 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
      * Append the AI chat link to the note.
      * Can be overridden for connector-specific formatting.
      */
-    protected function appendAiChatLink(
-        string $note,
-        ?string $aiChatLink,
-        Apps $app,
-        bool $fromAgent
-    ): string {
+    protected function appendAiChatLink(string $note, ?string $aiChatLink, Apps $app, bool $fromAgent): string
+    {
         if ($aiChatLink === null) {
             return $note;
         }
@@ -149,7 +134,7 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
             integration: $this->getIntegration(),
             additionalParams: $params,
             integrationOperation: function (Message $message, Apps $app, mixed $integrationCompany, array $additionalParams): array {
-                $lead = new MessageLeadService($message)->lead($this->personNoteNeedsActiveLead());
+                $lead = $message->entity(Lead::class);
 
                 if (! $lead instanceof Lead) {
                     return $this->failWorkflow([

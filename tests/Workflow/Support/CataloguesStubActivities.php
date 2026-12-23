@@ -7,7 +7,6 @@ namespace Tests\Workflow\Support;
 use Kanvas\Workflow\Rules\Enums\ActionKindEnum;
 use Kanvas\Workflow\Rules\Models\Action;
 use Tests\Intelligence\Agents\Tools\Support\RecordingWorkflowActivity;
-use Tests\Stubs\Workflow\MessageChannelsRecordingActivity;
 use Tests\Stubs\Workflow\RecordingActivity;
 
 /**
@@ -22,7 +21,6 @@ trait CataloguesStubActivities
         RecordingPullActivity::class => 'Test Recording Pull',
         RecordingActivity::class => 'Test Recording',
         RecordingWorkflowActivity::class => 'Test Recording Workflow',
-        MessageChannelsRecordingActivity::class => 'Test Message Channels Recording',
     ];
 
     private static bool $stubActivitiesCatalogued = false;

@@ -21,16 +21,6 @@ use Override;
 #[WorkflowAction]
 class AddLeadCommentFromAgentMessageActivity extends BaseAddLeadCommentFromAgentMessageActivity
 {
-    /**
-     * An opportunity Elead reports as inactive or missing is closed here, so a note on the person
-     * must not reach for a lead nobody picked.
-     */
-    #[Override]
-    protected function personNoteNeedsActiveLead(): bool
-    {
-        return true;
-    }
-
     #[Override]
     protected function getIntegration(): IntegrationsEnum
     {

@@ -23,7 +23,6 @@ use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Services\MessageLeadService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
@@ -57,7 +56,7 @@ class PushLeadNotesActivity extends KanvasActivity
             ];
         }
 
-        $lead = new MessageLeadService($message)->lead();
+        $lead = $message->entity(Lead::class);
 
         if (! $lead instanceof Lead) {
             return $this->failWorkflow([
