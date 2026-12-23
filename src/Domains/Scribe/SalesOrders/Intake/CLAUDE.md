@@ -297,6 +297,12 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   - else one the model proposes, saved only when the GTINs check and the totals add up.
 
   Never add a per-customer parser.
+
+  In a workbook the PO is the first sheet with item lines (up to five are tried), and what sits on the sheets
+  before it is read with its header. Later sheets with the same column titles continue it, and an exact copy is
+  ignored; one with other columns is left out, with a warning. The PO waits for a person when a later sheet
+  repeats only some of its products, when an earlier sheet looks like a table that could not be read, or when a
+  sheet was not read completely (the row budget, or a cell that fails to render).
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

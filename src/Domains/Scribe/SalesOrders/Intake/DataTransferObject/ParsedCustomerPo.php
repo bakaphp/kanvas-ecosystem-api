@@ -82,6 +82,18 @@ final readonly class ParsedCustomerPo
     }
 
     /**
+     * @param list<string> $warnings
+     */
+    public function withWarnings(array $warnings, ?CustomerPoParseStatusEnum $status = null): self
+    {
+        return new self(...[
+            ...get_object_vars($this),
+            'warnings' => [...$this->warnings, ...$warnings],
+            'status' => $status ?? $this->status,
+        ]);
+    }
+
+    /**
      * @return list<ParsedCustomerPoLine>
      */
     public function readableLines(): array
