@@ -571,6 +571,66 @@ class CustomerPoScreenTest extends TestCase
         }
     }
 
+    public function testABatchKeepsTheStockAnswerTheFinalLinesStillSupport(): void
+    {
+        $black = $this->variant('4511338002490', stock: 10);
+        $this->clientPrices([$black->barcode => 2.90]);
+        $line = static fn (int $quantity): array => [
+            'upc' => $black->barcode,
+            'quantity' => $quantity,
+            'quantity_unit' => 'units',
+            'unit_price' => 2.90,
+        ];
+        $salesOrder = $this->submit([$line(3), $line(3), $line(6)]);
+        new ResolveSalesOrderDifferencesAction($salesOrder, ['line_3_stock'], 'go on')->execute();
+
+        $differences = array_column(
+            $this->asSeller(self::ADJUST, ['id' => $salesOrder->getId(), 'operations' => [
+                ['op' => 'UPDATE', 'line' => 1, 'quantity' => 4],
+                ['op' => 'UPDATE', 'line' => 2, 'quantity' => 2],
+            ]])->assertSuccessful()->json('data.adjustScribeCustomerPoLines.differences'),
+            null,
+            'key'
+        );
+
+        $this->assertStringStartsWith('go on', $differences['line_3_stock']['resolution']);
+    }
+
+    public function testAnAnswerToAShortageDoesNotOutliveWhatWasChecked(): void
+    {
+        $black = $this->variant('4511338002490', stock: 5);
+        $this->clientPrices([$black->barcode => 2.90]);
+        $salesOrder = $this->submit([
+            ['upc' => $black->barcode, 'quantity' => 6, 'quantity_unit' => 'units', 'unit_price' => 2.90],
+        ]);
+        $resolutionAt = fn (int $quantity): ?string => array_column(
+            $this->asSeller(self::ADJUST, ['id' => $salesOrder->getId(), 'operations' => [
+                ['op' => 'UPDATE', 'line' => 1, 'quantity' => $quantity],
+            ]])->assertSuccessful()->json('data.adjustScribeCustomerPoLines.differences'),
+            null,
+            'key'
+        )['line_1_stock']['resolution'];
+        $answer = static fn () => new ResolveSalesOrderDifferencesAction(
+            $salesOrder->refresh(),
+            ['line_1_stock'],
+            'go on'
+        )->execute();
+
+        $answer();
+        $this->assertStringStartsWith('go on', $resolutionAt(5));
+        $this->assertNull($resolutionAt(6), 'The same shortage is back after stock covered the line.');
+        $this->assertStringStartsWith('In stock after a change by ', $resolutionAt(5));
+        $this->assertNull($resolutionAt(6));
+
+        $answer();
+        $review = $salesOrder->refresh()->review;
+        $review['differences'][0]['checked'][2]++;
+        $salesOrder->review = $review;
+        $salesOrder->saveOrFail();
+
+        $this->assertNull($resolutionAt(6), 'Checked in another warehouse than the one holding the line now.');
+    }
+
     public function testAShortageIsAskedAgainOnAnyChangeAndClosedWhenStockArrives(): void
     {
         $black = $this->variant('4511338002490', stock: 0);

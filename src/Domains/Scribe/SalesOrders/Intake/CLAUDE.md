@@ -145,7 +145,8 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
 - a quantity the default warehouse does not hold (`line_N_stock`): the person answers to go on, or changes or
   removes the line. Nothing is sent to the customer. `resolve_po_difference` takes several keys separated by
   commas, one answer for the differences named and no other. A blanket answer with no keys leaves stock
-  differences open.
+  differences open. An answer holds only for the quantity, stock and warehouse it was given on, and a shortage
+  that comes back after stock arrived is asked again.
 
 The stored shape is the one a PO checked against its quote uses (`po_value` / `quote_value`), but there is no
 quote here: the other side is our catalog and the client's prices. Anything that shows these to a person or an
@@ -309,9 +310,10 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   (`StructuredRead`), the company's or the app's picked PO reader when there is one. The reading is kept only
   when it agrees with the file: every row with a barcode became a line whose quantity, unit price and total are
   printed on that row, quantity × price gives the total, a price or a total printed on one line is printed on
-  all (a total never without its price), the lines add up to the total printed in the file, and the buyer's
-  email and name are in it. With no printed total, every line has to be a barcode row of a sheet read to its
-  end. Otherwise the PO waits for a person, saying which check failed.
+  all (a total never without its price), the lines add up to the PO's total, and the PO number and the buyer's
+  email and name are in the file. The total counts only on a row that says "total" and is no line's row; without
+  one, every line has to be a barcode row of a sheet read to its end. Otherwise the PO waits for a person,
+  saying which check failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

@@ -38,6 +38,9 @@ class AdjustCustomerPoLinesAction
 
     private int $nextPosition;
 
+    /** @var array<int, Variants> products whose stock the batch touched */
+    private array $restock = [];
+
     /**
      * @param list<CustomerPoLineChange> $changes
      */
@@ -57,6 +60,7 @@ class AdjustCustomerPoLinesAction
             $order = $this->salesOrder;
             $this->assertInReview($order);
             $this->nextPosition = $this->firstUnusedPosition($order);
+            $this->restock = [];
 
             $applied = array_map(
                 fn (CustomerPoLineChange $change): array => match ($change->operation) {
@@ -66,6 +70,11 @@ class AdjustCustomerPoLinesAction
                 },
                 $this->changes
             );
+
+            // Once, on the final lines: a state between two changes must not replace an answer already given.
+            foreach ($this->restock as $variant) {
+                $this->followStock($order, $variant, $this->user);
+            }
 
             if (! $order->lines()->exists()) {
                 throw new ValidationException('A PO needs at least one line: cancel the order instead.');
@@ -167,7 +176,7 @@ class AdjustCustomerPoLinesAction
         }
 
         $this->openNewDifferences($order, $matched);
-        $this->followStock($order, $variant, $this->user);
+        $this->restock[$variant->getId()] = $variant;
 
         return $this->entry(
             $change,
@@ -195,7 +204,7 @@ class AdjustCustomerPoLinesAction
         $this->closeDifferences($order, $open, 'Removed by ' . $this->user->nameOrEmail());
 
         if ($variant !== null) {
-            $this->followStock($order, $variant, $this->user);
+            $this->restock[$variant->getId()] = $variant;
         }
 
         return [

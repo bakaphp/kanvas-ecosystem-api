@@ -240,7 +240,7 @@ trait ChangesCustomerPoLines
             );
 
             // Loose on purpose: the review is JSON, so a stored 5.0 reads back as 5.
-            if ($fresh === null || ($stored['quantities'] ?? null) != $fresh['quantities']) {
+            if ($fresh === null || ($stored['checked'] ?? null) != $fresh['checked']) {
                 $this->followDifference(
                     $order,
                     $key,
@@ -290,8 +290,14 @@ trait ChangesCustomerPoLines
         if ($fresh !== null) {
             $differences[$index === false ? count($differences) : $index] = $fresh;
             $order->review = [...$review, 'differences' => $differences];
-        } elseif ($index !== false && ($differences[$index]['resolution'] ?? null) === null) {
-            $this->closeDifferences($order, [$key], $closedAs);
+        } elseif ($index !== false) {
+            // What was checked is forgotten, so the same shortage coming back is asked again.
+            unset($differences[$index]['checked']);
+            $order->review = [...$review, 'differences' => $differences];
+
+            if (($differences[$index]['resolution'] ?? null) === null) {
+                $this->closeDifferences($order, [$key], $closedAs);
+            }
         }
     }
 

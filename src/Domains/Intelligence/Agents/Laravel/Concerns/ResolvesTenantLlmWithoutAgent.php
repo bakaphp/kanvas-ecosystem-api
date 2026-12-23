@@ -78,14 +78,25 @@ trait ResolvesTenantLlmWithoutAgent
             ?? $this->defaultModel();
     }
 
-    /** The LLM config the company or the app picked for this task, null when neither did. */
+    /** The config picked for this task, with only the credentials it sets itself, as promptWithConfig() sends it. */
     public function pickedLlm(): ?KanvasLlm
     {
         $selected = $this->agentRecord === null ? $this->selectedLlmConfig() : null;
 
-        return $selected !== null && $this->app !== null
-            ? AgentProviderService::llmForConfig($selected, $this->app, $selected->model ?? $this->taskModel())
-            : null;
+        if ($selected === null || $this->app === null) {
+            return null;
+        }
+
+        $model = $selected->model ?? $this->taskModel();
+        $own = $this->ownCredentials($selected);
+
+        return new KanvasLlm(
+            name: $selected->providerEnum(),
+            model: AgentProviderService::llmForConfig($selected, $this->app, $model)->model,
+            key: $own['key'] ?? null,
+            baseUri: $own['url'] ?? null,
+            region: $own['region'] ?? null,
+        );
     }
 
     private function taskModel(): string

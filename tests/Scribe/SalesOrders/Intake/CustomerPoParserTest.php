@@ -13,12 +13,14 @@ use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
 use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
 use Kanvas\Users\Models\Users;
+use Laravel\Ai\AiManager;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -39,7 +41,7 @@ class CustomerPoParserTest extends TestCase
     use BuildsDocumentFixtures;
     use HasThrowawayCompany;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence'];
 
     private const array PO_3848_MAP = [
         'upc' => 'UPC',
@@ -536,26 +538,96 @@ CSV));
         $this->assertStringContainsString('no total to compare', implode(' ', $po->warnings));
     }
 
-    public function testABuyerEmailThatIsNotInTheFileWaitsForAPerson(): void
+    #[TestWith(['po_number', 'PO-999888', 'PO number'])]
+    #[TestWith(['buyer_email', 'someone@elsewhere.test', 'buyer email'])]
+    #[TestWith(['buyer_name', 'Nobody Printed Ltd', 'buyer name'])]
+    public function testAHeaderValueThatIsNotInTheFileWaitsForAPerson(string $field, string $value, string $name): void
     {
         $this->fakeColumnMap([]);
-        StructuredRead::fake([$this->reading(total: 27.51) + ['buyer_email' => 'someone@elsewhere.test']]);
+        StructuredRead::fake([[...$this->reading(total: 27.51), $field => $value]]);
 
         $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
-        $this->assertStringContainsString('is not in the file', implode(' ', $po->warnings));
+        $this->assertStringContainsString("The {$name} read", implode(' ', $po->warnings));
     }
 
-    public function testABuyerNameThatIsNotInTheFileWaitsForAPerson(): void
+    #[TestWith([1, false])]
+    #[TestWith([2, true])]
+    public function testALineAmountIsNotTakenForThePoTotal(int $linesRead, bool $accepted): void
     {
         $this->fakeColumnMap([]);
-        StructuredRead::fake([$this->reading(total: 27.51) + ['buyer_name' => 'Nobody Printed Ltd']]);
+        $lines = [
+            ['description' => 'Widget', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67],
+            ['description' => 'Gadget', 'quantity' => 6, 'unit_price' => 3.14, 'line_total' => 18.84],
+        ];
+        $total = $accepted ? 27.51 : 8.67;
+        StructuredRead::fake([['lines' => array_slice($lines, 0, $linesRead), 'po_total' => $total]]);
 
-        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            '"a","b","c","d"' . "\n" . '"Widget","3","2.89","8.67"' . "\n" . '"Gadget","6","3.14","18.84"'
+            . ($accepted ? "\n" . '"PO TOTAL","","","27.51"' : '')
+        ));
 
-        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
-        $this->assertStringContainsString('buyer name', implode(' ', $po->warnings));
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    #[TestWith([1, 2000.0, false])]
+    #[TestWith([1000, 2.0, true])]
+    public function testAGroupedNumberIsNeverReadAsOneOfItsPieces(int $quantity, float $price, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => $quantity, 'unit_price' => $price, 'line_total' => 2000.0],
+            ],
+            'po_total' => 2000.0,
+        ]]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            '"a","b","c","d"' . "\n" . '"4511338002483","1,000","2.00","2,000.00"' . "\n"
+            . '"PO TOTAL","","","2,000.00"'
+        ));
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    public function testAPickedReaderWithItsOwnUrlNeverGetsTheAppsKey(): void
+    {
+        $app = app(Apps::class);
+        $had = $app->get(ConfigurationEnum::AI_PROVIDER_KEY->value);
+        $config = AgentLlmConfig::factory()->create([
+            'apps_id' => $app->getId(),
+            'companies_id' => $this->seller->getId(),
+            'provider' => AgentLlmProviderEnum::OPENAI_LIKE->value,
+            'model' => 'local-model',
+            'api_key' => null,
+            'base_uri' => 'https://llm.tenant.test/v1',
+        ]);
+        $this->seller->set(CustomerPoConfigurationEnum::LLM_CONFIG->value, $config->getId());
+        $app->set(ConfigurationEnum::AI_PROVIDER_KEY->value, 'app-key');
+
+        try {
+            $agent = new CustomerPoDocumentAgent();
+            $agent->setConfigurationWithoutAgent($app, $this->seller);
+            $built = app(AiManager::class)->getInstanceConfig($agent->pickedLlm()->provider());
+
+            $this->assertSame('https://llm.tenant.test/v1', $built['url']);
+            $this->assertEmpty($built['key'] ?? null);
+        } finally {
+            $had === null
+                ? $app->del(ConfigurationEnum::AI_PROVIDER_KEY->value)
+                : $app->set(ConfigurationEnum::AI_PROVIDER_KEY->value, $had);
+            $this->seller->del(CustomerPoConfigurationEnum::LLM_CONFIG->value);
+        }
     }
 
     public function testASheetCutShortNeedsAPrintedTotal(): void
@@ -595,7 +667,7 @@ CSV));
     public function testARowWithTwoBarcodesLeavesTheOtherRowItsOnlyOne(): void
     {
         $this->fakeColumnMap([]);
-        $reading = $this->reading(total: 17.34);
+        $reading = [...$this->reading(total: 17.34), 'po_number' => null];
         $reading['lines'][1] = ['upc' => '4511338002506', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67];
         StructuredRead::fake([$reading]);
 

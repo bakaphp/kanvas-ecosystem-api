@@ -185,7 +185,7 @@ class CustomerPoReviewService
                     Number::withoutTrailingZeros($line->allocated) . ' of '
                         . Number::withoutTrailingZeros((float) $line->eaches) . ' each in stock',
                 ),
-                'quantities' => [(float) $line->eaches, (float) $line->allocated],
+                'checked' => [(float) $line->eaches, (float) $line->allocated, $line->warehouseId],
             ];
         }
 

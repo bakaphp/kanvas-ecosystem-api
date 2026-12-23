@@ -440,6 +440,7 @@ class CustomerPoParser
         $source = "{$text}\n{$notes}";
 
         $identity = array_filter([
+            'PO number' => $po->poNumber,
             'buyer email' => $po->buyerEmail,
             'buyer name' => $po->buyerName ?? $po->shipTo['name'] ?? null,
         ]);
@@ -450,20 +451,19 @@ class CustomerPoParser
             }
         }
 
-        $printedTotal = $po->statedTotal !== null && $this->isPrinted($po->statedTotal, $this->numbersIn($source));
+        $complete = $po->statedTotal !== null && ! in_array(null, $totals, true);
+        $proven = $complete && $this->isPrintedAsTotal($po->statedTotal, $text);
 
-        if (! $printedTotal || in_array(null, $totals, true)) {
-            if ($cut || $barcodeRows !== count($po->lines)) {
-                $problems[] = 'Nothing shows that every line was read: there is no total to compare the lines with.';
-            }
-
-            return $problems;
+        if (! $proven && ($cut || $barcodeRows !== count($po->lines))) {
+            $problems[] = 'Nothing shows that every line was read: there is no total to compare the lines with.';
         }
 
-        $sum = Money::sum(...$totals);
+        if ($complete) {
+            $sum = Money::sum(...$totals);
 
-        if ($sum->minus(Money::of($po->statedTotal))->abs()->isGreaterThan(self::TOTAL_TOLERANCE)) {
-            $problems[] = "The lines read add up to {$sum}, but the PO's total is {$po->statedTotal}.";
+            if ($sum->minus(Money::of($po->statedTotal))->abs()->isGreaterThan(self::TOTAL_TOLERANCE)) {
+                $problems[] = "The lines read add up to {$sum}, but the PO's total is {$po->statedTotal}.";
+            }
         }
 
         return $problems;
@@ -486,13 +486,7 @@ class CustomerPoParser
         $candidates = [];
 
         foreach (preg_split('/\R/', $text) ?: [] as $row) {
-            preg_match_all(self::CELL_PATTERN, $row, $found);
-            // A cell with an unpaired quote is a piece of a longer one, so what it holds is no cell of the row.
-            $whole = array_filter($found[0], static fn (string $cell): bool => substr_count($cell, '"') % 2 === 0);
-            $barcodes = array_filter(
-                array_map(fn (string $cell): string => trim($cell, ' "\'='), $whole),
-                fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
-            );
+            $barcodes = $this->barcodesIn($row);
 
             if ($barcodes !== []) {
                 $printed = $this->numbersIn($row);
@@ -520,15 +514,46 @@ class CustomerPoParser
         return [count($candidates), count($candidates) - count($rowOfLine)];
     }
 
-    /** @return list<float> every number of the text, with or without thousands separators */
-    private function numbersIn(string $text): array
+    /** @return list<string> the cells of the row that are a barcode */
+    private function barcodesIn(string $row): array
     {
-        preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?/', $text, $grouped);
-        preg_match_all('/\d*\.?\d+/', $text, $plain);
+        preg_match_all(self::CELL_PATTERN, $row, $found);
+        // A cell with an unpaired quote is a piece of a longer one, so what it holds is no cell of the row.
+        $whole = array_filter($found[0], static fn (string $cell): bool => substr_count($cell, '"') % 2 === 0);
 
-        return array_map(
-            static fn (string $number): float => (float) str_replace(',', '', $number),
-            [...$grouped[0], ...$plain[0]]
+        return array_values(array_filter(
+            array_map(static fn (string $cell): string => trim($cell, ' "\'='), $whole),
+            static fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
+        ));
+    }
+
+    /**
+     * A tab-separated row is split on tabs only, so "1,000" is a thousand there and never a 1.
+     *
+     * @return list<float>
+     */
+    private function numbersIn(string $row): array
+    {
+        if (str_contains($row, "\t")) {
+            $cells = explode("\t", $row);
+        } else {
+            preg_match_all(self::CELL_PATTERN, $row, $split);
+            $cells = $split[0];
+        }
+
+        preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+/', implode("\t", $cells), $found);
+
+        return array_map(static fn (string $number): float => (float) str_replace(',', '', $number), $found[0]);
+    }
+
+    /** A total is the PO's only on a row that says so: a line's own amount is not one. */
+    private function isPrintedAsTotal(float $total, string $text): bool
+    {
+        return array_any(
+            preg_split('/\R/', $text) ?: [],
+            fn (string $row): bool => Str::contains($row, 'total', ignoreCase: true)
+                && $this->barcodesIn($row) === []
+                && $this->isPrinted($total, $this->numbersIn($row))
         );
     }
 
