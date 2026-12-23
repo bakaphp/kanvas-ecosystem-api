@@ -107,6 +107,20 @@ final class ChannelPreferenceServiceTest extends TestCase
         $this->assertSame($otherNumber->uuid, $remembered(), 'the lead\'s first SMS channel');
     }
 
+    public function testAHiddenChannelIsNeverTheLeadsPreference(): void
+    {
+        $person = $this->person();
+        $lead = $this->leadOf($person);
+        $hidden = $this->conversation('twilio-8095550124', owner: $lead);
+        $hidden->forceFill(['is_public' => 0])->saveOrFail();
+        $visible = $this->conversation('twilio-8095550125', owner: $lead);
+
+        new ChannelPreferenceService($person, $lead)
+            ->rememberChannelUsed($this->conversation('twilio-8095550124', owner: $person));
+
+        $this->assertSame($visible->uuid, $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
+    }
+
     public function testALeadWithoutAChannelOfTheMediumKeepsThePreferenceItHad(): void
     {
         $person = $this->person();

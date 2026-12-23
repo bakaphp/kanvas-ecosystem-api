@@ -116,13 +116,7 @@ class CreateLeadMessageAction
         $channel->addMessage($message);
 
         if ($isFromMe === false) {
-            // A lost preference must not stop the message here: a STOP is only read below.
-            try {
-                new ChannelPreferenceService($lead)->rememberChannelUsed($channel, 'whatsapp');
-            } catch (Throwable $exception) {
-                report($exception);
-            }
-
+            $this->rememberWhatsApp($lead, $channel);
             new NotifyLeadStakeholdersService($lead)->onCustomerEngagement($message);
         }
 
@@ -275,7 +269,7 @@ class CreateLeadMessageAction
         $lead = $this->createLeadFromPeople($people);
 
         if (! $this->inbound->isFromMe) {
-            new ChannelPreferenceService($lead)->rememberMedium('whatsapp');
+            $this->rememberWhatsApp($lead);
             $lead->set(LeadsEnumsConfigurationEnum::IS_ENGAGEMENT->value, true);
 
             return [$lead, false];
@@ -295,6 +289,21 @@ class CreateLeadMessageAction
         }
 
         return [$lead, $status === 1];
+    }
+
+    /**
+     * A lost preference never stops the message: it is still to be filed, and a STOP in it read.
+     */
+    private function rememberWhatsApp(Lead $lead, ?Channel $channel = null): void
+    {
+        try {
+            $preference = new ChannelPreferenceService($lead);
+            $channel === null
+                ? $preference->rememberMedium('whatsapp')
+                : $preference->rememberChannelUsed($channel, 'whatsapp');
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     /**

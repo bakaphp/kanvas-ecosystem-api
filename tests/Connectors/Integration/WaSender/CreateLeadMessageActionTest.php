@@ -24,6 +24,7 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
@@ -98,14 +99,16 @@ final class CreateLeadMessageActionTest extends TestCase
         $this->assertSame($first['result']['messages'][0]['message_id'], $runs->first()['message_id']);
     }
 
-    public function testAPreferenceThatCannotBeWrittenStillLetsAStopThrough(): void
+    #[TestWith([LeadsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL])]
+    #[TestWith([LeadsConfigurationEnum::LAST_CHANNEL_USED])]
+    public function testAPreferenceThatCannotBeWrittenStillLetsAStopThrough(LeadsConfigurationEnum $preference): void
     {
         Exceptions::fake();
         $refused = false;
         Event::listen(
             'eloquent.saving: ' . AppsCustomFields::class,
-            function (AppsCustomFields $field) use (&$refused): void {
-                if ($field->name === LeadsConfigurationEnum::LAST_CHANNEL_USED->value) {
+            function (AppsCustomFields $field) use (&$refused, $preference): void {
+                if ($field->name === $preference->value) {
                     $refused = true;
 
                     throw new RuntimeException('custom fields are down');

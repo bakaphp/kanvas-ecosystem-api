@@ -141,15 +141,15 @@ class ChannelPreferenceService
 
     /**
      * The lead's channel for the medium of this conversation: the conversation when it is the
-     * lead's, else the lead's one for the same address, else its first on that medium. Null leaves
-     * the lead's preference as it was.
+     * lead's, else the lead's one for the same address, else its first on that medium. Hidden ones
+     * are not offered to write from. Null leaves the lead's preference as it was.
      */
     protected function leadChannelFor(Lead $lead, Channel $conversation): ?Channel
     {
         $channels = $lead->socialChannels()
             ->orderBy('id')
             ->get()
-            ->filter(fn (Channel $channel): bool => self::isCustomerConversation($channel));
+            ->filter(fn (Channel $channel): bool => $channel->is_public && self::isCustomerConversation($channel));
         $medium = self::mediumOf($conversation);
 
         return $channels->firstWhere('uuid', $conversation->uuid)
