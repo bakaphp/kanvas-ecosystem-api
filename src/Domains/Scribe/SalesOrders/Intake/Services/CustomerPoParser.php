@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesOrders\Intake\Services;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
 use Closure;
+use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Actions\CreateFilesystemMapperAction;
@@ -20,6 +22,8 @@ use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Filesystem\Services\FileTextExtractor;
 use Kanvas\Guild\Organizations\Models\Organization;
 use Kanvas\Imports\Services\MappedCsvService;
+use Kanvas\Intelligence\Agents\Services\AgentProviderService;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Scribe\PdfIngest\Contracts\PdfClassifierServiceInterface;
 use Kanvas\Scribe\PdfIngest\Traits\ResolvesPdfClassifierTrait;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
@@ -30,13 +34,15 @@ use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 use Laravel\Ai\Responses\StructuredAgentResponse;
+use Throwable;
 
 /**
  * Turns a customer's PO into header + lines, whatever its layout. A table (CSV, XLS, XLSX) is read by code
  * through a column map: the model proposes the map once per layout from a sample, the map is checked against
  * the data, and a map that passes is saved as a `FilesystemMapper` so the next PO in that layout needs no
- * model call for its lines. A PDF or a picture is read by the accounting inbox's classifier, the same call
- * that classifies it, never by a second extractor. Only a PO typed as text goes to the document agent.
+ * model call for its lines; a table no column map can read is read whole by the document model. A PDF or a
+ * picture is read by the accounting inbox's classifier, the same call that classifies it, never by a second
+ * extractor. A PO typed as text goes to the document agent.
  */
 class CustomerPoParser
 {
@@ -73,6 +79,14 @@ class CustomerPoParser
     private const float MAX_UNREADABLE_RATE = 0.5;
     /** Each sheet with an unknown layout costs a model call, so only so many are tried. */
     private const int MAX_SHEETS_TRIED = 5;
+    private const int WHOLE_TABLE_TIMEOUT = 180;
+    private const string TOTAL_TOLERANCE = '0.05';
+    /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
+    private const int MIN_BARCODE_DIGITS = 12;
+    private const string TOTAL_LABEL = '/^(?:(?:po|grand|order) )?total(?: amount| due)? *:? *\$? *[\d,.]*$/i';
+    /** A quoted CSV field is one cell, its commas and tabs included; a tab-separated row is still split on tabs. */
+    private const string CELL_PATTERN = '/ *"(?:[^"\t]++|"")*+" *(?=[\t,;|]|$)'
+        . '|(?<![^,;|]) *"(?:[^"]++|"")*+" *(?=[,;|]|$)|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
 
     public function __construct(
@@ -152,20 +166,25 @@ class CustomerPoParser
         $format = $this->extractor->formatOf($bytes);
 
         if (in_array($format, self::SPREADSHEET_FORMATS, true)) {
-            return $this->parseWorkbook(
-                $format,
-                $this->extractor->sheetRows($bytes, $format),
-                $buyer,
-                $notes,
-                $columnMap
-            );
+            $sheets = $this->extractor->sheetRows($bytes, $format);
+            [$po, $doubts] = $this->parseWorkbook($format, $sheets, $buyer, $notes, $columnMap);
+            $rows = array_merge(...array_column($sheets, 'rows'));
+
+            return $columnMap === null && $rows !== [] && $this->columnsFailed($po)
+                ? $this->readWholeTable(
+                    $this->sheetText($rows),
+                    $po,
+                    $notes,
+                    cut: array_any($sheets, static fn (array $sheet): bool => $sheet['partial'])
+                )
+                : $this->withDoubts($po, $doubts);
         }
 
         if (in_array($format, self::DELIMITED_FORMATS, true)) {
             $peek = $this->csv->peek($bytes, self::SAMPLE_ROWS);
 
             if ($this->looksTabular($peek)) {
-                return $this->parseTable(
+                $byColumns = $this->parseTable(
                     'csv',
                     $peek,
                     fn (array $mapping): ?array => $this->csv->rowsUnderHeader($bytes, $mapping),
@@ -173,6 +192,14 @@ class CustomerPoParser
                     $notes,
                     $columnMap,
                 );
+
+                return $columnMap === null && $this->columnsFailed($byColumns)
+                    ? $this->readWholeTable(
+                        $this->joinQuotedLines($this->extractor->extractFrom($bytes, $format)),
+                        $byColumns,
+                        $notes
+                    )
+                    : $byColumns;
             }
         }
 
@@ -325,6 +352,7 @@ class CustomerPoParser
      *
      * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $sheets
      * @param array<string, string>|null $columnMap
+     * @return array{0: ParsedCustomerPo, 1: list<string>} the PO, and why a person has to check it
      */
     private function parseWorkbook(
         string $format,
@@ -332,7 +360,7 @@ class CustomerPoParser
         ?Organization $buyer,
         ?string $notes,
         ?array $columnMap
-    ): ParsedCustomerPo {
+    ): array {
         $headers = new SplitHeaderRows($this->csv);
         $sheets = array_values(array_filter(
             array_map(
@@ -355,7 +383,7 @@ class CustomerPoParser
             }
 
             $peek = $this->csv->peekRows($sheet['rows'], self::SAMPLE_ROWS);
-            $po = $this->parseSheet(
+            [$po, $sheetDoubts] = $this->parseSheet(
                 $format,
                 $sheet['rows'],
                 [...$peek, 'preamble' => [...$above, ...$peek['preamble']]],
@@ -368,7 +396,7 @@ class CustomerPoParser
             if ($po->lines !== []) {
                 $po = $index === 0 ? $po : $po->withWarnings(["The lines were read from sheet \"{$sheet['name']}\"."]);
 
-                return $doubts === [] ? $po : $po->withWarnings($doubts, CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL);
+                return [$po, [...$doubts, ...$sheetDoubts]];
             }
 
             if ($this->looksTabular($peek)) {
@@ -379,7 +407,23 @@ class CustomerPoParser
             $unread ??= $po;
         }
 
-        return $unread ?? ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.');
+        return [$unread ?? ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.'), []];
+    }
+
+    /**
+     * A PO the columns read well is still made into an order, for a person to compare with the file.
+     *
+     * @param list<string> $doubts
+     */
+    private function withDoubts(ParsedCustomerPo $po, array $doubts): ParsedCustomerPo
+    {
+        if ($doubts === []) {
+            return $po;
+        }
+
+        return $po->isParsed()
+            ? $po->toBeCheckedByAPerson([...$po->warnings, ...$doubts], [])
+            : $po->withWarnings($doubts);
     }
 
     /**
@@ -387,6 +431,7 @@ class CustomerPoParser
      * @param array{header: list<string>, sample_rows: list<list<string>>, preamble: list<list<string>>} $peek
      * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $later
      * @param array<string, string>|null $columnMap
+     * @return array{0: ParsedCustomerPo, 1: list<string>}
      */
     private function parseSheet(
         string $format,
@@ -396,21 +441,21 @@ class CustomerPoParser
         ?Organization $buyer,
         ?string $notes,
         ?array $columnMap
-    ): ParsedCustomerPo {
+    ): array {
         $warnings = [];
-        $doubtful = false;
+        $doubts = [];
 
         $po = $this->parseTable(
             $format,
             $peek,
-            function (array $mapping, array $skipPatterns) use ($rows, $later, &$warnings, &$doubtful): ?array {
+            function (array $mapping, array $skipPatterns) use ($rows, $later, &$warnings, &$doubts): ?array {
                 $records = $this->csv->recordsUnderHeader($rows, $mapping);
 
                 if ($records === null) {
                     return null;
                 }
 
-                [$records, $warnings, $doubtful] = $this->continuedOn(
+                [$records, $warnings, $doubts] = $this->continuedOn(
                     $records,
                     $later,
                     $mapping,
@@ -424,21 +469,17 @@ class CustomerPoParser
             $columnMap,
         );
 
-        if ($po->lines === []) {
-            return $po;
-        }
-
-        return $po->withWarnings($warnings, $doubtful ? CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL : null);
+        return $po->lines === [] ? [$po, []] : [$po->withWarnings($warnings), $doubts];
     }
 
     /**
-     * An exact copy of a sheet is ignored; one repeating only some products is left out and the PO waits.
+     * An exact copy of a sheet is ignored; one repeating only some products is left out, with a doubt.
      *
      * @param list<array<string, string>> $records
      * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $later
      * @param array<string, string> $mapping
      * @param list<string> $skipPatterns
-     * @return array{0: list<array<string, string>>, 1: list<string>, 2: bool} records, warnings, whether to wait
+     * @return array{0: list<array<string, string>>, 1: list<string>, 2: list<string>} records, warnings, doubts
      */
     private function continuedOn(
         array $records,
@@ -450,12 +491,11 @@ class CustomerPoParser
         $read = [$records];
         $items = $this->itemsIn($this->linesFromRows($records, $mapping, $skipPatterns));
         $warnings = [];
-        $doubtful = false;
+        $doubts = [];
 
         foreach ($later as $sheet) {
             if ($sheet['partial']) {
-                $warnings[] = "Sheet \"{$sheet['name']}\" could not be read completely.";
-                $doubtful = true;
+                $doubts[] = "Sheet \"{$sheet['name']}\" could not be read completely.";
             }
 
             if ($sheet['rows'] === []) {
@@ -480,8 +520,7 @@ class CustomerPoParser
             $moreItems = $this->itemsIn($lines);
 
             if (array_intersect($moreItems, $items) !== []) {
-                $warnings[] = "Sheet \"{$sheet['name']}\" repeats products of the PO: check whether it is a copy.";
-                $doubtful = true;
+                $doubts[] = "Sheet \"{$sheet['name']}\" repeats products of the PO: check whether it is a copy.";
 
                 continue;
             }
@@ -492,7 +531,7 @@ class CustomerPoParser
             array_push($items, ...$moreItems);
         }
 
-        return [$all, $warnings, $doubtful];
+        return [$all, $warnings, $doubts];
     }
 
     /**
@@ -547,16 +586,375 @@ class CustomerPoParser
         return $items;
     }
 
-    private function parseDocument(string $text, ?string $notes, string $format): ParsedCustomerPo
+    private function columnsFailed(ParsedCustomerPo $po): bool
     {
+        return $po->status === CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL || $po->lines === [];
+    }
+
+    /**
+     * For a layout with no usable column titles. A reading that does not agree with the file is kept for a person
+     * to check.
+     */
+    private function readWholeTable(
+        string $text,
+        ParsedCustomerPo $byColumns,
+        ?string $notes,
+        bool $cut = false
+    ): ParsedCustomerPo {
+        try {
+            $read = $this->parseDocument(
+                $text,
+                $notes,
+                $byColumns->format,
+                $this->readLong(...)
+            );
+        } catch (Throwable $e) {
+            report($e);
+
+            return $byColumns;
+        }
+
+        if (! $read->isParsed()) {
+            return $byColumns;
+        }
+
+        $lines = array_map(
+            fn (ParsedCustomerPoLine $line): ParsedCustomerPoLine => $this->withPrintedCodes($line, $text),
+            $read->lines
+        );
+        $invented = $lines !== $read->lines;
+        $read = $read->withLines($lines);
+        $problems = $this->readingProblems(
+            $read,
+            $text,
+            $notes,
+            $cut
+        );
+
+        if ($invented) {
+            $problems[] = 'Some item codes read are not in the file, so they were left out.';
+        }
+
+        return $problems === []
+            ? $read
+            : $read->toBeCheckedByAPerson($problems, array_keys($this->unprintedHeader($read, "{$text}\n{$notes}")));
+    }
+
+    /** A code that is not in the file is dropped: the ERP can be asked to import a UPC before anyone reviews. */
+    private function withPrintedCodes(ParsedCustomerPoLine $line, string $text): ParsedCustomerPoLine
+    {
+        $unprinted = array_filter(
+            ['upc' => $line->upc, 'sku' => $line->sku, 'customer_code' => $line->customerCode],
+            static fn (?string $code): bool => $code !== null
+                && ! Str::contains($text, Str::squish($code), ignoreCase: true)
+        );
+
+        return $unprinted === []
+            ? $line
+            : ParsedCustomerPoLine::fromArray([...$line->toArray(), ...array_fill_keys(array_keys($unprinted), null)]);
+    }
+
+    /**
+     * @return array<string, string> what was read for each header field whose value is not in the file
+     */
+    private function unprintedHeader(ParsedCustomerPo $po, string $source): array
+    {
+        $identity = array_filter([
+            'poNumber' => $po->poNumber,
+            'buyerEmail' => $po->buyerEmail,
+            'buyerName' => $po->buyerName ?? $po->shipTo['name'] ?? null,
+        ]);
+
+        return array_filter(
+            $identity,
+            static fn (string $value): bool => ! Str::contains($source, Str::squish($value), ignoreCase: true)
+        );
+    }
+
+    /**
+     * What shows a line was skipped or misread. With no printed total, only a barcode on every line proves none
+     * was skipped.
+     *
+     * @return list<string>
+     */
+    private function readingProblems(
+        ParsedCustomerPo $po,
+        string $text,
+        ?string $notes,
+        bool $cut
+    ): array {
+        $problems = $this->mapWarnings(
+            $po->lines,
+            ['upc' => 'UPC', 'unit_price' => 'unit price', 'line_total' => 'line total'],
+            totalsPassRate: 1.0
+        );
+
+        $totals = array_column($po->lines, 'lineTotal');
+        $totalled = array_any($totals, static fn (?float $total): bool => $total !== null);
+
+        foreach (['unitPrice' => 'unit price', 'lineTotal' => 'line total'] as $field => $name) {
+            $missing = count(array_keys(array_column($po->lines, $field), null, true));
+            $expected = $missing < count($po->lines) || ($field === 'unitPrice' && $totalled);
+
+            if ($missing > 0 && $expected) {
+                $problems[] = "{$missing} of the lines have no {$name}, so they cannot be checked.";
+            }
+        }
+
+        [$barcodeRows, $unread] = $this->barcodeRows($po->lines, $text);
+
+        if ($unread > 0) {
+            $problems[] = "The file has {$barcodeRows} rows with a barcode, "
+                . "but {$unread} of them were not read as they are written.";
+        }
+
+        $names = ['poNumber' => 'PO number', 'buyerEmail' => 'buyer email', 'buyerName' => 'buyer name'];
+
+        foreach ($this->unprintedHeader($po, "{$text}\n{$notes}") as $field => $value) {
+            $problems[] = "The {$names[$field]} read, {$value}, is not in the file.";
+        }
+
+        $complete = $po->statedTotal !== null && ! in_array(null, $totals, true);
+        $proven = $complete && $this->isPrintedAsTotal($po->statedTotal, $text);
+
+        if ($cut) {
+            $problems[] = 'The file is longer than what is read, so the lines past that point would be missed.';
+        }
+
+        if (! $proven && $barcodeRows !== count($po->lines)) {
+            $problems[] = 'Nothing shows that every line was read: there is no total to compare the lines with.';
+        }
+
+        if ($complete) {
+            $sum = Money::sum(...$totals);
+
+            if ($sum->minus(Money::of($po->statedTotal))->abs()->isGreaterThan(self::TOTAL_TOLERANCE)) {
+                $problems[] = "The lines read add up to {$sum}, but the PO's total is {$po->statedTotal}.";
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * @param list<ParsedCustomerPoLine> $lines
+     * @return array{0: int, 1: int} the file's rows with a barcode, and how many of them no line was read from
+     */
+    private function barcodeRows(array $lines, string $text): array
+    {
+        $linesByCode = [];
+
+        foreach ($lines as $index => $line) {
+            foreach (array_filter([$line->upc, $line->sku, $line->customerCode]) as $code) {
+                $linesByCode[$code][$index] = $index;
+            }
+        }
+
+        $candidates = [];
+
+        foreach (preg_split('/\R/', $text) ?: [] as $row) {
+            $barcodes = $this->barcodesIn($row);
+
+            if ($barcodes !== []) {
+                $printed = $this->numbersIn($row);
+                $candidates[] = array_values(array_filter(
+                    array_merge(
+                        ...array_values(array_map(fn (string $code): array => $linesByCode[$code] ?? [], $barcodes))
+                    ),
+                    fn (int $index): bool => $this->isPrintedIn($lines[$index], $printed)
+                ));
+            }
+        }
+
+        $rowOfLine = [];
+
+        foreach (array_keys($candidates) as $row) {
+            $tried = [];
+            $this->claimLine(
+                $row,
+                $candidates,
+                $rowOfLine,
+                $tried
+            );
+        }
+
+        return [count($candidates), count($candidates) - count($rowOfLine)];
+    }
+
+    /** @return list<string> the cells of the row that are a barcode */
+    private function barcodesIn(string $row): array
+    {
+        preg_match_all(self::CELL_PATTERN, $row, $found);
+        // A cell with an unpaired quote is a piece of a longer one, so what it holds is no cell of the row.
+        $whole = array_filter($found[0], static fn (string $cell): bool => substr_count($cell, '"') % 2 === 0);
+
+        return array_values(array_filter(
+            array_map(static fn (string $cell): string => trim($cell, ' "\'='), $whole),
+            static fn (string $cell): bool => strlen($cell) >= self::MIN_BARCODE_DIGITS && self::isValidGtin($cell)
+        ));
+    }
+
+    /**
+     * A tab-separated row is split on tabs only, so "1,000" is a thousand there and never a 1.
+     *
+     * @return list<string> as written, without the thousands separators
+     */
+    private function numbersIn(string $row): array
+    {
+        preg_match_all('/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d*\.?\d+/', implode("\t", $this->cellsIn($row)), $found);
+
+        return str_replace(',', '', $found[0]);
+    }
+
+    /** @return list<string> */
+    private function cellsIn(string $row): array
+    {
+        if (str_contains($row, "\t")) {
+            return explode("\t", $row);
+        }
+
+        preg_match_all(self::CELL_PATTERN, $row, $found);
+
+        return $found[0];
+    }
+
+    /** Only a cell labelled as the total counts: a subtotal or a product named "Total ..." does not. */
+    private function isPrintedAsTotal(float $total, string $text): bool
+    {
+        return array_any(
+            preg_split('/\R/', $text) ?: [],
+            fn (string $row): bool => array_any(
+                $this->cellsIn($row),
+                static fn (string $cell): bool => preg_match(self::TOTAL_LABEL, trim($cell, ' "\'=')) === 1
+            )
+                && $this->barcodesIn($row) === []
+                && $this->isPrinted($total, $this->numbersIn($row))
+        );
+    }
+
+    /** @param list<string> $numbers */
+    private function isPrinted(float $value, array $numbers): bool
+    {
+        $wanted = Money::of($value);
+
+        return array_any($numbers, static fn (string $number): bool => $wanted->isEqualTo(Money::of($number)));
+    }
+
+    /**
+     * With no column titles only the way a number is written tells a count from a price: "2" and "5.00".
+     *
+     * @param list<string> $numbers
+     */
+    private function isPrintedIn(ParsedCustomerPoLine $line, array $numbers): bool
+    {
+        $amounts = array_filter($numbers, static fn (string $number): bool => str_contains($number, '.'));
+        $counts = array_diff($numbers, $amounts);
+
+        return ($line->quantity === null || $this->isPrinted($line->quantity, $counts))
+            && ($line->unitPrice === null || $this->isPrinted($line->unitPrice, $amounts))
+            && ($line->lineTotal === null || $this->isPrinted($line->lineTotal, $numbers));
+    }
+
+    /**
+     * Gives the row a line of its own, moving earlier rows to other lines when that is what it takes.
+     *
+     * @param list<list<int>> $candidates
+     * @param array<int, int> $rowOfLine
+     * @param array<int, bool> $tried
+     */
+    private function claimLine(
+        int $row,
+        array $candidates,
+        array &$rowOfLine,
+        array &$tried
+    ): bool {
+        foreach ($candidates[$row] as $line) {
+            if (isset($tried[$line])) {
+                continue;
+            }
+
+            $tried[$line] = true;
+
+            $free = ! isset($rowOfLine[$line]) || $this->claimLine(
+                $rowOfLine[$line],
+                $candidates,
+                $rowOfLine,
+                $tried
+            );
+
+            if ($free) {
+                $rowOfLine[$line] = $row;
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** A quoted CSV value written over several lines is one row. A match that takes in a barcode line is not one. */
+    private function joinQuotedLines(string $text): string
+    {
+        return preg_replace_callback(
+            '/(?<![^,;\t\r\n])"(?:[^"]|"")*+"(?![^,;\t\r\n])/',
+            static fn (array $value): string => preg_match('/\R.*\d{' . self::MIN_BARCODE_DIGITS . '}/', $value[0]) === 1
+                ? $value[0]
+                : preg_replace('/\R/', ' ', $value[0]),
+            $text
+        ) ?? $text;
+    }
+
+    /**
+     * Columns empty in every row are dropped: a layout of merged cells pads each value with dozens of them.
+     *
+     * @param list<list<string|null>> $rows
+     */
+    private function sheetText(array $rows): string
+    {
+        $used = [];
+
+        foreach ($rows as $row) {
+            foreach ($row as $column => $cell) {
+                if (trim((string) $cell) !== '') {
+                    $used[$column] = true;
+                }
+            }
+        }
+
+        ksort($used);
+
+        $compact = array_map(
+            fn (array $row): array => array_map(
+                fn (int $column): string => Str::squish((string) ($row[$column] ?? '')),
+                array_keys($used)
+            ),
+            $rows
+        );
+
+        return $this->tsv(array_values(array_filter($compact, fn (array $row): bool => implode('', $row) !== '')));
+    }
+
+    /**
+     * @param (Closure(string): array<string, mixed>)|null $reader
+     */
+    private function parseDocument(
+        string $text,
+        ?string $notes,
+        string $format,
+        ?Closure $reader = null
+    ): ParsedCustomerPo {
+        $reader ??= fn (string $prompt): array => $this->ask(new CustomerPoDocumentAgent(), $prompt);
         $header = [];
         $lines = [];
+        $total = null;
 
         foreach ($this->chunks($text) as $index => $chunk) {
-            $answer = $this->ask(
-                new CustomerPoDocumentAgent(),
-                $this->documentPrompt($chunk, $index === 0 ? $notes : null)
-            );
+            $answer = $reader($this->documentPrompt($chunk, $index === 0 ? $notes : null));
+
+            // A later chunk may report a page subtotal: the document's total is the largest one.
+            if (is_numeric($answer['po_total'] ?? null)) {
+                $total = max((float) $answer['po_total'], $total ?? 0.0);
+            }
 
             if ($index === 0) {
                 $header = $answer;
@@ -569,7 +967,26 @@ class CustomerPoParser
             }
         }
 
-        return $this->documentPo($format, $header, $lines);
+        return $this->documentPo($format, [...$header, 'po_total' => $total], $lines);
+    }
+
+    /**
+     * Every line of a long PO in one answer: the reader with an output limit, never a plain prompt.
+     *
+     * @return array<string, mixed>
+     */
+    private function readLong(string $prompt): array
+    {
+        $agent = new CustomerPoDocumentAgent();
+        $agent->setConfigurationWithoutAgent($this->app, $this->seller);
+
+        return (array) StructuredRead::of(fn (JsonSchema $schema): array => $agent->schema($schema), $this->app)
+            ->promptOn(
+                $agent->pickedLlm() ?? AgentProviderService::documentReadLlm($this->app),
+                $agent->instructions() . "\n\n" . $prompt,
+                timeout: self::WHOLE_TABLE_TIMEOUT
+            )
+            ->structured;
     }
 
     /**
@@ -713,7 +1130,7 @@ class CustomerPoParser
      * @param array<string, string> $mapping
      * @return list<string>
      */
-    private function mapWarnings(array $lines, array $mapping): array
+    private function mapWarnings(array $lines, array $mapping, float $totalsPassRate = self::CHECK_PASS_RATE): array
     {
         $warnings = [];
 
@@ -730,9 +1147,9 @@ class CustomerPoParser
                 && $line->lineTotal !== null,
         ));
 
-        if ($priced !== [] && $this->rate($priced, $this->totalAddsUp(...)) < self::CHECK_PASS_RATE) {
-            $warnings[] = "Quantity × \"{$mapping['unit_price']}\" does not give "
-                . "\"{$mapping['line_total']}\" on most lines: the quantity or price column may be the wrong one.";
+        if ($priced !== [] && $this->rate($priced, $this->totalAddsUp(...)) < $totalsPassRate) {
+            $warnings[] = "Quantity × \"{$mapping['unit_price']}\" does not give \"{$mapping['line_total']}\" "
+                . 'on every line: the quantity or price may have been read from the wrong place.';
         }
 
         return $warnings;

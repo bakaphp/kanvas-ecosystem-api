@@ -142,6 +142,15 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
   no line is billed at zero without a person saying so.
 - a quantity that needs a person (`line_N_quantity`): a pack size it had to assume, or a quantity that is not a
   multiple of the product's minimum order quantity. The difference says which.
+- a quantity the default warehouse does not hold (`line_N_stock`): the person answers to go on, or changes or
+  removes the line. Nothing is sent to the customer. `resolve_po_difference` takes several keys separated by
+  commas, one answer for the differences named and no other. A blanket answer with no keys leaves stock
+  differences open. An answer holds only for the quantity, stock and warehouse it was given on, and a shortage
+  that comes back after stock arrived is asked again. A changed shortage takes a new key (`line_N_stock_2`), so
+  an answer sent for the old one is refused.
+- a table the model read whole that the file does not confirm (`file_reading`, saying which check failed): a
+  person compares the order with the file. Like stock, only an answer that names it settles it. A reading the
+  file does confirm opens nothing.
 
 The stored shape is the one a PO checked against its quote uses (`po_value` / `quote_value`), but there is no
 quote here: the other side is our catalog and the client's prices. Anything that shows these to a person or an
@@ -163,13 +172,15 @@ A screen does what the agent tools do, through the same actions:
   replace-all, which is what drops every line's `match` and voids the review:
   - A person gives a product and a quantity, never a price: the matcher prices the line
     (`CustomerPoLineMatcher::match(chosen:)` takes the product as given, with no code lookup).
-  - Lines the call does not name are never rewritten, so their differences keep their resolutions.
+  - Lines the call does not name keep their product, quantity and price, so their differences keep their
+    resolutions. Only what their `match` says about stock is rewritten, for the lines sharing a changed product.
   - A line is named by its position. An added line takes a position no line of the PO ever had, because a
     removed line's differences and its history entries stay under its number.
   - A changed line keeps `match.line` as the customer wrote it and gets the `quantity_changed` flag; an added
     one has an empty `match.line` and `added_by_seller`.
-  - Only the line's quantity difference follows a new quantity (opened, rewritten or closed). A removed line's
-    open differences close as "Removed by …".
+  - The line's quantity difference follows a new quantity (rewritten or closed). Stock is shared by every line of
+    a product, so a change, a removal or a settled line checks all of them again, and only a shortage that changed
+    is opened or closed. A removed line's open differences close as "Removed by …".
   - Each change is appended to the intake record (`line_changes`, GraphQL `intake.line_changes`) as the last
     step under the row lock, so two people on one PO cannot lose each other's entry. The record is a custom
     field, outside the order's transaction.
@@ -187,10 +198,11 @@ A screen does what the agent tools do, through the same actions:
   stage and currency, never added across currencies, always one company even under an app key. `intake_only`
   keeps to the orders of this flow, a PO from the intake or an accepted quote (`SalesOrder::scopeFromIntakeOrQuote()`).
   The grouping itself is `Support\Services\DocumentStatusTotalsService`, shared with `scribeQuoteStatusTotals`.
-- **One answer for several differences.** `resolveScribeSalesOrderDifferences` (`ResolveSalesOrderDifferencesAction`,
-  which the one-key action now calls): named keys, or every open difference an answer can settle. On a PO from
-  the intake a line with no product (`line_N_product`, `line_N_unreadable`) is refused when named and left open
-  otherwise: an answer would let the order be confirmed with a line that cannot be ordered.
+- **One answer for several differences.** `resolveScribeSalesOrderDifferences`
+  (`ResolveSalesOrderDifferencesAction`, which the one-key action now calls): named keys, or every open
+  difference an answer can settle, stock aside. On a PO from the intake a line with no product
+  (`line_N_product`, `line_N_unreadable`) is refused when named and left open otherwise: an answer would let the
+  order be confirmed with a line that cannot be ordered.
 
 `ConfirmSalesOrderAction` is unchanged and refuses while any of them is open. The authorized signer is ticked
 when the PO came from the client itself. On confirm it queues `CreateClientOrderFromSalesOrderJob` after the
@@ -300,9 +312,22 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 
   In a workbook the PO is the first sheet with item lines (up to five are tried), and what sits on the sheets
   before it is read with its header. Later sheets with the same column titles continue it, and an exact copy is
-  ignored; one with other columns is left out, with a warning. The PO waits for a person when a later sheet
-  repeats only some of its products, when an earlier sheet looks like a table that could not be read, or when a
+  ignored; one with other columns is left out, with a warning. The order is made with a doubt for a person when
+  a later sheet repeats only some of its products, when an earlier sheet looks like a table that could not be read, or when a
   sheet was not read completely (the row budget, or a cell that fails to render).
+
+  A table no column map can read (no titles, titles in one cell) is read whole, every sheet together, by the
+  document model
+  (`StructuredRead`), the company's or the app's picked PO reader when there is one. The reading is kept only
+  when it agrees with the file: every row with a barcode became a line whose quantity, unit price and total are
+  printed on that row (the quantity as a whole number, the price with decimals, which is what tells the two
+  apart), quantity × price gives the total, a price or a total printed on one line is printed on
+  all (a total never without its price), the lines add up to the PO's total, and the PO number and the buyer's
+  email and name are in the file. The total counts only on a row with a cell labelled "Total", "PO Total",
+  "Grand Total" or "Order Total" (never a subtotal) and no barcode; without one, every line has to be a barcode
+  row. A sheet longer than what is read is never confirmed. Otherwise the order is still made, with the
+  `file_reading` difference, and a header value or item code that is not in the file is dropped. Only a failed read, or an
+  unknown client, leaves no order.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

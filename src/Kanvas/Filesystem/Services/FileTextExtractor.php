@@ -89,7 +89,7 @@ final class FileTextExtractor
     private const array SPREADSHEET_EXTENSIONS = ['xlsx', 'xls', 'ods'];
 
     /** Past this a spreadsheet is a data feed, not something an agent reads into a prompt. */
-    private const int MAX_SPREADSHEET_ROWS = 2000;
+    public const int MAX_SPREADSHEET_ROWS = 2000;
 
     /**
      * Load cost is per cell, so columns need a bound as much as rows do: measured at 2000 rows, 100

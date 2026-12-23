@@ -32,7 +32,39 @@ final readonly class ParsedCustomerPo
         public array $warnings = [],
         public ?array $columnMap = null,
         public ?int $layoutId = null,
+        public ?float $statedTotal = null,
+        public bool $needsReadingCheck = false,
     ) {
+    }
+
+    /** @param list<ParsedCustomerPoLine> $lines */
+    public function withLines(array $lines): self
+    {
+        return new self(...[...get_object_vars($this), 'lines' => $lines]);
+    }
+
+    /**
+     * For a reading the file does not confirm. A header value that is not in the file is dropped, so it never
+     * picks the client or marks the PO as a duplicate.
+     *
+     * @param list<string> $problems
+     * @param list<string> $unprinted property names
+     */
+    public function toBeCheckedByAPerson(array $problems, array $unprinted): self
+    {
+        $read = get_object_vars($this);
+
+        if (in_array('buyerName', $unprinted, true)) {
+            $read['shipTo'] = [...$this->shipTo, 'name' => null];
+        }
+
+        return new self(...[
+            ...$read,
+            ...array_fill_keys($unprinted, null),
+            'status' => CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            'warnings' => $problems,
+            'needsReadingCheck' => true,
+        ]);
     }
 
     public static function unreadable(string $format, string $reason): self
@@ -73,6 +105,7 @@ final readonly class ParsedCustomerPo
             warnings: $warnings,
             columnMap: $columnMap,
             layoutId: $layoutId,
+            statedTotal: is_numeric($header['po_total'] ?? null) ? (float) $header['po_total'] : null,
         );
     }
 
@@ -84,13 +117,9 @@ final readonly class ParsedCustomerPo
     /**
      * @param list<string> $warnings
      */
-    public function withWarnings(array $warnings, ?CustomerPoParseStatusEnum $status = null): self
+    public function withWarnings(array $warnings): self
     {
-        return new self(...[
-            ...get_object_vars($this),
-            'warnings' => [...$this->warnings, ...$warnings],
-            'status' => $status ?? $this->status,
-        ]);
+        return new self(...[...get_object_vars($this), 'warnings' => [...$this->warnings, ...$warnings]]);
     }
 
     /**
