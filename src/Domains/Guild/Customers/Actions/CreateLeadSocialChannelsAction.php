@@ -7,6 +7,7 @@ namespace Kanvas\Guild\Customers\Actions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Connectors\SalesAssist\Actions\CreateSocialChannelForContactAction;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\CreateAIAssistChannelAction;
@@ -65,7 +66,7 @@ class CreateLeadSocialChannelsAction
                     ->first(fn ($channel) => str_contains(strtolower($channel->name), strtolower($defaultChannel)));
 
                 if ($matchedChannel) {
-                    $this->lead->set(LeadsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value, $matchedChannel->uuid);
+                    new ChannelPreferenceService($this->lead)->suggestPreferredChannel($matchedChannel);
                 }
             }
         }

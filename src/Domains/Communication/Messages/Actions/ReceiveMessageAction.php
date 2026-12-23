@@ -31,6 +31,7 @@ use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Actions\Communication\OpenLeadFromConversationAction;
@@ -603,6 +604,9 @@ final class ReceiveMessageAction
             && $this->consent?->signal === ConsentSignalEnum::HELP;
 
         if ($this->consent?->shouldHaltAgentTurn() === true || $providerAnswersHelp) {
+            // A person who writes STOP still wrote on this conversation.
+            $this->rememberConversation($channel);
+
             if ($this->lead !== null && $this->consent->applied) {
                 new SendOptOutConfirmationAction($this->lead, $this->inbound->channel->value)->execute();
             }
@@ -628,12 +632,9 @@ final class ReceiveMessageAction
 
         $this->attachFiles($message);
 
+        $this->rememberConversation($channel);
+
         if ($this->lead !== null) {
-            $this->remember(
-                $this->lead,
-                LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value,
-                $this->inbound->channel->value
-            );
             new NotifyLeadStakeholdersService($this->lead)->onCustomerEngagement($message);
         }
 
@@ -668,6 +669,27 @@ final class ReceiveMessageAction
         );
 
         return true;
+    }
+
+    /**
+     * Where the person was last heard from is theirs and their lead's. A lost preference is never a
+     * reason to lose the turn. Our own side reported by the vendor resolves no person, so it is not
+     * remembered here.
+     */
+    private function rememberConversation(Channel $channel): void
+    {
+        if ($this->people === null) {
+            return;
+        }
+
+        try {
+            new ChannelPreferenceService($this->people, $this->lead)->rememberChannelUsed(
+                $channel,
+                $this->inbound->channel->value
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     private function attachFiles(Message $message): void

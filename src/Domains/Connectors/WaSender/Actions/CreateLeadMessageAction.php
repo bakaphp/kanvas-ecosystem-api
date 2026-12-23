@@ -14,6 +14,7 @@ use Kanvas\Connectors\WaSender\Services\ConversationChannelService;
 use Kanvas\Guild\Customers\Actions\Communication\ProcessInboundConsentAction;
 use Kanvas\Guild\Customers\DataTransferObject\ConsentOutcome;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Actions\Communication\OpenLeadFromConversationAction;
 use Kanvas\Guild\Leads\Actions\Communication\SendOptOutConfirmationAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
@@ -31,6 +32,7 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Throwable;
 
 /**
  * The lead 1:1 ingest: every counterparty is (or becomes) a Lead and stakeholders are notified. The
@@ -114,6 +116,7 @@ class CreateLeadMessageAction
         $channel->addMessage($message);
 
         if ($isFromMe === false) {
+            $this->rememberWhatsApp($lead, $channel);
             new NotifyLeadStakeholdersService($lead)->onCustomerEngagement($message);
         }
 
@@ -266,7 +269,7 @@ class CreateLeadMessageAction
         $lead = $this->createLeadFromPeople($people);
 
         if (! $this->inbound->isFromMe) {
-            $lead->set(LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, 'whatsapp');
+            $this->rememberWhatsApp($lead);
             $lead->set(LeadsEnumsConfigurationEnum::IS_ENGAGEMENT->value, true);
 
             return [$lead, false];
@@ -286,6 +289,21 @@ class CreateLeadMessageAction
         }
 
         return [$lead, $status === 1];
+    }
+
+    /**
+     * A lost preference never stops the message: it is still to be filed, and a STOP in it read.
+     */
+    private function rememberWhatsApp(Lead $lead, ?Channel $channel = null): void
+    {
+        try {
+            $preference = new ChannelPreferenceService($lead);
+            $channel === null
+                ? $preference->rememberMedium('whatsapp')
+                : $preference->rememberChannelUsed($channel, 'whatsapp');
+        } catch (Throwable $exception) {
+            report($exception);
+        }
     }
 
     /**

@@ -35,6 +35,7 @@ use Kanvas\Connectors\VinSolution\Services\ContactRejectionService;
 use Kanvas\Connectors\VinSolution\Vehicles\Interest;
 use Kanvas\Connectors\VinSolution\Vehicles\TradeIn;
 use Kanvas\Guild\Customers\Actions\SyncPeopleByThirdPartyCustomFieldAction;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Actions\SyncLeadByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Leads\DataTransferObject\LeadCandidate;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
@@ -249,10 +250,7 @@ class PullLeadAction
             return;
         }
 
-        $lead->set(
-            LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value,
-            $agentNotificationChannel
-        );
+        new ChannelPreferenceService($lead)->suggestMedium($agentNotificationChannel);
 
         $lead->fireWorkflow(
             WorkflowEnum::FAKE_CONTEXT->value,

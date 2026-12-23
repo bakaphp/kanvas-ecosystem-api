@@ -24,7 +24,7 @@ use Kanvas\Users\Models\Users;
  */
 class LeadChannelService
 {
-    private const SLUG_PREFIX = 'lead-channel-';
+    public const string SLUG_PREFIX = 'lead-channel-';
 
     public function findOrCreateForLead(
         Lead $lead,

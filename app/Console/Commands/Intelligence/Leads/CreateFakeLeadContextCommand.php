@@ -10,7 +10,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\SalesAssist\Enums\LeadCustomFieldEnum;
-use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -68,7 +68,7 @@ class CreateFakeLeadContextCommand extends Command
         $lead->saveOrFail();
         $lead->people->addCellPhone(fake()->phoneNumber());
 
-        $lead->set(LeadsEnumsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, 'whatsapp');
+        new ChannelPreferenceService($lead)->rememberMedium('whatsapp');
 
         $lead->set(LeadCustomFieldEnum::VEHICLE_OF_INTEREST->value, [
             'isNew' => true,
