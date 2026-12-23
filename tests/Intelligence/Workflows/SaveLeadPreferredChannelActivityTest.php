@@ -55,9 +55,10 @@ final class SaveLeadPreferredChannelActivityTest extends TestCase
         $this->assertSame($person->getId(), $result['people_id']);
 
         $this->assertSame($channel->uuid, $person->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value));
-        $this->assertNull(
+        $this->assertSame(
+            $lead->socialChannels()->where('slug', $channel->slug)->sole()->uuid,
             $lead->get(ConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value),
-            'the person\'s conversation is never the lead\'s channel'
+            'the lead\'s own channel, never the person\'s conversation'
         );
 
         foreach ([$lead, $person] as $entity) {
