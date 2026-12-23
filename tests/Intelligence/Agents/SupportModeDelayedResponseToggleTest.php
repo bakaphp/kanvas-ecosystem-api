@@ -162,6 +162,48 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         $this->assertSame(1, RecordingChannelReplyAction::$runs, 'A replayed turn must not reply again');
     }
 
+    public function testADelayedTurnStillAnswersWhenTheLeadLeftSupportModeWhileItWaited(): void
+    {
+        Queue::fake();
+        RecordingChannelReplyAction::reset();
+
+        [$app, , $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario();
+        $message->addEntity($lead);
+        $token = $this->dispatchAndGetToken($lead, $channel, $message, $app, $agent);
+
+        $lead->set('ai_mode', IntelligenceModeEnum::FULL_ON->value);
+        $this->runDelayedJob($channel, $message, $agent, $app, $token);
+
+        $this->assertSame(1, RecordingChannelReplyAction::$runs, 'The customer is still waiting for an answer');
+    }
+
+    public function testADelayedTurnIsDroppedWhenTheLeadWasMutedWhileItWaited(): void
+    {
+        Queue::fake();
+        RecordingChannelReplyAction::reset();
+
+        [$app, , $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario();
+        $message->addEntity($lead);
+        $token = $this->dispatchAndGetToken($lead, $channel, $message, $app, $agent);
+
+        $lead->set('ai_mode', IntelligenceModeEnum::IDLE->value);
+        $this->runDelayedJob($channel, $message, $agent, $app, $token);
+
+        $this->assertSame(0, RecordingChannelReplyAction::$runs, 'A muted lead is not answered');
+    }
+
+    private function dispatchAndGetToken(
+        Lead $lead,
+        Channel $channel,
+        Message $message,
+        Apps $app,
+        Agent $agent
+    ): string {
+        $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+
+        return (string) Cache::get(SendUnrespondedAgentMessageJob::cacheKey($channel->getId()));
+    }
+
     private function runDelayedJob(
         Channel $channel,
         Message $message,
