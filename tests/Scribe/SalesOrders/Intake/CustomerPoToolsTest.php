@@ -109,6 +109,44 @@ class CustomerPoToolsTest extends TestCase
         $this->assertSame(1, SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->lines()->count());
     }
 
+    public function testALabelOfZeroItemsLeavesTheQuantityAsWritten(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoDocumentAgent::fake([[
+            'buyer_name' => $this->customer->name,
+            'lines' => [[
+                'upc' => $black->barcode,
+                'quantity' => 2,
+                'quantity_unit' => 'boxes - 0 items',
+                'unit_price' => 2.90,
+            ]],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(po_text: 'two boxes of black');
+
+        $this->assertTrue($submitted['success'], json_encode($submitted));
+        $line = SalesOrder::query()->whereKey($submitted['sales_order_id'])->firstOrFail()->lines()->sole();
+        $this->assertSame(2.0, (float) $line->quantity);
+        $this->assertSame(['line_1_quantity'], array_column($submitted['open_differences'], 'key'));
+    }
+
+    public function testAPoTheOrderRefusesIsToldToThePersonInsteadOfEndingTheChat(): void
+    {
+        $black = $this->variant('4511338002490');
+        CustomerPoDocumentAgent::fake([[
+            'buyer_name' => $this->customer->name,
+            'lines' => [
+                ['upc' => $black->barcode, 'quantity' => 1, 'unit_price' => 2.90],
+                ['description' => 'Early order discount', 'quantity' => 1, 'unit_price' => -5.00],
+            ],
+        ]]);
+
+        $submitted = $this->submitTool()->__invoke(po_text: 'one black marker, five off');
+
+        $this->assertFalse($submitted['success']);
+        $this->assertStringContainsString('Early order discount', $submitted['error']);
+    }
+
     public function testAnotherCompanyCannotResolveTheSellersSalesOrder(): void
     {
         $black = $this->variant('4511338002490');

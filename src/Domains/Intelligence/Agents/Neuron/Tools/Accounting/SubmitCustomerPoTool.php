@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Baka\Support\Money;
 use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
@@ -147,7 +148,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         $results = [];
 
         foreach ($files === [] ? [null] : $files as $file) {
-            $results[] = $this->describe(new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            $results[] = $this->submit(new CustomerPoSubmission(
                 app: $this->app,
                 seller: $this->company,
                 submittedBy: $this->contextUser(),
@@ -160,10 +161,27 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
                 sourceReference: $message_id !== null ? (string) $message_id : null,
                 columnMap: is_array($columnMap) ? $columnMap : null,
                 notify: $this->contextUser(),
-            ))->execute());
+            ));
         }
 
         return count($results) === 1 ? $results[0] : $this->ok(['pos' => $results]);
+    }
+
+    /**
+     * A PO the sales order refuses is an answer for the person, and must not lose the other files of the email.
+     *
+     * @return array<string, mixed>
+     */
+    private function submit(CustomerPoSubmission $submission): array
+    {
+        try {
+            return $this->describe(new ReceiveCustomerPoAction($submission)->execute());
+        } catch (ValidationException $e) {
+            return $this->denied(
+                $e->getMessage(),
+                guidance: 'No sales order was created. Tell the person what the PO needs.'
+            );
+        }
     }
 
     /**

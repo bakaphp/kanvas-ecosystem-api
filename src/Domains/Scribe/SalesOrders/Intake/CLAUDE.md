@@ -136,7 +136,7 @@ shape `ReviewSalesOrderAction` writes. Each of these is an open difference keyed
 - an unmatched line (`line_N_product`). A code two products of the catalog share is one of these: the intake
   never takes the first, it lists the candidates and waits. The line's other code, or the product a person chose
   for this client before, settles it without asking.
-- an unreadable line (`line_N_unreadable`)
+- an unreadable line (`line_N_unreadable`): no quantity, or one of zero or less
 - a price asked that differs from ours (`line_N_unit_price`)
 - a product with no price in the catalog for this client (`line_N_no_price`): a price answer never settles it, so
   no line is billed at zero without a person saying so.
