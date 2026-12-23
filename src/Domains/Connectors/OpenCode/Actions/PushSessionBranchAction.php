@@ -12,8 +12,8 @@ use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\SshClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
-use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 
 /**
@@ -177,11 +177,7 @@ class PushSessionBranchAction
      */
     private function secretPaths(): array
     {
-        $agent = $this->session->agent;
-
-        return $this->secretPaths ??= $agent !== null
-            ? array_keys(AgentCodingRepositorySecret::filesFor($agent, $this->session->repo_slug))
-            : [];
+        return $this->secretPaths ??= SessionSecretFiles::paths($this->session);
     }
 
     /**

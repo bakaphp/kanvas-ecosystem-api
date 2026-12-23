@@ -69,11 +69,38 @@ final class ToolConfirmationTokens
      * result is gone by the turn that confirms. `consume()` still applies every rule (a later turn, unexpired,
      * one use).
      */
-    public function pendingToken(string $threadId, int $userId, string $tool, array $arguments): ?string
-    {
+    public function pendingToken(
+        string $threadId,
+        int $userId,
+        string $tool,
+        array $arguments
+    ): ?string {
         $pending = Cache::get($this->key($threadId, $userId, $tool, $arguments));
 
         return is_array($pending) && ! $this->expired($pending) ? (string) $pending['token'] : null;
+    }
+
+    /**
+     * The turn the waiting preview was shown in, or null when none is waiting.
+     */
+    public function previewedIn(
+        string $threadId,
+        int $userId,
+        string $tool,
+        array $arguments
+    ): ?string {
+        $pending = Cache::get($this->key($threadId, $userId, $tool, $arguments));
+
+        return is_array($pending) && ! $this->expired($pending) ? (string) $pending['turn_id'] : null;
+    }
+
+    public function forget(
+        string $threadId,
+        int $userId,
+        string $tool,
+        array $arguments
+    ): void {
+        Cache::forget($this->key($threadId, $userId, $tool, $arguments));
     }
 
     private function expired(array $pending): bool
@@ -81,8 +108,12 @@ final class ToolConfirmationTokens
         return now()->getTimestamp() - (int) $pending['issued_at'] > self::TTL_MINUTES * 60;
     }
 
-    private function key(string $threadId, int $userId, string $tool, array $arguments): string
-    {
+    private function key(
+        string $threadId,
+        int $userId,
+        string $tool,
+        array $arguments
+    ): string {
         ksort($arguments);
 
         return 'tool-confirmation:' . hash('sha256', json_encode([$threadId, $userId, $tool, $arguments]));

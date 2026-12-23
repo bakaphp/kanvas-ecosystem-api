@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Machines;
 use Closure;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
+use Kanvas\Intelligence\AgentRuntime\Runner\Exceptions\ScreenNotSeenException;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineComputerService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineDesktopService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
@@ -116,6 +117,13 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                 );
             }
 
+            // Before the confirmation is used up: a yes spent on a click that then has to look again is asked twice.
+            $lookFirst = isset($details['x']) ? $this->lookFirst($machineId) : null;
+
+            if ($lookFirst !== null) {
+                return $lookFirst;
+            }
+
             // Bound to what the person approved (this consequence, tool, machine, text, keys and kind of click), not to
             // a click's pixels: the agent looks again before it acts and the button lands a few pixels away.
             // The token is still one use, a later turn, and minutes long.
@@ -169,7 +177,9 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
         }
 
         try {
-            $result = $use(new MachineComputerService($machine, $this->commands));
+            $result = $use($this->computer($machine));
+        } catch (ScreenNotSeenException $e) {
+            return $this->lookAgain($e);
         } catch (ValidationException $e) {
             $result = $this->failed(
                 $e->getMessage(),
@@ -190,6 +200,48 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
         }
 
         return $result;
+    }
+
+    private function computer(AgentMachine $machine): MachineComputerService
+    {
+        return new MachineComputerService(
+            $machine,
+            $this->commands,
+            viewer: $this->turnThreadId ?? 'agent-' . $this->agent->getId(),
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function lookFirst(?int $machineId): ?array
+    {
+        $machine = $this->machineOrError($machineId);
+
+        if (is_array($machine)) {
+            return $machine;
+        }
+
+        try {
+            $this->computer($machine)->seenState();
+        } catch (ScreenNotSeenException $e) {
+            return $this->lookAgain($e);
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function lookAgain(ScreenNotSeenException $e): array
+    {
+        return $this->failed(
+            $e->getMessage(),
+            ['executed' => false],
+            guidance: 'Take computer_screenshot now, read the position from it and repeat the action straight away. '
+                . 'This is a normal step, not a problem to report.'
+        );
     }
 
     /**

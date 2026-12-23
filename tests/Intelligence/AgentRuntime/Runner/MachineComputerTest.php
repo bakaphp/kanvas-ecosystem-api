@@ -8,7 +8,9 @@ use App\Http\Middleware\AuthenticateRunnerMachine;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Cache;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
+use Kanvas\Intelligence\AgentRuntime\Runner\Exceptions\ScreenNotSeenException;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineComputerService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -114,7 +116,7 @@ final class MachineComputerTest extends TestCase
         $machine = $this->machine();
         $noca = $this->noca($machine);
         $stale = ['state_id' => 'stale', 'scale' => 2.0, 'taken_at' => time() - 25];
-        Cache::put('machine-computer-state:' . $machine->getId(), $stale, 60);
+        Cache::put('machine-computer-state:' . $machine->getId() . ':', $stale, 60);
 
         new MachineComputerService($machine, $noca)->type('Hello');
 
@@ -141,7 +143,9 @@ final class MachineComputerTest extends TestCase
         $machine = $this->machine();
         $noca = $this->noca($machine, actionStatus: 'refused');
 
-        $result = new ComputerClickTool($this->agent(), $this->user(), $noca)($machine->getId(), 10, 10);
+        $agent = $this->agent();
+        new ComputerScreenshotTool($agent, $this->user(), $noca)($machine->getId());
+        $result = new ComputerClickTool($agent, $this->user(), $noca)($machine->getId(), 10, 10);
         $recorded = $this->recorded($machine);
         $this->assertFalse($recorded[0]['succeeded']);
         $this->assertStringContainsString('did not go through', (string) $recorded[0]['error'], 'The record says why.');
@@ -167,8 +171,11 @@ final class MachineComputerTest extends TestCase
     public function testARiskyClickWaitsForThePersonToConfirmOnALaterTurn(): void
     {
         $machine = $this->machine();
-        $click = new ComputerClickTool($this->agent(), $this->user(), $this->noca($machine));
+        $noca = $this->noca($machine);
+        $click = new ComputerClickTool($this->agent(), $this->user(), $noca);
+        $look = new ComputerScreenshotTool($this->agent(), $this->user(), $noca);
 
+        $look->withTurn('thread-1', 'turn-1')($machine->getId());
         $asked = $click->withTurn('thread-1', 'turn-1')($machine->getId(), 10, 10, consequence: 'sends');
 
         $this->assertIsArray($asked);
@@ -182,13 +189,83 @@ final class MachineComputerTest extends TestCase
 
         // The next turn: the agent does not have the token (history keeps its words, not tool results), and it
         // looked again before acting, so the same button is a few pixels away.
-        $done = $click->withTurn('thread-1', 'turn-2')($machine->getId(), 12, 9, consequence: 'sends');
+        $look->withTurn('thread-1', 'turn-2')($machine->getId());
+        $done = $click->withTurn('thread-1', 'turn-2', 'yes, send it')($machine->getId(), 12, 9, consequence: 'sends');
 
         $this->assertTrue($done['success']);
         $recorded = $this->recorded($machine);
         $this->assertCount(1, $recorded);
         $this->assertSame('sends', $recorded[0]['consequence']);
         $this->assertSame($this->user()->getId(), $recorded[0]['confirmed_by_users_id']);
+    }
+
+    public function testANoCancelsAndAnUnclearAnswerIsNotAYes(): void
+    {
+        $machine = $this->machine();
+        $type = new ComputerTypeTool($this->agent(), $this->user(), $this->noca($machine));
+        $send = fn (string $turn, ?string $said): array => $type
+            ->withTurn('thread-1', $turn, $said)($machine->getId(), 'Hello team', consequence: 'sends');
+
+        $send('turn-1', 'tell the team hello');
+        $unclear = $send('turn-2', 'who is on that list?');
+        $this->assertSame('denied', $unclear['outcome']);
+        $this->assertSame([], $this->recorded($machine));
+
+        $this->assertTrue($send('turn-3', 'ok go')['success'], 'Still waiting, so a clear yes does it.');
+        $this->assertCount(1, $this->recorded($machine));
+
+        $send('turn-4', 'tell them again');
+        $this->assertSame('denied', $send('turn-5', 'No, do not send')['outcome']);
+        $this->assertSame('confirmation_required', $send('turn-6', 'yes')['status'], 'Cancelled: shown again first.');
+        $this->assertCount(1, $this->recorded($machine));
+    }
+
+    public function testAnOldLookIsNeverClickedOn(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine);
+        $computer = new MachineComputerService($machine, $noca);
+        $computer->screenshot();
+
+        $this->travel(26)->seconds();
+        $result = new ComputerClickTool($this->agent(), $this->user(), $noca)($machine->getId(), 10, 10);
+
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('computer_screenshot', $result['note']);
+        $this->assertSame([], $noca->requestsTo('/mouse/click'));
+        $this->assertSame([], $this->recorded($machine));
+    }
+
+    public function testOneConversationUsesTheScreenAtATime(): void
+    {
+        $machine = $this->machine();
+        $noca = $this->noca($machine);
+        $first = new MachineComputerService($machine, $noca, viewer: 'first');
+        $second = new MachineComputerService($machine, $noca, viewer: 'second');
+
+        $first->screenshot();
+        $second->screenshot();
+        $first->click(10, 10);
+
+        try {
+            $second->click(10, 10);
+            $this->fail('The first conversation still has the screen.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('Another conversation is using', $e->getMessage());
+        }
+
+        $this->travel(91)->seconds();
+
+        try {
+            $second->type('Hello');
+            $this->fail('It has not looked since the first one acted.');
+        } catch (ScreenNotSeenException) {
+            $this->assertSame([], $noca->requestsTo('/keyboard/type'));
+        }
+
+        $second->screenshot();
+        $second->type('Hello');
+        $this->assertCount(1, $noca->requestsTo('/keyboard/type'));
     }
 
     /** A confirmation for one text must not send another. */

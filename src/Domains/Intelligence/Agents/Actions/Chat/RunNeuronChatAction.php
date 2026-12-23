@@ -137,7 +137,7 @@ class RunNeuronChatAction
         }
 
         if ($this->handler instanceof BehavesAsKanvasAgent) {
-            $this->handler->setTurnId(Str::uuid()->toString());
+            $this->handler->setTurnId(Str::uuid()->toString(), $this->message);
         }
 
         // Agents whose chatHistory already records each turn (ConversationMessageStore) must not also

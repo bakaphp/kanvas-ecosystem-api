@@ -25,6 +25,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
 /**
@@ -251,6 +252,7 @@ class ProvisionCodingSessionAction
             ? AgentCodingRepositorySecret::filesFor($this->session->agent, $this->session->repo_slug)
             : [];
 
+        SessionSecretFiles::remember($this->session, $secrets);
         $this->writeSecrets($client, $workspace, $secrets);
         $this->excludeFromGit($client, $workspace, array_keys($secrets));
     }

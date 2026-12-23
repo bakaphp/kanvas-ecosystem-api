@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Cache;
 use Imagick;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Runner\DataTransferObject\RuntimeArtifact;
+use Kanvas\Intelligence\AgentRuntime\Runner\Exceptions\ScreenNotSeenException;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 
 /**
@@ -29,8 +30,11 @@ class MachineComputerService
 
     public const int MODEL_IMAGE_MAX_WIDTH = 1280;
 
-    /** NOCA keeps a state 30 s; one older than this is refreshed before an action instead of failing it. */
-    private const int STATE_FRESH_SECONDS = 20;
+    /** NOCA keeps a state 30 s. Past this, x and y are refused, and typing looks at the screen again first. */
+    private const int STATE_FRESH_SECONDS = 25;
+
+    /** How long a conversation keeps the screen after its last action: another one would act under it. */
+    private const int HELD_SECONDS = 90;
     private const int TIMEOUT_SECONDS = 45;
     private const array FAILED_STATUSES = ['not_dispatched', 'refused', 'failed', 'unknown'];
     private const string FOCUS_UNPROVEN = 'visual_focus_precondition_failed';
@@ -39,6 +43,8 @@ class MachineComputerService
     public function __construct(
         private readonly AgentMachine $machine,
         private readonly ?RunnerCommandService $commands = null,
+        /** The conversation looking at the screen; what one saw is never another's to act on. */
+        private readonly string $viewer = '',
     ) {
     }
 
@@ -90,7 +96,7 @@ class MachineComputerService
         string $button = 'left',
         int $count = 1
     ): array {
-        $state = $this->freshState();
+        $state = $this->seenState();
 
         return $this->act('/mouse/click', [
             'state_id' => $state['state_id'],
@@ -192,7 +198,7 @@ class MachineComputerService
         string $direction,
         int $amount
     ): array {
-        $state = $this->freshState();
+        $state = $this->seenState();
 
         return $this->act('/mouse/scroll', [
             'state_id' => $state['state_id'],
@@ -216,22 +222,45 @@ class MachineComputerService
     }
 
     /**
-     * The state the model last looked at, or a new one when it is too old to act on. A new capture
-     * keeps the coordinates meaningful as long as the screen is the same size, which it is.
+     * What this conversation last looked at. Never a new capture in its place: x and y were read from the old
+     * one, and a window may have moved since.
+     *
+     * @return array{state_id: string, scale: float, taken_at: int}
+     */
+    public function seenState(): array
+    {
+        return $this->recentState() ?? throw new ScreenNotSeenException(
+            'The last look at ' . $this->machine->name . ' is too old for x and y to be trusted. Nothing was done.'
+        );
+    }
+
+    /**
+     * @return array{state_id: string, scale: float, taken_at: int}|null
+     */
+    private function recentState(): ?array
+    {
+        $state = Cache::get($this->stateKey());
+
+        return is_array($state) && now()->getTimestamp() - (int) ($state['taken_at'] ?? 0) < self::STATE_FRESH_SECONDS ? $state : null;
+    }
+
+    /**
+     * For an action on whatever has the focus, which reads no position from the capture.
      *
      * @return array{state_id: string, scale: float, taken_at: int}
      */
     private function freshState(): array
     {
-        $state = Cache::get($this->stateKey());
+        $state = $this->recentState();
 
-        if (is_array($state) && time() - (int) ($state['taken_at'] ?? 0) < self::STATE_FRESH_SECONDS) {
+        if ($state !== null) {
             return $state;
         }
 
+        $this->takeTheScreen();
         $observed = $this->observe();
 
-        return ['state_id' => $observed['state_id'], 'scale' => $observed['scale'], 'taken_at' => time()];
+        return ['state_id' => $observed['state_id'], 'scale' => $observed['scale'], 'taken_at' => now()->getTimestamp()];
     }
 
     /**
@@ -253,7 +282,7 @@ class MachineComputerService
         $image = $this->scaled($this->imageBytes((array) ($state['image'] ?? [])));
         $scale = $captureWidth > 0 && $image['width'] > 0 ? $captureWidth / $image['width'] : 1.0;
 
-        Cache::put($this->stateKey(), ['state_id' => $stateId, 'scale' => $scale, 'taken_at' => time()], 60);
+        Cache::put($this->stateKey(), ['state_id' => $stateId, 'scale' => $scale, 'taken_at' => now()->getTimestamp()], 60);
 
         return ['state_id' => $stateId, ...$image, 'scale' => $scale];
     }
@@ -324,6 +353,7 @@ class MachineComputerService
      */
     private function act(string $path, array $body): array
     {
+        $this->takeTheScreen();
         $data = $this->request('POST', $path, body: $body);
         $statuses = $this->executionStatuses($data);
         $failed = array_values(array_intersect($statuses, self::FAILED_STATUSES));
@@ -451,9 +481,36 @@ class MachineComputerService
         return $message;
     }
 
+    /**
+     * One conversation uses a screen at a time. Taking it over after another one needs a look of one's own first:
+     * the focus and the windows are where the other left them.
+     */
+    private function takeTheScreen(): void
+    {
+        $key = 'machine-computer-user:' . $this->machine->getId();
+        $last = Cache::get($key);
+
+        if (is_array($last) && $last['viewer'] !== $this->viewer) {
+            if (now()->getTimestamp() - (int) $last['at'] < self::HELD_SECONDS) {
+                throw new ValidationException(
+                    'Another conversation is using ' . $this->machine->name . ' right now, so nothing was done. '
+                    . 'Try again in a couple of minutes.'
+                );
+            }
+
+            if ((int) ($this->recentState()['taken_at'] ?? 0) <= (int) $last['at']) {
+                throw new ScreenNotSeenException(
+                    'Another conversation used ' . $this->machine->name . ' since your last look. Nothing was done.'
+                );
+            }
+        }
+
+        Cache::put($key, ['viewer' => $this->viewer, 'at' => now()->getTimestamp()], now()->addDay());
+    }
+
     private function stateKey(): string
     {
-        return 'machine-computer-state:' . $this->machine->getId();
+        return 'machine-computer-state:' . $this->machine->getId() . ':' . $this->viewer;
     }
 
     private function commands(): RunnerCommandService

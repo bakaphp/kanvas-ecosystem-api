@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
@@ -17,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretFiles;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
 use Kanvas\Social\Messages\Models\Message;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -121,6 +123,24 @@ final class CodingRepositorySecretsTest extends TestCase
         $this->assertSame(
             '[secret] [secret] [secret]',
             $redactor->redact('abcd1234efgh quoted-value-9 with#inside99')
+        );
+    }
+
+    public function testARunKeepsMaskingWhatItWasGivenAfterAnAdminChangesIt(): void
+    {
+        [$run] = $this->codingJobInAConversation();
+        $run->repo_slug = self::REPO;
+        $run->saveOrFail();
+        SessionSecretFiles::remember($run, ['old.env' => 'API_KEY=the-first-value']);
+        new SetCodingRepositorySecretsAction($run->agent, self::REPO, '.env', 'API_KEY=the-second-value')->execute();
+
+        $redactor = SessionSecretRedactor::for($run->refresh());
+
+        $this->assertSame('[secret] [secret]', $redactor->redact('the-first-value the-second-value'));
+        $this->assertSame(['.env', 'old.env'], SessionSecretFiles::paths($run));
+        $this->assertStringNotContainsString(
+            'the-first-value',
+            (string) json_encode(Cache::get('harness:secret-files:' . $run->getId()))
         );
     }
 

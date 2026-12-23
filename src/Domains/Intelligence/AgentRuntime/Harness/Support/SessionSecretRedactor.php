@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Support;
 
-use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentCodingRepositorySecret;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 
 /**
@@ -31,17 +30,11 @@ final readonly class SessionSecretRedactor
 
     public static function for(AgentTaskSession $session): self
     {
-        $agent = $session->agent;
-
-        if ($agent === null) {
-            return new self([]);
-        }
-
-        return self::fromFiles(AgentCodingRepositorySecret::filesFor($agent, $session->repo_slug));
+        return self::fromFiles(SessionSecretFiles::contents($session));
     }
 
     /**
-     * @param array<string, string> $files
+     * @param array<int|string, string> $files their contents; the keys are not read
      */
     public static function fromFiles(array $files): self
     {

@@ -47,7 +47,8 @@ trait UsesComputers
               its screen and gives the person a link to it.
             - On a machine with the desktop worker you can also use the apps: computer_screenshot, then
               computer_click / computer_type / computer_keys / computer_scroll, with x and y read from the
-              latest computer_screenshot. Work in small steps and look again after each change. Never type a
+              latest computer_screenshot. Work in small steps and look again before every click or scroll: a
+              position is good for one action, right after the look. Never type a
               password; ask the person to do that part.
             - A click, key or text that sends, submits, deletes, pays or publishes something: say so in its
               consequence. The person sees what you are about to do and confirms it in a new message before it
