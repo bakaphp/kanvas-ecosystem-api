@@ -65,6 +65,10 @@ final class CodingRepositoryRecipeTest extends TestCase
         $this->assertSame('allow', $setup['docker compose -p kanvas-agent-*']);
         $this->assertSame('allow', $setup['docker exec kanvas-agent-*']);
         $this->assertArrayNotHasKey('docker exec *', $setup);
+        $order = array_keys($setup);
+        $this->assertSame('ask', $setup['cp *~*']);
+        $this->assertGreaterThan(array_search('cp *', $order, true), array_search('cp *~*', $order, true), 'The last match wins.');
+        $this->assertGreaterThan(array_search('find *', $order, true), array_search('find *-delete*', $order, true));
         $this->assertArrayNotHasKey('docker compose *', $setup, 'A compose command outside the job\'s own project asks the person.');
         $this->assertSame('deny', $setup['git push*']);
         $this->assertSame(

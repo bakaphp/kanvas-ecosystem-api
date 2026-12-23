@@ -12,6 +12,7 @@ use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\Concerns\ResolvesMachineForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
@@ -25,6 +26,7 @@ use RuntimeException;
 class OpenOnMachineTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;
+    use ResolvesMachineForTool;
     use TrackByInputs;
 
     protected string $name = 'open_on_machine';
@@ -52,12 +54,7 @@ class OpenOnMachineTool extends Tool implements RequiresSystemAgent
     protected function properties(): array
     {
         return [
-            new ToolProperty(
-                name: 'machine_id',
-                type: PropertyType::INTEGER,
-                description: 'The machine_id from list_machines.',
-                required: true,
-            ),
+            $this->machineProperty(),
             new ToolProperty(
                 name: 'app',
                 type: PropertyType::STRING,
@@ -78,21 +75,19 @@ class OpenOnMachineTool extends Tool implements RequiresSystemAgent
      */
     public function __invoke(?int $machine_id = null, ?string $app = null, ?string $target = null): array
     {
-        $machine = $machine_id === null ? null : MachineDesktopService::machineFor($this->agent, $this->personAsking, $machine_id);
+        $machine = $this->machineOrError($machine_id);
 
-        if ($machine === null) {
-            return $this->notFound(
-                ['machine_id' => $machine_id],
-                'That is not a machine you can use. Call list_machines and use one of its machine_id values.'
-            );
+        if (is_array($machine)) {
+            return $machine;
         }
 
         try {
-            $result = new MachineDesktopService($machine, $this->commands)->open(Str::trimToNull($app), Str::trimToNull($target));
+            $result = new MachineDesktopService($machine, $this->commands)
+                ->open(Str::trimToNull($app), Str::trimToNull($target));
         } catch (ValidationException $e) {
             return $this->invalidArgs($e->getMessage());
         } catch (AgentRuntimeUnreachableException $e) {
-            return $this->failed($e->getMessage(), guidance: 'Tell the person the machine is not reachable right now.');
+            return $this->unreachable($e);
         } catch (RuntimeException $e) {
             report($e);
 

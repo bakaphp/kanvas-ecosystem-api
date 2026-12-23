@@ -440,9 +440,9 @@ class WakeAgentForPlanJob implements ShouldQueue
         if ($this->reason === self::REASON_RUN_WAITING) {
             return sprintf(
                 "[NS:run_waiting] plan_id=%d plan_uuid=%s\n\n%s\n\n"
-                . 'The person who asked is asked this too: a question already, a permission in a minute if you have not '
-                . 'answered it. If the task you '
-                . 'dispatched, or what they agreed with you, already answers it, answer it now with '
+                . 'The person who asked is asked this too: a question already, a permission in a minute if you '
+                . 'have not answered it. If the task you dispatched, or what they agreed with you, already answers '
+                . 'it, answer it now with '
                 . 'answer_self_hosted_coding_question or answer_self_hosted_coding_permission, then say in one line '
                 . 'what you decided and why. A permission for a command the task plainly needs is "once"; never '
                 . '"always" unless a person said so. If it is a real decision you do not have, do not guess and do '
@@ -534,7 +534,7 @@ class WakeAgentForPlanJob implements ShouldQueue
     {
         return $this->reason === self::REASON_APPROVED
             && $this->plan->plan_type === DispatchHarnessTaskAction::PLAN_TYPE
-            && (bool) (((array) ($this->plan->input ?? []))[AgentTaskSession::PLAN_ONLY] ?? false);
+            && AgentTaskSession::isPlanRun($this->plan);
     }
 
     protected function postReplyOnActivitiesChannel(string $response): ?Message

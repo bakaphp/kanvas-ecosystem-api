@@ -388,8 +388,7 @@ class RunNeuronChatErrorHandlingTest extends TestCase
     }
 
     /**
-     * Found in testing: a desktop task that ran out of screenshots was told "I kept retrying the same lookup",
-     * which read as nonsense. The reply names the tool and says the work can carry on.
+     * The reply names the tool that ran out, which may be a screenshot, and says the work can carry on.
      */
     public function testASpentToolBudgetNamesTheToolInsteadOfBlamingALookup(): void
     {

@@ -101,9 +101,6 @@ class MachineComputerService
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    /**
      * Into whatever has focus: NOCA's typing takes only a focused or a semantic target, never a point.
      *
      * @return array<string, mixed>
@@ -179,9 +176,7 @@ class MachineComputerService
             throw new ValidationException('Name a key, or keys joined with "+", such as "enter" or "cmd+s".');
         }
 
-        $state = $this->freshState();
-
-        $focused = ['state_id' => $state['state_id'], 'target' => ['focused' => true]];
+        $focused = ['state_id' => $this->freshState()['state_id'], 'target' => ['focused' => true]];
 
         return count($keys) === 1
             ? $this->act('/keyboard/keyPress', [...$focused, 'key' => $keys[0]])

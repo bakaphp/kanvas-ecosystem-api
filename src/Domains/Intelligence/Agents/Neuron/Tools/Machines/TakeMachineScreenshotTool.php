@@ -13,12 +13,12 @@ use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\Concerns\ResolvesMachineForTool;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Chat\Enums\SourceType;
 use NeuronAI\Chat\Messages\ContentBlocks\ImageContent;
 use NeuronAI\Chat\Messages\ContentBlocks\TextContent;
-use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
 use NeuronAI\Tools\ToolOutput;
 use NeuronAI\Tools\ToolProperty;
@@ -36,6 +36,7 @@ use Throwable;
 class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
 {
     use ReportsToolOutcome;
+    use ResolvesMachineForTool;
     use TrackByInputs;
 
     protected string $name = 'take_machine_screenshot';
@@ -45,11 +46,7 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
         . 'show a result. While you are working on the screen step by step, use computer_screenshot instead: it '
         . 'is the one made for looking after each action. macOS machines only. Describe only what you can see.';
 
-    /**
-     * Found in testing: a browsing task looked at the screen with this tool after every step and ran out
-     * at Neuron's default of 10 per turn, uploading a file each time. The description now steers step-by-step
-     * looking to computer_screenshot; this still allows a long task that has only this tool.
-     */
+    /** A long task that has only this tool needs more than Neuron's default of 10 per turn. */
     protected ?int $maxRuns = 30;
 
     public function __construct(
@@ -66,12 +63,7 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
     protected function properties(): array
     {
         return [
-            new ToolProperty(
-                name: 'machine_id',
-                type: PropertyType::INTEGER,
-                description: 'The machine_id from list_machines.',
-                required: true,
-            ),
+            $this->machineProperty(),
         ];
     }
 
@@ -80,21 +72,21 @@ class TakeMachineScreenshotTool extends Tool implements RequiresSystemAgent
      */
     public function __invoke(?int $machine_id = null): array|ToolOutput
     {
-        $machine = $machine_id === null ? null : MachineDesktopService::machineFor($this->agent, $this->personAsking, $machine_id);
+        $machine = $this->machineOrError($machine_id);
 
-        if ($machine === null) {
-            return $this->notFound(
-                ['machine_id' => $machine_id],
-                'That is not a machine you can use. Call list_machines and use one of its machine_id values.'
-            );
+        if (is_array($machine)) {
+            return $machine;
         }
 
         try {
             $image = new MachineDesktopService($machine, $this->commands)->screenshot();
         } catch (ValidationException $e) {
-            return $this->failed($e->getMessage(), guidance: 'Tell the person exactly what failed and what they need to allow.');
+            return $this->failed(
+                $e->getMessage(),
+                guidance: 'Tell the person exactly what failed and what they need to allow.'
+            );
         } catch (AgentRuntimeUnreachableException $e) {
-            return $this->failed($e->getMessage(), guidance: 'Tell the person the machine is not reachable right now.');
+            return $this->unreachable($e);
         } catch (RuntimeException $e) {
             report($e);
 

@@ -51,11 +51,10 @@ final readonly class ApprovedCodingPlan
 
         /** @var Plan|null $plan */
         $plan = $task->plan;
-        $input = (array) ($plan?->input ?? []);
 
         if ($plan === null
             || $plan->plan_type !== DispatchHarnessTaskAction::PLAN_TYPE
-            || ! ($input[AgentTaskSession::PLAN_ONLY] ?? false)
+            || ! AgentTaskSession::isPlanRun($plan)
             || (int) $plan->agent_id !== $agent->getId()
         ) {
             throw new ValidationException('Job ' . $jobId . ' is not a plan run, so it has no plan to build from.');
@@ -121,7 +120,7 @@ final readonly class ApprovedCodingPlan
      * The planning job is done once its plan is being built, and so is its plan, through the ordinary plan
      * update; the build carries the work from here.
      */
-    public function markBuilt(Task $build): void
+    private function markBuilt(Task $build): void
     {
         try {
             new UpdateTaskStatusAction(

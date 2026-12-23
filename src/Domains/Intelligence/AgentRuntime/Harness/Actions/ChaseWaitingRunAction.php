@@ -127,7 +127,7 @@ final class ChaseWaitingRunAction
 
         $state = $this->session->get(self::STATE);
 
-        // A second ask after the first was answered, or a run already waiting when this shipped.
+        // A second ask after the first was answered, or a run whose clock never started.
         if (! is_array($state) || ($state['ask_id'] ?? null) !== $ask->id) {
             self::startClock($this->session, $ask);
 
@@ -292,7 +292,8 @@ final class ChaseWaitingRunAction
         } catch (Throwable $e) {
             report($e);
 
-            return 'Its unfinished work could not be put up for push approval and is still on the machine for 24 hours.';
+            return 'Its unfinished work could not be put up for push approval and is still on the machine for '
+                . '24 hours.';
         }
 
         if ($approval !== null) {

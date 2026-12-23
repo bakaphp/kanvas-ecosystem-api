@@ -101,8 +101,8 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
               job that did not run as a job that did.
 
             WHAT THE RUNTIME CAN DO — ask it, never assume:
-            - A job runs in a Linux container or as a native process on a Mac. check_self_hosted_coding_setup says which, as `machine.runtime` and
-              `machine.host_tools`. `xcode` in the host tools means a job can build iOS and macOS apps,
+            - A job runs in a Linux container or as a native process on a Mac. check_self_hosted_coding_setup
+              says which, as `machine.runtime` and `machine.host_tools`. `xcode` in the host tools means a job can build iOS and macOS apps,
               run their tests, boot the iOS Simulator headlessly, drive the app in it and take
               screenshots. Call it BEFORE saying a build, a test run, a simulator or a screenshot is out
               of reach. You have no emulator or desktop yourself and need none: the job does it.

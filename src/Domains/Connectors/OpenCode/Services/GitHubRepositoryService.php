@@ -472,7 +472,9 @@ class GitHubRepositoryService
         $repo = $this->repo();
         $permissions = $repo !== null ? ($this->get('/repos/' . $repo)['permissions'] ?? null) : null;
 
-        return is_array($permissions) && ($permissions['pull'] ?? null) === true && ($permissions['push'] ?? null) === false;
+        return is_array($permissions)
+            && ($permissions['pull'] ?? null) === true
+            && ($permissions['push'] ?? null) === false;
     }
 
     /**

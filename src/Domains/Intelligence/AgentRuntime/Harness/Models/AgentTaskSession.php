@@ -285,7 +285,12 @@ class AgentTaskSession extends BaseModel
      */
     public function isPlanOnly(): bool
     {
-        return (bool) (((array) ($this->plan?->input ?? []))[self::PLAN_ONLY] ?? false);
+        return self::isPlanRun($this->plan);
+    }
+
+    public static function isPlanRun(?Plan $plan): bool
+    {
+        return (bool) (((array) ($plan?->input ?? []))[self::PLAN_ONLY] ?? false);
     }
 
     public function isSetup(): bool

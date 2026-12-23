@@ -48,6 +48,9 @@ class PushSessionBranchAction
      */
     private const array KANVAS_ARTIFACTS = ['opencode.json', '.kanvas', PrepareSessionWorktreeAction::REFERENCE_DIR];
 
+    /** @var list<string>|null read once: every changed file is checked against it */
+    private ?array $secretPaths = null;
+
     public function __construct(
         private readonly AgentTaskSession $session,
         private readonly string $commitMessage,
@@ -176,7 +179,7 @@ class PushSessionBranchAction
     {
         $agent = $this->session->agent;
 
-        return $agent !== null
+        return $this->secretPaths ??= $agent !== null
             ? array_keys(AgentCodingRepositorySecret::filesFor($agent, $this->session->repo_slug))
             : [];
     }

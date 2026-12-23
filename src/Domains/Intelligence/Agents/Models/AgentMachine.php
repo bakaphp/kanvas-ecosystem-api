@@ -262,22 +262,24 @@ class AgentMachine extends BaseModel
             $this->refresh();
         }
 
-        if (! $this->isRunnerOnline()) {
-            if (! $this->is_connected) {
-                throw new AgentRuntimeUnreachableException(
-                    'Machine ' . $this->name . ' is offline: its kanvas-agent is not connected.'
-                );
-            }
+        if ($this->isRunnerOnline()) {
+            return;
+        }
 
-            $since = $this->last_ping_at !== null
-                ? 'for ' . (int) Carbon::parse($this->last_ping_at)->diffInSeconds(now(), absolute: true) . ' seconds'
-                : 'yet';
-
+        if (! $this->is_connected) {
             throw new AgentRuntimeUnreachableException(
-                'Kanvas has not heard from machine ' . $this->name . ' ' . $since . ': its kanvas-agent is stopped, '
-                . 'or the machine or Kanvas is too busy to answer.'
+                'Machine ' . $this->name . ' is offline: its kanvas-agent is not connected.'
             );
         }
+
+        $since = $this->last_ping_at !== null
+            ? 'for ' . (int) Carbon::parse($this->last_ping_at)->diffInSeconds(now(), absolute: true) . ' seconds'
+            : 'yet';
+
+        throw new AgentRuntimeUnreachableException(
+            'Kanvas has not heard from machine ' . $this->name . ' ' . $since . ': its kanvas-agent is stopped, '
+            . 'or the machine or Kanvas is too busy to answer.'
+        );
     }
 
     public function searchableAs(): string

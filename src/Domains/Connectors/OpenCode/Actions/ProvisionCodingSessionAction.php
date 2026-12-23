@@ -300,12 +300,15 @@ class ProvisionCodingSessionAction
         ));
 
         if (str_contains($found, 'link')) {
-            throw new ValidationException('Secret file ' . $path . ' would be written through a symlink in the repository.');
+            throw new ValidationException(
+                'Secret file ' . $path . ' would be written through a symlink in the repository.'
+            );
         }
 
         if (str_contains($found, 'tracked')) {
             throw new ValidationException(
-                'Secret file ' . $path . ' is tracked by the repository; give the secret a path the repository does not track.'
+                'Secret file ' . $path . ' is tracked by the repository; give the secret a path the repository '
+                . 'does not track.'
             );
         }
     }
@@ -316,8 +319,7 @@ class ProvisionCodingSessionAction
      * `--absolute-git-dir`, not `--git-dir`: the latter answers `.git` relative to the repository, and
      * the command that consumes it runs in the SSH session's home directory, so the exclusions land
      * somewhere harmless and the config and context files reach the diff — and the customer's repository.
-     */
-    /**
+     *
      * @param list<string> $paths more files to hide, the repository's secret files
      */
     private function excludeFromGit(SshClient $client, string $workspace, array $paths = []): void
@@ -347,7 +349,7 @@ class ProvisionCodingSessionAction
 
             $client->exec(
                 'grep -qxF ' . escapeshellarg($line) . ' ' . escapeshellarg($exclude) . ' 2>/dev/null'
-                . ' || printf ' . escapeshellarg($line . '\n') . ' >> ' . escapeshellarg($exclude),
+                . " || printf '%s\\n' " . escapeshellarg($line) . ' >> ' . escapeshellarg($exclude),
                 30
             );
         }

@@ -14,6 +14,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\RequiresTurnConfirmation;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\Concerns\ResolvesMachineForTool;
 use Kanvas\Intelligence\Agents\Services\ToolConfirmationTokens;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\Users\Models\Users;
@@ -35,6 +36,7 @@ use Throwable;
 abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
 {
     use RequiresTurnConfirmation;
+    use ResolvesMachineForTool;
 
     public const string LEDGER_EVENT = 'machine.action';
 
@@ -44,7 +46,7 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
     /**
      * Neuron's default is 10 runs of one tool with the same input per turn, and computer use repeats inputs by
      * nature: a screenshot after almost every step takes only the machine, and Enter or Escape is pressed again
-     * and again. Found in testing: writing and saving one TextEdit file took 11 screenshots and ended the turn.
+     * and again. Writing and saving one short file already takes more than ten.
      */
     protected ?int $maxRuns = 60;
 
@@ -56,16 +58,6 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
         protected readonly ?Users $personAsking = null,
         protected readonly ?RunnerCommandService $commands = null,
     ) {
-    }
-
-    protected function machineProperty(): ToolProperty
-    {
-        return new ToolProperty(
-            name: 'machine_id',
-            type: PropertyType::INTEGER,
-            description: 'The machine_id from list_machines.',
-            required: true,
-        );
     }
 
     /**
@@ -133,8 +125,8 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                 ...array_intersect_key($details, array_flip(['text', 'keys'])),
             ];
 
-            // The agent no longer holds the token on the turn that confirms (see pendingToken()); the person's
-            // new message is what makes it a later turn.
+            // The agent does not hold the token on the turn that confirms (see pendingToken()); the person's new
+            // message is what makes it a later turn.
             $confirmationToken ??= $this->hasTurnContext()
                 ? new ToolConfirmationTokens()->pendingToken(
                     (string) $this->turnThreadId,
@@ -170,15 +162,10 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
      */
     protected function onMachine(?int $machineId, Closure $use, ?array $record = null): array|ToolOutput
     {
-        $machine = $machineId === null
-            ? null
-            : MachineDesktopService::machineFor($this->agent, $this->personAsking, $machineId);
+        $machine = $this->machineOrError($machineId);
 
-        if ($machine === null) {
-            return $this->notFound(
-                ['machine_id' => $machineId],
-                'That is not a machine you can use. Call list_machines and use one of its machine_id values.'
-            );
+        if (is_array($machine)) {
+            return $machine;
         }
 
         try {
@@ -189,7 +176,7 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                 guidance: 'Tell the person what failed before trying anything else.'
             );
         } catch (AgentRuntimeUnreachableException $e) {
-            $result = $this->failed($e->getMessage(), guidance: 'Tell the person the machine is not reachable right now.');
+            $result = $this->unreachable($e);
         } catch (RuntimeException $e) {
             // The agent refused the command: no desktop worker on the machine, or it is not running.
             $result = $this->failed(
@@ -232,8 +219,6 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                     'consequence' => $record['consequence'],
                     'confirmed_by_users_id' => $record['consequence'] !== 'none' ? $this->personAsking?->getId() : null,
                     'succeeded' => $succeeded,
-                    // Why it failed, as the agent was told: found in testing, a refused cmd+q left only
-                    // "failed" behind and nothing to tell why.
                     'error' => is_array($result) && ! $succeeded ? ($result['error'] ?? null) : null,
                 ],
                 actorType: 'Agent',

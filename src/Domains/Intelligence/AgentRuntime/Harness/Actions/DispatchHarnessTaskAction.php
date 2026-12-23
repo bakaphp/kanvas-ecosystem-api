@@ -363,9 +363,10 @@ class DispatchHarnessTaskAction
      */
     private function assertCanPush(?CodingRepository $repository): void
     {
+        $willPush = $this->expectsChanges && ! $this->planOnly && $this->retryOf === null;
         $token = Str::trimToNull((string) $this->agent->get(AgentCustomFieldEnum::GIT_TOKEN->value));
 
-        if ($repository === null || $token === null || ! $this->expectsChanges || $this->planOnly || $this->retryOf !== null) {
+        if (! $willPush || $repository === null || $token === null) {
             return;
         }
 

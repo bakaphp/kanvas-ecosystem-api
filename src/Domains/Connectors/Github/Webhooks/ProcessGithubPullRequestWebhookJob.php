@@ -14,6 +14,7 @@ use Kanvas\Workflow\Jobs\ProcessWebhookJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Override;
 use Symfony\Component\HttpFoundation\HeaderBag;
+use Throwable;
 
 /**
  * GitHub tells Kanvas what happened on a pull request a coding job opened — a review, a comment, a
@@ -65,6 +66,21 @@ class ProcessGithubPullRequestWebhookJob extends ProcessWebhookJob
             return $this->skipped('delivery already handled');
         }
 
+        try {
+            return $this->handleEvent($headers);
+        } catch (Throwable $e) {
+            // Not handled after all: a retry, or a redelivery from GitHub, has to be able to run it.
+            Cache::forget('github-delivery:' . $delivery);
+
+            throw $e;
+        }
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function handleEvent(HeaderBag $headers): array
+    {
         $payload = (array) ($this->webhookRequest->payload ?? []);
         $event = $this->describe((string) $headers->get('x-github-event', ''), $payload);
 

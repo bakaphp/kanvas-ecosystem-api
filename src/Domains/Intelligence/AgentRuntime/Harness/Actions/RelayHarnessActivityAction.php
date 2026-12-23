@@ -20,6 +20,8 @@ use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
  */
 class RelayHarnessActivityAction
 {
+    private ?SessionSecretRedactor $secrets = null;
+
     public function __construct(
         private readonly AgentTaskSession $session,
     ) {
@@ -64,7 +66,7 @@ class RelayHarnessActivityAction
             $this->session->task_id,
             $activity->kind,
             Str::limit(
-                SessionSecretRedactor::for($this->session)->redact((string) $activity->text),
+                ($this->secrets ??= SessionSecretRedactor::for($this->session))->redact((string) $activity->text),
                 HarnessEventTranslator::MAX_TEXT
             ),
         );

@@ -180,7 +180,7 @@ final class MachineComputerTest extends TestCase
         $sameTurn = $click->withTurn('thread-1', 'turn-1')($machine->getId(), 10, 10, consequence: 'sends');
         $this->assertFalse($sameTurn['executed'], 'Not in the turn that asked.');
 
-        // The next turn: the agent no longer has the token (history keeps its words, not tool results), and it
+        // The next turn: the agent does not have the token (history keeps its words, not tool results), and it
         // looked again before acting, so the same button is a few pixels away.
         $done = $click->withTurn('thread-1', 'turn-2')($machine->getId(), 12, 9, consequence: 'sends');
 
@@ -231,7 +231,7 @@ final class MachineComputerTest extends TestCase
         $this->assertSame(200, mb_strlen($recorded[0]['details']['text']), 'Typed text is kept short.');
     }
 
-    /** Found in testing: one TextEdit file took 11 screenshots, past Neuron's default of 10 per turn. */
+    /** One short TextEdit file takes 11 screenshots, past Neuron's default of 10 per turn. */
     public function testComputerToolsAllowTheRepeatsComputerUseNeeds(): void
     {
         $this->assertSame(60, new ComputerScreenshotTool($this->agent(), $this->user())->getMaxRuns());

@@ -27,8 +27,7 @@ use Tests\Intelligence\Integration\Harness\Concerns\MakesCodingJobs;
 use Tests\TestCase;
 
 /**
- * A question nobody answers used to hold a coding run forever: announced once on the board, the agent
- * never woken, nobody reminded. It is now chased like a teammate would chase it, then put down.
+ * A question nobody answers is chased the way a teammate would chase it, then the run is put down.
  */
 final class WaitingRunChaseTest extends TestCase
 {

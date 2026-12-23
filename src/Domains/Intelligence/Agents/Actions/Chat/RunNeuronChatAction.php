@@ -696,8 +696,7 @@ class RunNeuronChatAction
 
         // Any tool can trip the run budget, not just the people lookups — a reporting tool looping on an
         // empty date range hits it too (KANVAS-ECOSYSTEM-682).
-        // Named, because the old "same lookup" wording read as nonsense when it was a screenshot that ran out
-        // in the middle of a desktop task.
+        // Named: what ran out may be a screenshot in the middle of a desktop task, not a lookup.
         if ($e instanceof ToolRunsExceededException) {
             $tool = preg_match('/^Tool (\S+) has been executed too many times/', $e->getMessage(), $match) === 1
                 ? $match[1]

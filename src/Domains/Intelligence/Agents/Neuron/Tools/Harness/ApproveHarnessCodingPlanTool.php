@@ -81,7 +81,10 @@ class ApproveHarnessCodingPlanTool extends Tool implements RequiresSystemAgent
             /** @var Task $task */
             $task = Task::getByIdFromCompanyApp($job_id, $this->agent->company, $this->agent->app);
         } catch (ModelNotFoundException) {
-            return $this->notFound(['job_id' => $job_id], 'There is no job ' . $job_id . '. Use the plan run\'s job_id.');
+            return $this->notFound(
+                ['job_id' => $job_id],
+                'There is no job ' . $job_id . '. Use the plan run\'s job_id.'
+            );
         }
 
         /** @var Plan|null $plan */
@@ -89,7 +92,7 @@ class ApproveHarnessCodingPlanTool extends Tool implements RequiresSystemAgent
 
         if ($plan === null
             || $plan->plan_type !== DispatchHarnessTaskAction::PLAN_TYPE
-            || ! (bool) (((array) ($plan->input ?? []))[AgentTaskSession::PLAN_ONLY] ?? false)
+            || ! AgentTaskSession::isPlanRun($plan)
         ) {
             return $this->invalidArgs('Job ' . $job_id . ' is not a plan run, so it has no plan to approve.');
         }

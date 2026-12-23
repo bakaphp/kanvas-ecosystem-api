@@ -17,6 +17,7 @@ use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Tests\Intelligence\Integration\Harness\Concerns\CreatesTaskSessions;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
+use Throwable;
 
 /**
  * What GitHub says about a coding job's pull request reaches the agent that owns the job's plan, and
@@ -190,6 +191,37 @@ final class GithubPullRequestWebhookTest extends TestCase
             WakeAgentForPlanJob::class,
             fn (WakeAgentForPlanJob $job): bool => str_contains((string) $job->userMessage, 'was merged by max')
         );
+    }
+
+    public function testADeliveryThatFailedHalfwayIsHandledWhenGithubSendsItAgain(): void
+    {
+        Queue::fake();
+        $this->codingJob();
+        $payload = [
+            'action' => 'submitted',
+            'review' => [
+                'state' => 'approved',
+                'body' => 'Good.',
+                'user' => ['login' => 'jane'],
+                'author_association' => 'MEMBER',
+            ],
+            'pull_request' => $this->pullRequest(),
+        ];
+        $broken = $payload;
+        // sprintf() cannot take an array: the event fails after its delivery id was claimed.
+        $broken['pull_request']['html_url'] = ['not a url'];
+        $delivery = (string) Str::uuid();
+
+        try {
+            $this->deliver('pull_request_review', $broken, $delivery);
+            $failed = false;
+        } catch (Throwable) {
+            $failed = true;
+        }
+        $this->assertTrue($failed);
+        $this->deliver('pull_request_review', $payload, $delivery);
+
+        Queue::assertPushed(WakeAgentForPlanJob::class, 1);
     }
 
     public function testARedeliveredEventIsHandledOnce(): void

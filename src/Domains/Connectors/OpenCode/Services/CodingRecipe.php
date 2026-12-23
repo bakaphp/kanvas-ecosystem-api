@@ -27,7 +27,7 @@ final readonly class CodingRecipe
      * @var array<string, string>
      */
     public const array SETUP_BASH_RULES = [
-        // Only under the job's own project (`projectName()`): a person's own stack runs on the same Docker.
+        // Only under the job's own project (`composeProject()`): a person's own stack runs on the same Docker.
         'docker compose -p kanvas-agent-*' => 'allow',
         'docker compose --project-name kanvas-agent-*' => 'allow',
         'docker exec kanvas-agent-*' => 'allow',
@@ -53,6 +53,18 @@ final readonly class CodingRecipe
         'mkdir *' => 'allow',
         'cp *' => 'allow',
         'make *' => 'allow',
+        // After the lines they narrow, since the last match wins: outside the job's folder, or deleting, asks.
+        'cp * /*' => 'ask',
+        'cp *~*' => 'ask',
+        'cp *$*' => 'ask',
+        'cp *../*' => 'ask',
+        'mkdir * /*' => 'ask',
+        'mkdir /*' => 'ask',
+        'mkdir *~*' => 'ask',
+        'mkdir *$*' => 'ask',
+        'mkdir *../*' => 'ask',
+        'find *-delete*' => 'ask',
+        'find *-exec*' => 'ask',
     ];
 
     /**
