@@ -23,6 +23,7 @@ use Kanvas\Guild\Models\BaseModel;
  * @property string $name
  * @property int $is_default
  * @property bool $is_open
+ * @property string|null $color
  * @property string $created_at
  * @property string $updated_at
  * @property int $is_deleted

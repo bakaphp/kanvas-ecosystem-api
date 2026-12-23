@@ -3,22 +3,29 @@ type LeadStatus {
     name: String!
     is_default: Int!
     is_open: Boolean!
+    color: String
 }
 
 input LeadStatusInput {
     name: String!
     is_default: Int!
     is_open: Boolean
+    color: String
 }
 
 extend type Query @guard {
     leadStatuses(
-        where: _ @whereConditions(columns: ["name", "is_default", "companies_id"])
+        where: _
+            @whereConditions(columns: ["name", "is_default", "companies_id"])
         orderBy: _ @orderBy(columns: ["id", "name", "is_default", "created_at"])
     ): [LeadStatus!]!
         @paginate(
             model: "Kanvas\\Guild\\Leads\\Models\\LeadStatus"
-            scopes: ["fromPublicOrCurrentApp", "fromCompanyAndGlobal", "notDeleted"]
+            scopes: [
+                "fromPublicOrCurrentApp"
+                "fromCompanyAndGlobal"
+                "notDeleted"
+            ]
             defaultCount: 25
         )
 }
