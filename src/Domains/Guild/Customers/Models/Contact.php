@@ -172,7 +172,7 @@ class Contact extends BaseModel
         return $value === null ? null : (bool) $value;
     }
 
-    /** A nonFixedVoip line a Twilio Lookup found on a carrier that carries no texts. */
+    /** A VoIP line (nonFixedVoip, for now fixedVoip too) a Lookup found on a carrier that carries no texts. */
     public function isNonFixedVoip(): bool
     {
         return (bool) $this->is_nonfixed_voip;
