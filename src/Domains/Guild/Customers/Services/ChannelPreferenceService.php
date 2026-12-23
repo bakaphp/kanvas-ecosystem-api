@@ -8,6 +8,8 @@ use Baka\Support\Str;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Kanvas\Guild\Customers\Actions\SyncContactChannelsVisibilityAction;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -118,7 +120,7 @@ class ChannelPreferenceService
             && $this->remember(
                 array_filter([
                     ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value => $medium,
-                    ConfigurationEnum::LAST_CHANNEL_USED->value => $channel->uuid,
+                    ConfigurationEnum::LAST_CONTACT_USED->value => $this->contactOf($channel)?->getId(),
                 ]),
                 preferred: $channel
             );
@@ -188,6 +190,27 @@ class ChannelPreferenceService
     }
 
     /**
+     * Which of the person's contacts the conversation is held on. Null when none of theirs has that
+     * address (a group, a removed contact), and the last one known stays.
+     */
+    protected function contactOf(Channel $conversation): ?Contact
+    {
+        // An agent's own mailbox prefixes the slug, and one made from a lead's email keeps its case.
+        $slug = preg_replace('/^agent-\d+-(?=email-)/', '', strtolower((string) $conversation->slug));
+
+        return $this->people?->contacts()->orderBy('id')->get(['id', 'contacts_types_id', 'value'])->first(
+            fn (Contact $contact): bool => in_array(
+                $slug,
+                SyncContactChannelsVisibilityAction::channelSlugs(
+                    (int) $contact->contacts_types_id,
+                    (string) $contact->value
+                ),
+                true
+            )
+        );
+    }
+
+    /**
      * Null for a slug that names no medium, so two unknown ones never pass for the same.
      */
     protected static function mediumOf(Channel $channel): ?ChannelCategoryEnum
@@ -202,7 +225,7 @@ class ChannelPreferenceService
      * Only the person's write waits its turn, and gives up rather than hold a send: the lead's is
      * always made, because that marker is what keeps a pull from starting the lead a second time.
      *
-     * @param array<string, string> $preferences
+     * @param array<string, string|int> $preferences
      *
      * @return bool false when another write held the person and theirs was skipped
      */
@@ -229,9 +252,9 @@ class ChannelPreferenceService
     }
 
     /**
-     * @param array<string, string> $preferences
+     * @param array<string, string|int> $preferences
      *
-     * @return array<string, string>
+     * @return array<string, string|int>
      */
     protected function withPreferred(array $preferences, ?Channel $channel): array
     {
@@ -241,7 +264,7 @@ class ChannelPreferenceService
     }
 
     /**
-     * @param array<string, string> $preferences
+     * @param array<string, string|int> $preferences
      */
     protected function rememberOnPeople(People $people, array $preferences, bool $onlyWhereTheyHaveNone): bool
     {
@@ -278,7 +301,7 @@ class ChannelPreferenceService
      * set() is a Redis write plus custom-field upserts, and the inbound pipeline calls this on
      * every message for the life of the conversation: only a value that changed is written.
      *
-     * @param array<string, string> $preferences
+     * @param array<string, string|int> $preferences
      */
     protected function writeOn(Lead|People $entity, array $preferences): void
     {

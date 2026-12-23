@@ -22,7 +22,7 @@ enum ConfigurationEnum: string
     case PREFERRED_CHANNEL = 'guild_preferred_channel';
     case IS_FROM_WHATSAPP = 'guild_is_from_whatsapp';
     case OPENED_FROM_CONVERSATION = 'guild_opened_from_conversation';
-    case LAST_CHANNEL_USED = 'guild_last_channel_used';
+    case LAST_CONTACT_USED = 'guild_last_contact_used';
     case GUILD_PREFERRED_CHANNEL_UUID = 'guild_prefered_channel_uuid';
     case AI_MODE = 'lead_ai_mode';
     case HAS_FOLLOW_UP = 'lead_has_follow_up';

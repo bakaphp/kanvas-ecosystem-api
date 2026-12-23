@@ -67,7 +67,7 @@ class SyncContactChannelsVisibilityAction
      *
      * @return list<string>
      */
-    private static function channelSlugs(int $contactsTypesId, string $value): array
+    public static function channelSlugs(int $contactsTypesId, string $value): array
     {
         if (Str::trimToNull($value) === null) {
             return [];
@@ -82,12 +82,16 @@ class SyncContactChannelsVisibilityAction
         }
 
         $phone = Contact::cleanPhone($value);
+        $slugs = [];
 
-        return [
-            SessionChannelService::createChannelSlug('sms', $phone),
-            SessionChannelService::createChannelSlug('whatsapp', $phone),
-            SessionChannelService::createChannelSlug('respondio', $phone),
-        ];
+        // A slug made from an E.164 number keeps the plus sign when the number is outside +1.
+        foreach ([$phone, '+' . $phone] as $number) {
+            foreach (['sms', 'whatsapp', 'respondio'] as $medium) {
+                $slugs[] = SessionChannelService::createChannelSlug($medium, $number);
+            }
+        }
+
+        return array_values(array_unique($slugs));
     }
 
     /**
