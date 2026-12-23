@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\SalesOrders\Intake;
 
+use Baka\Http\SafeUrlFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\FindCustomerOrderTool;
@@ -15,6 +17,7 @@ use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoLineMatcher;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\SalesOrders\Services\SalesOrderValidityService;
+use Kanvas\Social\Messages\Models\Message;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Scribe\SalesOrders\Intake\Concerns\BuildsCustomerPoTenant;
 use Tests\Scribe\SalesOrders\Intake\Fakes\FakeErpCatalog;
@@ -145,6 +148,32 @@ class CustomerPoToolsTest extends TestCase
 
         $this->assertFalse($submitted['success']);
         $this->assertStringContainsString('Early order discount', $submitted['error']);
+    }
+
+    public function testAnEmailOfSeveralPosSaysWhichWereRefused(): void
+    {
+        $black = $this->variant('4511338002490');
+        $discount = fn (string $amount): string => $this->csv([
+            [$black->barcode, 'Black', 1, '2.90', '2.90'],
+            ['4511338009999', 'Early order discount', 1, $amount, $amount],
+        ]);
+        $contents = [
+            'refused.csv' => $discount('-5.00'),
+            'good.csv' => $this->csv([[$black->barcode, 'Black', 6, '2.90', '17.40']]),
+            'refused-too.csv' => $discount('-7.00'),
+        ];
+        SafeUrlFetcher::fake(fn (string $url): string => $contents[basename($url)]);
+
+        $mixed = $this->submitEmailed(['refused.csv', 'good.csv']);
+
+        $this->assertTrue($mixed['success'], json_encode($mixed));
+        $this->assertStringContainsString('No sales order was created for: refused.csv.', $mixed['note']);
+        $this->assertSame([false, true], array_column($mixed['pos'], 'success'));
+
+        $refused = $this->submitEmailed(['refused.csv', 'refused-too.csv']);
+
+        $this->assertFalse($refused['success'], json_encode($refused));
+        $this->assertCount(2, $refused['pos']);
     }
 
     public function testAnotherCompanyCannotResolveTheSellersSalesOrder(): void
@@ -333,6 +362,41 @@ class CustomerPoToolsTest extends TestCase
             ->__invoke(order_number: $submitted['order_number']);
 
         $this->assertSame([1, 2], array_column($found['lines'], 'customer_po_line'), 'The agent names a line by this.');
+    }
+
+    /**
+     * @param list<string> $names
+     * @return array<string, mixed>
+     */
+    private function submitEmailed(array $names): array
+    {
+        $message = Message::factory()->withCompanyId($this->seller->getId())->create();
+
+        foreach ($names as $name) {
+            $file = new Filesystem();
+            $file->apps_id = $this->kanvasApp->getId();
+            $file->companies_id = $this->seller->getId();
+            $file->users_id = $this->user->getId();
+            $file->name = $name;
+            $file->path = 'inbound/' . uniqid() . '/' . $name;
+            $file->url = 'https://example.test/' . $file->path;
+            $file->size = '1234';
+            $file->file_type = 'csv';
+            $file->saveOrFail();
+            $message->addFile($file, $name);
+        }
+
+        return $this->submitTool()->__invoke(
+            message_id: $message->getId(),
+            customer_organization_id: $this->customer->getId(),
+            column_map: json_encode([
+                'upc' => 'UPC',
+                'description' => 'Name',
+                'quantity' => 'Qty',
+                'unit_price' => 'Price',
+                'line_total' => 'Total',
+            ]),
+        );
     }
 
     private function submitTool(): SubmitCustomerPoTool

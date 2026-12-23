@@ -164,7 +164,29 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
             ));
         }
 
-        return count($results) === 1 ? $results[0] : $this->ok(['pos' => $results]);
+        return count($results) === 1 ? $results[0] : $this->together($results);
+    }
+
+    /**
+     * A refusal inside the list is easy to miss, so the answer for the whole email says it too.
+     *
+     * @param list<array<string, mixed>> $results
+     * @return array<string, mixed>
+     */
+    private function together(array $results): array
+    {
+        $refused = array_filter($results, fn (array $result): bool => ($result['success'] ?? null) === false);
+
+        if (count($refused) === count($results)) {
+            return $this->denied('None of the PO files became a sales order.', ['pos' => $results]);
+        }
+
+        $names = implode(', ', array_column($refused, 'file'));
+
+        return $this->ok(
+            ['pos' => $results],
+            $refused === [] ? null : "No sales order was created for: {$names}. Tell the person which and why."
+        );
     }
 
     /**
@@ -179,7 +201,8 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
         } catch (ValidationException $e) {
             return $this->denied(
                 $e->getMessage(),
-                guidance: 'No sales order was created. Tell the person what the PO needs.'
+                ['file' => $submission->file?->name],
+                'No sales order was created. Tell the person what the PO needs.'
             );
         }
     }
@@ -210,7 +233,7 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
             return "Message {$messageId} is not a message of this company.";
         }
 
-        $files = $message->getFiles()->values()->all();
+        $files = $message->files()->get()->all();
 
         return $files === [] ? "Message {$messageId} has no attachments; pass the PO text as po_text." : $files;
     }
