@@ -86,11 +86,13 @@ Communication::for($app, $company)->isReady(ChannelTypeEnum::SMS);
   named whatever vendor carries them. A mark whose contact is gone fails the delivery; it is never
   sent to another address.
 - **The conversation a person last used is remembered on the person and on their active lead**
-  (`guild_prefered_channel_uuid` and `guild_last_channel_used`, through
+  (`guild_prefered_channel_uuid` and `guild_last_contact_used`, through
   `Guild\Customers\Services\ChannelPreferenceService::rememberChannelUsed()`): the person first, then
   the lead the message is about, else their active lead. The person's preferred channel is that
-  conversation; **the lead's is always one of the lead's own channels** (same address, else its first
-  on the same medium), because the reply box selects among those. An inbound message makes the
+  conversation; `guild_last_contact_used` is the id of the person's contact it is held on, found by
+  the conversation's slug and left as it was when no contact of theirs has that address. **The lead's
+  preferred channel is always one of the lead's own channels** (same address, else its first on the
+  same medium), because the reply box selects among those. An inbound message makes the
   lead's channel the person's conversation, so a lead left with no SMS or email channel gets one
   opened with the same slug; a conversation lookup by slug therefore takes the person's first. On
   another medium the lead keeps the preference it had. No caller writes it. `ReceiveMessageAction`
