@@ -10,7 +10,7 @@ use Baka\Users\Contracts\UserInterface;
 use Exception;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Filesystem\Traits\HasMutationUploadFiles;
-use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactAction;
+use Kanvas\Guild\Customers\Actions\Communication\OptOutContactAction;
 use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAction;
 use Kanvas\Guild\Customers\DataTransferObject\Address;
@@ -207,12 +207,14 @@ class PeopleManagementMutation
             'value' => $input['value'] ?? $contact->value,
             'contacts_types_id' => $input['contacts_types_id'] ?? $contact->contacts_types_id,
             'weight' => $input['weight'] ?? $contact->weight,
-            'is_opt_out' => $input['is_opt_out'] ?? $contact->is_opt_out,
+            // OptOutContactAction flips it below, along with any other row holding the same address.
+            'is_opt_out' => $isOptingOut ? $contact->is_opt_out : ($input['is_opt_out'] ?? $contact->is_opt_out),
         ]);
 
         if ($isOptingOut) {
-            new ApplyDoNotContactAction(
+            new OptOutContactAction(
                 people: $people,
+                contacts: $people->contactsMatching((string) $contact->value, $contact->typesOfSameKind()),
                 sourceChannel: 'manual',
                 reason: 'Contact marked as opted out by ' . $user->displayname,
             )->execute();

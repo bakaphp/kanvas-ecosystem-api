@@ -1359,9 +1359,12 @@ class PeopleTest extends TestCase
 
         $people->refresh();
         $this->assertCount(2, $people->contacts()->get(), 'Other contacts should not be affected');
-        $this->assertTrue((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
-        $this->assertSame('manual', $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT_SOURCE->value));
-        $this->assertSame(0, $people->contacts()->where('is_opt_out', 0)->count(), 'Opt-out is person-wide');
+        $this->assertFalse((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertSame(
+            [1],
+            $people->contacts()->where('is_opt_out', 0)->pluck('contacts_types_id')->all(),
+            'Only the phone is opted out; the email stays open'
+        );
     }
 
     public function testUpdateContactAlreadyOptedOutDoesNotApplyDoNotContact(): void

@@ -338,6 +338,14 @@ class People extends BaseModel implements ExposesTemplateData
     }
 
     /**
+     * The number a voice call dials: a cellphone first, never one they opted out.
+     */
+    public function phoneToCall(): ?string
+    {
+        return $this->getAllPhones()->first(fn (Contact $contact): bool => ! $contact->isOptedOut())?->value;
+    }
+
+    /**
      * @psalm-suppress MixedReturnStatement
      */
     public function getPhones(): Collection
@@ -721,34 +729,36 @@ class People extends BaseModel implements ExposesTemplateData
 
     protected function emailContactsMatching(string $email): Collection
     {
-        $normalizedEmail = Contact::normalizeValue($email, ContactTypeEnum::EMAIL->value);
-
-        return $this->contacts()
-            ->whereIn('contacts_types_id', Contact::EMAIL_TYPES)
-            ->get()
-            ->filter(
-                fn (Contact $contact): bool => Contact::normalizeValue(
-                    $contact->value,
-                    $contact->contacts_types_id,
-                ) === $normalizedEmail,
-            );
+        return $this->contactsMatching($email, Contact::EMAIL_TYPES);
     }
 
     protected function phoneContactsMatching(string $phoneNumber): Collection
     {
-        $normalizedPhone = Contact::normalizeValue(
-            $phoneNumber,
-            ContactTypeEnum::CELLPHONE->value,
-        );
+        return $this->contactsMatching($phoneNumber, Contact::PHONE_TYPES);
+    }
+
+    /**
+     * Every row holding the address: one number is often saved as both Phone and CellPhone.
+     *
+     * @param list<int> $types all of one kind (EMAIL_TYPES or PHONE_TYPES). Phone matching keeps the last
+     *                         10 digits, so an email address read as a phone could match a real number.
+     */
+    public function contactsMatching(string $value, array $types): Collection
+    {
+        $normalized = Contact::normalizeValue($value, $types[0]);
+
+        if ($normalized === '') {
+            return new Collection();
+        }
 
         return $this->contacts()
-            ->whereIn('contacts_types_id', Contact::PHONE_TYPES)
+            ->whereIn('contacts_types_id', $types)
             ->get()
             ->filter(
                 fn (Contact $contact): bool => Contact::normalizeValue(
-                    $contact->value,
-                    $contact->contacts_types_id,
-                ) === $normalizedPhone,
+                    (string) $contact->value,
+                    (int) $contact->contacts_types_id,
+                ) === $normalized,
             );
     }
 

@@ -657,7 +657,7 @@ class SendMessageToLeadAction
     }
 
     /**
-     * Channel-agnostic and checked once per send, ahead of the channel dispatch: a stop request is
+     * Channel-agnostic and checked once per send, ahead of the channel dispatch: do-not-contact is
      * person-wide, so it has to outrank whichever channel this particular call happens to use.
      */
     protected function guardDoNotContact(): void
@@ -901,6 +901,10 @@ class SendMessageToLeadAction
 
     protected function sendVoiceMessage(string $instructions = ''): array
     {
+        if ($this->lead->people?->phoneToCall() === null) {
+            throw new LeadMissingContactException('Lead has no phone number that can be called');
+        }
+
         $agent = Agent::fromApp($this->lead->app)
             ->fromCompany($this->lead->company)
             ->where('name', AgentEnum::VOICE_OUTREACH->value)
