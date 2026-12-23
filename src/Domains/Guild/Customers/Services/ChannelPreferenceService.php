@@ -196,7 +196,7 @@ class ChannelPreferenceService
     protected function contactOf(Channel $conversation): ?Contact
     {
         // An agent's own mailbox prefixes the slug, and one made from a lead's email keeps its case.
-        $slug = preg_replace('/^agent-\d+-(?=email-)/', '', strtolower((string) $conversation->slug));
+        $slug = preg_replace('/^agent-\d+-(?=email-)/', '', mb_strtolower((string) $conversation->slug));
 
         return $this->people?->contacts()->orderBy('id')->get(['id', 'contacts_types_id', 'value'])->first(
             fn (Contact $contact): bool => in_array(

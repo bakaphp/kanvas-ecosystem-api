@@ -203,7 +203,7 @@ final class ChannelPreferenceServiceTest extends TestCase
      */
     public static function conversationsAndTheContactTheyAreHeldOn(): array
     {
-        $contacts = ['+18095550130', '+18095550131', 'Buyer@Example.com', '+442079460958'];
+        $contacts = ['+18095550130', '+18095550131', 'Buyer@Example.com', 'büyer@example.com', '+442079460958'];
 
         return [
             'a text to the second phone' => [$contacts, 'twilio-8095550131', '+18095550131'],
@@ -212,6 +212,9 @@ final class ChannelPreferenceServiceTest extends TestCase
             'an email' => [$contacts, 'email-buyer-at-example-dot-com', 'buyer@example.com'],
             'an email slug in the case the address was typed' => [
                 $contacts, 'email-Buyer-at-Example-dot-com', 'buyer@example.com',
+            ],
+            'an email slug with an accented capital' => [
+                $contacts, 'email-BÜYER-at-example-dot-com', 'büyer@example.com',
             ],
             'an email to an agent\'s own mailbox' => [
                 $contacts, 'agent-12-email-buyer-at-example-dot-com', 'buyer@example.com',
