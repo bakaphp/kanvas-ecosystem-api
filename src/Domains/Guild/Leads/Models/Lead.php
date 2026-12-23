@@ -38,6 +38,7 @@ use Kanvas\Guild\Leads\Concerns\HasPeopleAiState;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadFilterEnum;
 use Kanvas\Guild\Leads\Factories\LeadFactory;
+use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Services\LeadVariantInterestProjectionService;
 use Kanvas\Guild\Leads\Services\LeadWakeContextService;
 use Kanvas\Guild\LeadSubSources\Models\LeadSubSource;
@@ -150,6 +151,11 @@ class Lead extends BaseModel implements
     public function people(): BelongsTo
     {
         return $this->belongsTo(People::class, 'people_id', 'id');
+    }
+
+    public function handoffs(): HasMany
+    {
+        return $this->hasMany(Handoff::class, 'leads_id')->where('is_deleted', 0);
     }
 
     public function variantInterests(): HasMany

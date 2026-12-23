@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Guild\Leads\Services;
 
+use Kanvas\Guild\Leads\Handoffs\Models\Handoff;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Summary\LeadConversationMessages;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
@@ -29,6 +30,14 @@ final class LeadWakeContextService
         'channel',
         'channels',
         'handoff_type',
+        'from',
+        'to',
+        'resolution_timing',
+        'late_by_minutes',
+        'overdue_minutes',
+        'need',
+        'urgency',
+        'due_at',
         'notified',
         'resend',
         'summary',
@@ -55,9 +64,41 @@ final class LeadWakeContextService
             'as_of' => now()->toIso8601String(),
             'lead' => [
                 'already_handed_off' => (bool) $lead->get(ConfigurationEnum::AGENT_HAND_OFF->value),
+                'handoff' => self::handoff($lead, $event),
             ],
             'conversation' => array_map(self::message(...), $messages),
             'events' => self::events($lead, $event),
+        ];
+    }
+
+    /**
+     * The handoff the event is about, else the one still waiting on a person: what it is about, where
+     * it stands and how long the person has. Whether its need was met is the reader's prompt to
+     * decide, from the conversation and the notes that follow.
+     *
+     * @return array<string, mixed>|null
+     */
+    private static function handoff(Lead $lead, Event $event): ?array
+    {
+        $handoffId = (int) ($event->payload['handoff_id'] ?? 0);
+        $handoff = $handoffId > 0
+            ? $lead->handoffs()->where('is_deleted', 0)->find($handoffId)
+            : Handoff::openFor($lead);
+
+        if ($handoff === null) {
+            return null;
+        }
+
+        return [
+            'id' => $handoff->getKey(),
+            'opened_at' => $handoff->created_at?->toIso8601String(),
+            'open' => $handoff->isOpen(),
+            'stage' => $handoff->stage->kind->value,
+            'need' => $handoff->need,
+            'urgency' => $handoff->urgency->value,
+            'due_at' => $handoff->due_at?->toIso8601String(),
+            'overdue' => $handoff->isOverdue(),
+            'summary' => $handoff->summary,
         ];
     }
 
