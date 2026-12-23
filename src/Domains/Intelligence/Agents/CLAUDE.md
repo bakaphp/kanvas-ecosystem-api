@@ -929,6 +929,9 @@ the lead, tagged `handoff`: the type, who was notified and the `conversation_sum
 record of the recipients, since the owner can change right after. Private is what keeps it in Kanvas:
 every CRM note push skips a message that is not public. A call that notifies nobody leaves no note.
 
+`list_handoffs` reads those rows for internal agents ("any handoffs today?"): one line per lead, a resend
+marked `is_repeat`. No ledger event is written for a handoff, so `read_my_ledger` cannot answer that.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
