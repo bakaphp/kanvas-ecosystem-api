@@ -17,8 +17,11 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
  */
 class SessionPostMortemService
 {
-    /** Longer than any single tool call we have seen, short of a whole limit block. */
-    public const int WEDGED_AFTER_MINUTES = 15;
+    /**
+     * Just above `.kanvas/device`'s ten-minute call timeout, the longest a single step may legitimately
+     * run: higher, and every extra minute is a chat told "still working" about a run that is not.
+     */
+    public const int WEDGED_AFTER_MINUTES = 12;
     private const int MAX_FILES_LISTED = 10;
     private const int MAX_LAST_SAID_CHARS = 600;
 

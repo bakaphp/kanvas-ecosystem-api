@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\DeliverMentionToFactoryRunJob;
 use Kanvas\Intelligence\Agents\Enums\AgentProviderEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentDeployment;
@@ -90,6 +92,14 @@ class WakePlanAgentOnChannelCommentListener
             ],
         );
 
+        // A factory agent works on the Mac, where the comment goes into its run; its Kanvas worker has no
+        // model to answer with.
+        if (CodingChatSettingEnum::isEnabledFor($agent)) {
+            DeliverMentionToFactoryRunJob::dispatch($plan, $agent, $event->message);
+
+            return;
+        }
+
         // Kanban-driven runtime agents (Hermes) are steered by comments on the card, not chat turns —
         // they replay the thread on their next spawn, so a chat wake would run the work twice.
         $deployment = $agent->activeDeployment;
@@ -117,13 +127,16 @@ class WakePlanAgentOnChannelCommentListener
     }
 
     /**
-     * Whether `RespondToMentionJob` will actually answer for this agent.
-     *
-     * It only runs a Neuron-shaped handler, so a hosted or container agent named in a comment would
-     * otherwise be left to a path that returns without a trace.
+     * Whether the mention path handles this agent named in a comment. It answers a Neuron-shaped handler
+     * and steers a factory agent's comment into its run (`Plan::handleAgentMention()`), whatever its type;
+     * anything else would be left to a path that returns without a trace.
      */
     private function mentionPathHandles(Agent $agent): bool
     {
+        if (CodingChatSettingEnum::isEnabledFor($agent)) {
+            return true;
+        }
+
         $handler = $agent->type?->handler;
 
         return is_string($handler)

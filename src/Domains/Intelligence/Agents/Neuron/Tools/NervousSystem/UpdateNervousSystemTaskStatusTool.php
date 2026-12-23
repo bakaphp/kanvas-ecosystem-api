@@ -78,7 +78,9 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
                 name: 'description',
                 type: PropertyType::STRING,
                 description: 'Only with status=pending: the task\'s full corrected instructions, replacing its '
-                    . 'current text (keep its Repo: and Branch: lines). Omit to keep the text as it is.',
+                    . 'current text. On a factory task (its text opens with a Repo: line) they are added under '
+                    . 'its brief as corrections instead, and its Repo:, Branch: and Environment: stay. Omit to '
+                    . 'keep the text as it is.',
                 required: false,
             ),
         ];

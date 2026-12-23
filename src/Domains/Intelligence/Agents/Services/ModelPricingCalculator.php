@@ -31,14 +31,69 @@ class ModelPricingCalculator
     ): float {
         $pricing = $this->pricingFor($provider, $model, $on);
 
-        if ($pricing === null) {
-            return 0.0;
-        }
+        return $pricing === null ? 0.0 : $this->priced(
+            $pricing,
+            $inputTokens,
+            $outputTokens,
+            $cacheReadTokens,
+            $cacheWriteTokens
+        );
+    }
 
+    /**
+     * A past run at the rate in force on its day. A run older than its model's first synced rate (the model was
+     * priced only later) takes that first rate: it is the closest known to what the run was billed, where the
+     * rate of its day answers $0.
+     */
+    public function costOfPastRun(
+        ?string $provider,
+        ?string $model,
+        int $inputTokens,
+        int $outputTokens,
+        int $cacheReadTokens,
+        int $cacheWriteTokens,
+        Carbon $ranOn
+    ): float {
+        $pricing = $this->pricingFor($provider, $model, $ranOn) ?? $this->firstPricingFor($provider, $model);
+
+        return $pricing === null ? 0.0 : $this->priced(
+            $pricing,
+            $inputTokens,
+            $outputTokens,
+            $cacheReadTokens,
+            $cacheWriteTokens
+        );
+    }
+
+    /** The rate a model is priced at now, for an estimate; null when the model has none. */
+    public function currentPricingFor(?string $provider, ?string $model): ?ModelPricing
+    {
+        return $this->pricingFor($provider, $model);
+    }
+
+    private function priced(
+        ModelPricing $pricing,
+        int $inputTokens,
+        int $outputTokens,
+        int $cacheReadTokens,
+        int $cacheWriteTokens
+    ): float {
         return (float) $inputTokens / 1_000_000.0 * (float) $pricing->input_per_million
             + (float) $outputTokens / 1_000_000.0 * (float) $pricing->output_per_million
             + (float) $cacheReadTokens / 1_000_000.0 * (float) ($pricing->cache_read_per_million ?? 0)
             + (float) $cacheWriteTokens / 1_000_000.0 * (float) ($pricing->cache_write_per_million ?? 0);
+    }
+
+    private function firstPricingFor(?string $provider, ?string $model): ?ModelPricing
+    {
+        if ($model === null || $model === '') {
+            return null;
+        }
+
+        return $this->pick(
+            ModelPricing::query()->where('model', $model)->where('is_deleted', 0)->orderBy('effective_from'),
+            $provider
+        );
     }
 
     /**
@@ -56,25 +111,38 @@ class ModelPricingCalculator
             return null;
         }
 
-        // Match on model first. The inferred provider (e.g. "google" for gemini)
-        // rarely matches model_pricing's LiteLLM provider naming (e.g.
-        // "vertex_ai-language-models"), so prefer a provider+model row when one
-        // exists but fall back to model-only rather than returning $0.
-        /** @var Builder $base */
-        $base = ModelPricing::query()
-            ->where('model', $model)
-            ->activeOn($on ?? Carbon::now())
-            ->where('is_deleted', 0);
+        return $this->pick(
+            ModelPricing::query()
+                ->where('model', $model)
+                ->activeOn($on ?? Carbon::now())
+                ->where('is_deleted', 0)
+                ->orderByDesc('effective_from'),
+            $provider
+        );
+    }
 
-        $pricing = null;
-        if ($provider !== null && $provider !== '') {
-            $pricing = (clone $base)
-                ->where('provider', $provider)
-                ->orderByDesc('effective_from')
-                ->first();
+    /**
+     * Match on model first. The inferred provider (e.g. "google" for gemini) rarely matches model_pricing's
+     * LiteLLM provider naming (e.g. "vertex_ai-language-models"), so a provider+model row wins when one exists,
+     * then a row whose provider the given name carries, and only then any row rather than $0.
+     *
+     * The middle step is for a runtime's own provider name: a run through OpenRouter records `kanvas-openrouter`,
+     * and its model is also resold under other catalogues at several times the price (LiteLLM lists
+     * `deepseek/deepseek-v4.1-flash-1017` under "lyceum" as well), so "any row" would be a coin toss between them.
+     */
+    private function pick(Builder $rows, ?string $provider): ?ModelPricing
+    {
+        $provider = strtolower(trim((string) $provider));
+
+        if ($provider === '') {
+            return $rows->orderBy('id')->first();
         }
 
-        return $pricing ?? $base->orderByDesc('effective_from')->first();
+        $candidates = $rows->orderBy('id')->get();
+
+        return $candidates->first(fn (ModelPricing $row): bool => strtolower($row->provider) === $provider)
+            ?? $candidates->first(fn (ModelPricing $row): bool => str_contains($provider, strtolower($row->provider)))
+            ?? $candidates->first();
     }
 
     /**

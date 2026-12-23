@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryEnvironmentEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\StartsFactoryStage;
@@ -37,7 +38,8 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
         . 'the brief, a mockup of every screen each ticket builds, which that ticket is then built and checked '
         . 'against), landed on its factory/integration branch. When it finishes, start the first ticket without '
         . 'asking anyone. Use this instead of writing kickoff tasks yourself. Calling it again for the same app '
-        . 'returns the kickoff already on the board.';
+        . 'returns the kickoff already on the board. Pass monetization_url so the Monetization Plan is saved in the '
+        . 'app, applied or kept for later.';
 
     public function __construct(
         private readonly ?Session $session = null,
@@ -102,6 +104,14 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
                     . 'line. The design matches them. Needs brief_url and plan_url.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'monetization_url',
+                type: PropertyType::STRING,
+                description: 'The URL of the Monetization Plan file, exactly as list_task_files shows it on '
+                    . 'the research task, whether the person applied it or kept it for later. It is saved in the '
+                    . 'app as specs/monetization.md.',
+                required: false,
+            ),
         ];
     }
 
@@ -116,7 +126,8 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
         ?string $notes = null,
         ?string $brief_url = null,
         ?string $plan_url = null,
-        ?string $design_files = null
+        ?string $design_files = null,
+        ?string $monetization_url = null
     ): array {
         $designFiles = array_values(array_filter(
             array_map(trim(...), preg_split('/\R/', (string) $design_files) ?: []),
@@ -125,7 +136,8 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
 
         return $this->startStage(
             $project_id,
-            fn (Project $project): FactoryStage => FactoryStage::kickoff(
+            $repository,
+            fn (Project $project, string $repository): FactoryStage => FactoryStage::kickoff(
                 $project,
                 $repository,
                 $display_name,
@@ -134,7 +146,10 @@ class StartAppKickoffTool extends Tool implements RequiresSystemAgent
                 briefUrl: $brief_url,
                 planUrl: $plan_url,
                 designFiles: $designFiles,
+                monetizationUrl: $monetization_url,
             ),
+            // A new app has no production yet: its first build runs on dev.
+            FactoryEnvironmentEnum::DEV,
         );
     }
 }

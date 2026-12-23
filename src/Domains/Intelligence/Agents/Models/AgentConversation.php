@@ -12,6 +12,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Carbon;
 use Kanvas\Intelligence\Agents\Helpers\AgentChatBroadcastChannel;
 use Kanvas\Intelligence\Models\ImmutableBaseModel;
+use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Override;
 
@@ -110,6 +111,14 @@ class AgentConversation extends ImmutableBaseModel
     public function scopeLinkedToAgent(Builder $query): Builder
     {
         return $query->whereNotNull('agent_id');
+    }
+
+    /** The transcript of a chat session: userChat keys its conversation by the session uuid. */
+    public function scopeOfSession(Builder $query, Session $session): Builder
+    {
+        return $query->fromApp($session->app)
+            ->fromCompany($session->company)
+            ->where('title', $session->uuid);
     }
 
     #[Override]

@@ -4,7 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
+use Baka\Support\Str;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\StartAppUploadAfterReleaseAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryCost;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryCostEstimate;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\FactoryChangeKindEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Services\FactoryCostService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
@@ -30,6 +37,8 @@ class WakeProjectManagerOnPlanOutcomeListener
 {
     /** @var list<string> */
     private const array TERMINAL_PLAN_STATUSES = ['done', 'blocked', 'failed', 'cancelled'];
+
+    private const int BLOCKED_PLANS_LISTED = 5;
 
     public function handle(PlanBroadcast $event): void
     {
@@ -83,6 +92,11 @@ class WakeProjectManagerOnPlanOutcomeListener
             $delivery->reserveForCreator($blockCycle);
         }
 
+        // A finished release is a finished app: its upload starts here, before the wake, which says so.
+        $afterRelease = $finishedEveryTask && FactoryStage::isRelease((string) $plan->title)
+            ? new StartAppUploadAfterReleaseAction($plan)->execute()
+            : '';
+
         $plan->emitLedgerEvent(
             'plan.project_manager.wake_dispatched',
             payload: [
@@ -100,9 +114,12 @@ class WakeProjectManagerOnPlanOutcomeListener
             WakeAgentForProjectJob::dispatch(
                 $project,
                 WakeAgentForProjectJob::REASON_PLAN_OUTCOME,
-                $finishedEveryTask
-                    ? $this->everyTaskFinishedFact($plan)
-                    : $this->outcomeFact($plan, $event->changeType),
+                ($finishedEveryTask
+                    ? $this->everyTaskFinishedFact($plan) . $afterRelease
+                    : $this->outcomeFact($plan, $event->changeType))
+                . ($finishedEveryTask || $plan->status === PlanStatusEnum::DONE->value
+                    ? $this->stillBlockedOnTheApp($plan, $creator)
+                    : ''),
                 wakeAgent: $creator,
                 reportsOn: $finishedEveryTask ? $plan : null,
                 aboutPlan: $plan,
@@ -215,7 +232,30 @@ class WakeProjectManagerOnPlanOutcomeListener
             $plan->getId(),
             (string) $plan->title,
             $plan->agent?->name ?? 'its assignee',
-        ) . $this->nextFactoryStage($plan);
+        ) . $this->filesItProduced($plan) . $this->nextFactoryStage($plan);
+    }
+
+    /**
+     * A deliverable the work attached (a Monetization Plan, a report) is what the person asked for, and a
+     * summary of it is not: told only "it is attached", the orchestrator summarized it and never linked it.
+     */
+    private function filesItProduced(Plan $plan): string
+    {
+        $files = [];
+
+        foreach ($plan->tasks()->where('is_deleted', 0)->orderBy('sequence')->orderBy('id')->get() as $task) {
+            /** @var Task $task */
+            foreach ($task->files()->orderBy('filesystem.id')->get() as $file) {
+                $files[] = sprintf('"%s" (filesystem_id %d, task %d)', $file->name, $file->getId(), $task->getId());
+            }
+        }
+
+        if ($files === []) {
+            return '';
+        }
+
+        return ' Its tasks attached ' . implode(', ', $files) . ': get their links in one get_file_link call and '
+            . 'give the person every link in your reply, beside the summary.';
     }
 
     /**
@@ -223,7 +263,7 @@ class WakeProjectManagerOnPlanOutcomeListener
      */
     private function nextFactoryStage(Plan $plan): string
     {
-        $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
+        $landed = $plan->steps()->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );
 
@@ -231,14 +271,94 @@ class WakeProjectManagerOnPlanOutcomeListener
             return '';
         }
 
-        if (FactoryStage::isFix((string) $plan->title)) {
-            return ' This fix landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the person what changed '
-                . 'and how it was tested. It starts no ticket.';
+        $change = FactoryChangeKindEnum::fromTitle((string) $plan->title);
+
+        if ($change !== null) {
+            return ' This ' . $change->noun() . ' landed on `' . FactoryStage::INTEGRATION_BRANCH . '`: tell the '
+                . 'person what changed and how it was tested. It starts no ticket.' . $this->costOnTheMac($plan);
         }
 
         return ' This factory stage landed on `' . FactoryStage::INTEGRATION_BRANCH . '`. Right away, without asking '
             . 'anyone: start the next ticket of the approved plan with start_factory_ticket, or, if this was the '
-            . 'last one, call start_factory_release with every ticket of the stage in notes.';
+            . 'last one, call start_factory_release with every ticket of the stage in notes.'
+            . $this->costOnTheMac($plan);
+    }
+
+    /**
+     * Counted here, from the runs themselves, so the orchestrator never has to add anything up: the person hears
+     * what each piece of work cost the moment it lands.
+     */
+    private function costOnTheMac(Plan $plan): string
+    {
+        $cost = new FactoryCostService()->ofStage($plan);
+
+        if ($cost->runs === 0) {
+            return '';
+        }
+
+        $estimate = FactoryCostService::storedEstimate($plan);
+        $estimated = $estimate !== null
+            ? ' (estimate ' . FactoryCost::usdLabel(FactoryCostEstimate::storedTotalUsd($estimate)) . ')'
+            : '';
+
+        return ' Its runs on the factory Mac cost ' . $cost->line() . $estimated
+            . ': tell the person that in the same message, in one line.';
+    }
+
+    /**
+     * Work that finished often settles an older ask on the same app that blocked: the same launch run
+     * again since, a value another fix changed. Nothing else closes those, so the board kept a blocked
+     * card for work already done until the person asked about it. Factory work only.
+     */
+    private function stillBlockedOnTheApp(Plan $plan, Agent $creator): string
+    {
+        $ranInTheFactory = $plan->steps()->get()->contains(
+            fn (Task $task): bool => $task->runsInFactory()
+        );
+
+        if (! $ranInTheFactory || $plan->project_id === null) {
+            return '';
+        }
+
+        $blocked = Plan::query()
+            ->where('project_id', $plan->project_id)
+            ->where('created_by_agent_id', $creator->getId())
+            ->where('status', PlanStatusEnum::BLOCKED->value)
+            ->whereNull('parent_plan_id')
+            ->where('id', '!=', $plan->getId())
+            ->notDeleted()
+            ->orderBy('id')
+            ->limit(self::BLOCKED_PLANS_LISTED)
+            ->get();
+
+        if ($blocked->isEmpty()) {
+            return '';
+        }
+
+        $listed = $blocked->map(fn (Plan $other): string => sprintf(
+            'plan %d ("%s"), blocked: %s',
+            $other->getId(),
+            Str::limit((string) $other->title, 80),
+            $this->blockedReasonOf($other),
+        ));
+
+        return ' Still blocked on this app: ' . $listed->implode('; ') . '. For each, decide whether this work, or '
+            . 'anything done since, already did what the person asked for in it. If it did, cancel it with '
+            . 'update_nervous_system_plan (status=cancelled) and tell the person in one line which one you closed '
+            . 'and why. Leave one that still waits on something nobody has given yet, without asking for it again.';
+    }
+
+    /** The first line of a blocked step's reason: a factory step's is its whole report. */
+    private function blockedReasonOf(Plan $plan): string
+    {
+        $firstLine = Str::trimToNull(strtok($this->fullBlockedReasonOf($plan), "\n") ?: '');
+
+        return Str::limit($firstLine ?? 'no reason recorded', 160);
+    }
+
+    private function fullBlockedReasonOf(Plan $plan): string
+    {
+        return (string) $plan->tasks()->where('status', TaskStatusEnum::BLOCKED->value)->value('blocked_reason');
     }
 
     private function outcomeFact(Plan $plan, PlanChangeTypeEnum $changeType): string
@@ -254,6 +374,9 @@ class WakeProjectManagerOnPlanOutcomeListener
             );
         }
 
+        $refused = $plan->status === PlanStatusEnum::BLOCKED->value
+            && ProviderRefusal::blocked($this->fullBlockedReasonOf($plan));
+
         return sprintf(
             'Plan %d ("%s") is now %s, worked by %s.',
             $plan->getId(),
@@ -261,6 +384,6 @@ class WakeProjectManagerOnPlanOutcomeListener
             (string) $plan->status,
             $plan->agent?->name ?? 'an assignee',
         ) . ' Read it with read_plan_activity before you report anything about it — the result and any '
-            . 'blocker are recorded on its tasks.';
+            . 'blocker are recorded on its tasks.' . ($refused ? ' ' . ProviderRefusal::ASK : '');
     }
 }

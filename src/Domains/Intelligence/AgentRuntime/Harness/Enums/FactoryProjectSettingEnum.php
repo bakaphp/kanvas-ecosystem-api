@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Enums;
 
 use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Project\Models\Project;
 
@@ -19,7 +20,18 @@ enum FactoryProjectSettingEnum: string
     case DESIGNER_AGENT = 'factory_designer_agent_id';
     case TEMPLATE_REPO = 'factory_template_repo';
 
+    /** The app's own repository: one project is one app, so it is the project's alone, never the company's. */
+    case APP_REPO = 'factory_app_repo';
+
+    /** How the app sells (`FactoryBillingEnum`): the project's alone, set once at its kickoff. */
+    case BILLING = 'factory_billing';
+
     public const string DEFAULT_TEMPLATE = 'kanvas-mobile-skeleton';
+
+    /** What every stage tool's `repository` argument says: the project remembers it after the first stage. */
+    public const string REPOSITORY_ARGUMENT = 'Only when the project does not know its app\'s repository yet (the '
+        . 'first stage of an app): the app\'s repository name on the factory Mac, e.g. example-app. Leave it out '
+        . 'after that; the project remembers it.';
 
     public static function builderFor(Project $project): ?Agent
     {
@@ -35,6 +47,49 @@ enum FactoryProjectSettingEnum: string
     public static function templateFor(Project $project): string
     {
         return self::TEMPLATE_REPO->valueFor($project) ?? self::DEFAULT_TEMPLATE;
+    }
+
+    public static function repositoryFor(Project $project): ?string
+    {
+        return Str::trimToNull((string) $project->get(self::APP_REPO->value));
+    }
+
+    /** The first repository a stage names is the app's; a later one named for a single stage changes nothing. */
+    public static function rememberRepository(Project $project, string $repository): void
+    {
+        if (self::repositoryFor($project) === null) {
+            $project->set(self::APP_REPO->value, $repository);
+        }
+    }
+
+    public static function billingFor(Project $project): ?FactoryBillingEnum
+    {
+        return FactoryBillingEnum::tryFrom((string) $project->get(self::BILLING->value));
+    }
+
+    /**
+     * The person's choice at the start of the app. A different one later is refused: what the app's users
+     * bought lives in the store under the library that sold it.
+     */
+    public static function assertBillingCanBe(Project $project, FactoryBillingEnum $billing): void
+    {
+        $chosen = self::billingFor($project);
+
+        if ($chosen !== null && $chosen !== $billing) {
+            throw new ValidationException(
+                'This app already sells through ' . $chosen->label() . ', chosen when it started, and that cannot '
+                . 'change: what its users bought lives in the stores under it. Keep ' . $chosen->label() . '.'
+            );
+        }
+    }
+
+    public static function rememberBilling(Project $project, FactoryBillingEnum $billing): void
+    {
+        self::assertBillingCanBe($project, $billing);
+
+        if (self::billingFor($project) === null) {
+            $project->set(self::BILLING->value, $billing->value);
+        }
     }
 
     private function valueFor(Project $project): ?string

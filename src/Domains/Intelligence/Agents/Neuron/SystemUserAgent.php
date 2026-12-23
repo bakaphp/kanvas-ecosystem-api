@@ -23,6 +23,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Common\RenderArtifactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AskRepositoryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\AttachFileToNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\CancelScheduledActionTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\FactoryCostTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\GetNervousSystemTaskTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListNervousSystemTaskFilesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\ListScheduledActionsTool;
@@ -407,6 +408,8 @@ class SystemUserAgent extends BaseRagAgent implements ConversesWithUser
         // works in the repository itself.
         if (! CodingChatSettingEnum::isEnabledFor($agent) && $this->companyHasFactory()) {
             $tools[] = new AskRepositoryTool()->withContext($this->app, $this->company, $human);
+            // The planner writes each ticket's estimate and the orchestrator reports the spend.
+            $tools[] = new FactoryCostTool()->withContext($this->app, $this->company, $human);
         }
 
         // A skill is saved only when a teammate in the conversation asks for it, so a scheduled wake or an

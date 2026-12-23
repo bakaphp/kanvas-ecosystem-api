@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Transports;
 use Closure;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\MachineUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\RuntimeNotListeningException;
 use Kanvas\Intelligence\AgentRuntime\SshClient;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -61,7 +62,7 @@ class SshExecHarnessTransport implements HarnessTransport
                 $timeout + 30
             );
         } catch (Throwable $e) {
-            throw new HarnessTransportException(
+            throw new MachineUnreachableException(
                 'Harness request failed (' . $method . ' ' . $path . ') over ssh: ' . $e->getMessage()
             );
         } finally {
@@ -154,13 +155,17 @@ class SshExecHarnessTransport implements HarnessTransport
         if ($marker === false) {
             // No marker means curl never ran. The output is the only diagnosis available, so it goes in
             // the message rather than a generic "transport failed".
-            throw new HarnessTransportException(
-                'Harness request produced no response (' . $method . ' ' . $path . '): '
+            $diagnosis = 'Harness request produced no response (' . $method . ' ' . $path . '): '
                 . ($this->container === null
                     ? 'curl did not run on the host'
                     : 'docker refused the exec or the container is gone')
-                . ' — ' . mb_substr(trim($raw), 0, 300)
-            );
+                . ' — ' . mb_substr(trim($raw), 0, 300);
+
+            // On a host the command never reaching curl is the connection, not the runtime; a container
+            // that refused the exec is the runtime itself gone.
+            throw $this->container === null
+                ? new MachineUnreachableException($diagnosis)
+                : new HarnessTransportException($diagnosis);
         }
 
         $status = (int) trim(mb_substr($raw, $marker + mb_strlen(self::STATUS_MARKER)));

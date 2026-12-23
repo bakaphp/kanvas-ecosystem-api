@@ -94,6 +94,7 @@ class OpenCodeHarness implements CodingHarness
         $currentTurn = $this->currentTurn($assistant, $idle, $turnOffset);
         $settledIdle = $this->settledIdle($page['messages'], $currentTurnIdle);
         $error = $this->lastError($settledIdle, $currentTurn);
+        $running = $this->runningToolCall($currentTurn);
 
         return new HarnessTick(
             status: $this->resolveStatus(
@@ -116,7 +117,41 @@ class OpenCodeHarness implements CodingHarness
             turnReply: $this->lastSaid($currentTurn),
             activity: $this->latestStep($currentTurn, $this->directory($session)),
             turnStartedAt: $this->turnStartedAt($currentTurn),
+            runningTool: $running['name'] ?? null,
+            runningToolSince: $running['since'] ?? null,
         );
+    }
+
+    /**
+     * The current turn's tool call still running, and since when: `time.ran` is when it started, in ms.
+     *
+     * @param list<array<string, mixed>> $currentTurn
+     *
+     * @return array{name: string, since: int}|null
+     */
+    private function runningToolCall(array $currentTurn): ?array
+    {
+        foreach (array_reverse($currentTurn) as $message) {
+            $content = is_array($message['content'] ?? null) ? $message['content'] : [];
+
+            foreach (array_reverse($content) as $part) {
+                $isRunningTool = is_array($part)
+                    && ($part['type'] ?? '') === 'tool'
+                    && ($part['state']['status'] ?? '') === 'running';
+
+                if (! $isRunningTool) {
+                    continue;
+                }
+
+                $startedMs = self::stepStartedMs($part);
+
+                return is_string($part['name'] ?? null) && $startedMs !== null
+                    ? ['name' => $part['name'], 'since' => intdiv($startedMs, 1000)]
+                    : null;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -549,13 +584,40 @@ class OpenCodeHarness implements CodingHarness
     }
 
     /**
+     * The newest moment the agent did something: a message, or a step it started inside one. One message
+     * can hold twenty tool calls over several minutes, so the message alone makes a run busy on a device
+     * look silent. A step's start, never its end: the next message is created after the last step of this
+     * one started, so `narrationSince()` never mistakes it for one already told.
+     *
      * @param list<array<string, mixed>> $assistant
      */
     private function newestMessageAt(array $assistant): ?int
     {
         $times = self::createdTimes($assistant);
 
+        foreach ($assistant as $message) {
+            foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $part) {
+                $started = is_array($part) ? self::stepStartedMs($part) : null;
+
+                if ($started !== null && $started > 0) {
+                    $times[] = $started;
+                }
+            }
+        }
+
         return $times === [] ? null : max($times);
+    }
+
+    /**
+     * When a tool part began: `time.ran` on opencode 2.2 (when the call actually ran), else `time.created`.
+     *
+     * @param array<string, mixed> $part
+     */
+    private static function stepStartedMs(array $part): ?int
+    {
+        $started = $part['time']['ran'] ?? $part['time']['created'] ?? null;
+
+        return is_numeric($started) ? (int) $started : null;
     }
 
     /**

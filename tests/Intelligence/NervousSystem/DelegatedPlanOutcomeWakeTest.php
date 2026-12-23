@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Models\Event;
@@ -223,6 +224,26 @@ final class DelegatedPlanOutcomeWakeTest extends TestCase
         );
     }
 
+    /** The research attached its Monetization Plan and the person was told only what it said, never where. */
+    public function testTheWakeNamesTheFilesTheWorkAttachedSoThePersonGetsTheirLinks(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $task = $this->taskOn($plan);
+        $file = $this->fileOn($task, 'Monetization-Plan.md');
+
+        new UpdateTaskStatusAction($task, TaskStatusEnum::DONE)->execute();
+
+        Bus::assertDispatched(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => str_contains(
+                (string) $job->triggerMessage,
+                '"Monetization-Plan.md" (filesystem_id ' . $file->getId() . ', task ' . $task->getId() . ')'
+            ) && str_contains((string) $job->triggerMessage, 'get_file_link')
+        );
+    }
+
     /**
      * A worker records its result as a sync, which is how a factory run finishes: a delegated check came
      * back done and nobody told the agent that asked for it, because the wake skipped every sync.
@@ -393,6 +414,24 @@ final class DelegatedPlanOutcomeWakeTest extends TestCase
             'status' => TaskStatusEnum::IN_PROGRESS->value,
             'is_deleted' => 0,
         ]);
+    }
+
+    private function fileOn(Task $task, string $name): Filesystem
+    {
+        $file = new Filesystem();
+        $file->apps_id = $task->apps_id;
+        $file->companies_id = $task->companies_id;
+        $file->users_id = $this->user()->getId();
+        $file->name = $name;
+        $file->path = 'test/' . uniqid() . '/' . $name;
+        $file->url = 'https://cdn.example.test/' . uniqid() . '/' . $name;
+        $file->size = '10';
+        $file->file_type = 'md';
+        $file->is_deleted = 0;
+        $file->saveOrFail();
+        $task->addFile($file, $name);
+
+        return $file;
     }
 
     private function complete(Plan $plan, PlanStatusEnum $status): void

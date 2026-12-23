@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
+use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\HarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
@@ -32,16 +33,21 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
     // Checking two different jobs in one turn is normal; sharing a budget across them is not.
     use TrackByInputs;
 
+    private const int MAX_FILES_LISTED = 40;
+
     protected string $name = 'check_self_hosted_coding_job';
 
-    protected ?string $description = 'Check a coding job you started with dispatch_self_hosted_coding_task: whether it is '
-        . 'running, waiting on a human, finished or failed, plus elapsed time, tokens and cost. When it '
-        . 'is waiting, this also returns pending_permissions — each with the permission_id that '
-        . 'answer_self_hosted_coding_permission needs. Call at '
-        . 'most once per turn — the job advances between turns, not within one.';
+    protected ?string $description = 'Check a coding job: one you started, or a '
+        . 'factory run (its job id is the task id of the "Factory run" plan). Returns whether it is running, '
+        . 'waiting on a human, finished or failed, elapsed time, tokens and cost, and, while it is running, '
+        . 'changes_so_far: the files it has changed, committed or not, read live from the machine. This is what '
+        . 'says whether the code was written yet. When it is waiting, this also returns pending_permissions — '
+        . 'each with the permission_id that answer_self_hosted_coding_permission needs. Call at most once per '
+        . 'turn — the job advances between turns, not within one.';
 
     public function __construct(
         private readonly Agent $agent,
+        private readonly ?HarnessTransport $transport = null,
     ) {
     }
 
@@ -55,7 +61,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
             new ToolProperty(
                 name: 'job_id',
                 type: PropertyType::INTEGER,
-                description: 'The job id returned by dispatch_self_hosted_coding_task.',
+                description: 'The job id a dispatch returned, or the task id of a factory run.',
                 required: true,
             ),
         ];
@@ -72,7 +78,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
         if ($session === null) {
             return $this->notFound(
                 ['job_id' => $job_id],
-                guidance: "Coding job {$job_id} does not belong to you. Do not guess another id."
+                guidance: "No coding job {$job_id} of yours or of a factory run you can see. Do not guess another id."
             );
         }
 
@@ -85,6 +91,7 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                 'launch_stage' => $session->launchStage()?->label(),
                 'waiting_on_a_human' => $waiting,
                 ...($waiting ? $this->whatItIsWaitingOn($session) : []),
+                ...($session->isLive() && $session->isProvisioned() ? $this->changesSoFar($session) : []),
                 'elapsed_seconds' => $session->elapsedSeconds(),
                 'seconds_since_activity' => $session->secondsSinceHeartbeat(),
                 'model' => $session->model,
@@ -105,6 +112,30 @@ class CheckHarnessCodingJobTool extends Tool implements RequiresSystemAgent
                     . 'Approve somewhere; there is no such button, and you hold the tools.'
                 : null
         );
+    }
+
+    /**
+     * What a running job has changed, read live: the board only says it is running, and "did it write the
+     * code yet" is the question people ask. Capped, because a big change would fill the turn.
+     *
+     * @return array<string, mixed>
+     */
+    private function changesSoFar(AgentTaskSession $session): array
+    {
+        $diff = HarnessFactory::diffOrNull($session, $this->transport);
+
+        if ($diff === null) {
+            return ['changes_so_far' => 'Could not read the changes from the machine right now.'];
+        }
+
+        return ['changes_so_far' => [
+            'summary' => $diff->summary(),
+            'files' => array_map(
+                static fn (array $file): string => $file['file']
+                    . ' (+' . $file['additions'] . '/-' . $file['deletions'] . ')',
+                array_slice($diff->files, 0, self::MAX_FILES_LISTED)
+            ),
+        ]];
     }
 
     /**

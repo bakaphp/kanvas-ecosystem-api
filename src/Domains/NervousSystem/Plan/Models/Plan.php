@@ -15,6 +15,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\DeliverMentionToFactoryRunJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\Agents\Contracts\HandlesAgentMention;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -149,6 +151,15 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
+     * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
+     * that asked it.
+     */
+    public function steps(): HasMany
+    {
+        return $this->tasks()->whereNull('parent_task_id');
+    }
+
+    /**
      * Handed off from a person's chat to another agent and running now: what `PostStillWorkingUpdateJob`
      * reports on. An agent working its own plan (a coding chat) answers in that chat itself. A step
      * "running" for hours has stopped, and the stalled-task sweep owns that, not a cheerful update.
@@ -173,15 +184,12 @@ class Plan extends BaseModel implements HandlesAgentMention
     }
 
     /**
-     * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
-     * that asked it, so a question left blocked never keeps a finished plan from reporting.
+     * A question left blocked never keeps a finished plan from reporting.
      */
     public function everyTaskFinished(): bool
     {
-        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
-
-        return $steps()->exists()
-            && ! $steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+        return $this->steps()->exists()
+            && ! $this->steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
     }
 
     /**
@@ -194,7 +202,7 @@ class Plan extends BaseModel implements HandlesAgentMention
         $from = $this->status;
 
         if (! in_array($from, [PlanStatusEnum::BLOCKED->value, PlanStatusEnum::DONE->value], true)
-            || $this->tasks()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
+            || $this->steps()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
         ) {
             return;
         }
@@ -205,6 +213,33 @@ class Plan extends BaseModel implements HandlesAgentMention
         $this->save();
 
         $this->emitLedgerEvent('plan.resumed', payload: ['status_from' => $from]);
+        $this->broadcastChange(
+            changeType: PlanChangeTypeEnum::UPDATED,
+            previousStatus: $from,
+        );
+    }
+
+    /**
+     * The other half of `resumeIfNothingBlocks()`: a step blocked and nothing else on the plan can move.
+     * A step's block wakes only the plan's own agent, which is the one that blocked, so left active the
+     * plan blocks with nobody told. Blocked, it reaches whoever asked for it through the blocked-plan path.
+     */
+    public function blockIfNothingCanMove(): void
+    {
+        $from = $this->status;
+        $settled = [...TaskStatusEnum::completedStatusValues(), TaskStatusEnum::BLOCKED->value];
+
+        if ($from !== PlanStatusEnum::ACTIVE->value
+            || ! $this->steps()->where('status', TaskStatusEnum::BLOCKED->value)->exists()
+            || $this->steps()->whereNotIn('status', $settled)->exists()
+        ) {
+            return;
+        }
+
+        $this->status = PlanStatusEnum::BLOCKED->value;
+        $this->save();
+
+        $this->emitLedgerEvent('plan.blocked_by_its_steps', payload: ['status_from' => $from]);
         $this->broadcastChange(
             changeType: PlanChangeTypeEnum::UPDATED,
             previousStatus: $from,
@@ -335,6 +370,12 @@ class Plan extends BaseModel implements HandlesAgentMention
     {
         if ($this->is_deleted) {
             return null;
+        }
+
+        // A factory agent works on the Mac: what it is told on a plan goes to its run there, never to a
+        // Kanvas chat turn it has no model for.
+        if (CodingChatSettingEnum::isEnabledFor($agent)) {
+            return new DeliverMentionToFactoryRunJob($this, $agent, $mention);
         }
 
         $project = $this->project;

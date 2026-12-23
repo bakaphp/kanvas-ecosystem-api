@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Unit\Harness;
 
 use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\MachineUnreachableException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Transports\SshExecHarnessTransport;
 use Kanvas\Intelligence\AgentRuntime\SshClient;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
@@ -94,17 +95,21 @@ class SshExecHarnessTransportTest extends TestCase
         $this->transport($ssh, container: 'c')->request('GET', 'api/info');
     }
 
+    /** A container that refused the exec is the runtime gone, not the machine out of reach. */
     public function testNoMarkerSaysWhatDidNotRunInAContainer(): void
     {
-        $this->expectException(HarnessTransportException::class);
-        $this->expectExceptionMessage('docker');
-
-        $this->transport($this->ssh('Error: No such container: c'), container: 'c')->request('GET', 'api/info');
+        try {
+            $this->transport($this->ssh('Error: No such container: c'), container: 'c')->request('GET', 'api/info');
+            $this->fail('A missing response must throw.');
+        } catch (HarnessTransportException $e) {
+            $this->assertStringContainsString('docker', $e->getMessage());
+            $this->assertNotInstanceOf(MachineUnreachableException::class, $e);
+        }
     }
 
     public function testNoMarkerSaysWhatDidNotRunOnAHost(): void
     {
-        $this->expectException(HarnessTransportException::class);
+        $this->expectException(MachineUnreachableException::class);
         $this->expectExceptionMessage('curl did not run');
 
         $this->transport($this->ssh('bash: curl: command not found'), container: null, port: 4101)->request('GET', 'api/info');
@@ -132,7 +137,7 @@ class SshExecHarnessTransportTest extends TestCase
             }
         };
 
-        $this->expectException(HarnessTransportException::class);
+        $this->expectException(MachineUnreachableException::class);
         $this->expectExceptionMessage('Connection closed by server');
 
         $transport->request('POST', 'api/session/s/prompt', ['text' => 'hi']);

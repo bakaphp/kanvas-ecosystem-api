@@ -80,6 +80,18 @@ final class TaskDirectives
     }
 
     /**
+     * Opens the text of a question an agent in Kanvas put to the factory (`ask_repository`). A question
+     * only reads, so it works where the checkout already is: a branch of its own would switch the app's
+     * checkout under the running app.
+     */
+    public const string QUESTION_OPENING = 'Read-only question from task #';
+
+    public static function isQuestion(string $text): bool
+    {
+        return preg_match('/^' . preg_quote(self::QUESTION_OPENING, '/') . '\d+/m', $text) === 1;
+    }
+
+    /**
      * Only at the start of a line, so prose like "the base branch: develop" is never read as one.
      */
     public static function branch(string $text): ?string
@@ -100,7 +112,7 @@ final class TaskDirectives
             throw new ValidationException('"' . $branch . '" is not a usable branch name.');
         }
 
-        if (in_array(strtolower($branch), self::PROTECTED_BRANCHES, true)) {
+        if (self::isProtectedBranch($branch)) {
             throw new ValidationException(
                 'The task names "' . $branch . '" as its branch. A task never works on an integration branch: '
                 . 'name a branch of its own, for example "Branch: ticket/12-login-screen".'
@@ -110,15 +122,73 @@ final class TaskDirectives
         return $branch;
     }
 
+    /** A branch a person merges into or deploys from. */
+    public static function isProtectedBranch(string $branch): bool
+    {
+        return in_array(strtolower($branch), self::PROTECTED_BRANCHES, true);
+    }
+
+    /** The lines a stage opens a factory task with: where its run works. */
+    private const array PLACEMENT_LINES = [
+        '/^[ \t>*-]*Repo(?:sitory)?\**[ \t]*:[^\n]*\n?/im',
+        '/^[ \t>*-]*Branch\**[ \t]*:[^\n]*\n?/im',
+        '/^Environment: (?:dev|prod|local)\b[^\n]*\n?/m',
+    ];
+
+    public const string CORRECTION = 'Corrected instructions, which win over anything above they contradict:';
+
     /**
-     * Text quoted into a task (a ticket, a brief) may name a repository or branch of its own — a query
-     * clause reads "Repository: kanvas-ecosystem-api" — and would then contradict the task's real lines.
+     * A factory task's text is only ever added to. Its brief carries where the run works and the rules it
+     * works by (read the app's rules, test both platforms, land on the integration branch, never push to
+     * develop), which a rewrite in the orchestrator's own words would drop. So a rewrite lands under the
+     * brief as a correction, its
+     * own placement lines quoted: a different checkout is a new stage, and a different environment is the
+     * one ContinueFactoryStageAction writes when the person names it, which adds to the brief like this.
+     */
+    public static function keepBrief(?string $before, ?string $after): ?string
+    {
+        $before = (string) $before;
+
+        if (! self::hasPlacement($before)) {
+            return $after;
+        }
+
+        if (trim((string) $after) === '') {
+            return $before;
+        }
+
+        if (str_starts_with(self::withoutPlacement((string) $after), self::withoutPlacement($before))) {
+            return $after;
+        }
+
+        return rtrim($before) . "\n\n" . self::CORRECTION . "\n" . self::neutralize(trim((string) $after));
+    }
+
+    private static function hasPlacement(string $text): bool
+    {
+        foreach (self::PLACEMENT_LINES as $line) {
+            if (preg_match($line, $text) === 1) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function withoutPlacement(string $text): string
+    {
+        return trim((string) preg_replace(self::PLACEMENT_LINES, '', $text));
+    }
+
+    /**
+     * Text quoted into a task (a ticket, a brief) may name a repository, branch or environment of its own — a
+     * query clause reads "Repository: kanvas-ecosystem-api" — and would then contradict the task's real lines.
      */
     public static function neutralize(string $text): string
     {
         $text = (string) preg_replace('/\b(Repo(?:sitory)?)(\**[ \t]*:)/i', '$1 (quoted)$2', $text);
 
-        return (string) preg_replace('/^([ \t>*-]*Branch)(\**[ \t]*:)/im', '$1 (quoted)$2', $text);
+        return (string) preg_replace('/^([ \t>*-]*(?:Branch|Environment))(\**[ \t]*:)/im', '$1 (quoted)$2', $text);
     }
 
     /**

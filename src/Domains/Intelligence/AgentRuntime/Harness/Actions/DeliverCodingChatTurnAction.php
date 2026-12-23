@@ -12,6 +12,8 @@ use Kanvas\Intelligence\AgentRuntime\Harness\HarnessFactory;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\PollHarnessSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\WatchCodingChatJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\FactoryColleagues;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ProviderRefusal;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Throwable;
 
@@ -44,7 +46,16 @@ class DeliverCodingChatTurnAction
     public function execute(): void
     {
         if ($this->session->isTaskRun()) {
-            $this->closeTheRun();
+            $answered = new DeliverColleagueAnswerAction(
+                run: $this->session,
+                tick: $this->tick,
+                transport: $this->transport,
+                attempt: $this->attempt,
+            )->execute();
+
+            if (! $answered) {
+                $this->closeTheRun();
+            }
 
             return;
         }
@@ -75,13 +86,15 @@ class DeliverCodingChatTurnAction
         $reply = Str::trimToNull($this->tick->turnReply);
 
         if (! $failed && ! $this->saysItIsFinished($reply)) {
-            if ($this->tick->closedTurns < self::MAX_TASK_RUN_TURNS && $this->carryOn()) {
+            $ownTurns = $this->tick->closedTurns - FactoryColleagues::turnsSpent($this->session);
+
+            if ($ownTurns < self::MAX_TASK_RUN_TURNS && $this->carryOn()) {
                 return;
             }
 
             $reason = $this->nudgeFailure !== null
                 ? 'The factory run stopped before it finished and could not be told to carry on: ' . $this->nudgeFailure . '.'
-                : 'The factory run stopped before it finished, ' . $this->tick->closedTurns . ' times.';
+                : 'The factory run stopped before it finished, ' . $ownTurns . ' times.';
 
             $this->close(
                 HarnessStatusEnum::FAILED,
@@ -94,9 +107,14 @@ class DeliverCodingChatTurnAction
 
         $this->close(
             $failed ? HarnessStatusEnum::FAILED : HarnessStatusEnum::COMPLETED,
-            $failed ? 'The factory run failed: ' . (string) $this->tick->error : null,
+            $failed ? $this->whyItFailed((string) $this->tick->error) : null,
             $reply !== null ? Str::trimToNull(str_replace(AgentTaskSession::RUN_FINISHED_MARKER, '', $reply)) : null,
         );
+    }
+
+    private function whyItFailed(string $error): string
+    {
+        return ProviderRefusal::in($error) ? ProviderRefusal::reason($error) : 'The factory run failed: ' . $error;
     }
 
     private function close(HarnessStatusEnum $status, ?string $reason, ?string $reply): void
@@ -162,7 +180,7 @@ class DeliverCodingChatTurnAction
 
         $said = $reply !== null ? "\n\n" . $reply : '';
 
-        if (str_contains((string) $this->tick->error, '"interrupted"')) {
+        if ($this->tick->wasInterrupted()) {
             return '⏹ Turn stopped.' . $said;
         }
 

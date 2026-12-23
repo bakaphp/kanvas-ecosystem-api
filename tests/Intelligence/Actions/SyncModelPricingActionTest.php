@@ -136,6 +136,64 @@ class SyncModelPricingActionTest extends TestCase
             ->delete();
     }
 
+    /**
+     * The factory's model is an OpenRouter snapshot LiteLLM does not list, so every run of it was recorded as
+     * $0. OpenRouter now fills what LiteLLM lacks, under the run's own `vendor/model` id and with its cache rate.
+     */
+    public function testOpenRouterPricesTheModelsLiteLlmDoesNotList(): void
+    {
+        $purge = fn () => DB::connection('intelligence')->table('model_pricing')
+            ->where('provider', 'openrouter')
+            ->whereIn('model', ['factorytest/listed-by-both', 'factorytest/flash-1017', 'factorytest/auto'])
+            ->delete();
+        $purge();
+
+        $liteLlm = json_encode(['openrouter/factorytest/listed-by-both' => [
+            'litellm_provider' => 'openrouter',
+            'input_cost_per_token' => 0.000001,
+            'output_cost_per_token' => 0.000002,
+        ]]);
+        $openRouter = json_encode(['data' => [
+            [
+                'id' => 'factorytest/listed-by-both',
+                'pricing' => ['prompt' => '0.000009', 'completion' => '0.000009'],
+            ],
+            [
+                'id' => 'factorytest/flash-1017',
+                'context_length' => 1000000,
+                'pricing' => [
+                    'prompt' => '0.000000036',
+                    'completion' => '0.0000005',
+                    'input_cache_read' => '0.00000001',
+                ],
+            ],
+            [
+                'id' => 'factorytest/auto',
+                'pricing' => ['prompt' => '-1', 'completion' => '-1'],
+            ],
+        ]]);
+
+        $result = new SyncModelPricingAction()->execute((string) $liteLlm, (string) $openRouter);
+
+        $rows = DB::connection('intelligence')->table('model_pricing')
+            ->where('provider', 'openrouter')
+            ->where('model', 'like', 'factorytest/%')
+            ->get()
+            ->keyBy('model');
+        $purge();
+
+        $this->assertSame('injected+openrouter', $result['source']);
+        $this->assertSame(
+            ['factorytest/flash-1017', 'factorytest/listed-by-both'],
+            $rows->keys()->sort()->values()->all()
+        );
+        $this->assertSame('1.0000', (string) $rows['factorytest/listed-by-both']->input_per_million, 'LiteLLM wins');
+        $this->assertSame('openrouter', $rows['factorytest/flash-1017']->source);
+        $this->assertEqualsWithDelta(0.036, (float) $rows['factorytest/flash-1017']->input_per_million, 0.0001);
+        $this->assertEqualsWithDelta(0.5, (float) $rows['factorytest/flash-1017']->output_per_million, 0.0001);
+        $this->assertEqualsWithDelta(0.01, (float) $rows['factorytest/flash-1017']->cache_read_per_million, 0.0001);
+    }
+
     public function testMalformedPayloadThrows(): void
     {
         $this->expectExceptionMessage('zero usable rows');
