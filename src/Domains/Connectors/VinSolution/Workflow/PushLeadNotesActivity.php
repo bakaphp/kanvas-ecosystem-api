@@ -11,7 +11,6 @@ use Kanvas\ActionEngine\Tasks\Actions\ProcessMessageTaskUpdatesAction;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\Intellicheck\Services\PeopleService;
 use Kanvas\Connectors\SalesAssist\Actions\AttachTradeInPhotosAction;
-use Kanvas\Connectors\SalesAssist\Concerns\ResolvesMessageLead;
 use Kanvas\Connectors\VinSolution\Actions\PushCoBuyerAction;
 use Kanvas\Connectors\VinSolution\Actions\PushCreditAppAction;
 use Kanvas\Connectors\VinSolution\Actions\PushNoteToLeadAction;
@@ -24,6 +23,7 @@ use Kanvas\Connectors\VinSolution\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\MessageLeadService;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
@@ -39,7 +39,6 @@ use Throwable;
 )]
 class PushLeadNotesActivity extends KanvasActivity
 {
-    use ResolvesMessageLead;
     use SkipsNonLeadEngagements;
 
     public $tries = 3;
@@ -58,7 +57,7 @@ class PushLeadNotesActivity extends KanvasActivity
             ];
         }
 
-        $lead = $this->resolveMessageLead($message);
+        $lead = new MessageLeadService($message)->lead();
 
         if (! $lead instanceof Lead) {
             return $this->failWorkflow([

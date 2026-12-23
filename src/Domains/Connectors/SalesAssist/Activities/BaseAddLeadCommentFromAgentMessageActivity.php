@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\SalesAssist\Activities;
 
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Connectors\SalesAssist\Concerns\ResolvesMessageLead;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Guild\Leads\Services\MessageLeadService;
 use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Models\Message;
@@ -17,8 +17,6 @@ use Throwable;
 
 abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
 {
-    use ResolvesMessageLead;
-
     public $tries = 1;
 
     /**
@@ -73,7 +71,8 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
     {
         $verb = $message->messageType?->verb;
         $isNote = strtolower((string) $verb) === 'note';
-        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value || $this->personNotesChannel($message) !== null;
+        $isRepNote = $verb === LeadMessageTypeEnum::NOTES->value
+            || new MessageLeadService($message)->personNotesChannel() !== null;
         $fromWho = match (true) {
             $isNote => 'Agent Note',
             $fromAgent || $isRepNote => '(' . ucfirst($this->resolveDeliveryChannel($message, $verb)) . ') '
@@ -150,7 +149,7 @@ abstract class BaseAddLeadCommentFromAgentMessageActivity extends KanvasActivity
             integration: $this->getIntegration(),
             additionalParams: $params,
             integrationOperation: function (Message $message, Apps $app, mixed $integrationCompany, array $additionalParams): array {
-                $lead = $this->resolveMessageLead($message, $this->personNoteNeedsActiveLead());
+                $lead = new MessageLeadService($message)->lead($this->personNoteNeedsActiveLead());
 
                 if (! $lead instanceof Lead) {
                     return $this->failWorkflow([
