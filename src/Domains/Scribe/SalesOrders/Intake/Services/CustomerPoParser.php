@@ -359,7 +359,8 @@ class CustomerPoParser
     }
 
     /**
-     * For a layout with no usable column titles. A reading that does not agree with the file waits for a person.
+     * For a layout with no usable column titles. A reading that does not agree with the file is kept for a person
+     * to check.
      */
     private function readWholeTable(
         string $text,
@@ -392,13 +393,25 @@ class CustomerPoParser
         );
 
         return $problems === []
-            ? $read->asWholeTableReading()
-            : new ParsedCustomerPo(
-                status: CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
-                format: $read->format,
-                lines: $read->lines,
-                warnings: $problems,
-            );
+            ? $read
+            : $read->toBeCheckedByAPerson($problems, array_keys($this->unprintedHeader($read, "{$text}\n{$notes}")));
+    }
+
+    /**
+     * @return array<string, string> what was read for each header field whose value is not in the file
+     */
+    private function unprintedHeader(ParsedCustomerPo $po, string $source): array
+    {
+        $identity = array_filter([
+            'poNumber' => $po->poNumber,
+            'buyerEmail' => $po->buyerEmail,
+            'buyerName' => $po->buyerName ?? $po->shipTo['name'] ?? null,
+        ]);
+
+        return array_filter(
+            $identity,
+            static fn (string $value): bool => ! Str::contains($source, Str::squish($value), ignoreCase: true)
+        );
     }
 
     /**
@@ -438,18 +451,10 @@ class CustomerPoParser
                 . "but {$unread} of them were not read as they are written.";
         }
 
-        $source = "{$text}\n{$notes}";
+        $names = ['poNumber' => 'PO number', 'buyerEmail' => 'buyer email', 'buyerName' => 'buyer name'];
 
-        $identity = array_filter([
-            'PO number' => $po->poNumber,
-            'buyer email' => $po->buyerEmail,
-            'buyer name' => $po->buyerName ?? $po->shipTo['name'] ?? null,
-        ]);
-
-        foreach ($identity as $name => $value) {
-            if (! Str::contains($source, Str::squish($value), ignoreCase: true)) {
-                $problems[] = "The {$name} read, {$value}, is not in the file.";
-            }
+        foreach ($this->unprintedHeader($po, "{$text}\n{$notes}") as $field => $value) {
+            $problems[] = "The {$names[$field]} read, {$value}, is not in the file.";
         }
 
         $complete = $po->statedTotal !== null && ! in_array(null, $totals, true);

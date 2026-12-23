@@ -73,7 +73,7 @@ class CustomerPoReviewService
         return $found[1] . '_' . ((int) ($found[2] ?? 1) + 1);
     }
 
-    /** Accepting a shortage, or a file read by the model, is never part of an answer that does not name it. */
+    /** Accepting a shortage, or a doubtful file reading, is never part of an answer that does not name it. */
     public static function needsItsOwnAnswer(string $key): bool
     {
         return $key === self::FILE_READING_KEY || self::isStock($key);
@@ -88,19 +88,19 @@ class CustomerPoReviewService
 
     /**
      * @param list<MatchedCustomerPoLine> $lines
+     * @param list<string> $readingDoubts why the file does not confirm what was read
      * @return array{source: string, agreement: array<never>, differences: list<array<string, mixed>>}
      */
-    public function review(array $lines, bool $pricesVerified, bool $readWhole = false): array
+    public function review(array $lines, bool $pricesVerified, array $readingDoubts = []): array
     {
         $differences = [];
 
-        // The checks on a whole-table reading cannot tell every column or client apart, so a person compares it.
-        if ($readWhole) {
+        if ($readingDoubts !== []) {
             $differences[] = $this->difference(
                 self::FILE_READING_KEY,
                 'File reading',
                 null,
-                'Read from a table with no usable column titles: compare the client and every line with the file'
+                'Compare the order with the file. ' . implode(' ', $readingDoubts)
             );
         }
 

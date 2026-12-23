@@ -329,27 +329,17 @@ class ReceiveCustomerPoActionTest extends TestCase
         );
     }
 
-    public function testAPoReadFromAWholeTableWaitsForAPersonToCompareItWithTheFile(): void
+    public function testAWholeTableReadingTheFileConfirmsIsAnOrderWithNothingToCompare(): void
     {
-        $black = $this->variant('4511338002490', stock: 100);
-        $this->clientPrices([$black->barcode => 2.90]);
-        CustomerPoColumnMapAgent::fake([['mapping' => [], 'skip_row_patterns' => []]]);
-        StructuredRead::fake([[
-            'lines' => [['upc' => $black->barcode, 'quantity' => 3, 'unit_price' => 2.90, 'line_total' => 8.70]],
-        ]]);
+        $this->assertSame([], $this->submitWholeTable(total: 8.70)->openDifferenceKeys());
+    }
 
-        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
-            app: $this->kanvasApp,
-            seller: $this->seller,
-            submittedBy: $this->user,
-            source: 'console',
-            fileBytes: "a,b,c,d\n{$black->barcode},3,2.90,8.70\n",
-            client: $this->customer,
-        ))->execute();
+    public function testAWholeTableReadingTheFileDoesNotConfirmIsAnOrderAPersonHasToCompare(): void
+    {
+        $salesOrder = $this->submitWholeTable(total: 99.0);
 
-        $salesOrder = $result->salesOrder;
-        $this->assertNotNull($salesOrder, implode(' ', $result->problems));
         $this->assertSame([CustomerPoReviewService::FILE_READING_KEY], $salesOrder->openDifferenceKeys());
+        $this->assertStringContainsString("the PO's total is 99", $salesOrder->differences()[0]['quote_value']);
 
         try {
             new ResolveSalesOrderDifferencesAction($salesOrder, [], 'fine by us')->execute();
@@ -365,6 +355,30 @@ class ReceiveCustomerPoActionTest extends TestCase
         )->execute();
 
         $this->assertSame([], $salesOrder->refresh()->openDifferenceKeys());
+    }
+
+    private function submitWholeTable(float $total): SalesOrder
+    {
+        $black = $this->variant('4511338002490', stock: 100);
+        $this->clientPrices([$black->barcode => 2.90]);
+        CustomerPoColumnMapAgent::fake([['mapping' => [], 'skip_row_patterns' => []]]);
+        StructuredRead::fake([[
+            'lines' => [['upc' => $black->barcode, 'quantity' => 3, 'unit_price' => 2.90, 'line_total' => 8.70]],
+            'po_total' => $total,
+        ]]);
+
+        $result = new ReceiveCustomerPoAction(new CustomerPoSubmission(
+            app: $this->kanvasApp,
+            seller: $this->seller,
+            submittedBy: $this->user,
+            source: 'console',
+            fileBytes: "a,b,c,d\n{$black->barcode},3,2.90,8.70\n",
+            client: $this->customer,
+        ))->execute();
+
+        $this->assertNotNull($result->salesOrder, implode(' ', $result->problems));
+
+        return $result->salesOrder;
     }
 
     private function submit(string $csv, ?string $poNumber = null, ?string $sender = null): CustomerPoIntakeResult

@@ -337,7 +337,7 @@ CSV));
         $this->assertCount(2, $po->lines);
         $this->assertSame(6.0, $po->lines[1]->quantity);
         $this->assertNull($po->layoutId);
-        $this->assertTrue($po->readWhole);
+        $this->assertFalse($po->needsReadingCheck);
     }
 
     public function testAWholeReadingThatDoesNotAddUpToTheTotalWaitsForAPerson(): void
@@ -551,6 +551,10 @@ CSV));
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
         $this->assertStringContainsString("The {$name} read", implode(' ', $po->warnings));
+        $this->assertTrue($po->needsReadingCheck);
+        $this->assertNotSame($value, $po->poNumber);
+        $this->assertNotSame($value, $po->buyerEmail);
+        $this->assertNotSame($value, $po->buyerName);
     }
 
     #[TestWith([1, false])]

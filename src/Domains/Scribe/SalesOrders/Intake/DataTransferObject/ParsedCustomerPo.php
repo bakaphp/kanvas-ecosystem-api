@@ -33,13 +33,32 @@ final readonly class ParsedCustomerPo
         public ?array $columnMap = null,
         public ?int $layoutId = null,
         public ?float $statedTotal = null,
-        public bool $readWhole = false,
+        public bool $needsReadingCheck = false,
     ) {
     }
 
-    public function asWholeTableReading(): self
+    /**
+     * For a reading the file does not confirm. A header value that is not in the file is dropped, so it never
+     * picks the client or marks the PO as a duplicate.
+     *
+     * @param list<string> $problems
+     * @param list<string> $unprinted property names
+     */
+    public function toBeCheckedByAPerson(array $problems, array $unprinted): self
     {
-        return new self(...[...get_object_vars($this), 'readWhole' => true]);
+        $read = get_object_vars($this);
+
+        if (in_array('buyerName', $unprinted, true)) {
+            $read['shipTo'] = [...$this->shipTo, 'name' => null];
+        }
+
+        return new self(...[
+            ...$read,
+            ...array_fill_keys($unprinted, null),
+            'status' => CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            'warnings' => $problems,
+            'needsReadingCheck' => true,
+        ]);
     }
 
     public static function unreadable(string $format, string $reason): self
