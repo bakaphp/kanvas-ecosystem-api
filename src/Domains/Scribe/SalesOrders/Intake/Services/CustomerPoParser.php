@@ -321,8 +321,7 @@ class CustomerPoParser
     }
 
     /**
-     * The PO is the first sheet with item lines; later sheets with the same columns continue it. What sits on
-     * the sheets before it (a cover with the PO number) is read with its header.
+     * The PO is the first sheet with item lines; earlier ones are read with its header, later ones continue it.
      *
      * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $sheets
      * @param array<string, string>|null $columnMap
@@ -433,8 +432,7 @@ class CustomerPoParser
     }
 
     /**
-     * An exact copy of a sheet is ignored. One that repeats only some products may be a copy or a continuation,
-     * so it is left out and the PO waits for a person.
+     * An exact copy of a sheet is ignored; one repeating only some products is left out and the PO waits.
      *
      * @param list<array<string, string>> $records
      * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $later
@@ -521,8 +519,7 @@ class CustomerPoParser
     }
 
     /**
-     * What names each ordered product: its codes, or the description on a line with none. A line with no
-     * quantity is left out, so a "Total" footer on two sheets is not a repeated product.
+     * Codes, or the description, of each line with a quantity, so a "Total" footer is not a product.
      *
      * @param list<ParsedCustomerPoLine> $lines
      * @return list<string>

@@ -224,10 +224,7 @@ final class FileTextExtractor
     }
 
     /**
-     * Every sheet that holds data, in workbook order, as rows of cell text, under the same bounds as
-     * {@see extract()}: the read filter and the row and column caps apply before anything is loaded. Empty when
-     * the bytes are not a spreadsheet this class reads. `partial` marks a sheet whose data was not all read:
-     * it did not fit the row budget, or its cells could not be rendered.
+     * Every sheet with data, bounded like {@see extract()}; `partial` marks one not read completely.
      *
      * @return list<array{name: string, rows: list<list<string|null>>, partial: bool}>
      */
