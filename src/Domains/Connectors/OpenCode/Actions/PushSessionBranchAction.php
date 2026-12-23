@@ -221,8 +221,9 @@ class PushSessionBranchAction
             'cd ' . escapeshellarg($workspace)
             . ' && base=$(git rev-parse -q --verify refs/remotes/origin/' . $base
             . ' || git rev-parse -q --verify refs/heads/' . $base . ')'
-            . '; if [ -n "$base" ]; then git log --format=%H "$base"..HEAD -- ' . $quoted
-            . '; else git ls-tree -r --name-only HEAD -- ' . $quoted . '; fi',
+            // Every parent of a merge, and all of the history when the base is not known here: a file added
+            // and deleted again is still in what gets pushed.
+            . '; git log --full-history --format=%H "${base:+$base..}HEAD" -- ' . $quoted,
             60
         ));
 

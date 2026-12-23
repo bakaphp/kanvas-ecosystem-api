@@ -112,6 +112,18 @@ final class CodingRepositorySecretsTest extends TestCase
         $this->assertSame('[secret] / [secret] / [secret] / [secret] / [secret] / [secret]', $said);
     }
 
+    public function testTheRedactorMasksWhatIsLoadedWhenTheLineHasAComment(): void
+    {
+        $redactor = SessionSecretRedactor::fromFiles([
+            '.env' => "API_KEY=abcd1234efgh # sandbox\nTOKEN=\"quoted-value-9\" # old\nHASHED=with#inside99",
+        ]);
+
+        $this->assertSame(
+            '[secret] [secret] [secret]',
+            $redactor->redact('abcd1234efgh quoted-value-9 with#inside99')
+        );
+    }
+
     public function testAPushKeepsTheSecretFilesOutOfTheCommit(): void
     {
         [$run] = $this->codingJobInAConversation();

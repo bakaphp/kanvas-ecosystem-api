@@ -74,11 +74,10 @@ class SessionConfigBuilder
         'git show *' => 'allow',
         'git diff*' => 'allow',
         'git status*' => 'allow',
-        'git grep *' => 'allow',
         'git blame *' => 'allow',
         // Last, because opencode takes the last matching rule: a reading command can still write or run
-        // another through the shell or its own options (`cat a > b`, `find -exec`, `git diff --output`,
-        // `git grep -O`, which opens matches in a program).
+        // another through the shell or its own options (`cat a > b`, `find -exec`, `git diff --output`, which
+        // git also takes shortened). `git grep` is not allowed at all: `-O`, alone or grouped, opens a program.
         '*>*' => 'deny',
         '*|*' => 'deny',
         '*;*' => 'deny',
@@ -90,9 +89,7 @@ class SessionConfigBuilder
         'find *-delete*' => 'deny',
         'find *-fprint*' => 'deny',
         'find *-fls*' => 'deny',
-        'git *--output*' => 'deny',
-        'git grep *-O*' => 'deny',
-        'git grep *--open-files-in-pager*' => 'deny',
+        'git *--ou*' => 'deny',
     ];
 
     /**

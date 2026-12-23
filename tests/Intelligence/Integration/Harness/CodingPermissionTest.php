@@ -9,7 +9,9 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Notification;
+use Kanvas\Approvals\Models\ApprovalRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
+use Kanvas\Intelligence\AgentRuntime\Harness\Approvals\CodingPushApprovalHandler;
 use Kanvas\Intelligence\AgentRuntime\Harness\Contracts\AgentHarness;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
@@ -21,6 +23,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\AnswerHarnessCodingPermissio
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Override;
 use PHPUnit\Framework\MockObject\MockObject;
+use ReflectionMethod;
 use Tests\Intelligence\Integration\Harness\Concerns\MakesCodingJobs;
 use Tests\TestCase;
 
@@ -142,6 +145,21 @@ final class CodingPermissionTest extends TestCase
         $this->assertSame('denied', $alone['outcome']);
         $this->assertStringContainsString('rm -rf vendor', $alone['error']);
         $this->assertTrue($relayed['success']);
+    }
+
+    public function testAnApprovedPushIsOfTheRunTheApproverWasShown(): void
+    {
+        [$run] = $this->codingJobInAConversation(HarnessStatusEnum::FAILED);
+        $later = $run->replicate(['uuid']);
+        $later->saveOrFail();
+        $request = new ApprovalRequest();
+        $request->entity_id = $run->task_id;
+        $request->payload = ['session_uuid' => $run->uuid, 'work_in_progress' => 'waiting on a question'];
+
+        $handler = new CodingPushApprovalHandler();
+        $session = new ReflectionMethod($handler, 'sessionFor')->invoke($handler, $request);
+
+        $this->assertSame($run->getId(), $session->getId());
     }
 
     /**

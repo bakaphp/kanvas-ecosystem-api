@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Connectors\Github\Client as GitHubClient;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -79,6 +80,29 @@ final readonly class ApprovedCodingPlan
         }
 
         return new self($task, $plan, $text);
+    }
+
+    /**
+     * The repository the approved plan was written for, whichever way the caller names it.
+     *
+     * @throws ValidationException when the caller names another one
+     */
+    public function repository(?string $asked): ?string
+    {
+        $approved = Str::trimToNull((string) (((array) $this->plan->input)['repo_slug'] ?? ''));
+        $asked = Str::trimToNull((string) $asked);
+
+        if ($approved === null || $asked === null) {
+            return $approved ?? $asked;
+        }
+
+        $named = GitHubClient::tryNormalizeRepository($asked) ?? $asked;
+
+        if (! in_array(mb_strtolower($named), [mb_strtolower($approved), mb_strtolower(Str::afterLast($approved, '/'))], true)) {
+            throw new ValidationException('The approved plan is for ' . $approved . ', not ' . $asked . '.');
+        }
+
+        return $approved;
     }
 
     public function brief(string $task): string

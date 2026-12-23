@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Integration\Harness;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Sleep;
@@ -16,6 +17,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\MachineNetworkModeEnum;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\HarnessSessionLock;
 use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\CheckHarnessCodingJobTool;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -72,6 +74,18 @@ final class JobReportingTest extends TestCase
         new AbsorbHarnessTickAction($run, $this->tick())->execute();
 
         $this->assertNull($run->refresh()->error_message);
+    }
+
+    public function testARunThatEndsOnThisVeryTickStillSettlesItsTask(): void
+    {
+        Bus::fake();
+        Notification::fake();
+        [$run] = $this->codingJobInAConversation();
+
+        HarnessSessionLock::finalizeOnce($run, new HarnessTick(HarnessStatusEnum::CANCELLED, new HarnessUsage()));
+
+        $this->assertSame(HarnessStatusEnum::CANCELLED->value, $run->refresh()->status);
+        $this->assertTrue($run->task->refresh()->isTerminal());
     }
 
     public function testTheStatusToolSaysWhichMachineAndFolderTheJobRunsIn(): void

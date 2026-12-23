@@ -116,13 +116,13 @@ abstract class MachineComputerTool extends Tool implements RequiresSystemAgent
                 );
             }
 
-            // Bound to what the person approved (this consequence, tool, machine, and the text or keys), not to
+            // Bound to what the person approved (this consequence, tool, machine, text, keys and kind of click), not to
             // a click's pixels: the agent looks again before it acts and the button lands a few pixels away.
             // The token is still one use, a later turn, and minutes long.
             $arguments = [
                 'machine_id' => $machineId,
                 'consequence' => $consequence,
-                ...array_intersect_key($details, array_flip(['text', 'keys'])),
+                ...array_intersect_key($details, array_flip(['text', 'keys', 'button', 'count'])),
             ];
 
             // The agent does not hold the token on the turn that confirms (see pendingToken()); the person's new

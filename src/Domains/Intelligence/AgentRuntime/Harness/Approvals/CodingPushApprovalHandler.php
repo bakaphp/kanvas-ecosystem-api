@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\AgentRuntime\Harness\Approvals;
 
 use Baka\Users\Contracts\UserInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Kanvas\Approvals\Contracts\ApprovalHandlerInterface;
 use Kanvas\Approvals\Contracts\ApprovalRejectionHandlerInterface;
 use Kanvas\Approvals\Contracts\ApprovalWithdrawalHandlerInterface;
@@ -114,8 +115,15 @@ class CodingPushApprovalHandler implements ApprovalHandlerInterface, ApprovalRej
 
     private function sessionFor(ApprovalRequest $request): ?AgentTaskSession
     {
+        // The run the approver was shown, not whichever the task has now: a continuation may have started since.
+        $uuid = (string) ($request->payload['session_uuid'] ?? '');
+
         /** @var AgentTaskSession|null $session */
-        $session = AgentTaskSession::query()->where('task_id', (int) $request->entity_id)->latest('id')->first();
+        $session = AgentTaskSession::query()
+            ->where('task_id', (int) $request->entity_id)
+            ->when($uuid !== '', fn (Builder $query) => $query->where('uuid', $uuid))
+            ->latest('id')
+            ->first();
 
         return $session;
     }

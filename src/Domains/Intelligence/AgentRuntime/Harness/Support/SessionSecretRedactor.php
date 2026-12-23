@@ -82,7 +82,13 @@ final readonly class SessionSecretRedactor
         }
 
         if (preg_match('/^(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*(.*)$/', $line, $match) === 1) {
-            return [trim($match[1], " \t\"'")];
+            $value = trim($match[1]);
+            // What the program loads: the quoted part, or the value without its trailing comment.
+            $loaded = preg_match('/^(["\'])(.*?)\1/', $value, $quoted) === 1
+                ? $quoted[2]
+                : trim((string) preg_replace('/\s+#.*$/', '', $value));
+
+            return [trim($value, " \t\"'"), $loaded];
         }
 
         if (preg_match_all('/"[^"]+"\s*:\s*"((?:[^"\\\\]|\\\\.)*)"/', $line, $matches) > 0) {

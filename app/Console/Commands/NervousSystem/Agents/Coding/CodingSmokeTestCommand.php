@@ -142,9 +142,13 @@ class CodingSmokeTestCommand extends Command
                 $this->warn('🔐 waiting on permission: ' . $permission->describe());
             }
 
-            // Same write path as the queued poller — a second copy here is how the command ended up
-            // reporting every session as free.
-            new AbsorbHarnessTickAction($session, $tick, announce: false)->execute();
+            $ended = $tick->status === HarnessStatusEnum::IDLE || $tick->status->isTerminal();
+
+            // Same write path as the queued poller, so both record the same cost. The last tick is absorbed
+            // by finalizeOnce().
+            if (! $ended) {
+                new AbsorbHarnessTickAction($session, $tick, announce: false)->execute();
+            }
 
             $this->line(sprintf(
                 '  [%d/%d] %s · %s in / %s out · models: %s',
@@ -156,7 +160,7 @@ class CodingSmokeTestCommand extends Command
                 implode(',', $tick->modelsObserved) ?: '—'
             ));
 
-            if ($tick->status === HarnessStatusEnum::IDLE || $tick->status->isTerminal()) {
+            if ($ended) {
                 $finalized = HarnessSessionLock::finalizeOnce($session, $tick);
 
                 $this->newLine();

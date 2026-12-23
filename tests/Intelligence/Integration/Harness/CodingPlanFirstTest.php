@@ -50,6 +50,7 @@ final class CodingPlanFirstTest extends TestCase
         $build = $this->permissions(planOnly: false);
 
         $this->assertSame('deny', $plan['edit']);
+        $this->assertArrayNotHasKey('git grep *', $plan['bash']);
         $this->assertSame('allow', $plan['bash']['git log*']);
         $this->assertArrayNotHasKey('php *', $plan['bash']);
         $this->assertArrayNotHasKey('npm *', $plan['bash']);
@@ -64,7 +65,7 @@ final class CodingPlanFirstTest extends TestCase
         $rules = array_keys($bash);
         $lastAllow = max(array_keys(array_filter(array_values($bash), fn (string $rule): bool => $rule === 'allow')));
 
-        foreach (['*>*', '*|*', '*;*', '*&*', '*`*', '*$(*', 'find *-exec*', 'find *-delete*', 'git *--output*'] as $pattern) {
+        foreach (['*>*', '*|*', '*;*', '*&*', '*`*', '*$(*', 'find *-exec*', 'find *-delete*', 'git *--ou*'] as $pattern) {
             $this->assertSame('deny', $bash[$pattern] ?? null, $pattern . ' is refused.');
             $this->assertGreaterThan($lastAllow, array_search($pattern, $rules, true), $pattern . ' comes after every allow: the last match wins.');
         }
@@ -144,6 +145,24 @@ final class CodingPlanFirstTest extends TestCase
         $this->expectException(ValidationException::class);
         $this->expectExceptionMessage('already been built');
         $second->build(fn (): Task => $this->fail('A second build must not start.'));
+    }
+
+    public function testAnApprovedPlanIsBuiltOnlyInItsOwnRepository(): void
+    {
+        Notification::fake();
+        [$run] = $this->planRun();
+        $run->plan->input = [...(array) $run->plan->input, 'repo_slug' => 'acme/shop'];
+        $run->plan->saveOrFail();
+        new FinalizeHarnessSessionAction($run, $this->finished(self::PLAN))->execute();
+        new ApprovePlanAction($run->plan->refresh(), static::$cachedUser, approved: true, reviewOutcome: 'go')->execute();
+        $approved = ApprovedCodingPlan::forJob($run->agent, $run->task_id);
+
+        $this->assertSame('acme/shop', $approved->repository(null));
+        $this->assertSame('acme/shop', $approved->repository('shop'));
+        $this->assertSame('acme/shop', $approved->repository('https://github.com/acme/shop'));
+
+        $this->expectException(ValidationException::class);
+        $approved->repository('acme/other');
     }
 
     public function testAPlanRunCannotBeContinuedIntoABuild(): void

@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\AgentRuntime\Harness\Support;
 
 use Illuminate\Contracts\Cache\Lock;
 use Illuminate\Support\Facades\Cache;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\AbsorbHarnessTickAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -38,6 +39,9 @@ final class HarnessSessionLock
             if (! $session->refresh()->isLive()) {
                 return $session;
             }
+
+            // Here, not before the call: absorbing a terminal tick ends the row, which reads as finalized.
+            new AbsorbHarnessTickAction($session, $tick, announce: false)->execute();
 
             return new FinalizeHarnessSessionAction($session, $tick)->execute();
         } finally {

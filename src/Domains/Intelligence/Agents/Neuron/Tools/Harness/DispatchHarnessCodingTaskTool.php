@@ -147,6 +147,7 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             $approved = $approved_plan_of !== null && ! $planOnly
                 ? ApprovedCodingPlan::forJob($this->agent, $approved_plan_of)
                 : null;
+            $repository = $approved !== null ? $approved->repository($repository) : $repository;
         } catch (ValidationException $e) {
             return $this->denied(
                 $e->getMessage(),

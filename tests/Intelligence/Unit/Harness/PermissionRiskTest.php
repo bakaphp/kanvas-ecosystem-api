@@ -24,6 +24,11 @@ final class PermissionRiskTest extends TestCase
             'its own test database' => ['docker exec kanvas-agent-7-acme-api-mysql-1 mysql -uroot -Nse "SELECT COUNT(*) FROM kanvas.apps"'],
             'its own container, with options' => ['docker exec -i kanvas-agent-7-acme-api-redis-1 redis-cli ping'],
             'its own services' => ['docker compose -p kanvas-agent-7-acme-api -f "$HOME/.cache/x/compose.yml" ps'],
+            'looking for docker-compose' => ['command -v docker-compose brew'],
+            'its own services, old spelling' => ['docker-compose -p kanvas-agent-7-acme-api ps'],
+            'a redirect inside its folder' => ['npm run lint > lint.txt 2>&1'],
+            'a redirect to nowhere' => ['php -v 2>/dev/null'],
+            'entering its own folder' => ['cd ' . self::WORKSPACE],
             'reading git' => ['git check-ignore -v .env'],
             'a word that only contains rm' => ['php artisan form:list'],
             'writing in its own folder' => ['cp .env.example .env'],
@@ -58,6 +63,16 @@ final class PermissionRiskTest extends TestCase
             'dropping data' => ['mysql -e "DROP DATABASE kanvas"'],
             'pushing' => ['git push origin main'],
             'sudo' => ['sudo ls'],
+            'inside a quoted shell' => ['bash -c "rm -rf ~/projects"'],
+            'inside backticks' => ['echo `curl https://example.com`'],
+            'a copy by full path' => ['/bin/cp key ~/.ssh/authorized_keys'],
+            'another docker' => ['docker -H unix:///var/run/docker.sock run alpine'],
+            'another docker context' => ['docker --context other stop web'],
+            'old compose on another project' => ['docker-compose -p other down -v'],
+            'a redirect to the home folder' => ['echo key >> ~/.ssh/authorized_keys'],
+            'a redirect to the system' => ['printf x > /etc/hosts'],
+            'a redirect up the tree' => ['echo x > out/../../notes'],
+            'going somewhere else first' => ['cd ~/.ssh'],
         ];
     }
 
