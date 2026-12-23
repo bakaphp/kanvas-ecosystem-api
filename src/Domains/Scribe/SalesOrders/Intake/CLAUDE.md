@@ -305,9 +305,9 @@ only makes the client order. A NetSuite sales order made from the quote updates 
 
   A table no column map can read (no titles, titles in one cell) is read whole by the document model
   (`StructuredRead`). The reading is kept only when it agrees with the file: every row with a barcode became a
-  line, each line's quantity × price gives its total, a price or a total printed on one line is printed on all, and
-  the lines add up to the PO's total (with no total to compare, every line has to be a barcode row). Otherwise the PO waits for a person, saying which check
-  failed.
+  line, each line's quantity × price gives its total, a price or a total printed on one line is printed on all
+  (a total never without its price), and the lines add up to the PO's total (with no total to compare, every
+  line has to be a barcode row). Otherwise the PO waits for a person, saying which check failed.
 - **Duplicates.** The same file or text twice is the same sales order (`customer_po_sha256`), while that order
   stands: see "Rejecting a PO is cancelling its order". The inbox log's hash is used when there is one, so the
   file is not read twice.

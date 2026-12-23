@@ -81,8 +81,9 @@ class CustomerPoParser
     private const string TOTAL_TOLERANCE = '0.05';
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
     private const int MIN_BARCODE_DIGITS = 12;
-    /** A quoted CSV field is one cell, its commas included. */
-    private const string CELL_PATTERN = '/ *"(?:[^"\t]|"")*" *(?=[\t,;|]|$)|[^\t,;|]+/';
+    /** A quoted CSV field is one cell, its commas and tabs included; a tab-separated row is still split on tabs. */
+    private const string CELL_PATTERN = '/ *"(?:[^"\t]|"")*" *(?=[\t,;|]|$)|(?<![^,;|]) *"(?:[^"]|"")*" *(?=[,;|]|$)'
+        . '|[^\t,;|]+/';
     private const string LAYOUT_NAME_PREFIX = 'customer-po';
 
     public function __construct(
@@ -398,11 +399,15 @@ class CustomerPoParser
             totalsPassRate: 1.0
         );
 
+        $totals = array_column($po->lines, 'lineTotal');
+        $totalled = array_any($totals, static fn (?float $total): bool => $total !== null);
+
         foreach (['unitPrice' => 'unit price', 'lineTotal' => 'line total'] as $field => $name) {
             $missing = count(array_keys(array_column($po->lines, $field), null, true));
+            $expected = $missing < count($po->lines) || ($field === 'unitPrice' && $totalled);
 
-            if ($missing > 0 && $missing < count($po->lines)) {
-                $problems[] = "{$missing} of the lines have no {$name} while others do, so they cannot be checked.";
+            if ($missing > 0 && $expected) {
+                $problems[] = "{$missing} of the lines have no {$name}, so they cannot be checked.";
             }
         }
 
@@ -411,8 +416,6 @@ class CustomerPoParser
         if ($unread > 0) {
             $problems[] = "The file has {$barcodeRows} rows with a barcode, but {$unread} of them were not read.";
         }
-
-        $totals = array_column($po->lines, 'lineTotal');
 
         if ($po->statedTotal === null || in_array(null, $totals, true)) {
             if ($barcodeRows !== count($po->lines)) {

@@ -18,6 +18,7 @@ use Kanvas\Users\Models\Users;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PHPUnit\Framework\Attributes\TestWith;
 use RuntimeException;
 use Tests\Connectors\Traits\HasThrowawayCompany;
 use Tests\TestCase;
@@ -412,7 +413,9 @@ CSV));
         $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
     }
 
-    public function testABarcodeInsideAQuotedDescriptionIsNotARowsBarcode(): void
+    #[TestWith([', '])]
+    #[TestWith(["\t"])]
+    public function testABarcodeInsideAQuotedDescriptionIsNotARowsBarcode(string $separator): void
     {
         $this->fakeColumnMap([]);
         $reading = $this->reading(total: 8.67);
@@ -420,9 +423,9 @@ CSV));
         $reading['lines'][0]['sku'] = '4511338002506';
         StructuredRead::fake([$reading]);
 
-        $po = $this->parser()->parseBytes(
-            '"a","b","c"' . "\n" . '"4511338002483","x","3"' . "\n" . '"5901234123457","4511338002506, bonus","1"' . "\n"
-        );
+        $described = "\"5901234123457\",\"4511338002506{$separator}bonus\"\n";
+
+        $po = $this->parser()->parseBytes('"a","b","c"' . "\n" . '"4511338002483","x","3"' . "\n" . $described);
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
         $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
@@ -436,6 +439,21 @@ CSV));
         StructuredRead::fake([$reading]);
 
         $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of the lines have no unit price', implode(' ', $po->warnings));
+    }
+
+    public function testLineTotalsWithNoUnitPriceAtAllWaitForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        unset($reading['lines'][0]['unit_price']);
+        $reading['lines'][0]['quantity'] = 2;
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes('"a","b","c"' . "\n" . '"4511338002483","x","3"' . "\n");
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
         $this->assertStringContainsString('1 of the lines have no unit price', implode(' ', $po->warnings));
