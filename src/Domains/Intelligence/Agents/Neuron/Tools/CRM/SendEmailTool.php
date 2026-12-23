@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\AttachesFilesToEmail;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\SendsEmailToPeople;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
@@ -25,6 +26,7 @@ use Throwable;
 class SendEmailTool extends Tool
 {
     use AttachesFilesToEmail;
+    use ConfirmsLeadOutsideConversation;
     use ResolvesLeadForTool;
     use SendsEmailToPeople;
 
@@ -40,7 +42,8 @@ class SendEmailTool extends Tool
         . 'or addresses on an email domain the business allowed for CC (e.g. a teammate); '
         . 'any other address is ignored. '
         . 'This is NOT for internal messages to staff (use take_message) and NOT a way to keep chatting: '
-        . 'still answer the person in the conversation after sending.';
+        . 'still answer the person in the conversation after sending.'
+        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
 
     #[Override]
     protected function properties(): array
@@ -87,6 +90,7 @@ class SendEmailTool extends Tool
                 required: false,
             ),
             ...($this->mayAttachFiles() ? [$this->emailAttachmentsProperty()] : []),
+            $this->confirmationTokenProperty(),
         ];
     }
 
@@ -111,6 +115,7 @@ class SendEmailTool extends Tool
         ?string $cc = null,
         ?bool $sign_as_me = null,
         array|int|string|null $attachment_filesystem_ids = null,
+        ?string $confirmation_token = null,
     ): array {
         $subject = trim(LeadLabel::strip($subject));
         $body = trim(LeadLabel::strip($body));
@@ -128,6 +133,11 @@ class SendEmailTool extends Tool
             return $result;
         }
         $lead = $result;
+
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'email this customer');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
+        }
 
         if ((bool) $lead->get('do_not_contact')) {
             return [

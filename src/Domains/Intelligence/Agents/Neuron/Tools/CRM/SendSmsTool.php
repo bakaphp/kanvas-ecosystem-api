@@ -13,6 +13,7 @@ use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\ChatHistory\LeadLabel;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -23,13 +24,15 @@ use Throwable;
 #[AgentTool(name: 'Send SMS To Lead', category: 'crm')]
 class SendSmsTool extends Tool
 {
+    use ConfirmsLeadOutsideConversation;
     use ResolvesLeadForTool;
 
     protected string $name = 'send_lead_sms';
 
     protected ?string $description = 'LEADS ONLY: requires a lead_id. Send one SMS to the phone already stored on that lead. '
         . 'Use this only after the complete customer-facing message is ready. Call it at most once per message. '
-        . 'The recipient cannot be supplied or changed. For email, use send_lead_email.';
+        . 'The recipient cannot be supplied or changed. For email, use send_lead_email.'
+        . ' When the lead belongs to another customer than this conversation, the first call only answers confirmation_required: nothing is done until the person agrees in a new message and you call again with the confirmation_token.';
 
     public function __construct(
         private readonly ?Closure $sender = null,
@@ -52,6 +55,7 @@ class SendSmsTool extends Tool
                 description: 'The final customer-facing message to deliver.',
                 required: true,
             ),
+            $this->confirmationTokenProperty(),
         ];
     }
 
@@ -61,6 +65,7 @@ class SendSmsTool extends Tool
     public function __invoke(
         int $lead_id,
         string $message,
+        ?string $confirmation_token = null,
     ): array {
         $message = trim(LeadLabel::strip($message));
         if ($message === '') {
@@ -75,6 +80,11 @@ class SendSmsTool extends Tool
             return $result;
         }
         $lead = $result;
+
+        $unconfirmed = $this->confirmLeadOutsideConversation($lead, $confirmation_token, 'text this customer');
+        if ($unconfirmed !== null) {
+            return $unconfirmed;
+        }
 
         if ((bool) $lead->get('do_not_contact')) {
             return [

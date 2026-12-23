@@ -16,6 +16,7 @@ use Kanvas\Intelligence\Agents\Contracts\RequiresMcpConnection;
 use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\ConfirmsLeadOutsideConversation;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasTurnContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Mcp\RemoteMcpToolkit;
@@ -456,6 +457,13 @@ trait MergesRegisteredTools
                 method_exists($this, 'getThreadId') ? $this->getThreadId() : null,
                 method_exists($this, 'currentTurnId') ? $this->currentTurnId() : null,
             );
+        }
+
+        if (
+            in_array(ConfirmsLeadOutsideConversation::class, $uses, true)
+            && method_exists($this, 'conversationRecord')
+        ) {
+            $tool->withConversationRecord($this->conversationRecord());
         }
 
         // The record in scope can't come from toolDependencyCandidates() by type (Apps/Companies/Users
