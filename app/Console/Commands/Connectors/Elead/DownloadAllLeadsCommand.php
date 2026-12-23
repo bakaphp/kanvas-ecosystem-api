@@ -14,6 +14,7 @@ use Kanvas\Connectors\Elead\Actions\SyncLeadAction;
 use Kanvas\Connectors\Elead\DataTransferObject\Lead as DataTransferObjectLead;
 use Kanvas\Connectors\Elead\Entities\Lead;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Guild\Customers\Services\ChannelPreferenceService;
 use Kanvas\Guild\Leads\Actions\SyncLeadByThirdPartyCustomFieldAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead as ModelsLead;
@@ -157,7 +158,8 @@ class DownloadAllLeadsCommand extends Command
                                     };
 
                                     if ($agentNotificationChannel !== null) {
-                                        $newLead->set(ConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value, $agentNotificationChannel);
+                                        new ChannelPreferenceService($newLead)
+                                            ->suggestMedium($agentNotificationChannel);
                                     }
 
                                     $newLead->enableWorkflows();

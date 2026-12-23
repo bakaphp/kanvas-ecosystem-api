@@ -27,9 +27,7 @@ use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
-use Kanvas\Intelligence\Sessions\Services\SessionChannelService;
 use Kanvas\Services\DailyReportService;
-use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -278,7 +276,6 @@ class SendDelayMessageCommand extends Command
                 $lead->set(AgentReachOutConfigEnum::SENT_AT->value, $message->created_at);
                 $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SENT);
             }
-            $this->setPreferredChannel($lead, $message, $communicationChannel);
 
             $message->fireWorkflow(
                 WorkflowEnum::CREATED->value,
@@ -291,38 +288,6 @@ class SendDelayMessageCommand extends Command
             DailyReportService::track($lead->app, $lead->company, 'ai_delayed_message_sent');
         } catch (Exception $e) {
             $this->error('Error sending message for Lead ID ' . $lead->getId() . ': ' . $e->getMessage());
-        }
-    }
-
-    protected function setPreferredChannel(
-        Lead $lead,
-        Message $message,
-        string $communicationChannel
-    ): void {
-        // if (! $lead->get(LeadsEnumsConfigurationEnum::PREFERRED_CHANNEL->value)) {
-        //     $lead->set(LeadsEnumsConfigurationEnum::PREFERRED_CHANNEL->value, $communicationChannel);
-        // }
-
-        // if ($lead->get(LeadsEnumsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)) {
-        //     return;
-        // }
-
-        $communicationChannelNumber = $message->message['chat_jid'] ?? null;
-        if (! $communicationChannelNumber) {
-            return;
-        }
-
-        $channelSlug = SessionChannelService::createChannelSlug($communicationChannel, $communicationChannelNumber);
-        $existingChannel = Channel::fromApp($lead->app)
-            ->fromCompany($lead->company)
-            ->where('slug', $channelSlug)
-            ->first();
-
-        if ($existingChannel) {
-            $lead->set(
-                LeadsEnumsConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value,
-                $existingChannel->uuid
-            );
         }
     }
 

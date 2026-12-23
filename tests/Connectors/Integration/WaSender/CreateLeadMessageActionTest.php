@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Connectors\Integration\WaSender;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
@@ -12,6 +13,7 @@ use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Webhooks\ProcessCommunicationWebhookJob;
 use Kanvas\Connectors\WaSender\Enums\WebhookEventEnum;
+use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -22,6 +24,8 @@ use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Models\ReceiverWebhook;
 use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
+use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 use Tests\TestCase;
 use Tests\Workflow\Support\WatchesWorkflowEvents;
 
@@ -35,7 +39,7 @@ final class CreateLeadMessageActionTest extends TestCase
     use DatabaseTransactions;
     use WatchesWorkflowEvents;
 
-    protected $connectionsToTransact = [null, 'social', 'crm', 'workflow'];
+    protected $connectionsToTransact = [null, 'ecosystem', 'social', 'crm', 'workflow'];
 
     private const string CUSTOMER_PHONE = '18095551234';
 
@@ -93,6 +97,33 @@ final class CreateLeadMessageActionTest extends TestCase
         $runs = $this->firedWith($responded);
         $this->assertCount(1, $runs);
         $this->assertSame($first['result']['messages'][0]['message_id'], $runs->first()['message_id']);
+    }
+
+    #[TestWith([LeadsConfigurationEnum::AGENT_COMMUNICATION_CHANNEL])]
+    #[TestWith([LeadsConfigurationEnum::LAST_CHANNEL_USED])]
+    public function testAPreferenceThatCannotBeWrittenStillLetsAStopThrough(LeadsConfigurationEnum $preference): void
+    {
+        Exceptions::fake();
+        $refused = false;
+        Event::listen(
+            'eloquent.saving: ' . AppsCustomFields::class,
+            function (AppsCustomFields $field) use (&$refused, $preference): void {
+                if ($field->name === $preference->value) {
+                    $refused = true;
+
+                    throw new RuntimeException('custom fields are down');
+                }
+            }
+        );
+        $payload = $this->directText(Str::uuid()->toString());
+        $payload['messageBody'] = 'STOP';
+        $payload['message'] = ['conversation' => 'STOP'];
+
+        $result = $this->ingest($payload);
+
+        $this->assertTrue($refused, 'the preference write was attempted and threw');
+        $message = Message::findOrFail($result['result']['messages'][0]['message_id']);
+        $this->assertTrue($message->tags()->where('name', 'consent-stop')->exists());
     }
 
     /**
