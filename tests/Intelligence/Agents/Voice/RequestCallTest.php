@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompaniesConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\StateEnums;
 use Kanvas\Guild\Customers\Actions\CreatePeopleAction;
@@ -488,6 +489,68 @@ class RequestCallTest extends TestCase
 
         $this->assertSame('outside_hours', $result['reason']);
         Http::assertNothingSent();
+    }
+
+    public function testOutsideHoursSaysCallsOpenLaterToday(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-08 08:30', new CallingHours($this->company)->timezone()));
+
+        $result = $this->request($this->person('María', '8095550120'));
+
+        $this->assertSame('outside_hours', $result['reason']);
+        $this->assertSame('2026-12-08 09:00', $result['opens_at']);
+        $this->assertSame('today at 9:00 AM', $result['opens_at_spoken']);
+        $this->assertStringContainsString('Calls open today at 9:00 AM.', $result['message']);
+        $this->assertStringContainsString("Don't offer a voicemail", $result['message']);
+        Http::assertNothingSent();
+    }
+
+    public function testOutsideHoursAfterClosingSaysTomorrow(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-08 21:00', new CallingHours($this->company)->timezone()));
+
+        $result = $this->request($this->person('María', '8095550121'));
+
+        $this->assertSame('2026-12-09 09:00', $result['opens_at']);
+        $this->assertSame('tomorrow at 9:00 AM', $result['opens_at_spoken']);
+    }
+
+    public function testOutsideHoursSkipsADayWithoutCalls(): void
+    {
+        // Saturday evening; the default hours have no Sunday.
+        $this->travelTo(Carbon::parse('2026-12-12 20:00', new CallingHours($this->company)->timezone()));
+
+        $result = $this->request($this->person('María', '8095550122'));
+
+        $this->assertSame('2026-12-14 09:00', $result['opens_at']);
+        $this->assertSame('Monday at 9:00 AM', $result['opens_at_spoken']);
+    }
+
+    public function testOutsideBusinessHoursSaysTheNextOpening(): void
+    {
+        $this->company->set(CompaniesConfigurationEnum::WORKING_HOURS->value, [
+            'Monday' => '09:00 - 17:00',
+            'Tuesday' => '09:00 - 17:00',
+            'Wednesday' => '09:00 - 17:00',
+            'Thursday' => '09:00 - 17:00',
+            'Friday' => '09:00 - 17:00',
+            'Saturday' => 'Closed',
+            'Sunday' => 'Closed',
+        ]);
+
+        try {
+            // Friday after closing: next is Monday.
+            $this->travelTo(Carbon::parse('2026-12-11 18:00', new CallingHours($this->company)->timezone()));
+            $closed = new CallingHours($this->company)->closed();
+        } finally {
+            // Company settings are cached past the test's transaction.
+            $this->company->del(CompaniesConfigurationEnum::WORKING_HOURS->value);
+        }
+
+        $this->assertNotNull($closed);
+        $this->assertSame('2026-12-14 09:00', $closed['opens_at']);
+        $this->assertSame('Monday at 9:00 AM', $closed['opens_at_spoken']);
+        $this->assertStringStartsWith("It's outside the company's business hours", $closed['message']);
     }
 
     public function testTheCompanysCallingHoursWin(): void
