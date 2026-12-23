@@ -27,4 +27,15 @@ final class SessionTest extends TestCase
         $session = new Sessions();
         $this->assertIsBool($session->end($user, app(Apps::class)));
     }
+
+    public function testUserCanBeSavedAfterStartingASession(): void
+    {
+        $user = auth()->user()->fresh();
+        $user->createToken('session-test');
+
+        $user->firstname = 'Saved after login';
+        $user->saveOrFail();
+
+        $this->assertSame('Saved after login', $user->fresh()->firstname);
+    }
 }
