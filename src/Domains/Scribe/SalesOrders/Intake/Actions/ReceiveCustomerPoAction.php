@@ -95,7 +95,7 @@ class ReceiveCustomerPoAction
             return CustomerPoIntakeResult::needsAttention(['There is no PO file or text to read.']);
         }
 
-        if (! $parsed->isParsed()) {
+        if (! $parsed->isParsed() && ! $parsed->needsReadingCheck) {
             return CustomerPoIntakeResult::needsAttention($parsed->warnings, $parsed);
         }
 
@@ -138,6 +138,7 @@ class ReceiveCustomerPoAction
         $salesOrder->review = new CustomerPoReviewService()->review(
             $lines,
             pricesVerified: $this->pricesAreTheClients($erp, $customer),
+            readingDoubts: $parsed->needsReadingCheck ? $parsed->warnings : [],
         );
         $salesOrder->reviewed_at = Carbon::now();
         $salesOrder->intake_source = $this->submission->source;
