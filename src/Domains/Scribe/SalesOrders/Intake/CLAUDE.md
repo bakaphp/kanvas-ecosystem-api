@@ -129,6 +129,16 @@ written for a person, is quoted.
 Frontend handoffs: `docs/accounting/customer-po-waiting-frontend-handoff.md`,
 `docs/accounting/customer-po-reject-dismiss-history-frontend-handoff.md`.
 
+## Telling the customer what is short
+
+`send_customer_po_stock_notice` shows the order as it would ship with the stock the intake found
+(`CustomerPoStockNotice`), and emails that to the customer only on a second call with `send`
+(`SendCustomerPoStockNoticeAction`). It loads only while a person is asking, goes only to the email on file of a
+person linked to the customer, and only for a PO still waiting for review. It never changes the order: that stays
+with `adjust_customer_po_lines`. A PO with a line that has no product
+gets no notice, since nobody checked its stock. The stock is the line's `match` (`allocated_quantity`), not a fresh read. The
+email is plain, not a tracked engagement, as there is no page for it.
+
 ## Scribe's confirmation is the approval
 
 The intake writes the review itself (`CustomerPoReviewService`, `review.source = customer_po_intake`), in the

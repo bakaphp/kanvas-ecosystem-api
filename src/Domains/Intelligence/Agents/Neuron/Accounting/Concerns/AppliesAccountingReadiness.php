@@ -13,9 +13,11 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ListWaitingCustomerPosToo
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\ResolveCustomerPoLineTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\RunAccountingSetupTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoQuoteTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoStockNoticeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SetReminderCadenceTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Scribe\Setup\Services\AccountingReadinessService;
+use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\ToolInterface;
 use Throwable;
 
@@ -80,7 +82,7 @@ trait AppliesAccountingReadiness
      *
      * @return list<object>
      */
-    protected function customerPoIntakeTools(): array
+    protected function customerPoIntakeTools(?Users $person = null): array
     {
         if ($this->app === null || $this->company === null) {
             return [];
@@ -90,7 +92,7 @@ trait AppliesAccountingReadiness
             return [];
         }
 
-        return $this->addToolContext([
+        $tools = $this->addToolContext([
             new ListWaitingCustomerPosTool(),
             new DismissWaitingCustomerPoTool(),
             new SubmitCustomerPoTool(),
@@ -98,6 +100,13 @@ trait AppliesAccountingReadiness
             new AdjustCustomerPoLinesTool(),
             new SendCustomerPoQuoteTool(),
         ]);
+
+        // It emails a customer, so it loads only when a real person is asking.
+        if ($person !== null) {
+            $tools[] = new SendCustomerPoStockNoticeTool()->withContext($this->app, $this->company, $person);
+        }
+
+        return $tools;
     }
 
     /**
