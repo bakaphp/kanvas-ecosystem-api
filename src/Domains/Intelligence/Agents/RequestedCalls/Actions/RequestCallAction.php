@@ -107,9 +107,13 @@ class RequestCallAction
         }
 
         $hours = new CallingHours($this->request->company);
-        $hoursRefusal = $hours->refusal();
-        if ($hoursRefusal !== null) {
-            return $this->refused('outside_hours', $hoursRefusal);
+        $closed = $hours->closed();
+        if ($closed !== null) {
+            return [
+                ...$this->refused('outside_hours', $closed['message']),
+                'opens_at' => $closed['opens_at'],
+                'opens_at_spoken' => $closed['opens_at_spoken'],
+            ];
         }
 
         $today = $hours->now()->toDateString();

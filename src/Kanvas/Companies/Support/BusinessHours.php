@@ -184,13 +184,14 @@ final class BusinessHours
 
     /**
      * The next opening after `$at`, within two weeks; `$at` itself when none is found.
+     * `$honourHolidays` false skips no holiday, matching `isOpenAt($at, honourHolidays: false)`.
      */
-    public function nextOpenAfter(Carbon $at): Carbon
+    public function nextOpenAfter(Carbon $at, bool $honourHolidays = true): Carbon
     {
         $local = $this->local($at);
         [$todayOpen, $todayClose] = $this->openCloseOn($local);
 
-        if ($this->isOpenDay($local)
+        if ($this->isOpenDay($local, $honourHolidays)
             && $todayOpen !== null
             && $todayClose !== null
             && $local->lt($todayOpen)) {
@@ -200,7 +201,7 @@ final class BusinessHours
         $cursor = $local->copy()->addDay();
 
         for ($i = 0; $i < 14; $i++) {
-            if ($this->isOpenDay($cursor)) {
+            if ($this->isOpenDay($cursor, $honourHolidays)) {
                 [$open, $close] = $this->openCloseOn($cursor);
 
                 if ($open !== null && $close !== null) {
