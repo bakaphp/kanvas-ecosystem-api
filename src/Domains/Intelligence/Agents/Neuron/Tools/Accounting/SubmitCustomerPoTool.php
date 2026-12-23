@@ -168,24 +168,24 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
     }
 
     /**
-     * A refusal inside the list is easy to miss, so the answer for the whole email says it too.
+     * A file with no sales order is easy to miss inside the list, so the answer for the whole email says it too.
      *
      * @param list<array<string, mixed>> $results
      * @return array<string, mixed>
      */
     private function together(array $results): array
     {
-        $refused = array_filter($results, fn (array $result): bool => ($result['success'] ?? null) === false);
+        $unmade = array_filter($results, fn (array $result): bool => ! isset($result['sales_order_id']));
 
-        if (count($refused) === count($results)) {
+        if (count($unmade) === count($results)) {
             return $this->denied('None of the PO files became a sales order.', ['pos' => $results]);
         }
 
-        $names = implode(', ', array_column($refused, 'file'));
+        $names = implode(', ', array_column($unmade, 'file'));
 
         return $this->ok(
             ['pos' => $results],
-            $refused === [] ? null : "No sales order was created for: {$names}. Tell the person which and why."
+            $unmade === [] ? null : "No sales order was created for: {$names}. Tell the person which and why."
         );
     }
 
@@ -196,12 +196,17 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
      */
     private function submit(CustomerPoSubmission $submission): array
     {
+        $source = $submission->file === null ? [] : [
+            'file' => $submission->file->name,
+            'filesystem_id' => $submission->file->getId(),
+        ];
+
         try {
-            return $this->describe(new ReceiveCustomerPoAction($submission)->execute());
+            return [...$source, ...$this->describe(new ReceiveCustomerPoAction($submission)->execute())];
         } catch (ValidationException $e) {
             return $this->denied(
                 $e->getMessage(),
-                ['file' => $submission->file?->name],
+                $source,
                 'No sales order was created. Tell the person what the PO needs.'
             );
         }
@@ -233,9 +238,17 @@ class SubmitCustomerPoTool extends Tool implements RequiresSystemAgent
             return "Message {$messageId} is not a message of this company.";
         }
 
-        $files = $message->files()->get()->all();
+        // The link says the file is on the message, not that this company owns it.
+        $files = $message->files()
+            ->get()
+            ->map(fn (Filesystem $file): ?Filesystem => $this->findTenantFile($file->getId()))
+            ->filter()
+            ->values()
+            ->all();
 
-        return $files === [] ? "Message {$messageId} has no attachments; pass the PO text as po_text." : $files;
+        return $files === []
+            ? "Message {$messageId} has no attachments of this company; pass the PO text as po_text."
+            : $files;
     }
 
     /**

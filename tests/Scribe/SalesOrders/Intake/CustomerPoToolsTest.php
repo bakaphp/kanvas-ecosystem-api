@@ -6,6 +6,7 @@ namespace Tests\Scribe\SalesOrders\Intake;
 
 use Baka\Http\SafeUrlFetcher;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\AdjustCustomerPoLinesTool;
@@ -173,7 +174,32 @@ class CustomerPoToolsTest extends TestCase
         $refused = $this->submitEmailed(['refused.csv', 'refused-too.csv']);
 
         $this->assertFalse($refused['success'], json_encode($refused));
-        $this->assertCount(2, $refused['pos']);
+        $this->assertSame(['refused.csv', 'refused-too.csv'], array_column($refused['pos'], 'file'));
+    }
+
+    public function testAnEmailWhosePosAllNeedAPersonIsNotASuccess(): void
+    {
+        SafeUrlFetcher::fake(fn (string $url): string => $this->csv([[
+            '4511338002490',
+            basename($url),
+            0,
+            '2.90',
+            '0.00',
+        ]]));
+
+        $submitted = $this->submitEmailed(['first.csv', 'second.csv']);
+
+        $this->assertFalse($submitted['success'], json_encode($submitted));
+        $this->assertSame(['first.csv', 'second.csv'], array_column($submitted['pos'], 'file'));
+    }
+
+    public function testAFileOfAnotherCompanyOnTheMessageIsNotRead(): void
+    {
+        SafeUrlFetcher::fake(fn (string $url): string => $this->fail("Read {$url}"));
+
+        $submitted = $this->submitEmailed(['theirs.csv'], $this->clientCompany);
+
+        $this->assertSame('not_found', $submitted['outcome'], json_encode($submitted));
     }
 
     public function testAnotherCompanyCannotResolveTheSellersSalesOrder(): void
@@ -368,14 +394,14 @@ class CustomerPoToolsTest extends TestCase
      * @param list<string> $names
      * @return array<string, mixed>
      */
-    private function submitEmailed(array $names): array
+    private function submitEmailed(array $names, ?Companies $fileOwner = null): array
     {
         $message = Message::factory()->withCompanyId($this->seller->getId())->create();
 
         foreach ($names as $name) {
             $file = new Filesystem();
             $file->apps_id = $this->kanvasApp->getId();
-            $file->companies_id = $this->seller->getId();
+            $file->companies_id = ($fileOwner ?? $this->seller)->getId();
             $file->users_id = $this->user->getId();
             $file->name = $name;
             $file->path = 'inbound/' . uniqid() . '/' . $name;
