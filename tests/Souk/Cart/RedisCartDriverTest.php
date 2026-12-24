@@ -48,7 +48,11 @@ final class RedisCartDriverTest extends TestCase
 
         $this->assertSame($this->sessionId, $cart->getSessionKey());
         $this->assertSame(200.5, $cart->getTotal());
-        $this->assertEqualsWithDelta(60 * 60 * 24 * 30, Redis::connection('cart')->ttl($this->storageKey()), 60);
+        $this->assertEqualsWithDelta(
+            60 * 60 * 24 * 30,
+            Redis::connection('cart')->ttl($this->storageKey()),
+            60
+        );
     }
 
     public function testACartStoredByTheOldPackageStillLoads(): void
@@ -136,16 +140,22 @@ final class RedisCartDriverTest extends TestCase
         $this->assertCount(1, $row->items);
     }
 
-    public function testASignedInShopperKeepsOneOpenCart(): void
+    public function testGoingBackToAnEarlierSessionDropsTheCartUsedLast(): void
     {
         $this->addItem($this->cart());
-        $firstKey = $this->storageKey();
+        $earlierSession = $this->sessionId;
+        $earlierKey = $this->storageKey();
+
+        $this->travel(1)->minutes();
         $this->sessionId = uniqid('cart-driver-');
         $this->addItem($this->cart());
+        $latestKey = $this->storageKey();
+
+        $this->sessionId = $earlierSession;
         $this->cart();
 
-        $this->assertNull(CartModel::where('session_id', $firstKey)->first());
-        $this->assertNotNull(CartModel::where('session_id', $this->storageKey())->first());
+        $this->assertNull(CartModel::where('session_id', $latestKey)->first());
+        $this->assertNotNull(CartModel::where('session_id', $earlierKey)->first());
     }
 
     public function testRenamingTheSessionMovesTheCart(): void

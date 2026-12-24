@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Cart\Drivers;
 
+use Baka\Support\Money;
+use Brick\Math\BigDecimal;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Redis;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
+use Kanvas\Souk\Cart\Enums\CartStatusEnum;
 use Kanvas\Souk\Cart\Models\Cart;
 use Override;
 use Wearepixel\Cart\Drivers\Contracts\CartDriver;
@@ -43,7 +46,7 @@ class RedisCartDriver implements CartDriver
         Redis::connection('cart')->del($this->storageKey());
 
         $this->sessionKey = $sessionKey;
-        $this->cartModel?->update(['session_id' => $this->storageKey()]);
+        $this->cartModel?->fill(['session_id' => $this->storageKey()]);
         $this->save();
     }
 
@@ -129,14 +132,9 @@ class RedisCartDriver implements CartDriver
             return;
         }
 
-        $this->cartModel = Cart::query()
-            ->fromApp($this->app)
-            ->where('session_id', $this->storageKey())
-            ->first();
+        $this->cartModel = $this->firstOrCreateCart();
 
-        if ($this->cartModel === null) {
-            $this->cartModel = $this->firstOrCreateCart();
-
+        if ($this->cartModel->wasRecentlyCreated) {
             return;
         }
 
@@ -146,7 +144,8 @@ class RedisCartDriver implements CartDriver
     }
 
     /**
-     * A signed-in shopper keeps one open cart per app: one left under another session is dropped.
+     * Only the shopper's most recent open cart is checked: it is dropped when it belongs to another
+     * session. Older ones stay open, so they still get abandoned-cart notifications.
      */
     private function currentUserCart(): ?Cart
     {
@@ -157,7 +156,7 @@ class RedisCartDriver implements CartDriver
         $cart = Cart::query()
             ->fromApp($this->app)
             ->where('users_id', $this->user->getAuthIdentifier())
-            ->whereIn('status', ['pending', 'abandoned'])
+            ->whereIn('status', [CartStatusEnum::PENDING->value, CartStatusEnum::ABANDONED->value])
             ->orderByDesc('updated_at')
             ->first();
 
@@ -174,7 +173,6 @@ class RedisCartDriver implements CartDriver
         $cart->update([
             ...$this->ownerAttributes(),
             ...$this->contentAttributes(),
-            'updated_at' => now(),
         ]);
 
         return $cart;
@@ -190,7 +188,7 @@ class RedisCartDriver implements CartDriver
             [
                 ...$this->ownerAttributes(),
                 ...$this->contentAttributes(),
-                'status' => 'pending',
+                'status' => CartStatusEnum::PENDING->value,
             ],
         );
     }
@@ -226,15 +224,24 @@ class RedisCartDriver implements CartDriver
     private function contentAttributes(): array
     {
         return [
-            'amount' => array_sum(array_map(
-                fn (array $item): float => (float) ($item['price'] ?? 0) * (float) ($item['quantity'] ?? 1),
-                $this->items,
-            )),
+            'amount' => Money::cents(Money::sum(...$this->lineTotals())),
             'currency' => $this->currency(),
             'items' => $this->items,
             'conditions' => $this->conditions,
             'metadata' => ['last_updated' => Carbon::now()->toISOString()],
         ];
+    }
+
+    /**
+     * @return list<BigDecimal>
+     */
+    private function lineTotals(): array
+    {
+        return array_map(
+            fn (array $item): BigDecimal => Money::of($item['price'] ?? 0)
+                ->multipliedBy(Money::of($item['quantity'] ?? 1)),
+            array_values($this->items),
+        );
     }
 
     private function currency(): string
