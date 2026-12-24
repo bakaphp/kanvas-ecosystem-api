@@ -6,6 +6,7 @@ namespace Tests\Connectors\ESim;
 
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Exception\ClientException;
+use GuzzleHttp\Exception\ServerException;
 use GuzzleHttp\Handler\MockHandler;
 use GuzzleHttp\HandlerStack;
 use GuzzleHttp\Psr7\Response;
@@ -63,6 +64,16 @@ final class OrderFailureTest extends TestCase
             'response' => $body,
         ], $failure['provider_call']);
         $this->assertStringStartsWith('tests/Connectors/ESim/OrderFailureTest.php:', $failure['file']);
+    }
+
+    public function testAReplyThatIsNotUtf8CanStillBeStored(): void
+    {
+        try {
+            $this->guzzleAnswering(new Response(500, [], "Tarjeta inv\xE1lida"))->get('/api/card');
+            $this->fail('A 500 must throw');
+        } catch (ServerException $e) {
+            $this->assertSame('Tarjeta inválida', $this->describe($e)['provider_call']['response']);
+        }
     }
 
     public function testAFailureOfOurOwnHasNoProviderCall(): void

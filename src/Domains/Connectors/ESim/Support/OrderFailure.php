@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\ESim\Support;
 
+use Baka\Support\Str;
 use GuzzleHttp\Exception\RequestException;
-use Illuminate\Support\Str;
 use Kanvas\Connectors\ESim\Exceptions\ESimProviderException;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Throwable;
@@ -57,7 +57,7 @@ class OrderFailure
         }
 
         if ($exception instanceof RequestException) {
-            $body = mb_scrub((string) $exception->getResponse()?->getBody(), 'UTF-8');
+            $body = Str::toUtf8((string) $exception->getResponse()?->getBody());
 
             // The request body is left out: it can carry an access token.
             return [

@@ -31,7 +31,15 @@ final class CreateOrderInESimActivityTest extends TestCase
 {
     use DatabaseTransactions;
 
-    protected $connectionsToTransact = ['mysql', 'commerce', 'social', 'inventory', 'crm', 'workflow'];
+    protected $connectionsToTransact = ['mysql', 'ecosystem', 'commerce', 'social', 'inventory', 'crm', 'workflow'];
+
+    protected function tearDown(): void
+    {
+        // The activity sets this on the shared test user, and the Redis copy outlives the rollback.
+        auth()->user()->del('coupon-sl5');
+
+        parent::tearDown();
+    }
 
     public function testAFailedEsimSaysWhichProviderVariantAndFile(): void
     {

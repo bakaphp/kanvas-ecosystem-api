@@ -153,19 +153,13 @@ class CreateOrderInESimActivity extends KanvasActivity
                                 $createOrder = new OrderService($order, $variant);
                                 $response = $createOrder->createOrder();
                             }
-                        } catch (ValidationException $e) {
-                            // Expected provider/business failure (no stock, bad CMLink response, parent order
-                            // missing): flag it on the activity, don't flood Sentry.
-                            $responses[] = OrderFailure::describe(
-                                $e,
-                                $provider->value,
-                                $variant,
-                                $i + 1
-                            );
-
-                            continue;
                         } catch (Throwable $e) {
-                            report($e);
+                            // A ValidationException is an expected provider/business failure (no stock, bad CMLink
+                            // response, parent order missing): flag it on the activity, don't flood Sentry.
+                            if (! $e instanceof ValidationException) {
+                                report($e);
+                            }
+
                             $responses[] = OrderFailure::describe(
                                 $e,
                                 $provider->value,

@@ -10,6 +10,7 @@ use BaconQrCode\Renderer\RendererStyle\RendererStyle;
 use BaconQrCode\Writer;
 use Carbon\Carbon;
 use Exception;
+use GuzzleHttp\Exception\RequestException;
 use Kanvas\Connectors\ESim\DataTransferObject\ESim;
 use Kanvas\Connectors\ESim\DataTransferObject\ESimStatus;
 use Kanvas\Connectors\ESim\Enums\AttributeEnum;
@@ -165,7 +166,7 @@ class CreateEsimOrderAction
             // Get balance information
             $this->balanceInfo = $this->eSimService->getServiceBalance($this->serviceId);
             $this->order->addTag('reFuel');
-        } catch (ESimProviderException $e) {
+        } catch (ESimProviderException | RequestException $e) {
             throw $e;
         } catch (Exception $e) {
             throw new ValidationException('Failed to process refuel order: ' . $e->getMessage());
