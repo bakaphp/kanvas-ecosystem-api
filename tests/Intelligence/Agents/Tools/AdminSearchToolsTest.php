@@ -193,6 +193,24 @@ class AdminSearchToolsTest extends TestCase
         $this->assertSame([$user->getId()], array_column($result['users'], 'user_id'));
     }
 
+    public function testAUserIsFoundAndShownByTheEmailTheyHaveInThisApp(): void
+    {
+        [$company] = $this->foreignCompanies();
+        $user = $this->userOf($company);
+        $globalEmail = $user->email;
+        $find = $this->bind(new AdminFindUsersTool(), $this->human);
+
+        $this->assertSame([$globalEmail], array_column($find($globalEmail)['users'], 'email'));
+
+        new RegisterUsersAppAction($user, $this->kanvasApp)->execute((string) $user->password);
+        $appEmail = 'app-' . $this->token . '@kanvas.dev';
+        $user->updateEmail($appEmail, $this->kanvasApp, onlyThisApp: true);
+
+        $this->assertSame([$user->getId()], array_column($find($appEmail)['users'], 'user_id'));
+        $this->assertSame([$appEmail], array_column($find($this->token)['users'], 'email'));
+        $this->assertSame(0, $find($globalEmail)['count'], 'the email this app replaced');
+    }
+
     public function testAUserOfManyCompaniesListsTenAndCountsThemAll(): void
     {
         $user = $this->userOf($this->company(member: false));

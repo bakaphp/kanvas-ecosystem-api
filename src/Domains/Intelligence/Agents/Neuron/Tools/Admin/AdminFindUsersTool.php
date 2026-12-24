@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Admin;
 use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Facades\DB;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Customers\Enums\PeopleMatchByEnum;
@@ -41,28 +42,38 @@ class AdminFindUsersTool extends AdminSearchTool
     #[Override]
     protected function search(string $query): Builder
     {
+        // An owner can change the email a user has in this app only, which leaves `users.email` behind.
+        $email = "COALESCE(NULLIF(profile.email, ''), users.email)";
         $users = Users::query()
+            ->leftJoin('users_associated_apps as profile', fn (JoinClause $join): JoinClause => $join
+                ->on('profile.users_id', '=', 'users.id')
+                ->where('profile.apps_id', $this->app->getId())
+                ->where('profile.companies_id', AppEnums::GLOBAL_COMPANY_ID->getValue()))
             ->select([
-                'id',
-                'firstname',
-                'lastname',
-                'displayname',
-                'email',
-                'cell_phone_number',
-                'phone_number',
+                'users.id',
+                'users.firstname',
+                'users.lastname',
+                'users.displayname',
+                'users.cell_phone_number',
+                'users.phone_number',
+                DB::raw("{$email} as email"),
             ])
             ->notDeleted()
-            ->whereIn('id', $this->memberships()->select('users_id'))
-            ->orderBy('id');
+            ->whereIn('users.id', $this->memberships()->select('users_id'))
+            ->orderBy('users.id');
 
         $matchBy = PeopleMatchByEnum::detect($query);
 
         if ($matchBy !== PeopleMatchByEnum::PHONE) {
-            return $this->scopeToNameMatch($users, ['firstname', 'lastname', 'displayname', 'email'], $query);
+            return $this->scopeToNameMatch(
+                $users,
+                ['users.firstname', 'users.lastname', 'users.displayname', DB::raw($email)],
+                $query,
+            );
         }
 
         return $users->where(function (Builder $phones) use ($matchBy, $query): void {
-            foreach (['cell_phone_number', 'phone_number'] as $column) {
+            foreach (['users.cell_phone_number', 'users.phone_number'] as $column) {
                 $phones->orWhere(DB::raw($matchBy->storedValueSql($column)), $matchBy->normalize($query));
             }
         });

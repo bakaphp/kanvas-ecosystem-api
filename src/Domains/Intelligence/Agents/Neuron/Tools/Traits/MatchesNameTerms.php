@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Traits;
 
+use Illuminate\Contracts\Database\Query\Expression;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
@@ -12,7 +13,7 @@ use Illuminate\Database\Eloquent\Builder;
 trait MatchesNameTerms
 {
     /**
-     * @param array<int, string> $columns
+     * @param array<int, string|Expression> $columns
      */
     protected function scopeToNameMatch(Builder $query, array $columns, string $name): Builder
     {
