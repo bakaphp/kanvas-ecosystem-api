@@ -91,4 +91,10 @@ enum AgentRunConfigurationEnum: string
      */
     case ATTACHMENT_DESCRIPTION_PROVIDER = 'agent_attachment_description_llm_provider';
     case ATTACHMENT_DESCRIPTION_MODEL = 'agent_attachment_description_llm_model';
+
+    /**
+     * The tools that find users, leads and people in every company of the app (`Neuron/Tools/Admin`).
+     * Off by default; `1` lets the internal agents granted one run it for an app owner.
+     */
+    case ADMIN_TOOLS = 'turn_admin_tools_on';
 }
