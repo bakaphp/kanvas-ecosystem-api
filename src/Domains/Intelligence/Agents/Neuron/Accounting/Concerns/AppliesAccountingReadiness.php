@@ -101,9 +101,17 @@ trait AppliesAccountingReadiness
             new SendCustomerPoQuoteTool(),
         ]);
 
-        // It emails a customer, so it loads only when a real person is asking.
+        // It emails a customer, so it loads only when a real person is asking. The accounting agents add their tools
+        // after the registry merge, which is what hands a tool its turn: without one the send is always refused.
         if ($person !== null) {
-            $tools[] = new SendCustomerPoStockNoticeTool()->withContext($this->app, $this->company, $person);
+            $tools[] = new SendCustomerPoStockNoticeTool()
+                ->withContext(
+                    $this->app,
+                    $this->company,
+                    $person,
+                    $this->agent
+                )
+                ->withTurn($this->getThreadId(), $this->currentTurnId());
         }
 
         return $tools;

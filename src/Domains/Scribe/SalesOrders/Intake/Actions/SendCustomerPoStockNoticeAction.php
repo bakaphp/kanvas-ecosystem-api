@@ -103,7 +103,7 @@ class SendCustomerPoStockNoticeAction
 
             new PersistOutboundMessageAction(
                 entity: $person,
-                user: $this->user,
+                user: $this->agent?->user ?? $this->user,
                 channelType: LeadCommunicationChannelEnum::EMAIL->value,
                 recipient: $email,
                 content: $notification->getEmailContent(),

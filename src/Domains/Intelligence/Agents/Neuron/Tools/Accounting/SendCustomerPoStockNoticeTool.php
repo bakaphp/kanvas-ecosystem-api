@@ -171,7 +171,6 @@ class SendCustomerPoStockNoticeTool extends AbstractCustomerOrderTool implements
         return $this->person()->getId();
     }
 
-    /** The agent's own user is in the context; the person who says yes is the one in the conversation. */
     private function person(): Users
     {
         return $this->conversationHuman ?? $this->user;
