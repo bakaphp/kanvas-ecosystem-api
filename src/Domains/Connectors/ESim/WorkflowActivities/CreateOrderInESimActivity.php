@@ -345,23 +345,23 @@ class CreateOrderInESimActivity extends KanvasActivity
                     }
 
                     $order->updateOrFail();
-                }
 
-                try {
-                    if ($app->get('esim-send-email') || (isset($params['send_email']) && $params['send_email'] === true) || $metaDataSendEmail) {
-                        $orderNotification = new NewOrderNotification($order, [
-                            'app' => $order->app,
-                            'company' => $order->company,
-                            'isRefuelOrder' => $isRefuelOrder ?? false,
-                            'subject' => $language === 'en' ? 'Your eSIM from ' . ucfirst($order->app->name) . ' is ready for use' : 'Tu eSIM de ' . ucfirst($order->app->name) . ' está lista para usar',
-                        ]);
-                        $orderNotification->channels = ['mail'];
-                        $order->user->notify($orderNotification);
+                    try {
+                        if ($app->get('esim-send-email') || (isset($params['send_email']) && $params['send_email'] === true) || $metaDataSendEmail) {
+                            $orderNotification = new NewOrderNotification($order, [
+                                'app' => $order->app,
+                                'company' => $order->company,
+                                'isRefuelOrder' => $isRefuelOrder ?? false,
+                                'subject' => $language === 'en' ? 'Your eSIM from ' . ucfirst($order->app->name) . ' is ready for use' : 'Tu eSIM de ' . ucfirst($order->app->name) . ' está lista para usar',
+                            ]);
+                            $orderNotification->channels = ['mail'];
+                            $order->user->notify($orderNotification);
+                        }
+
+                        $order->user->set('coupon-sl5', 1); // Set a flag for sl5 coupon usage
+                    } catch (ModelNotFoundException | ExceptionsModelNotFoundException $e) {
+                        // Handle notification failure
                     }
-
-                    $order->user->set('coupon-sl5', 1); // Set a flag for sl5 coupon usage
-                } catch (ModelNotFoundException | ExceptionsModelNotFoundException $e) {
-                    // Handle notification failure
                 }
 
                 foreach ($responses as $response) {
