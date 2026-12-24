@@ -53,6 +53,7 @@ final class CorporateApplicationApprovalTest extends TestCase
         $result = new ApproveCorporateApplicationAction($lead, $this->kanvasApp, Auth::user())->execute();
 
         $this->assertEquals(CorporateApplicationStatusEnum::APPROVED->value, $result['status']);
+        $this->assertTrue($result['applicant_notified']);
 
         $company = Companies::find($result['company_id']);
         $this->assertNotNull($company);

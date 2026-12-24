@@ -64,12 +64,7 @@ class CreateBaseOrderAction
 
     public function execute(): ModelsOrder
     {
-        new RequoteCartShippingAction(
-            app: $this->app,
-            company: $this->company,
-            region: $this->region,
-            cart: $this->cart,
-        )->execute();
+        $this->requoteShipping();
 
         if ($this->billingAddress !== null) {
             $billing = $this->people->addAddress(new Address(
@@ -124,7 +119,7 @@ class CreateBaseOrderAction
             }
 
             $lineItems = OrderItem::collect($lineItems, DataCollection::class);
-            $this->assertChargeCovers(Money::sum($total, $totalTax));
+            $this->assertChargeCovers(Money::sum($total, $totalTax), $this->region->currency->code);
         }
 
         $orderCurrency = $this->resolveOrderCurrency();
@@ -438,8 +433,18 @@ class CreateBaseOrderAction
     /**
      * Items sent with the request only have a total once they are priced here, unlike the cart's.
      */
-    protected function assertChargeCovers(BigDecimal|int|float $total): void
+    protected function assertChargeCovers(BigDecimal|int|float $total, string $currency): void
     {
+    }
+
+    protected function requoteShipping(): void
+    {
+        new RequoteCartShippingAction(
+            app: $this->app,
+            company: $this->company,
+            region: $this->region,
+            cart: $this->cart,
+        )->execute();
     }
 
     protected function chargedPaymentIntentId(): ?string

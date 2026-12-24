@@ -8,11 +8,14 @@ use Baka\Support\Money;
 use Baka\Support\Str;
 use Brick\Math\BigDecimal;
 use Kanvas\Connectors\Stripe\Services\StripePaymentService;
+use Kanvas\Currencies\Models\Currencies;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Cart\Services\CartService;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Override;
+
+use function Sentry\captureMessage;
 
 class CreateOrderFromCartAction extends CreateBaseOrderAction
 {
@@ -57,7 +60,7 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
             }
 
             $this->chargedAmount = $validation['payment_intent']->amount;
-            $this->chargedCurrency = $validation['payment_intent']->currency;
+            $this->chargedCurrency = strtoupper($validation['payment_intent']->currency);
         }
 
         $recovered = $this->chargedIntentId !== null
@@ -75,24 +78,63 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
         }
 
         if (! $this->cart->isEmpty()) {
-            $cartCurrency = new CartService($this->cart)->currencyCode();
-
-            if ($this->chargedCurrency !== null && $this->chargedCurrency !== $cartCurrency) {
-                throw new ValidationException('The payment currency does not match the cart');
-            }
-
-            $this->assertChargeCovers($this->cart->getTotal());
+            $this->assertChargeCovers($this->cart->getTotal(), new CartService($this->cart)->currencyCode());
         }
 
         return parent::execute();
     }
 
     #[Override]
-    protected function assertChargeCovers(BigDecimal|int|float $total): void
+    protected function assertChargeCovers(BigDecimal|int|float $total, string $currency): void
     {
-        if ($this->chargedAmount !== null && $this->chargedAmount < Money::minorUnits($total, $this->chargedCurrency)) {
-            throw new ValidationException('The payment does not cover the order total');
+        if ($this->chargedAmount === null) {
+            return;
         }
+
+        $currency = strtoupper(trim($currency));
+
+        if ($this->chargedCurrency !== null && $this->chargedCurrency !== $currency) {
+            $this->refuseCharge('The payment currency does not match the order');
+        }
+
+        if ($this->chargedAmount < Money::minorUnits($total, $currency)) {
+            $this->refuseCharge('The payment does not cover the order total');
+        }
+    }
+
+    /**
+     * Stripe already holds the money, so the shopper must not pay again and staff has to know.
+     */
+    private function refuseCharge(string $reason): never
+    {
+        if ($this->chargedIntentId === null) {
+            throw new ValidationException($reason);
+        }
+
+        captureMessage("Checkout refused after payment {$this->chargedIntentId} in app {$this->app->getId()}: {$reason}");
+
+        throw new ValidationException(
+            "{$reason}. Do not pay again: restore your cart and retry, or contact support with payment {$this->chargedIntentId}"
+        );
+    }
+
+    /**
+     * A paid checkout keeps the shipping price that was paid: a new quote would change the total.
+     */
+    #[Override]
+    protected function requoteShipping(): void
+    {
+        if ($this->chargedAmount === null) {
+            parent::requoteShipping();
+        }
+    }
+
+    #[Override]
+    protected function resolveOrderCurrency(): Currencies
+    {
+        return $this->chargedCurrency !== null
+            ? Currencies::getByCode($this->chargedCurrency)
+            : parent::resolveOrderCurrency();
     }
 
     #[Override]

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Souk;
 
+use Baka\Support\Money;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Connectors\Stripe\Services\StripePaymentService;
@@ -17,29 +18,11 @@ use Stripe\PaymentIntent;
  * Serial: it rewrites an app setting every parallel process reads.
  */
 #[Group('serial')]
-final class CheckoutChargeTest extends OrderBase
+final class CheckoutChargeTest extends ShippingOrderBase
 {
-    private string $variantId;
-
     public function setUp(): void
     {
         parent::setUp();
-
-        $product = $this->createProduct()->json('data.createProduct');
-        $this->variantId = $this->createVariant(
-            productId: $product['id'],
-            warehouseData: ['id' => $this->warehouseResponse['id']],
-        )->json('data.createVariant.id');
-        $this->addVariantToChannel(
-            variantId: $this->variantId,
-            channelId: $this->channelResponse['id'],
-            warehouseData: ['id' => $this->warehouseResponse['id']],
-        );
-        $this->addVariantToWarehouse(
-            variantId: $this->variantId,
-            warehouseId: $this->warehouseResponse['id'],
-            amount: 100,
-        );
 
         $this->apps->set(ConfigurationEnum::ALLOW_NO_PAYMENT_ORDER->value, false);
     }
@@ -55,10 +38,10 @@ final class CheckoutChargeTest extends OrderBase
     {
         $intentId = $this->charge(1);
 
-        $this->assertStringContainsString(
-            'The payment does not cover the order total',
-            (string) $this->checkout($intentId)->getContent()
-        );
+        $message = (string) $this->checkout($intentId)->json('errors.0.message');
+
+        $this->assertStringContainsString('The payment does not cover the order total', $message);
+        $this->assertStringContainsString($intentId, $message);
         $this->assertFalse(Order::where('payment_intent_id', $intentId)->exists());
     }
 
@@ -93,12 +76,55 @@ final class CheckoutChargeTest extends OrderBase
         );
     }
 
-    private function charge(int $cents): string
+    public function testThePaidShippingPriceIsKeptWhenTheRateChanges(): void
+    {
+        $this->addToCart()->assertSuccessful();
+        $this->applyShippingQuote()->assertSuccessful();
+        $paidShipping = (float) ltrim($this->cartShipping()['value'], '+');
+        $cartTotal = $this->graphQL('query { cart { total } }', [], [], $this->cartHeaders())->json('data.cart.total');
+        $intentId = $this->charge(Money::minorUnits($cartTotal, 'USD'));
+
+        $this->configureRateCards(function (array $cards): array {
+            foreach ($cards['inposdom']['services']['ems']['zones'] as &$zone) {
+                foreach ($zone['rates'] as &$rate) {
+                    $rate['amount'] += 1000;
+                }
+            }
+
+            return $cards;
+        });
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart(['paymentIntent' => ['id' => $intentId]]));
+
+        $this->assertEquals($paidShipping, (float) $order->shipping_price_net_amount);
+        $this->assertSame($intentId, $order->payment_intent_id);
+    }
+
+    public function testAPaymentInAnotherCurrencyIsRefused(): void
+    {
+        $intentId = $this->charge(100_000_000, 'jpy');
+
+        $this->assertStringContainsString(
+            'The payment currency does not match the order',
+            (string) $this->checkout($intentId)->getContent()
+        );
+        $this->assertFalse(Order::where('payment_intent_id', $intentId)->exists());
+    }
+
+    public function testTheOrderIsSavedInTheChargedCurrency(): void
+    {
+        $intentId = $this->charge(100_000_000);
+        $order = $this->orderFromResponse($this->checkout($intentId, currency: 'EUR'));
+
+        $this->assertSame('USD', $order->currency);
+    }
+
+    private function charge(int $amount, string $currency = 'usd'): string
     {
         $intent = PaymentIntent::constructFrom([
             'id' => 'pi_' . uniqid(),
-            'amount' => $cents,
-            'currency' => 'usd',
+            'amount' => $amount,
+            'currency' => $currency,
         ]);
         $stripe = Mockery::mock(StripePaymentService::class);
         $stripe->shouldReceive('validatePaymentIntent')->andReturn(['valid' => true, 'payment_intent' => $intent]);
@@ -107,7 +133,7 @@ final class CheckoutChargeTest extends OrderBase
         return $intent->id;
     }
 
-    private function checkout(string $intentId, array $headers = []): TestResponse
+    private function checkout(string $intentId, array $headers = [], string $currency = 'USD'): TestResponse
     {
         return $this->graphQL(
             'mutation ($input: OrderCartInput!) {
@@ -117,7 +143,7 @@ final class CheckoutChargeTest extends OrderBase
                 'cartId' => 0,
                 'metadata' => ['paymentIntent' => ['id' => $intentId]],
                 'customer' => ['email' => fake()->email()],
-                'currency' => 'USD',
+                'currency' => $currency,
                 'items' => [['variant_id' => $this->variantId, 'quantity' => 2]],
             ]],
             [],
