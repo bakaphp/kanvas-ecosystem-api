@@ -96,7 +96,7 @@ final class RecordFirstAnswerActionTest extends TestCase
         $lead = $this->newLead('+18095550204');
         $agent = $this->agent();
         [$delivery, $message] = $this->unansweredSend($lead, Sender::system());
-        $message->message = [...$message->message, 'from_ia' => true, 'agent_id' => $agent->getId()];
+        $message->addMessage(['from_ia' => true, 'agent_id' => $agent->getId()]);
 
         new RecordFirstAnswerAction($delivery)->execute($message);
 

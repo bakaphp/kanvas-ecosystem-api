@@ -49,8 +49,23 @@ final class MoveStopClockRulesMigrationTest extends TestCase
         $this->assertSame(0, (int) Rule::query()->whereKey($new->getId())->value('is_deleted'));
     }
 
-    private function rule(Companies $company, string $activity, WorkflowEnum $event): Rule
+    public function testARuleWithOtherStepsStaysWhereItIs(): void
     {
+        $company = Companies::factory()->create();
+        $mixed = $this->rule($company, StopResponseClockActivity::class, WorkflowEnum::AGENT_REACHED_OUT, 'Mixed');
+        $this->rule($company, RecordAgentReachOutActivity::class, WorkflowEnum::AGENT_REACHED_OUT, 'Mixed');
+
+        $this->migrateRules();
+
+        $this->assertSame(WorkflowEnum::AGENT_REACHED_OUT->value, $this->eventOf($mixed));
+    }
+
+    private function rule(
+        Companies $company,
+        string $activity,
+        WorkflowEnum $event,
+        ?string $name = null
+    ): Rule {
         Action::query()->where('model_name', $activity)->first()
             ?? Action::factory()->create(['name' => class_basename($activity) . uniqid(), 'model_name' => $activity]);
 
@@ -60,7 +75,7 @@ final class MoveStopClockRulesMigrationTest extends TestCase
             entityClass: Lead::class,
             ruleTypeName: $event->value,
             activityClass: $activity,
-            name: 'Test ' . class_basename($activity),
+            name: $name ?? 'Test ' . class_basename($activity),
             description: 'Test',
         )->execute();
     }

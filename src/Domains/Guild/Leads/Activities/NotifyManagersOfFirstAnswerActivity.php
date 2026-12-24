@@ -20,8 +20,8 @@ use Kanvas\Workflow\KanvasActivity;
 )]
 class NotifyManagersOfFirstAnswerActivity extends KanvasActivity
 {
-    // A retry after the send would tell the managers twice.
-    public $tries = 1;
+    // A retry after the send would tell the managers twice; retryUntil() makes the worker ignore $tries.
+    public $maxExceptions = 1;
 
     public function execute(Model $entity, Apps $app, array $params): array
     {

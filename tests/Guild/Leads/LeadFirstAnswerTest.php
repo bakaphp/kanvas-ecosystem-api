@@ -38,6 +38,9 @@ final class LeadFirstAnswerTest extends TestCase
             $value === null ? $company->del($name) : $company->set($name, $value);
         }
 
+        // The role cache outlives the transaction too.
+        Bouncer::retract(NotifyLeadStakeholdersService::MANAGER_ROLE)->from(auth()->user());
+        Bouncer::refreshFor(auth()->user());
         Carbon::setTestNow();
 
         parent::tearDown();
@@ -107,7 +110,7 @@ final class LeadFirstAnswerTest extends TestCase
             ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
             '09:00 - 18:00'
         ));
-        $manager = $this->createUser();
+        $manager = auth()->user();
         Bouncer::assign(NotifyLeadStakeholdersService::MANAGER_ROLE)->to($manager);
         Bouncer::refreshFor($manager);
         $agent = $this->agent((int) $lead->apps_id, $lead);
@@ -119,11 +122,11 @@ final class LeadFirstAnswerTest extends TestCase
         $service = new NotifyLeadStakeholdersService($lead);
         Notification::fake();
 
-        Carbon::setTestNow(Carbon::parse('2026-12-24 22:00:00', $lead->company->getTimezone()));
+        Carbon::setTestNow(Carbon::parse('2026-06-10 22:00:00', $lead->company->getTimezone()));
         $this->assertSame(['skipped' => 'outside_work_hours'], $service->onFirstAnswer($answer));
         Notification::assertNothingSent();
 
-        Carbon::setTestNow(Carbon::parse('2026-12-24 12:00:00', $lead->company->getTimezone()));
+        Carbon::setTestNow(Carbon::parse('2026-06-10 12:00:00', $lead->company->getTimezone()));
         $result = $service->onFirstAnswer($answer);
 
         $this->assertContains($manager->getId(), $result['manager_ids']);
