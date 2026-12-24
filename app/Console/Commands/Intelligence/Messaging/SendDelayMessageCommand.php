@@ -282,7 +282,10 @@ class SendDelayMessageCommand extends Command
                 true,
                 ['app' => $message->app]
             );
-            $message->announceOnChannels();
+            // A refused send (no address, opted out) is reported in the response, not thrown.
+            if (($providerResponse['success'] ?? true) !== false) {
+                $message->announceOnChannels();
+            }
 
             $this->info('Sent delayed message for Lead ID ' . $lead->getId() . ' for message ID ' . $message->getId());
 

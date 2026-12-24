@@ -81,14 +81,7 @@ final class HeldFirstMessageBroadcastTest extends TestCase
         $lead = $this->lead();
         $held = $this->reachOut($lead, deferDelivery: true);
 
-        $command = new SendDelayMessageCommand();
-        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
-        new ReflectionMethod($command, 'sendDelayedMessage')->invoke(
-            $command,
-            $lead,
-            $held,
-            $held->contentText()
-        );
+        $this->sendHeld($lead, $held);
 
         $this->assertTrue($held->refresh()->isBroadcastable());
 
@@ -97,6 +90,30 @@ final class HeldFirstMessageBroadcastTest extends TestCase
             ->all();
         $this->assertEqualsCanonicalizing($held->channels->modelKeys(), $announced);
         $this->assertCount(2, $announced, 'the person\'s conversation and the lead\'s');
+    }
+
+    public function testAHeldFirstMessageWhoseSendWasRefusedIsNotAnnounced(): void
+    {
+        $lead = $this->lead();
+        $held = $this->reachOut($lead, deferDelivery: true);
+        $lead->people->contacts()->delete();
+
+        $this->sendHeld($lead->fresh(), $held);
+
+        $this->assertFalse($held->refresh()->isLocked(), 'the command does not pick it up again');
+        Event::assertNotDispatched(ChannelMessageCreatedEvent::class);
+    }
+
+    private function sendHeld(Lead $lead, Message $held): void
+    {
+        $command = new SendDelayMessageCommand();
+        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
+        new ReflectionMethod($command, 'sendDelayedMessage')->invoke(
+            $command,
+            $lead,
+            $held,
+            $held->contentText()
+        );
     }
 
     private function lead(): Lead
