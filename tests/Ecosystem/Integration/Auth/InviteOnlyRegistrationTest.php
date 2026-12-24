@@ -12,6 +12,7 @@ use Kanvas\AccessControlList\Repositories\RolesRepository;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersInvite;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
@@ -61,9 +62,9 @@ final class InviteOnlyRegistrationTest extends TestCase
         Notification::fake();
         $email = 'invited-' . Str::uuid() . '@kanvas.dev';
 
-        $hash = $this->graphQL(
+        $inviteId = $this->graphQL(
             /** @lang GraphQL */
-            'mutation ($data: InviteInput!) { inviteUser(input: $data) { invite_hash } }',
+            'mutation ($data: InviteInput!) { inviteUser(input: $data) { id } }',
             ['data' => [
                 'email' => $email,
                 'firstname' => 'Invited',
@@ -73,13 +74,13 @@ final class InviteOnlyRegistrationTest extends TestCase
                 )->id,
                 'custom_fields' => [],
             ]]
-        )->assertGraphQLErrorFree()->json('data.inviteUser.invite_hash');
+        )->assertGraphQLErrorFree()->json('data.inviteUser.id');
 
         $this->graphQL(
             /** @lang GraphQL */
             'mutation ($data: CompleteInviteInput!) { processInvite(input: $data) { id } }',
             ['data' => [
-                'invite_hash' => $hash,
+                'invite_hash' => UsersInvite::getById($inviteId)->invite_hash,
                 'password' => 'a-long-password-1',
                 'firstname' => 'Invited',
                 'lastname' => 'Person',

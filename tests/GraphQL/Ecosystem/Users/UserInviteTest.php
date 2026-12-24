@@ -7,6 +7,7 @@ namespace Tests\GraphQL\Ecosystem\Users;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\AccessControlList\Repositories\RolesRepository;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersInvite;
 use Tests\TestCase;
 
 class UserInviteTest extends TestCase
@@ -36,7 +37,7 @@ class UserInviteTest extends TestCase
             ]
         )
         ->assertSuccessful()
-        ->assertSeeText('invite_hash');
+        ->assertJsonPath('data.inviteUser.invite_hash', null);
     }
 
     public function testInviteNewUserWithoutLastName(): void
@@ -106,7 +107,7 @@ class UserInviteTest extends TestCase
                     'firstname' => fake()->firstName(),
                     'lastname' => fake()->lastName(),
                     'password' => fake()->password(8),
-                    'invite_hash' => $invite['invite_hash'],
+                    'invite_hash' => UsersInvite::getById($invite['id'])->invite_hash,
                     'phone_number' => fake()->phoneNumber(),
                 ],
             ]
@@ -157,7 +158,7 @@ class UserInviteTest extends TestCase
                 'data' => [
                     'firstname' => fake()->firstName(),
                     'password' => fake()->password(8),
-                    'invite_hash' => $invite['invite_hash'],
+                    'invite_hash' => UsersInvite::getById($invite['id'])->invite_hash,
                     'phone_number' => fake()->phoneNumber(),
                 ],
             ]
@@ -245,7 +246,7 @@ class UserInviteTest extends TestCase
                     }
                 }',
             [
-                    'hash' => $invite['invite_hash'],
+                    'hash' => UsersInvite::getById($invite['id'])->invite_hash,
             ]
         )
         ->assertSuccessful()
@@ -292,7 +293,7 @@ class UserInviteTest extends TestCase
                     }
                 }',
             [
-                    'hash' => $invite['invite_hash'],
+                    'hash' => UsersInvite::getById($invite['id'])->invite_hash,
             ]
         )
         ->assertSuccessful()
@@ -343,6 +344,6 @@ class UserInviteTest extends TestCase
         )
         ->assertSuccessful()
         ->assertSeeText('email')
-        ->assertSeeText('invite_hash');
+        ->assertJsonPath('data.usersInvites.data.0.invite_hash', null);
     }
 }

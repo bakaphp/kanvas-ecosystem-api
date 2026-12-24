@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\Auth;
 
+use App\GraphQL\Concerns\RunsOncePerRequest;
 use Baka\Support\IPInfo;
 use Baka\Validations\PasswordValidation;
 use GraphQL\Type\Definition\ResolveInfo;
@@ -38,6 +39,7 @@ class AuthManagementMutation
 {
     use TokenTrait;
     use AuthTrait;
+    use RunsOncePerRequest;
 
     public function loginMutation(
         mixed $rootValue,
@@ -45,6 +47,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): array {
+        $this->assertFirstCallInRequest('login');
+
         $app = app(Apps::class);
         $email = $request['data']['email'];
         $password = $request['data']['password'];
@@ -122,6 +126,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): array {
+        $this->assertFirstCallInRequest('register');
+
         $app = app(Apps::class);
 
         $this->enforceRegistrationRateLimit($app);
@@ -196,6 +202,8 @@ class AuthManagementMutation
      */
     public function socialLogin(mixed $root, array $req): array
     {
+        $this->assertFirstCallInRequest('socialLogin');
+
         $data = $req['data'];
         $token = $data['token'];
         $provider = $data['provider'];
@@ -218,6 +226,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): bool {
+        $this->assertFirstCallInRequest('forgotPassword');
+
         $user = new ForgotPasswordService();
         $app = app(Apps::class);
         $companyBranch = AuthenticationService::getAppDefaultAssignCompanyBranch($app) ?? app(CompaniesBranches::class);
@@ -248,6 +258,8 @@ class AuthManagementMutation
         ?GraphQLContext $context = null,
         ?ResolveInfo $resolveInfo = null
     ): bool {
+        $this->assertFirstCallInRequest('resetPassword');
+
         $user = new ForgotPasswordService();
 
         $user->reset($request['data']['new_password'], $request['data']['hash_key']);

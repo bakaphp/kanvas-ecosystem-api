@@ -122,6 +122,7 @@ class CreateBaseOrderAction
             }
 
             $lineItems = OrderItem::collect($lineItems, DataCollection::class);
+            $this->assertChargeCovers((int) round(($total + $totalTax) * 100));
         }
 
         $orderCurrency = $this->resolveOrderCurrency();
@@ -430,6 +431,13 @@ class CreateBaseOrderAction
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Items sent with the request only have a total once they are priced here, unlike the cart's.
+     */
+    protected function assertChargeCovers(int $cents): void
+    {
     }
 
     protected function chargedPaymentIntentId(): ?string

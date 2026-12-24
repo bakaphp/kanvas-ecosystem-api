@@ -13,6 +13,7 @@ use Kanvas\Connectors\EchoPay\Exceptions\EchoPayException;
 use Kanvas\Connectors\Movipass\Actions\CapturePaymentAction;
 use Kanvas\Connectors\Movipass\Actions\ProcessPaymentAction;
 use Kanvas\Connectors\Movipass\Actions\ValidatePaymentAction;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order;
@@ -49,10 +50,7 @@ class PaymentMutation
         $app = app(Apps::class);
         $orderId = (int) $request['orderID'];
         $user = auth()->user();
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
+        $order = Order::getPayableById($orderId, $user, $app);
 
         $payment = Payments::getLatestForEntity($order);
 
@@ -81,15 +79,12 @@ class PaymentMutation
         $orderId = (int) $request['orderID'];
         $user = auth()->user();
 
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
-
-        if (! $order) {
+        try {
+            $order = Order::getPayableById($orderId, $user, $app);
+        } catch (ModelNotFoundException $e) {
             return [
                 'status' => 'error',
-                'message' => 'Order not found',
+                'message' => $e->getMessage(),
             ];
         }
 
@@ -132,10 +127,22 @@ class PaymentMutation
 
         $amountDue = $order->getTotalDueAmount();
 
+        $acceptsOfflinePayment = $order->acceptsOfflinePaymentFrom($user);
+
+        if ($paymentMethodType === PaymentMethodTypesEnum::CASH->value && ! $acceptsOfflinePayment) {
+            return [
+                'status' => 'error',
+                'message' => 'Only staff can register a cash payment',
+            ];
+        }
+
+        $difference = isset($formData['amount'])
+            ? round((float) $formData['amount'], 2) <=> round($amountDue, 2)
+            : 0;
+
         if (
-            $app->get(ConfigurationEnum::ENFORCE_EXACT_PAYMENT_AMOUNT->value)
-            && isset($formData['amount'])
-            && round((float) $formData['amount'], 2) !== round($amountDue, 2)
+            ($difference < 0 && ! $acceptsOfflinePayment)
+            || ($difference !== 0 && $app->get(ConfigurationEnum::ENFORCE_EXACT_PAYMENT_AMOUNT->value))
         ) {
             return [
                 'status' => 'error',
@@ -174,10 +181,7 @@ class PaymentMutation
 
         $app = app(Apps::class);
         $orderId = (int) $request['orderId'];
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
+        $order = Order::getPayableById($orderId, auth()->user(), $app);
 
         if ($order->isPaid()) {
             return [
@@ -265,10 +269,7 @@ class PaymentMutation
         $orderId = (int) $request['orderId'];
         $user = auth()->user();
 
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
+        $order = Order::getPayableById($orderId, auth()->user(), $app);
 
         if ($order->isPaid()) {
             return [
@@ -385,10 +386,7 @@ class PaymentMutation
         $app = app(Apps::class);
         $orderId = (int) $request['orderId'];
 
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
+        $order = Order::getPayableById($orderId, auth()->user(), $app);
 
         if ($order->isPaid()) {
             return [
@@ -519,15 +517,12 @@ class PaymentMutation
         $app = app(Apps::class);
         $orderId = (int) $request['orderId'];
 
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
-
-        if (! $order) {
+        try {
+            $order = Order::getPayableById($orderId, auth()->user(), $app);
+        } catch (ModelNotFoundException $e) {
             return [
                 'status' => 'error',
-                'message' => 'Order not found',
+                'message' => $e->getMessage(),
             ];
         }
 

@@ -7,13 +7,16 @@ namespace Kanvas\Souk\Orders\Actions;
 use Baka\Support\Str;
 use Kanvas\Connectors\Stripe\Services\StripePaymentService;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Souk\Cart\Services\CartService;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Override;
+use Stripe\PaymentIntent;
 
 class CreateOrderFromCartAction extends CreateBaseOrderAction
 {
     private ?string $chargedIntentId = null;
+    private ?PaymentIntent $verifiedIntent = null;
 
     #[Override]
     public function execute(): ModelsOrder
@@ -38,12 +41,14 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
             if (! $paymentIntentId) {
                 throw new ValidationException('Payment Intent not provided');
             }
-            $stripe = new StripePaymentService($this->app);
+            $stripe = app(StripePaymentService::class, ['app' => $this->app]);
             $validation = $stripe->validatePaymentIntent($paymentIntentId);
 
             if (! $validation['valid']) {
                 throw new ValidationException($validation['error'], $validation['status']);
             }
+
+            $this->verifiedIntent = $validation['payment_intent'];
         }
 
         $recovered = $this->chargedIntentId !== null
@@ -51,12 +56,33 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
             : null;
 
         if ($recovered !== null) {
+            if ((int) $recovered->users_id !== (int) $this->user->getId()) {
+                throw new ValidationException('This payment was already used');
+            }
+
             $this->cart->clear();
 
             return $recovered;
         }
 
+        if (! $this->cart->isEmpty()) {
+            $cart = new CartService($this->cart);
+            $this->assertChargeCovers($cart->totalInCents());
+
+            if ($this->verifiedIntent !== null && $this->verifiedIntent->currency !== $cart->currencyCode()) {
+                throw new ValidationException('The payment currency does not match the cart');
+            }
+        }
+
         return parent::execute();
+    }
+
+    #[Override]
+    protected function assertChargeCovers(int $cents): void
+    {
+        if ($this->verifiedIntent !== null && $this->verifiedIntent->amount < $cents) {
+            throw new ValidationException('The payment does not cover the order total');
+        }
     }
 
     #[Override]

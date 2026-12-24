@@ -303,6 +303,43 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
     }
 
     /**
+     * The orders this user may pay: the ones they can open, and any order of a company they are a
+     * member of, because a corporate order is often opened by someone else.
+     */
+    public static function getPayableById(int $id, Users $user, Apps $app): self
+    {
+        $order = self::query()
+            ->fromApp($app)
+            ->notDeleted()
+            ->where(
+                fn (Builder $query) => $query
+                    ->readableBy($user)
+                    ->when(
+                        ! LocationContext::isShopperOnly($user),
+                        fn (Builder $query) => $query->orWhere('companies_id', $user->currentCompanyId())
+                    )
+            )
+            ->find($id);
+
+        return $order ?? throw new ModelNotFoundException('Order not found');
+    }
+
+    /**
+     * Money received outside a processor is only somebody's word, so the buyer cannot be the one giving it.
+     */
+    public function acceptsOfflinePaymentFrom(Users $user): bool
+    {
+        if (self::canViewAllOrders($user) || ($user->isAdmin() && ! LocationContext::isShopperOnly($user))) {
+            return true;
+        }
+
+        return OrderProvider::query()
+            ->where('order_id', $this->getId())
+            ->where('company_id', $user->currentCompanyId())
+            ->exists();
+    }
+
+    /**
      * view-all-orders is an app-wide ability, so a shopper at another company's store only sees
      * their own orders there.
      */

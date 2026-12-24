@@ -15,6 +15,18 @@ class CartService
     ) {
     }
 
+    public function totalInCents(): int
+    {
+        return (int) round($this->cart->getTotal() * 100);
+    }
+
+    public function currencyCode(): string
+    {
+        $code = $this->cart->getContent()->first()?->attributes['currency']['code'] ?? null;
+
+        return strtolower((string) ($code ?: 'usd'));
+    }
+
     public function getCart(): array
     {
         $cartItems = array_map(function ($item) {

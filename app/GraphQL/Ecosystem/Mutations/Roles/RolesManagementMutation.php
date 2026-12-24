@@ -207,7 +207,9 @@ class RolesManagementMutation
             app(Apps::class),
             $role,
             $permissions,
-            key_exists('template_id', $input) ? SilberRole::find($input['template_id']) : null
+            isset($input['template_id'])
+                ? RolesRepository::getByIdFromCompany((int) $input['template_id'], app: app(Apps::class))
+                : null
         ))->execute();
 
         return KanvasRole::find($role->id);
@@ -273,7 +275,7 @@ class RolesManagementMutation
             throw new AuthorizationException('You are not allowed to perform this action');
         }
 
-        $role = KanvasRole::findOrFail($request['id']);
+        $role = RolesRepository::getByIdFromCompany((int) $request['id'], app: app(Apps::class));
 
         if (RolesEnums::isEnumValue($role->name)) {
             throw new AuthorizationException('You are not allowed to delete system roles');
