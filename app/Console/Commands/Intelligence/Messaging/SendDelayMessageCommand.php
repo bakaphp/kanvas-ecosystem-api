@@ -282,6 +282,7 @@ class SendDelayMessageCommand extends Command
                 true,
                 ['app' => $message->app]
             );
+            $message->announceOnChannels();
 
             $this->info('Sent delayed message for Lead ID ' . $lead->getId() . ' for message ID ' . $message->getId());
 

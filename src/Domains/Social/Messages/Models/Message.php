@@ -39,6 +39,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Deals\Models\Deal;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Inventory\Categories\Traits\HasCategoriesTrait;
+use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Enums\ChannelCategoryEnum;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
@@ -732,6 +733,21 @@ class Message extends BaseModel
     public function isBroadcastable(): bool
     {
         return $this->isPublic() && ! $this->isLocked();
+    }
+
+    /**
+     * For a message that joined its channels while it could not be shown (held, deleted) and now can.
+     */
+    public function announceOnChannels(): void
+    {
+        if (! $this->isBroadcastable()) {
+            return;
+        }
+
+        /** @var Channel $channel */
+        foreach ($this->channels as $channel) {
+            ChannelMessageCreatedEvent::dispatch($channel, $this);
+        }
     }
 
     public function getUniqueId(): string

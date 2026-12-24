@@ -124,6 +124,10 @@ class AgentReachOutOnChannelAction
         $messageTypeVerb = $this->resolveMessageTypeVerb();
         $type = MessageTypeService::getOrCreate($this->lead->app, $messageTypeVerb);
 
+        $awaitsApproval = ! $this->deferDelivery
+            && $this->isEmail()
+            && $company->requiresAgentHumanApproval();
+
         $createMessage = new CreateMessageAction(
             new MessageInput(
                 app: $this->lead->app,
@@ -139,13 +143,15 @@ class AgentReachOutOnChannelAction
                     'message_id' => '--',
                     'chat_jid' => $this->recipient,
                 ])->toArray(),
-                is_public: 1,
+                is_public: $this->deferDelivery ? 0 : 1,
                 tags: array_values(array_filter([
                     $this->recipient,
                     ...$this->tags,
                     $this->deferDelivery ? 'agent-reach-out-delayed' : null,
                 ])),
                 type: $type,
+                // Held from the start: joining a channel announces a message that is not locked.
+                is_locked: (int) ($this->deferDelivery || $awaitsApproval),
             )
         );
         $createMessage->runWorkflow = false;
@@ -175,17 +181,6 @@ class AgentReachOutOnChannelAction
             $company,
             $aiAgentUser,
         );
-
-        // Company in APPROVAL
-        if ($this->deferDelivery) {
-            $outbound->setLock();
-            $outbound->setPrivate();
-        } elseif (
-            $this->isEmail()
-            && $company->requiresAgentHumanApproval()
-        ) {
-            $outbound->setLock();
-        }
 
         if (! $this->deferDelivery) {
             $outbound->fireWorkflow(
