@@ -42,7 +42,7 @@ final class CorporateApplicationApprovalTest extends TestCase
 
         $this->kanvasApp = app(Apps::class);
         $this->receiver = $this->createReceiver();
-        Bouncer::scope()->to(RolesEnums::getScope($this->kanvasApp, Auth::user()->getCurrentCompany()));
+        Bouncer::scope()->to(RolesEnums::getScope($this->kanvasApp));
     }
 
     public function testApproveCreatesCorporateCompanyAndInvite(): void
