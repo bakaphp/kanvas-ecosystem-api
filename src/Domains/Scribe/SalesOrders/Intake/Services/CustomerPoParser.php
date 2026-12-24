@@ -77,6 +77,9 @@ class CustomerPoParser
     private const int DOCUMENT_CHUNK_CHARS = 12000;
     private const float CHECK_PASS_RATE = 0.8;
     private const float MAX_UNREADABLE_RATE = 0.5;
+    /** Each sheet with an unknown layout costs a model call, so only so many are tried. */
+    private const int MAX_SHEETS_TRIED = 5;
+    private const int COVER_ROWS = 100;
     private const int WHOLE_TABLE_TIMEOUT = 180;
     private const string TOTAL_TOLERANCE = '0.05';
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
@@ -164,30 +167,26 @@ class CustomerPoParser
         $format = $this->extractor->formatOf($bytes);
 
         if (in_array($format, self::SPREADSHEET_FORMATS, true)) {
-            $sheet = $this->extractor->firstSheetRows($bytes, $format);
-            $rows = new SplitHeaderRows($this->csv)->collapse($sheet);
-
-            if ($rows === []) {
-                return ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.');
-            }
-
-            $byColumns = $this->parseTable(
+            $sheets = $this->extractor->sheetRows($bytes, $format);
+            [$po, $doubts] = $this->parseWorkbook(
                 $format,
-                $this->csv->peekRows($rows, self::SAMPLE_ROWS),
-                fn (array $mapping): ?array => $this->csv->recordsUnderHeader($rows, $mapping),
+                $sheets,
                 $buyer,
                 $notes,
-                $columnMap,
+                $columnMap
             );
+            $copies = array_column($sheets, 'rows');
+            // An exact copy of a sheet is read once here too, or the reading could order its lines twice.
+            $rows = array_merge(...array_intersect_key($copies, array_unique(array_map(serialize(...), $copies))));
 
-            return $columnMap === null && $this->columnsFailed($byColumns)
+            return $columnMap === null && $rows !== [] && $this->columnsFailed($po)
                 ? $this->readWholeTable(
-                    $this->sheetText($sheet),
-                    $byColumns,
+                    $this->sheetText($rows),
+                    $po,
                     $notes,
-                    cut: count($sheet) >= FileTextExtractor::MAX_SPREADSHEET_ROWS
+                    cut: array_any($sheets, static fn (array $sheet): bool => $sheet['partial'])
                 )
-                : $byColumns;
+                : $this->withDoubts($po, $doubts);
         }
 
         if (in_array($format, self::DELIMITED_FORMATS, true)) {
@@ -247,7 +246,7 @@ class CustomerPoParser
 
     /**
      * @param array{header: list<string>, sample_rows: list<list<string>>, preamble: list<list<string>>} $peek
-     * @param Closure(array<string, mixed>): (list<array<string, string>>|null) $records
+     * @param Closure(array<string, mixed>, list<string>): (list<array<string, string>>|null) $records
      * @param array<string, string>|null $override
      */
     private function parseTable(
@@ -297,7 +296,7 @@ class CustomerPoParser
             );
         }
 
-        $rows = $records($mapping);
+        $rows = $records($mapping, array_map('strval', $skipPatterns));
 
         if ($rows === null) {
             return new ParsedCustomerPo(
@@ -355,6 +354,254 @@ class CustomerPoParser
             $mapping,
             $layout?->getId(),
         );
+    }
+
+    /**
+     * The PO is the first sheet with item lines; earlier ones are read with its header, later ones continue it.
+     *
+     * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $sheets
+     * @param array<string, string>|null $columnMap
+     * @return array{0: ParsedCustomerPo, 1: list<string>} the PO, and why a person has to check it
+     */
+    private function parseWorkbook(
+        string $format,
+        array $sheets,
+        ?Organization $buyer,
+        ?string $notes,
+        ?array $columnMap
+    ): array {
+        $headers = new SplitHeaderRows($this->csv);
+        $sheets = array_values(array_filter(
+            array_map(
+                static fn (array $sheet): array => [...$sheet, 'rows' => $headers->collapse($sheet['rows'])],
+                $sheets
+            ),
+            static fn (array $sheet): bool => $sheet['rows'] !== [] || $sheet['partial']
+        ));
+        $unread = null;
+        $above = [];
+        $doubts = [];
+
+        foreach (array_slice($sheets, 0, self::MAX_SHEETS_TRIED) as $index => $sheet) {
+            if ($sheet['partial']) {
+                $doubts[] = "Sheet \"{$sheet['name']}\" could not be read completely.";
+            }
+
+            if ($sheet['rows'] === []) {
+                continue;
+            }
+
+            $peek = $this->csv->peekRows($sheet['rows'], self::SAMPLE_ROWS);
+            [$po, $sheetDoubts] = $this->parseSheet(
+                $format,
+                $sheet['rows'],
+                [...$peek, 'preamble' => [...$above, ...$peek['preamble']]],
+                array_slice($sheets, $index + 1),
+                $buyer,
+                $notes,
+                $columnMap
+            );
+
+            if ($po->lines !== []) {
+                $po = $index === 0 ? $po : $po->withWarnings(["The lines were read from sheet \"{$sheet['name']}\"."]);
+
+                return [$po, [...$doubts, ...$sheetDoubts]];
+            }
+
+            if ($headers->holdsItemTable($sheet['rows'])) {
+                $doubts[] = "Sheet \"{$sheet['name']}\" also looks like a table and could not be read.";
+            }
+
+            $cover = $this->csv->peekRows($sheet['rows'], self::COVER_ROWS);
+            $above = [...$above, ...$cover['preamble'], $cover['header'], ...$cover['sample_rows']];
+            $unread ??= $po;
+        }
+
+        return [$unread ?? ParsedCustomerPo::unreadable($format, 'The spreadsheet has no readable rows.'), []];
+    }
+
+    /**
+     * A PO the columns read well is still made into an order, for a person to compare with the file.
+     *
+     * @param list<string> $doubts
+     */
+    private function withDoubts(ParsedCustomerPo $po, array $doubts): ParsedCustomerPo
+    {
+        if ($doubts === []) {
+            return $po;
+        }
+
+        return $po->isParsed()
+            ? $po->toBeCheckedByAPerson([...$po->warnings, ...$doubts], [])
+            : $po->withWarnings($doubts);
+    }
+
+    /**
+     * @param list<list<string|null>> $rows
+     * @param array{header: list<string>, sample_rows: list<list<string>>, preamble: list<list<string>>} $peek
+     * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $later
+     * @param array<string, string>|null $columnMap
+     * @return array{0: ParsedCustomerPo, 1: list<string>}
+     */
+    private function parseSheet(
+        string $format,
+        array $rows,
+        array $peek,
+        array $later,
+        ?Organization $buyer,
+        ?string $notes,
+        ?array $columnMap
+    ): array {
+        $warnings = [];
+        $doubts = [];
+
+        $po = $this->parseTable(
+            $format,
+            $peek,
+            function (array $mapping, array $skipPatterns) use ($rows, $later, &$warnings, &$doubts): ?array {
+                $records = $this->csv->recordsUnderHeader($rows, $mapping);
+
+                if ($records === null) {
+                    return null;
+                }
+
+                [$records, $warnings, $doubts] = $this->continuedOn(
+                    $records,
+                    $later,
+                    $mapping,
+                    $skipPatterns
+                );
+
+                return $records;
+            },
+            $buyer,
+            $notes,
+            $columnMap,
+        );
+
+        return $po->lines === [] ? [$po, []] : [$po->withWarnings($warnings), $doubts];
+    }
+
+    /**
+     * An exact copy of a sheet is ignored; one repeating only some products is left out, with a doubt.
+     *
+     * @param list<array<string, string>> $records
+     * @param list<array{name: string, rows: list<list<string|null>>, partial: bool}> $later
+     * @param array<string, string> $mapping
+     * @param list<string> $skipPatterns
+     * @return array{0: list<array<string, string>>, 1: list<string>, 2: list<string>} records, warnings, doubts
+     */
+    private function continuedOn(
+        array $records,
+        array $later,
+        array $mapping,
+        array $skipPatterns
+    ): array {
+        $all = $records;
+        $read = [$records];
+        $items = $this->itemsIn($this->linesFromRows($records, $mapping, $skipPatterns));
+        $warnings = [];
+        $doubts = [];
+
+        foreach ($later as $sheet) {
+            if ($sheet['partial']) {
+                $doubts[] = "Sheet \"{$sheet['name']}\" could not be read completely.";
+            }
+
+            if ($sheet['rows'] === []) {
+                continue;
+            }
+
+            $more = $this->csv->recordsUnderHeader($sheet['rows'], $mapping);
+
+            if ($more === null) {
+                $warnings[] = "Sheet \"{$sheet['name']}\" was not read: it does not have the same columns.";
+
+                continue;
+            }
+
+            $more = $this->underColumns($more, $mapping);
+            $lines = $this->linesFromRows($more, $mapping, $skipPatterns);
+
+            if ($lines === [] || in_array($more, $read, true)) {
+                continue;
+            }
+
+            // Appended, an unfilled order form would outnumber the lines asked for and make the whole PO unreadable.
+            if (! array_any($lines, static fn (ParsedCustomerPoLine $line): bool => $line->readable)) {
+                $doubts[] = "Sheet \"{$sheet['name']}\" has products with no quantity, so its lines were left out.";
+
+                continue;
+            }
+
+            $moreItems = $this->itemsIn($lines);
+
+            if (array_intersect($moreItems, $items) !== []) {
+                $doubts[] = "Sheet \"{$sheet['name']}\" repeats products of the PO, so none of its lines were read: "
+                    . 'check whether it is a copy.';
+
+                continue;
+            }
+
+            $warnings[] = "Lines were also read from sheet \"{$sheet['name']}\".";
+            $read[] = $more;
+            array_push($all, ...$more);
+            array_push($items, ...$moreItems);
+        }
+
+        return [$all, $warnings, $doubts];
+    }
+
+    /**
+     * A sheet may spell a title "Qty" where the mapping says "QTY", and its values are looked up by exact name.
+     *
+     * @param list<array<string, string>> $records
+     * @param array<string, string> $mapping
+     * @return list<array<string, string>>
+     */
+    private function underColumns(array $records, array $mapping): array
+    {
+        $names = [];
+
+        foreach ($mapping as $column) {
+            $names[Str::lowerTrim($column)] = $column;
+        }
+
+        $rename = static fn (int|string $name): string => $names[Str::lowerTrim((string) $name)] ?? (string) $name;
+
+        return array_map(
+            static fn (array $record): array => array_combine(array_map($rename, array_keys($record)), $record),
+            $records
+        );
+    }
+
+    /**
+     * Codes, or the description, of each line with a quantity, so a "Total" footer is not a product.
+     *
+     * @param list<ParsedCustomerPoLine> $lines
+     * @return list<string>
+     */
+    private function itemsIn(array $lines): array
+    {
+        $items = [];
+        $filled = static fn (?string $value): bool => ($value ?? '') !== '';
+
+        foreach ($lines as $line) {
+            if ($line->quantity === null) {
+                continue;
+            }
+
+            $codes = array_filter(
+                ['upc' => $line->upc, 'sku' => $line->sku, 'code' => $line->customerCode],
+                $filled
+            );
+
+            foreach ($codes ?: array_filter(['description' => $line->description], $filled) as $field => $value) {
+                $items[] = "{$field}:{$value}";
+            }
+        }
+
+        return $items;
     }
 
     private function columnsFailed(ParsedCustomerPo $po): bool
