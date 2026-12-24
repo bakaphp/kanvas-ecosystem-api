@@ -8,8 +8,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * The rules that stop a CRM's response clock ran when an agent reached out, which a rep's message
- * never raises. They move to the lead's first answer. A company connected between the deploy and
- * this run already has the new rule, under the same name: its old one is removed instead of moved, or both would run.
+ * never raises. They move to the lead's first answer. A company that already has a rule there keeps
+ * both, as their conditions may differ: the CRM takes one call per lead however many rules run.
  */
 return new class () extends Migration {
     private const string OLD_EVENT = 'agent-reached-out';
@@ -42,16 +42,12 @@ return new class () extends Migration {
                 ->whereIn('rules_actions.rules_id', $ruleIds)
                 ->whereNotIn('actions.model_name', self::ACTIVITIES)
                 ->pluck('rules_actions.rules_id');
-            $rules = $workflow->table('rules')->whereIn('id', $ruleIds->diff($mixed))->where('is_deleted', 0);
-            $key = fn (object $rule): string => $rule->apps_id . '-' . $rule->companies_id . '-' . $rule->name;
-            $columns = ['id', 'apps_id', 'companies_id', 'name'];
-            $alreadyMoved = (clone $rules)->where('rules_types_id', $newType)->get($columns)->map($key);
 
-            foreach ((clone $rules)->where('rules_types_id', $oldType)->get($columns) as $rule) {
-                $workflow->table('rules')->where('id', $rule->id)->update(
-                    $alreadyMoved->contains($key($rule)) ? ['is_deleted' => 1] : ['rules_types_id' => $newType]
-                );
-            }
+            $workflow->table('rules')
+                ->whereIn('id', $ruleIds->diff($mixed))
+                ->where('rules_types_id', $oldType)
+                ->where('is_deleted', 0)
+                ->update(['rules_types_id' => $newType]);
         }
     }
 

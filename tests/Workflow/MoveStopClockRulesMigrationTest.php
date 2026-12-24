@@ -37,7 +37,7 @@ final class MoveStopClockRulesMigrationTest extends TestCase
         $this->assertSame(WorkflowEnum::AGENT_REACHED_OUT->value, $this->eventOf($record));
     }
 
-    public function testACompanyThatAlreadyHasTheNewRuleKeepsOnlyThatOne(): void
+    public function testACompanyThatAlreadyHasTheNewRuleKeepsBoth(): void
     {
         $company = Companies::factory()->create();
         $old = $this->rule($company, StopResponseClockActivity::class, WorkflowEnum::AGENT_REACHED_OUT);
@@ -45,8 +45,10 @@ final class MoveStopClockRulesMigrationTest extends TestCase
 
         $this->migrateRules();
 
-        $this->assertSame(1, (int) Rule::query()->whereKey($old->getId())->value('is_deleted'));
-        $this->assertSame(0, (int) Rule::query()->whereKey($new->getId())->value('is_deleted'));
+        foreach ([$old, $new] as $rule) {
+            $this->assertSame(WorkflowEnum::LEAD_FIRST_ANSWERED->value, $this->eventOf($rule));
+            $this->assertSame(0, (int) Rule::query()->whereKey($rule->getId())->value('is_deleted'));
+        }
     }
 
     public function testARuleWithOtherStepsStaysWhereItIs(): void
