@@ -224,9 +224,7 @@ class MessageTypeTest extends TestCase
                     }
                 }
             '
-        )->assertSee([
-            $name,
-        ]);
+        )->assertJsonFragment(['name' => $name]);
     }
 
     public function testDeleteMessageType()
