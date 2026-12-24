@@ -9,6 +9,7 @@ use Kanvas\Guild\Customers\DataTransferObject\Contact as ContactData;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\ConsentGuard;
 use Spatie\LaravelData\DataCollection;
 
 trait ManagesPeopleContacts
@@ -62,9 +63,32 @@ trait ManagesPeopleContacts
         return $query->first();
     }
 
+    /**
+     * With no answer in the payload the address keeps its opt-out, whichever row holds it: a CRM that
+     * returns a stopped Phone as a Cell gets a new row here, and the stopped one is then removed.
+     */
+    private function optOutFor(People $people, ContactData $contact, ?Contact $existing = null): int
+    {
+        if ($contact->is_opt_out !== null) {
+            return (int) $contact->is_opt_out;
+        }
+
+        if ($existing?->isOptedOut()) {
+            return 1;
+        }
+
+        $isEmail = Contact::isEmailType($contact->contacts_types_id);
+
+        if (! $isEmail && ! Contact::isPhoneType($contact->contacts_types_id)) {
+            return 0;
+        }
+
+        return (int) ConsentGuard::isDestinationOptedOut($people, $contact->value, $isEmail);
+    }
+
     protected function addNewContact(People $people, ContactData $contact): ?Contact
     {
-        $isOptOut = (int) ($contact->is_opt_out ?? 0);
+        $isOptOut = $this->optOutFor($people, $contact);
 
         /** @var Contact|null */
         return match ($contact->contacts_types_id) {
@@ -103,7 +127,7 @@ trait ManagesPeopleContacts
                 $contactsToAdd[] = new Contact([
                     'contacts_types_id' => $contact->contacts_types_id,
                     'value' => $contact->value,
-                    'is_opt_out' => (int) ($contact->is_opt_out ?? 0),
+                    'is_opt_out' => $this->optOutFor($people, $contact),
                     'weight' => $contact->weight,
                 ]);
             }
@@ -179,7 +203,7 @@ trait ManagesPeopleContacts
                 $existingContact->value = $contact->value;
                 $existingContact->contacts_types_id = $contact->contacts_types_id;
                 $existingContact->weight = $contact->weight;
-                $existingContact->is_opt_out = (int) ($contact->is_opt_out ?? $existingContact->is_opt_out);
+                $existingContact->is_opt_out = $this->optOutFor($people, $contact, $existingContact);
                 $existingContact->is_deleted = 0; // restore in place if the matched row was soft-deleted
                 $existingContact->saveOrFail();
                 $keepIds[] = $existingContact->id;
@@ -192,7 +216,7 @@ trait ManagesPeopleContacts
                     $contactsToAdd[] = new Contact([
                         'contacts_types_id' => $contact->contacts_types_id,
                         'value' => $contact->value,
-                        'is_opt_out' => (int) ($contact->is_opt_out ?? 0),
+                        'is_opt_out' => $this->optOutFor($people, $contact),
                         'weight' => $contact->weight,
                     ]);
                 }

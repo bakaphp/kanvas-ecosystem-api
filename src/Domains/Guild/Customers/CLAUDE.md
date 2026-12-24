@@ -15,7 +15,8 @@ unsubscribe or complaint, and a rep opting out one contact by hand, work the sam
 
 **Person-wide do-not-contact (`ApplyDoNotContactAction`) is for a request about the whole person**: the
 `stop_contact` and `mark_person_do_not_contact` tools, a HubSpot privacy deletion, and a STOP whose
-sender is not one of the person's contacts, because a stop request is never dropped.
+sender is not one of the person's contacts, because a stop request is never dropped. A stop message that
+says it is about everything ("on any channel", "at all": `asksForWholePerson()`) is one of these too.
 
 The rules this has to answer to, for whoever owns compliance to weigh:
 - FCC (47 CFR 64.1200, effective 2025-04-11) requires honoring `STOP UNSUBSCRIBE END QUIT STOPALL
@@ -131,10 +132,12 @@ START came from. A blanket opt-in would clear opt-outs the person never revoked 
 a DMS-pushed `doNotEmail` — and reopen channels they never asked to reopen.
 
 **A CRM pull sends `is_opt_out` as null, never 0, when the CRM flags nothing.** Null keeps what is stored;
-a 0 overwrites it and reopens an address the customer stopped here.
+a 0 overwrites it and reopens an address the customer stopped here. Null also carries the opt-out to a new
+row when the CRM returns the address under another type (`ManagesPeopleContacts::optOutFor()`).
 
 **The acknowledgement goes to the address that stopped.** Left to pick, the send takes the best contact
-still open, which is one they did not stop. Pass the sender to `SendOptOutConfirmationAction`.
+still open, which is one they did not stop. Pass the sender to `SendOptOutConfirmationAction`;
+when it is not one of their contacts, no acknowledgement is sent.
 
 **`HandOffAction` is not a neutral way to get a human's attention.** `COMPLIANCE_INTERNAL` calls
 `optOutPhoneContacts()`, and *every* handoff type sets `agent_hand_off`, which terminally exhausts

@@ -120,6 +120,27 @@ final class ConsentKeywordService
     ];
 
     /**
+     * A stop request plus one of these is about the whole person, not the address it came from.
+     */
+    private const array WHOLE_PERSON_QUALIFIERS = [
+        'any channel',
+        'any means',
+        'any method',
+        'any other way',
+        'any way',
+        'all channels',
+        'every channel',
+        'all communication',
+        'all communications',
+        'all contact',
+        'at all',
+        'ever again',
+        'ningun canal',
+        'ningun medio',
+        'nunca mas',
+    ];
+
+    /**
      * Long bodies can never match — an exact comparison against a 4-letter keyword fails the moment
      * there is a fifth letter — so cap before doing regex work on an arbitrarily large email.
      */
@@ -192,6 +213,15 @@ final class ConsentKeywordService
     public static function narrowsRequestScope(?string $text): bool
     {
         return self::containsAny($text, self::SCOPE_QUALIFIERS);
+    }
+
+    /**
+     * Read only on a message already taken as a stop request, and on the customer's own words
+     * (extractReason()): "at all" means nothing by itself or in a quoted thread.
+     */
+    public static function asksForWholePerson(?string $reason): bool
+    {
+        return self::containsAny($reason, self::WHOLE_PERSON_QUALIFIERS);
     }
 
     private static function containsAny(?string $text, array $needles): bool

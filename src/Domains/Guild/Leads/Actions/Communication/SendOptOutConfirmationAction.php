@@ -44,6 +44,13 @@ final class SendOptOutConfirmationAction
             return null;
         }
 
+        $recipient = $this->recipient();
+
+        // The address that stopped is not one of their contacts, and nobody else gets its acknowledgement.
+        if ($this->stoppedAddress !== null && $recipient === null) {
+            return null;
+        }
+
         // Stamped before the send, not after: a timeout that actually delivered would otherwise
         // leave the lead eligible for a second acknowledgement on the next inbound STOP.
         $this->lead->set(
@@ -59,7 +66,7 @@ final class SendOptOutConfirmationAction
                     $this->message(),
                     signature: false,
                     title: 'Unsubscribed',
-                    to: $this->recipient(),
+                    to: $recipient,
                 );
         } catch (Throwable $e) {
             report($e);
@@ -70,7 +77,7 @@ final class SendOptOutConfirmationAction
 
     /**
      * The contact that stopped. Left to choose, the send picks the best one still open, which after a
-     * one-address opt-out is somebody's other number. Null (not one of their contacts) lets it choose.
+     * one-address opt-out is somebody's other number. With no address known the send does choose.
      */
     private function recipient(): ?string
     {

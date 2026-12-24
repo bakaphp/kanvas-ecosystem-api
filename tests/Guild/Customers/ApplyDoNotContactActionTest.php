@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Guild\Customers;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
@@ -17,6 +18,7 @@ use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Observers\ContactObserver;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
@@ -34,7 +36,9 @@ use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Intelligence\Triggers\Actions\ApplyAiModeAction;
 use Kanvas\Intelligence\Triggers\Enums\TriggersEnum;
 use Kanvas\SystemModules\Models\SystemModules;
+use RuntimeException;
 use Tests\TestCase;
+use Workflow\WorkflowStub;
 
 final class ApplyDoNotContactActionTest extends TestCase
 {
@@ -441,6 +445,11 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550129');
         $this->seedContact($people, ContactTypeEnum::EMAIL, 'reachable@example.com');
         $lead = $this->seedLead($people);
+        $offered = fn (): array => array_column(
+            new ResolveLeadChannelPreferencesAction($lead->refresh())->execute(),
+            'channel_type'
+        );
+        $this->assertSame(['sms', 'email'], $offered());
 
         $this->receive(
             $people,
@@ -449,10 +458,49 @@ final class ApplyDoNotContactActionTest extends TestCase
             '+18095550129'
         );
 
-        $channels = new ResolveLeadChannelPreferencesAction($lead->refresh())->execute();
+        $this->assertSame(['email'], $offered());
+    }
 
-        $this->assertNotContains('sms', array_column($channels, 'channel_type'));
-        $this->assertNotContains('whatsapp', array_column($channels, 'channel_type'));
+    public function test_a_contact_saved_rule_that_throws_does_not_break_the_save(): void
+    {
+        Exceptions::fake();
+        $wasEnabled = $this->company->get('ai');
+        $this->company->set('ai', 1);
+        $contact = new class () extends Contact {
+            public function fireWorkflow(
+                string $event,
+                bool $async = true,
+                array $params = []
+            ): ?WorkflowStub {
+                throw new RuntimeException('rule failed');
+            }
+        };
+        $contact->setRelation('people', $this->seedPeople());
+
+        try {
+            new ContactObserver()->updated($contact);
+        } finally {
+            $wasEnabled === null ? $this->company->del('ai') : $this->company->set('ai', $wasEnabled);
+        }
+
+        Exceptions::assertReported(RuntimeException::class);
+    }
+
+    public function test_a_stop_for_every_channel_is_person_wide_even_from_a_known_number(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550133');
+        $email = $this->seedContact($people, ContactTypeEnum::EMAIL, 'everything@example.com');
+
+        $this->receive(
+            $people,
+            $this->seedLead($people),
+            'Do not contact me on any channel',
+            '+18095550133'
+        );
+
+        $this->assertTrue((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertTrue($email->refresh()->isOptedOut());
     }
 
     /**

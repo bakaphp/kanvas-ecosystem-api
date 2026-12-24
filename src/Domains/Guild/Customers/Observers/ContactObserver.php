@@ -9,6 +9,7 @@ use Kanvas\Guild\Customers\Actions\CreatePeopleSocialChannelsAction;
 use Kanvas\Guild\Customers\Actions\SyncContactChannelsVisibilityAction;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Workflow\Enums\WorkflowEnum;
+use Throwable;
 
 class ContactObserver
 {
@@ -79,14 +80,19 @@ class ContactObserver
             return;
         }
 
-        $contact->fireWorkflow(
-            WorkflowEnum::CONTACT_SAVED->value,
-            true,
-            [
-               'company' => $contact->people->company,
-               'app' => $contact->people->app,
-            ]
-        );
+        // This runs inside the save's own transaction, so a rule that throws would undo it: an opt-out too.
+        try {
+            $contact->fireWorkflow(
+                WorkflowEnum::CONTACT_SAVED->value,
+                true,
+                [
+                    'company' => $contact->people->company,
+                    'app' => $contact->people->app,
+                ]
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**

@@ -12,6 +12,7 @@ use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Leads\Contact as VinContact;
 use Kanvas\Guild\Customers\Actions\Communication\ProcessInboundConsentAction;
 use Kanvas\Guild\Customers\Actions\UpdatePeopleAction;
+use Kanvas\Guild\Customers\Enums\ConsentConfigurationEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\ConsentGuard;
@@ -26,7 +27,7 @@ final class PeopleOptOutSyncTest extends TestCase
     private const string OTHER_PHONE = '8095550142';
     private const string EMAIL = 'pulled@example.com';
 
-    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'intelligence'];
+    protected array $connectionsToTransact = ['mysql', 'crm', 'ecosystem', 'intelligence', 'social'];
 
     public function test_a_pull_does_not_reopen_the_number_that_stopped(): void
     {
@@ -79,7 +80,7 @@ final class PeopleOptOutSyncTest extends TestCase
             $this->smsPreference(self::OTHER_PHONE, 'OptIn'),
         ]);
 
-        $this->applyTextOptOuts($contact, $people);
+        $this->applyOptOuts($contact, $people);
         $payload = $contact->buildUpdatePayload(1, 2);
 
         $this->assertFalse($payload['ContactInformation']['DoNotCall']);
@@ -87,6 +88,61 @@ final class PeopleOptOutSyncTest extends TestCase
             [self::PHONE => SmsSubscriberStatusEnum::OPTED_OUT->value, self::OTHER_PHONE => 'OptIn'],
             array_column($payload['SmsPreferences'], 'SubscriberStatus', 'PhoneNumber')
         );
+    }
+
+    public function test_a_stopped_phone_the_crm_returns_as_a_cell_stays_closed(): void
+    {
+        $people = $this->seedPeople();
+        $people->contacts()->where('contacts_types_id', ContactTypeEnum::CELLPHONE->value)->first()->delete();
+        $people->addContact(ContactTypeEnum::PHONE->getName(), self::PHONE);
+        $people->setPhoneOptOut(self::PHONE);
+
+        $this->pull($people, doNotCall: false);
+
+        $this->assertSame(
+            [ContactTypeEnum::CELLPHONE->value],
+            $people->getAllPhones()->pluck('contacts_types_id')->all()
+        );
+        $this->assertTrue(ConsentGuard::isDestinationOptedOut($people, self::PHONE, false));
+    }
+
+    public function test_one_stopped_email_of_two_does_not_close_the_customer_in_the_crm(): void
+    {
+        $people = $this->seedPeople();
+        $people->addEmail('second@example.com');
+        $people->contactsMatching(self::EMAIL, [ContactTypeEnum::EMAIL->value])->first()->opOut();
+        $contact = $this->vinContact(false, []);
+
+        $this->applyOptOuts($contact, $people);
+        $this->assertFalse($contact->information['DoNotEmail']);
+
+        $people->optOutEmailContacts();
+        $this->applyOptOuts($contact, $people);
+        $this->assertTrue($contact->information['DoNotEmail']);
+        $this->assertFalse($contact->information['DoNotCall']);
+    }
+
+    public function test_a_push_never_clears_a_flag_the_dealer_set(): void
+    {
+        $contact = $this->vinContact(true, []);
+        $contact->information['DoNotEmail'] = true;
+
+        $this->applyOptOuts($contact, $this->seedPeople());
+
+        $this->assertTrue($contact->information['DoNotCall']);
+        $this->assertTrue($contact->information['DoNotEmail']);
+    }
+
+    public function test_do_not_contact_closes_calls_and_emails_in_the_crm(): void
+    {
+        $people = $this->seedPeople();
+        $people->set(ConsentConfigurationEnum::DO_NOT_CONTACT->value, 1);
+        $contact = $this->vinContact(false, []);
+
+        $this->applyOptOuts($contact, $people);
+
+        $this->assertTrue($contact->information['DoNotCall']);
+        $this->assertTrue($contact->information['DoNotEmail']);
     }
 
     public function test_a_number_listed_twice_in_the_crm_is_opted_out_when_either_entry_is(): void
@@ -114,12 +170,12 @@ final class PeopleOptOutSyncTest extends TestCase
             $this->smsPreference(self::PHONE, SmsSubscriberStatusEnum::OPTED_OUT->value),
         ]);
 
-        $this->applyTextOptOuts($contact, $people);
+        $this->applyOptOuts($contact, $people);
 
         $this->assertArrayNotHasKey('SmsPreferences', $contact->buildUpdatePayload(1, 2));
     }
 
-    private function applyTextOptOuts(VinContact $contact, People $people): void
+    private function applyOptOuts(VinContact $contact, People $people): void
     {
         // The parent constructor resolves live VinSolutions credentials.
         new class ($people) extends PushPeopleAction {
@@ -130,7 +186,7 @@ final class PeopleOptOutSyncTest extends TestCase
 
             public function apply(VinContact $contact): void
             {
-                $this->applyTextOptOuts($contact, $this->people);
+                $this->applyOptOuts($contact, $this->people);
             }
         }->apply($contact);
     }

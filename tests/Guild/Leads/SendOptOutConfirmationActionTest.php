@@ -208,6 +208,21 @@ final class SendOptOutConfirmationActionTest extends TestCase
         $this->assertSame($stopped->value, $result['to']);
     }
 
+    public function test_a_stop_from_an_address_not_on_file_is_acknowledged_to_nobody(): void
+    {
+        $lead = $this->seedOptedOutLead();
+        Notification::fake();
+
+        $result = new SendOptOutConfirmationAction(
+            $lead,
+            LeadCommunicationChannelEnum::EMAIL->value,
+            'stranger@example.com'
+        )->execute();
+
+        $this->assertNull($result);
+        Notification::assertNothingSent();
+    }
+
     private function seedOptedOutLead(): Lead
     {
         $people = People::create([

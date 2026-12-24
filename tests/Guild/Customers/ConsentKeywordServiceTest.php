@@ -287,4 +287,13 @@ final class ConsentKeywordServiceTest extends TestCaseUnit
         $this->assertNull(ConsentKeywordService::extractReason('   '));
         $this->assertNull(ConsentKeywordService::extractReason("> only a quoted line\n> and another"));
     }
+
+    public function testOnlyARequestAboutEverythingAsksForTheWholePerson(): void
+    {
+        $this->assertTrue(ConsentKeywordService::asksForWholePerson('Do not contact me on ANY channel.'));
+        $this->assertTrue(ConsentKeywordService::asksForWholePerson("don't contact me ever again"));
+        $this->assertFalse(ConsentKeywordService::asksForWholePerson('STOP'));
+        $this->assertFalse(ConsentKeywordService::asksForWholePerson('stop texting me'));
+        $this->assertFalse(ConsentKeywordService::asksForWholePerson(null));
+    }
 }

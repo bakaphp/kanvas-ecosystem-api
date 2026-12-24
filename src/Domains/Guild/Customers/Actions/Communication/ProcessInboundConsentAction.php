@@ -105,16 +105,16 @@ final class ProcessInboundConsentAction
     }
 
     /**
-     * Only the address the request came from. When it is not one of their contacts (a vendor id
-     * instead of a number) there is nothing to narrow it to, so the whole person is silenced: a stop
-     * request is never dropped.
+     * Only the address the request came from, unless the message asks for no contact at all. When it is
+     * not one of their contacts (a vendor id instead of a number) there is nothing to narrow it to, so
+     * the whole person is silenced: a stop request is never dropped.
      */
     private function optOut(ConsentMatchEnum $match): ConsentOutcome
     {
         $contacts = $this->sourceContacts();
         $reason = ConsentKeywordService::extractReason($this->body);
 
-        if ($contacts->isEmpty()) {
+        if ($contacts->isEmpty() || ConsentKeywordService::asksForWholePerson($reason)) {
             return new ApplyDoNotContactAction(
                 people: $this->people,
                 sourceChannel: $this->sourceChannel,
