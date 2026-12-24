@@ -39,6 +39,7 @@ extend type Query {
         @paginate(
             model: "Kanvas\\Social\\Topics\\Models\\Topic"
             defaultCount: 25
+            scopes: ["fromApp"]
         )
 }
 

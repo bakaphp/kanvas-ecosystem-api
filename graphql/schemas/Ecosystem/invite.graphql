@@ -148,8 +148,7 @@ extend type Query @guard {
             )
     ): [AdminInvite!]!
         @paginate(
-            model: "Kanvas\\Users\\Models\\AdminInvite"
-            scopes: ["fromApp", "notDeleted"]
+            builder: "App\\GraphQL\\Ecosystem\\Queries\\Users\\AdminInvitesBuilder@getAll"
         )
 }
 

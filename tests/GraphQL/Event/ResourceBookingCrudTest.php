@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Event;
 
 use Kanvas\Event\Events\Models\EventHold;
+use Kanvas\Inventory\Variants\Models\Variants;
 use Tests\Connectors\Traits\HasStripeConfiguration;
 use Tests\GraphQL\Souk\Traits\PaymentCases;
+use Tests\Traits\CreatesBareApps;
 
 class ResourceBookingCrudTest extends ResourceBookingBase
 {
     use PaymentCases;
     use HasStripeConfiguration;
+    use CreatesBareApps;
 
     public function testCreateResourceBooking(): void
     {
@@ -58,6 +61,21 @@ class ResourceBookingCrudTest extends ResourceBookingBase
         $this->assertEquals(now()->addDay()->format('Y-m-d'), $eventVersion['dates'][0]['date']);
         $this->assertEquals('10:00:00', $eventVersion['dates'][0]['start_time']);
         $this->assertEquals('12:00:00', $eventVersion['dates'][0]['end_time']);
+    }
+
+    public function testAResourceOfAnotherAppCannotBeBooked(): void
+    {
+        $bookingData = $this->getBasicBookingData();
+        Variants::where('id', $this->variantId)->update(['apps_id' => $this->createBareApp()->getId()]);
+
+        $response = $this->graphQL(
+            /** @lang GraphQL */
+            'mutation ($input: ResourceBookingInput!) { bookResource(input: $input) { id } }',
+            ['input' => array_diff_key($bookingData, ['order_items' => true, 'resources' => true])]
+        );
+
+        $this->assertNull($response->json('data.bookResource'));
+        $this->assertStringContainsString('No query results', (string) $response->json('errors.0.message'));
     }
 
     public function testUpdateResourceBooking(): void

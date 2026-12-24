@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Event\Mutations\Booking;
 
+use App\GraphQL\Event\Traits\ResolvesScheduleResource;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
@@ -18,16 +19,21 @@ use Kanvas\Event\Events\Models\EventVersion;
 use Kanvas\Event\Themes\Models\Theme;
 use Kanvas\Event\Themes\Models\ThemeArea;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\SystemModules\Models\SystemModules;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class ResourceBookingMutation
 {
+    use ResolvesScheduleResource;
+
     /**
      * Hold a resource for checkout (temporary reservation)
      */
-    public function hold(mixed $root, array $args, GraphQLContext $context, ResolveInfo $info): array
-    {
+    public function hold(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $info
+    ): array {
         $user = auth()->user();
         $company = $user->getCurrentCompany();
         $app = app(Apps::class);
@@ -63,8 +69,12 @@ class ResourceBookingMutation
      * Book a resource directly and create event with participants using existing CreateEventAction.
      * Can accept either direct booking data or a hold_id from previous hold operation.
      */
-    public function book(mixed $root, array $args, GraphQLContext $context, ResolveInfo $info): EventVersion
-    {
+    public function book(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $info
+    ): EventVersion {
         $user = auth()->user();
         $company = $user->getCurrentCompany();
         $app = app(Apps::class);
@@ -108,18 +118,15 @@ class ResourceBookingMutation
         return $eventVersion;
     }
 
-    private function getResource(string $resourceType, int|string $resourceId)
-    {
-        $resourceClass = SystemModules::getSystemModuleNameSpaceBySlug($resourceType);
-
-        return $resourceClass::getById($resourceId);
-    }
-
     /**
      * Update an existing resource booking
      */
-    public function update(mixed $root, array $args, GraphQLContext $context, ResolveInfo $info): EventVersion
-    {
+    public function update(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $info
+    ): EventVersion {
         $user = auth()->user();
         $company = $user->getCurrentCompany();
         $app = app(Apps::class);
@@ -224,8 +231,12 @@ class ResourceBookingMutation
     /**
      * Delete a resource booking
      */
-    public function delete(mixed $root, array $args, GraphQLContext $context, ResolveInfo $info): array
-    {
+    public function delete(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $info
+    ): array {
         $user = auth()->user();
         $company = $user->getCurrentCompany();
         $app = app(Apps::class);
