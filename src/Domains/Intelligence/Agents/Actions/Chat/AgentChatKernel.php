@@ -68,6 +68,7 @@ class AgentChatKernel
         protected readonly bool $unattended = false,
         protected readonly ?Users $conversationHuman = null,
         protected readonly bool $streams = false,
+        protected readonly bool $outsideContent = false,
     ) {
     }
 
@@ -300,6 +301,7 @@ class AgentChatKernel
             $handler->setTurnMedia($this->nativeMedia());
             $handler->setPrivateUserTurn($this->privateUserTurn);
             $handler->setUnattendedTurn($this->unattended);
+            $handler->setOutsideContentTurn($this->outsideContent);
             if ($this->conversationHuman !== null) {
                 $handler->setConversationHuman($this->conversationHuman);
             }

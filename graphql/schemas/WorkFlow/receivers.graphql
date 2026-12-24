@@ -19,7 +19,11 @@ type WorkflowReceiver {
     url: String @method(name: "getUrl")
     is_active: Boolean!
     run_async: Boolean!
+    "Secrets are left out for anyone who is not an admin."
     configuration: Mixed
+        @field(
+            resolver: "App\\GraphQL\\Workflow\\Queries\\Receivers\\ReceiverConfigurationQuery"
+        )
     company: Company
     action: WorkflowAction!
     webhookCalls: [WorkflowReceiversHistory!] @hasMany(relation: "webhookCalls")

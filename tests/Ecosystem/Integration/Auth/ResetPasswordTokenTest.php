@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Tests\Ecosystem\Integration\Auth;
 
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAction;
 use Kanvas\Auth\DataTransferObject\RegisterInput;
 use Kanvas\Auth\Services\ForgotPassword;
+use Kanvas\Auth\Support\PasswordResetToken;
 use Kanvas\Exceptions\ModelNotFoundException as ExceptionsModelNotFoundException;
+use Kanvas\Notifications\Templates\ResetPassword;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
@@ -43,6 +46,52 @@ final class ResetPasswordTokenTest extends TestCase
 
         $this->expectException(ExceptionsModelNotFoundException::class);
         $service->reset(fake()->password(12), $hashKey);
+    }
+
+    public function testOnlyTheHashOfTheTokenIsStored(): void
+    {
+        $token = $this->user->generateForgotHash($this->currentApp);
+
+        $this->assertSame(
+            PasswordResetToken::hash($token),
+            $this->user->getAppProfile($this->currentApp)->user_activation_forgot
+        );
+    }
+
+    public function testAnExpiredTokenIsRefused(): void
+    {
+        $token = $this->user->generateForgotHash($this->currentApp);
+        $this->travel(25)->hours();
+
+        $this->expectException(ExceptionsModelNotFoundException::class);
+        new ForgotPassword($this->currentApp)->reset(fake()->password(12), $token);
+    }
+
+    public function testChangingTheExpiryDoesNotExtendTheToken(): void
+    {
+        $token = $this->user->generateForgotHash($this->currentApp);
+        $later = now()->addYear()->getTimestamp() . substr($token, 10);
+
+        $this->expectException(ExceptionsModelNotFoundException::class);
+        new ForgotPassword($this->currentApp)->reset(fake()->password(12), $later);
+    }
+
+    public function testTheEmailedLinkOpensTheReset(): void
+    {
+        Notification::fake();
+        $service = new ForgotPassword($this->currentApp);
+        $service->forgot($this->user->email);
+
+        Notification::assertSentTo(
+            $this->user,
+            ResetPassword::class,
+            function (ResetPassword $mail) use ($service): bool {
+                (fn (Users $user) => $this->toUser = $user)->call($mail, $this->user);
+                $token = basename((string) $mail->getData()['resetUrl']);
+
+                return $service->reset(fake()->password(12), $token);
+            }
+        );
     }
 
     /**

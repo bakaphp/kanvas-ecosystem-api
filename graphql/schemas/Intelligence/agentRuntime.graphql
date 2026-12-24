@@ -57,7 +57,7 @@ extend type Query @guardByAdmin {
         )
 }
 
-extend type Subscription {
+extend type Subscription @guardByAdmin {
     agentTelemetry(deployment_id: ID!): AgentTelemetryData
         @subscription(
             class: "App\\GraphQL\\Intelligence\\Subscriptions\\AgentRuntime\\AgentTelemetrySubscription"

@@ -8,6 +8,7 @@ use App\GraphQL\Concerns\RunsOncePerRequest;
 use Baka\Support\IPInfo;
 use Baka\Validations\PasswordValidation;
 use GraphQL\Type\Definition\ResolveInfo;
+use Illuminate\Database\Eloquent\ModelNotFoundException as EloquentModelNotFoundException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Validator;
@@ -27,6 +28,7 @@ use Kanvas\Auth\Traits\TokenTrait;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Enums\AppSettingsEnums;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Actions\SwitchCompanyBranchAction;
@@ -232,9 +234,12 @@ class AuthManagementMutation
         $app = app(Apps::class);
         $companyBranch = AuthenticationService::getAppDefaultAssignCompanyBranch($app) ?? app(CompaniesBranches::class);
 
-        $registeredUser = $user->forgot($request['data']['email']);
-        $tokenResponse = $registeredUser->createToken(AppEnums::DEFAULT_APP_JWT_TOKEN_NAME->getValue())->toArray();
-        $request = request();
+        try {
+            $registeredUser = $user->forgot($request['data']['email']);
+        } catch (EloquentModelNotFoundException | ModelNotFoundException) {
+            // Same answer as a known email, so the form doesn't say who has an account.
+            return true;
+        }
 
         $registeredUser->fireWorkflow(
             WorkflowEnum::REQUEST_FORGOT_PASSWORD->value,

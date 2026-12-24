@@ -231,6 +231,10 @@ from widest to narrowest:
 - **Every caller that wakes an agent with nobody reading passes `unattended: true`**: scheduled
   wakes, `runAgentWake()`, `RunTaskWorkerJob` and `AgentReceiverJob`. A worker runs as the plan's
   owner and a receiver as whoever set it up; both are real people who are not there.
+- **`outsideContent: true`** says the message itself was written outside Kanvas (a webhook payload):
+  `AgentReceiverJob` passes it. `requestingHuman()` is then null and every tool that checks an admin
+  refuses, because the turn's `user` is whoever set the receiver up, not whoever wrote the text. The
+  agent still reads, answers and uses its ordinary tools. It is a Neuron handler setting.
 - **Only Company Brain reads the unattended mark today.** It loads approve, hire and grant only when
   `personAtKeyboard()` is not null, and filters them out of the finished list so a registry grant
   cannot bring them back. The PM keeps acting on its own wakes as before.

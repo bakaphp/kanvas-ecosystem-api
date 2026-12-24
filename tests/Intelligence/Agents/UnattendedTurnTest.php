@@ -13,6 +13,7 @@ use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
 use Tests\Stubs\Intelligence\CapturingSystemUserAgentStub;
+use Tests\Stubs\Intelligence\GuardedToolStub;
 use Tests\TestCase;
 use Tests\Traits\MakesEmployees;
 
@@ -111,6 +112,35 @@ final class UnattendedTurnTest extends TestCase
 
         $this->assertTrue(CapturingSystemUserAgentStub::$lastUnattended);
         $this->assertNull(CapturingSystemUserAgentStub::$lastPersonAtKeyboard);
+    }
+
+    public function testOutsideContentCarriesNobodysRights(): void
+    {
+        new AgentChatKernel(
+            agent: $this->agent,
+            session: null,
+            message: 'New form entry',
+            user: $this->human,
+            persistConversation: false,
+            unattended: true,
+            outsideContent: true,
+        )->execute();
+
+        $this->assertNull(CapturingSystemUserAgentStub::$lastRequestingHuman);
+    }
+
+    public function testAnAdminToolRefusesOnOutsideContent(): void
+    {
+        $guarded = new GuardedToolStub()->forRequestingUser($this->human);
+        $handler = $this->handler();
+        $handler->addTool($guarded);
+
+        $handler->getTools();
+        $this->assertTrue($guarded->allowed());
+
+        $handler->setOutsideContentTurn(true);
+        $handler->getTools();
+        $this->assertFalse($guarded->allowed());
     }
 
     private function handler(): CapturingSystemUserAgentStub

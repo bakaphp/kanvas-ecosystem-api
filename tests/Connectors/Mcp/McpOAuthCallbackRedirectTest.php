@@ -59,7 +59,7 @@ final class McpOAuthCallbackRedirectTest extends McpTestCase
     public function testWithoutARedirectUrlTheFailureIsStillAnswered(): void
     {
         $this->forgedCallback($this->receiver(null))
-            ->assertStatus(500)
+            ->assertStatus(400)
             ->assertJson(['error' => 'Authentication error']);
     }
 

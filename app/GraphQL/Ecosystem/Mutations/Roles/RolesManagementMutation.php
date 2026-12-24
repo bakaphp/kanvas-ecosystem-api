@@ -155,7 +155,14 @@ class RolesManagementMutation
         } else {
             $user = UsersRepository::getUserOfCompanyById($company, $userId);
         }
-        Bouncer::allow($user)->to(Str::simpleSlug($request['permission']));
+        $permission = Str::simpleSlug($request['permission']);
+        RoleChangeGuard::assertCanGrantPermission(
+            $auth,
+            $user,
+            $permission,
+            $app
+        );
+        Bouncer::allow($user)->to($permission);
 
         return true;
     }
@@ -176,7 +183,12 @@ class RolesManagementMutation
             $user = UsersRepository::getUserOfCompanyById($company, $userId);
         }
 
-        Bouncer::disallow($user)->to($request['permission']);
+        RoleChangeGuard::assertCanRemovePermission($auth, $user, $app);
+        // givePermissionToUser() stores the slug; one granted elsewhere keeps its own name.
+        Bouncer::disallow($user)->to(array_unique([
+            $request['permission'],
+            Str::simpleSlug($request['permission']),
+        ]));
 
         return true;
     }

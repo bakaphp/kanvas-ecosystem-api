@@ -50,6 +50,9 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
 
     public function setUnattendedTurn(bool $unattended): void;
 
+    /** The message was written outside Kanvas, so the turn carries nobody's admin rights. */
+    public function setOutsideContentTurn(bool $outsideContent): void;
+
     public function setConversationHuman(?Users $user): void;
 
     /** Whether the reply lands on a surface that renders `kanvas-artifact` blocks (the admin userChat). */

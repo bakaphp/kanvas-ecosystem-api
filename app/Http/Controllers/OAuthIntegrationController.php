@@ -88,6 +88,16 @@ class OAuthIntegrationController extends BaseController
             return response()->json(['error' => 'Invalid OAuth state'], 400);
         }
 
+        // The pending connection stays: a callback that isn't its own must not cancel it.
+        if (! hash_equals($nonce, (string) $request->string('state'))) {
+            $mismatch = new ValidationException(
+                'This OAuth callback does not match a connection started here, or it expired. Start the connection again.'
+            );
+            $this->logValidationFailure('oauth.integration.callback_failed', $receiver, $mismatch);
+
+            return $this->failureResponse($receiver, $mismatch, 400);
+        }
+
         $receiverCall = ReceiverWebhookCall::where('uuid', $nonce)->notDeleted()->first();
         $redirectUrl = $this->redirectUrlOf($receiver);
 
@@ -156,8 +166,11 @@ class OAuthIntegrationController extends BaseController
      * Back to the UI on failure: otherwise the person is stranded on a raw JSON page on the API's domain,
      * and the UI never learns why the connection didn't happen.
      */
-    private function failureResponse(ReceiverWebhook $receiver, Exception $e, int $status): JsonResponse|RedirectResponse
-    {
+    private function failureResponse(
+        ReceiverWebhook $receiver,
+        Exception $e,
+        int $status
+    ): JsonResponse|RedirectResponse {
         $redirectUrl = $this->redirectUrlOf($receiver);
 
         if ($redirectUrl !== null) {
