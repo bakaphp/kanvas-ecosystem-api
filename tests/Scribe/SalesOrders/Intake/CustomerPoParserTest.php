@@ -240,14 +240,55 @@ CSV));
         $this->assertStringContainsString('PO number 3848', $prompts[1]);
     }
 
-    public function testATableThatCannotBeReadIsNotSkippedForALaterSheet(): void
+    public function testAFormLikeCoverSheetRaisesNoDoubt(): void
     {
         CustomerPoColumnMapAgent::fake([
             ['mapping' => [], 'skip_row_patterns' => []],
             ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []],
         ]);
 
-        $po = $this->parser()->parseBytes($this->xlsxFrom("Item,Units,Note\nA-1,2,x", self::FIRST_SHEET));
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            "PO Number,3848,Date,12/20/2026\nShip to,Store 12,Terms,Net 30\nBuyer,Ann\n"
+                . "Contact,Role,Email\nAnn,Buyer,ann2@example.test",
+            self::FIRST_SHEET
+        ));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertFalse($po->needsReadingCheck);
+        $this->assertSame(['WIDGET-1', 'WIDGET-2'], array_column($po->lines, 'sku'));
+    }
+
+    public function testAPoNumberFarDownTheCoverSheetIsKept(): void
+    {
+        $prompts = [];
+        CustomerPoColumnMapAgent::fake(function (string $prompt) use (&$prompts): array {
+            $prompts[] = $prompt;
+
+            return count($prompts) === 1
+                ? ['mapping' => [], 'skip_row_patterns' => []]
+                : ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []];
+        });
+
+        $this->parser()->parseBytes($this->xlsxFrom(
+            "Ship,To,Somewhere" . str_repeat("\nPlease read the terms", 30) . "\nPO number 3848",
+            self::FIRST_SHEET
+        ));
+
+        $this->assertStringContainsString('PO number 3848', $prompts[1]);
+    }
+
+    #[TestWith(["Item,Units,Note\nA-1,2,x"])]
+    #[TestWith(["Item,Units,Note\nA-1,2,"])]
+    #[TestWith(["Item,Units,Note\nA-1,#VALUE!,x"])]
+    #[TestWith(["Item,Units,Note\nWidget,TBD,"])]
+    public function testATableThatCannotBeReadIsNotSkippedForALaterSheet(string $table): void
+    {
+        CustomerPoColumnMapAgent::fake([
+            ['mapping' => [], 'skip_row_patterns' => []],
+            ['mapping' => self::SHEET_MAP, 'skip_row_patterns' => []],
+        ]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom($table, self::FIRST_SHEET));
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
         $this->assertContains('Sheet "Sheet1" also looks like a table and could not be read.', $po->warnings);

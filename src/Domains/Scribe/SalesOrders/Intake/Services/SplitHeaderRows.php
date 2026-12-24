@@ -57,6 +57,41 @@ class SplitHeaderRows
     }
 
     /**
+     * A cover sheet is a grid too, so an item table needs a row of titles and, below it, a number or a code.
+     *
+     * @param list<list<string|null>> $rows
+     */
+    public function holdsItemTable(array $rows): bool
+    {
+        $titled = false;
+
+        foreach ($rows as $row) {
+            if ($titled && $this->filledIn($row) >= 2 && $this->hasItemValue($row)) {
+                return true;
+            }
+
+            $titled = $titled
+                || ($this->filledIn($row) >= self::MIN_LABELS_IN_HEADER_ROW && $this->numbersIn($row) === 0);
+        }
+
+        return false;
+    }
+
+    /**
+     * @param list<string|null> $row
+     */
+    private function hasItemValue(array $row): bool
+    {
+        return array_any($row, function ($cell): bool {
+            $cell = Str::lowerTrim((string) $cell);
+
+            return $this->isNumber($cell)
+                || ($this->isCodeShaped($cell) && ! str_contains($cell, '@'))
+                || in_array($cell, self::NO_VALUE_MARKERS, true);
+        });
+    }
+
+    /**
      * @param list<list<string|null>> $rows
      */
     private function startsTheTable(array $rows, int $index): bool

@@ -79,6 +79,7 @@ class CustomerPoParser
     private const float MAX_UNREADABLE_RATE = 0.5;
     /** Each sheet with an unknown layout costs a model call, so only so many are tried. */
     private const int MAX_SHEETS_TRIED = 5;
+    private const int COVER_ROWS = 100;
     private const int WHOLE_TABLE_TIMEOUT = 180;
     private const string TOTAL_TOLERANCE = '0.05';
     /** A shorter code passes the check digit by chance too often (a date, an order number) to prove a row. */
@@ -407,11 +408,12 @@ class CustomerPoParser
                 return [$po, [...$doubts, ...$sheetDoubts]];
             }
 
-            if ($this->looksTabular($peek)) {
+            if ($headers->holdsItemTable($sheet['rows'])) {
                 $doubts[] = "Sheet \"{$sheet['name']}\" also looks like a table and could not be read.";
             }
 
-            $above = [...$above, ...$peek['preamble'], $peek['header'], ...$peek['sample_rows']];
+            $cover = $this->csv->peekRows($sheet['rows'], self::COVER_ROWS);
+            $above = [...$above, ...$cover['preamble'], $cover['header'], ...$cover['sample_rows']];
             $unread ??= $po;
         }
 
