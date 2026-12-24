@@ -25,6 +25,7 @@ class CustomerPoReviewService
 
     public const string SOURCE = 'customer_po_intake';
     public const string FILE_READING_KEY = 'file_reading';
+    public const string PRICES_UNVERIFIED_KEY = 'prices_unverified';
 
     /**
      * A line's difference is keyed by the line's number on the PO and what differs: product, unreadable,
@@ -59,6 +60,16 @@ class CustomerPoReviewService
         $position = self::positionOf($key);
 
         return $position !== null && $key === self::key($position, 'unit_price');
+    }
+
+    /** Whether a price we would quote the customer is still in question. */
+    public static function leavesAPriceUnsettled(string $key): bool
+    {
+        $position = self::positionOf($key);
+
+        return $key === self::PRICES_UNVERIFIED_KEY
+            || self::isPrice($key)
+            || ($position !== null && $key === self::key($position, 'no_price'));
     }
 
     public static function isStock(string $key): bool
@@ -111,7 +122,7 @@ class CustomerPoReviewService
 
         if (! $pricesVerified) {
             $differences[] = $this->difference(
-                'prices_unverified',
+                self::PRICES_UNVERIFIED_KEY,
                 'Client prices',
                 null,
                 'The client is not linked to the ERP: prices are the default ones'

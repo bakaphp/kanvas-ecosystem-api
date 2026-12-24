@@ -45,7 +45,7 @@ class FindCustomerOrderTool extends AbstractCustomerOrderTool
         $order = $this->salesOrderByNumber($order_number);
 
         if ($order === null) {
-            return $this->notFound($order_number);
+            return $this->orderNotFound($order_number);
         }
 
         return ['found' => true] + $this->summary($order) + [

@@ -4,11 +4,15 @@ declare(strict_types=1);
 
 namespace Kanvas\Scribe\SalesOrders\Intake\Actions;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Notification as NotificationFacade;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
+use Kanvas\Intelligence\Agents\Actions\Outreach\PersistOutboundMessageAction;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Scribe\Delivery\Services\DocumentPdfMailerService;
-use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Notifications\CustomerPoStockNoticeNotification;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoStockNotice;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
@@ -22,12 +26,15 @@ class SendCustomerPoStockNoticeAction
 
     /**
      * @param list<string> $recipients
+     * @param array<string, mixed> $approved CustomerPoStockNotice::of() as the person saw it
      */
     public function __construct(
         private readonly SalesOrder $order,
         private readonly Users $user,
         private readonly array $recipients,
+        private readonly array $approved,
         private readonly ?string $note = null,
+        private readonly ?Agent $agent = null,
     ) {
     }
 
@@ -38,16 +45,12 @@ class SendCustomerPoStockNoticeAction
      */
     public function execute(): array
     {
-        if (! $this->order->reviewedByIntake() || $this->order->document_status !== SalesOrderStatusEnum::RECEIVED) {
-            throw new ValidationException(
-                "{$this->order->order_number} is not a customer PO waiting for review, so no stock notice is sent."
-            );
-        }
-
         $notice = new CustomerPoStockNotice()->of($this->order);
 
-        if (! $notice['short']) {
-            throw new ValidationException("No line of {$this->order->order_number} is short of stock.");
+        if ($notice !== $this->approved) {
+            throw new ValidationException(
+                "{$this->order->order_number} changed since the notice was shown, so nothing was sent. Show it again."
+            );
         }
 
         $recipients = DocumentPdfMailerService::validRecipients($this->recipients, 'stock notice');
@@ -56,14 +59,19 @@ class SendCustomerPoStockNoticeAction
         $failed = [];
 
         foreach ($recipients as $email) {
+            $notification = new CustomerPoStockNoticeNotification($this->order, $notice, $this->note);
+
             try {
-                NotificationFacade::route('mail', $email)
-                    ->notifyNow(new CustomerPoStockNoticeNotification($this->order, $notice, $this->note));
+                NotificationFacade::route('mail', $email)->notifyNow($notification);
                 $sentTo[] = $email;
             } catch (Throwable $e) {
                 report($e);
                 $failed[] = $email;
+
+                continue;
             }
+
+            $this->recordOnPerson($email, $notification);
         }
 
         if ($sentTo !== []) {
@@ -75,5 +83,37 @@ class SendCustomerPoStockNoticeAction
         }
 
         return ['sent_to' => $sentTo, 'failed' => $failed];
+    }
+
+    /** A history that fails to save never turns a delivered email into a failed send. */
+    private function recordOnPerson(string $email, CustomerPoStockNoticeNotification $notification): void
+    {
+        try {
+            $person = People::query()
+                ->fromCompany($this->order->company)
+                ->fromApp($this->order->app)
+                ->notDeleted()
+                ->whereIn('id', $this->order->customer?->peoples()->pluck('peoples.id')->all() ?? [])
+                ->whereHas('contacts', fn (Builder $query): Builder => $query->where('value', $email))
+                ->first();
+
+            if ($person === null) {
+                return;
+            }
+
+            new PersistOutboundMessageAction(
+                entity: $person,
+                user: $this->user,
+                channelType: LeadCommunicationChannelEnum::EMAIL->value,
+                recipient: $email,
+                content: $notification->getEmailContent(),
+                subject: $notification->getSubject(),
+                agent: $this->agent,
+                fromAi: $this->agent !== null,
+                tag: 'scribe-stock-notice',
+            )->execute([]);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 }

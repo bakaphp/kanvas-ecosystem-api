@@ -6,6 +6,7 @@ namespace Kanvas\Scribe\SalesOrders\Intake\Services;
 
 use Baka\Support\Money;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Scribe\SalesOrders\Enums\SalesOrderStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoLineStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
@@ -14,8 +15,9 @@ use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
 class CustomerPoStockNotice
 {
     /**
+     * The notice, or a ValidationException saying why the customer cannot be told yet.
+     *
      * @return array{
-     *     short: bool,
      *     currency: string,
      *     ordered_total: string,
      *     available_total: string,
@@ -25,6 +27,18 @@ class CustomerPoStockNotice
      */
     public function of(SalesOrder $order): array
     {
+        if (! $order->reviewedByIntake() || $order->document_status !== SalesOrderStatusEnum::RECEIVED) {
+            throw new ValidationException(
+                "{$order->order_number} is not a customer PO waiting for review, so no stock notice is sent."
+            );
+        }
+
+        if (array_any($order->openDifferenceKeys(), CustomerPoReviewService::leavesAPriceUnsettled(...))) {
+            throw new ValidationException(
+                "A price on {$order->order_number} is still open, so no stock notice is sent. Settle it first."
+            );
+        }
+
         $lines = [];
         $orderedTotals = [];
         $availableTotals = [];
@@ -58,8 +72,11 @@ class CustomerPoStockNotice
             ];
         }
 
+        if (! $short) {
+            throw new ValidationException("No line of {$order->order_number} is short of stock.");
+        }
+
         return [
-            'short' => $short,
             'currency' => (string) $order->currency,
             'ordered_total' => Money::format(Money::sum(...$orderedTotals), $order->currency),
             'available_total' => Money::format(Money::sum(...$availableTotals), $order->currency),

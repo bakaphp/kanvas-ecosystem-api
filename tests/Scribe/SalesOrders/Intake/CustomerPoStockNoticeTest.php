@@ -4,18 +4,24 @@ declare(strict_types=1);
 
 namespace Tests\Scribe\SalesOrders\Intake;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoStockNoticeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
+use Kanvas\Scribe\SalesOrders\Actions\CancelSalesOrderAction;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\SendCustomerPoStockNoticeAction;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Notifications\CustomerPoStockNoticeNotification;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoStockNotice;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
+use Kanvas\Social\Channels\Models\Channel;
 use Mockery;
 use PHPUnit\Framework\Attributes\Group;
 use RuntimeException;
@@ -28,13 +34,26 @@ class CustomerPoStockNoticeTest extends TestCase
     use BuildsCustomerPoTenant;
     use DatabaseTransactions;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'inventory', 'commerce', 'crm', 'accounting'];
+    protected array $connectionsToTransact = [
+        'mysql',
+        'ecosystem',
+        'inventory',
+        'commerce',
+        'crm',
+        'accounting',
+        'social',
+    ];
+
+    private string $threadId;
+    private string $turnId;
 
     protected function setUp(): void
     {
         parent::setUp();
         $this->buildCustomerPoTenant();
         Notification::fake();
+        $this->threadId = Str::uuid()->toString();
+        $this->turnId = Str::uuid()->toString();
     }
 
     protected function tearDown(): void
@@ -50,7 +69,7 @@ class CustomerPoStockNoticeTest extends TestCase
         $preview = $this->tool()->__invoke(order_number: $order->order_number);
 
         $this->assertFalse($preview['sent']);
-        $this->assertTrue($preview['adjusted_order']['short']);
+        $this->assertNull($preview['already_sent']);
         $this->assertSame(6.0, $preview['adjusted_order']['lines'][0]['ordered']);
         $this->assertSame(2.0, $preview['adjusted_order']['lines'][0]['available']);
         Notification::assertNothingSent();
@@ -79,21 +98,107 @@ class CustomerPoStockNoticeTest extends TestCase
         $order = $this->orderOfSix(stock: 2);
         $email = $this->contactOfTheCustomer();
 
-        $refused = $this->tool()->__invoke(
-            order_number: $order->order_number,
-            send: true,
-            to: ['stranger@elsewhere.test'],
-        );
+        $refused = $this->tool()->__invoke(order_number: $order->order_number, to: ['stranger@elsewhere.test']);
 
         $this->assertFalse($refused['sent']);
         Notification::assertNothingSent();
 
-        $sent = $this->tool()->__invoke(order_number: $order->order_number, send: true, to: [$email]);
+        $sent = $this->confirmAndSend($order, [$email]);
 
         $this->assertTrue($sent['sent'], json_encode($sent));
         Notification::assertSentOnDemandTimes(CustomerPoStockNoticeNotification::class, 1);
         $this->assertSame([$email], $order->fresh()->get(SendCustomerPoStockNoticeAction::SENT_FIELD)['sent_to']);
         $this->assertSame(6.0, (float) $order->lines()->firstOrFail()->quantity, 'The order is not changed.');
+        $person = People::query()
+            ->whereHas('contacts', fn (Builder $query): Builder => $query->where('value', $email))
+            ->firstOrFail();
+        $history = Channel::query()->where('slug', new PeopleChannelService()->slugFor($person))->firstOrFail();
+        $this->assertTrue(
+            $history->messages()->where('message', 'like', '%Availability for your PO 3848%')->exists(),
+            'The email is on the history of the person.'
+        );
+
+        $again = $this->tool()->__invoke(order_number: $order->order_number);
+
+        $this->assertSame([$email], $again['already_sent']['sent_to']);
+    }
+
+    public function testAYesInTheSameTurnSendsNothing(): void
+    {
+        $order = $this->orderOfSix(stock: 2);
+        $email = $this->contactOfTheCustomer();
+        $preview = $this->tool()->__invoke(order_number: $order->order_number, to: [$email]);
+
+        $again = $this->tool()->__invoke(
+            order_number: $order->order_number,
+            to: [$email],
+            confirmation_token: $preview['confirmation_token'] ?? null,
+        );
+
+        $this->assertSame('confirmation_required', $preview['status'], json_encode($preview));
+        $this->assertFalse($again['sent']);
+        Notification::assertNothingSent();
+    }
+
+    public function testATokenDoesNotCoverOtherText(): void
+    {
+        $order = $this->orderOfSix(stock: 2);
+        $email = $this->contactOfTheCustomer();
+        $preview = $this->tool()->__invoke(order_number: $order->order_number, to: [$email]);
+        $this->turnId = Str::uuid()->toString();
+
+        $changed = $this->tool()->__invoke(
+            order_number: $order->order_number,
+            to: [$email],
+            message: 'Never approved.',
+            confirmation_token: $preview['confirmation_token'],
+        );
+
+        $this->assertSame('confirmation_required', $changed['status'], json_encode($changed));
+        Notification::assertNothingSent();
+    }
+
+    public function testNothingIsSentWhenTheOrderChangedSinceTheNoticeWasShown(): void
+    {
+        $order = $this->orderOfSix(stock: 2);
+        $shown = new CustomerPoStockNotice()->of($order);
+        $order->lines()->firstOrFail()->update(['quantity' => 5]);
+
+        try {
+            new SendCustomerPoStockNoticeAction(
+                order: $order,
+                user: $this->user,
+                recipients: [$this->contactOfTheCustomer()],
+                approved: $shown,
+            )->execute();
+            $this->fail('A notice the person never saw was sent.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('changed since', $e->getMessage());
+        }
+
+        Notification::assertNothingSent();
+    }
+
+    public function testNothingIsSaidWhileAPriceIsOpen(): void
+    {
+        $order = $this->orderOfSix(stock: 2, asked: 2.50);
+
+        $refused = $this->tool()->__invoke(order_number: $order->order_number);
+
+        $this->assertSame('no_notice', $refused['reason'], json_encode($refused));
+        $this->assertStringContainsString('price', $refused['error']);
+        $this->assertArrayNotHasKey('adjusted_order', $refused);
+    }
+
+    public function testNothingIsSaidAboutAPoThatNoLongerWaitsForReview(): void
+    {
+        $order = $this->orderOfSix(stock: 2);
+        new CancelSalesOrderAction($order, 'Wrong PO')->execute();
+
+        $refused = $this->tool()->__invoke(order_number: $order->order_number);
+
+        $this->assertSame('no_notice', $refused['reason'], json_encode($refused));
+        $this->assertStringContainsString('waiting for review', $refused['error']);
     }
 
     public function testAnAddressOnADomainAllowedForCcIsStillRefused(): void
@@ -106,7 +211,6 @@ class CustomerPoStockNoticeTest extends TestCase
         try {
             $refused = $this->tool()->__invoke(
                 order_number: $order->order_number,
-                send: true,
                 to: ['stranger@allowed.test'],
             );
         } finally {
@@ -131,23 +235,26 @@ class CustomerPoStockNoticeTest extends TestCase
             });
         }));
 
-        $result = $this->tool()->__invoke(order_number: $order->order_number, send: true, to: [$first, $second]);
+        $result = $this->confirmAndSend($order, [$first, $second]);
 
         $this->assertTrue($result['sent'], json_encode($result));
-        $this->assertSame([$first], $result['sent_to']);
-        $this->assertSame([$second], $result['failed']);
-        $this->assertSame([$first], $order->fresh()->get(SendCustomerPoStockNoticeAction::SENT_FIELD)['sent_to']);
+        $this->assertCount(1, $result['sent_to']);
+        $this->assertCount(1, $result['failed']);
+        $this->assertEqualsCanonicalizing([$first, $second], [...$result['sent_to'], ...$result['failed']]);
+        $this->assertSame(
+            $result['sent_to'],
+            $order->fresh()->get(SendCustomerPoStockNoticeAction::SENT_FIELD)['sent_to']
+        );
     }
 
-    public function testNothingIsSentWhenNoLineIsShort(): void
+    public function testNobodyIsAskedWhoToSendItToWhenNoLineIsShort(): void
     {
         $order = $this->orderOfSix(stock: 50);
-        $email = $this->contactOfTheCustomer();
 
-        $refused = $this->tool()->__invoke(order_number: $order->order_number, send: true, to: [$email]);
+        $refused = $this->tool()->__invoke(order_number: $order->order_number);
 
         $this->assertFalse($refused['sent']);
-        $this->assertSame('send_refused', $refused['reason']);
+        $this->assertSame('no_notice', $refused['reason'], json_encode($refused));
         Notification::assertNothingSent();
     }
 
@@ -160,7 +267,7 @@ class CustomerPoStockNoticeTest extends TestCase
 
         $refused = $this->tool()->__invoke(order_number: $order->order_number);
 
-        $this->assertSame('stock_unknown', $refused['reason'], json_encode($refused));
+        $this->assertSame('no_notice', $refused['reason'], json_encode($refused));
         $this->assertArrayNotHasKey('adjusted_order', $refused);
         Notification::assertNothingSent();
     }
@@ -168,7 +275,7 @@ class CustomerPoStockNoticeTest extends TestCase
     /**
      * @param list<array<string, mixed>> $more
      */
-    private function orderOfSix(int $stock, array $more = []): SalesOrder
+    private function orderOfSix(int $stock, array $more = [], float $asked = 2.90): SalesOrder
     {
         $variant = $this->variant('4511338002490', stock: $stock);
         $this->clientPrices([$variant->barcode => 2.90]);
@@ -176,7 +283,7 @@ class CustomerPoStockNoticeTest extends TestCase
         CustomerPoDocumentAgent::fake([[
             'po_number' => '3848',
             'buyer_name' => $this->customer->name,
-            'lines' => [['upc' => $variant->barcode, 'quantity' => 6, 'unit_price' => 2.90], ...$more],
+            'lines' => [['upc' => $variant->barcode, 'quantity' => 6, 'unit_price' => $asked], ...$more],
         ]]);
 
         $submitted = new SubmitCustomerPoTool()
@@ -200,8 +307,27 @@ class CustomerPoStockNoticeTest extends TestCase
         return $email;
     }
 
+    /**
+     * @param list<string> $to
+     *
+     * @return array<string, mixed>
+     */
+    private function confirmAndSend(SalesOrder $order, array $to): array
+    {
+        $preview = $this->tool()->__invoke(order_number: $order->order_number, to: $to);
+        $this->turnId = Str::uuid()->toString();
+
+        return $this->tool()->__invoke(
+            order_number: $order->order_number,
+            to: $to,
+            confirmation_token: $preview['confirmation_token'],
+        );
+    }
+
     private function tool(): SendCustomerPoStockNoticeTool
     {
-        return new SendCustomerPoStockNoticeTool()->withContext($this->kanvasApp, $this->seller, $this->user);
+        return new SendCustomerPoStockNoticeTool()
+            ->withContext($this->kanvasApp, $this->seller, $this->user)
+            ->withTurn($this->threadId, $this->turnId);
     }
 }
