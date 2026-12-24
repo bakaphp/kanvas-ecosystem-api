@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
-use Kanvas\Intelligence\Agents\Contracts\RequiresPersonPresent;
+use Kanvas\Intelligence\Agents\Contracts\RequiresOwnChat;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Enums\AgentRunConfigurationEnum;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Concerns\HasConversationHuman;
@@ -25,7 +25,7 @@ use Override;
  * A search over every company of the app. These reads carry no company scope, so the checks here are the
  * whole boundary: a subclass only brings its query and its rows.
  */
-abstract class AdminSearchTool extends Tool implements RequiresPersonPresent, RequiresSystemAgent
+abstract class AdminSearchTool extends Tool implements RequiresOwnChat, RequiresSystemAgent
 {
     use ActsForPresentRequester;
     use HasConversationHuman;
@@ -98,8 +98,8 @@ abstract class AdminSearchTool extends Tool implements RequiresPersonPresent, Re
         if ($agent === null || $requester === null || ! $requester->isOwnerOf($this->app)) {
             return $this->refuse(
                 'not_app_owner',
-                'Nothing was searched. Only an owner of this app, asking in their own chat, can search across '
-                    . 'companies. Say so and do not retry.',
+                'Nothing was searched. Only an owner of this app, asking in their own private chat with you, can '
+                    . 'search across companies, because the results are for them alone. Say so and do not retry.',
             );
         }
 
@@ -113,7 +113,13 @@ abstract class AdminSearchTool extends Tool implements RequiresPersonPresent, Re
             );
         }
 
-        CrossCompanyReadLedger::recordWholeApp($agent, $requester, $this->getName());
+        if (! CrossCompanyReadLedger::recordWholeApp($agent, $requester, $this->getName())) {
+            return $this->refuse(
+                'audit_unavailable',
+                'Nothing was searched, because the search could not be recorded in the audit log. Say so and '
+                    . 'suggest trying again later.',
+            );
+        }
 
         $limit = max(1, min(self::MAX_LIMIT, $limit ?? self::DEFAULT_LIMIT));
 

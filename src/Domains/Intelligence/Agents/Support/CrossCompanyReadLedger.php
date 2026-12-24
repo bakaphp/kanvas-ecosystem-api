@@ -17,7 +17,7 @@ use Throwable;
 
 /**
  * One event per turn and reach (the scope's ids), stamped with the tool that first crossed, and one per
- * call for a whole-app read; a failed write never fails the read.
+ * call for a whole-app read. A failed write never fails a scoped read; a whole-app read asks first.
  */
 final class CrossCompanyReadLedger
 {
@@ -40,10 +40,12 @@ final class CrossCompanyReadLedger
 
     /**
      * The search text stays out of the payload: it is somebody's name, email or phone.
+     *
+     * @return bool false when nothing was recorded, and the caller must not read
      */
-    public static function recordWholeApp(Agent $agent, Users $requester, string $tool): void
+    public static function recordWholeApp(Agent $agent, Users $requester, string $tool): bool
     {
-        self::append(
+        return self::append(
             $agent->app,
             $agent->company,
             $agent->getId(),
@@ -61,7 +63,7 @@ final class CrossCompanyReadLedger
         ?int $agentId,
         ?Users $requester,
         array $payload,
-    ): void {
+    ): bool {
         try {
             new AppendEventAction(
                 new EventData(
@@ -80,6 +82,10 @@ final class CrossCompanyReadLedger
             )->execute();
         } catch (Throwable $e) {
             report($e);
+
+            return false;
         }
+
+        return true;
     }
 }

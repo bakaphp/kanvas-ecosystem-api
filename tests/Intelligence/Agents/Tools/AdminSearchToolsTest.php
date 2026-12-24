@@ -6,6 +6,7 @@ namespace Tests\Intelligence\Agents\Tools;
 
 use Closure;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Eloquent\Model;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAppAction;
@@ -32,6 +33,7 @@ use Kanvas\Users\Models\Users;
 use Kanvas\Users\Models\UsersAssociatedApps;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
+use RuntimeException;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\Connectors\Kernel\KernelToolHostStub;
 use Tests\Intelligence\Agents\Concerns\BuildsCrossCompanyScopes;
@@ -321,41 +323,86 @@ class AdminSearchToolsTest extends TestCase
         }
     }
 
-    public function testAGrantedAgentSearchesForTheOwnerInTheChatAndNotOnAnUnattendedTurn(): void
+    public function testAGrantedAgentSearchesOnlyInTheOwnersOwnChat(): void
     {
         [$company] = $this->foreignCompanies();
         $person = $this->person($company, $this->token);
-        $granted = Tool::query()
-            ->where('handler', AdminFindPeopleTool::class)
+        $this->grant(AdminFindPeopleTool::class);
+        $agentUser = $this->agent->user;
+
+        $own = $this->toolOnATurn($this->human, $this->human)($this->token);
+        $this->assertSame([$person->getId()], array_column($own['people'] ?? [], 'person_id'));
+
+        $refused = [
+            'unattended' => $this->toolOnATurn($this->human, $this->human, unattended: true),
+            'a shared channel, whose session record is the channel' => $this->toolOnATurn($this->human, $person),
+            'a mention on a record' => $this->toolOnATurn($agentUser, $person, mentionedBy: $this->human),
+            'a mention on the owner\'s own record' => $this->toolOnATurn(
+                $agentUser,
+                $this->human,
+                mentionedBy: $this->human,
+            ),
+            'a mention with no record' => $this->toolOnATurn($agentUser, $agentUser, mentionedBy: $this->human),
+            'another person\'s chat' => $this->toolOnATurn($this->human, $agentUser),
+        ];
+
+        foreach ($refused as $where => $tool) {
+            $this->assertSame('not_app_owner', $tool($this->token)['reason'] ?? null, $where);
+        }
+    }
+
+    public function testNothingIsReadWhenTheSearchCannotBeAudited(): void
+    {
+        [$company] = $this->foreignCompanies();
+        $this->person($company, $this->token);
+        Event::creating(fn () => throw new RuntimeException('ledger down'));
+
+        $result = $this->bind(new AdminFindPeopleTool(), $this->human)($this->token);
+
+        $this->assertSame('audit_unavailable', $result['reason']);
+        $this->assertArrayNotHasKey('people', $result);
+    }
+
+    /**
+     * @param class-string $handler
+     */
+    private function grant(string $handler): void
+    {
+        $tool = Tool::query()
+            ->where('handler', $handler)
             ->where('apps_id', 0)
             ->firstOrFail();
+
         new SetAgentToolAction(
             agent: $this->agent,
-            tool: $granted,
+            tool: $tool,
             enabled: true,
             actor: $this->human,
         )->execute();
-
-        $attended = $this->toolOnATurn('admin_find_people')($this->token);
-        $this->assertSame([$person->getId()], array_column($attended['people'] ?? [], 'person_id'));
-
-        $unattended = $this->toolOnATurn('admin_find_people', unattended: true)($this->token);
-        $this->assertSame('not_app_owner', $unattended['reason'] ?? null);
     }
 
-    private function toolOnATurn(string $name, bool $unattended = false): object
-    {
+    /**
+     * The people tool as an agent's turn wires it. `$user` runs the turn and `$record` is its session's
+     * record; a mention runs as the agent's own user and names the person apart.
+     */
+    private function toolOnATurn(
+        Users $user,
+        Model $record,
+        bool $unattended = false,
+        ?Users $mentionedBy = null,
+    ): AdminFindPeopleTool {
         $handler = new SystemUserAgent();
-        $handler->setConfiguration(agent: $this->agent, user: $this->human);
+        $handler->setConfiguration(agent: $this->agent, entity: $record, user: $user);
         $handler->setUnattendedTurn($unattended);
+        $handler->setConversationHuman($mentionedBy);
 
         foreach (new ReflectionMethod($handler, 'tools')->invoke($handler) as $tool) {
-            if ($tool instanceof AdminSearchTool && $tool->getName() === $name) {
+            if ($tool instanceof AdminFindPeopleTool) {
                 return $tool;
             }
         }
 
-        $this->fail("The agent was not handed {$name}.");
+        $this->fail('The agent was not handed the people tool.');
     }
 
     private function assignRole(Users $user, RolesEnums $role): void
