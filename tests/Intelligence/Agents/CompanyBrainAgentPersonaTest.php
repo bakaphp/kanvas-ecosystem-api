@@ -77,6 +77,7 @@ class CompanyBrainAgentPersonaTest extends TestCase
             'search_leads',
             'find_leads_by_traits',
             'list_stale_leads',
+            'list_recent_activity',
             'get_message_usage_report',
             'list_projects',
             'get_project_analytics',

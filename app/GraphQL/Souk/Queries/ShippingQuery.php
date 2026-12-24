@@ -4,17 +4,35 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Queries;
 
+use App\GraphQL\Concerns\ResolvesActingContext;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\CompaniesBranches;
 use Kanvas\Enums\AppEnums;
-use Kanvas\Souk\Shipping\Actions\BuildShipmentRequestAction;
-use Kanvas\Souk\Shipping\Actions\GetShippingQuotesAction;
+use Kanvas\Souk\Shipping\Actions\GetCartShippingQuotesAction;
+use Kanvas\Souk\Shipping\Actions\ListShippingServicesAction;
 use Kanvas\Souk\Shipping\Actions\ResolveShippingContextAction;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingQuote;
+use Kanvas\Souk\Shipping\DataTransferObject\ShippingService;
 
 class ShippingQuery
 {
+    use ResolvesActingContext;
+
+    public function services(mixed $root, array $request): array
+    {
+        $ctx = $this->actingContext();
+
+        return array_map(
+            fn (ShippingService $service): array => [
+                'provider' => $service->provider,
+                'service_code' => $service->serviceCode,
+                'service_name' => $service->serviceName,
+            ],
+            new ListShippingServicesAction($ctx->app, $ctx->company)->execute()
+        );
+    }
+
     public function quotes(mixed $root, array $request): array
     {
         $context = new ResolveShippingContextAction(
@@ -24,17 +42,12 @@ class ShippingQuery
         )->executeOrFail();
         $cart = app('cart')->session(app(AppEnums::KANVAS_IDENTIFIER->getValue()));
 
-        $shipmentRequest = new BuildShipmentRequestAction(
-            app: $context->app,
-            cart: $cart,
-            destination: ShippingDestination::forInput($request['destination']),
-        )->execute();
-
-        $quotes = new GetShippingQuotesAction(
+        $quotes = new GetCartShippingQuotesAction(
             app: $context->app,
             company: $context->company,
             region: $context->region,
-            request: $shipmentRequest,
+            cart: $cart,
+            destination: ShippingDestination::forInput($request['destination']),
         )->execute();
 
         return array_map(

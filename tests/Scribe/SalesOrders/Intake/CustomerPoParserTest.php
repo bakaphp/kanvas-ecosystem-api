@@ -5,17 +5,28 @@ declare(strict_types=1);
 namespace Tests\Scribe\SalesOrders\Intake;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Exceptions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Filesystem\Models\FilesystemMapper;
+use Kanvas\Filesystem\Services\FileTextExtractor;
+use Kanvas\Intelligence\Agents\Enums\AgentLlmProviderEnum;
+use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
+use Kanvas\Intelligence\Agents\Support\StructuredRead;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoColumnMapAgent;
 use Kanvas\Scribe\SalesOrders\Intake\Agents\CustomerPoDocumentAgent;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoConfigurationEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoParseStatusEnum;
 use Kanvas\Scribe\SalesOrders\Intake\Services\CustomerPoParser;
 use Kanvas\Users\Models\Users;
+use Laravel\Ai\AiManager;
 use Laravel\Ai\Enums\Lab;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use PHPUnit\Framework\Attributes\Group;
+use PHPUnit\Framework\Attributes\TestWith;
+use RuntimeException;
 use Tests\Connectors\Traits\HasThrowawayCompany;
 use Tests\TestCase;
 use Tests\Traits\BuildsDocumentFixtures;
@@ -31,7 +42,7 @@ class CustomerPoParserTest extends TestCase
     use BuildsDocumentFixtures;
     use HasThrowawayCompany;
 
-    protected array $connectionsToTransact = ['mysql', 'ecosystem'];
+    protected array $connectionsToTransact = ['mysql', 'ecosystem', 'intelligence'];
 
     private const array PO_3848_MAP = [
         'upc' => 'UPC',
@@ -51,6 +62,13 @@ class CustomerPoParserTest extends TestCase
         'unit_price' => 'Price',
         'line_total' => 'Total',
     ];
+
+    private const string ONE_CELL_TITLES = <<<'CSV'
+Suppl #:,,P.O. #:,,10001,,Page:,1 of 1
+,QTY  ITEM NUMBER  DESCRIPTION  COST  EXT COST
+3,,4511338002483,,WIDGET ONE,,2.89,8.67
+6,,4511338002506,,WIDGET TWO,,3.14,18.84
+CSV;
 
     private Companies $seller;
     private Users $user;
@@ -123,6 +141,7 @@ class CustomerPoParserTest extends TestCase
     public function testAMapThatFailsTheDataChecksIsDoubtfulAndNotSaved(): void
     {
         $this->fakeColumnMap([...self::T1015_MAP, 'quantity' => 'Total']);
+        StructuredRead::fake([['lines' => []]]);
 
         $po = $this->parser()->parseBytes($this->fixture('t1015-excerpt.csv'));
 
@@ -152,6 +171,38 @@ class CustomerPoParserTest extends TestCase
         $this->assertSame('xlsx', $po->format);
         $this->assertSame('4511338002483', $po->lines[0]->upc);
         $this->assertSame(42.0, $po->lines[0]->quantity);
+    }
+
+    public function testReadsAnExcelFileWhoseHeaderIsSplitOverTwoRows(): void
+    {
+        $this->fakeColumnMap([
+            'upc' => 'UPC',
+            'sku' => 'MFG PART #',
+            'description' => 'DESCRIPTION',
+            'quantity' => 'ORDER QTY',
+            'unit_price' => 'COST',
+        ]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(<<<'CSV'
+BUYER PURCHASE ORDER
+VENDOR:,,,SHIP TO:
+ARTCO,,,STORE ONE
+
+PURCHASE ORDER,,,10001
+DATE,,,JUNE 1 2026
+
+BUYER SKU,,UPC,DESCRIPTION,ORDER
+,MFG PART #,,,QTY,COST,UNITS,EXTENDED,FINAL QTY,NOTES
+AB-1,AB-1,4511338002483,WIDGET ONE,3,2.89,EA,8.67,3,
+AB-2,AB-2,4511338002506,WIDGET TWO,6,3.14,EA,18.84,6,
+AB-3,AB-3,4511338053645,WIDGET THREE,12,1.57,EA,18.84,12,
+CSV));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertCount(3, $po->lines);
+        $this->assertSame('4511338002483', $po->lines[0]->upc);
+        $this->assertSame(3.0, $po->lines[0]->quantity);
+        $this->assertSame(1.57, $po->lines[2]->unitPrice);
     }
 
     public function testASkipPatternNeverDropsARowThatHasAnItemCodeAndAQuantity(): void
@@ -273,6 +324,487 @@ class CustomerPoParserTest extends TestCase
     private function parser(): CustomerPoParser
     {
         return new CustomerPoParser(app(Apps::class), $this->seller, $this->user);
+    }
+
+    public function testReadsWholeATableWhoseColumnTitlesSitInOneCell(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 27.51)]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+        $this->assertSame('10001', $po->poNumber);
+        $this->assertCount(2, $po->lines);
+        $this->assertSame(6.0, $po->lines[1]->quantity);
+        $this->assertNull($po->layoutId);
+        $this->assertFalse($po->needsReadingCheck);
+    }
+
+    public function testAWholeReadingThatDoesNotAddUpToTheTotalWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 99.0)]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES . "\nPO TOTAL,,99.00"));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('99', $po->warnings[0]);
+    }
+
+    public function testAWholeReadingThatSkipsALineWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('2 rows with a barcode, but 1 of them', $po->warnings[0]);
+    }
+
+    public function testAWholeReadingThatRepeatsOneLineInPlaceOfAnotherWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][1]['upc'] = $reading['lines'][0]['upc'];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', $po->warnings[0]);
+    }
+
+    public function testAWholeReadingWithOneMisreadQuantityWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][0]['quantity'] = 4;
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+    }
+
+    public function testAWholeReadingWithNoTotalIsKeptOnlyWhenEveryLineIsABarcodeRow(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        unset($reading['po_total']);
+        $extra = $reading;
+        $extra['lines'][] = ['description' => 'No barcode', 'quantity' => 1, 'unit_price' => 1.0, 'line_total' => 1.0];
+        StructuredRead::fake([$reading, $extra]);
+
+        $proven = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+        $unproven = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $proven->status, implode(' ', $proven->warnings));
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $unproven->status);
+    }
+
+    public function testQuotedBarcodesInACsvStillCountAsRows(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c","d","e"' . "\n" . '"4511338002483","3","2.89","8.67"' . "\n"
+            . '"4511338002506","0","3.14","0"' . "\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    #[TestWith([', '])]
+    #[TestWith(["\t"])]
+    public function testABarcodeInsideAQuotedDescriptionIsNotARowsBarcode(string $separator): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        $reading['lines'][0]['sku'] = '4511338002506';
+        StructuredRead::fake([$reading]);
+
+        $described = "\"5901234123457\",\"4511338002506{$separator}bonus\"\n";
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c","d","e"' . "\n" . '"4511338002483","3","2.89","8.67"' . "\n" . $described
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testAPriceMissingOnOneLineOnlyWaitsForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        unset($reading['lines'][1]['unit_price']);
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of the lines have no unit price', implode(' ', $po->warnings));
+    }
+
+    public function testLineTotalsWithNoUnitPriceAtAllWaitForAPerson(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        unset($reading['lines'][0]['unit_price']);
+        $reading['lines'][0]['quantity'] = 2;
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes('"a","b","c","d","e"' . "\n" . '"4511338002483","x","3"' . "\n");
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of the lines have no unit price', implode(' ', $po->warnings));
+    }
+
+    public function testOneLineCarryingTwoRowsBarcodesDoesNotCoverBoth(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        $reading['lines'][0]['sku'] = '4511338002506';
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testAPieceOfAQuotedCellIsNotABarcode(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 27.51)]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::ONE_CELL_TITLES . "\n" . ',,"""4511338002490",,WIDGET NOTE'
+        ));
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+    }
+
+    public function testAVeryLongQuotedCellDoesNotHideTheRestOfTheRow(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 8.67);
+        array_pop($reading['lines']);
+        StructuredRead::fake([$reading]);
+        $long = str_repeat('a', 100000);
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c","d","e"' . "\n" . '"x","4511338002483","3","2.89","8.67"' . "\n"
+            . "\"{$long}\",\"4511338002506\",\"6\",\"3.14\",\"18.84\"\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('1 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testALineMustBePrintedOnItsOwnBarcodeRow(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][0] = ['upc' => '4511338002483', 'quantity' => 6, 'unit_price' => 3.14, 'line_total' => 18.84];
+        $reading['lines'][1] = ['upc' => '4511338002506', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('2 of them were not read', implode(' ', $po->warnings));
+    }
+
+    public function testATotalThatIsNotPrintedProvesNothing(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 28.51);
+        $reading['lines'][] = ['description' => 'Invented', 'quantity' => 1, 'unit_price' => 1.0, 'line_total' => 1.0];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('no total to compare', implode(' ', $po->warnings));
+    }
+
+    #[TestWith(['po_number', 'PO-999888', 'PO number'])]
+    #[TestWith(['buyer_email', 'someone@elsewhere.test', 'buyer email'])]
+    #[TestWith(['buyer_name', 'Nobody Printed Ltd', 'buyer name'])]
+    public function testAHeaderValueThatIsNotInTheFileWaitsForAPerson(string $field, string $value, string $name): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[...$this->reading(total: 27.51), $field => $value]]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString("The {$name} read", implode(' ', $po->warnings));
+        $this->assertTrue($po->needsReadingCheck);
+        $this->assertNotSame($value, $po->poNumber);
+        $this->assertNotSame($value, $po->buyerEmail);
+        $this->assertNotSame($value, $po->buyerName);
+    }
+
+    #[TestWith([1, false])]
+    #[TestWith([2, true])]
+    public function testALineAmountIsNotTakenForThePoTotal(int $linesRead, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        $lines = [
+            ['description' => 'Widget', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67],
+            ['description' => 'Gadget', 'quantity' => 6, 'unit_price' => 3.14, 'line_total' => 18.84],
+        ];
+        $total = $accepted ? 27.51 : 8.67;
+        StructuredRead::fake([['lines' => array_slice($lines, 0, $linesRead), 'po_total' => $total]]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            '"a","b","c","d"' . "\n" . '"Widget","3","2.89","8.67"' . "\n" . '"Gadget","6","3.14","18.84"'
+            . ($accepted ? "\n" . '"PO TOTAL","","","27.51"' : '')
+        ));
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    #[TestWith(['"PO TOTAL","","","8.67"', true])]
+    #[TestWith(['"Grand Total:","","","8.67"', true])]
+    #[TestWith(['"Total: $8.67","","",""', true])]
+    #[TestWith(['"Subtotal","","","8.67"', false])]
+    #[TestWith(['"SUB TOTAL:","","","8.67"', false])]
+    #[TestWith(['"Total cereal","1","8.67","8.67"', false])]
+    #[TestWith(['"Total: cereal","1","8.67","8.67"', false])]
+    public function testOnlyARowLabelledAsTheTotalProvesTheReading(string $closingRow, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [['description' => 'Widget', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67]],
+            'po_total' => 8.67,
+        ]]);
+
+        $po = $this->parser()->parseBytes(
+            $this->xlsxFrom('"a","b","c","d"' . "\n" . '"Widget","3","2.89","8.67"' . "\n" . $closingRow)
+        );
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    #[TestWith([1, 2500.0, false])]
+    #[TestWith([1000, 2.5, true])]
+    public function testAGroupedNumberIsNeverReadAsOneOfItsPieces(int $quantity, float $price, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => $quantity, 'unit_price' => $price, 'line_total' => 2500.0],
+            ],
+            'po_total' => 2500.0,
+        ]]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            '"a","b","c","d"' . "\n" . '"4511338002483","1,000","2.50","2,500.00"' . "\n"
+            . '"PO TOTAL","","","2,500.00"'
+        ));
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    #[TestWith([2, 5.5, true])]
+    #[TestWith([5.5, 2, false])]
+    public function testAQuantityReadAsThePriceIsNotTakenAsRead(float $quantity, float $price, bool $accepted): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => $quantity, 'unit_price' => $price, 'line_total' => 11.0],
+            ],
+            'po_total' => 11.0,
+        ]]);
+
+        $po = $this->parser()->parseBytes(
+            $this->xlsxFrom("a,b,c,d\n4511338002483,2,5.5,11\nPO TOTAL,,,11")
+        );
+
+        $this->assertSame(
+            $accepted ? CustomerPoParseStatusEnum::PARSED : CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL,
+            $po->status,
+            implode(' ', $po->warnings)
+        );
+    }
+
+    public function testACodeThatIsNotInTheFileNeverReachesTheMatcher(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = $this->reading(total: 27.51);
+        $reading['lines'][0] = [...$reading['lines'][0], 'upc' => '4006381333931', 'customer_code' => '4511338002483'];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertNull($po->lines[0]->upc);
+        $this->assertSame('4511338002483', $po->lines[0]->customerCode);
+        $this->assertStringContainsString('item codes read are not in the file', implode(' ', $po->warnings));
+    }
+
+    public function testAQuotedCsvValueOverTwoLinesIsOneRow(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([[
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => 2, 'unit_price' => 5.5, 'line_total' => 11.0],
+            ],
+            'po_total' => 11.0,
+        ]]);
+
+        $po = $this->parser()->parseBytes(
+            "a,b,c,d,e\n4511338002483,\"WIDGET\nONE\",2,5.50,11.00\nPO TOTAL,,,,11.00\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+    }
+
+    #[Group('serial')]
+    public function testAPickedReaderWithItsOwnUrlNeverGetsTheAppsKey(): void
+    {
+        $app = app(Apps::class);
+        $had = $app->get(ConfigurationEnum::AI_PROVIDER_KEY->value);
+        $config = AgentLlmConfig::factory()->create([
+            'apps_id' => $app->getId(),
+            'companies_id' => $this->seller->getId(),
+            'provider' => AgentLlmProviderEnum::OPENAI_LIKE->value,
+            'model' => 'local-model',
+            'api_key' => null,
+            'base_uri' => 'https://llm.tenant.test/v1',
+        ]);
+        $this->seller->set(CustomerPoConfigurationEnum::LLM_CONFIG->value, $config->getId());
+        $app->set(ConfigurationEnum::AI_PROVIDER_KEY->value, 'app-key');
+
+        try {
+            $agent = new CustomerPoDocumentAgent();
+            $agent->setConfigurationWithoutAgent($app, $this->seller);
+            $built = app(AiManager::class)->getInstanceConfig($agent->pickedLlm()->provider());
+
+            $this->assertSame('https://llm.tenant.test/v1', $built['url']);
+            $this->assertEmpty($built['key'] ?? null);
+        } finally {
+            $had === null
+                ? $app->del(ConfigurationEnum::AI_PROVIDER_KEY->value)
+                : $app->set(ConfigurationEnum::AI_PROVIDER_KEY->value, $had);
+            $this->seller->del(CustomerPoConfigurationEnum::LLM_CONFIG->value);
+        }
+    }
+
+    public function testASheetCutShortAlwaysWaits(): void
+    {
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 27.51)]);
+
+        $po = $this->parser()->parseBytes(
+            $this->xlsxFrom(self::ONE_CELL_TITLES . str_repeat("\nfiller", FileTextExtractor::MAX_SPREADSHEET_ROWS))
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        $this->assertStringContainsString('longer than what is read', implode(' ', $po->warnings));
+    }
+
+    public function testTheWholeTableIsReadByTheModelTheCompanyPicked(): void
+    {
+        $config = AgentLlmConfig::factory()->create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->seller->getId(),
+            'provider' => AgentLlmProviderEnum::DEEPSEEK->value,
+            'model' => 'deepseek-chat',
+        ]);
+        $this->seller->set(CustomerPoConfigurationEnum::LLM_CONFIG->value, $config->getId());
+        $this->fakeColumnMap([]);
+        StructuredRead::fake([$this->reading(total: 27.51)]);
+
+        try {
+            $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+            StructuredRead::assertPrompted(fn ($prompt): bool => $prompt->model === 'deepseek-chat');
+        } finally {
+            $this->seller->del(CustomerPoConfigurationEnum::LLM_CONFIG->value);
+        }
+    }
+
+    public function testARowWithTwoBarcodesLeavesTheOtherRowItsOnlyOne(): void
+    {
+        $this->fakeColumnMap([]);
+        $reading = [...$this->reading(total: 17.34), 'po_number' => null];
+        $reading['lines'][1] = ['upc' => '4511338002506', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67];
+        StructuredRead::fake([$reading]);
+
+        $po = $this->parser()->parseBytes(
+            '"a","b","c","d","e"' . "\n" . '"4511338002483","4511338002506","3","2.89","8.67"' . "\n"
+            . '"4511338002483","x","3","2.89","8.67"' . "\n"
+        );
+
+        $this->assertSame(CustomerPoParseStatusEnum::PARSED, $po->status, implode(' ', $po->warnings));
+    }
+
+    public function testAFailedWholeReadingKeepsThePoWaiting(): void
+    {
+        Exceptions::fake();
+        $this->fakeColumnMap([]);
+        StructuredRead::fake(fn (): never => throw new RuntimeException('The answer was cut off.'));
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(self::ONE_CELL_TITLES));
+
+        $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
+        Exceptions::assertReported(RuntimeException::class);
+    }
+
+    public function testALaterPageSubtotalDoesNotReplaceTheTotal(): void
+    {
+        $line = ['upc' => '4511338002483', 'quantity' => 1, 'unit_price' => 1.0, 'line_total' => 1.0];
+        CustomerPoDocumentAgent::fake([
+            ['po_total' => 500.0, 'lines' => [$line]],
+            ['po_total' => 40.0, 'lines' => [$line]],
+        ]);
+
+        $po = $this->parser()->parseText(str_repeat("item row\n", 2000));
+
+        $this->assertSame(500.0, $po->statedTotal);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function reading(float $total): array
+    {
+        return [
+            'po_number' => '10001',
+            'po_total' => $total,
+            'lines' => [
+                ['upc' => '4511338002483', 'quantity' => 3, 'unit_price' => 2.89, 'line_total' => 8.67],
+                ['upc' => '4511338002506', 'quantity' => 6, 'unit_price' => 3.14, 'line_total' => 18.84],
+            ],
+        ];
     }
 
     /**

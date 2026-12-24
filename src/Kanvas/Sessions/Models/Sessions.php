@@ -231,9 +231,6 @@ class Sessions extends PersonalAccessToken
         $sessionKey->last_login = $currentTime;
         $sessionKey->saveOrFail();
 
-        //you are in, no?
-        $user->loggedIn = true;
-
         return $session;
     }
 

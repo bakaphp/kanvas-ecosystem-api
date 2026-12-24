@@ -8,6 +8,7 @@ use Baka\Support\Str;
 use Kanvas\Connectors\Twilio\Enums\ConfigurationEnum as TwilioConfigurationEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentLlmConfig;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\CapabilityFrameworkEnum;
 use Kanvas\NervousSystem\Capability\Models\Tool as CatalogTool;
@@ -42,6 +43,7 @@ class VoiceAgentSpecService
         $tts = $voice['tts'] ?? [];
         $stt = $voice['stt'] ?? [];
         $language = Str::trimToNull((string) ($voice['language'] ?? '')) ?? 'en';
+        $llm = $this->llm();
 
         return [
             'agent_id' => $this->agent->uuid,
@@ -60,7 +62,9 @@ class VoiceAgentSpecService
                     'model' => $stt['model'] ?? null,
                     'language' => $stt['language'] ?? $language,
                 ],
-                'llm' => $this->llm(),
+                'llm' => $llm,
+                'backup_llm' => $this->backupLlm($llm),
+                'summary_llm' => $this->companyLlm(ConfigurationEnum::VOICE_SUMMARY_LLM_CONFIG),
                 'tts' => [
                     'provider' => $tts['provider'] ?? 'elevenlabs',
                     'voice_id' => self::ownVoiceId($voice) ?? VoiceRuntimeConfig::defaultVoiceId(),
@@ -239,9 +243,20 @@ class VoiceAgentSpecService
      */
     private function llm(): array
     {
-        $config = AgentProviderService::voiceConfig($this->agent);
+        return self::runtimeLlm(AgentProviderService::voiceConfig($this->agent))
+            ?? ['provider' => 'google', 'model' => $this->resolvedModelName(), 'base_url' => null];
+    }
+
+    /**
+     * What the runtime needs to run a config: provider, model and base URL, never its key. Null for no
+     * config or one without a model.
+     *
+     * @return array{provider: string, model: string, base_url: string|null}|null
+     */
+    private static function runtimeLlm(?AgentLlmConfig $config): ?array
+    {
         if ($config === null || empty($config->model)) {
-            return ['provider' => 'google', 'model' => $this->resolvedModelName(), 'base_url' => null];
+            return null;
         }
 
         return [
@@ -249,6 +264,44 @@ class VoiceAgentSpecService
             'model' => (string) $config->model,
             'base_url' => $config->base_uri ?: null,
         ];
+    }
+
+    /**
+     * The company's backup model for calls (VOICE_BACKUP_LLM_CONFIG), or null when it is the call's own
+     * model: switching to the same model is no backup.
+     *
+     * @param array{provider: string, model: string, base_url: string|null} $llm
+     *
+     * @return array{provider: string, model: string, base_url: string|null}|null
+     */
+    private function backupLlm(array $llm): ?array
+    {
+        $backup = $this->companyLlm(ConfigurationEnum::VOICE_BACKUP_LLM_CONFIG);
+
+        if ($backup !== null && $backup['provider'] === $llm['provider'] && $backup['model'] === $llm['model']) {
+            return null;
+        }
+
+        return $backup;
+    }
+
+    /**
+     * One of the admin's LLM configs named by a company setting. Null when unset, or when the config is
+     * inactive, deleted, another company's or has no model: a stale setting must not fail the spec
+     * fetch of every call.
+     *
+     * @return array{provider: string, model: string, base_url: string|null}|null
+     */
+    private function companyLlm(ConfigurationEnum $setting): ?array
+    {
+        $company = $this->agent->company;
+        $configId = (int) ($company?->get($setting->value) ?? 0);
+
+        if ($company === null || $configId <= 0) {
+            return null;
+        }
+
+        return self::runtimeLlm(AgentProviderService::tenantConfig($this->agent->app, $company, $configId));
     }
 
     /**

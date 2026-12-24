@@ -23,10 +23,11 @@ class CustomerPoReviewService
     use BuildsDifferences;
 
     public const string SOURCE = 'customer_po_intake';
+    public const string FILE_READING_KEY = 'file_reading';
 
     /**
      * A line's difference is keyed by the line's number on the PO and what differs: product, unreadable,
-     * unit_price or quantity.
+     * unit_price, no_price, quantity or stock.
      */
     public static function key(int $position, string $what): string
     {
@@ -59,6 +60,25 @@ class CustomerPoReviewService
         return $position !== null && $key === self::key($position, 'unit_price');
     }
 
+    public static function isStock(string $key): bool
+    {
+        return preg_match('/^line_\d+_stock(?:_\d+)?$/', $key) === 1;
+    }
+
+    /** A shortage whose terms changed takes a new key, so an answer given on the old ones is refused. */
+    public static function nextStockKey(string $key): string
+    {
+        preg_match('/^(line_\d+_stock)(?:_(\d+))?$/', $key, $found);
+
+        return $found[1] . '_' . ((int) ($found[2] ?? 1) + 1);
+    }
+
+    /** Accepting a shortage, or a doubtful file reading, is never part of an answer that does not name it. */
+    public static function needsItsOwnAnswer(string $key): bool
+    {
+        return $key === self::FILE_READING_KEY || self::isStock($key);
+    }
+
     public static function needsAProduct(string $key): bool
     {
         $position = self::positionOf($key);
@@ -68,11 +88,21 @@ class CustomerPoReviewService
 
     /**
      * @param list<MatchedCustomerPoLine> $lines
+     * @param list<string> $readingDoubts why the file does not confirm what was read
      * @return array{source: string, agreement: array<never>, differences: list<array<string, mixed>>}
      */
-    public function review(array $lines, bool $pricesVerified): array
+    public function review(array $lines, bool $pricesVerified, array $readingDoubts = []): array
     {
         $differences = [];
+
+        if ($readingDoubts !== []) {
+            $differences[] = $this->difference(
+                self::FILE_READING_KEY,
+                'File reading',
+                null,
+                'Compare the order with the file. ' . implode(' ', $readingDoubts)
+            );
+        }
 
         foreach ($lines as $line) {
             array_push($differences, ...$this->lineDifferences($line));
@@ -164,6 +194,19 @@ class CustomerPoReviewService
                 $line->requestedEachPrice === null ? null : Number::withoutTrailingZeros($line->requestedEachPrice),
                 'no price in the catalog for this client',
             );
+        }
+
+        if (array_intersect(['out_of_stock', 'short'], $line->flags) !== []) {
+            $found[] = [
+                ...$this->difference(
+                    self::key($position, 'stock'),
+                    "{$label} stock",
+                    $this->asked($line->line),
+                    Number::withoutTrailingZeros($line->allocated) . ' of '
+                        . Number::withoutTrailingZeros((float) $line->eaches) . ' each in stock',
+                ),
+                'checked' => [(float) $line->eaches, (float) $line->allocated, $line->warehouseId],
+            ];
         }
 
         $why = array_filter([

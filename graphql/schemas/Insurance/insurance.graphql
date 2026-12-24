@@ -216,3 +216,46 @@ extend type Mutation @guard {
             resolver: "App\\GraphQL\\Insurance\\Mutations\\InsurancePolicyEmailMutation@send"
         )
 }
+
+enum InsuranceInstallmentStatus {
+    PENDING @enum(value: "pending")
+    PAID @enum(value: "paid")
+    OVERDUE @enum(value: "overdue")
+}
+
+type InsuranceInstallment {
+    id: ID!
+    number: Int!
+    total_installments: Int!
+    amount: Float!
+    currency: String
+    due_date: Date!
+    status: InsuranceInstallmentStatus! @method(name: "customerStatus")
+    paid_at: DateTime
+}
+
+extend type Query @guard {
+    insuranceInstallments(order_id: ID!): [InsuranceInstallment!]!
+        @field(
+            resolver: "App\\GraphQL\\Insurance\\Queries\\InsuranceInstallmentQuery@list"
+        )
+}
+
+extend type Mutation @guard {
+    payInsuranceInstallment(
+        installment_id: ID!
+        payment_methods_id: ID!
+        amount: Money
+        browserInfo: BrowserInfoInput
+    ): ThreeDSChallengeResult!
+        @field(
+            resolver: "App\\GraphQL\\Insurance\\Mutations\\InsuranceInstallmentMutation@pay"
+        )
+    finalizeInsuranceInstallmentPayment(
+        installment_id: ID!
+        metadata: Mixed
+    ): ThreeDSChallengeResult!
+        @field(
+            resolver: "App\\GraphQL\\Insurance\\Mutations\\InsuranceInstallmentMutation@finalize"
+        )
+}

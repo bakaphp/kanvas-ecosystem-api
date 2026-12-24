@@ -13,6 +13,7 @@ use Kanvas\Souk\Orders\Models\Order;
 use Mockery;
 use PHPUnit\Framework\Attributes\Group;
 use Stripe\PaymentIntent;
+use Tests\Souk\Concerns\CreatesFreeShippingRules;
 
 /**
  * Serial: it rewrites an app setting every parallel process reads.
@@ -20,6 +21,8 @@ use Stripe\PaymentIntent;
 #[Group('serial')]
 final class CheckoutChargeTest extends ShippingOrderBase
 {
+    use CreatesFreeShippingRules;
+
     public function setUp(): void
     {
         parent::setUp();
@@ -97,6 +100,25 @@ final class CheckoutChargeTest extends ShippingOrderBase
         $order = $this->orderFromResponse($this->placeOrderFromCart(['paymentIntent' => ['id' => $intentId]]));
 
         $this->assertEquals($paidShipping, (float) $order->shipping_price_net_amount);
+        $this->assertSame($intentId, $order->payment_intent_id);
+    }
+
+    public function testAPaidFreeShippingCouponIsKeptWhenItEndsBeforeTheOrder(): void
+    {
+        $this->addToCart()->assertSuccessful();
+        $service = (string) collect($this->shippingQuotes())->sortBy('amount')->first()['service_code'];
+        $this->applyShippingQuote($service)->assertSuccessful();
+        $coupon = $this->createFreeShippingCoupon($this->company);
+        $this->updateCodes([$coupon->code])->assertSuccessful();
+        $cartTotal = $this->graphQL('query { cart { total } }', [], [], $this->cartHeaders())->json('data.cart.total');
+        $intentId = $this->charge(Money::minorUnits($cartTotal, 'USD'));
+
+        $coupon->update(['is_active' => false]);
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart(['paymentIntent' => ['id' => $intentId]]));
+
+        $this->assertEquals(0.0, (float) $order->shipping_price_net_amount);
+        $this->assertSame('coupon', $order->metadata['shipping']['free_shipping_reason']);
         $this->assertSame($intentId, $order->payment_intent_id);
     }
 

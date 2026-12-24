@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
-use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferenceAction;
+use Kanvas\Scribe\SalesOrders\Actions\ResolveSalesOrderDifferencesAction;
 use Kanvas\Scribe\SalesOrders\Enums\DifferencePriceEnum;
 use Kanvas\Scribe\SalesOrders\Enums\DifferenceSourceEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
@@ -25,8 +25,10 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
         . 'decision on a price or quantity is the answer (for example "billed at our price"). On such an order still '
         . 'received, a line_N_unit_price key also takes price: "customer" bills the line at the price the customer '
         . 'asked and adds up the order again, "ours" keeps our price; without it the line keeps our price whatever '
-        . 'the resolution says. Use the key the review returned. Only record what the person actually reports: never '
-        . 'invent one.';
+        . 'the resolution says. When the person accepts to go on despite missing stock, pass in key every '
+        . 'line_N_stock you told them about, separated by commas: one answer covers those and no other. The '
+        . 'file_reading key takes the person\'s word that they compared the order with the original file. Use the '
+        . 'keys the review returned. Only record what the person actually reports: never invent one.';
 
     /**
      * @return array<int, ToolProperty>
@@ -44,7 +46,8 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
             new ToolProperty(
                 name: 'key',
                 type: PropertyType::STRING,
-                description: 'The key of the difference, as review_customer_po or the order\'s open_differences lists it.',
+                description: 'The key of the difference, as review_customer_po or the order\'s open_differences '
+                    . 'lists it; several separated by commas take the same answer.',
                 required: true,
             ),
             new ToolProperty(
@@ -106,9 +109,9 @@ class ResolvePoDifferenceTool extends AbstractCustomerOrderTool
         return $this->actOn(
             $order_number,
             'resolved',
-            static fn (SalesOrder $order): SalesOrder => new ResolveSalesOrderDifferenceAction(
+            static fn (SalesOrder $order): SalesOrder => new ResolveSalesOrderDifferencesAction(
                 order: $order,
-                key: $key,
+                keys: explode(',', str_replace(' ', '', $key)),
                 resolution: $resolution,
                 source: $differenceSource,
                 price: $priceAnswer,
