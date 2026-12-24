@@ -1410,6 +1410,36 @@ class PeopleTest extends TestCase
         $this->assertSame(0, (int) $people->contacts()->where('contacts_types_id', 1)->value('is_opt_out'));
     }
 
+    public function testUpdateContactOptInReopensEveryRowWithTheSameNumber(): void
+    {
+        $response = $this->createPeopleAndResponse([
+            'firstname' => fake()->firstName(),
+            'lastname' => fake()->lastName(),
+            'contacts' => [
+                ['value' => '8095556666', 'contacts_types_id' => 2, 'weight' => 0, 'is_opt_out' => true],
+                ['value' => '8095556666', 'contacts_types_id' => 3, 'weight' => 0, 'is_opt_out' => true],
+                ['value' => '8095556667', 'contacts_types_id' => 3, 'weight' => 0, 'is_opt_out' => true],
+            ],
+            'address' => [],
+            'custom_fields' => [],
+        ]);
+        $people = People::find($response['data']['createPeople']['id']);
+
+        $this->graphQL('
+            mutation($id: ID!, $input: UpdateContactInput!) {
+                updateContact(id: $id, input: $input) {
+                    is_opt_out
+                }
+            }
+        ', [
+            'id' => $people->contacts()->where('contacts_types_id', 2)->value('id'),
+            'input' => ['is_opt_out' => false],
+        ])->assertSuccessful()->assertJsonPath('data.updateContact.is_opt_out', false);
+
+        $this->assertSame(2, $people->contacts()->where('value', '8095556666')->where('is_opt_out', 0)->count());
+        $this->assertSame(1, (int) $people->contacts()->where('value', '8095556667')->value('is_opt_out'));
+    }
+
     public function testDeleteContact(): void
     {
         $input = [

@@ -202,6 +202,7 @@ class PeopleManagementMutation
         }
 
         $isOptingOut = ($input['is_opt_out'] ?? null) === true && ! $contact->isOptedOut();
+        $isOptingIn = ($input['is_opt_out'] ?? null) === false && $contact->isOptedOut();
 
         $contact->update([
             'value' => $input['value'] ?? $contact->value,
@@ -218,6 +219,13 @@ class PeopleManagementMutation
                 sourceChannel: 'manual',
                 reason: 'Contact marked as opted out by ' . $user->displayname,
             )->execute();
+        }
+
+        // One row still opted out keeps the address blocked, so every row holding it reopens.
+        if ($isOptingIn) {
+            $people->contactsMatching((string) $contact->value, $contact->typesOfSameKind())
+                ->filter(fn (ModelsContact $row): bool => $row->isOptedOut())
+                ->each(fn (ModelsContact $row): bool => $row->optIn());
         }
 
         $people->fireWorkflow(
