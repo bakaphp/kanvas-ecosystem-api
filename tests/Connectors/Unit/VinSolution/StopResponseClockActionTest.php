@@ -47,20 +47,6 @@ final class StopResponseClockActionTest extends TestCase
         $this->assertSame($stoppedAt, $lead->get(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value));
     }
 
-    public function testWithNoNameTheClockStillStops(): void
-    {
-        $client = $this->vinSolutionCallClientWithDraft();
-        $client->shouldReceive('logCall')
-            ->once()
-            ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['Note'] === 'The agent has stopped the clock.'));
-
-        new StopResponseClockAction(
-            lead: $this->makeVinSolutionMappedLead(),
-            client: $client,
-            session: $this->vinSolutionSessionReturning(),
-        )->execute();
-    }
-
     public function testARetryDoesNotLogTheCallTwice(): void
     {
         $lead = $this->makeVinSolutionMappedLead();
@@ -72,6 +58,7 @@ final class StopResponseClockActionTest extends TestCase
 
         $stoppedAt = new StopResponseClockAction(
             lead: $lead,
+            answeredBy: 'Mia',
             client: $client,
             session: $this->vinSolutionSessionReturning(),
         )->execute();
@@ -105,6 +92,7 @@ final class StopResponseClockActionTest extends TestCase
 
         new StopResponseClockAction(
             lead: $this->makeVinSolutionMappedLead(contactId: null),
+            answeredBy: 'Mia',
             client: $client,
             session: $this->vinSolutionSessionReturning(),
         )->execute();
@@ -122,6 +110,7 @@ final class StopResponseClockActionTest extends TestCase
         try {
             new StopResponseClockAction(
                 lead: $lead,
+                answeredBy: 'Mia',
                 client: $client,
                 session: $this->vinSolutionSessionReturning(),
             )->execute();
@@ -142,6 +131,7 @@ final class StopResponseClockActionTest extends TestCase
 
         new StopResponseClockAction(
             lead: $this->makeVinSolutionMappedLead(withSession: false),
+            answeredBy: 'Mia',
             client: $client,
         )->execute();
     }

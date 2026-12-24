@@ -15,6 +15,7 @@ use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Notifications\Templates\EngagementNotification;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -66,17 +67,34 @@ final class LeadFirstAnswerTest extends TestCase
         );
     }
 
-    public function testWhoeverIsGoneOrAnotherAppsIsNotNamed(): void
+    public function testAnAgentDeletedSinceIsStillNamed(): void
     {
         $lead = $this->lead();
-        $deleted = $this->agent((int) $lead->apps_id, $lead);
-        $deleted->delete();
-        $otherApps = $this->agent((int) $lead->apps_id + 1, $lead);
+        $agent = $this->agent((int) $lead->apps_id, $lead);
+        $name = $agent->firstName();
+        $agent->delete();
 
-        $this->assertSame('The agent', new FirstAnswer(1)->answeredBy($lead));
-        $this->assertSame('The agent', new FirstAnswer(1, agentId: (int) $deleted->getId())->answeredBy($lead));
-        $this->assertSame('The agent', new FirstAnswer(1, agentId: (int) $otherApps->getId())->answeredBy($lead));
-        $this->assertSame('A team member', new FirstAnswer(1, userId: PHP_INT_MAX)->answeredBy($lead));
+        $this->assertSame($name, new FirstAnswer(1, agentId: (int) $agent->getId())->answeredBy($lead));
+    }
+
+    public function testAnUnknownAgentIsNamedAfterTheUserTheCompanysAiWritesAs(): void
+    {
+        $lead = $this->lead();
+        $otherApps = $this->agent((int) $lead->apps_id + 1, $lead);
+        $this->companySetting(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
+
+        $this->assertSame(auth()->user()->firstname, new FirstAnswer(1)->answeredBy($lead));
+        $this->assertSame(
+            auth()->user()->firstname,
+            new FirstAnswer(1, agentId: (int) $otherApps->getId())->answeredBy($lead)
+        );
+    }
+
+    public function testWithNobodyToNameTheDealerIsNamed(): void
+    {
+        $lead = $this->lead();
+
+        $this->assertSame($lead->company->name, new FirstAnswer(1, userId: PHP_INT_MAX)->answeredBy($lead));
     }
 
     public function testTheManagersAreNotToldOfAPersonsAnswer(): void

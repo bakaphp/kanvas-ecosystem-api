@@ -18,7 +18,7 @@ class StopResponseClockAction
 {
     public function __construct(
         protected Lead $lead,
-        protected string $answeredBy = 'The agent',
+        protected string $answeredBy,
         protected ?string $note = null,
         protected ?PhoneCallClient $client = null,
         protected ?SessionTokenService $session = null,

@@ -19,6 +19,7 @@ use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VoiceBridge\Enums\ConfigurationEnum as VoiceBridgeConfigurationEnum;
 use Kanvas\Connectors\VoiceBridge\Jobs\LeadVoiceFollowUpJob;
 use Kanvas\Guild\Leads\Actions\Communication\SendMessageToLeadAction;
+use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadsEnumsConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
 use Kanvas\Guild\Leads\Exceptions\LeadMissingContactException;
@@ -332,7 +333,7 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
                                 if ($shouldSendFirstMessageNow && $stopTheClockIteration === 0 && $stopTheClock) {
                                     $outBoundPhoneCallActivity = $this->leadExternalActivityDateIn(
                                         $lead,
-                                        $this->resolveOutreachAgent($params, $app)?->firstName() ?? 'Sally'
+                                        FirstAnswer::fromParams($params)->answeredBy($lead)
                                     );
                                     $stopTheClockIteration++;
                                 }

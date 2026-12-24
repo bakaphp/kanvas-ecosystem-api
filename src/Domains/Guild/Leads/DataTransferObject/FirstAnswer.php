@@ -66,22 +66,23 @@ final readonly class FirstAnswer
     }
 
     /**
-     * The name the dealer knows them by. Whoever is gone since is not named: a CRM still has its
-     * clock to stop.
+     * The name the dealer knows them by, also when they are gone since. An AI message that says no
+     * agent is named after the user the company's AI writes as, and the dealer's own name is the last
+     * resort: a CRM still has its clock to stop.
      */
     public function answeredBy(Lead $lead): string
     {
-        if ($this->isFromPerson()) {
-            $user = Users::query()->whereKey($this->userId)->notDeleted()->first();
+        $name = match (true) {
+            $this->isFromPerson() => Users::query()->find($this->userId)?->firstname,
+            $this->agentId !== null => Agent::withTrashed()->fromApp($lead->app)->find($this->agentId)?->firstName(),
+            default => null,
+        };
 
-            return Str::trimToNull($user?->firstname) ?? 'A team member';
+        if (! $this->isFromPerson()) {
+            $name = Str::trimToNull($name) ?? $lead->company->getAiAgentUser()?->firstname;
         }
 
-        $agent = $this->agentId !== null
-            ? Agent::query()->whereKey($this->agentId)->fromApp($lead->app)->notDeleted()->first()
-            : null;
-
-        return $agent?->firstName() ?? 'The agent';
+        return Str::trimToNull($name) ?? $lead->company->name;
     }
 
     /**
