@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Cart;
 
+use Illuminate\Support\Arr;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Enums\AppEnums;
@@ -56,7 +57,11 @@ class CartManagementMutation
             $existingAttributes = $currentItem['attributes'] ?? [];
 
             // Merge existing attributes with new ones (new ones take precedence)
-            $updateData['attributes'] = array_merge($existingAttributes, $request['attributes']);
+            $updateData['attributes'] = array_merge(
+                $existingAttributes,
+                // The currency came with the price; changing one without the other changes what is charged.
+                Arr::except((array) $request['attributes'], ['currency'])
+            );
         }
 
         $cart->update($request['variant_id'], $updateData);
