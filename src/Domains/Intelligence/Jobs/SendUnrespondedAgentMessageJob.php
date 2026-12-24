@@ -174,7 +174,10 @@ class SendUnrespondedAgentMessageJob implements ShouldQueue
 
         $lead = $this->message->entity(Lead::class);
 
-        if (! $lead instanceof Lead || ! $lead->isAiSupport()) {
+        // Muted is the only mode that drops the turn. A lead whose mode moved on while it waited
+        // (the lead type is full on during work hours and the wait crossed opening time, or a person
+        // switched it) still has an unanswered customer and an agent allowed to answer.
+        if (! $lead instanceof Lead || $lead->isAiMuted()) {
             return;
         }
 

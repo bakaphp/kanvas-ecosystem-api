@@ -16,8 +16,11 @@ use Kanvas\Intelligence\Agents\Traits\HandlesSupportModeDelayedResponseTrait;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
+use Kanvas\Intelligence\Workflows\LeadAgentFirstMessageOutreachActivity;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionClass;
 use ReflectionProperty;
 use Tests\Stubs\Intelligence\RecordingChannelReplyAction;
 use Tests\TestCase;
@@ -54,6 +57,102 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         Queue::assertNotPushed(SendUnrespondedAgentMessageJob::class);
 
         $app->set(ConfigurationEnum::SUPPORT_MODE_DELAYED_RESPONSE->value, true);
+    }
+
+    public function testAfterHoursTheAgentAnswersAtOnceWhenNobodyHasWritten(): void
+    {
+        Queue::fake();
+
+        [$app, , $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+            hours: null,
+            withHumanMessage: false
+        );
+
+        $result = $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+
+        $this->assertNull($result);
+        Queue::assertNotPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
+    public function testACompanyStaffedAtNightWaitsEvenWithNoSchedule(): void
+    {
+        Queue::fake();
+
+        [$app, $company, $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+            withHumanMessage: false
+        );
+        $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, true);
+        $company->del(CompanyConfigurationEnum::WORKING_HOURS->value);
+
+        try {
+            $result = $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+        } finally {
+            $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, false);
+        }
+
+        $this->assertArrayHasKey('delay_minutes', $result);
+        Queue::assertPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
+    public function testACompanyStaffedAtNightKeepsTheWaitAfterHours(): void
+    {
+        Queue::fake();
+
+        [$app, $company, $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+            hours: null,
+            withHumanMessage: false
+        );
+        $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, true);
+        $company->set(CompanyConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES->value, 15);
+
+        try {
+            $result = $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+        } finally {
+            $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, false);
+            $company->del(CompanyConfigurationEnum::UN_RESPONDED_SALESPERSON_MESSAGES->value);
+        }
+
+        $this->assertSame(15, $result['delay_minutes'] ?? null);
+        Queue::assertPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
+    #[DataProvider('legacyFirstMessages')]
+    public function testTheLegacyFirstMessageKeepsTheSameWait(
+        ?string $hours,
+        IntelligenceModeEnum $mode,
+        bool $holdsAfterHours,
+        bool $sendsNow
+    ): void {
+        [, $company, $lead] = $this->setUpSupportModeScenario(hours: $hours, withHumanMessage: false);
+        $lead->set('ai_mode', $mode->value);
+        $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, $holdsAfterHours);
+
+        $activity = new ReflectionClass(LeadAgentFirstMessageOutreachActivity::class);
+
+        try {
+            $result = $activity->getMethod('shouldSendFirstMessageNow')->invoke(
+                $activity->newInstanceWithoutConstructor(),
+                $lead
+            );
+        } finally {
+            $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, false);
+        }
+
+        $this->assertSame($sendsNow, $result);
+    }
+
+    public static function legacyFirstMessages(): array
+    {
+        $open = '00:00 - 23:59';
+
+        return [
+            'support, open' => [$open, IntelligenceModeEnum::SUPPORT, false, false],
+            'support, closed' => [null, IntelligenceModeEnum::SUPPORT, false, true],
+            'support, closed, night staff' => [null, IntelligenceModeEnum::SUPPORT, true, false],
+            'full on, open' => [$open, IntelligenceModeEnum::FULL_ON, false, true],
+            'full on, closed, night staff' => [null, IntelligenceModeEnum::FULL_ON, true, true],
+            'off, closed' => [null, IntelligenceModeEnum::IDLE, false, false],
+        ];
     }
 
     /**
@@ -125,6 +224,48 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         $this->assertSame(1, RecordingChannelReplyAction::$runs, 'A replayed turn must not reply again');
     }
 
+    public function testADelayedTurnStillAnswersWhenTheLeadLeftSupportModeWhileItWaited(): void
+    {
+        Queue::fake();
+        RecordingChannelReplyAction::reset();
+
+        [$app, , $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario();
+        $message->addEntity($lead);
+        $token = $this->dispatchAndGetToken($lead, $channel, $message, $app, $agent);
+
+        $lead->set('ai_mode', IntelligenceModeEnum::FULL_ON->value);
+        $this->runDelayedJob($channel, $message, $agent, $app, $token);
+
+        $this->assertSame(1, RecordingChannelReplyAction::$runs, 'The customer is still waiting for an answer');
+    }
+
+    public function testADelayedTurnIsDroppedWhenTheLeadWasMutedWhileItWaited(): void
+    {
+        Queue::fake();
+        RecordingChannelReplyAction::reset();
+
+        [$app, , $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario();
+        $message->addEntity($lead);
+        $token = $this->dispatchAndGetToken($lead, $channel, $message, $app, $agent);
+
+        $lead->set('ai_mode', IntelligenceModeEnum::IDLE->value);
+        $this->runDelayedJob($channel, $message, $agent, $app, $token);
+
+        $this->assertSame(0, RecordingChannelReplyAction::$runs, 'A muted lead is not answered');
+    }
+
+    private function dispatchAndGetToken(
+        Lead $lead,
+        Channel $channel,
+        Message $message,
+        Apps $app,
+        Agent $agent
+    ): string {
+        $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+
+        return (string) Cache::get(SendUnrespondedAgentMessageJob::cacheKey($channel->getId()));
+    }
+
     private function runDelayedJob(
         Channel $channel,
         Message $message,
@@ -176,8 +317,13 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         };
     }
 
-    private function setUpSupportModeScenario(): array
-    {
+    /**
+     * @param string|null $hours every day's hours; null closes the company all week
+     */
+    private function setUpSupportModeScenario(
+        ?string $hours = '00:00 - 23:59',
+        bool $withHumanMessage = true
+    ): array {
         $app = app(Apps::class);
         $user = auth()->user();
         /** @var Companies $company */
@@ -197,7 +343,7 @@ class SupportModeDelayedResponseToggleTest extends TestCase
                     'Saturday',
                     'Sunday',
                 ],
-                '00:00 - 23:59'
+                $hours
             )
         );
 
@@ -221,16 +367,18 @@ class SupportModeDelayedResponseToggleTest extends TestCase
             ]
         );
 
-        $humanMessage = Message::factory()
-            ->withAppId($app->getId())
-            ->withCompanyId($company->getId())
-            ->create([
-                'message' => [
-                    'content' => 'Let me check that for you',
-                    'from_human' => true,
-                ],
-            ]);
-        $channel->addMessage($humanMessage);
+        if ($withHumanMessage) {
+            $humanMessage = Message::factory()
+                ->withAppId($app->getId())
+                ->withCompanyId($company->getId())
+                ->create([
+                    'message' => [
+                        'content' => 'Let me check that for you',
+                        'from_human' => true,
+                    ],
+                ]);
+            $channel->addMessage($humanMessage);
+        }
 
         $inbound = Message::factory()
             ->withAppId($app->getId())
