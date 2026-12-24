@@ -273,7 +273,12 @@ final class ApplyDoNotContactActionTest extends TestCase
         $email = $this->seedContact($people, ContactTypeEnum::EMAIL, 'open8095550113@example.com');
         $lead = $this->seedLead($people);
 
-        $outcome = $this->receive($people, $lead, 'STOP', '+18095550113');
+        $outcome = $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550113'
+        );
 
         $this->assertTrue($outcome->applied);
         $this->assertTrue($outcome->shouldHaltAgentTurn());
@@ -324,8 +329,18 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550125');
         $lead = $this->seedLead($people);
 
-        $this->receive($people, $lead, 'STOP', '+18095550125');
-        $second = $this->receive($people, $lead, 'STOP', '+18095550125');
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550125'
+        );
+        $second = $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550125'
+        );
 
         $this->assertTrue($second->alreadyOptedOut);
         $this->assertFalse($second->applied, 'a repeat must not send a second acknowledgement.');
@@ -341,7 +356,12 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550126');
         $lead = $this->seedLead($people);
 
-        $this->receive($people, $lead, 'STOP', '+18095550127');
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550127'
+        );
 
         $this->assertTrue((bool) $people->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
         $this->assertSame(0, $people->contacts()->where('is_opt_out', 0)->count());
@@ -355,9 +375,19 @@ final class ApplyDoNotContactActionTest extends TestCase
         $email->opOut();
         $lead = $this->seedLead($people);
 
-        $this->receive($people, $lead, 'STOP', '+18095550128');
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550128'
+        );
         $lead->set(ConsentConfigurationEnum::CONFIRMATION_SENT_AT->value, 'sent');
-        $outcome = $this->receive($people, $lead, 'START', '+18095550128');
+        $outcome = $this->receive(
+            $people,
+            $lead,
+            'START',
+            '+18095550128'
+        );
 
         $this->assertTrue($outcome->applied);
         $this->assertFalse($phone->refresh()->isOptedOut());
@@ -371,7 +401,12 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550130');
         $lead = $this->seedLead($people);
 
-        $this->receive($people, $lead, 'STOP', '+18095550130');
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550130'
+        );
 
         $result = new SendMessageToLeadAction($lead->refresh())->execute(
             LeadCommunicationChannelEnum::VOICE->value,
@@ -383,6 +418,23 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->assertSame('18095550131', $people->phoneToCall(), 'their other number is still open.');
     }
 
+    /** A new lead can add the stopped number again under the other phone type, as an open row. */
+    public function test_a_stopped_number_saved_again_as_an_open_row_is_not_dialed(): void
+    {
+        $people = $this->seedPeople();
+        $this->seedContact($people, ContactTypeEnum::CELLPHONE, '+18095550132');
+
+        $this->receive(
+            $people,
+            $this->seedLead($people),
+            'STOP',
+            '+18095550132'
+        );
+        $this->seedContact($people, ContactTypeEnum::PHONE, '8095550132');
+
+        $this->assertNull($people->phoneToCall());
+    }
+
     public function test_first_outreach_skips_the_channel_they_stopped(): void
     {
         $people = $this->seedPeople();
@@ -390,7 +442,12 @@ final class ApplyDoNotContactActionTest extends TestCase
         $this->seedContact($people, ContactTypeEnum::EMAIL, 'reachable@example.com');
         $lead = $this->seedLead($people);
 
-        $this->receive($people, $lead, 'STOP', '+18095550129');
+        $this->receive(
+            $people,
+            $lead,
+            'STOP',
+            '+18095550129'
+        );
 
         $channels = new ResolveLeadChannelPreferencesAction($lead->refresh())->execute();
 

@@ -89,6 +89,23 @@ final class PeopleOptOutSyncTest extends TestCase
         );
     }
 
+    public function test_a_number_listed_twice_in_the_crm_is_opted_out_when_either_entry_is(): void
+    {
+        $contact = $this->vinContact(false, [
+            $this->smsPreference(self::PHONE, 'OptIn'),
+            $this->smsPreference('+1' . self::PHONE, SmsSubscriberStatusEnum::OPTED_OUT->value),
+        ]);
+
+        $this->assertTrue($contact->hasOptedOutOfTexts(self::PHONE));
+
+        $contact->optOutOfTexts(self::PHONE);
+
+        $this->assertSame(
+            [SmsSubscriberStatusEnum::OPTED_OUT->value, SmsSubscriberStatusEnum::OPTED_OUT->value],
+            array_column($contact->buildUpdatePayload(1, 2)['SmsPreferences'], 'SubscriberStatus')
+        );
+    }
+
     public function test_a_push_with_nothing_new_to_opt_out_sends_no_text_preferences(): void
     {
         $people = $this->seedPeople();
@@ -161,7 +178,9 @@ final class PeopleOptOutSyncTest extends TestCase
                 'Emails' => [['EmailAddress' => self::EMAIL, 'EmailType' => 'Primary']],
                 'Phones' => [
                     ['Number' => self::PHONE, 'PhoneType' => 'Cell', 'PhoneId' => 1],
-                    ...($smsPreferences === [] ? [] : [['Number' => self::OTHER_PHONE, 'PhoneType' => 'Cell', 'PhoneId' => 2]]),
+                    ...($smsPreferences === [] ? [] : [
+                        ['Number' => self::OTHER_PHONE, 'PhoneType' => 'Cell', 'PhoneId' => 2],
+                    ]),
                 ],
             ],
             'SmsPreferences' => $smsPreferences,

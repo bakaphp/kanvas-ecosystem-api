@@ -66,8 +66,12 @@ class PeopleManagementMutation
         return $createPeople->execute();
     }
 
-    protected function getPeopleById(int $id, UserInterface $user, AppInterface $app, CompanyInterface $company): ModelsPeople
-    {
+    protected function getPeopleById(
+        int $id,
+        UserInterface $user,
+        AppInterface $app,
+        CompanyInterface $company
+    ): ModelsPeople {
         if (! $user->isAppOwner()) {
             return ModelsPeople::getByIdFromCompanyApp($id, $company, $app);
         }
@@ -221,11 +225,8 @@ class PeopleManagementMutation
             )->execute();
         }
 
-        // One row still opted out keeps the address blocked, so every row holding it reopens.
         if ($isOptingIn) {
-            $people->contactsMatching((string) $contact->value, $contact->typesOfSameKind())
-                ->filter(fn (ModelsContact $row): bool => $row->isOptedOut())
-                ->each(fn (ModelsContact $row): bool => $row->optIn());
+            $people->optInAddress((string) $contact->value, $contact->typesOfSameKind());
         }
 
         $people->fireWorkflow(

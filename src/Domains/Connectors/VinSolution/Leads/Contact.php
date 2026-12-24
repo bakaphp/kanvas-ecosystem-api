@@ -144,48 +144,35 @@ class Contact
 
     public function hasOptedOutOfTexts(string $number): bool
     {
-        $index = $this->smsPreferenceIndex($number);
+        foreach ($this->smsPreferenceKeys($number) as $key) {
+            if ($this->isSmsOptedOut($key)) {
+                return true;
+            }
+        }
 
-        return $index !== null
-            && ($this->smsPreferences[$index]['SubscriberStatus'] ?? null) === SmsSubscriberStatusEnum::OPTED_OUT->value;
+        return false;
     }
 
     public function optOutOfTexts(string $number): void
     {
-        if ($this->hasOptedOutOfTexts($number)) {
-            return;
-        }
+        $keys = $this->smsPreferenceKeys($number);
 
-        $index = $this->smsPreferenceIndex($number);
-
-        if ($index === null) {
-            $index = count($this->smsPreferences);
-            $this->smsPreferences[$index] = [
+        if ($keys === []) {
+            $keys = [count($this->smsPreferences)];
+            $this->smsPreferences[] = [
                 'PhoneNumber' => self::normalizePhone($number),
                 'PhoneType' => 'Cell',
             ];
         }
 
-        $this->smsPreferences[$index]['SubscriberStatus'] = SmsSubscriberStatusEnum::OPTED_OUT->value;
-        $this->smsPreferencesChanged = true;
-    }
-
-    private function smsPreferenceIndex(string $number): ?int
-    {
-        $normalized = self::normalizePhone($number);
-
-        foreach ($this->smsPreferences as $index => $preference) {
-            if (self::normalizePhone((string) ($preference['PhoneNumber'] ?? '')) === $normalized) {
-                return $index;
+        foreach ($keys as $key) {
+            if ($this->isSmsOptedOut($key)) {
+                continue;
             }
+
+            $this->smsPreferences[$key]['SubscriberStatus'] = SmsSubscriberStatusEnum::OPTED_OUT->value;
+            $this->smsPreferencesChanged = true;
         }
-
-        return null;
-    }
-
-    private static function normalizePhone(string $number): string
-    {
-        return CustomerContact::normalizeValue($number, ContactTypeEnum::CELLPHONE->value);
     }
 
     public function buildUpdatePayload(int $dealerId, int $userId): array
@@ -287,5 +274,31 @@ class Contact
         }
 
         return $changed;
+    }
+
+    private function isSmsOptedOut(int $key): bool
+    {
+        return ($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === SmsSubscriberStatusEnum::OPTED_OUT->value;
+    }
+
+    /**
+     * The preferences are per phone entry, so one number can have more than one.
+     *
+     * @return list<int>
+     */
+    private function smsPreferenceKeys(string $number): array
+    {
+        $normalized = self::normalizePhone($number);
+
+        return array_keys(array_filter(
+            $this->smsPreferences,
+            fn (array $preference): bool => $normalized
+                === self::normalizePhone((string) ($preference['PhoneNumber'] ?? ''))
+        ));
+    }
+
+    private static function normalizePhone(string $number): string
+    {
+        return CustomerContact::normalizeValue($number, ContactTypeEnum::CELLPHONE->value);
     }
 }

@@ -110,10 +110,9 @@ final class RevokeDoNotContactAction
 
     private function optInSourceContact(): int
     {
-        return $this->people
-            ->contactsMatching((string) $this->contactValue, Contact::typesForChannel($this->sourceChannel))
-            ->filter(fn (Contact $contact): bool => $contact->isOptedOut())
-            ->each(fn (Contact $contact): bool => $contact->optIn())
-            ->count();
+        return $this->people->optInAddress(
+            (string) $this->contactValue,
+            Contact::typesForChannel($this->sourceChannel)
+        );
     }
 }

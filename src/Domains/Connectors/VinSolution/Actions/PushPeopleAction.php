@@ -106,14 +106,12 @@ class PushPeopleAction
                     $contact->id
                 );
 
-                // Update again if contact information is empty, or to send the text opt-outs, which a create
-                // does not take
+                // A create does not take text opt-outs, so those need an update too.
                 if (empty($contact->information) || $this->phonesOptedOut($this->people)->isNotEmpty()) {
                     $contact = $this->updateContact(
                         $contactEmail,
                         $contactPhone,
                         $contactAddress,
-                        (int) $this->people->get($contactId),
                         $this->people,
                         $hasEmailOptOut
                     );
@@ -124,7 +122,6 @@ class PushPeopleAction
                     $contactEmail,
                     $contactPhone,
                     $contactAddress,
-                    (int) $this->people->get($contactId),
                     $this->people,
                     $hasEmailOptOut
                 );
@@ -339,7 +336,6 @@ class PushPeopleAction
         array $emails,
         array $phone,
         array $address,
-        int $contactId,
         People $people,
         bool $hasEmailOptOut = false
     ): Contact {

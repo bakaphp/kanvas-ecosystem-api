@@ -336,11 +336,26 @@ class People extends BaseModel implements ExposesTemplateData
     }
 
     /**
-     * The number a voice call dials: a cellphone first, never one they opted out.
+     * Cellphones first. One opted-out row closes its number on every row, as in
+     * ConsentGuard::isDestinationOptedOut().
+     *
+     * @return Collection<int, Contact>
      */
+    public function getCallablePhones(): Collection
+    {
+        $phones = $this->getAllPhones();
+        $numberOf = fn (Contact $contact): string => Contact::normalizeValue(
+            (string) $contact->value,
+            (int) $contact->contacts_types_id
+        );
+        $optedOut = $phones->filter(fn (Contact $contact): bool => $contact->isOptedOut())->map($numberOf)->all();
+
+        return $phones->reject(fn (Contact $contact): bool => in_array($numberOf($contact), $optedOut, true));
+    }
+
     public function phoneToCall(): ?string
     {
-        return $this->getAllPhones()->first(fn (Contact $contact): bool => ! $contact->isOptedOut())?->value;
+        return $this->getCallablePhones()->first()?->value;
     }
 
     /**
@@ -613,6 +628,20 @@ class People extends BaseModel implements ExposesTemplateData
                 $contact->is_opt_out = (int) $optOut;
                 $contact->saveOrFail();
             })
+            ->count();
+    }
+
+    /**
+     * Reopens every row holding the address, since one still opted out keeps it blocked.
+     *
+     * @param list<int> $types see contactsMatching()
+     * @return int the contacts that changed
+     */
+    public function optInAddress(string $value, array $types): int
+    {
+        return $this->contactsMatching($value, $types)
+            ->filter(fn (Contact $contact): bool => $contact->isOptedOut())
+            ->each(fn (Contact $contact): bool => $contact->optIn())
             ->count();
     }
 

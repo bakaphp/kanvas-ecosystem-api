@@ -72,8 +72,8 @@ it carries no flag. Every guard therefore checks both.
 | `SendEmailTool` / `SendSmsTool` / `SendPersonEmailTool` | agent-initiated sends |
 
 These read the person-wide flag. A sender that picks an address itself must also skip opted-out
-contacts (`ResolveLeadChannelPreferencesAction`, `RequestCallAction::callableNumber()`,
-`People::phoneToCall()`), because a STOP does not set that flag.
+contacts (`ResolveLeadChannelPreferencesAction`; a call takes its number from
+`People::getCallablePhones()` or `phoneToCall()`), because a STOP does not set that flag.
 
 The single `execute()`-level guard is deliberate: a per-channel `if` in each send method is how one
 channel ends up forgotten. The per-address check has the same shape for the same reason: SMS and
@@ -129,6 +129,9 @@ defaults to **true** for that reason. Sending zero acknowledgements is legal; se
 **Re-subscribe is narrow on purpose.** `RevokeDoNotContactAction` opts back in only the address the
 START came from. A blanket opt-in would clear opt-outs the person never revoked here — a hard bounce,
 a DMS-pushed `doNotEmail` — and reopen channels they never asked to reopen.
+
+**A CRM pull sends `is_opt_out` as null, never 0, when the CRM flags nothing.** Null keeps what is stored;
+a 0 overwrites it and reopens an address the customer stopped here.
 
 **The acknowledgement goes to the address that stopped.** Left to pick, the send takes the best contact
 still open, which is one they did not stop. Pass the sender to `SendOptOutConfirmationAction`.
