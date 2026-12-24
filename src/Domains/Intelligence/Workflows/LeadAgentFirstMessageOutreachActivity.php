@@ -422,29 +422,19 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
             return false;
         }
 
-        try {
-            $isWithinWorkingHours = $lead->company->isWithinWorkingHours(now());
-        } catch (InvalidArgumentException $e) {
-            $isWithinWorkingHours = false;
+        if (! $lead->isAiSupport()) {
+            return true;
         }
 
-        if (! $isWithinWorkingHours) {
-            return true;
-        } elseif ($lead->isAiSupport()) {
+        if (new LeadConfigurationService()->holdsSupportModeAfterHours($lead)) {
             return false;
-        } else {
+        }
+
+        try {
+            return ! $lead->company->isWithinWorkingHours(now());
+        } catch (InvalidArgumentException) {
             return true;
         }
-        // $company = $lead->company;
-
-        // // If company does NOT enforce the rule "send only during off-hours",
-        // // we can always send.
-        // if (! $company->get(EnumsConfigurationEnum::FIRST_MESSAGE_ONLY_DURING_OFF_BUSINESS_HOURS->value, false)) {
-        //     return true;
-        // }
-
-        // // Rule *is enabled*: allow only outside business hours.
-        // return ! $company->isWithinWorkingHours(now());
     }
 
     private function getLeadCreatedAt(Lead $lead): ?string

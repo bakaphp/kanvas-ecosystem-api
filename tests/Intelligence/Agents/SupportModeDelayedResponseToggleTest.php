@@ -16,8 +16,11 @@ use Kanvas\Intelligence\Agents\Traits\HandlesSupportModeDelayedResponseTrait;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Jobs\SendUnrespondedAgentMessageJob;
+use Kanvas\Intelligence\Workflows\LeadAgentFirstMessageOutreachActivity;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Models\Message;
+use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionClass;
 use ReflectionProperty;
 use Tests\Stubs\Intelligence\RecordingChannelReplyAction;
 use Tests\TestCase;
@@ -60,7 +63,7 @@ class SupportModeDelayedResponseToggleTest extends TestCase
     {
         Queue::fake();
 
-        [$app, $company, $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+        [$app, , $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
             hours: null,
             withHumanMessage: false
         );
@@ -69,6 +72,26 @@ class SupportModeDelayedResponseToggleTest extends TestCase
 
         $this->assertNull($result);
         Queue::assertNotPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
+    public function testACompanyStaffedAtNightWaitsEvenWithNoSchedule(): void
+    {
+        Queue::fake();
+
+        [$app, $company, $lead, $channel, $message, $agent] = $this->setUpSupportModeScenario(
+            withHumanMessage: false
+        );
+        $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, true);
+        $company->del(CompanyConfigurationEnum::WORKING_HOURS->value);
+
+        try {
+            $result = $this->handler()->handle($lead, $channel, $message, $app, (int) $agent->getId());
+        } finally {
+            $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, false);
+        }
+
+        $this->assertArrayHasKey('delay_minutes', $result);
+        Queue::assertPushed(SendUnrespondedAgentMessageJob::class);
     }
 
     public function testACompanyStaffedAtNightKeepsTheWaitAfterHours(): void
@@ -91,6 +114,45 @@ class SupportModeDelayedResponseToggleTest extends TestCase
 
         $this->assertSame(15, $result['delay_minutes'] ?? null);
         Queue::assertPushed(SendUnrespondedAgentMessageJob::class);
+    }
+
+    #[DataProvider('legacyFirstMessages')]
+    public function testTheLegacyFirstMessageKeepsTheSameWait(
+        ?string $hours,
+        IntelligenceModeEnum $mode,
+        bool $holdsAfterHours,
+        bool $sendsNow
+    ): void {
+        [, $company, $lead] = $this->setUpSupportModeScenario(hours: $hours, withHumanMessage: false);
+        $lead->set('ai_mode', $mode->value);
+        $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, $holdsAfterHours);
+
+        $activity = new ReflectionClass(LeadAgentFirstMessageOutreachActivity::class);
+
+        try {
+            $result = $activity->getMethod('shouldSendFirstMessageNow')->invoke(
+                $activity->newInstanceWithoutConstructor(),
+                $lead
+            );
+        } finally {
+            $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, false);
+        }
+
+        $this->assertSame($sendsNow, $result);
+    }
+
+    public static function legacyFirstMessages(): array
+    {
+        $open = '00:00 - 23:59';
+
+        return [
+            'support, open' => [$open, IntelligenceModeEnum::SUPPORT, false, false],
+            'support, closed' => [null, IntelligenceModeEnum::SUPPORT, false, true],
+            'support, closed, night staff' => [null, IntelligenceModeEnum::SUPPORT, true, false],
+            'full on, open' => [$open, IntelligenceModeEnum::FULL_ON, false, true],
+            'full on, closed, night staff' => [null, IntelligenceModeEnum::FULL_ON, true, true],
+            'off, closed' => [null, IntelligenceModeEnum::IDLE, false, false],
+        ];
     }
 
     /**

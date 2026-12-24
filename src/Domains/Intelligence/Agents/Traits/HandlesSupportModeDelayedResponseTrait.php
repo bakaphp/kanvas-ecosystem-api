@@ -37,14 +37,11 @@ trait HandlesSupportModeDelayedResponseTrait
             return null;
         }
 
-        $isWithinWorkingHours = $lead->company->isWithinWorkingHours(now());
-        $hasHumanMessage = $channel->messages()
-            ->where('message->from_human', true)
-            ->exists();
+        $waitsForPerson = new LeadConfigurationService()->holdsSupportModeAfterHours($lead)
+            || $lead->company->isWithinWorkingHours(now())
+            || $channel->messages()->where('message->from_human', true)->exists();
 
-        $holdsAfterHours = new LeadConfigurationService()->holdsSupportModeAfterHours($lead);
-
-        if (! $isWithinWorkingHours && ! $hasHumanMessage && ! $holdsAfterHours) {
+        if (! $waitsForPerson) {
             return null;
         }
 
