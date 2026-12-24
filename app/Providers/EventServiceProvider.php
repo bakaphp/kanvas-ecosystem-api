@@ -13,6 +13,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Models\PeopleEmploymentHistory;
 use Kanvas\Guild\Customers\Observers\PeopleEmploymentHistoryObserver;
 use Kanvas\Guild\Customers\Observers\PeopleObserver;
+use Kanvas\Guild\Leads\Handoffs\Listeners\RecordHandoffNeedEvaluationListener;
 use Kanvas\Guild\Leads\Listeners\QueueVariantInterestReindexListener;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Observers\LeadObserver;
@@ -37,6 +38,8 @@ use Kanvas\Inventory\Variants\Events\VariantSearchDocumentChanged;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
 use Kanvas\Inventory\Warehouses\Models\Warehouses;
 use Kanvas\Inventory\Warehouses\Observers\WarehouseObserver;
+use Kanvas\NervousSystem\Ledger\Events\LedgerEventAppended;
+use Kanvas\NervousSystem\Ledger\Listeners\WakeAgentOnLedgerEventListener;
 use Kanvas\NervousSystem\Plan\Events\PlanBroadcast;
 use Kanvas\NervousSystem\Plan\Listeners\NotifyPlanCreatorOfAgentProgressListener;
 use Kanvas\NervousSystem\Plan\Listeners\PushPlanChangeToKanbanListener;
@@ -70,6 +73,10 @@ class EventServiceProvider extends ServiceProvider
     protected $listen = [
         PushNotificationsEvent::class => [
             NotificationsListener::class,
+        ],
+        LedgerEventAppended::class => [
+            WakeAgentOnLedgerEventListener::class,
+            RecordHandoffNeedEvaluationListener::class,
         ],
         PlanBroadcast::class => [
             WakeAgentOnPlanChangeListener::class,

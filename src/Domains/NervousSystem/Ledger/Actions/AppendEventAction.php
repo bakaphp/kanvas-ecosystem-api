@@ -11,6 +11,7 @@ use Kanvas\Intelligence\Knowledge\Events\KnowledgeIndexRequested;
 use Kanvas\Intelligence\Knowledge\Sources\LedgerKnowledgeSource;
 use Kanvas\NervousSystem\Ledger\DataTransferObject\Event as EventData;
 use Kanvas\NervousSystem\Ledger\Enums\LedgerConfigurationEnum;
+use Kanvas\NervousSystem\Ledger\Events\LedgerEventAppended;
 use Kanvas\NervousSystem\Ledger\Events\LedgerEventBroadcast;
 use Kanvas\NervousSystem\Ledger\Models\Event;
 use Throwable;
@@ -44,10 +45,28 @@ class AppendEventAction
         $event->occurred_at = $this->data->occurredAt ?? Carbon::now();
         $event->saveOrFail();
 
+        $this->announce($event);
         $this->maybeBroadcast($event);
         $this->maybeIndexMemory($event);
 
         return $event;
+    }
+
+    /**
+     * Tells the backend the row exists, whatever the app's broadcast settings say. Reported and
+     * swallowed like the broadcast: a listener that fails must not undo or block the ledger write.
+     */
+    protected function announce(Event $event): void
+    {
+        try {
+            if ($this->data->app instanceof Apps) {
+                $event->setRelation('app', $this->data->app);
+            }
+
+            LedgerEventAppended::dispatch($event);
+        } catch (Throwable $e) {
+            report($e);
+        }
     }
 
     /**

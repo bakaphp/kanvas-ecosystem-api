@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Helpers\ChatHelper;
 use Kanvas\Intelligence\Agents\Models\Agent as AgentRecord;
+use Kanvas\Intelligence\Agents\Neuron\Contracts\AnswersAsTool;
 use Kanvas\Intelligence\Agents\Neuron\Factories\NeuronAgentFactory;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Users\Models\Users;
@@ -27,6 +28,9 @@ use Override;
  */
 class DynamicSubAgentTool extends Tool
 {
+    private const int MAX_RUNS = 3;
+    private const int MAX_RUNS_ANSWERING_AS_TOOL = 10;
+
     public function __construct(
         private readonly AgentRecord $agentRecord,
         private readonly ?Model $entity,
@@ -40,7 +44,12 @@ class DynamicSubAgentTool extends Tool
             ?? $this->agentRecord->description
             ?? $this->agentRecord->name;
 
-        $this->setMaxRuns(3);
+        // A classifier is asked once per item (every note of a turn), a specialist once or twice per task.
+        $this->setMaxRuns(
+            is_a((string) $this->agentRecord->type?->handler, AnswersAsTool::class, true)
+                ? self::MAX_RUNS_ANSWERING_AS_TOOL
+                : self::MAX_RUNS
+        );
     }
 
     #[Override]
@@ -73,6 +82,10 @@ class DynamicSubAgentTool extends Tool
 
         $agent->setSession($this->session);
         $agent->setCurrentLead($this->currentLead);
+
+        if ($agent instanceof AnswersAsTool) {
+            return $agent->answerAsTool($request);
+        }
 
         $message = $agent->chat(new UserMessage($request))->getMessage();
 

@@ -57,6 +57,14 @@ class HandOffLeadTool implements KanvasToolInterface
                 $params['conversation_summary'] = $conversationSummary;
             }
 
+            foreach (['need', 'urgency', 'due_at'] as $optional) {
+                $value = trim((string) $request->string($optional));
+
+                if ($value !== '') {
+                    $params[$optional] = $value;
+                }
+            }
+
             $result = new HandOffAction(
                 lead: $lead,
                 app: $this->app,
@@ -92,6 +100,21 @@ class HandOffLeadTool implements KanvasToolInterface
             'conversation_summary' => $schema
                 ->string()
                 ->description('Optional concise context to pass to the handoff recipient.'),
+            'need' => $schema
+                ->string()
+                ->description('What the customer needs a person for, named as the agent instructions name it.'),
+            'urgency' => $schema
+                ->string()
+                ->description(
+                    'urgent, normal (the default), or specific_timing when the customer agreed to be '
+                    . 'contacted at a set date and time; then send that time in due_at.'
+                ),
+            'due_at' => $schema
+                ->string()
+                ->description(
+                    'Only with urgency specific_timing: the agreed date and time in ISO 8601 with its UTC '
+                    . 'offset, e.g. 2026-01-15T09:00:00-06:00.'
+                ),
             'resend' => $schema
                 ->boolean()
                 ->description(

@@ -727,6 +727,8 @@ class FollowUpLeadActionTest extends TestCase
             ->latest('id')
             ->first();
         $this->assertNotNull($event);
+        $this->assertTrue($event->payload['message_sent']);
+        $this->assertNotNull($event->payload['message_id']);
     }
 
     // The test company has no Twilio sender route, which SendMessageToLeadAction reports as
@@ -764,6 +766,8 @@ class FollowUpLeadActionTest extends TestCase
         $this->assertSame('send_failed', $event->payload['reason']);
         $this->assertSame('sms', $event->payload['channel']);
         $this->assertStringContainsString('no number connected', $event->payload['error']);
+        $this->assertNotNull($event->payload['message_id']);
+        $this->assertArrayHasKey('follow_up_count', $event->payload);
     }
 
     public function testSmsFollowUpOmitsOptOutNoticeWhenTheSmsChannelAlreadyHasAnOutbound(): void

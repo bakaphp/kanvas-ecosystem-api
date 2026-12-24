@@ -984,6 +984,9 @@ final class FollowUpLeadAction
             $this->lead->emitLedgerEvent('lead.follow_up.send_failed', EventStatusEnum::ERROR, [
                 'stage_id' => $this->lead->pipeline_stage_id,
                 'channel' => $channelType,
+                'message_id' => $message->getId(),
+                'follow_up_count' => $this->lead->getFollowUpStateCount(),
+                'by_agent_id' => $this->agent->getId(),
                 'reason' => FollowUpFailureReasonEnum::SEND_FAILED->value,
                 'error' => mb_substr((string) ($providerResponse['error'] ?? ''), 0, 500),
             ]);
@@ -1066,6 +1069,10 @@ final class FollowUpLeadAction
         $this->lead->emitLedgerEvent('lead.follow_up.sent', payload: [
             'stage_id' => $this->lead->pipeline_stage_id,
             'channels' => $sent['channels'] ?? [$primary->channelType],
+            // A touch that only moved the stage is recorded as sent too: these two say which it was.
+            'message_sent' => $sent !== null,
+            'message_id' => $sent !== null ? $sent['message']->getId() : null,
+            'all_channels_succeeded' => $sent['all_succeeded'] ?? null,
             'template' => $templateName,
             'meta_template' => $metaTemplate,
             'follow_up_count' => $this->lead->getFollowUpStateCount(),
