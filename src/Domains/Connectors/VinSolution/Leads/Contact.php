@@ -8,7 +8,10 @@ use Illuminate\Support\Str;
 use Kanvas\Connectors\VinSolution\Client;
 use Kanvas\Connectors\VinSolution\Dealers\Dealer;
 use Kanvas\Connectors\VinSolution\Dealers\User;
+use Kanvas\Connectors\VinSolution\Enums\SmsSubscriberStatusEnum;
 use Kanvas\Connectors\VinSolution\Exceptions\ContactNotFoundException;
+use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Customers\Models\Contact as CustomerContact;
 
 class Contact
 {
@@ -23,6 +26,7 @@ class Contact
     public array $personalInformation = [];
     public array $licenseData = [];
     public array $addresses = [];
+    private bool $smsPreferencesChanged = false;
 
     /**
      * Initialize.
@@ -45,8 +49,12 @@ class Contact
     /**
      * Get all the leads for the given dealer.
      */
-    public static function getAll(Dealer $dealer, User $user, string $search, array $params = []): array
-    {
+    public static function getAll(
+        Dealer $dealer,
+        User $user,
+        string $search,
+        array $params = []
+    ): array {
         $client = new Client($dealer->id, $user->id);
         $client->useDigitalShowRoomKey();
 
@@ -134,6 +142,39 @@ class Contact
         return new self($data);
     }
 
+    public function hasOptedOutOfTexts(string $number): bool
+    {
+        foreach ($this->smsPreferenceKeys($number) as $key) {
+            if ($this->isSmsOptedOut($key)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function optOutOfTexts(string $number): void
+    {
+        $keys = $this->smsPreferenceKeys($number);
+
+        if ($keys === []) {
+            $keys = [count($this->smsPreferences)];
+            $this->smsPreferences[] = [
+                'PhoneNumber' => self::normalizePhone($number),
+                'PhoneType' => 'Cell',
+            ];
+        }
+
+        foreach ($keys as $key) {
+            if ($this->isSmsOptedOut($key)) {
+                continue;
+            }
+
+            $this->smsPreferences[$key]['SubscriberStatus'] = SmsSubscriberStatusEnum::OPTED_OUT->value;
+            $this->smsPreferencesChanged = true;
+        }
+    }
+
     public function buildUpdatePayload(int $dealerId, int $userId): array
     {
         $data = [];
@@ -182,6 +223,11 @@ class Contact
             $data['PersonalInformation'] = $this->personalInformation;
         }
 
+        // The whole list, so no other number's preference is dropped from the contact.
+        if ($this->smsPreferencesChanged) {
+            $data['SmsPreferences'] = $this->smsPreferences;
+        }
+
         if (! empty($this->addresses)) {
             $cleanedAddresses = [];
             foreach ($this->addresses as $key => $address) {
@@ -228,5 +274,31 @@ class Contact
         }
 
         return $changed;
+    }
+
+    private function isSmsOptedOut(int $key): bool
+    {
+        return ($this->smsPreferences[$key]['SubscriberStatus'] ?? null) === SmsSubscriberStatusEnum::OPTED_OUT->value;
+    }
+
+    /**
+     * The preferences are per phone entry, so one number can have more than one.
+     *
+     * @return list<int>
+     */
+    private function smsPreferenceKeys(string $number): array
+    {
+        $normalized = self::normalizePhone($number);
+
+        return array_keys(array_filter(
+            $this->smsPreferences,
+            fn (array $preference): bool => $normalized
+                === self::normalizePhone((string) ($preference['PhoneNumber'] ?? ''))
+        ));
+    }
+
+    private static function normalizePhone(string $number): string
+    {
+        return CustomerContact::normalizeValue($number, ContactTypeEnum::CELLPHONE->value);
     }
 }

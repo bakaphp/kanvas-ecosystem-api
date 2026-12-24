@@ -7,15 +7,23 @@ AI Mode and Follow-Up from the lead to the person.
 
 ## The rule
 
-**A stop request is person-wide and channel-wide.** STOP over SMS silences WhatsApp and email too,
-across every lead that person has. There is no per-channel opt-out lane and there must not be one.
+**A stop request opts out the address it came from, and nothing else.** STOP from a number silences
+that number (SMS, WhatsApp and calls, on every row that holds it); the person's email and other numbers
+stay open, their leads are not flagged and their AI keeps running on the channels left. An email
+unsubscribe or complaint, and a rep opting out one contact by hand, work the same way
+(`OptOutContactAction`).
 
-Why it is not a preference:
+**Person-wide do-not-contact (`ApplyDoNotContactAction`) is for a request about the whole person**: the
+`stop_contact` and `mark_person_do_not_contact` tools, a HubSpot privacy deletion, and a STOP whose
+sender is not one of the person's contacts, because a stop request is never dropped. A stop message that
+says it is about everything ("on any channel", "at all": `asksForWholePerson()`) is one of these too.
+
+The rules this has to answer to, for whoever owns compliance to weigh:
 - FCC (47 CFR 64.1200, effective 2025-04-11) requires honoring `STOP UNSUBSCRIBE END QUIT STOPALL
   REVOKE OPTOUT CANCEL`, and its revoke-all rule — one channel's revocation binding every channel —
   lands 2027-01-31.
 - WhatsApp's Business Messaging Policy **already** requires honoring requests made "on or off
-  WhatsApp", so cross-channel is not optional there today.
+  WhatsApp". A STOP by SMS covers WhatsApp on the same number; an email unsubscribe does not.
 - The FCC also permits **exactly one** post-revocation message. Two is the violation.
 
 `People` is `apps_id` + `companies_id` scoped, so person-wide stays tenant-bounded by construction:
@@ -26,7 +34,8 @@ opting out at one dealer does not opt out at another.
 | Concern | Class |
 |---|---|
 | Is this message a consent signal? | `Services/ConsentKeywordService` |
-| Apply a stop request | `Actions/Communication/ApplyDoNotContactAction` |
+| Opt out one address | `Actions/Communication/OptOutContactAction` |
+| Do-not-contact for the whole person | `Actions/Communication/ApplyDoNotContactAction` |
 | Apply a START / re-subscribe | `Actions/Communication/RevokeDoNotContactAction` |
 | Detect + dispatch, for an inbound webhook | `Actions/Communication/ProcessInboundConsentAction` |
 | May this person / this address be contacted? (`SendMessageToLeadAction` and the Communication domain both read it) | `Services/ConsentGuard` |
@@ -34,7 +43,8 @@ opting out at one dealer does not opt out at another.
 | Natural-language stop requests | `Intelligence\...\Tools\CRM\StopContactTool` |
 | Inbound mail's subject pass | `Connectors\Mailgun\MailgunInbound::parse()` (sets `consentSignal`) |
 
-State written by an opt-out, keyed by `Enums/ConsentConfigurationEnum`:
+An address opt-out writes `is_opt_out = 1` on the contacts holding it, plus a note. State written by a
+person-wide do-not-contact, keyed by `Enums/ConsentConfigurationEnum`:
 - every `Contact` of the person → `is_opt_out = 1`
 - the `People` row → `do_not_contact` (+ reason / at / source)
 - every existing `Lead` of that person → the same, plus `ai_mode = idle` **and**
@@ -57,10 +67,14 @@ it carries no flag. Every guard therefore checks both.
 | Guard | Covers |
 |---|---|
 | `SendMessageToLeadAction::guardDoNotContact()` | called once in `execute()`, ahead of the channel dispatch — so it covers SMS, WhatsApp, RespondIO, email and voice together |
-| `SendMessageToLeadAction::guardDestinationOptOut()` | per-address opt-outs a stop request never produced (a DMS `doNotEmail` push, a Reynolds sync of Dealer Email/Text Consent = No, a hard bounce) |
+| `SendMessageToLeadAction::guardDestinationOptOut()` | per-address opt-outs: a STOP, an unsubscribe, a rep's switch (also a DMS `doNotEmail` push, a Reynolds sync of Dealer Email/Text Consent = No, a hard bounce) |
 | `LeadOutboundChannelResolver::resolve()` | follow-up returns no channels for a flagged lead |
 | `AgentReachOutAction` | cold outreach skips a flagged lead |
 | `SendEmailTool` / `SendSmsTool` / `SendPersonEmailTool` | agent-initiated sends |
+
+These read the person-wide flag. A sender that picks an address itself must also skip opted-out
+contacts (`ResolveLeadChannelPreferencesAction`; a call takes its number from
+`People::getCallablePhones()` or `phoneToCall()`), because a STOP does not set that flag.
 
 The single `execute()`-level guard is deliberate: a per-channel `if` in each send method is how one
 channel ends up forgotten. The per-address check has the same shape for the same reason: SMS and
@@ -87,7 +101,7 @@ Tier 2 is the promoted version of what used to be `AgentReachOutAction::descript
 
 **Tier 2b is the part that is easy to get wrong.** A phrase match is an inference, and two shapes of
 message trip it while asking us to keep talking: a channel swap ("don't email me, text me instead") and
-a time window ("don't call before 5pm"). Opting either out of everything silences a live customer.
+a time window ("don't call before 5pm"). Opting either out silences a live customer.
 `narrowsRequestScope()` catches both, and the result flags nothing.
 
 Tier 3 stays because the FCC requires honoring a revocation made in "any reasonable manner", and
@@ -97,8 +111,8 @@ pattern anticipated, and for intent that only makes sense in conversation ("yeah
 toolset and the compliance line in its instructions** — it is no longer load-bearing, but it is the
 only tier that sees the thread rather than one message.
 
-Every applied opt-out records which tier caught it in `do_not_contact_match`, so a human reviewing a
-`phrase` flag can reverse a wrong call. The lead note says so in words too.
+The lead note says which tier caught an opt-out, so a human reviewing a `phrase` one can reverse a wrong
+call. A person-wide one also records it in `do_not_contact_match`.
 
 ## Foot-guns
 
@@ -115,13 +129,20 @@ defaults to **true** for that reason. Sending zero acknowledgements is legal; se
 
 **Re-subscribe is narrow on purpose.** `RevokeDoNotContactAction` opts back in only the address the
 START came from. A blanket opt-in would clear opt-outs the person never revoked here — a hard bounce,
-a DMS-pushed `doNotEmail` — and reopen channels they never asked to reopen. Wide to silence, narrow to
-resume.
+a DMS-pushed `doNotEmail` — and reopen channels they never asked to reopen.
+
+**A CRM pull sends `is_opt_out` as null, never 0, when the CRM flags nothing.** Null keeps what is stored;
+a 0 overwrites it and reopens an address the customer stopped here. Null also carries the opt-out to a new
+row when the CRM returns the address under another type (`ManagesPeopleContacts::optOutFor()`).
+
+**The acknowledgement goes to the address that stopped.** Left to pick, the send takes the best contact
+still open, which is one they did not stop. Pass the sender to `SendOptOutConfirmationAction`;
+when it is not one of their contacts, no acknowledgement is sent.
 
 **`HandOffAction` is not a neutral way to get a human's attention.** `COMPLIANCE_INTERNAL` calls
 `optOutPhoneContacts()`, and *every* handoff type sets `agent_hand_off`, which terminally exhausts
-follow-up. That is correct on a real opt-out and destructive on a narrowed request — the first version
-of tier 2b used it and silently opted out the phone of a customer who had only asked to be texted
+follow-up. That is correct on a person-wide do-not-contact and destructive on anything narrower — the
+first version of tier 2b used it and silently opted out the phone of a customer who had only asked to be texted
 instead. Covered by `test_a_channel_preference_is_not_treated_as_an_opt_out`. If you want to tell a
 human something without changing state, record a note.
 

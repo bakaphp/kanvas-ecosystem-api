@@ -206,7 +206,7 @@ trait SendsEmailToPeople
 
     /**
      * An allowlisted-domain address is not a related contact, but it may still be someone in the CRM
-     * who asked not to be contacted or whose address bounced — a stop request is person-wide, so the
+     * who asked not to be contacted or whose address bounced — do-not-contact is person-wide, so the
      * allowlist does not override it.
      *
      * @param list<string> $allowedDomains

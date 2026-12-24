@@ -29,9 +29,9 @@ enum ConsentMatchEnum: string
     /**
      * What to tell the human reading the lead note, or null when the match speaks for itself.
      *
-     * This IS the review mechanism — an opt-out is person-wide and re-subscribing only reopens the
-     * address the START came from, so a wrong call is not something the customer can undo. Whatever
-     * a reviewer needs in order to spot one has to be in words, on the note.
+     * This IS the review mechanism — nobody else is told, and the customer rarely knows to write START,
+     * so a wrong call is not something they are likely to undo. Whatever a reviewer needs in order to spot
+     * one has to be in words, on the note.
      */
     public function reviewNote(): ?string
     {

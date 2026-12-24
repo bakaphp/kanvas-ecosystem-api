@@ -6,7 +6,6 @@ namespace Kanvas\Connectors\Twilio\Actions;
 
 use Baka\Contracts\AppInterface;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
 use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 
@@ -37,8 +36,6 @@ final class ApplyDestinationRemediationAction
             return;
         }
 
-        $normalizedDestination = Contact::normalizeValue($destination, ContactTypeEnum::CELLPHONE->value);
-
         $people = PeoplesRepository::getByPhoneNumber(
             app: $this->app,
             company: $this->company,
@@ -52,15 +49,7 @@ final class ApplyDestinationRemediationAction
                 continue;
             }
 
-            $person->contacts()
-                ->whereIn('contacts_types_id', Contact::PHONE_TYPES)
-                ->get()
-                ->filter(
-                    fn (Contact $contact): bool => Contact::normalizeValue(
-                        $contact->value,
-                        $contact->contacts_types_id,
-                    ) === $normalizedDestination,
-                )
+            $person->contactsMatching($destination, Contact::PHONE_TYPES)
                 ->each(fn (Contact $contact): bool => $contact->markInvalid());
         }
     }

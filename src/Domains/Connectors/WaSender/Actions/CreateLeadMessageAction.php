@@ -144,6 +144,7 @@ class CreateLeadMessageAction
                 new SendOptOutConfirmationAction(
                     $lead,
                     LeadCommunicationChannelEnum::WHATSAPP->value,
+                    $this->inbound->conversationJid,
                 )->execute();
             }
         }
