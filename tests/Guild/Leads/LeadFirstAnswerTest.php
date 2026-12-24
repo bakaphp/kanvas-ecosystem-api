@@ -93,7 +93,9 @@ final class LeadFirstAnswerTest extends TestCase
     public function testWithNobodyToNameTheDealerIsNamed(): void
     {
         $lead = $this->lead();
+        $this->companySetting(IntelligenceConfigurationEnum::AI_AGENT_USER_ID->value, PHP_INT_MAX);
 
+        $this->assertSame($lead->company->name, new FirstAnswer(1)->answeredBy($lead));
         $this->assertSame($lead->company->name, new FirstAnswer(1, userId: PHP_INT_MAX)->answeredBy($lead));
     }
 

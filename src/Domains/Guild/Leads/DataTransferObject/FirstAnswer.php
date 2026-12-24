@@ -7,6 +7,7 @@ namespace Kanvas\Guild\Leads\DataTransferObject;
 use Baka\Support\Str;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
 
@@ -79,7 +80,10 @@ final readonly class FirstAnswer
         };
 
         if (! $this->isFromPerson()) {
-            $name = Str::trimToNull($name) ?? $lead->company->getAiAgentUser()?->firstname;
+            // Not getAiAgentUser(): it throws when that user was deleted.
+            $name = Str::trimToNull($name) ?? Users::query()->find(
+                $lead->company->get(ConfigurationEnum::AI_AGENT_USER_ID->value)
+            )?->firstname;
         }
 
         return Str::trimToNull($name) ?? $lead->company->name;

@@ -40,7 +40,7 @@ return new class () extends Migration {
             // A rule someone wrote with other steps stays: those read what the old event carries.
             $mixed = $this->steps()
                 ->whereIn('rules_actions.rules_id', $ruleIds)
-                ->where('actions.model_name', '!=', $activity)
+                ->whereNotIn('actions.model_name', self::ACTIVITIES)
                 ->pluck('rules_actions.rules_id');
             $rules = $workflow->table('rules')->whereIn('id', $ruleIds->diff($mixed))->where('is_deleted', 0);
             $key = fn (object $rule): string => $rule->apps_id . '-' . $rule->companies_id . '-' . $rule->name;
