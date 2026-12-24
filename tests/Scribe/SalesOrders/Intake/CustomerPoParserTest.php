@@ -270,7 +270,7 @@ CSV));
         });
 
         $this->parser()->parseBytes($this->xlsxFrom(
-            "Ship,To,Somewhere" . str_repeat("\nPlease read the terms", 30) . "\nPO number 3848",
+            'Ship,To,Somewhere' . str_repeat("\nPlease read the terms", 30) . "\nPO number 3848",
             self::FIRST_SHEET
         ));
 
@@ -281,6 +281,8 @@ CSV));
     #[TestWith(["Item,Units,Note\nA-1,2,"])]
     #[TestWith(["Item,Units,Note\nA-1,#VALUE!,x"])]
     #[TestWith(["Item,Units,Note\nWidget,TBD,"])]
+    #[TestWith(["Style,8,9,10\nPolo shirt,2,3,1"])]
+    #[TestWith(["A-1,Widget,2\nA-2,Gadget,3"])]
     public function testATableThatCannotBeReadIsNotSkippedForALaterSheet(string $table): void
     {
         CustomerPoColumnMapAgent::fake([
