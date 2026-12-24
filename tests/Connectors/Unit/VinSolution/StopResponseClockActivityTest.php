@@ -26,7 +26,7 @@ final class StopResponseClockActivityTest extends TestCase
 
     protected $connectionsToTransact = [null, 'crm'];
 
-    public function testTheVinSolutionIntegrationDeclaresTheRuleOnAgentReachedOut(): void
+    public function testTheVinSolutionIntegrationDeclaresTheRuleOnTheFirstAnswer(): void
     {
         $handler = new ReflectionClass(VinSolutionHandler::class)->newInstanceWithoutConstructor();
 
@@ -36,7 +36,7 @@ final class StopResponseClockActivityTest extends TestCase
         );
 
         $this->assertInstanceOf(DefaultRule::class, $rule);
-        $this->assertSame(WorkflowEnum::AGENT_REACHED_OUT, $rule->trigger);
+        $this->assertSame(WorkflowEnum::LEAD_FIRST_ANSWERED, $rule->trigger);
         $this->assertSame(Lead::class, $rule->model);
         $this->assertTrue($rule->isAsync);
         $this->assertCount(5, $handler->defaultRules(), 'the SalesAssist rules stay beside it');

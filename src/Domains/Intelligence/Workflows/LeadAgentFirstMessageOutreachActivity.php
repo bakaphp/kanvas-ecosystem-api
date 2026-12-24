@@ -330,7 +330,7 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
 
                                 //only do the external activity once for the first message
                                 if ($shouldSendFirstMessageNow && $stopTheClockIteration === 0 && $stopTheClock) {
-                                    $outBoundPhoneCallActivity = $this->leadExternalActivityDateIn($lead, $createMessage);
+                                    $outBoundPhoneCallActivity = $this->leadExternalActivityDateIn($lead);
                                     $stopTheClockIteration++;
                                 }
                             } catch (LeadMissingContactException $e) {
@@ -465,11 +465,11 @@ class LeadAgentFirstMessageOutreachActivity extends KanvasActivity
      *  @todo this is not the right place to do this but for now its ok
      * we need to make sure we have the phone call activity
      */
-    private function leadExternalActivityDateIn(Lead $lead, Message $message): mixed
+    private function leadExternalActivityDateIn(Lead $lead): mixed
     {
         $outBoundPhoneCallActivity = null;
         if ($lead->get('downloaded_from_eleads')) {
-            $outBoundPhoneCallActivity = new AddOutBoundPhoneCallActivityToLeadAction($lead, $message)
+            $outBoundPhoneCallActivity = new AddOutBoundPhoneCallActivityToLeadAction($lead)
             ->execute('Sally Takes Over', 'Sally stops the clock');
         } elseif ($lead->get('downloaded_from_vin_solution')) {
             // To do VinSolution Push Note to Lead

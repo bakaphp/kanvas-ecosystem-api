@@ -455,6 +455,7 @@ starts no run at all; all of an entry's conditions must hold.
 | Leads: deliver a person's reply (`Guild\Leads\Activities\DeliverHumanReplyActivity`) | `updated` on the Channel, condition `from_human == true` | none: a person's message on a conversation channel (never the default or an internal one) |
 | Agents: answer on the AI Assist channel (`Intelligence\Agents\Activities\RespondOnAiAssistChannelActivity`) | `updated` on the Channel, conditions `from_human == true` and `name == 'AI Assist'` | the agent the channel's session was opened with |
 | Agents: reach out to new leads (`Intelligence\Agents\Activities\ReachOutToNewLeadActivity`) | `created` on the Lead | the agent's `reach_out_config` column: `new_leads`, with `lead_source_allowlist` beside it (`Agent::forNewLeads()`) |
+| Leads: tell the managers the AI answered first (`Guild\Leads\Activities\NotifyManagersOfFirstAnswerActivity`) | `lead-first-answered` on the Lead | the company setting `ai_stop_the_clock_notifications_enabled` |
 | Agents: apply a lead's AI mode (`Intelligence\Triggers\Activities\ApplyLeadAiModeActivity`) | `trigger-ai` on the Lead | an active agent serves the company |
 | Agents: describe the files of a message (`Intelligence\Agents\Activities\DescribeMessageFilesActivity`) | `attach-file` on the Message | an active agent serves the company, the file was not sent by an agent, and the app has not set `agent_attachment_descriptions_enabled = 0` |
 | Knowledge: index an agent's documents (`Intelligence\Knowledge\Activities\IndexAgentDocumentsActivity`) | `attach-file` on the Agent | the app has a knowledge base |
@@ -482,9 +483,12 @@ starts no run at all; all of an entry's conditions must hold.
   fires `agent-reached-out` on the lead with `agent_id`, `message_id`, `message_ids_sent` and
   `message_ids_scheduled`, and nothing when the result reached nobody. What a CRM does about it is an
   activity its integration declares in `defaultRules()`, so only a company with that integration gets
-  it: eLead's `StopResponseClockActivity`, and SalesAssist's `RecordAgentReachOutActivity` (the
+  it: SalesAssist's `RecordAgentReachOutActivity` (the
   legacy per-protocol channels) for every dealer CRM through `DeclaresSalesAssistPullRules`. The
   reach-out names no vendor.
+- The first message we send on a lead, from the AI or a person, is `lead-first-answered`
+  (`RecordFirstAnswerAction`, see [Guild/Leads/CLAUDE.md](../Guild/Leads/CLAUDE.md) → "First answer"):
+  it is what stops eLead's and VinSolutions' response clock.
 - The customer's first reply on a lead is `customer-responded` (`Lead::announceCustomerResponded()`,
   see [Guild/Leads/CLAUDE.md](../Guild/Leads/CLAUDE.md) → "Contacted is two fields"), declared the
   same way: VinSolutions' `LogCustomerRespondedActivity` logs it as a contacted call.

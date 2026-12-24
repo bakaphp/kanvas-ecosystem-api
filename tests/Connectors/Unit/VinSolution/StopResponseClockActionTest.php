@@ -9,8 +9,6 @@ use Kanvas\Connectors\VinSolution\Actions\StopResponseClockAction;
 use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Exceptions\ValidationException;
-use Kanvas\Intelligence\Agents\Models\Agent;
-use Kanvas\Users\Models\Users;
 use Mockery;
 use Tests\Connectors\Traits\CreatesVinSolutionAppointmentLead;
 use Tests\TestCase;
@@ -41,7 +39,7 @@ final class StopResponseClockActionTest extends TestCase
 
         $stoppedAt = new StopResponseClockAction(
             lead: $lead,
-            agent: $this->agentNamed('Mia'),
+            answeredBy: 'Mia',
             client: $client,
             session: $this->vinSolutionSessionReturning(),
         )->execute();
@@ -49,29 +47,7 @@ final class StopResponseClockActionTest extends TestCase
         $this->assertSame($stoppedAt, $lead->get(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value));
     }
 
-    public function testTheNoteNamesTheAgentByItsUsersFirstName(): void
-    {
-        $user = new Users();
-        $user->firstname = 'Sofia';
-        $user->lastname = 'Reyes';
-
-        $agent = $this->agentNamed('BDC Sales Agent');
-        $agent->setRelation('user', $user);
-
-        $client = $this->vinSolutionCallClientWithDraft();
-        $client->shouldReceive('logCall')
-            ->once()
-            ->with('token-xyz', Mockery::on(fn (array $call): bool => $call['Note'] === 'Sofia has stopped the clock.'));
-
-        new StopResponseClockAction(
-            lead: $this->makeVinSolutionMappedLead(),
-            agent: $agent,
-            client: $client,
-            session: $this->vinSolutionSessionReturning(),
-        )->execute();
-    }
-
-    public function testAReachOutWhoseAgentIsGoneStillStopsTheClockWithoutNamingOne(): void
+    public function testWithNoNameTheClockStillStops(): void
     {
         $client = $this->vinSolutionCallClientWithDraft();
         $client->shouldReceive('logCall')
@@ -112,7 +88,7 @@ final class StopResponseClockActionTest extends TestCase
 
         new StopResponseClockAction(
             lead: $this->makeVinSolutionMappedLead(),
-            agent: $this->agentNamed('Mia'),
+            answeredBy: 'Mia',
             note: 'Ava has stopped the clock.',
             client: $client,
             session: $this->vinSolutionSessionReturning(),
@@ -168,13 +144,5 @@ final class StopResponseClockActionTest extends TestCase
             lead: $this->makeVinSolutionMappedLead(withSession: false),
             client: $client,
         )->execute();
-    }
-
-    private function agentNamed(string $name): Agent
-    {
-        $agent = new Agent();
-        $agent->name = $name;
-
-        return $agent;
     }
 }

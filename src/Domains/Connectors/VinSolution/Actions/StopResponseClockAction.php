@@ -9,17 +9,16 @@ use Kanvas\Connectors\VinSolution\PhoneCalls\CustomerContactedEnum;
 use Kanvas\Connectors\VinSolution\PhoneCalls\PhoneCallClient;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
  * VinSolutions times how long a dealer takes to answer a new lead, and a logged outbound call is
- * what stops that clock. The agent's first message is logged as one, marked not contacted.
+ * what stops that clock. Our first message is logged as one, marked not contacted.
  */
 class StopResponseClockAction
 {
     public function __construct(
         protected Lead $lead,
-        protected ?Agent $agent = null,
+        protected string $answeredBy = 'The agent',
         protected ?string $note = null,
         protected ?PhoneCallClient $client = null,
         protected ?SessionTokenService $session = null,
@@ -31,18 +30,10 @@ class StopResponseClockAction
         return new LogCallOnLeadAction(
             lead: $this->lead,
             contacted: CustomerContactedEnum::NO,
-            note: $this->note ?? $this->defaultNote(),
+            note: $this->note ?? $this->answeredBy . ' has stopped the clock.',
             loggedAtField: CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT,
             client: $this->client,
             session: $this->session,
         )->execute();
-    }
-
-    /**
-     * The dealer reads this note in VinSolutions, and knows the agent by the name it gives customers.
-     */
-    private function defaultNote(): string
-    {
-        return ($this->agent?->firstName() ?? 'The agent') . ' has stopped the clock.';
     }
 }
