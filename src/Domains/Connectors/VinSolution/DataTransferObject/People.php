@@ -54,7 +54,8 @@ class People extends PeopleDTO
                         'value' => $phone['Number'],
                         'contacts_types_id' => strtolower($phone['PhoneType']) === 'cell' ? ContactTypeEnum::CELLPHONE->value : ContactTypeEnum::PHONE->value,
                         'weight' => (int) $phone['PhoneId'] === 1 ? 100 : $phone['PhoneId'],
-                        'is_opt_out' => $doNotCall,
+                        // One opt-out per phone here covers calls and texts, so either one there sets it.
+                        'is_opt_out' => $doNotCall ?? ($customer->hasOptedOutOfTexts((string) $phone['Number']) ? 1 : null),
                     ],
                     $customer->phones
                 )

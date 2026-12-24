@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\VinSolution\Actions;
 
 use GuzzleHttp\Exception\ClientException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Kanvas\Connectors\SalesAssist\Enums\PeopleCustomFieldEnum;
@@ -71,9 +72,6 @@ class PushPeopleAction
 
             // Determine opt-out preferences
             $hasEmailOptOut = $this->people->getEmails()->contains(fn ($email) => $email->is_opt_out === 1);
-            $hasPhoneOptOut = $this->people->getPhones()
-                ->merge($this->people->getCellPhones())
-                ->contains(fn ($phone) => $phone->is_opt_out === 1);
 
             if (! $exist) {
                 // Create new contact
@@ -86,7 +84,6 @@ class PushPeopleAction
                         'Phones' => $contactPhone,
                         'Addresses' => $contactAddress,
                         'DoNotEmail' => $hasEmailOptOut,
-                        'DoNotCall' => $hasPhoneOptOut,
                     ],
                     'LeadInformation' => [
                         'CurrentSalesRepUserId' => $this->vinCredential->user->id ?? 0,
@@ -109,16 +106,16 @@ class PushPeopleAction
                     $contact->id
                 );
 
-                // Update again if contact information is empty
-                if (empty($contact->information)) {
+                // Update again if contact information is empty, or to send the text opt-outs, which a create
+                // does not take
+                if (empty($contact->information) || $this->phonesOptedOut($this->people)->isNotEmpty()) {
                     $contact = $this->updateContact(
                         $contactEmail,
                         $contactPhone,
                         $contactAddress,
                         (int) $this->people->get($contactId),
                         $this->people,
-                        $hasEmailOptOut,
-                        $hasPhoneOptOut
+                        $hasEmailOptOut
                     );
                 }
             } else {
@@ -129,8 +126,7 @@ class PushPeopleAction
                     $contactAddress,
                     (int) $this->people->get($contactId),
                     $this->people,
-                    $hasEmailOptOut,
-                    $hasPhoneOptOut
+                    $hasEmailOptOut
                 );
             }
 
@@ -319,6 +315,24 @@ class PushPeopleAction
     }
 
     /**
+     * A stopped number is a text opt-out on that number. DoNotCall stays as the dealer set it: it is
+     * about calls and covers the whole customer.
+     */
+    protected function applyTextOptOuts(Contact $contact, People $people): void
+    {
+        $this->phonesOptedOut($people)
+            ->each(fn (CustomerContact $phone) => $contact->optOutOfTexts((string) $phone->value));
+    }
+
+    /**
+     * @return Collection<int, CustomerContact>
+     */
+    private function phonesOptedOut(People $people): Collection
+    {
+        return $people->getAllPhones()->filter(fn (CustomerContact $phone): bool => $phone->isOptedOut());
+    }
+
+    /**
      * Update Contact.
      */
     protected function updateContact(
@@ -327,8 +341,7 @@ class PushPeopleAction
         array $address,
         int $contactId,
         People $people,
-        bool $hasEmailOptOut = false,
-        bool $hasPhoneOptOut = false
+        bool $hasEmailOptOut = false
     ): Contact {
         $vinContactService = new ContactService(
             $this->vinCredential,
@@ -343,7 +356,7 @@ class PushPeopleAction
 
         // Set opt-out preferences from people contacts
         $contact->information['DoNotEmail'] = $hasEmailOptOut;
-        $contact->information['DoNotCall'] = $hasPhoneOptOut;
+        $this->applyTextOptOuts($contact, $people);
 
         if (! empty($address)) {
             $contact->addresses = $this->alignAddressIds($address, $contact->addresses);
