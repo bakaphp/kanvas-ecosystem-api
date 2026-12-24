@@ -6,14 +6,13 @@ namespace Kanvas\Scribe\SalesOrders\Intake\Services;
 
 use Baka\Support\Money;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoLineStatusEnum;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrder;
 use Kanvas\Scribe\SalesOrders\Models\SalesOrderLine;
 
 /** A customer PO as it would ship with the stock the intake found. */
 class CustomerPoStockNotice
 {
-    private const array SHORT_FLAGS = ['short', 'out_of_stock'];
-
     /**
      * @return array{
      *     short: bool,
@@ -72,7 +71,7 @@ class CustomerPoStockNotice
     {
         $match = (array) $line->match;
 
-        if (array_intersect(self::SHORT_FLAGS, (array) ($match['flags'] ?? [])) === []) {
+        if (array_intersect(CustomerPoLineStatusEnum::STOCK_FLAGS, (array) ($match['flags'] ?? [])) === []) {
             return $ordered;
         }
 

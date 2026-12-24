@@ -262,7 +262,7 @@ trait ChangesCustomerPoLines
     /** Only what a line says about stock is rewritten: its price, its quantity and its other flags stay. */
     private function writeStock(SalesOrderLine $row, MatchedCustomerPoLine $matched): void
     {
-        $stockFlags = [CustomerPoLineStatusEnum::OUT_OF_STOCK->value, CustomerPoLineStatusEnum::SHORT->value];
+        $stockFlags = CustomerPoLineStatusEnum::STOCK_FLAGS;
         $flags = [
             ...array_diff((array) ($row->match['flags'] ?? []), $stockFlags),
             ...array_intersect($matched->flags, $stockFlags),

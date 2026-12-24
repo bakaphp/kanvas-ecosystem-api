@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\ChannelManager;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Guild\Customers\Models\People;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SendCustomerPoStockNoticeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Accounting\SubmitCustomerPoTool;
 use Kanvas\Scribe\SalesOrders\Intake\Actions\SendCustomerPoStockNoticeAction;
@@ -93,6 +94,27 @@ class CustomerPoStockNoticeTest extends TestCase
         Notification::assertSentOnDemandTimes(CustomerPoStockNoticeNotification::class, 1);
         $this->assertSame([$email], $order->fresh()->get(SendCustomerPoStockNoticeAction::SENT_FIELD)['sent_to']);
         $this->assertSame(6.0, (float) $order->lines()->firstOrFail()->quantity, 'The order is not changed.');
+    }
+
+    public function testAnAddressOnADomainAllowedForCcIsStillRefused(): void
+    {
+        $order = $this->orderOfSix(stock: 2);
+        $setting = ConfigurationEnum::AGENT_EMAIL_CC_ALLOWED_DOMAINS->value;
+        $before = $this->kanvasApp->get($setting);
+        $this->kanvasApp->set($setting, ['allowed.test']);
+
+        try {
+            $refused = $this->tool()->__invoke(
+                order_number: $order->order_number,
+                send: true,
+                to: ['stranger@allowed.test'],
+            );
+        } finally {
+            $before === null ? $this->kanvasApp->del($setting) : $this->kanvasApp->set($setting, $before);
+        }
+
+        $this->assertSame('recipient_not_allowed', $refused['reason'], json_encode($refused));
+        Notification::assertNothingSent();
     }
 
     public function testAFailedAddressDoesNotHideWhoAlreadyGotIt(): void

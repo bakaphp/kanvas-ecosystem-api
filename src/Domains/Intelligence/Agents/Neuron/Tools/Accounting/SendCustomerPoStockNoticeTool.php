@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Accounting;
 
+use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
@@ -101,11 +102,11 @@ class SendCustomerPoStockNoticeTool extends AbstractCustomerOrderTool implements
             ] + $preview;
         }
 
-        ['accepted' => $recipients, 'rejected' => $refused] = $this->resolveCcRecipients(
-            $order->customer?->peoples()->pluck('peoples.id')->all() ?? [],
-            implode(',', $to ?? []),
-            ''
-        );
+        // Not resolveCcRecipients(): it also accepts any address on a domain the app allows for CC.
+        $onFile = $this->allowedCcContacts($order->customer?->peoples()->pluck('peoples.id')->all() ?? []);
+        $asked = array_values(array_unique(array_map(Str::lowerTrim(...), $to ?? [])));
+        $refused = array_values(array_diff($asked, array_keys($onFile)));
+        $recipients = array_values(array_intersect_key($onFile, array_flip($asked)));
 
         if ($refused !== [] || $recipients === [] || $user === null) {
             return [

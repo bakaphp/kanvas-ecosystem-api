@@ -8,6 +8,7 @@ use Baka\Support\Number;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\MatchedCustomerPoLine;
 use Kanvas\Scribe\SalesOrders\Intake\DataTransferObject\ParsedCustomerPoLine;
+use Kanvas\Scribe\SalesOrders\Intake\Enums\CustomerPoLineStatusEnum;
 use Kanvas\Scribe\SalesOrders\Services\Concerns\BuildsDifferences;
 
 /**
@@ -196,7 +197,7 @@ class CustomerPoReviewService
             );
         }
 
-        if (array_intersect(['out_of_stock', 'short'], $line->flags) !== []) {
+        if (array_intersect(CustomerPoLineStatusEnum::STOCK_FLAGS, $line->flags) !== []) {
             $found[] = [
                 ...$this->difference(
                     self::key($position, 'stock'),
