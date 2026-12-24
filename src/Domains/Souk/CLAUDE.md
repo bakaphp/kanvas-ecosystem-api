@@ -164,3 +164,16 @@ free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositor
   re-evaluate it too. Quote a cart through that action, never `GetShippingQuotesAction` directly. A shipment
   request that is `null` (empty cart, unknown destination country) is never evaluated: the action returns `[]`
   and callers keep the pre-feature `[]` or "service not available".
+
+## Cart storage (`wearepixel/laravel-cart` v3)
+
+The package does the cart maths; `Cart/Drivers/RedisCartDriver` does the storage (Redis, mirrored to `carts`).
+
+- **Always pick a cart with `app('cart')->session($identifier)`.** It builds a new driver on every call. `cart` is a
+  singleton under Octane, so a kept driver would serve the previous request's app and user.
+- The Redis key carries the app id; `getSessionKey()` returns the raw identifier, which tax snapshots
+  (`cart_session_id`), zero-total payments and `CartListener` rely on.
+- The package's own drivers and `CartManager` do not fit: no tenant in their keys, no `carts` row, and a session key
+  they generate themselves instead of `X-Kanvas-Identifier`.
+- Item attributes are an `ItemAttributeCollection`. Reading a key works like an array, but `add()` and
+  `array_merge()` need `->toArray()` first.

@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "50879d92333a46edd7ca8eb8f94649ff",
+    "content-hash": "b37a16240262b6cd834b63bafd7657a3",
     "packages": [
         {
             "name": "algolia/algoliasearch-client-php",
@@ -18205,16 +18205,16 @@
         },
         {
             "name": "wearepixel/laravel-cart",
-            "version": "2.1.4",
+            "version": "v3.1.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/wearepixel/laravel-cart.git",
-                "reference": "7427ce953a0867a0e54936565ade03744ab0aa5b"
+                "reference": "d9cef7216fd893289a266aa3039497fae8ac85a2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/wearepixel/laravel-cart/zipball/7427ce953a0867a0e54936565ade03744ab0aa5b",
-                "reference": "7427ce953a0867a0e54936565ade03744ab0aa5b",
+                "url": "https://api.github.com/repos/wearepixel/laravel-cart/zipball/d9cef7216fd893289a266aa3039497fae8ac85a2",
+                "reference": "d9cef7216fd893289a266aa3039497fae8ac85a2",
                 "shasum": ""
             },
             "require": {
@@ -18226,10 +18226,11 @@
                 "php": ">=8.3"
             },
             "require-dev": {
-                "larapack/dd": "dev-master",
                 "laravel/pint": "^1.21",
-                "mockery/mockery": "^2.0",
-                "pestphp/pest": "^4.7"
+                "mockery/mockery": "^1.6.10",
+                "orchestra/testbench": "^9.0|^10.0|^11.0",
+                "pestphp/pest": "^4.7",
+                "phpstan/phpstan": "2.2.x-dev"
             },
             "type": "library",
             "extra": {
@@ -18269,10 +18270,10 @@
             ],
             "support": {
                 "issues": "https://github.com/wearepixel/laravel-cart/issues",
-                "source": "https://github.com/wearepixel/laravel-cart/tree/v2.1.4"
+                "source": "https://github.com/wearepixel/laravel-cart/tree/v3.1.0"
             },
-            "time": "2026-06-13T04:19:39+00:00",
-            "published-time": "2026-06-13T04:19:46+00:00"
+            "time": "2026-12-18T23:08:19+00:00",
+            "published-time": "2026-12-18T23:08:55+00:00"
         },
         {
             "name": "weble/zohoclient",

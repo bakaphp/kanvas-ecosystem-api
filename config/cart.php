@@ -1,7 +1,5 @@
 <?php
 
-use Kanvas\Souk\Cart\Support\RedisStorage;
-
 return [
     /*
      * ---------------------------------------------------------------
@@ -21,18 +19,8 @@ return [
      * ---------------------------------------------------------------
      * Storage
      * ---------------------------------------------------------------
+     * Carts live in Redis through Kanvas\Souk\Cart\Drivers\RedisCartDriver. This also mirrors
+     * them to the carts table, which the abandoned-cart notifications read.
      */
-    'driver' => 'database',
-
-    'storage' => [
-        'redis' => RedisStorage::class,
-        'session',
-        'database' => [
-            'model' => \Kanvas\Souk\Cart\Support\RedisStorage::class,
-            'id' => 'session_id',
-            'items' => 'items',
-            'conditions' => 'conditions',
-            'sync' => true, // Enable database synchronization
-        ],
-    ],
+    'sync_to_database' => true,
 ];

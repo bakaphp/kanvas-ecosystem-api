@@ -56,7 +56,7 @@ class CartManagementMutation
         // Only handle attributes if they are provided in the request
         if (isset($request['attributes']) && ! empty($request['attributes'])) {
             // Get current item to preserve existing attributes
-            $currentItem = $cart->get($request['variant_id']);
+            $currentItem = $cart->get($request['variant_id'])->toArray();
             $existingAttributes = $currentItem['attributes'] ?? [];
 
             // Merge existing attributes with new ones (new ones take precedence)
