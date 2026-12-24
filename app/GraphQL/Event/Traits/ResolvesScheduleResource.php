@@ -30,9 +30,7 @@ trait ResolvesScheduleResource
         $entityClass = SystemModules::getSystemModuleNameSpaceBySlug($resourceType);
 
         return match ($entityClass) {
-            Users::class => $company !== null
-                ? UsersRepository::getUserOfCompanyById($company, (int) $resourceId)
-                : UsersRepository::getUserOfAppById((int) $resourceId, $app),
+            Users::class => $this->getUserResource(Users::getById($resourceId), $app, $company),
             Companies::class, CompaniesBranches::class => $this->getCompanyResource(
                 $entityClass::getById($resourceId),
                 $app,
@@ -42,6 +40,16 @@ trait ResolvesScheduleResource
                 ? $entityClass::getByIdFromCompanyApp($resourceId, $company, $app)
                 : $entityClass::getById($resourceId, $app),
         };
+    }
+
+    /**
+     * The membership lookups also return deleted users, so the user comes from getById() first.
+     */
+    private function getUserResource(Users $user, Apps $app, ?CompanyInterface $company): Users
+    {
+        return $company !== null
+            ? UsersRepository::getUserOfCompanyById($company, $user->getId())
+            : UsersRepository::getUserOfAppById($user->getId(), $app);
     }
 
     /**

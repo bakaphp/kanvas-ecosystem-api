@@ -49,7 +49,7 @@ class FollowUpDayMutation
         $company = auth()->user()->getCurrentCompany();
         $input = $request['input'];
 
-        $followUpDay = FollowUpDay::getById((int) $request['id'], $app);
+        $followUpDay = FollowUpDay::getByIdFromCompanyApp((int) $request['id'], $company, $app);
         $pipelineStage = PipelineStage::getById(
             (int) ($input['pipeline_stage_id'] ?? $followUpDay->pipeline_stages_id),
             $app
@@ -76,7 +76,11 @@ class FollowUpDayMutation
 
     public function delete(mixed $rootValue, array $request): bool
     {
-        $followUpDay = FollowUpDay::getById((int) $request['id'], app(Apps::class));
+        $followUpDay = FollowUpDay::getByIdFromCompanyApp(
+            (int) $request['id'],
+            auth()->user()->getCurrentCompany(),
+            app(Apps::class)
+        );
 
         return (bool) $followUpDay->delete();
     }

@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Queries;
 
+use Baka\Support\DateHelper;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Orders\Actions\ExportOrderPaymentsAction;
 use Kanvas\Souk\Orders\Actions\ExportPaymentsFinancialReportAction;
 use Kanvas\Souk\Orders\Actions\GetOrderCommissionStatsAction;
@@ -33,6 +35,7 @@ class OrderStatsQuery
         $this->assertCanReadAppOrders($app);
 
         $input = $args['input'];
+        $this->assertValidPeriod($input);
         $initialStates = $input['initialStates'] ?? [];
         $finalStates = $input['finalStates'] ?? [];
         $currentCountStates = $input['currentCountStates'] ?? [];
@@ -88,6 +91,7 @@ class OrderStatsQuery
         $this->assertCanReadAppOrders($app);
 
         $input = $args['input'];
+        $this->assertValidPeriod($input);
         $paidStates = $input['paidStates'] ?? ['paid'];
         $variantId = $input['variantId'] ?? null;
         $productId = isset($input['productId']) ? (int) $input['productId'] : null;
@@ -163,6 +167,7 @@ class OrderStatsQuery
         $app = app(Apps::class);
         $this->assertCanReadAppOrders($app);
         $input = $args['input'];
+        $this->assertValidPeriod($input);
 
         /** @var Users $user */
         $user = auth()->user();
@@ -188,6 +193,7 @@ class OrderStatsQuery
     {
         $app = app(Apps::class);
         $this->assertCanReadAppOrders($app);
+        $this->assertValidPeriod($args['input']);
         $user = auth()->user();
 
         return new ExportPaymentsFinancialReportAction(
@@ -208,6 +214,19 @@ class OrderStatsQuery
     {
         if ($app->get('B2B_MAIN_COMPANY_ID') === null && ! auth()->user()->isAdmin()) {
             throw new AuthorizationException('Only an admin can read the order reports of this app.');
+        }
+    }
+
+    private function assertValidPeriod(array $input): void
+    {
+        if (isset($input['timezone']) && DateHelper::validTimezone($input['timezone']) === null) {
+            throw new ValidationException('The timezone is not valid.');
+        }
+
+        foreach (['date', 'startDate', 'endDate', 'baseDate'] as $field) {
+            if (isset($input[$field]) && strtotime($input[$field]) === false) {
+                throw new ValidationException("The {$field} is not a valid date.");
+            }
         }
     }
 

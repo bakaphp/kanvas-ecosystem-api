@@ -53,6 +53,14 @@ final class ScheduleResourceScopeTest extends TestCase
         $this->write($type, $this->resourceId($type, auth()->user()))->assertGraphQLErrorFree();
     }
 
+    public function testADeletedUserHasNoSchedule(): void
+    {
+        $user = $this->createUser();
+        Users::where('id', $user->getId())->update(['is_deleted' => 1]);
+
+        $this->assertNotEmpty($this->read('user', $user->getId())->json('errors'));
+    }
+
     private function resourceId(string $type, Users $user): int
     {
         /** @var Companies $company */

@@ -22,6 +22,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
 use Kanvas\AccessControlList\Traits\HasPermissions;
 use Kanvas\ActionEngine\Engagements\Models\Engagement;
@@ -48,7 +49,6 @@ use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\Social\MessagesTypes\Repositories\MessagesTypesRepository;
 use Kanvas\Social\Models\BaseModel;
 use Kanvas\Social\Tags\Traits\HasTagsTrait;
-use Kanvas\Social\Topics\Models\Topic;
 use Kanvas\Users\Models\UserFullTableName;
 use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
@@ -148,12 +148,6 @@ class Message extends BaseModel
     protected $cascadeDeletes = ['comments'];
 
     public const DELETED_AT = 'is_deleted';
-
-    public function topics(): BelongsToMany
-    {
-        return $this->belongsToMany(Topic::class, 'entity_topics', 'messages_id', 'entity_id')
-                ->where('entity_namespace', self::class);
-    }
 
     /**
      * The channel the message was written on first, then the ones it was copied to (a lead's
@@ -659,6 +653,45 @@ class Message extends BaseModel
         return $userId !== null
             ? $query->where($this->getTable() . '.users_id', (int) $userId)
             : $query->whereRaw('1 = 0');
+    }
+
+    /**
+     * What this user may open by id: public messages of the app, their own, their company's, and the
+     * ones on a channel they are a member of.
+     */
+    public function scopeVisibleTo(Builder $query, Users $user, Apps $app): Builder
+    {
+        return $query
+            ->fromApp($app)
+            ->when(
+                ! $user->isAppOwner(),
+                fn (Builder $query) => $query->where(
+                    fn (Builder $query) => $query
+                        ->where($this->qualifyColumn('is_public'), 1)
+                        ->orWhere($this->qualifyColumn('users_id'), $user->getId())
+                        ->orWhere($this->qualifyColumn('companies_id'), $user->currentCompanyId())
+                        ->orWhereHas(
+                            'channels',
+                            fn (Builder $channel) => $channel->whereIn(
+                                'channels.id',
+                                fn (QueryBuilder $members) => $members
+                                    ->select('channel_id')
+                                    ->from('channel_users')
+                                    ->where('users_id', $user->getId())
+                            )
+                        )
+                )
+            );
+    }
+
+    public static function getVisibleById(int $id, Users $user, Apps $app): self
+    {
+        $message = self::query()
+            ->visibleTo($user, $app)
+            ->notDeleted()
+            ->find($id);
+
+        return $message ?? throw new ModelNotFoundException('Message not found');
     }
 
     public function setLock(): void

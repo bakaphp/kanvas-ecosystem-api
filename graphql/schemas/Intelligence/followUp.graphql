@@ -271,7 +271,7 @@ extend type Query @guard {
         )
         @paginate(
             model: "Kanvas\\Intelligence\\FollowUp\\Models\\FollowUpDay"
-            scopes: ["notDeleted"]
+            scopes: ["fromCompany", "fromApp", "notDeleted"]
             defaultCount: 25
         )
 
@@ -292,7 +292,7 @@ extend type Query @guard {
         )
         @paginate(
             model: "Kanvas\\Intelligence\\FollowUp\\Models\\FollowUpTemplate"
-            scopes: ["notDeleted"]
+            scopes: ["fromCompany", "fromApp", "notDeleted"]
             defaultCount: 25
         )
 }

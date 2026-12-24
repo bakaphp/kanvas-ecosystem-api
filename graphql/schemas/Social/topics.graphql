@@ -43,7 +43,7 @@ extend type Query {
         )
 }
 
-extend type Mutation {
+extend type Mutation @guard {
     createTopic(input: TopicInput!): Topic
         @field(
             resolver: "App\\GraphQL\\Social\\Mutations\\Topics\\TopicsManagementMutation@create"

@@ -16,7 +16,7 @@ class LeadReceiverManagement
 {
     public function create(mixed $root, array $request): LeadReceiverModel
     {
-        $rotation = key_exists('rotations_id', $request['input']) ? LeadRotation::getById($request['input']['rotations_id']) : null;
+        $rotation = $this->rotation($request['input']);
         $dto = LeadReceiver::from([
             'branch' => auth()->user()->getCurrentBranch(),
             'app' => app(Apps::class),
@@ -37,8 +37,12 @@ class LeadReceiverManagement
 
     public function update(mixed $root, array $request): LeadReceiverModel
     {
-        $leadReceiver = LeadReceiverModel::getById($request['id'], app(Apps::class));
-        $rotation = key_exists('rotations_id', $request['input']) ? LeadRotation::getById($request['input']['rotations_id']) : null;
+        $leadReceiver = LeadReceiverModel::getByIdFromCompanyApp(
+            $request['id'],
+            auth()->user()->getCurrentCompany(),
+            app(Apps::class)
+        );
+        $rotation = $this->rotation($request['input']);
         $dto = LeadReceiver::from([
             'branch' => auth()->user()->getCurrentBranch(),
             'app' => app(Apps::class),
@@ -61,8 +65,21 @@ class LeadReceiverManagement
 
     public function delete(mixed $root, array $request): bool
     {
-        $leadReceiver = LeadReceiverModel::getById($request['id'], app(Apps::class));
+        $leadReceiver = LeadReceiverModel::getByIdFromCompanyApp(
+            $request['id'],
+            auth()->user()->getCurrentCompany(),
+            app(Apps::class)
+        );
 
         return $leadReceiver->delete();
+    }
+
+    private function rotation(array $input): ?LeadRotation
+    {
+        if (! array_key_exists('rotations_id', $input)) {
+            return null;
+        }
+
+        return LeadRotation::getByIdFromCompany($input['rotations_id'], auth()->user()->getCurrentCompany());
     }
 }
