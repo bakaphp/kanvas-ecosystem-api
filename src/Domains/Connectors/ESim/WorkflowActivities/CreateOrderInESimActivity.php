@@ -13,6 +13,7 @@ use Kanvas\Connectors\ESim\Enums\ConfigurationEnum;
 use Kanvas\Connectors\ESim\Enums\CustomFieldEnum;
 use Kanvas\Connectors\ESim\Enums\ProviderEnum;
 use Kanvas\Connectors\ESim\Services\OrderService;
+use Kanvas\Connectors\ESim\Support\OrderFailure;
 use Kanvas\Connectors\ESimGo\Services\ESimService;
 use Kanvas\Connectors\Stripe\Enums\ConfigurationEnum as EnumsConfigurationEnum;
 use Kanvas\Connectors\Stripe\Services\StripeCustomerService;
@@ -152,23 +153,19 @@ class CreateOrderInESimActivity extends KanvasActivity
                                 $createOrder = new OrderService($order, $variant);
                                 $response = $createOrder->createOrder();
                             }
-                        } catch (ValidationException $e) {
-                            // Expected provider/business failure (no stock, bad CMLink response, parent order
-                            // missing): flag it on the activity, don't flood Sentry.
-                            $responses[] = [
-                                'status' => 'error',
-                                'message' => 'Error creating order in eSim',
-                                'response' => $e->getMessage(),
-                            ];
-
-                            continue;
                         } catch (Throwable $e) {
-                            report($e);
-                            $responses[] = [
-                                'status' => 'error',
-                                'message' => 'Error creating order in eSim',
-                                'response' => $e->getMessage(),
-                            ];
+                            // A ValidationException is an expected provider/business failure (no stock, bad CMLink
+                            // response, parent order missing): flag it on the activity, don't flood Sentry.
+                            if (! $e instanceof ValidationException) {
+                                report($e);
+                            }
+
+                            $responses[] = OrderFailure::describe(
+                                $e,
+                                $provider->value,
+                                $variant,
+                                $i + 1
+                            );
 
                             continue;
                         }
@@ -489,8 +486,11 @@ class CreateOrderInESimActivity extends KanvasActivity
         );
     }
 
-    protected function findVariantByClosestChannelPrice(int $targetAmountInCents, int $productId, Order $order): ?Variants
-    {
+    protected function findVariantByClosestChannelPrice(
+        int $targetAmountInCents,
+        int $productId,
+        Order $order
+    ): ?Variants {
         try {
             // Get the default channel for the order's company and app
             $defaultChannel = Channels::getDefault($order->company, $order->app);
