@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Kanvas\Communication\Messages\Activities\RespondToInboundMessageActivity;
 use Kanvas\Filesystem\Models\Filesystem;
 use Kanvas\Guild\Leads\Activities\DeliverHumanReplyActivity;
+use Kanvas\Guild\Leads\Activities\NotifyManagersOfFirstAnswerActivity;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Activities\DescribeMessageFilesActivity;
 use Kanvas\Intelligence\Agents\Activities\ReachOutToNewLeadActivity;
@@ -95,6 +96,12 @@ return [
             'model' => Lead::class,
             'activity' => ReachOutToNewLeadActivity::class,
             'name' => 'Agents: reach out to new leads',
+        ],
+        [
+            'trigger' => WorkflowEnum::LEAD_FIRST_ANSWERED->value,
+            'model' => Lead::class,
+            'activity' => NotifyManagersOfFirstAnswerActivity::class,
+            'name' => 'Leads: tell the managers the AI answered first',
         ],
         [
             'trigger' => WorkflowEnum::TRIGGER_AI->value,

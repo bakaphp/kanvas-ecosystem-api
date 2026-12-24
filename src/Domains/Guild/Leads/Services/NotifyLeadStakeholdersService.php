@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Leads\Services;
 
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Notification;
 use Kanvas\Companies\Services\CompanyManagerService;
+use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Tools\CompanyWorkHoursTool;
@@ -26,6 +28,8 @@ class NotifyLeadStakeholdersService
     public const string NOTIFY_AFTER_HOURS = 'ai_manager_notifications_after_hours';
     public const string MANAGER_ROLE = 'BDCManager';
     public const string ACTIONS_MANAGER_ROLE = 'ActionsNotifications';
+
+    public const string NOTIFY_ON_FIRST_ANSWER = 'ai_stop_the_clock_notifications_enabled';
 
     public const string LAST_AGENT_REPLY_NOTIFICATION_AT = 'last_agent_reply_notification_at';
     public const string AGENT_REPLY_DEDUPE_SECONDS_KEY = 'agent_reply_notification_dedupe_seconds';
@@ -186,9 +190,7 @@ class NotifyLeadStakeholdersService
         );
 
         $peopleName = (string) ($this->lead->people->name ?? '');
-        $notification->setPushTemplateName('agent_manager_push_notification');
-        $notification->setSmsTemplateName('agent_manager_sms_notification');
-        $notification->setDatabaseTemplateName('agent_manager_sms_notification');
+        $this->useManagerTemplates($notification);
 
         $recipients = $this->collectManagerRecipients($message, $includeOwner);
 
@@ -293,6 +295,76 @@ class NotifyLeadStakeholdersService
             'manager_count' => $recipients->count(),
             'manager_ids' => $recipients->pluck('id')->toArray(),
         ];
+    }
+
+    /**
+     * Tell the BDC managers the AI was the first to answer the lead. Only them, and only in work
+     * hours. Which channels: ai_stop_clock_notification_only_sms / _only_mail / _only_push, else all.
+     */
+    public function onFirstAnswer(FirstAnswer $answer): array
+    {
+        $company = $this->lead->company;
+
+        if ($answer->isFromPerson()) {
+            return ['skipped' => 'answered_by_a_person'];
+        }
+
+        if (! $company->get(self::NOTIFY_ON_FIRST_ANSWER)) {
+            return ['skipped' => self::NOTIFY_ON_FIRST_ANSWER . '_disabled'];
+        }
+
+        if (new CompanyWorkHoursTool($company)->execute()['status'] !== 'work_hours') {
+            return ['skipped' => 'outside_work_hours'];
+        }
+
+        $managers = new CompanyManagerService($company, $this->lead->app)->getManagersByRole(self::MANAGER_ROLE);
+
+        if ($managers->isEmpty()) {
+            return ['skipped' => 'no_recipients'];
+        }
+
+        $channels = match (true) {
+            (bool) $company->get('ai_stop_clock_notification_only_sms') => ['sms'],
+            (bool) $company->get('ai_stop_clock_notification_only_mail') => ['mail'],
+            (bool) $company->get('ai_stop_clock_notification_only_push') => ['push', 'expo'],
+            default => ['sms', 'push', 'expo', 'mail', 'database'],
+        };
+        $answeredBy = $answer->answeredBy($this->lead);
+        $leadName = (string) $this->lead->people?->name;
+
+        $notification = new EngagementNotification(
+            templateName: 'agent-manager-notification',
+            data: [
+                'company' => $company,
+                'app' => $this->lead->app,
+                'user' => $this->lead->user,
+                'content' => $answeredBy . ' just stopped the clock for lead ' . $leadName,
+                'title' => $answeredBy . ' Stopped the Clock',
+                'message' => Message::getById($answer->messageId, $this->lead->app),
+                'lead_name' => $leadName,
+                'lead_id' => $this->lead->getId(),
+                'people_id' => $this->lead->people_id,
+                'branch_id' => $this->lead->companies_branches_id,
+            ],
+            via: $channels,
+            entity: $this->lead
+        );
+        $notification->setSubject($answeredBy . ' stopped the clock for lead ' . $leadName);
+        $this->useManagerTemplates($notification);
+
+        Notification::send($managers, $notification);
+
+        return [
+            'channels' => $channels,
+            'manager_ids' => $managers->pluck('id')->toArray(),
+        ];
+    }
+
+    private function useManagerTemplates(EngagementNotification $notification): void
+    {
+        $notification->setPushTemplateName('agent_manager_push_notification');
+        $notification->setSmsTemplateName('agent_manager_sms_notification');
+        $notification->setDatabaseTemplateName('agent_manager_sms_notification');
     }
 
     protected function isAllowedAtThisHour(Message $message): bool

@@ -18,6 +18,7 @@ enum ConfigurationEnum: string
     case CONTACTED = 'guild_lead_contacted';
     case CONNECTED_CRM = 'connected_crm';
     case CONNECTED_ENGAGE = 'connected_engage';
+    case FIRST_ANSWER = 'guild_first_answer';
     case FOLLOW_UP_LEAD_TYPE = 'guild_follow_up_lead_type';
     case PREFERRED_CHANNEL = 'guild_preferred_channel';
     case IS_FROM_WHATSAPP = 'guild_is_from_whatsapp';

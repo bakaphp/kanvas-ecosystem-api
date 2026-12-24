@@ -8,6 +8,7 @@ use Baka\Contracts\AppInterface;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\ESim\Enums\ConfigurationEnum;
@@ -17,6 +18,7 @@ use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\ProductsTypes\Models\ProductsTypes;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Variants\Models\VariantsAttributes;
+use Kanvas\NervousSystem\Ledger\Jobs\AppendToLedgerJob;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
@@ -44,6 +46,8 @@ final class ESimReadyEmailTest extends TestCase
         parent::setUp();
 
         Notification::fake();
+        // The order carries a mocked app, which a queued job cannot restore.
+        Queue::fake([AppendToLedgerJob::class]);
         auth()->user()->del(self::COUPON_FLAG);
     }
 

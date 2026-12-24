@@ -144,6 +144,19 @@ When `guild_lead_timeline_events_enabled` is on for the company, `LeadObserver` 
 
 It is filed on the buyer's and every co-buyer's `people-channel-{id}` with `PeopleChannelService::placeOnPersonChannel` (raw attach). A co-buyer added later gets the lead's existing events from `LeadParticipantObserver::created`, not from `AddLeadParticipantAction`: the CRM pulls add co-buyers with `Lead::addCoBuyerParticipant()`, which never runs that action. Do not use `attachMessageToPeopleChannel` or `Channel::addMessage` for it: the first links the message to the person (the lead link would become ambiguous), the second moves `last_message_id` and broadcasts. The verb is in `NOT_CONVERSATION_VERBS` / `INTERNAL_VERBS`, so events stay out of the lead summary and the agent history. Slugs are `lead-event-{id}-opened` and `lead-event-{id}-closed-{ts}` / `-reopened-{ts}`, which is what makes `kanvas-guild:backfill-lead-timeline` idempotent.
 
+## First answer
+
+`guild_first_answer` on the lead holds the first message we sent the customer, from the AI or a person:
+`at`, `message_id`, `agent_id` or `user_id`. `RecordFirstAnswerAction` (Communication) writes it when a
+provider accepts the message, so a scheduled one counts when it goes out. Campaigns, the acknowledgement
+of a stop and refused sends never count, nor do leads created before `RecordFirstAnswerAction::LEADS_SINCE`.
+
+`markFirstAnswered()` returns true only the first time, and `lead-first-answered` fires then with
+`message_id`, `agent_id` and `user_id`; read them back with `FirstAnswer::fromParams()`. A CRM that times
+the dealer declares a rule on it in its integration (eLead's and VinSolutions' `StopResponseClockActivity`).
+Telling the managers the AI answered is an app default rule (`NotifyManagersOfFirstAnswerActivity`), on for
+a company with `ai_stop_the_clock_notifications_enabled`.
+
 ## Contacted is two fields
 
 `guild_lead_contacted` (`waiting` / `contacted`) mixed two facts and is deprecated: still written by
