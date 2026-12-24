@@ -9,18 +9,18 @@ use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\VinSolution\Actions\StopResponseClockAction;
 use Kanvas\Connectors\VinSolution\Workflow\Concerns\LogsCallOnVinSolutionsLead;
+use Kanvas\Guild\Leads\DataTransferObject\FirstAnswer;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Intelligence\Agents\Actions\Outreach\AgentReachOutAction;
 use Kanvas\Workflow\Attributes\WorkflowAction;
 use Kanvas\Workflow\Enums\IntegrationsEnum;
 use Kanvas\Workflow\KanvasActivity;
 
 #[WorkflowAction(
     name: 'VinSolution Stop Response Clock',
-    description: 'Logs the agent\'s first message to a lead on its VinSolutions record as an outbound call '
+    description: 'Logs our first message to a lead, from the AI or a person, on its VinSolutions record as an outbound call '
         . 'marked not contacted, which stops VinSolutions\' response-time clock. Needs the company\'s '
         . 'VinSolutions browser session; a lead that did not come from VinSolutions is skipped '
-        . '(runs on agent-reached-out, whose agent_id names the agent in the note; optional param note '
+        . '(runs on lead-first-answered, whose agent_id or user_id is named in the note; optional param note '
         . 'replaces that note)',
     integration: IntegrationsEnum::VIN_SOLUTION,
 )]
@@ -38,7 +38,7 @@ class StopResponseClockActivity extends KanvasActivity
                 'message' => 'VinSolutions response clock stopped',
                 'stopped_at' => new StopResponseClockAction(
                     lead: $lead,
-                    agent: AgentReachOutAction::agentWhoReachedOut($lead, $params),
+                    answeredBy: FirstAnswer::fromParams($params)->answeredBy($lead),
                     note: Str::trimmedStringOrNull($params['note'] ?? null)
                 )->execute(),
             ]

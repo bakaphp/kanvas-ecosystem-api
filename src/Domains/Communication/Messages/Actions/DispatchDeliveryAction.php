@@ -136,6 +136,7 @@ final class DispatchDeliveryAction
         }
 
         new RememberConversationUsedAction($this->delivery)->execute($message, $record->filedOn());
+        new RecordFirstAnswerAction($this->delivery)->execute($message);
     }
 
     private function fail(TransportResult $result, Recipient $recipient): void

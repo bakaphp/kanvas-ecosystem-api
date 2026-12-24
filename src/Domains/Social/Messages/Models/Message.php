@@ -554,7 +554,8 @@ class Message extends BaseModel
     #[Override]
     public function shouldBeSearchable(): bool
     {
-        if ($this->isDeleted() || ! $this->isPublic()) {
+        // No foreign key on apps_id: a message can outlive its app, and a re-index asks every one of them.
+        if ($this->app === null || $this->isDeleted() || ! $this->isPublic()) {
             return false;
         }
 
@@ -571,7 +572,7 @@ class Message extends BaseModel
      */
     public function isIndexedMessageType(): bool
     {
-        $filterByMessageType = $this->app->get('index_message_by_type');
+        $filterByMessageType = $this->app?->get('index_message_by_type');
 
         return (bool) $filterByMessageType && $this->messageType?->verb === $filterByMessageType;
     }

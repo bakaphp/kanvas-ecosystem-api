@@ -85,6 +85,20 @@ class MessageWithoutMessageTypeTest extends TestCase
         }
     }
 
+    /**
+     * A re-index asks every message: one whose app row is gone stopped the whole run.
+     */
+    public function testAMessageWhoseAppIsGoneIsLeftOutOfSearch(): void
+    {
+        $message = Message::factory()->create(['is_public' => 1]);
+        Message::query()->whereKey($message->getId())->toBase()->update(['apps_id' => (int) Apps::query()->max('id') + 1000]);
+        $message = Message::query()->findOrFail($message->getId());
+
+        $this->assertNull($message->app);
+        $this->assertFalse($message->shouldBeSearchable());
+        $this->assertFalse($message->isIndexedMessageType());
+    }
+
     private function createMessageWithoutType(): Message
     {
         return Message::factory()->create([
