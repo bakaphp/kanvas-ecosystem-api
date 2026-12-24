@@ -313,7 +313,8 @@ only makes the client order. A NetSuite sales order made from the quote updates 
   In a workbook the PO is the first sheet with item lines (up to five are tried), and what sits on the sheets
   before it is read with its header. Later sheets with the same column titles continue it, and an exact copy is
   ignored; one with other columns is left out, with a warning. The order is made with a doubt for a person when
-  a later sheet repeats only some of its products, when an earlier sheet looks like a table that could not be read, or when a
+  a later sheet repeats only some of its products or has products and no quantity at all (an order form left
+  blank; its lines are left out), when an earlier sheet looks like a table that could not be read, or when a
   sheet was not read completely (the row budget, or a cell that fails to render).
 
   A table no column map can read (no titles, titles in one cell) is read whole, every sheet together, by the

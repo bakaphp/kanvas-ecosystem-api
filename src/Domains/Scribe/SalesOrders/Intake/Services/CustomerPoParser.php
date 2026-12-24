@@ -167,7 +167,13 @@ class CustomerPoParser
 
         if (in_array($format, self::SPREADSHEET_FORMATS, true)) {
             $sheets = $this->extractor->sheetRows($bytes, $format);
-            [$po, $doubts] = $this->parseWorkbook($format, $sheets, $buyer, $notes, $columnMap);
+            [$po, $doubts] = $this->parseWorkbook(
+                $format,
+                $sheets,
+                $buyer,
+                $notes,
+                $columnMap
+            );
             $copies = array_column($sheets, 'rows');
             // An exact copy of a sheet is read once here too, or the reading could order its lines twice.
             $rows = array_merge(...array_intersect_key($copies, array_unique(array_map(serialize(...), $copies))));
@@ -519,10 +525,18 @@ class CustomerPoParser
                 continue;
             }
 
+            // Appended, an unfilled order form would outnumber the lines asked for and make the whole PO unreadable.
+            if (! array_any($lines, static fn (ParsedCustomerPoLine $line): bool => $line->readable)) {
+                $doubts[] = "Sheet \"{$sheet['name']}\" has products with no quantity, so its lines were left out.";
+
+                continue;
+            }
+
             $moreItems = $this->itemsIn($lines);
 
             if (array_intersect($moreItems, $items) !== []) {
-                $doubts[] = "Sheet \"{$sheet['name']}\" repeats products of the PO: check whether it is a copy.";
+                $doubts[] = "Sheet \"{$sheet['name']}\" repeats products of the PO, so none of its lines were read: "
+                    . 'check whether it is a copy.';
 
                 continue;
             }

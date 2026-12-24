@@ -253,6 +253,9 @@ final class FileTextExtractor
                     continue;
                 }
 
+                $rows = [];
+                $partial = true;
+
                 try {
                     $rows = $bounds['read'] === 0 ? [] : $this->cellText($sheet);
                     $partial = $bounds['rows'] > $bounds['read'] && $this->hasDataPastCut(
@@ -264,7 +267,6 @@ final class FileTextExtractor
                     );
                 } catch (Throwable $e) {
                     report($e);
-                    [$rows, $partial] = [[], true];
                 }
 
                 $read[] = ['name' => $sheet->getTitle(), 'rows' => $rows, 'partial' => $partial];

@@ -349,7 +349,27 @@ CSV));
 
         $this->assertSame(CustomerPoParseStatusEnum::LAYOUT_DOUBTFUL, $po->status);
         $this->assertCount(2, $po->lines);
-        $this->assertContains('Sheet "Sheet2" repeats products of the PO: check whether it is a copy.', $po->warnings);
+        $this->assertContains(
+            'Sheet "Sheet2" repeats products of the PO, so none of its lines were read: check whether it is a copy.',
+            $po->warnings
+        );
+    }
+
+    public function testALaterSheetWithNoQuantitiesDoesNotMakeThePoUnreadable(): void
+    {
+        $this->fakeColumnMap(self::SHEET_MAP);
+
+        $po = $this->parser()->parseBytes($this->xlsxFrom(
+            self::FIRST_SHEET,
+            "UPC,SKU,QTY\n4511338002506,WIDGET-3,\n,WIDGET-4,\n,WIDGET-5,"
+        ));
+
+        $this->assertTrue($po->needsReadingCheck, implode(' ', $po->warnings));
+        $this->assertSame(['WIDGET-1', 'WIDGET-2'], array_column($po->lines, 'sku'));
+        $this->assertContains(
+            'Sheet "Sheet2" has products with no quantity, so its lines were left out.',
+            $po->warnings
+        );
     }
 
     public function testASheetWithOtherColumnsIsLeftOutAndSaidSo(): void
