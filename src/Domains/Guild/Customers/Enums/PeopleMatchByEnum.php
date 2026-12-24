@@ -40,4 +40,29 @@ enum PeopleMatchByEnum: string
             self::NAME => trim($value),
         };
     }
+
+    /**
+     * @return list<int>
+     */
+    public function contactTypes(): array
+    {
+        return match ($this) {
+            self::EMAIL => Contact::EMAIL_TYPES,
+            self::PHONE => Contact::PHONE_TYPES,
+            self::NAME => [],
+        };
+    }
+
+    /**
+     * normalize() in SQL, for the stored side of the comparison, so a number saved with its country code
+     * or its punctuation, or an email kept in the case it was typed, is still found.
+     */
+    public function storedValueSql(string $column): string
+    {
+        return match ($this) {
+            self::EMAIL => "LOWER({$column})",
+            self::PHONE => "RIGHT(REGEXP_REPLACE({$column}, '[^0-9]', ''), 10)",
+            self::NAME => "TRIM({$column})",
+        };
+    }
 }
