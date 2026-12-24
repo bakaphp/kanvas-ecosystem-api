@@ -14,6 +14,7 @@ use Kanvas\Connectors\ESim\DataTransferObject\ESim;
 use Kanvas\Connectors\ESim\DataTransferObject\ESimStatus;
 use Kanvas\Connectors\ESim\Enums\AttributeEnum;
 use Kanvas\Connectors\ESim\Enums\CustomFieldEnum as ESimCustomFieldEnum;
+use Kanvas\Connectors\ESim\Exceptions\ESimProviderException;
 use Kanvas\Connectors\ESim\Support\FileSizeConverter;
 use Kanvas\Connectors\VentaMobile\Enums\ConfigurationEnum;
 use Kanvas\Connectors\VentaMobile\Enums\PlanTypeEnum;
@@ -164,6 +165,8 @@ class CreateEsimOrderAction
             // Get balance information
             $this->balanceInfo = $this->eSimService->getServiceBalance($this->serviceId);
             $this->order->addTag('reFuel');
+        } catch (ESimProviderException $e) {
+            throw $e;
         } catch (Exception $e) {
             throw new ValidationException('Failed to process refuel order: ' . $e->getMessage());
         }

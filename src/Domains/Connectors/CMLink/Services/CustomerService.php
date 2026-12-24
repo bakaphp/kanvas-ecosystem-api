@@ -10,6 +10,8 @@ use Kanvas\Connectors\CMLink\Client;
 
 class CustomerService
 {
+    public const string ESIM_INFO_ENDPOINT = '/aep/SBO_queryEsimCardInfo/v1';
+
     protected Client $client;
 
     public function __construct(
@@ -26,7 +28,7 @@ class CustomerService
      */
     public function getEsimInfo(string $iccid): array
     {
-        return $this->client->post('/aep/SBO_queryEsimCardInfo/v1', [
+        return $this->client->post(self::ESIM_INFO_ENDPOINT, [
             'iccid' => $iccid,
             'accessToken' => $this->client->getAccessToken(),
         ]);
