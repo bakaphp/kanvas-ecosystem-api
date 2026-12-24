@@ -18,13 +18,19 @@ use Kanvas\Souk\Orders\DataTransferObject\PaymentsFinancialReport;
 use Kanvas\Souk\Orders\Enums\OrderStatsExcludeModeEnum;
 use Kanvas\Souk\Orders\Services\OrderProviderScopeService;
 use Kanvas\Users\Models\Users;
+use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class OrderStatsQuery
 {
-    public function getOrderStats(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): array
-    {
+    public function getOrderStats(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): array {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
 
         $input = $args['input'];
         $initialStates = $input['initialStates'] ?? [];
@@ -72,9 +78,14 @@ class OrderStatsQuery
         return $orderStats;
     }
 
-    public function getPaymentStats(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): array
-    {
+    public function getPaymentStats(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): array {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
 
         $input = $args['input'];
         $paidStates = $input['paidStates'] ?? ['paid'];
@@ -143,9 +154,14 @@ class OrderStatsQuery
         )->execute();
     }
 
-    public function exportPayments(mixed $root, array $args, GraphQLContext $context, ResolveInfo $resolveInfo): array
-    {
+    public function exportPayments(
+        mixed $root,
+        array $args,
+        GraphQLContext $context,
+        ResolveInfo $resolveInfo
+    ): array {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
         $input = $args['input'];
 
         /** @var Users $user */
@@ -171,6 +187,7 @@ class OrderStatsQuery
     public function exportFinancialReport(mixed $root, array $args): array
     {
         $app = app(Apps::class);
+        $this->assertCanReadAppOrders($app);
         $user = auth()->user();
 
         return new ExportPaymentsFinancialReportAction(
@@ -182,6 +199,16 @@ class OrderStatsQuery
                 $args['metadata'] ?? [],
             ),
         )->execute();
+    }
+
+    /**
+     * Without the provider model nothing narrows these reports, they cover every order in the app.
+     */
+    private function assertCanReadAppOrders(Apps $app): void
+    {
+        if ($app->get('B2B_MAIN_COMPANY_ID') === null && ! auth()->user()->isAdmin()) {
+            throw new AuthorizationException('Only an admin can read the order reports of this app.');
+        }
     }
 
     /**
