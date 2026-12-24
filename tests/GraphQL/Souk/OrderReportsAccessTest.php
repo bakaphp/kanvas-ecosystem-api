@@ -69,4 +69,13 @@ final class OrderReportsAccessTest extends TestCase
     {
         $this->graphQL(self::reportProvider()['orderStats'][0])->assertGraphQLErrorFree();
     }
+
+    #[DataProvider('reportProvider')]
+    public function testABadPeriodIsAValidationError(string $query): void
+    {
+        $this->graphQL(str_replace('"2020-01-01"', '"probe"', $query))
+            ->assertGraphQLErrorMessage('The startDate is not a valid date.');
+        $this->graphQL(str_replace('startDate:', 'timezone: "Nowhere", startDate:', $query))
+            ->assertGraphQLErrorMessage('The timezone is not valid.');
+    }
 }

@@ -10,9 +10,12 @@ use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
+use Tests\Traits\CreatesBareApps;
 
 final class MessageHistoryScopeTest extends TestCase
 {
+    use CreatesBareApps;
+
     public function testAPrivateMessageOfAnotherCompanyIsNotReadable(): void
     {
         $message = $this->message($this->createUser(), isPublic: 0);
@@ -23,7 +26,7 @@ final class MessageHistoryScopeTest extends TestCase
     public function testAMessageOfAnotherAppIsNotReadable(): void
     {
         $message = $this->message(auth()->user(), isPublic: 1);
-        $message->forceFill(['apps_id' => app(Apps::class)->getId() + 100000])->saveQuietly();
+        $message->forceFill(['apps_id' => $this->createBareApp()->getId()])->saveQuietly();
 
         $this->assertEmpty($this->history($message)->json('data.viewMessageHistory.data') ?? []);
     }

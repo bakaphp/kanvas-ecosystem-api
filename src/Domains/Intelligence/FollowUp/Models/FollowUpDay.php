@@ -6,10 +6,12 @@ namespace Kanvas\Intelligence\FollowUp\Models;
 
 use Baka\Traits\NoAppRelationshipTrait;
 use Dyrynda\Database\Support\CascadeSoftDeletes;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Kanvas\Guild\Pipelines\Models\PipelineStage;
 use Kanvas\Intelligence\Models\BaseModel;
+use Override;
 
 /**
  * Class FollowUpDay
@@ -37,6 +39,18 @@ class FollowUpDay extends BaseModel
     protected $guarded = [];
 
     protected $cascadeDeletes = ['templates'];
+
+    #[Override]
+    public function scopeFromApp(Builder $query, mixed $app = null): Builder
+    {
+        return $query->whereHas('followUp', fn (Builder $parent) => $parent->fromApp($app));
+    }
+
+    #[Override]
+    public function scopeFromCompany(Builder $query, mixed $company = null): Builder
+    {
+        return $query->whereHas('followUp', fn (Builder $parent) => $parent->fromCompany($company));
+    }
 
     public function followUp(): BelongsTo
     {

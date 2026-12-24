@@ -126,7 +126,7 @@ extend type Query @guard {
     ): [Invite!]!
         @paginate(
             model: "Kanvas\\Users\\Models\\UsersInvite"
-            scopes: ["fromCompany", "fromApp"]
+            scopes: ["fromCompany", "fromApp", "readableByCurrentUser"]
         )
     adminInvites(
         where: _

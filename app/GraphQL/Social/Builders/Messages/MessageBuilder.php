@@ -328,24 +328,21 @@ class MessageBuilder
     public function viewMessageHistory(mixed $root, array $request): Builder
     {
         $user = auth()->user();
-        $visible = fn (Builder $query): Builder => $query
-            ->fromApp(app(Apps::class))
-            ->when(
-                ! $user->isAppOwner(),
-                fn (Builder $query) => $query->where(
-                    fn (Builder $query) => $query
-                        ->where('is_public', 1)
-                        ->orWhere('companies_id', $user->currentCompanyId())
-                )
-            );
+        $app = app(Apps::class);
 
-        $messagePath = $visible(Message::query())->where('id', $request['message_id'])->value('path')?->getValue();
+        $messagePath = Message::query()
+            ->visibleTo($user, $app)
+            ->where('id', $request['message_id'])
+            ->value('path')
+            ?->getValue();
 
         if (! $messagePath) {
             throw new Exception('Message does not a have history');
         }
 
-        $messageHistory = $visible(Message::query())->whereIn('id', explode('.', $messagePath))
+        $messageHistory = Message::query()
+            ->visibleTo($user, $app)
+            ->whereIn('id', explode('.', $messagePath))
             ->where('is_deleted', 0)
             ->where('is_locked', 0);
 

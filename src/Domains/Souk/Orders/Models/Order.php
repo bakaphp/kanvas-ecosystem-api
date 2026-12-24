@@ -27,6 +27,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Connectors\Shopify\Traits\HasShopifyCustomField;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Customers\Models\Address;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Channels\Models\Channels;
@@ -54,6 +55,7 @@ use Kanvas\Souk\Taxes\Jobs\CommitTaxTransactionJob;
 use Kanvas\Souk\Taxes\Models\OrderTaxSnapshot;
 use Kanvas\Souk\Traits\PayableTrait;
 use Kanvas\Templates\Contracts\ExposesTemplateData;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Nevadskiy\Tree\AsTree;
@@ -259,6 +261,45 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
         $user = $user instanceof UserInterface ? $user : auth()->user();
 
         return self::canViewAllOrders($user) ? $query : $query->where('users_id', $user->getId());
+    }
+
+    /**
+     * The orders this user may open: their own, the ones their company provides, and their company's
+     * when they can see all of them. The app owner reads the whole app.
+     */
+    public function scopeReadableBy(Builder $query, Users $user): Builder
+    {
+        if ($user->isOwnerOf(app(Apps::class))) {
+            return $query;
+        }
+
+        $companyId = $user->currentCompanyId();
+        $readsCompany = self::canViewAllOrders($user)
+            || ($user->isAdmin() && ! LocationContext::isShopperOnly($user));
+
+        return $query->where(
+            fn (Builder $query) => $query
+                ->where($this->qualifyColumn('users_id'), $user->getId())
+                ->orWhereIn(
+                    $this->qualifyColumn('id'),
+                    OrderProvider::query()->select('order_id')->where('company_id', $companyId)
+                )
+                ->when(
+                    $readsCompany,
+                    fn (Builder $query) => $query->orWhere($this->qualifyColumn('companies_id'), $companyId)
+                )
+        );
+    }
+
+    public static function getReadableById(int $id, Users $user, Apps $app): self
+    {
+        $order = self::query()
+            ->fromApp($app)
+            ->notDeleted()
+            ->readableBy($user)
+            ->find($id);
+
+        return $order ?? throw new ModelNotFoundException('Order not found');
     }
 
     /**

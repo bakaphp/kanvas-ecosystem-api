@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Concerns\HidesOtherCompanies;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\CustomFields\Traits\HasCustomFields;
 use Kanvas\Enums\AppEnums;
@@ -41,6 +42,7 @@ use Override;
 class Templates extends BaseModel
 {
     use HasCustomFields;
+    use HidesOtherCompanies;
     use DynamicSearchableTrait {
         search as public traitSearch;
     }
