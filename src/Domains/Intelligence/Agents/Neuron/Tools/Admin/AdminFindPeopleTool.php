@@ -53,7 +53,7 @@ class AdminFindPeopleTool extends AdminSearchTool
             'phone' => $this->primaryPhone($person),
             'organization' => $person->organizations->first()?->name,
             'last_updated_at' => $person->updated_at?->toIso8601String(),
-            ...$this->tenantCompanyOf($person),
+            ...$this->tenantCompany((int) $person->companies_id, $person->company?->name),
         ])->all();
     }
 }

@@ -75,7 +75,7 @@ class AdminFindLeadsTool extends AdminSearchTool
                 'is_open' => $lead->hasOpenLeadStatus(),
                 'last_updated_at' => $lead->updated_at?->toIso8601String(),
                 'last_activity_at' => $lead->last_activity_at?->toIso8601String(),
-                ...$this->tenantCompanyOf($lead),
+                ...$this->tenantCompany((int) $lead->companies_id, $lead->company?->name),
             ];
         })->all();
     }

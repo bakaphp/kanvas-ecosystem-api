@@ -6,7 +6,6 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Admin;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
-use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\Agents\Contracts\RequiresOwnChat;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
@@ -136,16 +135,11 @@ abstract class AdminSearchTool extends Tool implements RequiresOwnChat, Requires
     }
 
     /**
-     * Read off the row's eager-loaded `company`.
-     *
      * @return array{tenant_company_id: int, tenant_company: string|null}
      */
-    protected function tenantCompanyOf(Model $record): array
+    protected function tenantCompany(int $id, ?string $name): array
     {
-        return [
-            'tenant_company_id' => (int) $record->getAttribute('companies_id'),
-            'tenant_company' => $record->company?->name,
-        ];
+        return ['tenant_company_id' => $id, 'tenant_company' => $name];
     }
 
     /**

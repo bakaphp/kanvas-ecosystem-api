@@ -8,7 +8,9 @@ use Baka\Support\Str;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\DB;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Enums\AppEnums;
 use Kanvas\Guild\Customers\Enums\PeopleMatchByEnum;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
@@ -82,17 +84,20 @@ class AdminFindUsersTool extends AdminSearchTool
     #[Override]
     protected function present(Collection $records): array
     {
-        $companies = $this->memberships()
+        // Plain rows: an owner's memberships are every company of the app.
+        $companyIds = $this->memberships()
             ->where('companies_id', '!=', AppEnums::GLOBAL_COMPANY_ID->getValue())
             ->whereIn('users_id', $records->modelKeys())
             ->orderBy('companies_id')
+            ->toBase()
             ->get(['users_id', 'companies_id'])
-            ->groupBy('users_id');
+            ->groupBy('users_id')
+            ->map(fn (SupportCollection $rows): SupportCollection => $rows->pluck('companies_id'));
 
-        $listed = $companies->map(
-            fn (Collection $memberships): Collection => $memberships->take(self::MAX_COMPANIES_LISTED)
+        $listed = $companyIds->map(
+            fn (SupportCollection $ids): SupportCollection => $ids->take(self::MAX_COMPANIES_LISTED)
         );
-        new Collection($listed->flatten()->all())->load('company');
+        $names = Companies::query()->whereIn('id', $listed->flatten()->unique())->pluck('name', 'id');
 
         return $records->map(fn (Users $user): array => [
             'user_id' => $user->getId(),
@@ -101,10 +106,9 @@ class AdminFindUsersTool extends AdminSearchTool
             'email' => $user->email,
             'cell_phone' => Str::trimToNull($user->cell_phone_number),
             'phone' => Str::trimToNull($user->phone_number),
-            'companies_count' => $companies->get($user->getId())?->count() ?? 0,
+            'companies_count' => $companyIds->get($user->getId())?->count() ?? 0,
             'companies' => $listed->get($user->getId())
-                ?->map($this->tenantCompanyOf(...))
-                ->values()
+                ?->map(fn (int $id): array => $this->tenantCompany($id, $names->get($id)))
                 ->all() ?? [],
         ])->all();
     }

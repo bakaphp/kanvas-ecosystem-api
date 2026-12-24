@@ -684,9 +684,8 @@ A tool constructed outside that path (a test, a one-off script) must call `withC
   other members), and an internal agent was granted the tool. Off, the tool is withheld from the agent
   (`MergesRegisteredTools::keepForAgent()`) and refuses if it is reached anyway. Each call writes one
   `agent.cross_company_read` event with `whole_app: true` and never the search text, and no event means no
-  search. A new admin tool extends
-  `AdminSearchTool`, which owns those checks, and only adds its query and its rows. Coverage
-  `AdminSearchToolsTest`.
+  search. A new admin tool extends `AdminSearchTool`, which owns those checks, and only adds its query and
+  its rows. Coverage `AdminSearchToolsTest`.
 
 ### A lead's open state is its named status
 
