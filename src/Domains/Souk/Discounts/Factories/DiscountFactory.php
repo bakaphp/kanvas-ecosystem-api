@@ -36,7 +36,10 @@ class DiscountFactory extends Factory
             'value' => $value,
             'is_percentage' => $isPercentage,
             'min_order_value' => 0, //$this->faker->optional(0.5)->randomFloat(2, 20, 200),
-            'max_discount_amount' => $isPercentage ? $this->faker->optional(0.3)->randomFloat(2, 10, 100) : null,
+            // Read from the final attributes: a test that asks for a fixed amount must not get a random cap.
+            'max_discount_amount' => fn (array $attributes): ?float => $attributes['is_percentage']
+                ? $this->faker->optional(0.3)->randomFloat(2, 10, 100)
+                : null,
             'code' => strtoupper($this->faker->unique()->lexify('????') . $this->faker->numerify('##')),
             'start_date' => $this->faker->optional(0.7)->dateTimeBetween('-1 month', '+1 month'),
             'end_date' => $this->faker->optional(0.7)->dateTimeBetween('+1 month', '+6 months'),
