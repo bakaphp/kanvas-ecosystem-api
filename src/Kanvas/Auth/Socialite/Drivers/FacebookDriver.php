@@ -11,6 +11,7 @@ use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use GuzzleHttp\Client;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Http;
 use Kanvas\Auth\Exceptions\AuthenticationException;
 use Kanvas\Auth\Socialite\Contracts\DriverInterface;
 use Kanvas\Auth\Socialite\DataTransferObject\User;
@@ -30,7 +31,8 @@ class FacebookDriver implements DriverInterface
     public function __construct(protected array $config)
     {
         $this->client = new Client();
-        $this->clientId = $config['client_id'] ?? throw new AuthenticationException('Facebook Client Id configuration is required');
+        $this->clientId = (string) ($config['client_id'] ?? '')
+            ?: throw new AuthenticationException('Facebook Client Id configuration is required');
     }
 
     #[Override]
@@ -58,15 +60,20 @@ class FacebookDriver implements DriverInterface
 
     public function getUserFromClassicToken(string $token): User
     {
-        $response = $this->client->get('https://graph.facebook.com/me?access_token=' . $token . '&fields=id,name,email,first_name,last_name');
+        $app = $this->graph('app', ['access_token' => $token]);
 
-        $data = json_decode($response->getBody()->getContents(), true);
-
-        if (isset($data['email']) && ! empty($data['email'])) {
-            $email = $data['email'];
-        } else {
-            $email = $this->generateSocialTemporalEmail($data['name'], SourceEnum::FACEBOOK->value);
+        if ((string) ($app['id'] ?? '') !== $this->clientId) {
+            throw new AuthenticationException('Invalid token for facebook login user');
         }
+
+        $data = $this->graph('me', [
+            'access_token' => $token,
+            'fields' => 'id,name,email,first_name,last_name',
+        ]);
+
+        $email = ! empty($data['email'])
+            ? $data['email']
+            : $this->generateSocialTemporalEmail($data['name'] . ' ' . $data['id'], SourceEnum::FACEBOOK->value);
 
         return User::from([
             'id' => $data['id'],
@@ -75,6 +82,17 @@ class FacebookDriver implements DriverInterface
             'name' => $data['name'],
             'token' => $token,
         ]);
+    }
+
+    private function graph(string $node, array $query): array
+    {
+        $response = Http::timeout(10)->get('https://graph.facebook.com/' . $node, $query);
+
+        if ($response->failed()) {
+            throw new AuthenticationException('Invalid token for facebook login user');
+        }
+
+        return (array) $response->json();
     }
 
     /**

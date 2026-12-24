@@ -7,7 +7,8 @@ namespace Kanvas\Connectors\Mailgun\Actions;
 use Kanvas\Communication\Messages\Models\Delivery;
 use Kanvas\Connectors\Mailgun\Enums\DeliveryStatusEnum;
 use Kanvas\Connectors\Mailgun\Services\MailgunEngagementPayloadService;
-use Kanvas\Guild\Customers\Actions\Communication\ApplyDoNotContactAction;
+use Kanvas\Guild\Customers\Actions\Communication\OptOutContactAction;
+use Kanvas\Guild\Customers\Models\Contact;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Repositories\PeoplesRepository;
 use Kanvas\Guild\Leads\Enums\LeadCommunicationChannelEnum;
@@ -18,9 +19,8 @@ use Kanvas\Social\Messages\Models\Message;
  * What a Mailgun event says about the address it was sent to, written on every person of the
  * sending company who has it. Mail that reached the mailbox verifies the address and a permanent
  * failure marks it bounced, each at the time Mailgun gives, so an event that arrives late cannot
- * undo a newer one. A spam complaint or an unsubscribe is the person asking us to stop, and a stop
- * request is person-wide (see Guild/Customers/CLAUDE.md), so it goes through the same action a STOP
- * text does.
+ * undo a newer one. A spam complaint or an unsubscribe opts out that address only, through the same
+ * action a STOP text does (see Guild/Customers/CLAUDE.md).
  */
 final class ApplyEmailEventToRecipientAction
 {
@@ -61,15 +61,16 @@ final class ApplyEmailEventToRecipientAction
             $person->markEmailVerified($recipient, $occurredAt);
 
             if ($this->event->isStopRequest()) {
-                $this->stop($person, $lead);
+                $this->stop($person, $lead, $recipient);
             }
         }
     }
 
-    private function stop(People $person, ?Lead $lead): void
+    private function stop(People $person, ?Lead $lead, string $recipient): void
     {
-        new ApplyDoNotContactAction(
+        new OptOutContactAction(
             people: $person,
+            contacts: $person->contactsMatching($recipient, Contact::EMAIL_TYPES),
             sourceChannel: LeadCommunicationChannelEnum::EMAIL->value,
             lead: $lead?->peoples_id === $person->getId() ? $lead : null,
             reason: $this->event === DeliveryStatusEnum::COMPLAINED

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Auth\Actions;
 
 use Kanvas\Auth\Exceptions\AuthenticationException;
+use Kanvas\Enums\AppSettingsEnums;
 use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Services\SetupService;
 use Kanvas\Users\Models\Users;
@@ -13,11 +14,19 @@ use Kanvas\Users\Services\UserNotificationService;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Override;
 
+/**
+ * Public signup (register and first social login). Invites go through CreateUserAction, so they still work
+ * when an app is invite only.
+ */
 class RegisterUsersAction extends CreateUserAction
 {
     #[Override]
     public function execute(): Users
     {
+        if ($this->app->getBool(AppSettingsEnums::INVITE_ONLY_REGISTRATION->getValue())) {
+            throw new AuthenticationException('Registration is closed, you need an invitation to join.');
+        }
+
         $newUser = false;
         $company = $this->data->branch ? $this->data->branch->company : null;
 

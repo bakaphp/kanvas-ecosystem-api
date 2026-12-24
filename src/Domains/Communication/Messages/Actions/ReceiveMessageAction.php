@@ -226,20 +226,25 @@ final class ReceiveMessageAction
             $this->remember($this->lead, LeadConfigurationEnum::IS_ENGAGEMENT->value, true);
         }
 
-        // After the lead exists: a stop request is person-wide and every outbound guard reads
-        // the lead, so the lead has to be there for the flag to land anywhere useful.
+        // After the lead exists: its note goes on the lead, and a stop from an address we cannot
+        // match to a contact flags the lead too.
         $this->consent = new ProcessInboundConsentAction(
             people: $this->people,
             sourceChannel: $this->inbound->channel->value,
             body: $this->inbound->text,
             lead: $this->lead,
-            contactValue: $this->inbound->fromIsVendorId ? null : $this->inbound->from,
+            contactValue: $this->senderAddress(),
             // Only the provider's own classification: our keyword match is the consent
             // action's to make, so it can still be second-guessed there.
             detectedSignal: $this->inbound->consentSignal,
         )->execute();
 
         return true;
+    }
+
+    private function senderAddress(): ?string
+    {
+        return $this->inbound->fromIsVendorId ? null : $this->inbound->from;
     }
 
     /**
@@ -608,7 +613,11 @@ final class ReceiveMessageAction
             $this->rememberConversation($channel);
 
             if ($this->lead !== null && $this->consent->applied) {
-                new SendOptOutConfirmationAction($this->lead, $this->inbound->channel->value)->execute();
+                new SendOptOutConfirmationAction(
+                    $this->lead,
+                    $this->inbound->channel->value,
+                    $this->senderAddress()
+                )->execute();
             }
 
             return false;

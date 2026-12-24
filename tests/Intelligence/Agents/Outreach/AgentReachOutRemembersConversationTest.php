@@ -25,6 +25,7 @@ use ReflectionMethod;
 use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
 use Tests\Communication\Concerns\BuildsCommunicationFixtures;
+use Tests\Guild\Customers\Concerns\AssertsContactUsed;
 use Tests\Stubs\Intelligence\SalesNeuronAgentStub;
 use Tests\TestCase;
 
@@ -34,6 +35,7 @@ use Tests\TestCase;
  */
 final class AgentReachOutRemembersConversationTest extends TestCase
 {
+    use AssertsContactUsed;
     use BuildsCommunicationFixtures;
     use DatabaseTransactions;
 
@@ -43,7 +45,7 @@ final class AgentReachOutRemembersConversationTest extends TestCase
     {
         $lead = $this->leadWithCellphone('+18095550170');
         $conversation = $this->conversationChannel($lead);
-        $conversation->slug = 'fake-18095550170';
+        $conversation->slug = 'twilio-8095550170';
         $conversation->saveOrFail();
 
         $outbound = $this->reachOut($lead, '+18095550170');
@@ -59,7 +61,7 @@ final class AgentReachOutRemembersConversationTest extends TestCase
         );
 
         foreach ([$lead->people, $lead] as $entity) {
-            $this->assertSame($conversation->uuid, $entity->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+            $this->assertContactUsed($entity, '+18095550170');
             $this->assertSame(
                 $conversation->uuid,
                 $entity->get(LeadConfigurationEnum::GUILD_PREFERRED_CHANNEL_UUID->value)
@@ -77,12 +79,12 @@ final class AgentReachOutRemembersConversationTest extends TestCase
 
         $this->reachOut($lead, '+18095550171');
 
-        $this->assertNull($lead->people->get(LeadConfigurationEnum::LAST_CHANNEL_USED->value));
+        $this->assertNull($lead->people->get(LeadConfigurationEnum::LAST_CONTACT_USED->value));
         $this->assertFalse(
             Channel::query()
                 ->fromApp($this->currentApp())
                 ->fromCompany($this->currentCompany())
-                ->where('slug', 'fake-18095550171')
+                ->where('slug', 'twilio-8095550171')
                 ->exists()
         );
     }
@@ -139,7 +141,7 @@ final class AgentReachOutRemembersConversationTest extends TestCase
             auth()->user()->getId()
         );
         $agent = $this->agent();
-        $this->useFakeProvider();
+        $this->useFakeProvider()->usesSmsSlug = true;
         $this->defaultSmsConnection(attributes: ['config' => ['agent_id' => $agent->getId()]]);
 
         return new AgentReachOutOnChannelAction(

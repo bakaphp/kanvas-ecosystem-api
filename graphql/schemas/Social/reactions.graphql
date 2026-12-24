@@ -16,9 +16,18 @@ input UserReactionInput {
     system_modules_uuid: ID!
 }
 
+type UserReactionAuthor {
+    id: ID!
+    uuid: String!
+    firstname: String
+    lastname: String
+    displayname: String @method(name: "getAppDisplayName")
+    photo: Filesystem @method(name: "getPhoto")
+}
+
 type UserReaction {
     id: ID!
-    user: User!
+    user: UserReactionAuthor!
     reaction: Reaction!
     entity_id: ID!
     entity_namespace: String!
@@ -63,7 +72,10 @@ extend type Query {
             scopes: ["fromApp"]
         )
     reaction(id: ID! @eq): Reaction
-        @find(model: "Kanvas\\Social\\Reactions\\Models\\Reaction")
+        @find(
+            model: "Kanvas\\Social\\Reactions\\Models\\Reaction"
+            scopes: ["fromApp"]
+        )
     userReactions(
         where: _
             @whereConditions(
@@ -79,7 +91,9 @@ extend type Query {
         @paginate(
             model: "Kanvas\\Social\\Reactions\\Models\\UserReaction"
             defaultCount: 25
+            scopes: ["fromApp"]
         )
+        @guard
     countUserReaction(
         where: _
             @whereConditions(
@@ -91,7 +105,11 @@ extend type Query {
                     "entity_namespace"
                 ]
             )
-    ): Int @count(model: "Kanvas\\Social\\Reactions\\Models\\UserReaction")
+    ): Int
+        @count(
+            model: "Kanvas\\Social\\Reactions\\Models\\UserReaction"
+            scopes: ["fromApp"]
+        )
     getUserReactionGroupByReaction(
         system_module_uuid: ID
         entity_id: ID

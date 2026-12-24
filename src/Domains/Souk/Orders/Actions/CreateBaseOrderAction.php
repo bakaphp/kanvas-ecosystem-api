@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Orders\Actions;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
+use Brick\Math\BigDecimal;
 use Exception;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -65,14 +67,7 @@ class CreateBaseOrderAction
 
     public function execute(): ModelsOrder
     {
-        $this->dropFreeShippingCouponThatNoLongerApplies();
-
-        new RequoteCartShippingAction(
-            app: $this->app,
-            company: $this->company,
-            region: $this->region,
-            cart: $this->cart,
-        )->execute();
+        $this->requoteShipping();
 
         if ($this->billingAddress !== null) {
             $billing = $this->people->addAddress(new Address(
@@ -127,6 +122,7 @@ class CreateBaseOrderAction
             }
 
             $lineItems = OrderItem::collect($lineItems, DataCollection::class);
+            $this->assertChargeCovers(Money::sum($total, $totalTax), $this->region->currency->code);
         }
 
         $orderCurrency = $this->resolveOrderCurrency();
@@ -436,6 +432,25 @@ class CreateBaseOrderAction
         } catch (Throwable $e) {
             report($e);
         }
+    }
+
+    /**
+     * Items sent with the request only have a total once they are priced here, unlike the cart's.
+     */
+    protected function assertChargeCovers(BigDecimal|int|float $total, string $currency): void
+    {
+    }
+
+    protected function requoteShipping(): void
+    {
+        $this->dropFreeShippingCouponThatNoLongerApplies();
+
+        new RequoteCartShippingAction(
+            app: $this->app,
+            company: $this->company,
+            region: $this->region,
+            cart: $this->cart,
+        )->execute();
     }
 
     protected function chargedPaymentIntentId(): ?string

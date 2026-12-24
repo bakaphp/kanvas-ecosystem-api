@@ -27,6 +27,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\LocationContext;
 use Kanvas\Connectors\Shopify\Traits\HasShopifyCustomField;
 use Kanvas\Event\Events\Models\Event;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Customers\Models\Address;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Inventory\Channels\Models\Channels;
@@ -54,6 +55,7 @@ use Kanvas\Souk\Taxes\Jobs\CommitTaxTransactionJob;
 use Kanvas\Souk\Taxes\Models\OrderTaxSnapshot;
 use Kanvas\Souk\Traits\PayableTrait;
 use Kanvas\Templates\Contracts\ExposesTemplateData;
+use Kanvas\Users\Models\Users;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Nevadskiy\Tree\AsTree;
@@ -259,6 +261,86 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
         $user = $user instanceof UserInterface ? $user : auth()->user();
 
         return self::canViewAllOrders($user) ? $query : $query->where('users_id', $user->getId());
+    }
+
+    /**
+     * The orders this user may open: their own, the ones their company provides, and their company's
+     * when they can see all of them. The app owner reads the whole app.
+     */
+    public function scopeReadableBy(Builder $query, Users $user): Builder
+    {
+        if ($user->isOwnerOf(app(Apps::class))) {
+            return $query;
+        }
+
+        $companyId = $user->currentCompanyId();
+
+        return $query->where(
+            fn (Builder $query) => $query
+                ->where($this->qualifyColumn('users_id'), $user->getId())
+                ->orWhereIn(
+                    $this->qualifyColumn('id'),
+                    OrderProvider::query()->select('order_id')->where('company_id', $companyId)
+                )
+                ->when(
+                    self::readsCompanyOrders($user),
+                    fn (Builder $query) => $query->orWhere($this->qualifyColumn('companies_id'), $companyId)
+                )
+        );
+    }
+
+    public static function getReadableById(int $id, Users $user, Apps $app): self
+    {
+        $order = self::query()
+            ->fromApp($app)
+            ->notDeleted()
+            ->readableBy($user)
+            ->find($id);
+
+        return $order ?? throw new ModelNotFoundException('Order not found');
+    }
+
+    /**
+     * The orders this user may pay: the ones they can open, and any order of a company they are a
+     * member of, because a corporate order is often opened by someone else.
+     */
+    public static function getPayableById(int $id, Users $user, Apps $app): self
+    {
+        $order = self::query()
+            ->fromApp($app)
+            ->notDeleted()
+            ->where(
+                fn (Builder $query) => $query
+                    ->readableBy($user)
+                    ->when(
+                        ! $user->isOwnerOf($app) && ! LocationContext::isShopperOnly($user),
+                        fn (Builder $query) => $query->orWhere('companies_id', $user->currentCompanyId())
+                    )
+            )
+            ->find($id);
+
+        return $order ?? throw new ModelNotFoundException('Order not found');
+    }
+
+    /**
+     * Money received outside a processor is only somebody's word, so the buyer cannot be the one giving it.
+     */
+    public function acceptsOfflinePaymentFrom(Users $user): bool
+    {
+        if (self::readsCompanyOrders($user)) {
+            return true;
+        }
+
+        return OrderProvider::query()
+            ->where('order_id', $this->getId())
+            ->where('company_id', $user->currentCompanyId())
+            ->exists();
+    }
+
+    private static function readsCompanyOrders(Users $user): bool
+    {
+        return self::canViewAllOrders($user)
+            || ($user->isAdmin() && ! LocationContext::isShopperOnly($user));
     }
 
     /**

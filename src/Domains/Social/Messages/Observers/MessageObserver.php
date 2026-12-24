@@ -8,7 +8,6 @@ use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Summary\LeadSummaryInvalidator;
 use Kanvas\Intelligence\Agents\Services\AgentChannelActivity;
 use Kanvas\Social\Channels\Events\ChannelMessageChangedEvent;
-use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Events\ChannelMessageRemovedEvent;
 use Kanvas\Social\Channels\Events\ChannelMessageUpdatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
@@ -98,13 +97,8 @@ class MessageObserver
 
     public function restored(Message $message): void
     {
-        if (! $this->isBroadcastableNote($message)) {
-            return;
-        }
-
-        /** @var Channel $channel */
-        foreach ($message->channels as $channel) {
-            ChannelMessageCreatedEvent::dispatch($channel, $message);
+        if ($this->isBroadcastableNote($message)) {
+            $message->announceOnChannels();
         }
     }
 

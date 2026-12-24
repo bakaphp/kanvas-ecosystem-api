@@ -217,8 +217,7 @@ final class ConsentKeywordServiceTest extends TestCaseUnit
 
     /**
      * Both are FCC keywords, so they are honored like any other — but they are also what someone
-     * writes to cancel an appointment, and the opt-out they trigger is person-wide across every
-     * channel and lead. The tier is what puts the review prompt on the lead note.
+     * writes to cancel an appointment. The tier is what puts the review prompt on the lead note.
      */
     #[DataProvider('ambiguousStopKeywordProvider')]
     public function testAmbiguousStopKeywordsStillStopButAreFlaggedForReview(string $body): void
@@ -287,5 +286,14 @@ final class ConsentKeywordServiceTest extends TestCaseUnit
         $this->assertNull(ConsentKeywordService::extractReason(null));
         $this->assertNull(ConsentKeywordService::extractReason('   '));
         $this->assertNull(ConsentKeywordService::extractReason("> only a quoted line\n> and another"));
+    }
+
+    public function testOnlyARequestAboutEverythingAsksForTheWholePerson(): void
+    {
+        $this->assertTrue(ConsentKeywordService::asksForWholePerson('Do not contact me on ANY channel.'));
+        $this->assertTrue(ConsentKeywordService::asksForWholePerson("don't contact me ever again"));
+        $this->assertFalse(ConsentKeywordService::asksForWholePerson('STOP'));
+        $this->assertFalse(ConsentKeywordService::asksForWholePerson('stop texting me'));
+        $this->assertFalse(ConsentKeywordService::asksForWholePerson(null));
     }
 }

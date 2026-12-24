@@ -153,7 +153,7 @@ class LeadReceiverTest extends TestCase
             'name' => fake()->word,
             'agents_id' => auth()->user()->getId(),
             'is_default' => true,
-            'rotations_id' => 1,
+            'rotations_id' => $this->rotationId(),
             'source_name' => 'source',
             'lead_sources_id' => 0,
             'lead_types_id' => 0,
@@ -248,7 +248,7 @@ class LeadReceiverTest extends TestCase
             'name' => fake()->word,
             'agents_id' => auth()->user()->getId(),
             'is_default' => true,
-            'rotations_id' => 1,
+            'rotations_id' => $this->rotationId(),
             'source_name' => 'source',
             'notification_email' => 'ofertas@example.com,contacto@example.com',
             'lead_sources_id' => 0,
@@ -301,7 +301,7 @@ class LeadReceiverTest extends TestCase
             'name' => fake()->word,
             'agents_id' => auth()->user()->getId(),
             'is_default' => true,
-            'rotations_id' => 1,
+            'rotations_id' => $this->rotationId(),
             'source_name' => 'source',
             'lead_sources_id' => 0,
             'lead_types_id' => 0,
@@ -337,7 +337,7 @@ class LeadReceiverTest extends TestCase
             'name' => fake()->word,
             'agents_id' => auth()->user()->getId(),
             'is_default' => true,
-            'rotations_id' => 1,
+            'rotations_id' => $this->rotationId(),
             'source_name' => 'source',
             'lead_sources_id' => 0,
             'lead_types_id' => 0,
@@ -471,12 +471,23 @@ class LeadReceiverTest extends TestCase
                     'name' => $name,
                     'agents_id' => auth()->user()->getId(),
                     'is_default' => $isDefault,
-                    'rotations_id' => 1,
+                    'rotations_id' => $this->rotationId(),
                     'source_name' => 'source',
                     'lead_sources_id' => 0,
                     'lead_types_id' => 0,
                 ],
             ]
         )->assertOk();
+    }
+
+    private function rotationId(): int
+    {
+        return LeadRotation::create([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => auth()->user()->getCurrentCompany()->getId(),
+            'name' => 'Lead Rotation',
+            'hits' => 1,
+            'leads_rotations_email' => '',
+        ])->getId();
     }
 }

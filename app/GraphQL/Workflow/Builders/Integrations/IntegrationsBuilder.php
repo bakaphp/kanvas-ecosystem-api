@@ -23,16 +23,18 @@ class IntegrationsBuilder
         ResolveInfo $resolveInfo
     ): Builder {
         $systemModuleUuid = $args['system_module_uuid'];
-        $systemModule = SystemModulesRepository::getByUuidOrModelName($systemModuleUuid, app(Apps::class));
+        $app = app(Apps::class);
+        $systemModule = SystemModulesRepository::getByUuidOrModelName($systemModuleUuid, $app);
 
-        if (! class_exists($entity = $systemModule->model_name)) {
+        if (! class_exists($systemModule->model_name)) {
             throw new InternalServerErrorException('System Module not found.');
         }
 
-        $entity = $entity::getById($args['entity_id']);
+        $entity = SystemModulesRepository::getEntityById($systemModule, (int) $args['entity_id'], auth()->user());
 
         return EntityIntegrationHistory::where('entity_namespace', get_class($entity))
-            ->where('entity_id', $entity->getId());
+            ->where('entity_id', $entity->getId())
+            ->fromApp($app);
     }
 
     public function getHasRegion(mixed $root, array $args): Builder

@@ -61,7 +61,7 @@ class DraftOrderManagementMutation
         $user = auth()->user();
         $app = app(Apps::class);
 
-        $order = Order::getById($request['order_id'], $app);
+        $order = Order::getReadableById((int) $request['order_id'], $user, $app);
 
         if ($order->status !== OrderStatusEnum::DRAFT->value) {
             throw new ValidationException('Only draft orders can have their status updated through this mutation');

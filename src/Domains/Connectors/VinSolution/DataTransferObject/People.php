@@ -26,8 +26,9 @@ class People extends PeopleDTO
         $middleName = isset($customer->information['MiddleName']) && ! empty($customer->information['MiddleName']) ? ' ' . $customer->information['MiddleName'] . ' ' : ' ';
         $name = $customer->information['FirstName'] . $middleName . $customer->information['LastName'];
 
-        $doNotEmail = (int) ($customer->information['DoNotEmail'] ?? 0);
-        $doNotCall = (int) ($customer->information['DoNotCall'] ?? 0);
+        // Null, not 0, when the CRM flags nothing: a 0 would reopen an address the customer stopped here.
+        $doNotEmail = (int) ($customer->information['DoNotEmail'] ?? 0) ?: null;
+        $doNotCall = (int) ($customer->information['DoNotCall'] ?? 0) ?: null;
 
         return self::from([
             'app' => $app,
@@ -53,7 +54,9 @@ class People extends PeopleDTO
                         'value' => $phone['Number'],
                         'contacts_types_id' => strtolower($phone['PhoneType']) === 'cell' ? ContactTypeEnum::CELLPHONE->value : ContactTypeEnum::PHONE->value,
                         'weight' => (int) $phone['PhoneId'] === 1 ? 100 : $phone['PhoneId'],
-                        'is_opt_out' => $doNotCall,
+                        // One opt-out per phone here covers calls and texts, so either one there sets it.
+                        'is_opt_out' => $doNotCall
+                            ?? ($customer->hasOptedOutOfTexts((string) $phone['Number']) ? 1 : null),
                     ],
                     $customer->phones
                 )

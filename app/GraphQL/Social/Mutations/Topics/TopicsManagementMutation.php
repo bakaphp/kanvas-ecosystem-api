@@ -35,7 +35,7 @@ class TopicsManagementMutation
 
     public function update(mixed $rootValue, array $req): Topic
     {
-        $topic = Topic::getById($req['id']);
+        $topic = Topic::getById($req['id'], app(Apps::class));
         if ($topic->users_id !== auth()->user()->getId()) {
             throw new Exception('You are not allowed to update this topic');
         }
@@ -46,11 +46,12 @@ class TopicsManagementMutation
 
     public function attachTopicToEntity(mixed $rootValue, array $req): Topic
     {
-        $topic = Topic::getById($req['id']);
+        $topic = Topic::getById($req['id'], app(Apps::class));
         $attachEntityToTopic = new AttachEntityToTopic(
             $topic,
             $req['entityId'],
-            $req['entityNamespace']
+            $req['entityNamespace'],
+            auth()->user()
         );
 
         return $attachEntityToTopic->execute();
@@ -58,7 +59,7 @@ class TopicsManagementMutation
 
     public function detachTopicFromEntity(mixed $rootValue, array $req): Topic
     {
-        $topic = Topic::getById($req['id']);
+        $topic = Topic::getById($req['id'], app(Apps::class));
         $detachEntityFromTopic = new DetachEntityFromTopic(
             $topic,
             $req['entityId'],
@@ -70,7 +71,7 @@ class TopicsManagementMutation
 
     public function followTopic(mixed $rootValue, array $req): Topic
     {
-        $topic = Topic::getById($req['id']);
+        $topic = Topic::getById($req['id'], app(Apps::class));
         $followAction = new FollowAction(
             auth()->user(),
             $topic
@@ -81,7 +82,7 @@ class TopicsManagementMutation
 
     public function unFollowTopic(mixed $rootValue, array $req): bool
     {
-        $topic = Topic::getById($req['id']);
+        $topic = Topic::getById($req['id'], app(Apps::class));
         $followAction = new UnFollowAction(
             auth()->user(),
             $topic

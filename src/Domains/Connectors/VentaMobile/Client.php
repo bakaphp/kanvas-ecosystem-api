@@ -9,6 +9,7 @@ use Baka\Contracts\CompanyInterface;
 use GuzzleHttp\Client as GuzzleClient;
 use GuzzleHttp\Exception\ClientException;
 use GuzzleHttp\Exception\GuzzleException;
+use Kanvas\Connectors\ESim\Exceptions\ESimProviderException;
 use Kanvas\Connectors\VentaMobile\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 
@@ -53,14 +54,7 @@ class Client
 
             return json_decode($body, true);
         } catch (ClientException $e) {
-            $response = $e->getResponse();
-            $body = $response->getBody()->getContents();
-            $error = json_decode($body, true);
-
-            throw new ValidationException(
-                $error['MESSAGE'] ?? $e->getMessage(),
-                $error['RESULT_CODE'] ?? $e->getCode()
-            );
+            throw $this->refused($e, $endpoint, $queryParams);
         }
     }
 
@@ -77,14 +71,7 @@ class Client
 
             return json_decode($body, true);
         } catch (ClientException $e) {
-            $response = $e->getResponse();
-            $body = $response->getBody()->getContents();
-            $error = json_decode($body, true);
-
-            throw new ValidationException(
-                $error['MESSAGE'] ?? $e->getMessage(),
-                $error['RESULT_CODE'] ?? $e->getCode()
-            );
+            throw $this->refused($e, $endpoint, $data);
         }
     }
 
@@ -101,15 +88,22 @@ class Client
 
             return json_decode($body, true);
         } catch (ClientException $e) {
-            $response = $e->getResponse();
-            $body = $response->getBody()->getContents();
-            $error = json_decode($body, true);
-
-            throw new ValidationException(
-                $error['MESSAGE'] ?? $e->getMessage(),
-                $error['RESULT_CODE'] ?? $e->getCode()
-            );
+            throw $this->refused($e, $endpoint, $queryParams);
         }
+    }
+
+    private function refused(ClientException $e, string $endpoint, array $request): ESimProviderException
+    {
+        $error = json_decode((string) $e->getResponse()->getBody(), true);
+        $error = is_array($error) ? $error : null;
+
+        return new ESimProviderException(
+            message: $error['MESSAGE'] ?? $e->getMessage(),
+            endpoint: $e->getRequest()->getMethod() . ' ' . $endpoint,
+            request: $request,
+            response: $error,
+            reason: $error['RESULT_CODE'] ?? $e->getCode()
+        );
     }
 
     public static function validateCredentials(

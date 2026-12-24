@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Souk;
 
-use Illuminate\Testing\TestResponse;
 use Kanvas\Souk\Discounts\Models\Discount;
 use Kanvas\Souk\Discounts\Models\DiscountType;
 use PHPUnit\Framework\Attributes\Group;
@@ -315,18 +314,6 @@ class CartFreeShippingCouponTest extends ShippingOrderBase
     private function shippingValue(): float
     {
         return (float) ltrim($this->cartShipping()['value'], '+');
-    }
-
-    private function updateCodes(array $codes): TestResponse
-    {
-        return $this->graphQL('
-            mutation cartDiscountCodesUpdate($discountCodes: [String!]!) {
-                cartDiscountCodesUpdate(discountCodes: $discountCodes) {
-                    subtotal
-                    total
-                }
-            }
-        ', ['discountCodes' => $codes], [], $this->cartHeaders());
     }
 
     private function freeShippingDiscount(array $extra = []): Discount

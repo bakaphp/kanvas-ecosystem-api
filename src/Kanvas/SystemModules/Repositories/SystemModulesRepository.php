@@ -13,9 +13,11 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Repositories\CompaniesRepository;
 use Kanvas\Exceptions\InternalServerErrorException;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\SystemModules\Contracts\SystemModuleInputInterface;
+use Kanvas\SystemModules\DataTransferObject\SystemModuleEntityInput;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\UserFullTableName;
 use Kanvas\Users\Models\Users;
@@ -300,6 +302,47 @@ class SystemModulesRepository
         }
 
         return $entity;
+    }
+
+    /**
+     * A record named by its plain id, which can be guessed: it has to be one this user may open.
+     */
+    public static function getEntityById(SystemModules $systemModule, int $id, Users $user): Model
+    {
+        $app = $systemModule->app;
+
+        return match (SystemModules::convertLegacySystemModules($systemModule->model_name)) {
+            Users::class => self::getUserById($id, $user, $app),
+            Companies::class => self::getCompanyById($id, $user, $app),
+            default => self::getEntityFromInput(
+                new SystemModuleEntityInput(
+                    name: $systemModule->name ?? '',
+                    systemModuleUuid: $systemModule->uuid,
+                    entityId: (string) $id,
+                ),
+                $user
+            ),
+        };
+    }
+
+    private static function getUserById(int $id, Users $user, AppInterface $app): Users
+    {
+        if ($id === $user->getId()) {
+            return $user;
+        }
+
+        return $user->isAppOwner()
+            ? UsersRepository::getUserOfAppById($id, $app)
+            : UsersRepository::getUserOfCompanyById($user->getCurrentCompany(), $id);
+    }
+
+    private static function getCompanyById(int $id, Users $user, AppInterface $app): Companies
+    {
+        $company = Companies::getById($id);
+        CompaniesRepository::hasAccessToThisApp($company, $app);
+        CompaniesRepository::userMemberOfCompany($company, $user);
+
+        return $company;
     }
 
     /**

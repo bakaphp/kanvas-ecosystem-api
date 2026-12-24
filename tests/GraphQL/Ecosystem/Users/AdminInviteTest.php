@@ -51,7 +51,9 @@ class AdminInviteTest extends TestCase
             ]
         )
         ->assertSuccessful()
-        ->assertSeeText('invite_hash');
+        ->assertGraphQLErrorFree()
+        ->assertJsonStructure(['data' => ['inviteAdmin' => ['id']]])
+        ->assertJsonPath('data.inviteAdmin.invite_hash', null);
     }
 
     public function testProcessAdminInvite(): void
@@ -93,7 +95,7 @@ class AdminInviteTest extends TestCase
                     'firstname' => fake()->firstName(),
                     'lastname' => fake()->lastName(),
                     'password' => fake()->password(8),
-                    'invite_hash' => $invite['invite_hash'],
+                    'invite_hash' => AdminInvite::getById($invite['id'])->invite_hash,
                     'phone_number' => fake()->phoneNumber(),
                 ],
             ]
@@ -221,7 +223,7 @@ class AdminInviteTest extends TestCase
                     }
                 }',
             [
-                    'hash' => $invite['invite_hash'],
+                    'hash' => AdminInvite::getById($invite['id'])->invite_hash,
             ]
         )
         ->assertSuccessful()
@@ -275,7 +277,7 @@ class AdminInviteTest extends TestCase
                     'firstname' => fake()->firstName(),
                     'lastname' => fake()->lastName(),
                     'password' => fake()->password(8),
-                    'invite_hash' => $invite['invite_hash'],
+                    'invite_hash' => AdminInvite::getById($invite['id'])->invite_hash,
                     'phone_number' => fake()->phoneNumber(),
                 ],
             ]
@@ -325,7 +327,7 @@ class AdminInviteTest extends TestCase
                     'firstname' => fake()->firstName(),
                     'lastname' => fake()->lastName(),
                     'password' => fake()->password(8),
-                    'invite_hash' => $invite['invite_hash'],
+                    'invite_hash' => AdminInvite::getById($invite['id'])->invite_hash,
                 ],
             ]
         )->assertSuccessful()->json('data.processAdminInvite.id');
@@ -388,7 +390,7 @@ class AdminInviteTest extends TestCase
                     'firstname' => fake()->firstName(),
                     'lastname' => fake()->lastName(),
                     'password' => fake()->password(8),
-                    'invite_hash' => $invite['invite_hash'],
+                    'invite_hash' => AdminInvite::getById($invite['id'])->invite_hash,
                     'phone_number' => fake()->phoneNumber(),
                 ],
             ]

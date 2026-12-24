@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Approvals;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Facades\Event;
 use Kanvas\Approvals\Actions\ApproveAction;
 use Kanvas\Approvals\Enums\ApprovalOriginEnum;
 use Kanvas\Approvals\Enums\ApprovalStatusEnum;
@@ -15,6 +16,7 @@ use Kanvas\Auth\Actions\RegisterUsersAction;
 use Kanvas\Auth\DataTransferObject\RegisterInput as RegisterPostDataDto;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Actions\ApproveAgentMessageAction;
 use Kanvas\Social\Messages\Actions\PostChannelMessageAction;
@@ -91,6 +93,30 @@ class MessageApprovalUnificationTest extends TestCase
         $this->assertFalse($message->isLocked());
         $this->assertSame(MessageApproval::STATUS_APPROVED, MessageApproval::status($message));
         $this->assertSame(ApprovalStatusEnum::APPROVED, $request->refresh()->status);
+    }
+
+    public function testAPublicDraftIsAnnouncedOnceApproved(): void
+    {
+        [$message, $approver] = $this->heldCard(private: false);
+        Event::fake([ChannelMessageCreatedEvent::class]);
+
+        new ApproveAgentMessageAction($message, null, [], $approver)->execute();
+
+        Event::assertDispatched(
+            ChannelMessageCreatedEvent::class,
+            fn (ChannelMessageCreatedEvent $event): bool => $event->broadcastWith()['id'] === $message->getId()
+        );
+    }
+
+    public function testAPrivateCardIsNotAnnouncedOnceApproved(): void
+    {
+        [$message, $approver] = $this->heldCard();
+        Event::fake([ChannelMessageCreatedEvent::class]);
+
+        new ApproveAgentMessageAction($message, null, [], $approver)->execute();
+
+        $this->assertFalse($message->refresh()->isLocked());
+        Event::assertNotDispatched(ChannelMessageCreatedEvent::class);
     }
 
     /**
@@ -212,7 +238,7 @@ class MessageApprovalUnificationTest extends TestCase
      *
      * @return array{0: Message, 1: Users}
      */
-    private function heldCard(array $extraChannelMembers = []): array
+    private function heldCard(array $extraChannelMembers = [], bool $private = true): array
     {
         $message = $this->postMessage();
 
@@ -225,6 +251,7 @@ class MessageApprovalUnificationTest extends TestCase
             kind: RecordingMessageApprovalHandler::KIND,
             handler: RecordingMessageApprovalHandler::class,
             context: ['choice' => 'a'],
+            private: $private,
         )->execute();
 
         /** @var Users $approver */

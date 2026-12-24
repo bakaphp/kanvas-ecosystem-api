@@ -166,7 +166,7 @@ class OrderManagementMutation
             throw new ValidationException('User is not authorized to update this order');
         }
 
-        $order = Order::getById($orderId, $app);
+        $order = Order::getReadableById($orderId, $user, $app);
 
         if ($order->isFulfilled() && ! $app->get('ALLOW_USERS_UPDATE_ORDERS') && ! $user->isAdmin()) {
             throw new ValidationException('Order is already fulfilled');
@@ -291,10 +291,7 @@ class OrderManagementMutation
             throw new ValidationException('User is not authorized to delete this order');
         }
 
-        $order = Order::where([
-            'apps_id' => $app->getId(),
-            'id' => $orderId,
-        ])->first();
+        $order = Order::getReadableById($orderId, $user, $app);
 
         if ($order->fulfillment_status === 'fulfilled') {
             throw new ValidationException('Order is already fulfilled');

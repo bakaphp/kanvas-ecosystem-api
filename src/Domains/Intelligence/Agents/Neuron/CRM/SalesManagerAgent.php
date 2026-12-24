@@ -41,6 +41,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\GetSalesSummaryTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ImportPeopleListTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LinkPersonToOrganizationTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListHandoffsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListOrganizationPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
@@ -245,6 +246,7 @@ class SalesManagerAgent extends SystemUserAgent
             new DeleteLeadTool(),
             new FindLeadsBulkTool(),
             new ListStaleLeadsTool(),
+            new ListHandoffsTool(),
             new CreatePersonTool(),
             new UpdatePersonTool(),
             new ManagePersonContactTool(),

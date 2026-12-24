@@ -164,7 +164,16 @@ class CompanyManagementMutation
             throw new AuthorizationException('Only admin can delete companies, please contact your admin');
         }
 
-        DeleteCompanyJob::dispatch((int) $request['id'], Auth::user(), app(Apps::class));
+        $user = Auth::user();
+        $app = app(Apps::class);
+        $company = Companies::getById($request['id']);
+        CompaniesRepository::hasAccessToThisApp($company, $app);
+
+        if (! $company->isOwner($user)) {
+            CompaniesRepository::userMemberOfCompany($company, $user);
+        }
+
+        DeleteCompanyJob::dispatch($company->getId(), $user, $app);
 
         return true;
     }

@@ -71,7 +71,11 @@ class AffiliateConversionMutation
         $input = $request['input'];
 
         /** @var AffiliateConversion $conversion */
-        $conversion = AffiliateConversion::getById((int) $request['id'], $app);
+        $conversion = AffiliateConversion::getByIdFromCompanyApp(
+            (int) $request['id'],
+            auth()->user()->getCurrentCompany(),
+            $app
+        );
 
         return new UpdateAffiliateConversionAction(
             conversion: $conversion,
@@ -87,7 +91,11 @@ class AffiliateConversionMutation
         $app = app(Apps::class);
 
         /** @var AffiliateConversion $conversion */
-        $conversion = AffiliateConversion::getById((int) $request['id'], $app);
+        $conversion = AffiliateConversion::getByIdFromCompanyApp(
+            (int) $request['id'],
+            auth()->user()->getCurrentCompany(),
+            $app
+        );
 
         $conversion->delete();
 

@@ -22,9 +22,10 @@ class FollowUpTemplateMutation
     public function create(mixed $rootValue, array $request): FollowUpTemplate
     {
         $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
         $input = $request['input'];
 
-        $followUpDay = FollowUpDay::getById((int) $input['follow_up_day_id'], $app);
+        $followUpDay = FollowUpDay::getByIdFromCompanyApp((int) $input['follow_up_day_id'], $company, $app);
 
         return new CreateFollowUpTemplateAction(
             new FollowUpTemplateData(
@@ -39,10 +40,11 @@ class FollowUpTemplateMutation
     public function update(mixed $rootValue, array $request): FollowUpTemplate
     {
         $app = app(Apps::class);
+        $company = auth()->user()->getCurrentCompany();
         $input = $request['input'];
 
-        $followUpTemplate = FollowUpTemplate::getById((int) $request['id'], $app);
-        $followUpDay = FollowUpDay::getById($followUpTemplate->follow_up_days_id, $app);
+        $followUpTemplate = FollowUpTemplate::getByIdFromCompanyApp((int) $request['id'], $company, $app);
+        $followUpDay = FollowUpDay::getByIdFromCompanyApp($followUpTemplate->follow_up_days_id, $company, $app);
 
         return new UpdateFollowUpTemplateAction(
             $followUpTemplate,
@@ -57,7 +59,11 @@ class FollowUpTemplateMutation
 
     public function delete(mixed $rootValue, array $request): bool
     {
-        $followUpTemplate = FollowUpTemplate::getById((int) $request['id'], app(Apps::class));
+        $followUpTemplate = FollowUpTemplate::getByIdFromCompanyApp(
+            (int) $request['id'],
+            auth()->user()->getCurrentCompany(),
+            app(Apps::class)
+        );
 
         return (bool) $followUpTemplate->delete();
     }

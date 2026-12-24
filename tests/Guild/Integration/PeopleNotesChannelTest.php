@@ -8,21 +8,22 @@ use Illuminate\Broadcasting\Channel;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Guild\Customers\Actions\RecordPeopleNoteAction;
-use Kanvas\Guild\Customers\Factories\PeopleFactory;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Customers\Services\PeopleChannelService;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
-use Kanvas\Guild\Leads\Models\LeadStatus;
 use Kanvas\Social\Channels\Enums\ChannelNameEnum;
 use Kanvas\Social\Channels\Events\ChannelMessageCreatedEvent;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Users\Models\Users;
+use PHPUnit\Framework\Attributes\TestWith;
+use Tests\Guild\Concerns\SeedsPeopleWithLeads;
 use Tests\TestCase;
 
 final class PeopleNotesChannelTest extends TestCase
 {
     use DatabaseTransactions;
+    use SeedsPeopleWithLeads;
 
     protected array $connectionsToTransact = ['mysql', 'crm', 'social'];
 
@@ -138,13 +139,15 @@ final class PeopleNotesChannelTest extends TestCase
         );
     }
 
-    public function testNoteIsLinkedToThePersonsActiveLead(): void
+    #[TestWith(['Active'])]
+    #[TestWith(['Open'])]
+    public function testNoteIsLinkedToThePersonsOpenLead(string $openStatus): void
     {
         $people = $this->seedPeople();
-        $active = $this->seedLead($people, 'Active');
+        $open = $this->seedLead($people, $openStatus);
         $this->seedLead($people, 'Lost');
 
-        $this->assertSame($active->getId(), $this->postNote($people)->entity(Lead::class)?->getId());
+        $this->assertSame($open->getId(), $this->postNote($people)->entity(Lead::class)?->getId());
     }
 
     public function testNoteIsNotLinkedToAClosedLead(): void
@@ -379,37 +382,5 @@ final class PeopleNotesChannelTest extends TestCase
         ])->assertSuccessful()->assertGraphQLErrorFree()->json('data.addMessageToPeopleChannel.id');
 
         return Message::getById((int) $messageId, app(Apps::class));
-    }
-
-    private function seedLead(People $people, string $statusName): Lead
-    {
-        $status = LeadStatus::create([
-            'apps_id' => $people->apps_id,
-            'companies_id' => $people->companies_id,
-            'name' => $statusName,
-            'is_default' => 0,
-        ]);
-
-        return Lead::factory()
-            ->withUserId($people->users_id)
-            ->withAppId($people->apps_id)
-            ->withCompanyId($people->companies_id)
-            ->withPeopleId($people->getId())
-            ->create(['leads_status_id' => $status->getId()]);
-    }
-
-    private function seedPeople(): People
-    {
-        $app = app(Apps::class);
-        $user = auth()->user();
-
-        /** @var People $people */
-        $people = PeopleFactory::new()
-            ->withAppId($app->getId())
-            ->withCompanyId($user->getCurrentCompany()->getId())
-            ->withUserId($user->getId())
-            ->create();
-
-        return $people;
     }
 }

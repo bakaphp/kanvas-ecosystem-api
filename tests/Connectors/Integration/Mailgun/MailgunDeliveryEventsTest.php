@@ -143,7 +143,7 @@ final class MailgunDeliveryEventsTest extends TestCase
         $this->assertSame(1, DeliveryEvent::query()->where('delivery_id', $delivery->getId())->count());
     }
 
-    public function testASpamComplaintIsAStopRequestForThePerson(): void
+    public function testASpamComplaintOptsOutThatAddressOnly(): void
     {
         $people = $this->seedPeople();
         $delivery = $this->deliveryFor($this->createMessage());
@@ -155,7 +155,7 @@ final class MailgunDeliveryEventsTest extends TestCase
         $this->assertTrue(
             DeliveryEvent::query()->where('delivery_id', $delivery->getId())->where('provider_status', 'complained')->exists()
         );
-        $this->assertTrue((bool) $people->fresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
+        $this->assertFalse((bool) $people->fresh()->get(ConsentConfigurationEnum::DO_NOT_CONTACT->value));
         $this->assertSame(1, (int) $this->emailContact($people)->is_opt_out);
     }
 
