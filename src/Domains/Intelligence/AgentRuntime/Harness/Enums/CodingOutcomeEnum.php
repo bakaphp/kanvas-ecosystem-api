@@ -20,6 +20,8 @@ enum CodingOutcomeEnum: string
     case REVIEW_ONLY = 'review_only';
     /** A run-only job finished and, as intended, changed nothing. */
     case RAN = 'ran';
+    /** A plan run wrote its plan; a person approves it before anything is built. Not final. */
+    case PLANNED = 'planned';
     /** Finished; a human has been asked before the push. Not final. */
     case AWAITING_PUSH = 'awaiting_push';
     case PUSH_REJECTED = 'push_rejected';
@@ -30,7 +32,7 @@ enum CodingOutcomeEnum: string
 
     public function isFinal(): bool
     {
-        return $this !== self::AWAITING_PUSH;
+        return $this !== self::AWAITING_PUSH && $this !== self::PLANNED;
     }
 
     /**
@@ -40,7 +42,7 @@ enum CodingOutcomeEnum: string
     public function taskStatus(): TaskStatusEnum
     {
         return match ($this) {
-            self::AWAITING_PUSH => TaskStatusEnum::WAITING,
+            self::AWAITING_PUSH, self::PLANNED => TaskStatusEnum::WAITING,
             self::PUSHED, self::REVIEW_ONLY, self::RAN => TaskStatusEnum::DONE,
             self::CANCELLED, self::PUSH_CANCELLED => TaskStatusEnum::SKIPPED,
             self::PUSH_FAILED, self::PUSH_REJECTED, self::PUSH_EXPIRED, self::FAILED => TaskStatusEnum::BLOCKED,
@@ -49,6 +51,10 @@ enum CodingOutcomeEnum: string
 
     public function planStatus(): PlanStatusEnum
     {
+        if ($this === self::PLANNED) {
+            return PlanStatusEnum::AWAITING_APPROVAL;
+        }
+
         return match ($this->taskStatus()) {
             TaskStatusEnum::DONE => PlanStatusEnum::DONE,
             TaskStatusEnum::SKIPPED => PlanStatusEnum::CANCELLED,
@@ -61,6 +67,7 @@ enum CodingOutcomeEnum: string
         return match ($this) {
             self::PUSHED, self::REVIEW_ONLY => '✅ Coding job finished',
             self::RAN => '✅ Job finished — nothing to push',
+            self::PLANNED => '📋 Plan ready for your review',
             self::AWAITING_PUSH => '✅ Coding job finished — awaiting push approval',
             self::PUSH_FAILED => '⚠️ Coding job finished but the push failed',
             self::PUSH_REJECTED => '🛑 Push rejected',

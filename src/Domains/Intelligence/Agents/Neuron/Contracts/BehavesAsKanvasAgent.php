@@ -42,7 +42,7 @@ interface BehavesAsKanvasAgent extends AgentInterface, ProvidesToolDependencies,
     public function setInboundMessageId(?int $messageId, array $burstMessageIds = []): void;
 
     /** Flag the current turn's user message private (persisted is_public=0) so the UI hides it. */
-    public function setTurnId(?string $turnId): void;
+    public function setTurnId(?string $turnId, ?string $said = null): void;
 
     public function currentTurnId(): ?string;
 
