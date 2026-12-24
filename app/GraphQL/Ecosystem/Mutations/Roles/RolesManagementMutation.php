@@ -196,6 +196,10 @@ class RolesManagementMutation
             throw new ValidationException('You are not allowed to create system roles');
         }
 
+        $template = ! empty($input['template_id'])
+            ? RolesRepository::getByIdFromCompany((int) $input['template_id'], app: app(Apps::class))
+            : null;
+
         $role = new CreateRoleAction(
             $input['name'],
             $input['title'] ?? null
@@ -203,12 +207,12 @@ class RolesManagementMutation
 
         $role = $role->execute(auth()->user()->getCurrentCompany());
         $permissions = $input['permissions'];
-        (new BulkAllowRoleToPermissionAction(
+        new BulkAllowRoleToPermissionAction(
             app(Apps::class),
             $role,
             $permissions,
-            key_exists('template_id', $input) ? SilberRole::find($input['template_id']) : null
-        ))->execute();
+            $template
+        )->execute();
 
         return KanvasRole::find($role->id);
     }
@@ -273,7 +277,7 @@ class RolesManagementMutation
             throw new AuthorizationException('You are not allowed to perform this action');
         }
 
-        $role = KanvasRole::findOrFail($request['id']);
+        $role = RolesRepository::getByIdFromCompany((int) $request['id'], app: app(Apps::class));
 
         if (RolesEnums::isEnumValue($role->name)) {
             throw new AuthorizationException('You are not allowed to delete system roles');

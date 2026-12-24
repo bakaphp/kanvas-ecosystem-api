@@ -10,6 +10,7 @@ use Kanvas\Social\Enums\AppEnum;
 use Kanvas\Social\MessagesTypes\Models\MessageType;
 use Kanvas\SystemModules\Models\SystemModules;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Models\UsersInvite;
 use Tests\TestCase;
 
 class ChannelsTest extends TestCase
@@ -145,7 +146,7 @@ class ChannelsTest extends TestCase
                 ],
             ]
         );
-        $inviteHash = $response['data']['inviteUser']['invite_hash'];
+        $inviteHash = UsersInvite::getById($response['data']['inviteUser']['id'])->invite_hash;
 
         $response = $this->graphQL(
             '

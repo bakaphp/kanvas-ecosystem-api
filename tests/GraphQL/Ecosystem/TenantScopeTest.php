@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Ecosystem;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -20,6 +21,7 @@ use Kanvas\Dashboard\Enums\DashboardEnum;
 use Kanvas\Event\Events\Jobs\GenerateTimeSlots;
 use Kanvas\Event\Events\Models\ScheduleHistory;
 use Kanvas\Event\Events\Models\ScheduleRules;
+use Kanvas\Exceptions\ModelNotFoundException;
 use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Models\LeadReceiver;
 use Kanvas\Guild\Leads\Models\LeadRotation;
@@ -27,6 +29,7 @@ use Kanvas\Intelligence\FollowUp\Models\FollowUp;
 use Kanvas\Intelligence\FollowUp\Models\FollowUpDay;
 use Kanvas\Intelligence\FollowUp\Models\FollowUpTemplate;
 use Kanvas\Inventory\Categories\Models\Categories;
+use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Products\Models\Products;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Social\Channels\Models\Channel;
@@ -50,9 +53,13 @@ use Kanvas\Workflow\Rules\Models\Rule;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
+use Tests\Traits\ActsAsAppOwner;
+use Tests\Traits\CreatesBareApps;
 
 final class TenantScopeTest extends TestCase
 {
+    use ActsAsAppOwner;
+    use CreatesBareApps;
     use DatabaseTransactions;
 
     protected $connectionsToTransact = [
@@ -280,16 +287,10 @@ final class TenantScopeTest extends TestCase
     #[DataProvider('uploadProvider')]
     public function testAFileIsOnlyUploadedToTheCompanysCatalog(string $mutation, string $class): void
     {
-        $record = new $class();
-        $record->forceFill([
-            'apps_id' => app(Apps::class)->getId(),
-            'companies_id' => $this->company->getId(),
-            'users_id' => $this->owner->getId(),
-            'uuid' => (string) Str::uuid(),
-            'name' => 'Scope',
-            'slug' => 'scope-' . Str::random(12),
-            ...($class === Variants::class ? ['products_id' => 0, 'sku' => Str::random(12)] : []),
-        ])->saveQuietly();
+        $attributes = $class === Variants::class
+            ? ['products_id' => $this->catalogRecord(Products::class)->getId(), 'sku' => Str::random(12)]
+            : [];
+        $record = $this->catalogRecord($class, $attributes);
 
         $response = $this->as($this->outsider)->multipartGraphQL(
             [
@@ -488,6 +489,110 @@ final class TenantScopeTest extends TestCase
         $this->assertTrue($reads($this->outsider));
     }
 
+    public function testAnOrderIsPaidByTheCompanyItBelongsTo(): void
+    {
+        $order = $this->draftOrder();
+        $colleague = $this->customer();
+        $colleague->set(Companies::cacheKey(), $this->company->getId());
+
+        $this->assertTrue($this->pays($this->owner, $order));
+        $this->assertTrue($this->pays($colleague, $order));
+        $this->assertFalse($this->pays($this->outsider, $order));
+        $this->assertFalse($this->pays($this->customer(RolesEnums::ADMIN), $order));
+        $this->assertTrue($this->pays($this->actingAsAppOwner(), $order));
+    }
+
+    public function testOnlyStaffRegistersACashPayment(): void
+    {
+        $order = $this->draftOrder();
+        $this->assertFalse($order->acceptsOfflinePaymentFrom($this->owner));
+        $this->assertFalse($order->acceptsOfflinePaymentFrom($this->outsider));
+
+        $this->as($this->owner)->pay($order, ['payment_method' => 'CASH', 'amount' => 500])
+            ->assertJsonPath('data.addPaymentToOrder.status', 'error')
+            ->assertJsonPath('data.addPaymentToOrder.message', 'Only staff can register a cash payment');
+        $this->assertFalse($order->fresh()->isPaid());
+
+        OrderProvider::query()->insert([
+            'order_id' => $order->getId(),
+            'company_id' => $this->outsider->getCurrentCompany()->getId(),
+        ]);
+        $this->assertTrue($order->acceptsOfflinePaymentFrom($this->outsider));
+    }
+
+    public function testABuyerPaysAtLeastWhatIsDue(): void
+    {
+        $order = $this->draftOrder();
+        $order->total_net_amount = 100;
+        $order->saveQuietly();
+
+        $this->as($this->owner)->pay($order, ['payment_method' => 'BANK_TRANSFER', 'amount' => 1])
+            ->assertJsonPath('data.addPaymentToOrder.status', 'error');
+        $this->assertSame(0, $order->payments()->count());
+    }
+
+    public function testRefundsCapturesAndVoidsNeedAnAdmin(): void
+    {
+        foreach (['capturePayment', 'refundPayment', 'voidPayment'] as $mutation) {
+            $this->as($this->owner)
+                ->graphQL("mutation { {$mutation}(paymentId: 1) { status message } }")
+                ->assertJsonPath("data.{$mutation}.message", 'Only administrators can do this.');
+        }
+    }
+
+    public function testAnOrderIsOnlyDeletedByThoseWhoReadIt(): void
+    {
+        $order = $this->draftOrder();
+        $delete = 'mutation ($id: ID!) { deleteOrder(id: $id) }';
+
+        $this->assertRefused(
+            $this->as($this->customer(RolesEnums::ADMIN))->graphQL($delete, ['id' => $order->getId()])
+        );
+        $this->assertNotNull(Order::query()->notDeleted()->find($order->getId()));
+    }
+
+    public function testARoleIsOnlyDeletedInItsApp(): void
+    {
+        $role = Bouncer::scope()->onceTo(
+            RolesEnums::getScope($this->createBareApp()),
+            fn () => Bouncer::role()->create(['name' => 'Custom ' . Str::random(8), 'title' => 'Custom'])
+        );
+
+        $this->assertRefused(
+            $this->as($this->customer(RolesEnums::ADMIN))
+                ->graphQL('mutation ($id: ID!) { deleteRole(id: $id) }', ['id' => $role->id])
+        );
+        $this->assertTrue(DB::table('roles')->where('id', $role->id)->exists());
+    }
+
+    public function testARoleIsNotCreatedWhenItsTemplateIsNotInTheApp(): void
+    {
+        $name = 'Custom ' . Str::random(8);
+
+        $this->assertRefused($this->as($this->customer(RolesEnums::ADMIN))->graphQL(
+            'mutation ($input: RoleInput!) { createRole(input: $input) { id } }',
+            ['input' => ['name' => $name, 'title' => $name, 'template_id' => 999999999, 'permissions' => []]]
+        ));
+        $this->assertFalse(DB::table('roles')->where('name', $name)->exists());
+    }
+
+    public function testAChannelNameIsOnlyText(): void
+    {
+        $channel = Channels::withoutEvents(fn () => Channels::forceCreate([
+            'uuid' => (string) Str::uuid(),
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->owner->getId(),
+            'name' => "Ana's store",
+            'slug' => Str::random(12),
+            'is_default' => 1,
+            'is_published' => 1,
+        ]));
+
+        $this->graphQL('query ($id: String!) { channelVariants(id: $id) { data { id } } }', ['id' => $channel->uuid])
+            ->assertGraphQLErrorFree();
+    }
+
     public function testOrderTransitionsFollowTheirOrder(): void
     {
         $transition = new OrderTransitionHistory();
@@ -576,7 +681,11 @@ final class TenantScopeTest extends TestCase
     public static function sharedListProvider(): array
     {
         return [
-            'rules' => ['rules', Rule::class, ['systems_modules_id' => 1, 'rules_types_id' => 1, 'pattern' => '1']],
+            'rules' => ['rules', Rule::class, [
+                'systems_modules_id' => 1,
+                'pattern' => '1',
+                'params' => [],
+            ]],
             'templates' => ['templates', Templates::class, ['users_id' => 1, 'template' => 'scope']],
         ];
     }
@@ -703,6 +812,46 @@ final class TenantScopeTest extends TestCase
     private function moduleUuid(string $class): string
     {
         return SystemModulesRepository::getByModelName($class, app(Apps::class))->uuid;
+    }
+
+    private function pays(Users $user, Order $order): bool
+    {
+        try {
+            return Order::getPayableById($order->getId(), $user, app(Apps::class))->is($order);
+        } catch (ModelNotFoundException) {
+            return false;
+        }
+    }
+
+    private function pay(Order $order, array $input): TestResponse
+    {
+        return $this->graphQL(
+            'mutation ($id: ID!, $input: PaymentInput!) {
+                addPaymentToOrder(orderID: $id, input: $input) { status message }
+            }',
+            ['id' => $order->getId(), 'input' => $input]
+        );
+    }
+
+    /**
+     * @template T of Model
+     * @param class-string<T> $class
+     * @return T
+     */
+    private function catalogRecord(string $class, array $attributes = []): Model
+    {
+        $record = new $class();
+        $record->forceFill([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->owner->getId(),
+            'uuid' => (string) Str::uuid(),
+            'name' => 'Scope',
+            'slug' => 'scope-' . Str::random(12),
+            ...$attributes,
+        ])->saveQuietly();
+
+        return $record;
     }
 
     private function draftOrder(): Order
