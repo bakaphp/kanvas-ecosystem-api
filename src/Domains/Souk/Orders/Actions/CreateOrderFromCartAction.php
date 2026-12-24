@@ -4,19 +4,21 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Orders\Actions;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
+use Brick\Math\BigDecimal;
 use Kanvas\Connectors\Stripe\Services\StripePaymentService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Souk\Cart\Services\CartService;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order as ModelsOrder;
 use Override;
-use Stripe\PaymentIntent;
 
 class CreateOrderFromCartAction extends CreateBaseOrderAction
 {
     private ?string $chargedIntentId = null;
-    private ?PaymentIntent $verifiedIntent = null;
+    private ?int $chargedAmount = null;
+    private ?string $chargedCurrency = null;
 
     #[Override]
     public function execute(): ModelsOrder
@@ -37,7 +39,13 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
         // The FE may have charged the intent even when the app does not require us to validate it.
         $this->chargedIntentId = ! empty($paymentIntentId) && ! $isFullDiscountCartAmount ? $paymentIntentId : null;
 
-        if (! $this->app->get(ConfigurationEnum::ALLOW_NO_PAYMENT_ORDER->value) && ! $isFullDiscountCartAmount) {
+        $requiresPayment = ! $this->app->get(ConfigurationEnum::ALLOW_NO_PAYMENT_ORDER->value);
+
+        if ($requiresPayment && $isFullDiscountCartAmount) {
+            $this->chargedAmount = 0;
+        }
+
+        if ($requiresPayment && ! $isFullDiscountCartAmount) {
             if (! $paymentIntentId) {
                 throw new ValidationException('Payment Intent not provided');
             }
@@ -48,7 +56,8 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
                 throw new ValidationException($validation['error'], $validation['status']);
             }
 
-            $this->verifiedIntent = $validation['payment_intent'];
+            $this->chargedAmount = $validation['payment_intent']->amount;
+            $this->chargedCurrency = $validation['payment_intent']->currency;
         }
 
         $recovered = $this->chargedIntentId !== null
@@ -66,21 +75,22 @@ class CreateOrderFromCartAction extends CreateBaseOrderAction
         }
 
         if (! $this->cart->isEmpty()) {
-            $cart = new CartService($this->cart);
-            $this->assertChargeCovers($cart->totalInCents());
+            $cartCurrency = new CartService($this->cart)->currencyCode();
 
-            if ($this->verifiedIntent !== null && $this->verifiedIntent->currency !== $cart->currencyCode()) {
+            if ($this->chargedCurrency !== null && $this->chargedCurrency !== $cartCurrency) {
                 throw new ValidationException('The payment currency does not match the cart');
             }
+
+            $this->assertChargeCovers($this->cart->getTotal());
         }
 
         return parent::execute();
     }
 
     #[Override]
-    protected function assertChargeCovers(int $cents): void
+    protected function assertChargeCovers(BigDecimal|int|float $total): void
     {
-        if ($this->verifiedIntent !== null && $this->verifiedIntent->amount < $cents) {
+        if ($this->chargedAmount !== null && $this->chargedAmount < Money::minorUnits($total, $this->chargedCurrency)) {
             throw new ValidationException('The payment does not cover the order total');
         }
     }

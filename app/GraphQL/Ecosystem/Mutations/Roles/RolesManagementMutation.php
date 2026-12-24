@@ -196,6 +196,10 @@ class RolesManagementMutation
             throw new ValidationException('You are not allowed to create system roles');
         }
 
+        $template = ! empty($input['template_id'])
+            ? RolesRepository::getByIdFromCompany((int) $input['template_id'], app: app(Apps::class))
+            : null;
+
         $role = new CreateRoleAction(
             $input['name'],
             $input['title'] ?? null
@@ -203,14 +207,12 @@ class RolesManagementMutation
 
         $role = $role->execute(auth()->user()->getCurrentCompany());
         $permissions = $input['permissions'];
-        (new BulkAllowRoleToPermissionAction(
+        new BulkAllowRoleToPermissionAction(
             app(Apps::class),
             $role,
             $permissions,
-            isset($input['template_id'])
-                ? RolesRepository::getByIdFromCompany((int) $input['template_id'], app: app(Apps::class))
-                : null
-        ))->execute();
+            $template
+        )->execute();
 
         return KanvasRole::find($role->id);
     }

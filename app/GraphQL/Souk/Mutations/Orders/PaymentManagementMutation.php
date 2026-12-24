@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Orders;
 
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Exception;
 use Kanvas\Apps\Models\Apps;
@@ -71,7 +72,7 @@ class PaymentManagementMutation
         //$totalAmount = $amount * 100;
         //$totalAmount = $amount === $cart->getTotal() ? $amount : $cart->getTotal();
         $cartService = new CartService($cart);
-        $totalAmount = $cartService->totalInCents();
+        $totalAmount = $cartService->totalInMinorUnits();
         $currencyCode = $cartService->currencyCode();
 
         if ($totalAmount == 0 && $cart->getTotal() == 0) {
@@ -145,7 +146,7 @@ class PaymentManagementMutation
         $amount = $order->getTotalDueAmount();
         $currencyCode = ! empty($order->currency) ? strtolower($order->currency) : 'usd';
 
-        $totalAmount = (int) round($amount * 100);
+        $totalAmount = Money::minorUnits($amount, $currencyCode);
 
         try {
             $intent = PaymentIntent::create([

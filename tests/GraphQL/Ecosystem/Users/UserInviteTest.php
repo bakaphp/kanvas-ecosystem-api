@@ -37,6 +37,8 @@ class UserInviteTest extends TestCase
             ]
         )
         ->assertSuccessful()
+        ->assertGraphQLErrorFree()
+        ->assertJsonStructure(['data' => ['inviteUser' => ['id']]])
         ->assertJsonPath('data.inviteUser.invite_hash', null);
     }
 
@@ -344,6 +346,7 @@ class UserInviteTest extends TestCase
         )
         ->assertSuccessful()
         ->assertSeeText('email')
+        ->assertJsonStructure(['data' => ['usersInvites' => ['data' => [['id']]]]])
         ->assertJsonPath('data.usersInvites.data.0.invite_hash', null);
     }
 }

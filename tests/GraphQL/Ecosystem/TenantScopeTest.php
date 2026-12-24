@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Ecosystem;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
@@ -52,10 +53,12 @@ use Kanvas\Workflow\Rules\Models\Rule;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Silber\Bouncer\BouncerFacade as Bouncer;
 use Tests\TestCase;
+use Tests\Traits\ActsAsAppOwner;
 use Tests\Traits\CreatesBareApps;
 
 final class TenantScopeTest extends TestCase
 {
+    use ActsAsAppOwner;
     use CreatesBareApps;
     use DatabaseTransactions;
 
@@ -284,16 +287,10 @@ final class TenantScopeTest extends TestCase
     #[DataProvider('uploadProvider')]
     public function testAFileIsOnlyUploadedToTheCompanysCatalog(string $mutation, string $class): void
     {
-        $record = new $class();
-        $record->forceFill([
-            'apps_id' => app(Apps::class)->getId(),
-            'companies_id' => $this->company->getId(),
-            'users_id' => $this->owner->getId(),
-            'uuid' => (string) Str::uuid(),
-            'name' => 'Scope',
-            'slug' => 'scope-' . Str::random(12),
-            ...($class === Variants::class ? ['products_id' => 0, 'sku' => Str::random(12)] : []),
-        ])->saveQuietly();
+        $attributes = $class === Variants::class
+            ? ['products_id' => $this->catalogRecord(Products::class)->getId(), 'sku' => Str::random(12)]
+            : [];
+        $record = $this->catalogRecord($class, $attributes);
 
         $response = $this->as($this->outsider)->multipartGraphQL(
             [
@@ -502,6 +499,7 @@ final class TenantScopeTest extends TestCase
         $this->assertTrue($this->pays($colleague, $order));
         $this->assertFalse($this->pays($this->outsider, $order));
         $this->assertFalse($this->pays($this->customer(RolesEnums::ADMIN), $order));
+        $this->assertTrue($this->pays($this->actingAsAppOwner(), $order));
     }
 
     public function testOnlyStaffRegistersACashPayment(): void
@@ -565,6 +563,17 @@ final class TenantScopeTest extends TestCase
                 ->graphQL('mutation ($id: ID!) { deleteRole(id: $id) }', ['id' => $role->id])
         );
         $this->assertTrue(DB::table('roles')->where('id', $role->id)->exists());
+    }
+
+    public function testARoleIsNotCreatedWhenItsTemplateIsNotInTheApp(): void
+    {
+        $name = 'Custom ' . Str::random(8);
+
+        $this->assertRefused($this->as($this->customer(RolesEnums::ADMIN))->graphQL(
+            'mutation ($input: RoleInput!) { createRole(input: $input) { id } }',
+            ['input' => ['name' => $name, 'title' => $name, 'template_id' => 999999999, 'permissions' => []]]
+        ));
+        $this->assertFalse(DB::table('roles')->where('name', $name)->exists());
     }
 
     public function testAChannelNameIsOnlyText(): void
@@ -672,7 +681,11 @@ final class TenantScopeTest extends TestCase
     public static function sharedListProvider(): array
     {
         return [
-            'rules' => ['rules', Rule::class, ['systems_modules_id' => 1, 'rules_types_id' => 1, 'pattern' => '1']],
+            'rules' => ['rules', Rule::class, [
+                'systems_modules_id' => 1,
+                'pattern' => '1',
+                'params' => [],
+            ]],
             'templates' => ['templates', Templates::class, ['users_id' => 1, 'template' => 'scope']],
         ];
     }
@@ -818,6 +831,27 @@ final class TenantScopeTest extends TestCase
             }',
             ['id' => $order->getId(), 'input' => $input]
         );
+    }
+
+    /**
+     * @template T of Model
+     * @param class-string<T> $class
+     * @return T
+     */
+    private function catalogRecord(string $class, array $attributes = []): Model
+    {
+        $record = new $class();
+        $record->forceFill([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->owner->getId(),
+            'uuid' => (string) Str::uuid(),
+            'name' => 'Scope',
+            'slug' => 'scope-' . Str::random(12),
+            ...$attributes,
+        ])->saveQuietly();
+
+        return $record;
     }
 
     private function draftOrder(): Order

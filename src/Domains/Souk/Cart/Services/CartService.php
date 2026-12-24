@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Souk\Cart\Services;
 
+use Baka\Support\Money;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Souk\Taxes\Enums\TaxConditionEnum;
 use Wearepixel\Cart\Cart;
@@ -15,9 +16,9 @@ class CartService
     ) {
     }
 
-    public function totalInCents(): int
+    public function totalInMinorUnits(): int
     {
-        return (int) round($this->cart->getTotal() * 100);
+        return Money::minorUnits($this->cart->getTotal(), $this->currencyCode());
     }
 
     public function currencyCode(): string

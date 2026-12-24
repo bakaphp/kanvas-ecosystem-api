@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Kanvas\Souk\Orders\Actions;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Money;
 use Baka\Support\Str;
 use Baka\Users\Contracts\UserInterface;
+use Brick\Math\BigDecimal;
 use Exception;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -122,7 +124,7 @@ class CreateBaseOrderAction
             }
 
             $lineItems = OrderItem::collect($lineItems, DataCollection::class);
-            $this->assertChargeCovers((int) round(($total + $totalTax) * 100));
+            $this->assertChargeCovers(Money::sum($total, $totalTax));
         }
 
         $orderCurrency = $this->resolveOrderCurrency();
@@ -436,7 +438,7 @@ class CreateBaseOrderAction
     /**
      * Items sent with the request only have a total once they are priced here, unlike the cart's.
      */
-    protected function assertChargeCovers(int $cents): void
+    protected function assertChargeCovers(BigDecimal|int|float $total): void
     {
     }
 

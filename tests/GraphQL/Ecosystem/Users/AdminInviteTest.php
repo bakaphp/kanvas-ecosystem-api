@@ -51,6 +51,8 @@ class AdminInviteTest extends TestCase
             ]
         )
         ->assertSuccessful()
+        ->assertGraphQLErrorFree()
+        ->assertJsonStructure(['data' => ['inviteAdmin' => ['id']]])
         ->assertJsonPath('data.inviteAdmin.invite_hash', null);
     }
 

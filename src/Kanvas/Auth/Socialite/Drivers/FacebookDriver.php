@@ -31,7 +31,8 @@ class FacebookDriver implements DriverInterface
     public function __construct(protected array $config)
     {
         $this->client = new Client();
-        $this->clientId = (string) ($config['client_id'] ?? '') ?: throw new AuthenticationException('Facebook Client Id configuration is required');
+        $this->clientId = (string) ($config['client_id'] ?? '')
+            ?: throw new AuthenticationException('Facebook Client Id configuration is required');
     }
 
     #[Override]

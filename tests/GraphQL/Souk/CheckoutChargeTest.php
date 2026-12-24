@@ -4,13 +4,19 @@ declare(strict_types=1);
 
 namespace Tests\GraphQL\Souk;
 
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Connectors\Stripe\Services\StripePaymentService;
 use Kanvas\Souk\Enums\ConfigurationEnum;
 use Kanvas\Souk\Orders\Models\Order;
 use Mockery;
+use PHPUnit\Framework\Attributes\Group;
 use Stripe\PaymentIntent;
 
+/**
+ * Serial: it rewrites an app setting every parallel process reads.
+ */
+#[Group('serial')]
 final class CheckoutChargeTest extends OrderBase
 {
     private string $variantId;
@@ -77,6 +83,16 @@ final class CheckoutChargeTest extends OrderBase
         );
     }
 
+    public function testAnEmptyCartIsNotAFullDiscount(): void
+    {
+        $cartId = (string) Str::uuid();
+
+        $this->assertStringContainsString(
+            'The payment does not cover the order total',
+            (string) $this->checkout($cartId, ['X-Kanvas-Identifier' => $cartId])->getContent()
+        );
+    }
+
     private function charge(int $cents): string
     {
         $intent = PaymentIntent::constructFrom([
@@ -91,7 +107,7 @@ final class CheckoutChargeTest extends OrderBase
         return $intent->id;
     }
 
-    private function checkout(string $intentId): TestResponse
+    private function checkout(string $intentId, array $headers = []): TestResponse
     {
         return $this->graphQL(
             'mutation ($input: OrderCartInput!) {
@@ -105,7 +121,7 @@ final class CheckoutChargeTest extends OrderBase
                 'items' => [['variant_id' => $this->variantId, 'quantity' => 2]],
             ]],
             [],
-            ['X-Kanvas-Location' => $this->company->branch->uuid]
+            ['X-Kanvas-Location' => $this->company->branch->uuid, ...$headers]
         );
     }
 }

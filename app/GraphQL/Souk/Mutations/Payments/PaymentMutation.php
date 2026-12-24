@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Payments;
 
+use Baka\Support\Money;
 use Exception;
 use Illuminate\Support\Facades\Log;
 use Kanvas\Apps\Models\Apps;
@@ -137,7 +138,7 @@ class PaymentMutation
         }
 
         $difference = isset($formData['amount'])
-            ? round((float) $formData['amount'], 2) <=> round($amountDue, 2)
+            ? Money::cents($formData['amount']) <=> Money::cents($amountDue)
             : 0;
 
         if (

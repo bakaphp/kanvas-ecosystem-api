@@ -274,8 +274,6 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
         }
 
         $companyId = $user->currentCompanyId();
-        $readsCompany = self::canViewAllOrders($user)
-            || ($user->isAdmin() && ! LocationContext::isShopperOnly($user));
 
         return $query->where(
             fn (Builder $query) => $query
@@ -285,7 +283,7 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
                     OrderProvider::query()->select('order_id')->where('company_id', $companyId)
                 )
                 ->when(
-                    $readsCompany,
+                    self::readsCompanyOrders($user),
                     fn (Builder $query) => $query->orWhere($this->qualifyColumn('companies_id'), $companyId)
                 )
         );
@@ -315,7 +313,7 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
                 fn (Builder $query) => $query
                     ->readableBy($user)
                     ->when(
-                        ! LocationContext::isShopperOnly($user),
+                        ! $user->isOwnerOf($app) && ! LocationContext::isShopperOnly($user),
                         fn (Builder $query) => $query->orWhere('companies_id', $user->currentCompanyId())
                     )
             )
@@ -329,7 +327,7 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
      */
     public function acceptsOfflinePaymentFrom(Users $user): bool
     {
-        if (self::canViewAllOrders($user) || ($user->isAdmin() && ! LocationContext::isShopperOnly($user))) {
+        if (self::readsCompanyOrders($user)) {
             return true;
         }
 
@@ -337,6 +335,12 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
             ->where('order_id', $this->getId())
             ->where('company_id', $user->currentCompanyId())
             ->exists();
+    }
+
+    private static function readsCompanyOrders(Users $user): bool
+    {
+        return self::canViewAllOrders($user)
+            || ($user->isAdmin() && ! LocationContext::isShopperOnly($user));
     }
 
     /**
