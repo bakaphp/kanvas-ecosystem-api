@@ -246,8 +246,11 @@ class SessionContextBuilder
                 . 'change touches) and report the result truthfully: a failing suite is reported as failing.',
             '- If the setup itself is broken (a new dependency, a migration), fix `.kanvas-setup/` in the same change '
                 . 'and say so.',
-            '- A command outside what this project allows asks a person first. Ask only when you need it.',
         ];
+
+        if (! ($this->shellRules?->isOpen() ?? false)) {
+            $lines[] = '- A command outside what this project allows asks a person first. Ask only when you need it.';
+        }
 
         if ($this->composeProject !== null) {
             $lines[] = '- Services run under the Docker Compose project `' . $this->composeProject . '`: always '

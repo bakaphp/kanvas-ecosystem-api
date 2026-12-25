@@ -63,15 +63,17 @@ class MachineShellService
 
         $commands->writeFile($directory . '/' . $file, $script);
 
-        $run = 'cd "$HOME"/' . escapeshellarg(substr($directory, 2)) . ' && '
-            . $interpreter->value . ' ' . escapeshellarg('./' . $file);
+        $path = escapeshellarg('./' . $file);
+        $run = 'cd "$HOME"/' . escapeshellarg(substr($directory, 2)) . ' && ' . $interpreter->value . ' ' . $path;
+
+        if ($saveAs === null) {
+            // A run killed at its time limit never reaches its own rm, so each one also clears what is left over.
+            $run .= '; s=$?; rm -f ' . $path . '; find . -name ".run-*" -mmin +60 -delete; exit $s';
+        }
 
         $result = $commands->send(
             'shell.exec',
-            [
-                'script' => $saveAs === null ? $run . '; s=$?; rm -f ' . escapeshellarg('./' . $file) . '; exit $s' : $run,
-                'timeout_seconds' => $timeoutSeconds,
-            ],
+            ['script' => $run, 'timeout_seconds' => $timeoutSeconds],
             $timeoutSeconds
         );
 

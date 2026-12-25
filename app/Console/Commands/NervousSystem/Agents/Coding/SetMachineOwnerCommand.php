@@ -40,8 +40,10 @@ class SetMachineOwnerCommand extends Command
         $this->overwriteAppService($machine->app);
 
         if ($this->option('off')) {
+            $previousOwner = $machine->owner_agent_id;
             $machine->owner_agent_id = null;
             $machine->saveOrFail();
+            $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $previousOwner]);
             $this->info($machine->name . ' has no owner now. Jobs already running keep the shell they started with.');
 
             return self::SUCCESS;

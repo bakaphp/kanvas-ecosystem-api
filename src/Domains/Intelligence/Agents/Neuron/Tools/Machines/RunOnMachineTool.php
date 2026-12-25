@@ -39,8 +39,8 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
 
     protected ?string $description = 'Run a command or a script you write on your own computer and get its output and '
         . 'exit code. Use any program installed there. It starts in your tools folder: give save_as to keep a script '
-        . 'there and run it again later with a one-line script such as "python3 resize.py photo.png". For changes to '
-        . 'a repository, dispatch a coding job instead.';
+        . 'there and run it again later with a one-line script such as "python3 resize.py photo.png". Changes to a '
+        . 'repository go through a coding job, not through this.';
 
     /** Writing a script, running it and fixing it takes many runs in one turn. */
     protected ?int $maxRuns = 30;
@@ -114,8 +114,19 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
             );
         }
 
-        $result = $this->runOn($machine, $script, $runs, $save_as, $timeout_seconds);
-        $this->record($machine, $script, $runs, $result);
+        $result = $this->runOn(
+            machine: $machine,
+            script: $script,
+            interpreter: $runs,
+            saveAs: $save_as,
+            timeoutSeconds: $timeout_seconds,
+        );
+        $this->record(
+            machine: $machine,
+            script: $script,
+            interpreter: $runs,
+            result: $result,
+        );
 
         return $result;
     }

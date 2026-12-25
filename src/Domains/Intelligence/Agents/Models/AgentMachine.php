@@ -188,9 +188,7 @@ class AgentMachine extends BaseModel
 
     public function isOwnedBy(Agent $agent): bool
     {
-        return $this->owner_agent_id !== null
-            && $this->owner_agent_id === $agent->getId()
-            && $this->companies_id === $agent->companies_id;
+        return self::ownedBy($agent)?->getId() === $this->getId();
     }
 
     public static function ownedBy(Agent $agent): ?self

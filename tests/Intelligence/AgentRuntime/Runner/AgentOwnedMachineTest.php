@@ -7,6 +7,7 @@ namespace Tests\Intelligence\AgentRuntime\Runner;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
+use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
 use Kanvas\Exceptions\ValidationException;
@@ -194,6 +195,25 @@ final class AgentOwnedMachineTest extends TestCase
             ->assertSuccessful();
 
         $this->assertNull(AgentMachine::ownedBy($agent));
+        $this->assertTrue(
+            Event::query()
+                ->where('event_type', 'machine.owner_removed')
+                ->where('source_entity_id', $machine->getId())
+                ->exists()
+        );
+    }
+
+    public function testAMachineThatWasTurnedOffIsNobodysToRunOn(): void
+    {
+        $agent = $this->agentOf(new OperatorAgent());
+        $machine = $this->machine($agent);
+        $this->assertTrue($machine->isOwnedBy($agent));
+
+        $machine->is_active = false;
+        $machine->saveOrFail();
+
+        $this->assertFalse($machine->isOwnedBy($agent));
+        $this->assertNull(AgentMachine::ownedBy($agent));
     }
 
     public function testTheCommandDoesNotGiveAwayAPersonsComputerWithoutAsking(): void
@@ -252,6 +272,7 @@ final class AgentOwnedMachineTest extends TestCase
 
         $document = new SessionContextBuilder(
             $agent,
+            recipe: new CodingRecipe(true),
             shellRules: new SessionConfigBuilder($app, ownsMachine: true)->shellRules()
         )->agentDocument();
 
@@ -259,6 +280,8 @@ final class AgentOwnedMachineTest extends TestCase
         $this->assertStringContainsString('~/.kanvas/agents/' . $agent->getId() . '/tools', $document);
         $this->assertStringContainsString('`git push*`', $document);
         $this->assertStringNotContainsString('## Your shell', $document);
+        $this->assertStringContainsString('## Running this project', $document);
+        $this->assertStringNotContainsString('asks a person first', $document);
     }
 
     /**
