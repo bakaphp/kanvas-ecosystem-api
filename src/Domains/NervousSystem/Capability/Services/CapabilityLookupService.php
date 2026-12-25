@@ -219,6 +219,7 @@ class CapabilityLookupService
         $query = Tool::query()
             ->active()
             ->fromAppOrGlobal($this->agent->app)
+            ->availableToCompany((int) $this->agent->companies_id)
             ->where(fn (Builder $inner) => $this->matchTerms($inner, $terms));
 
         if ($category !== null && trim($category) !== '') {

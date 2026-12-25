@@ -113,7 +113,7 @@ class GrantAgentToolsTool extends Tool
             );
         }
 
-        $resolver = new ToolGrantResolver($this->app);
+        $resolver = new ToolGrantResolver($this->app, $this->company);
         $grants = $resolver->resolve($tools, $target->type?->provider);
 
         if ($grants['refused'] !== []) {

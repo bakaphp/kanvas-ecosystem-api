@@ -5,6 +5,9 @@ type WorkflowReceiversHistory {
     status: String
     url: String
     headers: Mixed
+        @field(
+            resolver: "App\\GraphQL\\Workflow\\Queries\\Receivers\\ReceiverCallHeadersQuery"
+        )
     payload: Mixed
     results: Mixed
     exception: Mixed

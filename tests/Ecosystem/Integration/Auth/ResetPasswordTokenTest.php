@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Ecosystem\Integration\Auth;
 
+use Illuminate\Contracts\Queue\ShouldBeEncrypted;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Auth\Actions\RegisterUsersAction;
@@ -12,6 +13,7 @@ use Kanvas\Auth\Services\ForgotPassword;
 use Kanvas\Auth\Support\PasswordResetToken;
 use Kanvas\Exceptions\ModelNotFoundException as ExceptionsModelNotFoundException;
 use Kanvas\Notifications\Templates\ResetPassword;
+use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
 
@@ -48,6 +50,11 @@ final class ResetPasswordTokenTest extends TestCase
         $service->reset(fake()->password(12), $hashKey);
     }
 
+    public function testTheQueuedEmailIsEncrypted(): void
+    {
+        $this->assertTrue(is_a(ResetPassword::class, ShouldBeEncrypted::class, true));
+    }
+
     public function testOnlyTheHashOfTheTokenIsStored(): void
     {
         $token = $this->user->generateForgotHash($this->currentApp);
@@ -61,7 +68,7 @@ final class ResetPasswordTokenTest extends TestCase
     public function testAnExpiredTokenIsRefused(): void
     {
         $token = $this->user->generateForgotHash($this->currentApp);
-        $this->travel(25)->hours();
+        $this->travel(61)->minutes();
 
         $this->expectException(ExceptionsModelNotFoundException::class);
         new ForgotPassword($this->currentApp)->reset(fake()->password(12), $token);
@@ -74,6 +81,34 @@ final class ResetPasswordTokenTest extends TestCase
 
         $this->expectException(ExceptionsModelNotFoundException::class);
         new ForgotPassword($this->currentApp)->reset(fake()->password(12), $later);
+    }
+
+    public function testAResetClosesEverySession(): void
+    {
+        $this->user->createToken('test');
+        $sessions = Sessions::where('users_id', $this->user->getId())->where('apps_id', $this->currentApp->getId());
+        $this->assertSame(1, $sessions->count());
+
+        $token = $this->user->generateForgotHash($this->currentApp);
+        new ForgotPassword($this->currentApp)->reset(fake()->password(12), $token);
+
+        $this->assertSame(0, $sessions->count());
+    }
+
+    public function testAnAddressGetsFiveResetEmailsAnHour(): void
+    {
+        Notification::fake();
+
+        for ($i = 0; $i < 6; $i++) {
+            // Each call is its own request, as from a browser.
+            request()->attributes->remove('once_per_request.forgotPassword');
+            $this->graphQL(
+                'mutation ($data: ForgotPasswordInput!) { forgotPassword(data: $data) }',
+                ['data' => ['email' => $i % 2 ? $this->user->email : strtoupper($this->user->email)]]
+            )->assertGraphQLErrorFree()->assertJsonPath('data.forgotPassword', true);
+        }
+
+        Notification::assertSentToTimes($this->user, ResetPassword::class, 5);
     }
 
     public function testTheEmailedLinkOpensTheReset(): void

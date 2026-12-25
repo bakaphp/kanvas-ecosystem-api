@@ -189,7 +189,7 @@ class HireAgentTool extends Tool
 
         // Resolved against the runtime the hire will actually run on, so a tool that exists only for
         // another framework is refused here rather than granted and silently filtered out at startup.
-        $resolver = new ToolGrantResolver($this->app);
+        $resolver = new ToolGrantResolver($this->app, $this->company);
         $grants = $resolver->resolve($tools, $agentType->provider);
 
         if ($grants['refused'] !== []) {
