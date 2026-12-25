@@ -121,6 +121,9 @@ class SessionContextBuilder
         private readonly ?string $simulatorName = null,
         private readonly ?int $packagerPort = null,
         private readonly ?AgentBrowser $browser = null,
+        private readonly ?CodingRecipe $recipe = null,
+        /** The Docker Compose project this job's services run under (`CodingRecipe::composeProject()`). */
+        private readonly ?string $composeProject = null,
     ) {
     }
 
@@ -156,9 +159,43 @@ class SessionContextBuilder
             ...$this->hostToolsSection(),
             ...$this->appStoreConnectSection(),
             ...$this->browserSection(),
+            ...$this->recipeSection(),
         ];
 
         return implode("\n", $lines) . "\n";
+    }
+
+    /**
+     * The repository's own recipe, read from its base branch. Running it first is what turns "edit blind"
+     * into "edit, run, test" like a developer at a desk.
+     *
+     * @return list<string>
+     */
+    private function recipeSection(): array
+    {
+        if (! ($this->recipe?->exists ?? false)) {
+            return [];
+        }
+
+        $lines = [
+            '',
+            '## Running this project',
+            '',
+            '- Before you change anything, run `.kanvas-setup/setup.sh` (safe to run twice) to bring the project '
+                . 'and its services up, and read `.kanvas-setup/NOTES.md`.',
+            '- Before you finish, run `.kanvas-setup/test.sh` (arguments go to the test runner, so run what your '
+                . 'change touches) and report the result truthfully: a failing suite is reported as failing.',
+            '- If the setup itself is broken (a new dependency, a migration), fix `.kanvas-setup/` in the same change '
+                . 'and say so.',
+            '- A command outside what this project allows asks a person first. Ask only when you need it.',
+        ];
+
+        if ($this->composeProject !== null) {
+            $lines[] = '- Services run under the Docker Compose project `' . $this->composeProject . '`: always '
+                . '`docker compose -p ' . $this->composeProject . ' ...`, and no fixed host ports.';
+        }
+
+        return $lines;
     }
 
     /**

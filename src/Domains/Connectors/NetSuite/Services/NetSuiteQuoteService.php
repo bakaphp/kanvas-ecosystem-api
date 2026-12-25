@@ -59,11 +59,9 @@ class NetSuiteQuoteService
 
         // Set basic quote information
         $estimate->tranId = 'QUOTE-' . $order->getOrderNumber();
-        $orderPONumber = $order->getMetadata('poNumber') !== null ? (string) $order->getMetadata('poNumber') : null;
-        $orderMemo = $orderPONumber !== null ? 'Quote created from PO#' . $orderPONumber : 'Quote created from Order NO.:' . $order->getOrderNumber();
-        $estimate->memo = $order->customer_note ?? $orderMemo;
+        $estimate->memo = $this->memoFor($order);
         $estimate->tranDate = date('c', strtotime($order->created_at->toDateString()));
-        $estimate->otherRefNum = $orderPONumber;
+        $estimate->otherRefNum = $this->poNumberFieldFor($order);
         $estimate->shippingAddress = $this->shippingAddressFor($order);
 
         // Set customer reference
@@ -243,6 +241,42 @@ class NetSuiteQuoteService
         $variantWarehouse = $fromOrder ?? $variantWarehouses->firstOrFail();
 
         return $this->locations->locationFor($variantWarehouse) ?? '4';
+    }
+
+    /**
+     * NetSuite's own PO # field, only for an account that says its quote form takes it
+     * (NET_SUITE_QUOTE_SEND_PO_NUMBER). A form that hides or locks the field refuses the whole quote, so by
+     * default the number travels in the memo.
+     */
+    protected function poNumberFieldFor(Order $order): ?string
+    {
+        return $this->sendsPoNumberField() ? $this->poNumberOf($order) : null;
+    }
+
+    protected function memoFor(Order $order): string
+    {
+        $poNumber = $this->poNumberOf($order);
+        $note = Str::trimToNull($order->customer_note);
+
+        if ($note === null) {
+            return $poNumber !== null
+                ? 'Quote created from PO#' . $poNumber
+                : 'Quote created from Order NO.:' . $order->getOrderNumber();
+        }
+
+        return $poNumber !== null && ! $this->sendsPoNumberField() ? 'PO#' . $poNumber . ' - ' . $note : $note;
+    }
+
+    protected function poNumberOf(Order $order): ?string
+    {
+        $poNumber = $order->getMetadata('poNumber');
+
+        return is_scalar($poNumber) ? Str::trimToNull((string) $poNumber) : null;
+    }
+
+    protected function sendsPoNumberField(): bool
+    {
+        return (bool) $this->app->get(ConfigurationEnum::NET_SUITE_QUOTE_SEND_PO_NUMBER->value);
     }
 
     /**

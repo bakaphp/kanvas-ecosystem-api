@@ -19,6 +19,25 @@ class HarnessPermissionRequest extends Data
     ) {
     }
 
+    /**
+     * One line per command, as a person reads it: a chained shell command arrives as its pieces.
+     *
+     * @return list<string>
+     */
+    public function lines(): array
+    {
+        if (! in_array($this->action, ['shell', 'bash'], true)) {
+            return [$this->describe()];
+        }
+
+        $commands = array_values(array_filter(
+            $this->resources,
+            static fn (string $command): bool => ! in_array(trim($command), ['', 'true'], true)
+        ));
+
+        return $commands === [] ? [$this->describe()] : $commands;
+    }
+
     public function describe(): string
     {
         return $this->resources === []

@@ -30,8 +30,14 @@ use Throwable;
  */
 class PushSessionAction
 {
+    /**
+     * @param string|null $workInProgress why unfinished work is being put away (the question nobody
+     *                                    answered): pushes it with that in the commit message and opens
+     *                                    no pull request, since nobody should review half a change
+     */
     public function __construct(
         private readonly AgentTaskSession $session,
+        private readonly ?string $workInProgress = null,
     ) {
     }
 
@@ -67,7 +73,9 @@ class PushSessionAction
             'pushed' => $result['pushed'],
             'branch' => $result['branch'],
             'files' => $result['files'],
-            ...($result['pushed'] ? $this->openPullRequest($repository, $result['branch']) : []),
+            ...($result['pushed'] && $this->workInProgress === null
+                ? $this->openPullRequest($repository, $result['branch'])
+                : []),
         ];
     }
 
@@ -91,7 +99,7 @@ class PushSessionAction
         $result = new GitHubRepositoryService($token, $repository->cloneUrl)->openFor(
             $branch,
             $repository->baseBranch,
-            (string) ($this->session->task?->title ?? 'Agent change'),
+            $this->title(),
             $this->pullRequestBody()
         );
 
@@ -135,11 +143,37 @@ class PushSessionAction
         return implode("\n", $lines);
     }
 
+    /**
+     * The run's own title from its handoff, then the first thing it says it did. The task's title is the brief
+     * cut at 80 characters, so it is the last resort, and only ever cut at a word.
+     */
+    private function title(): string
+    {
+        $handoff = $this->session->handoffData() ?? [];
+        $done = (array) ($handoff['done'] ?? []);
+        $candidates = [$handoff['title'] ?? null, $done[0] ?? null, $this->session->task?->title];
+
+        foreach ($candidates as $candidate) {
+            $title = is_string($candidate) ? Str::trimToNull(Str::squish($candidate)) : null;
+
+            if ($title !== null) {
+                return Str::limit($title, 72, preserveWords: true);
+            }
+        }
+
+        return 'Agent change';
+    }
+
     private function commitMessage(): string
     {
-        $title = (string) ($this->session->task?->title ?? 'Agent change');
+        $title = $this->title();
+        $job = 'Dispatched by Kanvas as coding job #' . $this->session->task_id . '.';
 
-        return trim($title) . "\n\nDispatched by Kanvas as coding job #" . $this->session->task_id . '.';
+        if ($this->workInProgress !== null) {
+            return 'WIP: ' . $title . "\n\nUnfinished: " . $this->workInProgress . "\n\n" . $job;
+        }
+
+        return $title . "\n\n" . $job;
     }
 
     private function repository(): ?CodingRepository

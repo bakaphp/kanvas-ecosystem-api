@@ -453,13 +453,32 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
 
     public function transitionToStatus(UserInterface $user, string $statusSlug): void
     {
-        if ($orderStatus = $this->orderType?->statuses()->where('slug', $statusSlug)->first()) {
-            new TransitionOrderStateAction(
-                $this,
-                $user,
-                $orderStatus
-            )->execute(true);
+        if ($orderStatus = $this->statusBySlug($statusSlug)) {
+            new TransitionOrderStateAction($this, $user, $orderStatus)->execute(true);
         }
+    }
+
+    public function revertToStatus(UserInterface $user, string $statusSlug): bool
+    {
+        $orderStatus = $this->statusBySlug($statusSlug);
+
+        if (! $orderStatus) {
+            return false;
+        }
+
+        $result = new TransitionOrderStateAction(
+            $this,
+            $user,
+            $orderStatus,
+            revert: true
+        )->execute(true);
+
+        return $result['status'] === 'success';
+    }
+
+    private function statusBySlug(string $statusSlug): ?OrderStatus
+    {
+        return $this->orderType?->statuses()->where('slug', $statusSlug)->first();
     }
 
     #[Override]
@@ -541,6 +560,15 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
     public function scopeWhereDraft(Builder $query): Builder
     {
         return $query->where('status', 'draft');
+    }
+
+    /**
+     * `metadata` is a longtext and some rows hold '' or text that is not JSON: a JSON path read on one of them
+     * fails the whole query (MySQL 3141). Put this before any `metadata->` condition.
+     */
+    public function scopeWithJsonMetadata(Builder $query): Builder
+    {
+        return $query->whereRaw('JSON_VALID(' . $query->qualifyColumn('metadata') . ')');
     }
 
     public function scopeDuplicate(Builder $query): Builder

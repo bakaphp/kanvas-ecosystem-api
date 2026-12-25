@@ -16,6 +16,7 @@ use Kanvas\Guild\Customers\Observers\PeopleObserver;
 use Kanvas\Guild\Leads\Listeners\QueueVariantInterestReindexListener;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Observers\LeadObserver;
+use Kanvas\Guild\Listeners\RecordLastActivityListener;
 use Kanvas\Intelligence\AgentRuntime\Events\AgentDeploymentStatusChanged;
 use Kanvas\Intelligence\AgentRuntime\Listeners\SendAgentDeploymentLifecycleEmailListener;
 use Kanvas\Intelligence\Agents\Events\AgentChatResponseEvent;
@@ -102,6 +103,7 @@ class EventServiceProvider extends ServiceProvider
         ],
         AppModuleMessageCreatedEvent::class => [
             UpdatePeopleMessageTimestampsListener::class,
+            RecordLastActivityListener::class,
         ],
         ChannelMessageAttachedEvent::class => [
             WakePlanAgentOnChannelCommentListener::class,

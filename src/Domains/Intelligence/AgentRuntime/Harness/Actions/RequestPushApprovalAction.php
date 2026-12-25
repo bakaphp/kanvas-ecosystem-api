@@ -30,6 +30,7 @@ class RequestPushApprovalAction
     public function __construct(
         private readonly AgentTaskSession $session,
         private readonly HarnessDiff $diff,
+        private readonly ?string $workInProgress = null,
     ) {
     }
 
@@ -72,6 +73,7 @@ class RequestPushApprovalAction
                 'files' => $this->diff->paths(),
                 'model' => $this->session->model,
                 'estimated_cost_usd' => $this->session->estimated_cost,
+                'work_in_progress' => $this->workInProgress,
             ],
         )->execute();
     }

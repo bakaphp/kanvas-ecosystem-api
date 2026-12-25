@@ -102,7 +102,7 @@ layer's business — see the Insurance CLAUDE.md table.
 2. **Docs** — `uploadDocuments($order, [InsuranceDocument, …])` → multipart `/documentos`, status `DOCUMENTS_UPLOADED`. (All products except A-PL require inspection — `requiresInspection($order)`.)
 3. **Pago** — `reportPayment($order, InsurancePaymentReport)` → §4.5, status `PAID`. See below.
 4. **Emitir** — `emit($order)` → emit + read-back, stamps the policy number, status `EMITTED`/`POLICY_ACTIVE`.
-5. **Facturar** — `invoicePolicy($order, InsurancePaymentReport)` → §4.6, once per installment **after** the first, with that installment's exact amount and a new authorization code. Emission already records the first installment, so calling it right after emission adds a duplicate (seen on QA policy 6866). Nothing calls it yet.
+5. **Facturar** — `invoicePolicy($order, InsurancePaymentReport)` → §4.6, once per installment **after** the first, with that installment's exact amount and a new authorization code. Emission already records the first installment, so calling it right after emission adds a duplicate (seen on QA policy 6866). The Insurance domain calls it from `SettleInsuranceInstallmentAction` when the customer pays a later installment (see the Insurance CLAUDE.md, Installments).
 6. **Sync** — `syncPolicy($order)`, driven by the generic `SyncInsurancePolicyActivity`, to follow pay+emit completed out-of-band.
 
 ### We collect, then report — we do not use their gateway

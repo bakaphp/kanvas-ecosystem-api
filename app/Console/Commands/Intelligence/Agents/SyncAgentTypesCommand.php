@@ -29,12 +29,14 @@ class SyncAgentTypesCommand extends Command
                 ->first();
 
             if ($existing !== null) {
-                // Description is the catalog copy an orchestrator reads when routing work to a
-                // teammate, so it has to track the code or work goes to the wrong agent. soul,
-                // instructions and config are deliberately left alone — those get tuned per
-                // deployment and a sync must not stomp on that.
-                if ($existing->description !== $entry['description']) {
-                    $existing->description = $entry['description'];
+                // Name and description are the catalog copy an orchestrator reads when routing work
+                // to a teammate, so they track the code; the row is matched by handler, so a rename
+                // lands on the same row. soul, instructions and config are deliberately left alone —
+                // those get tuned per deployment and a sync must not stomp on that.
+                $existing->name = $entry['name'];
+                $existing->description = $entry['description'];
+
+                if ($existing->isDirty()) {
                     $existing->saveOrFail();
 
                     $updated[] = $existing->name;
@@ -78,7 +80,7 @@ class SyncAgentTypesCommand extends Command
         }
 
         if ($updated !== []) {
-            $this->info(count($updated) . ' description(s) refreshed:');
+            $this->info(count($updated) . ' catalog entr(ies) refreshed:');
             foreach ($updated as $name) {
                 $this->line("- {$name}");
             }

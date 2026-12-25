@@ -54,7 +54,113 @@ The `delivery` order type is carrier-neutral: Cabinet ships some orders with DHL
 
 - **Capture on confirm.** Setup writes `capture_on_status: ["confirmed"]` into the `delivery` order type config (`OrderTypes::capturesOnStatus()`). `TransitionOrderStateAction` runs `CaptureOrderPaymentsOnTransitionAction` before its transaction for any such status: every `authorized` payment is captured through `ProcessorFactory`; a failed capture refuses the transition with the processor message and leaves the order in `verifying`; an order with only `paid` payments goes ahead without a processor call; an order with no authorized or paid payment is refused. If a later payment fails, earlier ones stay captured (the message lists them). Rerunning setup renames a legacy `paid` status to `confirmed` in place.
 
-- **Who moves it.** For a DHL order the booking moves it to `dispatched` and the hourly poller to `delivered`/`returned`. For any other carrier staff move it by hand with the normal status mutation; set `tracking_client_id` and the `tracking_url` custom field first if the shipped email should show them.
+- **Who moves it.** For a DHL order the booking moves it to `dispatched` and the hourly poller to `delivered`/`returned`; a booking DHL refuses reverts it to its previous status (`Order::revertToStatus()`, `TransitionOrderStateAction(revert: true)`: forced, no capture, no workflow). For any other carrier staff move it by hand with the normal status mutation; set `tracking_client_id` and the `tracking_url` custom field first if the shipped email should show them.
 - **Customer and owner emails** come from `NotifyDeliveryOrderStatusActivity`, a `STATUS_TRANSITION` rule named `Delivery order status notice`. The customer gets `user-order-<status>` at every status, the owner `owner-order-<status>` at placed, delivered, returned and cancelled. `dispatched` carries `tracking_number` and `tracking_url` (either may be null). The `ready-for-dispatch` notice is skipped when the order is no longer in that status.
 - **The rule is not created by the setup action.** `EnsureDeliveryOrderNoticeRuleAction` creates it: `DhlHandler::setup()` calls it when a company connects DHL, and `kanvas:souk-setup-delivery-order-type --company=<id>` calls it for every other company (needs `kanvas:workflow-sync-actions` run first). It is not one of DHL's default rules, so disconnecting DHL leaves it alive; running both paths leaves one rule.
 - **Unverified alert.** `kanvas:souk-alert-unverified-delivery-orders` (hourly) emails the owner `owner-order-unverified` once for each order still in `verifying` after 24 hours, marked by the `unverified_alerted_at` custom field. It runs for every app with a `delivery` order type, with or without a connector.
+
+## Free shipping
+
+Off unless a company has an active rule or a coupon. Two triggers, one rewrite: `ApplyFreeShippingRuleAction`. Everything
+free-shipping lives under `Shipping\FreeShipping\` (Actions, Services, Repositories, DataTransferObject, Enums, Models).
+
+- **Service catalog for the rule form.** `shippingServices` (`@can view` on `FreeShippingRule`) lists the
+  `provider:service_code` pairs a rule's `services` can name: `ListShippingServicesAction` asks every provider
+  `ShippingProviderFactory::forCompany()` returns that implements `ShippingServiceCatalogInterface` (rate cards
+  from their rows, DHL from `DhlProductEnum`). It never quotes.
+- **The rules are rows**, not a setting: `free_shipping_rules` (name, `is_active`, `mixed_cart`, `services`,
+  `starts_at`/`ends_at`) and `free_shipping_rule_conditions` (`type`, `operator`, `value`, `amount`, `currency`),
+  both on the `commerce` connection, models under `Shipping\FreeShipping\Models`. Admins manage them with
+  `freeShippingRules` / `createFreeShippingRule` / `updateFreeShippingRule` / `deleteFreeShippingRule`
+  (`@can` view/create/edit/delete on `FreeShippingRule`, registered under COMMERCE in
+  `ModulesRepositories::getAbilitiesByModule()`, so the module gate applies too: a role needs
+  `view-module-commerce` plus the abilities. `kanvas:update-abilities` adds them to each app's catalog; it
+  grants nothing, so a role that already exists still has to be given them, and Owner has everything);
+  every write goes through `ValidateFreeShippingRuleAction`
+  and throws a `ValidationException`, nothing is silently ignored. The old `shipping_free_rule` setting is gone.
+- **Conditions.** Types: `product`, `category`, `collection` (a tag id), `region` (a Kanvas sales `Regions` id,
+  the region of the cart, not a country), `country` (ISO-2 destination), `min_subtotal`, `max_subtotal`
+  and `min_item_price` (each `amount` + `currency`, one per currency per type, looked up by the region currency; they
+  share one parser and one per-currency lookup in the DTO). Rows of the same type OR together, different types AND;
+  a rule with no conditions applies to every cart. There is no state filter (free-text states fail silently).
+  `operator` is `in` only: GraphQL exposes just `IN`; `not_in` exists in the column and the PHP enum but is
+  refused on save and never evaluated. Entity ids are validated against the rule's company and app. Update replaces the condition set it
+  is sent (rows not sent are soft-deleted; a row sent again is restored by
+  `SyncFreeShippingConditionsAction`, which matches on type + value + currency across soft-deleted rows; no
+  unique key backs this, every row has a NULL `value` or `currency`); omitting `conditions` keeps them. Validation of the amount types: valid currency, amount of zero
+  or more, no `value`, one row per currency per type, and `min_subtotal` <= `max_subtotal` for a currency that has
+  both. `type` and `operator` are `string(32)` columns, validated by the PHP enums
+  (`FreeShippingConditionTypeEnum`, `FreeShippingConditionOperatorEnum`): a new type is an enum case plus its
+  validation, never a migration. `amount` is `DECIMAL(15,3)` (three-decimal currencies such as KWD); the
+  validator refuses an amount above 999999999999 or with more than three decimals, a name over 255 characters
+  and an id that is not a plain positive integer. Entity ids are stored without leading zeros
+  (`FreeShippingCondition::fromInput` normalises them), so `007` and `7` are one condition.
+- **Evaluation stays in the DTO.** `FreeShippingRulesRepository::forCompany($app, $company)` hydrates
+  `FreeShippingRuleEvaluator` objects (the write DTO is `FreeShippingRule`) from the active, non-deleted rows and
+  filters the date window at read time (so an expiry needs no invalidation). The row snapshot is cached per
+  (app, company) and dropped by `FreeShippingRulesCacheObserver` on any rule/condition save or delete (the
+  observer is `afterCommit`); the CRUD actions rely on it and do not call `forget()` themselves. Dropping is a
+  generation bump, not a `forget`: the snapshot key carries a per-(app, company) generation token, a reader reads the token before it queries,
+  and a late store lands on a key nobody reads any more, so a reader that started before a write can never
+  republish the old rows. Never put it inside the `shipping-quotes:` cache.
+- **Update locks the row.** `UpdateFreeShippingRuleAction` locks the rule row inside its transaction, merges
+  the fields the request sent (`FreeShippingRule::$sent`, a date sent as `null` counts as sent) onto the locked
+  values, and only then validates, so two overlapping updates cannot combine into a reversed window.
+- **Scope.** An item is in scope for a rule when it is attribute-eligible AND matches every item condition type
+  the rule has (`product`, `category`, `collection`) AND its cart unit price (`price` of the cart item, before
+  discounts and quantity) is at least the `min_item_price` of the region currency. A rule with `min_item_price`
+  rows but none for the region currency has no item in scope. The minimum and the maximum count only in-scope items; out-of-scope items
+  are the "non-eligible" items of `mixed_cart`. A rule with no item in scope does not apply. When several rules
+  match, each quote takes the lowest customer price among the matching rules whose `services` cover it; the
+  comparison is on `customerAmountFor()` for that quote, a rule replaces the current winner only when strictly
+  lower, so a tie keeps the first match (a coupon, then the lowest rule id). The customer price is one DTO method,
+  `FreeShippingRuleEvaluator::customerAmountFor()`, so a flat-rate or capped rule has one place to land. The prorated
+  share weighs items with `BuildShipmentRequestAction::shippableWeight()`, the same missing-weight fallback the
+  carrier request uses.
+- **Eligibility** is the product attribute `free-shipping-eligible`; missing = eligible, an explicit false value
+  (`0`, `false`, `no`, `off`) = not, and that beats a `product` condition. The minimum counts eligible items after
+  `discount` conditions, never the Shipping or tax condition (`CalculateFreeShippingSubtotalAction`; `getSubTotal()` includes
+  Shipping).
+- **The coupon** is a discount whose type is `Free Shipping`, with an optional `discounts.free_shipping_rule_id`.
+  `cartDiscountCodesUpdate` adds a `-0` marker condition (attributes `free_shipping`, `free_shipping_rule_id` and
+  `free_shipping_company_id`, the issuing company) instead of an amount, keeps every coupon check, and re-quotes
+  shipping itself (`RequoteCartShippingForShopperAction`, the same action the cart listener runs), since cart
+  conditions fire no event. If that re-quote fails, the mutation restores the previous discount and
+  Shipping conditions and fails, whatever the coupon: a discount moves the cart across a rule's subtotal bound,
+  so the old shipping price cannot be kept, and removing it leaves a cart that can be paid with no shipping
+  (the payment-intent path does not re-quote; only `CreateBaseOrderAction` does). The cart listener still
+  removes an unconfirmed Shipping condition (`executeOrDropShipping()`), as it did before free shipping.
+  A coupon that names a rule applies THAT rule with its minimum dropped (its other conditions, `services`,
+  `mixed_cart`, `is_active` and date window still apply; an inactive or expired rule frees nothing). Only
+  `min_subtotal` is dropped: `max_subtotal` and `min_item_price` still apply, because a coupon waives the spend
+  threshold, not the rule's ceiling or its item filter. A coupon naming none frees the cheapest service anywhere
+  (`FreeShippingRuleEvaluator::forCoupon()`). Threshold rules keep evaluating next to a coupon. A rule can only be named
+  by a Free Shipping discount of its own company and app (`AssertDiscountFreeShippingRuleAction`); deleting the
+  rule leaves the coupon naming nothing that applies, and an unrelated edit of that coupon still saves (only a
+  newly assigned rule id is validated).
+- **The marker is a claim, never an authority.** Every evaluation re-resolves the discount
+  (`ResolveFreeShippingCouponAction`): the marker's issuing company must be the company being evaluated, the
+  code must still exist for that company and app, be active, in date, under its usage limit, still a Free
+  Shipping type, still name the same rule, and the cart's items subtotal (no conditions) must still reach its own
+  `min_order_value`; at checkout the one-per-customer limit is checked too. A marker that fails any of these
+  frees nothing. Under `USE_B2B_COMPANY_GROUP` quotes and orders are evaluated for the global company, so a
+  coupon issued by the buyer's company is not honoured there.
+- **Checkout.** `CreateBaseOrderAction` drops a marker that no longer resolves and re-quotes, so an expired,
+  disabled, exhausted, reassigned or foreign coupon yields the carrier price on the order (the same outcome an
+  invalid amount coupon gets: no effect, order still created). The redemption (`applyDiscountCode`, usage
+  count, `order_discounts` row) is recorded only when the Shipping condition says `free_shipping_reason` =
+  `coupon` and `free_shipping_coupon_code` equals the code: a coupon whose named rule did not apply, or whose
+  rule was beaten by a better threshold rule, is never counted.
+- **It rewrites, it never adds a provider.** The qualifying quote keeps provider, service and `bookingMeta`
+  (DHL books the same product), its `amount` becomes the customer price, and `meta.carrier_amount` keeps the
+  carrier price. The Shipping condition and the order's `metadata.shipping` carry `free_shipping_reason`
+  (`threshold` | `coupon`), `carrier_amount`, `free_shipping_rule_id`, `free_shipping_rule_name` (both null for
+  a coupon without a rule) and `free_shipping_coupon_code` (null for a threshold); `quoted_amount` stays the
+  carrier price.
+- **It runs after `GetShippingQuotesAction`, never inside it.** That action caches quotes by `ShipmentRequest`,
+  which has no cart: a rewrite inside the cache would serve one cart's free quote to another. The one caller is
+  `GetCartShippingQuotesAction` (build the request, quote, apply the rules); `ShippingQuery@quotes` and
+  `ApplyShippingQuoteToCartAction` both go through it, so `RequoteCartShippingAction` and order creation
+  re-evaluate it too. Quote a cart through that action, never `GetShippingQuotesAction` directly. A shipment
+  request that is `null` (empty cart, unknown destination country) is never evaluated: the action returns `[]`
+  and callers keep the pre-feature `[]` or "service not available".

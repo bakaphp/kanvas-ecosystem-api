@@ -338,7 +338,7 @@ class CustomerPoLineMatcher
         $stated = $line->unitsStatedInLabel();
         $quantity = (float) $line->quantity;
 
-        if ($stated !== null && $quantity > 0 && fmod($stated, $quantity) === 0.0) {
+        if ($stated > 0 && $quantity > 0 && fmod($stated, $quantity) === 0.0) {
             return [(int) ($stated / $quantity), true];
         }
 

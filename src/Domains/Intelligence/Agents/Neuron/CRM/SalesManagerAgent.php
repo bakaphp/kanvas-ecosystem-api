@@ -44,6 +44,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LinkPersonToOrganizationTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListHandoffsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListOrganizationPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListRecentActivityTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListStaleLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ManagePersonContactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\MarkPersonDoNotContactTool;
@@ -137,6 +138,7 @@ class SalesManagerAgent extends SystemUserAgent
         $core[] = new GetSalesSummaryTool()->withContext($app, $company, $user);
         $core[] = new GetAssistedSalesAttributionTool()->withContext($app, $company, $user);
         $core[] = new SearchLeadsTool()->withContext($app, $company, $user);
+        $core[] = new ListRecentActivityTool()->withContext($app, $company, $user);
         $core[] = new LeadRefTool()->withContext($app, $company, $user);
         $core[] = new FindLeadsByTraitsTool()->withContext($app, $company, $user);
         $core[] = new GetBatchHistoryTool()->withContext($app, $company, $user);

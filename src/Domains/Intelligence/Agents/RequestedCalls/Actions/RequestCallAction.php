@@ -19,9 +19,12 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallingHours;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequest;
 use Kanvas\Intelligence\Agents\RequestedCalls\CallRequestLog;
+use Kanvas\Intelligence\Agents\Support\CompanyTeam;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\NervousSystem\Capability\Enums\AgentAbilityEnum;
+use Kanvas\Users\Models\Users;
 use Silber\Bouncer\BouncerFacade as Bouncer;
+use Throwable;
 
 /**
  * Have a voice agent phone a person because someone asked: the `request_call` tool and the admin's
@@ -66,12 +69,25 @@ class RequestCallAction
             return $this->refused('subject', $subjectRefusal);
         }
 
-        $people = $this->person();
+        if ($this->request->userId !== null && $this->request->peopleId !== null) {
+            return $this->refused(
+                'one_person',
+                'Pass people_id for a contact or user_id for a colleague, not both.'
+            );
+        }
+
+        $teamMember = $this->request->userId !== null ? $this->teamMember($this->request->userId) : null;
+        if (is_array($teamMember)) {
+            return $teamMember;
+        }
+
+        $people = $teamMember !== null ? $this->contactOf($teamMember) : $this->person();
         if (is_array($people)) {
             return $people;
         }
 
-        $number = $this->callableNumber($people);
+        // A colleague is called on the phone on their profile, whatever their contact record holds.
+        $number = $teamMember !== null ? $this->profileNumber($teamMember) : $this->callableNumber($people);
         if ($number === null) {
             return $this->refused(
                 'no_number',
@@ -91,9 +107,13 @@ class RequestCallAction
         }
 
         $hours = new CallingHours($this->request->company);
-        $hoursRefusal = $hours->refusal();
-        if ($hoursRefusal !== null) {
-            return $this->refused('outside_hours', $hoursRefusal);
+        $closed = $hours->closed();
+        if ($closed !== null) {
+            return [
+                ...$this->refused('outside_hours', $closed['message']),
+                'opens_at' => $closed['opens_at'],
+                'opens_at_spoken' => $closed['opens_at_spoken'],
+            ];
         }
 
         $today = $hours->now()->toDateString();
@@ -105,7 +125,11 @@ class RequestCallAction
         }
 
         $call = [
-            'person' => ['people_id' => $people->getId(), 'name' => $people->getDisplayName()],
+            'person' => [
+                'people_id' => $people->getId(),
+                'name' => $people->getDisplayName(),
+                ...($teamMember !== null ? ['team_member' => true, 'user_id' => $this->request->userId] : []),
+            ],
             'number' => $number,
             'agent' => ['agent_id' => $agent->getId(), 'name' => $agent->name],
             'reason' => $reason,
@@ -141,6 +165,8 @@ class RequestCallAction
                 facts: $call['facts'],
             ),
             'call_context' => $this->callContext($people, $reason),
+            // A colleague: the call is answered as a colleague's (voiceAgentLeadContext), not a lead's.
+            ...($teamMember !== null ? [CallRequestLog::TEAM_MEMBER_USER_ID => $teamMember->getId()] : []),
         ];
 
         // Written before dialing, so a status the runtime posts right away finds its request. The
@@ -186,7 +212,7 @@ class RequestCallAction
                 ...$call,
                 'request_ref' => $requestRef,
                 'message' => "The phone system didn't confirm the call, so {$people->getDisplayName()} may be "
-                    . "getting it now. Don't ask for another call today; the outcome is noted if it went out.",
+                    . "getting it now. Don't ask for another call today. {$this->whatHappensNext()}",
             ];
         } catch (ValidationException $e) {
             $this->afterDialing(fn () => $log->locked(fn (CallRequestLog $log) => $log->remove($requestRef)));
@@ -207,9 +233,20 @@ class RequestCallAction
             ...$call,
             'call_id' => $placed['call_id'] ?? null,
             'request_ref' => $requestRef,
-            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. "
-                . 'The outcome is recorded on their contact.',
+            'message' => "{$agent->name} is calling {$people->getDisplayName()} now. {$this->whatHappensNext()}",
         ];
+    }
+
+    /**
+     * Said with every call that went (or may have gone) out: the agent that took the request can't
+     * follow the call, and claimed it was "monitoring" it when nothing told it otherwise.
+     */
+    private function whatHappensNext(): string
+    {
+        $requester = $this->request->requester->fullName();
+
+        return "You can't follow the call or report on it while it's going. When it ends, {$requester} "
+            . 'gets a notification with the outcome, and can ask you later with requested_call_status.';
     }
 
     /**
@@ -307,7 +344,10 @@ class RequestCallAction
 
         $candidates = $this->request->subject?->people() ?? [];
         if ($candidates === []) {
-            return $this->refused('no_person', 'Say who to call: find the contact first and pass its people_id.');
+            return $this->refused(
+                'no_person',
+                'Say who to call: pass the people_id of a contact, or the user_id of a colleague.'
+            );
         }
         if (count($candidates) > 1) {
             return [
@@ -325,6 +365,66 @@ class RequestCallAction
         }
 
         return $candidates[0];
+    }
+
+    /**
+     * A colleague to call: an active member of the request's company in its app, with a phone on
+     * their profile that can be called.
+     *
+     * @return Users|array<string, mixed> the member, or the result to return
+     */
+    private function teamMember(int $userId): Users|array
+    {
+        $member = new CompanyTeam($this->request->app, $this->request->company)->member($userId);
+        if ($member === null) {
+            return $this->refused(
+                'not_a_team_member',
+                "User {$userId} doesn't work at {$this->request->company->name}: find them with find_team_member."
+            );
+        }
+
+        if ($this->profileNumber($member) === null) {
+            return $this->refused(
+                'no_number',
+                "{$member->fullName()} has no phone number on their profile that can be called."
+            );
+        }
+
+        return $member;
+    }
+
+    /**
+     * The company's contact record for a colleague, found or created from their profile.
+     *
+     * @return People|array<string, mixed> the contact, or the result to return
+     */
+    private function contactOf(Users $member): People|array
+    {
+        try {
+            return new FindOrCreateTeamMemberContactAction(
+                member: $member,
+                app: $this->request->app,
+                company: $this->request->company,
+                createdBy: $this->request->requester,
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->refused(
+                'no_contact',
+                "{$member->fullName()} couldn't be set up as a contact to call, so nothing was dialed."
+            );
+        }
+    }
+
+    /**
+     * The phone on a member's profile as a valid E.164 number, or null.
+     */
+    private function profileNumber(Users $member): ?string
+    {
+        $number = Str::toE164(CompanyTeam::phoneOf($member));
+
+        return Str::isE164($number) ? $number : null;
     }
 
     /**
@@ -460,8 +560,10 @@ class RequestCallAction
     }
 
     /**
-     * The goal and the facts, nothing more: an offer the agent has no tool for would be a promise
-     * it can't keep.
+     * Who asked, the goal and the facts, and how to open: the reason comes first, and earlier
+     * contacts are background. On dev the calling agent opened with the person's last contact,
+     * never passed the message on, pitched its own demo and promised emails nobody sent. An offer
+     * the agent has no tool for would be a promise it can't keep.
      *
      * @param array<string, string> $facts
      */
@@ -489,8 +591,17 @@ class RequestCallAction
         }
 
         return $brief . ($spanish
-            ? ' No ofrezcas nada que no puedas hacer con tus herramientas.'
-            : ' Do not offer anything you have no tool to do.');
+            ? " Después del saludo, di que llamas de parte de {$requester} y transmite el motivo antes de"
+                . ' cualquier otro tema. Los contactos anteriores son contexto, no el tema de la llamada. No'
+                . ' empieces tu propia venta ni agendes nada a menos que la persona lo pida. No prometas nada'
+                . " en nombre de {$requester} ni de {$company}, y no digas que se envió un correo, una"
+                . ' invitación o un mensaje si no lo hizo una herramienta. No ofrezcas nada que no puedas'
+                . ' hacer con tus herramientas.'
+            : " After your hello, say that {$requester} asked you to call and pass on the reason before"
+                . ' any other topic. Earlier contacts are background, not the topic of this call. Do not'
+                . ' start your own sales pitch or book anything unless the person asks. Do not promise'
+                . " anything on behalf of {$requester} or {$company}, and do not say an email, invite or"
+                . ' message was sent unless a tool did it. Do not offer anything you have no tool to do.');
     }
 
     /**

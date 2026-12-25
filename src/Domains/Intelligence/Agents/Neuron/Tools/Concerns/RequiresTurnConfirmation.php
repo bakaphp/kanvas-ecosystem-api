@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Concerns;
 
+use Kanvas\Intelligence\Agents\Enums\ConfirmationReplyEnum;
 use Kanvas\Intelligence\Agents\Enums\ToolConfirmationResultEnum;
 use Kanvas\Intelligence\Agents\Services\ToolConfirmationTokens;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
@@ -30,6 +31,12 @@ trait RequiresTurnConfirmation
 
         $tokens = new ToolConfirmationTokens();
         $tool = $this->getName() . ':' . $action;
+
+        $refusal = $this->personDidNotAgree($tokens, $tool, $arguments);
+
+        if ($refusal !== null) {
+            return $refusal;
+        }
 
         if ($confirmationToken !== null && $confirmationToken !== '') {
             $result = $tokens->consume(
@@ -72,5 +79,51 @@ trait RequiresTurnConfirmation
                 . 'confirm. Only when they answer yes in a NEW message, call this tool again with the exact same '
                 . 'arguments plus confirmation_token. A confirmation in this same turn is rejected.',
         ];
+    }
+
+    /**
+     * A new message is not a yes by itself: "no" cancels what was shown, and an unclear answer leaves it waiting.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function personDidNotAgree(ToolConfirmationTokens $tokens, string $tool, array $arguments): ?array
+    {
+        $shownIn = $tokens->previewedIn(
+            $this->turnThreadId,
+            $this->confirmingUserId(),
+            $tool,
+            $arguments
+        );
+
+        if ($this->personSaid === null || $shownIn === null || $shownIn === $this->turnId) {
+            return null;
+        }
+
+        $reply = ConfirmationReplyEnum::read($this->personSaid);
+
+        if ($reply === ConfirmationReplyEnum::YES) {
+            return null;
+        }
+
+        if ($reply === ConfirmationReplyEnum::NO) {
+            $tokens->forget(
+                $this->turnThreadId,
+                $this->confirmingUserId(),
+                $tool,
+                $arguments
+            );
+
+            return $this->denied(
+                'The person said no, so nothing was done and the request is cancelled.',
+                ['executed' => false],
+                guidance: 'Say it was not done. Do not ask again unless they bring it up.'
+            );
+        }
+
+        return $this->denied(
+            'The person has not clearly said yes, so nothing was done. The request is still waiting.',
+            ['executed' => false],
+            guidance: 'Answer what they said, then ask them for a plain yes or no.'
+        );
     }
 }
