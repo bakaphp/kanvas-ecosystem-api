@@ -162,7 +162,10 @@ class RolesManagementMutation
             $permission,
             $app
         );
-        Bouncer::allow($user)->to($permission);
+        Bouncer::scope()->onceTo(RolesEnums::getScope($app), function () use ($user, $permission): void {
+            Bouncer::allow($user)->to($permission);
+            Bouncer::refreshFor($user);
+        });
 
         return true;
     }
@@ -185,10 +188,11 @@ class RolesManagementMutation
 
         RoleChangeGuard::assertCanRemovePermission($auth, $user, $app);
         // givePermissionToUser() stores the slug; one granted elsewhere keeps its own name.
-        Bouncer::disallow($user)->to(array_unique([
-            $request['permission'],
-            Str::simpleSlug($request['permission']),
-        ]));
+        $permissions = array_unique([$request['permission'], Str::simpleSlug($request['permission'])]);
+        Bouncer::scope()->onceTo(RolesEnums::getScope($app), function () use ($user, $permissions): void {
+            Bouncer::disallow($user)->to($permissions);
+            Bouncer::refreshFor($user);
+        });
 
         return true;
     }

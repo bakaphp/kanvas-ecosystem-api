@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\CustomFields;
 
+use App\GraphQL\Ecosystem\Concerns\ProtectsSettings;
 use Kanvas\CustomFields\DataTransferObject\CustomFieldInput;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 
 class CustomFieldMutation
 {
+    use ProtectsSettings;
+
     /**
      * Set custom field
      */
@@ -18,6 +21,8 @@ class CustomFieldMutation
         $customFieldInput = CustomFieldInput::viaRequest($request['input']);
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
+
+        $this->assertMayChangeSettings($entity);
 
         if (method_exists($entity, 'set')) {
             $customField = $entity->set(
@@ -73,6 +78,8 @@ class CustomFieldMutation
         $customFieldInput = CustomFieldInput::viaRequest($request['input']);
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
+
+        $this->assertMayChangeSettings($entity);
 
         if (method_exists($entity, 'del')) {
             return (bool) $entity->del(

@@ -123,10 +123,11 @@ short.io account made a link, so one made on the app's fallback domain stays on 
 after the company connects its own.
 
 `get_lead_ref` returns the payloads a lead arrived with (its `leads_attempt` rows, any format) as
-`leads_attempts`, oldest first: `source`, `format`, `created_at` and `request`. An attempt in ADF format
-gives the provider's parsed JSON, or the XML when nothing was parsed; any other gives its request as
-stored, without the receiver's `public_key`. The key is left out for a lead without attempts. They go to
-the agent unfiltered and uncapped.
+`leads_attempts`, oldest first: `source`, `format`, `created_at` and `request`. An attempt with a
+`format` (`adf`, or `json` for a provider that sends no XML) gives the provider's parsed JSON, or the XML
+or JSON it sent when nothing was parsed; any other gives its request as stored, without the receiver's
+`public_key`. The key is left out for a lead without attempts. They go to the agent unfiltered and
+uncapped. `Lead::originalAdf()`, which the lead intent agent reads, returns the `adf` one only.
 
 A lead's owner can carry their own booking page: the `calendar` custom field on the user (a user's custom
 fields are `user_config` rows). `LeadLinkService::ownerCalendarLink()` returns it as

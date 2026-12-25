@@ -271,7 +271,8 @@ class DownloadAllLeadsCommand extends Command
                         try {
                             $outcome = new ImportLeadAction($app, $company, $user)->execute(
                                 $vinLeadData,
-                                startConversation: (bool) $this->option('start-conversation')
+                                startConversation: (bool) $this->option('start-conversation'),
+                                markDownloaded: true
                             );
 
                             if ($outcome === ImportOutcomeEnum::SKIPPED) {

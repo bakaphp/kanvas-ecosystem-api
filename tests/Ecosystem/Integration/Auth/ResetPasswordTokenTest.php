@@ -15,6 +15,7 @@ use Kanvas\Exceptions\ModelNotFoundException as ExceptionsModelNotFoundException
 use Kanvas\Notifications\Templates\ResetPassword;
 use Kanvas\Sessions\Models\Sessions;
 use Kanvas\Users\Models\Users;
+use RuntimeException;
 use Tests\TestCase;
 
 final class ResetPasswordTokenTest extends TestCase
@@ -30,7 +31,7 @@ final class ResetPasswordTokenTest extends TestCase
 
         $this->user = new RegisterUsersAction(
             RegisterInput::from([
-                'email' => fake()->unique()->safeEmail(),
+                'email' => uniqid('reset-', true) . '@example.com',
                 'password' => fake()->password(12),
                 'firstname' => fake()->firstName(),
                 'lastname' => fake()->lastName(),
@@ -109,6 +110,16 @@ final class ResetPasswordTokenTest extends TestCase
         }
 
         Notification::assertSentToTimes($this->user, ResetPassword::class, 5);
+    }
+
+    public function testAnEmailThatCannotBeQueuedAnswersTheSame(): void
+    {
+        Notification::shouldReceive('send')->once()->andThrow(new RuntimeException('Queue is down'));
+
+        $this->graphQL(
+            'mutation ($data: ForgotPasswordInput!) { forgotPassword(data: $data) }',
+            ['data' => ['email' => $this->user->email]]
+        )->assertGraphQLErrorFree()->assertJsonPath('data.forgotPassword', true);
     }
 
     public function testTheEmailedLinkOpensTheReset(): void
