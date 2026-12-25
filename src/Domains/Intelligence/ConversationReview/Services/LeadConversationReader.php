@@ -53,30 +53,61 @@ final class LeadConversationReader
         ?Companies $company = null,
         array $leadIds = [],
     ): Generator {
+        foreach ($this->leads($from, $to, $company, $leadIds) as $lead) {
+            $conversation = $this->conversation($lead, ...$this->span($lead->company, $from, $to));
+
+            // Its only activity can be a teammate's chat with an agent, or a message still held.
+            if ($conversation->messages()->contains($conversation->covers(...))) {
+                yield $conversation;
+            }
+        }
+    }
+
+    /**
+     * @param list<int> $leadIds
+     * @return Generator<int, Lead>
+     */
+    private function leads(
+        string $from,
+        string $to,
+        ?Companies $company,
+        array $leadIds,
+    ): Generator {
+        $query = fn (): Builder => Lead::query()->fromApp($this->app)->notDeleted();
+
+        // Asked for by id, there is nothing to search the messages for.
+        if ($leadIds !== []) {
+            yield from $query()
+                ->whereIn('id', $leadIds)
+                ->when($company, fn (Builder $leads): Builder => $leads->fromCompany($company))
+                ->orderBy('id')
+                ->get();
+
+            return;
+        }
+
         foreach ($company !== null ? [$company] : $this->activeCompanies($from, $to) as $dealer) {
-            $timezone = $dealer->getTimezoneOrUtc();
-            $start = Carbon::parse($from, $timezone)->startOfDay()->utc();
-            $end = Carbon::parse($to, $timezone)->endOfDay()->utc();
+            foreach ($this->activeLeadIds($dealer, ...$this->span($dealer, $from, $to)) as $leadId) {
+                $lead = $query()->fromCompany($dealer)->find($leadId);
 
-            foreach ($this->activeLeadIds($dealer, $start, $end) as $leadId) {
-                if ($leadIds !== [] && ! in_array($leadId, $leadIds, true)) {
-                    continue;
-                }
-
-                $lead = Lead::query()->fromApp($this->app)->fromCompany($dealer)->notDeleted()->find($leadId);
-
-                if (! $lead instanceof Lead) {
-                    continue;
-                }
-
-                $conversation = $this->conversation($lead, $start, $end);
-
-                // Its only activity can be a teammate's chat with an agent, or a message still held.
-                if ($conversation->messages()->contains($conversation->covers(...))) {
-                    yield $conversation;
+                if ($lead instanceof Lead) {
+                    yield $lead;
                 }
             }
         }
+    }
+
+    /**
+     * @return array{Carbon, Carbon}
+     */
+    private function span(Companies $company, string $from, string $to): array
+    {
+        $timezone = $company->getTimezoneOrUtc();
+
+        return [
+            Carbon::parse($from, $timezone)->startOfDay()->utc(),
+            Carbon::parse($to, $timezone)->endOfDay()->utc(),
+        ];
     }
 
     /**

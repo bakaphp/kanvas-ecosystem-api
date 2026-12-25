@@ -11,11 +11,14 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\ConversationReview\Actions\ReviewConversationAction;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationReview;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
+use Kanvas\Intelligence\ConversationReview\Services\AgentPromptService;
 use Kanvas\Intelligence\ConversationReview\Services\LeadConversationReader;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -55,6 +58,8 @@ class ReviewConversationsCommand extends Command
             return self::INVALID;
         }
 
+        $this->line(sprintf('Looking for conversations from %s to %s...', $from, $to));
+
         $reviews = $this->reviews(
             app: $app,
             company: $this->option('company_id') ? Companies::getById((int) $this->option('company_id')) : null,
@@ -64,7 +69,6 @@ class ReviewConversationsCommand extends Command
 
         $this->printSummary($reviews, $from, $to);
         $this->printProblems($reviews);
-        $this->printFlagged($reviews);
 
         return self::SUCCESS;
     }
@@ -92,11 +96,15 @@ class ReviewConversationsCommand extends Command
                 continue;
             }
 
-            $reviews->push(new ReviewConversationAction(
+            $review = new ReviewConversationAction(
                 conversation: $conversation,
                 withAi: (bool) $this->option('ai'),
                 model: Str::trimToNull($this->option('model')),
-            )->execute());
+            )->execute();
+
+            // As each one finishes: with the AI, a day of a busy dealer takes minutes.
+            $this->printReview($review);
+            $reviews->push($review);
         }
 
         return $reviews;
@@ -107,6 +115,7 @@ class ReviewConversationsCommand extends Command
      */
     private function printSummary(Collection $reviews, string $from, string $to): void
     {
+        $this->newLine();
         $this->info(sprintf('Conversations from %s to %s: %d', $from, $to, $reviews->count()));
 
         $worthReading = $reviews
@@ -165,43 +174,56 @@ class ReviewConversationsCommand extends Command
         }
     }
 
-    /**
-     * @param Collection<int, ConversationReview> $reviews
-     */
-    private function printFlagged(Collection $reviews): void
+    private function printReview(ConversationReview $review): void
     {
-        $flagged = $reviews
-            ->filter(
-                fn (ConversationReview $review): bool => $review->verdict() !== ConversationVerdictEnum::GOOD
-                    || $review->findings !== []
-                    || $review->readError !== null
-            )
-            ->sortByDesc(fn (ConversationReview $review): int => $review->verdict()->weight());
+        $lead = $review->conversation->lead;
 
-        foreach ($flagged as $review) {
-            $lead = $review->conversation->lead;
+        $this->line(sprintf(
+            '<options=bold>%s</>  lead %d  %s  company %d',
+            strtoupper($review->verdict()->value),
+            $lead->getId(),
+            $this->agentLabel($review),
+            $lead->companies_id,
+        ));
 
-            $this->newLine();
-            $this->line(sprintf(
-                '<options=bold>%s</>  lead %d  %s  company %d',
-                strtoupper($review->verdict()->value),
-                $lead->getId(),
-                $this->agentLabel($review),
-                $lead->companies_id,
-            ));
-
-            if ($lead->adminUrl() !== null) {
-                $this->line('  ' . $lead->adminUrl());
-            }
-
-            foreach ($review->findings as $finding) {
-                $this->printFinding($finding);
-            }
-
-            if ($review->readError !== null) {
-                $this->warn('  The AI could not read it: ' . Str::limit($review->readError, 200));
-            }
+        if ($review->isClean()) {
+            return;
         }
+
+        if ($lead->adminUrl() !== null) {
+            $this->line('  ' . $lead->adminUrl());
+        }
+
+        foreach ($review->findings as $finding) {
+            $this->printFinding($finding);
+        }
+
+        $changedAt = $this->promptChangedAt($review->conversation);
+
+        if ($changedAt !== null) {
+            $this->line('  The agent\'s prompt changed after this, on ' . $changedAt . ': it may be fixed already.');
+        }
+
+        if ($review->readError !== null) {
+            $this->warn('  The AI could not read it: ' . Str::limit($review->readError, 200));
+        }
+
+        $this->newLine();
+    }
+
+    private function promptChangedAt(LeadConversation $conversation): ?string
+    {
+        $agentId = $conversation->agentId();
+        $agent = $agentId === null ? null : Agent::query()
+            ->fromApp($conversation->lead->app)
+            ->fromCompany($conversation->lead->company)
+            ->find($agentId);
+
+        return $agent instanceof Agent
+            ? AgentPromptService::changedAfter($agent, $conversation->lastWroteAt($agentId))
+                ?->setTimezone($conversation->lead->company->getTimezoneOrUtc())
+                ->format('Y-m-d H:i')
+            : null;
     }
 
     private function printFinding(ConversationFinding $finding): void

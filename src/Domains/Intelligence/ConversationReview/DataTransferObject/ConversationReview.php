@@ -20,6 +20,13 @@ final readonly class ConversationReview
     ) {
     }
 
+    public function isClean(): bool
+    {
+        return $this->findings === []
+            && $this->readError === null
+            && $this->verdict() === ConversationVerdictEnum::GOOD;
+    }
+
     /**
      * The worst of what the rules and the AI read say.
      */

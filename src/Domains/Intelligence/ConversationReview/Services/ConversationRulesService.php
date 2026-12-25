@@ -61,11 +61,12 @@ final class ConversationRulesService
     }
 
     /**
-     * Only after the customer wrote: a first message always says that somebody will be in touch.
+     * Before the customer writes, only what the agent says it did itself: a lead can come in with a question,
+     * and any first message says that somebody will be in touch.
      */
     private function promiseNotDone(LeadConversation $conversation): ?ConversationFinding
     {
-        $lastRequest = null;
+        $lastRequest = 0;
         $promises = [];
 
         foreach ($conversation->messages() as $entry) {
@@ -73,7 +74,13 @@ final class ConversationRulesService
                 $lastRequest = $entry->id;
             }
 
-            $promise = $lastRequest !== null && $entry->fromAgent() ? TeamPromiseService::find($entry->text) : null;
+            if (! $entry->fromAgent()) {
+                continue;
+            }
+
+            $promise = $lastRequest === 0
+                ? TeamPromiseService::findOwn($entry->text)
+                : TeamPromiseService::find($entry->text);
 
             if ($promise !== null && ! $this->teamKnows($conversation, $lastRequest)) {
                 $promises[$entry->id] = $promise;

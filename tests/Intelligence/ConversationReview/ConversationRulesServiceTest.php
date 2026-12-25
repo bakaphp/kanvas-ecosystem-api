@@ -75,6 +75,14 @@ final class ConversationRulesServiceTest extends TestCase
         $this->assertSame([], $this->findings([$this->agent('Thanks for reaching out! Our team will contact you soon.')]));
     }
 
+    public function testAFirstMessageThatDefersTheLeadsQuestionIsAPromise(): void
+    {
+        $first = fn (): ConversationEntry => $this->agent('Good question! I\'ll have our team get you the right answer.');
+
+        $this->assertSame(['promise_not_done'], $this->problems($this->findings([$first()])));
+        $this->assertSame([], $this->findings([$this->tool('handoff_lead', ['success' => true]), $first()]));
+    }
+
     public function testABookingWithNoHandoffIsFlaggedUntilSomebodyHasTheLead(): void
     {
         $entries = [

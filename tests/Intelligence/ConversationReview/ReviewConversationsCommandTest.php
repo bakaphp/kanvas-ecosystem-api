@@ -127,6 +127,52 @@ final class ReviewConversationsCommandTest extends TestCase
         );
     }
 
+    public function testAMessageIsJudgedByThePromptTheAgentHadThen(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $this->message($this->fromAgent(self::PROMISE));
+        $this->agent->update(['instructions' => 'Second wording.']);
+        $this->agent->update(['instructions' => 'Third wording.']);
+        StructuredRead::fake([['verdict' => 'good', 'problems' => []]]);
+
+        $output = $this->runReview(['--ai' => true]);
+
+        StructuredRead::assertPrompted(
+            fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, 'Always hand off phone calls.')
+                && ! str_contains($prompt->prompt, 'Second wording.')
+                && ! str_contains($prompt->prompt, 'Third wording.')
+        );
+        $this->assertStringContainsString('prompt changed after this', $output);
+    }
+
+    public function testAToolResultThatWasCutSaysSo(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'When can I come?']);
+        $this->message($this->toolResult('get_user_availability', str_repeat('slot ', 1000)), verb: 'user', isPublic: false);
+        $this->message($this->fromAgent('Noon works.'));
+        StructuredRead::fake([['verdict' => 'good', 'problems' => []]]);
+
+        $this->runReview(['--ai' => true]);
+
+        StructuredRead::assertPrompted(
+            fn (AgentPrompt $prompt): bool => str_contains($prompt->prompt, '[the rest was cut for this review]')
+        );
+    }
+
+    public function testLeadsAskedForByIdNeedNoCompany(): void
+    {
+        $this->message($this->fromAgent('Hi!'));
+
+        $conversations = iterator_to_array(new LeadConversationReader($this->kanvasApp)->read(
+            from: now()->subDays(2)->toDateString(),
+            to: now()->toDateString(),
+            leadIds: [$this->lead->getId()],
+        ), false);
+
+        $this->assertCount(1, $conversations);
+        $this->assertSame($this->lead->getId(), $conversations[0]->lead->getId());
+    }
+
     public function testWhatCameAfterTheReviewedDayDoesNotPushItOut(): void
     {
         $day = now()->subDays(10);
@@ -277,14 +323,14 @@ final class ReviewConversationsCommandTest extends TestCase
     /**
      * @return array<string, mixed>
      */
-    private function toolResult(string $tool): array
+    private function toolResult(string $tool, string $result = '{"status":"success"}'): array
     {
         return [
             'content' => '',
             'from_me' => false,
             'from_ia' => false,
             'from_human' => true,
-            'tool_results' => [['callId' => 'c1', 'name' => $tool, 'inputs' => [], 'result' => '{"status":"success"}']],
+            'tool_results' => [['callId' => 'c1', 'name' => $tool, 'inputs' => [], 'result' => $result]],
         ];
     }
 

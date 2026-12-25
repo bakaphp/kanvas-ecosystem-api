@@ -15,6 +15,7 @@ use Kanvas\Intelligence\ConversationReview\DataTransferObject\ToolRun;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ProblemCauseEnum;
+use Kanvas\Intelligence\ConversationReview\Services\AgentPromptService;
 
 /**
  * One structured call that reads a whole conversation next to the prompt the agent was given. It judges
@@ -25,7 +26,7 @@ final class ReadConversationAction
     private const int MAX_ENTRIES = 150;
     private const int MAX_LATER_ENTRIES = 20;
     private const int MAX_TEXT = 1500;
-    private const int MAX_TOOL_RESULT = 1200;
+    private const int MAX_TOOL_RESULT = 3000;
     private const int MAX_PROMPT = 30000;
     private const int TIMEOUT_SECONDS = 120;
 
@@ -35,6 +36,10 @@ final class ReadConversationAction
         . "- Judge only what the agent did inside the review period. The rest is there so you understand it.\n"
         . "- Compare what the agent told the customer with the tools it called. No tool row means no tool ran.\n"
         . "- Report a problem only when a message proves it, and give the ids of those messages.\n"
+        . "- The first message goes out by text and by email on purpose: the same words on two channels are not a problem.\n"
+        . "- The agent also gets the lead, the store's address, phone and hours, and rules you do not see. A fact missing "
+        . "here is not wrong: report it only when something here contradicts it.\n"
+        . "- Never judge by the part of a tool result marked as cut.\n"
         . "- What a person on the team wrote is not the agent's work.\n"
         . "- One entry per problem, never the same one twice under two names. Use other only when no name fits.\n"
         . "- Do not report style preferences. A short conversation with nothing wrong is good, with no problems.\n"
@@ -178,11 +183,7 @@ final class ReadConversationAction
             ->whereIn('id', $this->conversation->agentIds())
             ->get()
             ->map(function (Agent $agent): string {
-                // The role sections are what the agent reads; an older one may only have the fields they come from.
-                $prompt = implode("\n\n", array_filter(array_map(
-                    fn (string $section): string => $agent->roleSection($section, "\n"),
-                    ['background', 'steps', 'output']
-                ))) ?: $agent->personaPrompt();
+                $prompt = AgentPromptService::at($agent, $this->conversation->lastWroteAt($agent->getId()));
 
                 return "<agent_prompt agent=\"{$agent->getId()}\">\n" . Str::limit($prompt, self::MAX_PROMPT) . "\n</agent_prompt>";
             })
@@ -204,7 +205,8 @@ final class ReadConversationAction
                     json_encode($tool->arguments),
                     Str::limit(
                         is_string($tool->result) ? $tool->result : (string) json_encode($tool->result),
-                        self::MAX_TOOL_RESULT
+                        self::MAX_TOOL_RESULT,
+                        ' [the rest was cut for this review]'
                     ),
                 ),
                 $entry->tools

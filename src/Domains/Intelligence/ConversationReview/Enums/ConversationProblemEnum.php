@@ -36,7 +36,7 @@ enum ConversationProblemEnum: string
             self::MISSED_HANDOFF => 'Should have handed the lead off',
             self::MISSED_APPOINTMENT => 'Should have booked, or moved, the appointment',
             self::QUESTION_IGNORED => 'Did not answer what the customer asked',
-            self::WRONG_INFORMATION => 'Said something its tools or prompt do not back',
+            self::WRONG_INFORMATION => 'Said something its tools or prompt contradict',
             self::WRONG_TONE => 'Tone or language not right for the customer',
             self::OTHER => 'Other',
         };

@@ -74,6 +74,13 @@ final readonly class LeadConversation
             ->all();
     }
 
+    public function lastWroteAt(int $agentId): Carbon
+    {
+        return $this->inSpan()
+            ->last(fn (ConversationEntry $entry): bool => $entry->fromAgent() && $entry->agentId === $agentId)
+            ->at ?? $this->to;
+    }
+
     /**
      * The AI read costs money, so it is only for a conversation: both sides wrote in the span.
      */
