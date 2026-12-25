@@ -4,14 +4,14 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Mutations\CustomFields;
 
-use App\GraphQL\Ecosystem\Concerns\ScopesCompanySettings;
+use App\GraphQL\Ecosystem\Concerns\ProtectsSettings;
 use Kanvas\CustomFields\DataTransferObject\CustomFieldInput;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\SystemModules\Repositories\SystemModulesRepository;
 
 class CustomFieldMutation
 {
-    use ScopesCompanySettings;
+    use ProtectsSettings;
 
     /**
      * Set custom field
@@ -22,7 +22,7 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        $this->assertMayChangeFields($entity);
+        $this->assertMayChangeSettings($entity);
 
         if (method_exists($entity, 'set')) {
             $customField = $entity->set(
@@ -45,7 +45,13 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        return $this->readField($entity, $customFieldInput->name);
+        if (method_exists($entity, 'get')) {
+            return $entity->get(
+                $customFieldInput->name
+            );
+        }
+
+        return null;
     }
 
     /**
@@ -57,7 +63,11 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        return $this->readFields($entity);
+        if (method_exists($entity, 'getAll')) {
+            return $entity->getAll();
+        }
+
+        return [];
     }
 
     /**
@@ -69,7 +79,7 @@ class CustomFieldMutation
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        $this->assertMayChangeFields($entity);
+        $this->assertMayChangeSettings($entity);
 
         if (method_exists($entity, 'del')) {
             return (bool) $entity->del(
