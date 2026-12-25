@@ -95,6 +95,9 @@ class SyncEmailTemplateAction
             ], [
                 'name' => LeadsEnumsEmailTemplateEnum::DAILY_LEADS_DIGEST->value,
                 'template' => File::get(resource_path('views/emails/dailyLeadsDigest.twig')),
+            ], [
+                'name' => IntelligenceNotificationTemplateEnum::FIRST_MESSAGE_REPORT->value,
+                'template' => File::get(resource_path('views/emails/firstMessageReport.twig')),
             ],[
                 'name' => NotificationTemplateEnum::PUSH_NEW_FOLLOWER->value,
                 'template' => File::get(resource_path('views/emails/newPushNotification.twig')),

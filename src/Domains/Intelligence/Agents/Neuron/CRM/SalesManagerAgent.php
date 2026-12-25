@@ -42,6 +42,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ImportPeopleListTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LeadRefTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\LinkPersonToOrganizationTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListHandoffsTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListLeadsWithoutFirstMessageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListOrganizationPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListPeopleTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListStaleLeadsTool;
@@ -58,6 +59,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\RetryLeadCampaignTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchDealsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SearchLeadsTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendBatchMessageTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendFirstMessageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadAiModeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadContactTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SetLeadCustomFieldsTool;
@@ -186,6 +188,22 @@ class SalesManagerAgent extends SystemUserAgent
             $this->requestingHuman() ?? $user,
             $agent,
         );
+
+        $core[] = new ListLeadsWithoutFirstMessageTool()->withContext(
+            $app,
+            $company,
+            $user,
+            $agent,
+        );
+        $core[] = new SendFirstMessageTool()
+            ->withContext(
+                $app,
+                $company,
+                $user,
+                $agent,
+            )
+            ->forConversationHuman($this->personAtKeyboard())
+            ->withTurn($this->getThreadId(), $this->currentTurnId());
 
         return $this->mergeRegisteredTools(
             $core,

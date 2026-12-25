@@ -47,6 +47,7 @@ class SalesManagerAgentTest extends TestCase
             'get_sales_summary',
             'search_leads',
             'list_handoffs',
+            'list_leads_without_first_message',
             // Four of Polly's own write tools tell the model to source lead_id from get_lead_ref;
             // without it the model calls a tool it doesn't have (KANVAS-ECOSYSTEM-675).
             'get_lead_ref',
@@ -95,7 +96,7 @@ class SalesManagerAgentTest extends TestCase
 
     /**
      * The lot decides whose details a customer is given, so the tool that moves a lead between lots
-     * is held only by an agent whose type says it talks to staff.
+     * is held only by an agent whose type says it talks to staff. So is the one that writes to customers.
      */
     public function testOnlyAStaffFacingPollyCanMoveALeadToAnotherLot(): void
     {
@@ -109,6 +110,7 @@ class SalesManagerAgentTest extends TestCase
         $handler = new SalesManagerAgent();
         $handler->setConfiguration(agent: $agent, user: $user);
         $this->assertNotContains('set_lead_lot', $this->toolNames($handler));
+        $this->assertNotContains('send_first_message', $this->toolNames($handler));
 
         $type = AgentType::factory()
             ->withAppId($app->getId())
@@ -118,6 +120,7 @@ class SalesManagerAgentTest extends TestCase
         $handler = new SalesManagerAgent();
         $handler->setConfiguration(agent: $agent->refresh(), user: $user);
         $this->assertContains('set_lead_lot', $this->toolNames($handler));
+        $this->assertContains('send_first_message', $this->toolNames($handler));
     }
 
     public function testReturnsNoToolsWhenUnconfigured(): void
