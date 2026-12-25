@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Kanvas\NervousSystem\Plan\Jobs;
 
+use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
@@ -31,6 +32,9 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
     use SerializesModels;
 
     public const int DELAY_SECONDS = 60;
+
+    /** The rest are read from the plan; the wake's text must not grow with it. */
+    private const int REASON_TASKS = 5;
 
     public int $uniqueFor = 600;
 
@@ -79,16 +83,23 @@ class ReportStuckPlanJob implements ShouldQueue, ShouldBeUniqueUntilProcessing
 
     private function fact(Plan $plan): string
     {
-        $blocked = $plan->blockedSteps()->get()->map(static fn (Task $task): string => sprintf(
-            '- Task %d ("%s"): %s',
-            $task->getId(),
-            (string) $task->title,
-            $task->blocked_reason ?? 'no reason was recorded',
-        ))->implode("\n");
+        $blocked = $plan->blockedSteps()
+            ->orderBy('sequence')
+            ->orderBy('id')
+            ->limit(self::REASON_TASKS)
+            ->get()
+            ->map(static fn (Task $task): string => sprintf(
+                '- Task %d ("%s"): %s',
+                $task->getId(),
+                Str::limit((string) $task->title, 60),
+                Str::limit(Str::trimToNull($task->blocked_reason) ?? 'no reason was recorded', 500),
+            ))
+            ->implode("\n");
 
         return sprintf(
-            "Plan %d (\"%s\"), worked by %s, is stuck: every task left on it is blocked and the plan is still open.\n%s\n"
-                . 'Read it with read_plan_activity. Clear what you can yourself, by answering it, reassigning it or '
+            "Plan %d (\"%s\"), worked by %s, is stuck: every task left on it is blocked, or waits for one that is, and the plan is still open.\n%s\n"
+                . 'The plan data in this message is newer than this note: if a task is moving again, reply '
+                . WakeAgentForProjectJob::NO_UPDATE_SENTINEL . '. Otherwise read it with read_plan_activity. Clear what you can yourself, by answering it, reassigning it or '
                 . 'changing the task; for the rest, tell the person who asked for this work what stopped it and '
                 . 'exactly what you need from them. Do not say it is still running.',
             $plan->getId(),

@@ -92,7 +92,6 @@ class CodingOutcomeTest extends TestCase
         $this->assertParentResumed($parent, $child);
     }
 
-    /** A follow-up run with no uncommitted changes was reported as a push that failed for an unknown reason. */
     public function test_a_run_with_nothing_new_to_commit_is_not_a_failed_push(): void
     {
         [$parent, $child, $session] = $this->delegatedCodingJob();

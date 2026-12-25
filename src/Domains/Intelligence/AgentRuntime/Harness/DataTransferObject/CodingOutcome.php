@@ -103,7 +103,7 @@ final readonly class CodingOutcome
      */
     public static function hadNothingToPush(array $push): bool
     {
-        return ! $push['pushed'] && ! isset($push['error']) && ($push['files'] ?? null) === 0;
+        return ($push['pushed'] ?? false) !== true && ! isset($push['error']) && ($push['files'] ?? null) === 0;
     }
 
     public static function pushRejected(?string $reason, ?int $decidedByUserId, ?string $branch): self

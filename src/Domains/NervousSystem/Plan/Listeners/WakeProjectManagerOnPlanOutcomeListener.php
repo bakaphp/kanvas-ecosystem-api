@@ -36,16 +36,16 @@ class WakeProjectManagerOnPlanOutcomeListener
 
     public function handle(PlanBroadcast $event): void
     {
-        // A worker records its own result as a sync (RunTaskWorkerJob), so that is how most delegated
-        // tasks finish. The wake goes to the creator, never the agent that wrote the change, so a sync
-        // cannot loop it back on itself here.
-        $finishedEveryTask = $this->finishedEveryTask($event);
-
         if ($this->leftThePlanStuck($event)) {
             $this->reportStuckPlan($event);
 
             return;
         }
+
+        // A worker records its own result as a sync (RunTaskWorkerJob), so that is how most delegated
+        // tasks finish. The wake goes to the creator, never the agent that wrote the change, so a sync
+        // cannot loop it back on itself here.
+        $finishedEveryTask = $this->finishedEveryTask($event);
 
         if (! $finishedEveryTask && ! $this->isPlanOutcome($event)) {
             return;
@@ -185,10 +185,7 @@ class WakeProjectManagerOnPlanOutcomeListener
             && $plan->everyTaskFinished();
     }
 
-    /**
-     * A task just ended and all that is left on the open plan is blocked, a status change the plan never makes.
-     * A factory agent's plan is left out: `WakeAgentForPlanJob` already hands its blocked tasks to the creator.
-     */
+    /** A task just ended and all that is left on the open plan is blocked, a status change the plan never makes. */
     private function leftThePlanStuck(PlanBroadcast $event): bool
     {
         $task = $event->task;
@@ -198,19 +195,28 @@ class WakeProjectManagerOnPlanOutcomeListener
             && $task->parent_task_id === null
             && in_array((string) $task->status, TaskStatusEnum::terminalStatusValues(), true)
             && (string) $task->status !== (string) $event->previousStatus
-            && $event->plan->isStuck()
-            && ! ($event->plan->agent !== null && CodingChatSettingEnum::isEnabledFor($event->plan->agent));
+            && $event->plan->isStuck();
     }
 
     private function reportStuckPlan(PlanBroadcast $event): void
     {
+        $worker = $event->plan->agent;
+
+        // `WakeAgentForPlanJob` already hands a factory agent's blocked tasks to the creator.
+        if ($worker !== null && CodingChatSettingEnum::isEnabledFor($worker)) {
+            return;
+        }
+
         $target = $this->wakeTarget($event);
 
         if ($target === null) {
             return;
         }
 
-        ReportStuckPlanJob::dispatch($event->plan, $target[1])->delay(now()->addSeconds(ReportStuckPlanJob::DELAY_SECONDS));
+        [, $creator] = $target;
+
+        ReportStuckPlanJob::dispatch($event->plan, $creator)
+            ->delay(now()->addSeconds(ReportStuckPlanJob::DELAY_SECONDS));
     }
 
     /**
@@ -260,7 +266,7 @@ class WakeProjectManagerOnPlanOutcomeListener
      */
     private function nextFactoryStage(Plan $plan): string
     {
-        $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
+        $landed = $plan->steps()->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );
 
