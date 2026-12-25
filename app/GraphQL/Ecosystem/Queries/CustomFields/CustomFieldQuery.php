@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Ecosystem\Queries\CustomFields;
 
+use App\GraphQL\Ecosystem\Concerns\ScopesCompanySettings;
 use Baka\Enums\StateEnums;
 use GraphQL\Type\Definition\ResolveInfo;
 use Illuminate\Database\Eloquent\Model;
@@ -23,6 +24,8 @@ use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class CustomFieldQuery
 {
+    use ScopesCompanySettings;
+
     /**
      * Get all file from a entity tied to the graph
      */
@@ -96,13 +99,7 @@ class CustomFieldQuery
 
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        if (method_exists($entity, 'get')) {
-            return $entity->get(
-                $customFieldInput->name
-            );
-        }
-
-        return null;
+        return $this->readField($entity, $customFieldInput->name);
     }
 
     /**
@@ -117,10 +114,6 @@ class CustomFieldQuery
         );
         $entity = SystemModulesRepository::getEntityFromInput($customFieldInput, auth()->user());
 
-        if (method_exists($entity, 'getAll')) {
-            return $entity->getAll();
-        }
-
-        return [];
+        return $this->readFields($entity);
     }
 }

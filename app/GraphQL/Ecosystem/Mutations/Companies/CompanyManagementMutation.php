@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\GraphQL\Ecosystem\Mutations\Companies;
 
 use App\GraphQL\Concerns\SyncsEntityRelatedInput;
+use App\GraphQL\Ecosystem\Concerns\ScopesCompanySettings;
 use Exception;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Support\Facades\Auth;
@@ -33,6 +34,7 @@ use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 class CompanyManagementMutation
 {
     use HasMutationUploadFiles;
+    use ScopesCompanySettings;
     use SyncsEntityRelatedInput;
 
     /**
@@ -85,6 +87,10 @@ class CompanyManagementMutation
         $company = Companies::getById((int) $request['id']);
 
         $company->hasCompanyPermission(auth()->user(), $app);
+
+        if (! empty($request['input']['custom_fields'])) {
+            $this->assertMayChangeFields($company);
+        }
 
         if (auth()->user()->isAdmin() && key_exists('users_id', $request['input'])) {
             $user = Users::getById($request['input']['users_id']);
