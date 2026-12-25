@@ -10,6 +10,7 @@ use Illuminate\Console\Command;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Intelligence\Leads\Actions\SendFirstMessageReportAction;
+use Kanvas\Intelligence\Leads\DataTransferObject\RunningResponseClock;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessage;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
 use Kanvas\Intelligence\Leads\Services\UnsentFirstMessageService;
@@ -26,7 +27,7 @@ class FirstMessageReportCommand extends Command
                             {--days=2 : How many days back to look}
                             {--email= : Also email it: alone, to the saved recipients; with addresses (a@x.com,b@y.com), only to those}';
 
-    protected $description = 'List the active internet leads that got no first message, and why';
+    protected $description = 'List the internet leads that got no first message, or whose CRM clock was not stopped, and why';
 
     public function handle(): int
     {
@@ -71,6 +72,11 @@ class FirstMessageReportCommand extends Command
             $report->unsent->count(),
             $report->totalToReview()
         ));
+        $this->info(sprintf(
+            'CRM clock, on leads that got a message from the AI or a salesperson: stopped: %d | NOT stopped: %d',
+            $report->totalClocksStopped(),
+            $report->clocksRunning->count()
+        ));
         $this->line(sprintf(
             'Left out, not active: %d (%s)',
             array_sum($notActive),
@@ -83,12 +89,27 @@ class FirstMessageReportCommand extends Command
 
         $this->newLine();
         $this->table(['Leads', 'Reason', 'Came by', 'Old in CRM', 'CRM date unknown'], $report->byReason());
-        $this->table(['Dealer', 'Not sent', 'Total', 'Top reason'], $report->byDealer());
+        $this->table(['Dealer', 'Not sent', 'Total', 'Top reason', 'Clock not stopped'], $report->byDealer());
+        $this->line('❌ No first message from the AI:');
         $this->table(
-            ['Lead', 'Name', 'Dealer', 'Source', 'In Kanvas', 'In CRM', 'Came by', 'Status', 'Reach-out', 'Email',
-                'Cell', 'Channel', 'Salesperson', 'Follow-up', 'AI on arrival', 'Reason', 'Review'],
+            ['Message', 'Lead', 'Name', 'Dealer', 'Source', 'In Kanvas', 'In CRM', 'Came by', 'Status',
+                'Reach-out', 'Email', 'Cell', 'Channel', 'Salesperson', 'Follow-up', 'AI on arrival', 'Reason', 'Review'],
             $report->rows()->map(fn (UnsentFirstMessage $row): array => $this->cells($row))->all()
         );
+
+        if ($report->clocksRunning->isNotEmpty()) {
+            $this->line('✅ First message sent, ❌ CRM clock not stopped:');
+            $this->table(
+                ['Message', 'Clock', 'Lead', 'Name', 'Dealer', 'First message', 'Sent by', 'Why not stopped'],
+                $report->clocksRunning
+                    ->map(fn (RunningResponseClock $row): array => [
+                        'message' => '✅ sent',
+                        'clock' => '❌ not stopped',
+                        ...$this->shorten($row->toArray(), ['name', 'dealer']),
+                    ])
+                    ->all()
+            );
+        }
     }
 
     /**
@@ -96,13 +117,23 @@ class FirstMessageReportCommand extends Command
      */
     private function cells(UnsentFirstMessage $row): array
     {
-        $cells = $row->toArray();
+        return [
+            'message' => '❌ not sent',
+            ...$this->shorten($row->toArray(), ['name', 'dealer', 'source', 'status']),
+            'needs_review' => $row->needsReview ? 'YES' : '-',
+        ];
+    }
 
-        foreach (['name', 'dealer', 'source', 'status'] as $column) {
+    /**
+     * @param array<string, int|string|null> $cells
+     * @param list<string> $columns
+     * @return array<string, int|string|null>
+     */
+    private function shorten(array $cells, array $columns): array
+    {
+        foreach ($columns as $column) {
             $cells[$column] = mb_strimwidth((string) $cells[$column], 0, self::CELL_WIDTH);
         }
-
-        $cells['needs_review'] = $row->needsReview ? 'YES' : '-';
 
         return $cells;
     }

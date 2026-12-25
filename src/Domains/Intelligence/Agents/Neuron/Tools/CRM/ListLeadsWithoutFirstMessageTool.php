@@ -84,7 +84,10 @@ class ListLeadsWithoutFirstMessageTool extends Tool
             ];
         }
 
-        $rows = $report->rows();
+        // The agent sees only the top of the list, so those to review go before newer ones.
+        $rows = $report->rows()
+            ->sortByDesc(fn (UnsentFirstMessage $row): bool => $row->needsReview)
+            ->values();
         $listed = $rows->take(max(1, min(self::MAX_ROWS, $limit ?? 25)));
         $eligibility = new FirstMessageEligibilityService($this->app);
 

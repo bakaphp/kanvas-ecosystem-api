@@ -31,12 +31,51 @@
                         <td style="width: 72px; padding: 5px 6px; border-bottom: 1px solid #edf0f2;"><strong>{{ item['not_sent'] }}</strong> of {{ item['total'] }}</td>
                         <td style="padding: 5px 6px; border-bottom: 1px solid #edf0f2;">{{ item['dealer'] }}</td>
                         <td style="padding: 5px 6px; border-bottom: 1px solid #edf0f2; color: #667085;">{{ item['top_reason'] }}</td>
+                        <td style="padding: 5px 6px; border-bottom: 1px solid #edf0f2;">{% if item['clock_not_stopped'] ?? 0 %}{{ item['clock_not_stopped'] }} clock not stopped{% endif %}</td>
                     </tr>
                 {% endfor %}
             </table>
         {% endif %}
 
-        <h2 style="margin: 0 0 8px; font-size: 16px;">Leads</h2>
+        {% if (clocks_stopped ?? 0) + (clocks_not_stopped ?? 0) > 0 %}
+            <h2 style="margin: 0 0 8px; font-size: 16px;">CRM clock</h2>
+            <p style="margin: 0 0 12px; font-size: 14px;">
+                <strong>{{ clocks_not_stopped }} not stopped,</strong> {{ clocks_stopped }} stopped, on leads that got a message from the AI or a salesperson.
+            </p>
+        {% endif %}
+        {% if clocks ?? [] %}
+            <p style="margin: 0 0 8px; font-size: 14px;"><strong>&#9989; First message sent, &#10060; CRM clock not stopped</strong></p>
+            <div style="width: 100%; overflow-x: auto; margin-bottom: 22px;">
+                <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; font-size: 12px;">
+                    <thead>
+                        <tr>
+                            {% for title in ['Lead', 'First message', 'Sent by', 'Why it was not stopped'] %}
+                                <th style="padding: 9px 6px; text-align: left; border-bottom: 1px solid #d9e0e7;">{{ title }}</th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for lead in clocks %}
+                            <tr>
+                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
+                                    <strong>{% if lead['url'] %}<a href="{{ lead['url'] }}" style="color: #263238;">{{ lead['name'] }}</a>{% else %}{{ lead['name'] }}{% endif %}</strong><br>
+                                    <span style="color: #667085;">{{ lead['dealer'] }} · {{ lead['lead_id'] }}</span>
+                                </td>
+                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">&#9989; {{ lead['answered_at'] }}</td>
+                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['answered_by'] }}</td>
+                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">&#10060; {{ lead['reason'] }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if clocks_not_stopped > clocks|length %}
+                <p style="margin: 0 0 22px; color: #667085; font-size: 13px;">And {{ clocks_not_stopped - clocks|length }} more not listed here.</p>
+            {% endif %}
+        {% endif %}
+
+        {% if leads ?? [] %}
+        <h2 style="margin: 0 0 8px; font-size: 16px;">&#10060; No first message from the AI</h2>
         <div style="width: 100%; overflow-x: auto;">
             <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; font-size: 12px;">
                 <thead>
@@ -49,25 +88,31 @@
                 <tbody>
                     {% for lead in leads ?? [] %}
                         <tr>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
+                            <td style="padding: 9px 6px 0;">
                                 <strong>{% if lead['url'] %}<a href="{{ lead['url'] }}" style="color: #263238;">{{ lead['name'] }}</a>{% else %}{{ lead['name'] }}{% endif %}</strong><br>
                                 <span style="color: #667085;">{{ lead['dealer'] }} · {{ lead['lead_id'] }}</span>
                             </td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['source'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['in_kanvas'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['in_crm'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['status'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['salesperson'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['ai_mode'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
-                                {{ lead['reason'] }}<br>
+                            <td style="padding: 9px 6px 0;">{{ lead['source'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['in_kanvas'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['in_crm'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['status'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['salesperson'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['ai_mode'] }}</td>
+                            <td style="padding: 9px 6px 0;">
+                                &#10060; {{ lead['reason'] }}<br>
                                 <span style="color: {{ lead['needs_review'] ? '#b42318' : '#667085' }};">{{ lead['needs_review'] ? 'To review' : 'Not a system problem' }}</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td colspan="8" style="padding: 3px 6px 9px; border-bottom: 1px solid #edf0f2; color: #667085;">
+                                {% for label, field in {'Came by': 'came_by', 'Reach-out': 'reach_out', 'Email': 'email', 'Cell': 'cell', 'Channel': 'channel', 'Follow-up': 'follow_up'} %}{{ loop.first ? '' : ' · ' }}{{ label }}: <strong>{{ lead[field] }}</strong>{% endfor %}
                             </td>
                         </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% endif %}
         {% if more ?? 0 %}
             <p style="margin: 14px 0 0; color: #667085; font-size: 13px;">And {{ more }} more leads not listed here.</p>
         {% endif %}

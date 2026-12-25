@@ -9,18 +9,23 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Communication\Messages\Actions\RecordFirstAnswerAction;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Enums\StateEnums;
 use Kanvas\Guild\Customers\Models\Contact;
+use Kanvas\Guild\Leads\Contracts\StopsResponseClock;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Models\LeadType;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\Leads\Concerns\DescribesReportedLead;
 use Kanvas\Intelligence\Leads\DataTransferObject\FirstMessageSetup;
+use Kanvas\Intelligence\Leads\DataTransferObject\RunningResponseClock;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessage;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
@@ -37,6 +42,8 @@ use Throwable;
  */
 final class UnsentFirstMessageService
 {
+    use DescribesReportedLead;
+
     /** Only leads that asked for something get a first message; a walk-in or a phone-up does not. */
     private const string LEAD_TYPE = 'internet';
 
@@ -70,21 +77,50 @@ final class UnsentFirstMessageService
         $unsent = new Collection();
         $sent = [];
         $notActive = [];
+        $clocksRunning = new Collection();
+        $clocksStopped = [];
 
         $this->leads($days, $company)->chunkById(
             self::CHUNK,
-            function (Collection $leads) use ($unsent, &$sent, &$notActive, $onlyAiActive): void {
+            function (Collection $leads) use (
+                $unsent,
+                &$sent,
+                &$notActive,
+                $clocksRunning,
+                &$clocksStopped,
+                $onlyAiActive
+            ): void {
                 $leads = $leads->filter(
                     fn (Lead $lead): bool => $lead->company !== null
                         && (! $onlyAiActive || $lead->company->isAIEnabled())
                 );
-                $fields = $this->customFields($leads);
+                $companies = $leads->pluck('company')->keyBy(fn (Companies $company): int => $company->getId());
+                $clocks = $companies->map($this->eligibility->setups->responseClocks(...));
+                $fields = $this->customFields($leads, $clocks);
                 $crmDates = $this->crmDates($leads);
-                $runs = $this->lastRuns($leads);
+                $firstMessageActions = $companies->flatMap($this->eligibility->setups->actionIds(...))->unique();
+                $runs = $this->runs(
+                    $leads,
+                    $clocks->flatMap(fn (array $activities): array => array_keys($activities))
+                        ->concat($firstMessageActions)
+                );
 
                 foreach ($leads as $lead) {
                     $leadFields = $fields->get($lead->getId(), new Collection());
+                    $leadRuns = $runs->get($lead->getId(), new Collection());
                     $companyId = (int) $lead->companies_id;
+
+                    $clock = $this->clock(
+                        lead: $lead,
+                        fields: $leadFields,
+                        activities: $clocks->get($companyId),
+                        runs: $leadRuns,
+                    );
+                    if ($clock instanceof RunningResponseClock) {
+                        $clocksRunning->push($clock);
+                    } elseif ($clock) {
+                        $clocksStopped[$companyId] = ($clocksStopped[$companyId] ?? 0) + 1;
+                    }
 
                     if ($this->wasSent($leadFields)) {
                         $sent[$companyId] = ($sent[$companyId] ?? 0) + 1;
@@ -105,7 +141,7 @@ final class UnsentFirstMessageService
                         status: $status,
                         fields: $leadFields,
                         crmDate: $crmDates[$lead->getId()] ?? null,
-                        run: $runs->get($lead->getId()),
+                        run: $leadRuns->whereIn('actions_id', $firstMessageActions)->last(),
                     ));
                 }
             }
@@ -116,6 +152,69 @@ final class UnsentFirstMessageService
             unsent: $unsent,
             sent: $sent,
             notActive: $notActive,
+            clocksRunning: $clocksRunning
+                ->sortByDesc(fn (RunningResponseClock $row): int => (int) $row->lead->created_at->getTimestamp())
+                ->values(),
+            clocksStopped: $clocksStopped,
+        );
+    }
+
+    /**
+     * A person's first message counts like the AI's, whatever happened to the lead since.
+     *
+     * @param Collection<string, AppsCustomFields> $fields
+     * @param array<int, class-string<StopsResponseClock>> $activities
+     * @param Collection<int, EntityIntegrationHistory> $runs
+     * @return RunningResponseClock|bool true when it was stopped, false when there is none to stop yet
+     */
+    private function clock(
+        Lead $lead,
+        Collection $fields,
+        array $activities,
+        Collection $runs,
+    ): RunningResponseClock|bool {
+        $answer = $this->value($fields, LeadConfigurationEnum::FIRST_ANSWER->value);
+        $activities = array_filter(
+            $activities,
+            fn (string $activity): bool => ! empty($fields->get($activity::crmLeadField())?->value)
+        );
+
+        if ($activities === []
+            || (empty($answer) && ! $this->wasSent($fields))
+            || $lead->created_at->lt(RecordFirstAnswerAction::LEADS_SINCE)
+        ) {
+            return false;
+        }
+
+        foreach ($activities as $activity) {
+            if (! empty($fields->get($activity::clockStoppedField())?->value)) {
+                return true;
+            }
+        }
+
+        $answeredAt = $this->answeredAt($answer) ?? $this->setAt(
+            $fields->get(LeadConfigurationEnum::FIRST_ANSWER->value)
+                ?? $fields->get(LeadConfigurationEnum::SENT_FIRST_MESSAGE_AT->value)
+                ?? $fields->get(AgentReachOutConfigEnum::STATUS->value)
+        );
+
+        // The CRM is told right after the message goes out, by a queued run.
+        if ($answeredAt?->gt(now()->subMinutes(self::SETTLE_MINUTES))) {
+            return false;
+        }
+
+        // Only the lead's own CRM: another one's rule runs on it too, and is skipped.
+        $run = $runs->whereIn('actions_id', array_keys($activities))->last();
+
+        return new RunningResponseClock(
+            lead: $lead,
+            answeredAt: $answeredAt,
+            answeredBy: FirstMessageEligibilityService::isPersonsAnswer($answer) ? 'salesperson' : 'AI',
+            reason: $this->readable(match (true) {
+                $run !== null => $this->text($run->exception) ?: $this->text($run->response) ?: 'it ran, nothing saved',
+                empty($answer) => 'the message was not recorded as the first answer',
+                default => 'it never ran',
+            }),
         );
     }
 
@@ -172,7 +271,7 @@ final class UnsentFirstMessageService
             email: $configured ? $this->reachable($lead->people?->getEmails()) : '-',
             cell: $configured ? $this->reachable($lead->people?->getCellPhones()) : '-',
             channel: $this->text($this->value($fields, LeadConfigurationEnum::AGENT_COMMUNICATION_CHANNEL->value)) ?: '-',
-            salesperson: $this->salesperson($fields),
+            salesperson: $this->salesperson($lead, $fields),
             followUp: $configured ? $this->followUp($lead, $fields) : '-',
             crmCreatedAt: $this->date($crmDate ?? $this->text($this->value($fields, self::CRM_CREATED_FIELD))),
             aiMode: $aiMode->value ?? '-',
@@ -295,6 +394,11 @@ final class UnsentFirstMessageService
         $setAt = $this->setAt($field);
 
         return $setAt !== null && $setAt->gt($moment);
+    }
+
+    private function answeredAt(mixed $answer): ?Carbon
+    {
+        return $this->date($this->text(((array) $answer)['at'] ?? null));
     }
 
     private function setAt(?AppsCustomFields $field): ?Carbon
@@ -430,18 +534,31 @@ final class UnsentFirstMessageService
     }
 
     /**
+     * A contact with no message is one the CRM or a person marked: a call, or a text sent outside Kanvas.
+     *
      * @param Collection<string, AppsCustomFields> $fields
      */
-    private function salesperson(Collection $fields): string
+    private function salesperson(Lead $lead, Collection $fields): string
     {
+        $answer = $this->value($fields, LeadConfigurationEnum::FIRST_ANSWER->value);
+
+        if (FirstMessageEligibilityService::isPersonsAnswer($answer)) {
+            return 'sent a message ' . $this->onDealersClock($lead, $this->answeredAt($answer));
+        }
+
         $contacted = $this->text($this->value($fields, LeadConfigurationEnum::CONTACTED->value));
         $onCrm = $this->value($fields, LeadConfigurationEnum::CONNECTED_CRM->value);
 
-        return match (true) {
+        $said = match (true) {
             $contacted !== '' => $contacted,
             $onCrm === null => '-',
             default => $onCrm ? 'contacted' : 'waiting',
         };
+        $messagesAreRecorded = $lead->created_at->gte(RecordFirstAnswerAction::LEADS_SINCE);
+
+        return $said === LeadGroupStatusEnum::CONTACTED->value && $messagesAreRecorded
+            ? 'contacted, no message'
+            : $said;
     }
 
     /**
@@ -452,9 +569,8 @@ final class UnsentFirstMessageService
         $handOff = $fields->get(ConfigurationEnum::AGENT_HAND_OFF->value);
 
         if ($handOff !== null && ! empty($handOff->value)) {
-            $at = $this->date((string) ($handOff->updated_at ?? $handOff->created_at));
-
-            return 'handoff ' . ($at?->setTimezone($lead->company->getTimezoneOrUtc())->format('m-d H:i') ?? '');
+            return 'handoff '
+                . $this->onDealersClock($lead, $this->setAt($handOff));
         }
 
         return $lead->isAiFollowUpEnabled() ? 'on' : 'off';
@@ -478,11 +594,15 @@ final class UnsentFirstMessageService
      * Read in one query: a lead's own get() costs two round trips per field.
      *
      * @param Collection<int, Lead> $leads
+     * @param Collection<int, array<int, class-string<StopsResponseClock>>> $clocks by company id
      * @return Collection<int, Collection<string, AppsCustomFields>> by lead id, then field name
      */
-    private function customFields(Collection $leads): Collection
+    private function customFields(Collection $leads, Collection $clocks): Collection
     {
         $names = [
+            ...$clocks->flatten()->unique()->flatMap(
+                fn (string $activity): array => [$activity::crmLeadField(), $activity::clockStoppedField()]
+            ),
             ...array_column(AgentReachOutConfigEnum::cases(), 'value'),
             LeadConfigurationEnum::SENT_FIRST_MESSAGE_AT->value,
             LeadConfigurationEnum::FIRST_ANSWER->value,
@@ -530,24 +650,18 @@ final class UnsentFirstMessageService
 
     /**
      * @param Collection<int, Lead> $leads
-     * @return Collection<int, EntityIntegrationHistory> the newest first-message run of each lead
+     * @param Collection<int, int> $actionIds
+     * @return Collection<int, Collection<int, EntityIntegrationHistory>> by lead, oldest first
      */
-    private function lastRuns(Collection $leads): Collection
+    private function runs(Collection $leads, Collection $actionIds): Collection
     {
-        $actionIds = $leads
-            ->pluck('company')
-            ->unique(fn (Companies $company): int => $company->getId())
-            ->flatMap(fn (Companies $company): array => $this->eligibility->setups->actionIds($company))
-            ->unique()
-            ->all();
-
         return EntityIntegrationHistory::query()
             ->whereIn('entity_id', $leads->modelKeys())
             ->where('entity_namespace', Lead::class)
-            ->whereIn('actions_id', $actionIds)
+            ->whereIn('actions_id', $actionIds->unique())
             ->orderBy('id')
-            ->get(['id', 'entity_id', 'response', 'exception'])
-            ->keyBy('entity_id');
+            ->get(['id', 'entity_id', 'actions_id', 'response', 'exception'])
+            ->groupBy('entity_id');
     }
 
     /**
