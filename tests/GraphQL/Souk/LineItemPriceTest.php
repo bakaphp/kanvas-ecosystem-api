@@ -62,6 +62,7 @@ final class LineItemPriceTest extends ShippingOrderBase
         $variant = Variants::findOrFail($this->variantId);
         $variant->variantChannels()->delete();
         $stock = $variant->variantWarehouses()->firstOrFail();
+        $variant->variantWarehouses()->whereKeyNot($stock->getKey())->delete();
         $warehouse = $stock->warehouse->replicate(['uuid']);
         $warehouse->is_default = 0;
         $warehouse->saveOrFail();
