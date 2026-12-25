@@ -45,6 +45,7 @@ class FinalizeHarnessSessionAction
 
     private const int HANDOFF_READS = 12;
     private const int HANDOFF_READ_SECONDS = 5;
+    private const int REFUSED_COMMANDS_SHOWN = 5;
 
     public function __construct(
         private readonly AgentTaskSession $session,
@@ -122,9 +123,15 @@ class FinalizeHarnessSessionAction
      */
     private function failEmptyRun(): HarnessStatusEnum
     {
-        $this->session->error_message = 'The agent reported its work as done, but no file in the '
-            . 'workspace changed. Nothing was committed or pushed. This is usually the model answering '
-            . 'in prose instead of calling its editing tools — re-run it, and say only what to change.';
+        $refused = array_slice($this->tick?->refusedCommands ?? [], 0, self::REFUSED_COMMANDS_SHOWN);
+
+        $this->session->error_message = $refused !== []
+            ? $this->redacted($this->session, 'No file in the workspace changed, so nothing was committed or '
+                . 'pushed. The job was not allowed to run: `' . implode('`, `', $refused) . '`. Running it again '
+                . 'changes nothing: ask for the work without them, or have an admin allow them.')
+            : 'The agent reported its work as done, but no file in the '
+                . 'workspace changed. Nothing was committed or pushed. This is usually the model answering '
+                . 'in prose instead of calling its editing tools — re-run it, and say only what to change.';
 
         return HarnessStatusEnum::FAILED;
     }
@@ -138,6 +145,11 @@ class FinalizeHarnessSessionAction
     private function retryable(bool $emptyRun, HarnessDiff $diff): bool
     {
         if ($this->session->isRetry() || ! $diff->isEmpty()) {
+            return false;
+        }
+
+        // The same command would be refused again.
+        if ($this->tick?->refusedCommands) {
             return false;
         }
 

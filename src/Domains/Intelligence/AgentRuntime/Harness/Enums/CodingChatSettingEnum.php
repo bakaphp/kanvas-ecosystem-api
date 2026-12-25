@@ -11,6 +11,8 @@ use Illuminate\Database\Eloquent\Collection;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Neuron\Coding\ProgrammingAgent;
+use Kanvas\Intelligence\Agents\Neuron\Coding\SelfHostedProgrammingAgent;
 
 /**
  * Agent custom fields for a coding chat: the agent's chat becomes a remote terminal for the opencode
@@ -100,8 +102,9 @@ enum CodingChatSettingEnum: string
 
     /**
      * Why this agent cannot be handed this task, or null when it can. A task that declares a checkout is
-     * worked in it, and the checkouts exist only on the factory machine: an agent that runs in Kanvas
-     * would get the task, find nothing to read, and block it.
+     * worked in it, and the factory's checkouts exist only on its machine: an agent that runs in Kanvas
+     * would get the task, find nothing to read, and block it. A coding agent clones what its own token
+     * reaches, so it needs no factory.
      *
      * Only in a company that has a factory. `Repo:` is read anywhere in the text, so "the repo: see the
      * wiki" names a repository too; without a factory that line means nothing, and refusing on it would
@@ -115,7 +118,7 @@ enum CodingChatSettingEnum: string
             return null;
         }
 
-        if ($repo === null || self::runsTaskInFactory($agent, $taskText)) {
+        if ($repo === null || self::runsTaskInFactory($agent, $taskText) || self::hasItsOwnCheckouts($agent)) {
             return null;
         }
 
@@ -135,6 +138,13 @@ enum CodingChatSettingEnum: string
                 ->map(fn (Agent $candidate): string => $candidate->name . ' (agent_id ' . $candidate->getId() . ')')
                 ->implode(', '),
         );
+    }
+
+    private static function hasItsOwnCheckouts(Agent $agent): bool
+    {
+        $handler = (string) $agent->type?->handler;
+
+        return is_a($handler, SelfHostedProgrammingAgent::class, true) || is_a($handler, ProgrammingAgent::class, true);
     }
 
     public static function defaultRepoFor(Agent $agent): ?string

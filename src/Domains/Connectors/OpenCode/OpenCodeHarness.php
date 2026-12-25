@@ -116,6 +116,7 @@ class OpenCodeHarness implements CodingHarness
             turnReply: $this->lastSaid($currentTurn),
             activity: $this->latestStep($currentTurn, $this->directory($session)),
             turnStartedAt: $this->turnStartedAt($currentTurn),
+            refusedCommands: $this->refusedCommands($currentTurn),
         );
     }
 
@@ -135,6 +136,27 @@ class OpenCodeHarness implements CodingHarness
         }
 
         return null;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $currentTurn
+     * @return list<string>
+     */
+    private function refusedCommands(array $currentTurn): array
+    {
+        $refused = [];
+
+        foreach ($currentTurn as $message) {
+            foreach (is_array($message['content'] ?? null) ? $message['content'] : [] as $part) {
+                $command = $part['state']['input']['command'] ?? null;
+
+                if (is_string($command) && ($part['state']['error']['type'] ?? null) === 'permission.rejected') {
+                    $refused[] = Str::limit(trim($command), 120);
+                }
+            }
+        }
+
+        return array_values(array_unique($refused));
     }
 
     /**

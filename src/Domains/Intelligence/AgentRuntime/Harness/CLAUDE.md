@@ -353,6 +353,7 @@ Things that bite:
   default checkout it is, else the first (`factoryAgentFor()`). And a task that declares a `Repo:` cannot
   be assigned to an agent that would work it in Kanvas, task or plan
   (`CodingChatSettingEnum::repositoryRefusal()`): the refusal names the factory agents to give it to.
+  A coding agent (Engineer, pi.dev programmer) is not refused: it works in its own checkouts.
 - **A task in progress or waiting always has an agent.** `UpdateTaskStatusAction` gives it the acting
   agent (`worker:`), else the plan's agent, and refuses the move with neither: a task nobody holds is
   reached by no wake, answer or nudge. The heartbeat counts one that slipped through as stuck, never as

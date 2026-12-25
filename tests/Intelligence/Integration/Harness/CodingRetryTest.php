@@ -11,6 +11,8 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FinalizeHarnessSessionAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessDiff;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessUsage;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Jobs\LaunchTaskSessionJob;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
@@ -100,6 +102,23 @@ class CodingRetryTest extends TestCase
         $this->assertSame(TaskStatusEnum::BLOCKED->value, $child->refresh()->status);
         $this->assertSame(TaskStatusEnum::IN_PROGRESS->value, $parent->refresh()->status);
         Bus::assertDispatchedTimes(ResumeParentTaskJob::class, 1);
+    }
+
+    public function test_an_empty_run_whose_command_was_refused_says_so(): void
+    {
+        [, $child, $session] = $this->delegatedCodingJob(branch: null);
+
+        new FinalizeHarnessSessionAction(
+            $session,
+            new HarnessTick(HarnessStatusEnum::COMPLETED, new HarnessUsage(), refusedCommands: ['sw_vers']),
+            diff: new HarnessDiff(),
+        )->execute();
+
+        $reason = (string) $session->refresh()->error_message;
+        $this->assertStringContainsString('`sw_vers`', $reason);
+        $this->assertStringNotContainsString('prose', $reason);
+        $this->assertSame(1, AgentTaskSession::query()->forTask($child->getId())->count(), 'a retry would be refused too');
+        $this->assertSame(TaskStatusEnum::BLOCKED->value, $child->refresh()->status);
     }
 
     public function test_a_runtime_that_never_spoke_is_retried_but_one_that_worked_is_not(): void

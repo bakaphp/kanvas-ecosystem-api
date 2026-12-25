@@ -12,6 +12,7 @@ use Kanvas\Connectors\ClaudeAgent\AgentTypes\ClaudeAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\KanvasGenericNeuronAgent;
 use Kanvas\Intelligence\Agents\Neuron\SystemUserAgent;
+use Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem\CommentOnNervousSystemPlanTool;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
@@ -70,6 +71,29 @@ final class PlanBoardCommentWakeTest extends TestCase
         $this->comment($plan, 'Recording that the import finished.', $this->someoneElse());
 
         Bus::assertNotDispatched(WakeAgentForPlanJob::class);
+    }
+
+    public function testAnAgentIsToldWhenItsCommentReachedNobodyAndHowToReachThem(): void
+    {
+        Bus::fake();
+
+        [$plan, $worker] = $this->plannedBoard();
+        $worker->user_id = $this->someoneElse()->getId();
+        $worker->saveQuietly();
+        $handle = $this->giveHandle($worker->refresh()->user);
+        $comment = new CommentOnNervousSystemPlanTool()->withContext(
+            $this->app(),
+            $this->human()->getCurrentCompany(),
+            $this->human(),
+        );
+
+        $note = $comment($plan->getId(), 'Any update on the crawl?');
+        $asked = $comment($plan->getId(), '@' . $handle . ' any update on the crawl?');
+
+        $this->assertStringContainsString('NOT notified', (string) ($note['note'] ?? ''));
+        $this->assertStringContainsString('@' . $handle, (string) $note['note']);
+        $this->assertTrue($asked['posted']);
+        $this->assertArrayNotHasKey('note', $asked);
     }
 
     /** The assignee talking on its own board must not wake itself — that is an unbounded loop. */
