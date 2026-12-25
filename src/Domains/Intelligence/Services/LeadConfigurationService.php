@@ -74,10 +74,10 @@ class LeadConfigurationService
     /**
      * A schedule that cannot be read (a bad timezone) counts as open.
      */
-    public function isWithinWorkingHours(Lead $lead): bool
+    public function isWithinWorkingHours(Lead $lead, ?Carbon $at = null): bool
     {
         try {
-            return $lead->company->isWithinWorkingHours(now());
+            return $lead->company->isWithinWorkingHours($at ?? now());
         } catch (InvalidArgumentException) {
             return true;
         }

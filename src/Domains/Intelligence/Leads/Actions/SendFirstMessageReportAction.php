@@ -99,10 +99,15 @@ final class SendFirstMessageReportAction
                 'days' => $report->days,
                 'sent' => $report->totalSent(),
                 'not_sent' => $rows->count(),
+                'to_review' => $report->totalToReview(),
                 'reasons' => $rows
                     ->countBy(fn (UnsentFirstMessage $row): string => $row->reason)
                     ->sortDesc()
-                    ->map(fn (int $count, string $reason): array => ['reason' => $reason, 'count' => $count])
+                    ->map(fn (int $count, string $reason): array => [
+                        'reason' => $reason,
+                        'count' => $count,
+                        'needs_review' => $rows->firstWhere('reason', $reason)->needsReview,
+                    ])
                     ->values()
                     ->all(),
                 'dealers' => $company === null ? $report->byDealer() : [],
