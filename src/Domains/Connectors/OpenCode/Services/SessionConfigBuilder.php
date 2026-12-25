@@ -9,6 +9,7 @@ use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\DataTransferObject\CodingRepository;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
+use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 
@@ -40,7 +41,7 @@ class SessionConfigBuilder
      *
      * @var array<string, string>
      */
-    private const array DEFAULT_BASH_RULES = [
+    public const array DEFAULT_BASH_RULES = [
         '*' => 'deny',
         'git *' => 'allow',
         'ls *' => 'allow',
@@ -117,6 +118,11 @@ class SessionConfigBuilder
     public function toJson(): string
     {
         return (string) json_encode($this->toArray(), JSON_UNESCAPED_SLASHES);
+    }
+
+    public function shellRules(): ShellRules
+    {
+        return new ShellRules($this->permissions()['bash']);
     }
 
     /**

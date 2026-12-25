@@ -123,6 +123,30 @@ class CodingRetryTest extends TestCase
         $this->assertSame(TaskStatusEnum::BLOCKED->value, $child->refresh()->status);
     }
 
+    public function test_a_run_refused_for_one_command_in_a_line_is_retried_and_told_what_it_may_run(): void
+    {
+        [, $child, $session] = $this->delegatedCodingJob(branch: null);
+
+        new FinalizeHarnessSessionAction(
+            $session,
+            new HarnessTick(
+                HarnessStatusEnum::COMPLETED,
+                new HarnessUsage(),
+                refusedCommands: ['sw_vers'],
+                runnableCommands: ['hostname']
+            ),
+            diff: new HarnessDiff(),
+        )->execute();
+
+        $this->assertStringContainsString('It may run `hostname`', (string) $session->refresh()->error_message);
+        $this->assertSame(2, AgentTaskSession::query()->forTask($child->getId())->count());
+        Bus::assertDispatched(
+            LaunchTaskSessionJob::class,
+            fn (LaunchTaskSessionJob $job): bool => str_contains($job->brief, (string) $child->description)
+                && str_contains($job->brief, 'It may run `hostname`')
+        );
+    }
+
     /** The diff could not be read when the run ended, so it is judged later, with no tick to read. */
     public function test_a_refused_command_is_still_known_when_the_diff_is_read_later(): void
     {
@@ -130,20 +154,27 @@ class CodingRetryTest extends TestCase
 
         new FinalizeHarnessSessionAction(
             $session,
-            new HarnessTick(HarnessStatusEnum::COMPLETED, new HarnessUsage(), refusedCommands: ['sw_vers']),
+            new HarnessTick(
+                HarnessStatusEnum::COMPLETED,
+                new HarnessUsage(),
+                refusedCommands: ['sw_vers'],
+                runnableCommands: ['hostname']
+            ),
         )->execute();
 
         $parked = Bus::dispatched(VerifyHarnessDiffJob::class)->first();
         $this->assertInstanceOf(VerifyHarnessDiffJob::class, $parked);
+        $this->assertSame(['hostname'], $parked->runnableCommands);
 
         new FinalizeHarnessSessionAction(
             $session->refresh(),
             diff: new HarnessDiff(),
             refusedCommands: $parked->refusedCommands,
+            runnableCommands: $parked->runnableCommands,
         )->execute();
 
         $this->assertStringContainsString('`sw_vers`', (string) $session->refresh()->error_message);
-        $this->assertSame(1, AgentTaskSession::query()->forTask($child->getId())->count());
+        $this->assertSame(2, AgentTaskSession::query()->forTask($child->getId())->count());
     }
 
     public function test_a_secret_at_the_cut_of_a_refused_command_is_masked_whole(): void

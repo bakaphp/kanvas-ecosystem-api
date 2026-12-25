@@ -20,6 +20,7 @@ use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
 use Kanvas\Connectors\OpenCode\SshClient;
+use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
@@ -231,9 +232,12 @@ class ProvisionCodingSessionAction
             planOnly: $this->session->isPlanOnly(),
             recipe: $recipe,
             setup: $this->session->isSetup(),
-        )->toJson();
+        );
 
-        $client->writeFile($workspace . '/opencode.json', $config);
+        $client->writeFile($workspace . '/opencode.json', $config->toJson());
+
+        $shellRules = $config->shellRules();
+        $shellRules->rememberFor($this->session);
 
         $this->writeKanvasContext(
             client: $client,
@@ -241,6 +245,7 @@ class ProvisionCodingSessionAction
             hostTools: $hostTools,
             browser: $browser,
             recipe: $recipe,
+            shellRules: $shellRules,
         );
         $this->writeAttachments($client, $workspace);
 
@@ -372,6 +377,7 @@ class ProvisionCodingSessionAction
         array $hostTools,
         ?AgentBrowser $browser,
         CodingRecipe $recipe,
+        ShellRules $shellRules,
     ): void {
         $agent = $this->session->agent;
 
@@ -391,6 +397,7 @@ class ProvisionCodingSessionAction
             composeProject: $this->repository !== null && $this->session->agent !== null
                 ? CodingRecipe::composeProject($this->session->agent->getId(), (string) $this->session->repo_slug)
                 : null,
+            shellRules: $shellRules,
         );
 
         $client->exec('mkdir -p ' . escapeshellarg($workspace . '/.kanvas'), 30);

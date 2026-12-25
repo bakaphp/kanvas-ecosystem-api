@@ -68,6 +68,10 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
 - **A blocked task leaves its plan open too.** When every step left on an open plan is blocked,
   `ReportStuckPlanJob` wakes the agent that asked for the work a minute later, if it is still stuck. A plan
   its worker blocks itself is not reported twice.
+- **The runtime refuses a joined shell line whole**, and says only "Permission denied: shell". So `agent.md`
+  lists the commands the session may run (`ShellRules`), and the harness takes a refused line apart: the tick's
+  `refusedCommands` are what was not allowed, `runnableCommands` what was refused only for sharing the line. An
+  empty run with any of the second kind is retried once, told which.
 - **An Engineer tries a `Repo:` task before calling it blocked** (`CodingTaskAttempt`). A block with no
   coding job, and no refused dispatch (`coding.job.refused`), since the task was handed over is refused by
   `update_nervous_system_task_status`, and `RunTaskWorkerJob` asks the worker once more. Setting the task

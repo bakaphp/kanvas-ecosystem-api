@@ -20,6 +20,8 @@ class RetryHarnessSessionAction
 
     public function __construct(
         private readonly AgentTaskSession $failed,
+        /** What the new run has to know about the first one, which it cannot see. */
+        private readonly ?string $note = null,
     ) {
     }
 
@@ -37,7 +39,8 @@ class RetryHarnessSessionAction
 
         new DispatchHarnessTaskAction(
             agent: $agent,
-            task: (string) $task->description,
+            task: (string) $task->description
+                . ($this->note !== null ? "\n\nA first run of this task did nothing: " . $this->note : ''),
             repoSlug: $this->failed->repo_slug,
             requestedBy: $this->failed->user,
             harness: $this->failed->harnessName(),
