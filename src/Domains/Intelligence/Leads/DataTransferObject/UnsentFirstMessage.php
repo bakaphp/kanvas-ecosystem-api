@@ -17,6 +17,8 @@ final readonly class UnsentFirstMessage
      * @param string $email whether there is an address to write to: `yes`, `no`, `opted out`
      * @param string $cell same, for a cell phone
      * @param bool $declined the agent read the lead and chose not to write
+     * @param string $aiMode the AI mode at the hour the lead came in
+     * @param bool $needsReview the system is why it was not sent, not the dealer's setup or a person
      * @param bool $configured the dealer sends first messages at all
      */
     public function __construct(
@@ -31,7 +33,9 @@ final readonly class UnsentFirstMessage
         public string $salesperson,
         public string $followUp,
         public ?Carbon $crmCreatedAt,
+        public string $aiMode,
         public bool $declined,
+        public bool $needsReview,
         public bool $configured,
     ) {
     }
@@ -76,7 +80,9 @@ final readonly class UnsentFirstMessage
             'channel' => $this->channel,
             'salesperson' => $this->salesperson,
             'follow_up' => $this->followUp,
+            'ai_mode' => $this->aiMode,
             'reason' => $this->reason,
+            'needs_review' => $this->needsReview,
         ];
     }
 
