@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Kanvas\Guild\Customers\Services;
 
 use Baka\Contracts\CompanyInterface;
-use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Guild\Customers\DataTransferObject\PeopleAiState;
@@ -14,7 +13,7 @@ use Kanvas\Guild\Customers\Models\People;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Repositories\LeadsRepository;
-use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
+use Kanvas\Guild\Leads\Support\SalesManagers;
 use Kanvas\Intelligence\Enums\ConfigurationEnum as IntelligenceConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
@@ -36,15 +35,6 @@ final class PeopleAiStateService
     public const string CLOSED_DEFAULTS = 'guild_ai_state_closed_defaults';
     public const string NO_LEAD_DEFAULTS = 'guild_ai_state_no_lead_defaults';
 
-    /**
-     * Besides admins, the customer's creator and the owners of their leads.
-     */
-    private const array EDITOR_ROLES = [
-        RolesEnums::MANAGER->value,
-        RolesEnums::MANAGER_SINGULAR->value,
-        NotifyLeadStakeholdersService::MANAGER_ROLE,
-    ];
-
     public function isEnabled(Apps $app, CompanyInterface $company): bool
     {
         return $app->getBool(self::FLAG) || $company->getBool(self::FLAG);
@@ -52,8 +42,7 @@ final class PeopleAiStateService
 
     public function canEdit(Users $user, People $people): bool
     {
-        return $user->isAdmin()
-            || $user->isAn(...self::EDITOR_ROLES)
+        return SalesManagers::includes($user)
             || (int) $people->users_id === $user->getId()
             || LeadsRepository::getPeopleOwnLeads($people)->where('leads_owner_id', $user->getId())->exists();
     }

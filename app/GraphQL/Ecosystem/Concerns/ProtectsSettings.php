@@ -7,6 +7,7 @@ namespace App\GraphQL\Ecosystem\Concerns;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Approvals\Services\CompanyAuthorityService;
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Users\Models\Users;
 
@@ -24,8 +25,18 @@ trait ProtectsSettings
             CompanyAuthorityService::assertOwnerOrAdmin($entity, $user, 'change its settings');
         }
 
-        if ($entity instanceof Users && $entity->getId() !== $user->getId() && ! $user->isAdmin()) {
+        if (! $entity instanceof Users || $entity->getId() === $user->getId()) {
+            return;
+        }
+
+        if (! $user->isAdmin()) {
             throw new AuthorizationException('Only an admin can change the settings of another user.');
+        }
+
+        $app = app(Apps::class);
+
+        if ($entity->isOwnerOf($app) && ! $user->isOwnerOf($app)) {
+            throw new AuthorizationException('Only an owner of this app can change the settings of an owner.');
         }
     }
 }

@@ -1,0 +1,315 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Intelligence\Leads;
+
+use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Queue;
+use Kanvas\Companies\Models\Companies;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Leads\Actions\SendFirstMessageReportAction;
+use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
+use Kanvas\Intelligence\Leads\Jobs\SendFirstMessageJob;
+use Kanvas\Intelligence\Leads\Services\UnsentFirstMessageService;
+use Kanvas\Notifications\Templates\Blank;
+use Kanvas\Templates\Support\TemplateSandbox;
+use Override;
+use PHPUnit\Framework\Attributes\Group;
+use Tests\Concerns\SeedsUnsentFirstMessages;
+use Tests\TestCase;
+
+final class FirstMessageCommandsTest extends TestCase
+{
+    use DatabaseTransactions;
+    use SeedsUnsentFirstMessages;
+
+    protected $connectionsToTransact = [null, 'crm', 'social', 'intelligence', 'workflow', 'ecosystem'];
+
+    #[Override]
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedFirstMessageDealer();
+        Notification::fake();
+        Queue::fake([SendFirstMessageJob::class]);
+    }
+
+    public function testTheReportEmailsNobodyUnlessAsked(): void
+    {
+        $this->firstMessageAgent();
+        $lead = $this->unsentLead();
+        $this->recipients(['--add' => ['saved@example.com']]);
+
+        $output = $this->reportCommand();
+
+        $this->assertStringContainsString((string) $lead->getId(), $output);
+        $this->assertStringContainsString('NOT sent: 1', $output);
+        $this->assertSame([], $this->emailed());
+    }
+
+    public function testEmailAloneGoesToTheSavedRecipients(): void
+    {
+        $this->firstMessageAgent();
+        $this->unsentLead();
+        $this->recipients(['--add' => ['saved@example.com']]);
+
+        $this->reportCommand(['--email' => null]);
+
+        $this->assertSame(['saved@example.com'], $this->emailed());
+    }
+
+    public function testTypedAddressesReplaceTheSavedOnesAndAreNotKept(): void
+    {
+        $this->firstMessageAgent();
+        $this->unsentLead();
+        $this->recipients(['--add' => ['saved@example.com']]);
+
+        $this->reportCommand(['--email' => 'one@example.com, two@example.com,not-an-email']);
+
+        $this->assertSame(['one@example.com', 'two@example.com'], $this->emailed());
+        $this->assertSame(['saved@example.com'], $this->savedRecipients());
+    }
+
+    public function testRecipientsAreAddedOnceAndRemoved(): void
+    {
+        $this->recipients(['--add' => ['One@example.com', 'two@example.com']]);
+        $this->recipients(['--add' => ['one@example.com'], '--remove' => ['TWO@example.com']]);
+        $this->assertSame(['one@example.com'], $this->savedRecipients());
+
+        $this->assertSame(1, $this->recipients(['--add' => ['nope']]));
+        $this->assertSame(['one@example.com'], $this->savedRecipients());
+    }
+
+    public function testADealersRecipientGetsOnlyTheirDealer(): void
+    {
+        $this->firstMessageAgent();
+        $other = $this->newDealer();
+        $this->firstMessageAgent(dealer: $other);
+        $mine = $this->unsentLead();
+        $this->unsentLead(dealer: $other);
+        $this->recipients(['--add' => ['dealer@example.com']]);
+
+        $sent = new SendFirstMessageReportAction($this->kanvasApp, $this->reportOf($this->dealer, $other))->execute();
+
+        $this->assertContains('dealer@example.com', $sent);
+        $data = $this->emailData('dealer@example.com');
+        $this->assertSame([$mine->getId()], array_column($data['leads'], 'lead_id'));
+        $this->assertSame([], $data['dealers']);
+
+        $html = TemplateSandbox::renderHtml(
+            file_get_contents(resource_path('views/emails/firstMessageReport.twig')),
+            $data
+        );
+        $this->assertStringContainsString((string) $mine->getId(), $html);
+        $this->assertStringContainsString(e($data['reasons'][0]['reason']), $html);
+    }
+
+    #[Group('serial')]
+    public function testAnAppRecipientGetsEveryDealerInOneEmail(): void
+    {
+        $this->firstMessageAgent();
+        $other = $this->newDealer();
+        $this->firstMessageAgent(dealer: $other);
+        $leads = [$this->unsentLead()->getId(), $this->unsentLead(dealer: $other)->getId()];
+        $this->recipients(['--add' => ['boss@example.com']]);
+        $key = ConfigurationEnum::FIRST_MESSAGE_REPORT_RECIPIENTS->value;
+
+        try {
+            $this->kanvasApp->set($key, ['boss@example.com']);
+            new SendFirstMessageReportAction($this->kanvasApp, $this->reportOf($this->dealer, $other))->execute();
+        } finally {
+            $this->kanvasApp->del($key);
+        }
+
+        $this->assertSame(['boss@example.com'], $this->emailed(), 'on both lists, still one email');
+        $data = $this->emailData('boss@example.com');
+        $this->assertEqualsCanonicalizing($leads, array_column($data['leads'], 'lead_id'));
+        $this->assertCount(2, $data['dealers']);
+    }
+
+    public function testSomeoneOnTwoDealersListsGetsBothDealers(): void
+    {
+        $this->firstMessageAgent();
+        $other = $this->newDealer();
+        $this->firstMessageAgent(dealer: $other);
+        $this->unsentLead();
+        $this->unsentLead(dealer: $other);
+        $key = ConfigurationEnum::FIRST_MESSAGE_REPORT_RECIPIENTS->value;
+        $this->dealer->set($key, ['group@example.com']);
+        $other->set($key, ['group@example.com']);
+
+        $sent = new SendFirstMessageReportAction(
+            $this->kanvasApp,
+            $this->reportOf($this->dealer, $other)
+        )->execute();
+
+        $this->assertSame(['group@example.com', 'group@example.com'], $this->emailed());
+        $this->assertSame(['group@example.com'], $sent);
+    }
+
+    public function testTheSendCommandSendsNothingWithoutSend(): void
+    {
+        $this->firstMessageAgent();
+        $lead = $this->unsentLead();
+
+        $output = $this->sendCommand(['--lead_ids' => (string) $lead->getId()]);
+
+        $this->assertStringContainsString('would send', $output);
+        Queue::assertNotPushed(SendFirstMessageJob::class);
+    }
+
+    public function testTheSendCommandQueuesTheGivenLeadsThatCanGetOne(): void
+    {
+        $this->firstMessageAgent();
+        $lead = $this->unsentLead();
+        $sold = $this->unsentLead(status: 'Sold');
+        $elsewhere = $this->unsentLead(dealer: $this->newDealer());
+
+        $output = $this->sendCommand([
+            '--lead_ids' => implode(',', [$lead->getId(), $sold->getId(), $elsewhere->getId()]),
+            '--send' => true,
+        ]);
+
+        $this->assertStringContainsString('Not found: ' . $elsewhere->getId(), $output);
+        $this->assertQueued([$lead->getId()]);
+    }
+
+    public function testAllLeavesOldLeadsOutAndRespectsTheLimit(): void
+    {
+        $this->firstMessageAgent();
+        $this->unsentLead(crmCreatedAt: now()->subDays(9));
+        $first = $this->unsentLead();
+        $this->unsentLead();
+
+        $this->sendCommand(['--all' => true, '--limit' => 1, '--send' => true]);
+
+        $this->assertQueued([$first->getId()]);
+    }
+
+    public function testTheSendCommandNeedsToKnowWhichLeads(): void
+    {
+        $this->assertSame(1, Artisan::call('kanvas:intelligence:send-first-message', [
+            'app_id' => $this->kanvasApp->getId(),
+        ]));
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function recipients(array $options): int
+    {
+        return Artisan::call('kanvas:intelligence:first-message-report-recipients', [
+            'app_id' => $this->kanvasApp->getId(),
+            '--company_id' => $this->dealer->getId(),
+            ...$options,
+        ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function savedRecipients(): array
+    {
+        return $this->dealer->get(ConfigurationEnum::FIRST_MESSAGE_REPORT_RECIPIENTS->value);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function reportCommand(array $options = []): string
+    {
+        $this->assertSame(0, Artisan::call('kanvas:intelligence:first-message-report', [
+            'app_id' => $this->kanvasApp->getId(),
+            '--company_id' => $this->dealer->getId(),
+            ...$options,
+        ]));
+
+        return Artisan::output();
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function sendCommand(array $options): string
+    {
+        $this->assertSame(0, Artisan::call('kanvas:intelligence:send-first-message', [
+            'app_id' => $this->kanvasApp->getId(),
+            '--company_id' => $this->dealer->getId(),
+            ...$options,
+        ]));
+
+        return Artisan::output();
+    }
+
+    /**
+     * Both dealers in one report, as a run for the whole app has them.
+     */
+    private function reportOf(Companies ...$dealers): UnsentFirstMessageReport
+    {
+        $service = new UnsentFirstMessageService($this->kanvasApp);
+
+        return new UnsentFirstMessageReport(
+            days: 1,
+            unsent: collect($dealers)->flatMap(
+                fn (Companies $dealer) => $service->report(1, $dealer)->unsent
+            ),
+            sent: [],
+            notActive: [],
+        );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function emailed(): array
+    {
+        $emails = [];
+        Notification::assertSentOnDemandTimes(Blank::class, count($this->sentBlanks()));
+        foreach ($this->sentBlanks() as $sent) {
+            $emails[] = $sent['notifiable']->routes['mail'];
+        }
+
+        return $emails;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function emailData(string $email): array
+    {
+        foreach ($this->sentBlanks() as $sent) {
+            if ($sent['notifiable']->routes['mail'] === $email) {
+                return $sent['notification']->getData();
+            }
+        }
+
+        $this->fail('Nothing was emailed to ' . $email);
+    }
+
+    /**
+     * @return list<array{notification: Blank, notifiable: AnonymousNotifiable}>
+     */
+    private function sentBlanks(): array
+    {
+        $sent = Notification::sentNotifications()[AnonymousNotifiable::class] ?? [];
+
+        return collect($sent)->flatMap(fn (array $byClass): array => $byClass[Blank::class] ?? [])->values()->all();
+    }
+
+    /**
+     * @param list<int> $leadIds
+     */
+    private function assertQueued(array $leadIds): void
+    {
+        $this->assertSame(
+            $leadIds,
+            Queue::pushed(SendFirstMessageJob::class)
+                ->map(fn (SendFirstMessageJob $job): int => $job->lead->getId())
+                ->all()
+        );
+    }
+}

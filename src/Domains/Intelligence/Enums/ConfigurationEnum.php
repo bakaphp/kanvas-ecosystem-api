@@ -51,6 +51,8 @@ enum ConfigurationEnum: string
     case LAST_MESSAGE = 'last_message';
     case MUTE_AI_AGENT = 'ai_control';
     case AI_AGENT_USER_ID = 'ai-agent-user-id';
+    /** App or company setting: who gets the email listing leads with no first message. */
+    case FIRST_MESSAGE_REPORT_RECIPIENTS = 'first_message_report_recipients';
     case FIRST_MESSAGE_ONLY_DURING_BUSINESS_HOURS = 'ai_agent_first_message_only_during_business_hours';
     case FIRST_MESSAGE_ONLY_DURING_OFF_BUSINESS_HOURS = 'ai_agent_first_message_only_during_off_business_hours';
     case AI_ENGAGEMENT_MESSAGE_ONLY_ONE_NOTIFICATION = 'ai_engagement_message_only_one_notification';

@@ -55,6 +55,7 @@ class SalesAssistReachOutDeliveryPolicyTest extends TestCase
         ]);
         $company->shouldReceive('get')->with('working_days')->andReturn(['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday']);
         $company->shouldReceive('get')->with('working_holiday_days')->andReturn([]);
+        $company->shouldReceive('get')->with('special_days')->andReturn([]);
         $company->shouldReceive('get')->with('support_mode_hold_after_hours', false)->andReturn($holdsAfterHours);
         $lead = Mockery::mock(Lead::class)->makePartial();
         $lead->setRelation('company', $company);
