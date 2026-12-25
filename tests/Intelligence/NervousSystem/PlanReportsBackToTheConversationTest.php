@@ -697,7 +697,7 @@ final class PlanReportsBackToTheConversationTest extends TestCase
 
             public function ask(AgentTaskSession $session, HarnessPermissionRequest $permission): void
             {
-                $this->postPermissionRequest($session, $permission);
+                $this->postPermissionRequests($session, [$permission]);
             }
         };
         $poster->ask($runSession, new HarnessPermissionRequest('per_1', 'webfetch', ['https://example.com/a.php']));

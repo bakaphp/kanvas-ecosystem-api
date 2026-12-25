@@ -52,7 +52,8 @@ class ConfigureCodingMachineAction
         $runtime = $this->runtime ?? $this->machine->runtimeMode();
         $this->machine->runtime = $runtime->value;
 
-        if ($runtime === MachineRuntimeEnum::CONTAINER) {
+        // A runner machine is reached through its agent whatever runs opencode on it.
+        if ($runtime === MachineRuntimeEnum::CONTAINER && $this->machine->networkMode() !== MachineNetworkModeEnum::RUNNER) {
             $network = Str::trimToNull($this->dockerNetwork);
             $this->machine->network_mode = $network !== null
                 ? MachineNetworkModeEnum::SHARED_NETWORK->value

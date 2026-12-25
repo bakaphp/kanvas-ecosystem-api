@@ -28,6 +28,7 @@ use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Orders\Activities\NotifyDeliveryOrderStatusActivity;
 use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
+use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
 use Kanvas\Souk\Orders\Notifications\OrderNotification;
 use Kanvas\Souk\Shipping\Enums\ConfigurationEnum as ShippingConfigurationEnum;
 use Kanvas\Workflow\Enums\StatusEnum;
@@ -107,6 +108,28 @@ final class CreateDhlShipmentTest extends TestCase
             && $request['outputImageProperties']['imageOptions'][0]['templateName'] === ConfigurationEnum::DEFAULT_LABEL_TEMPLATE);
     }
 
+    public function testAFreeShippingOrderIsBookedWithTheQuotedProductCode(): void
+    {
+        $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
+        $this->fakeDhlDocuments();
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch', [
+            'metadata' => [
+                'shipping' => $this->dhlShippingMetadata() + [
+                    'free_shipping_reason' => 'threshold',
+                    'carrier_amount' => 842.5,
+                ],
+            ],
+            'shipping_price_net_amount' => 0,
+        ]);
+
+        $result = new CreateDhlShipmentAction($order)->execute();
+
+        $this->assertSame('success', $result['status']);
+        Http::assertSent(fn (Request $request): bool => $request->url() === self::DHL_HOST . '/shipments'
+            && $request['productCode'] === 'N'
+            && $request['valueAddedServices'] === [['serviceCode' => 'SD']]);
+    }
+
     public function testADocumentThatCannotBeStoredStillDispatchesTheOrder(): void
     {
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
@@ -172,6 +195,61 @@ final class CreateDhlShipmentTest extends TestCase
             OrderNotification::class,
             fn (OrderNotification $notification): bool => $notification->getTemplateName() === CreateDhlShipmentActivity::OWNER_FAILURE_TEMPLATE
         );
+    }
+
+    public function testARejectedBookingRevertsTheOrderToItsPreviousStatusWithoutNotifyingTheCustomer(): void
+    {
+        $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response([
+            'detail' => 'Multiple problems found, see Additional Details',
+            'additionalDetails' => ['202401: No billing address found'],
+        ], 422)]);
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
+
+        $result = $this->runBooking($order, 'ready-for-dispatch');
+
+        $this->assertSame('confirmed', $this->statusSlugOf($order));
+        $this->assertSame('confirmed', $result['reverted_to'] ?? json_encode($result));
+        $this->assertStringContainsString('202401', $result['message']);
+        $this->assertNull($order->get(CustomFieldEnum::BOOKING_STATE->value));
+        $this->assertSame(
+            'Order status reverted from ready-for-dispatch to confirmed',
+            OrderTransitionHistory::where('order_id', $order->getId())->where('is_current', true)->value('description')
+        );
+        Notification::assertSentOnDemandTimes(OrderNotification::class, 1);
+        Notification::assertSentOnDemand(
+            OrderNotification::class,
+            fn (OrderNotification $notification): bool => $notification->getTemplateName() === CreateDhlShipmentActivity::OWNER_FAILURE_TEMPLATE
+        );
+    }
+
+    public function testARevertedOrderIsBookedWhenItReachesReadyForDispatchAgain(): void
+    {
+        $this->fakeDhlDocuments();
+        $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::sequence()
+            ->push(['detail' => 'Booking Pickup Failed'], 422)
+            ->push($this->dhlShipmentResponse(), 201)]);
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
+
+        $this->runBooking($order, 'ready-for-dispatch');
+        $order->refresh()->transitionToStatus($this->company->user, 'ready-for-dispatch');
+        $retry = $this->runBooking($order->refresh(), 'ready-for-dispatch');
+
+        $this->assertSame('success', $retry['status'] ?? json_encode($retry));
+        $this->assertSame('dispatched', $this->statusSlugOf($order));
+    }
+
+    public function testABookingThatMayExistAtDhlKeepsTheOrderInReadyForDispatch(): void
+    {
+        $this->fakeDhl();
+        $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
+        $order->set(CustomFieldEnum::BOOKING_STATE->value, BookingStateEnum::PENDING->value);
+
+        $result = $this->runBooking($order, 'ready-for-dispatch');
+
+        $this->assertArrayHasKey('reverted_to', $result);
+        $this->assertNull($result['reverted_to']);
+        $this->assertSame('ready-for-dispatch', $this->statusSlugOf($order));
+        Http::assertNothingSent();
     }
 
     public function testASecondRunDoesNotBookAgain(): void
@@ -281,8 +359,10 @@ final class CreateDhlShipmentTest extends TestCase
     }
 
     #[DataProvider('plannedShippingTimes')]
-    public function testThePlannedShippingTimeIsLocalAndNeverAfterThePickupCloses(string $nowUtc, string $expected): void
-    {
+    public function testThePlannedShippingTimeIsLocalAndNeverAfterThePickupCloses(
+        string $nowUtc,
+        string $expected
+    ): void {
         Carbon::setTestNow(Carbon::parse($nowUtc, 'UTC'));
         $this->company->timezone = '';
         $this->company->saveQuietly();
@@ -527,8 +607,12 @@ final class CreateDhlShipmentTest extends TestCase
         return $order;
     }
 
-    private function orderLine(string $name, float $price, int $quantity, Variants $variant): OrderItem
-    {
+    private function orderLine(
+        string $name,
+        float $price,
+        int $quantity,
+        Variants $variant
+    ): OrderItem {
         $item = new OrderItem();
         $item->forceFill(['product_name' => $name, 'quantity' => $quantity, 'unit_price_net_amount' => $price]);
         $item->setRelation('variant', $variant);

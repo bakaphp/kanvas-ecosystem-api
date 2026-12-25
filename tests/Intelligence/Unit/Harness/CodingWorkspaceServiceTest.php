@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Unit\Harness;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Connectors\OpenCode\Services\CodingWorkspaceService;
+use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Mockery;
 use Tests\TestCase;
 
@@ -18,26 +19,44 @@ class CodingWorkspaceServiceTest extends TestCase
 {
     public function testTheDefaultRootIsUsedWhenNothingIsConfigured(): void
     {
-        $this->assertSame('/srv/kanvas', CodingWorkspaceService::rootFor($this->app(null)));
+        $this->assertSame('/srv/kanvas', CodingWorkspaceService::rootFor($this->machine(appRoot: null)));
     }
 
     public function testABlankSettingIsTheDefault(): void
     {
-        $this->assertSame('/srv/kanvas', CodingWorkspaceService::rootFor($this->app('   ')));
+        $this->assertSame('/srv/kanvas', CodingWorkspaceService::rootFor($this->machine(appRoot: '   ')));
     }
 
     public function testATrailingSlashIsDropped(): void
     {
-        $this->assertSame('/Users/kanvasrun/srv', CodingWorkspaceService::rootFor($this->app('/Users/kanvasrun/srv/')));
+        $this->assertSame('/Users/kanvasrun/srv', CodingWorkspaceService::rootFor($this->machine(appRoot: '/Users/kanvasrun/srv/')));
     }
 
-    private function app(?string $root): Apps
+    public function testTheMachinesOwnFolderWinsOverTheAppSetting(): void
+    {
+        $machine = $this->machine(appRoot: '/srv/kanvas', machineRoot: '/Users/max/.kanvas/');
+
+        $this->assertSame('/Users/max/.kanvas', CodingWorkspaceService::rootFor($machine));
+    }
+
+    public function testABlankMachineFolderFallsBackToTheAppSetting(): void
+    {
+        $machine = $this->machine(appRoot: '/Users/kanvasrun/srv', machineRoot: ' ');
+
+        $this->assertSame('/Users/kanvasrun/srv', CodingWorkspaceService::rootFor($machine));
+    }
+
+    private function machine(?string $appRoot, ?string $machineRoot = null): AgentMachine
     {
         $app = Mockery::mock(Apps::class)->makePartial();
         $app->shouldReceive('get')
             ->with(ConfigurationEnum::WORKSPACE_ROOT->value)
-            ->andReturn($root);
+            ->andReturn($appRoot);
 
-        return $app;
+        $machine = new AgentMachine();
+        $machine->workspace_root = $machineRoot;
+        $machine->setRelation('app', $app);
+
+        return $machine;
     }
 }

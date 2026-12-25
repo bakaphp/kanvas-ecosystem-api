@@ -9,10 +9,14 @@ trait HasTurnContext
     protected ?string $turnThreadId = null;
     protected ?string $turnId = null;
 
-    public function withTurn(?string $threadId, ?string $turnId): static
+    /** The person's message this turn; empty when nobody typed it, null when the surface does not say. */
+    protected ?string $personSaid = null;
+
+    public function withTurn(?string $threadId, ?string $turnId, ?string $personSaid = null): static
     {
         $this->turnThreadId = $threadId;
         $this->turnId = $turnId;
+        $this->personSaid = $personSaid;
 
         return $this;
     }

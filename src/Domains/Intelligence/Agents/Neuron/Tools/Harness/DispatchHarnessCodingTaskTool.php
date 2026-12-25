@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Neuron\Tools\Harness;
 
+use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\DispatchHarnessTaskAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Exceptions\HarnessTransportException;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\ApprovedCodingPlan;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -15,6 +17,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Harness\Concerns\ReportsInternalDisp
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\SplitsReferenceSlugs;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -99,6 +102,22 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                 required: false,
             ),
             new ToolProperty(
+                name: 'plan_only',
+                type: PropertyType::BOOLEAN,
+                description: 'True to get a PLAN first instead of changes: the coding agent reads the '
+                    . 'repository and answers with what it would change, how, which tests, risks and open '
+                    . 'questions. Nothing is edited or pushed. The plan is shown to the person, who approves '
+                    . 'it or asks for changes (send their feedback in another plan_only run).',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'approved_plan_of',
+                type: PropertyType::INTEGER,
+                description: 'The job id of a plan run whose plan a person has APPROVED. The build then '
+                    . 'starts from that plan. Refused when nobody approved it.',
+                required: false,
+            ),
+            new ToolProperty(
                 name: 'expects_changes',
                 type: PropertyType::BOOLEAN,
                 description: 'Pass false when the job is to run, build, test, screenshot or inspect and '
@@ -117,19 +136,49 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         ?string $repository = null,
         ?string $references = null,
         ?string $attachments = null,
-        ?bool $expects_changes = null
+        ?bool $expects_changes = null,
+        ?bool $plan_only = null,
+        ?int $approved_plan_of = null
     ): array {
+        $planOnly = (bool) $plan_only;
+        $expectsChanges = $expects_changes ?? true;
+
         try {
-            $record = new DispatchHarnessTaskAction(
-                agent: $this->agent,
-                task: $task,
-                repoSlug: $repository,
-                requestedBy: $this->requestedBy,
-                session: $this->session,
-                referenceSlugs: $this->splitReferenceSlugs($references),
-                attachmentIds: $this->splitAttachmentIds($attachments),
-                expectsChanges: $expects_changes ?? true,
-            )->execute();
+            $approved = $approved_plan_of !== null && ! $planOnly
+                ? ApprovedCodingPlan::forJob($this->agent, $approved_plan_of)
+                : null;
+            $repository = $approved !== null ? $approved->repository($repository) : $repository;
+        } catch (ValidationException $e) {
+            return $this->denied(
+                $e->getMessage(),
+                guidance: 'Nothing was started. Never build from a plan nobody approved, and never claim '
+                    . 'they did: the approval is read from the plan record, not from the conversation.'
+            );
+        }
+
+        // Every build, run-only included: a run-only job that does change files is pushed like any other.
+        if ($approved === null && ! $planOnly && $this->plansFirstAlways()) {
+            return $this->denied(
+                'This company builds only from a plan a person approved.',
+                guidance: 'Start with plan_only set to true, show the person the plan, and build with '
+                    . 'approved_plan_of once they approve it. Nothing was started.'
+            );
+        }
+
+        $dispatch = fn (): Task => new DispatchHarnessTaskAction(
+            agent: $this->agent,
+            task: $approved?->brief($task) ?? $task,
+            repoSlug: $repository,
+            requestedBy: $this->requestedBy,
+            session: $this->session,
+            referenceSlugs: $this->splitReferenceSlugs($references),
+            attachmentIds: $this->splitAttachmentIds($attachments),
+            expectsChanges: $expectsChanges,
+            planOnly: $planOnly,
+        )->execute();
+
+        try {
+            $record = $approved?->build($dispatch) ?? $dispatch();
         } catch (HarnessTransportException $e) {
             // A ValidationException by type, but an unreachable runtime is nothing the model can act on.
             return $this->internalFailure($e);
@@ -158,9 +207,20 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                 'job_id' => $record->getId(),
                 'session' => $session?->uuid,
             ],
-            guidance: 'The job is running in the background. Use check_self_hosted_coding_job with this '
-                . 'job_id; it advances between turns, so checking twice in one turn tells you nothing new.'
+            guidance: ($planOnly
+                ? 'The plan is being written in the background; it is posted to the person when it is ready. '
+                : 'The job is running in the background. ')
+                . 'Use check_self_hosted_coding_job with this job_id; it advances between turns, so checking '
+                . 'twice in one turn tells you nothing new.'
         );
+    }
+
+    private function plansFirstAlways(): bool
+    {
+        $setting = $this->agent->company?->get(ConfigurationEnum::PLAN_FIRST->value)
+            ?? $this->agent->app?->get(ConfigurationEnum::PLAN_FIRST->value);
+
+        return $setting === 'always';
     }
 
     /**

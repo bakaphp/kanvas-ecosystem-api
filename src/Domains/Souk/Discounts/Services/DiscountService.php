@@ -45,9 +45,7 @@ class DiscountService
         $discount = Discount::query()
             ->fromApp($this->app)
             ->fromCompany($this->company)
-            ->where('code', $code)
-            ->where('is_active', true)
-            ->where('is_deleted', false)
+            ->activeWithCode($code)
             ->first();
 
         if (! $discount) {

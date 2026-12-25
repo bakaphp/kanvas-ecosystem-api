@@ -53,6 +53,7 @@ class WorkerToolPolicy extends ScopedToolPolicy
         // Outbound. A worker that emails a customer has escaped every approval gate on the plan.
         'send_lead_email',
         'send_person_email',
+        'send_customer_po_stock_notice',
         'send_outlook_email',
         'send_lead_sms',
         'send_batch_message',

@@ -40,11 +40,15 @@ class CodingPolicy
     public const string HANDOFF_REQUEST = <<<'HANDOFF'
         The work is finished. Reply with ONLY a JSON object, no prose and no code fences:
 
-        {"done": ["what you actually changed"],
+        {"title": "the pull request title: what changed, in under 70 characters",
+         "done": ["what you actually changed"],
          "remaining": ["what is left, if anything"],
          "decisions": [{"what": "the choice you made", "why": "the reason"}],
-         "gotchas": ["things the next agent on this repository should know"]}
+         "gotchas": ["things the next agent on this repository should know"],
+         "tests": {"command": "what you ran", "passed": true, "summary": "e.g. 42 passed, or what failed"}}
 
-        Keep every entry to one short sentence. Omit an array rather than padding it.
+        Keep every entry to one short sentence. Omit an array rather than padding it. Omit "tests" when you
+        ran none. "passed" is true, false when tests ran and failed, or null when they could not run at all
+        (a missing runner, a suite that would not start). Never report a failing run as passed.
         HANDOFF;
 }

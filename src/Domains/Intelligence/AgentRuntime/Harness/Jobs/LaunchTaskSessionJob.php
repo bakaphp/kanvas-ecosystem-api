@@ -21,6 +21,7 @@ use Kanvas\Connectors\OpenCode\DataTransferObject\SessionAttachment;
 use Kanvas\Connectors\OpenCode\Services\CodingPolicy;
 use Kanvas\Connectors\OpenCode\Services\RepoAllowListService;
 use Kanvas\Connectors\OpenCode\Services\SessionAttachmentService;
+use Kanvas\Intelligence\AgentRuntime\Harness\Actions\FollowHarnessEventsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPrompt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\HarnessStatusEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\LaunchStageEnum;
@@ -120,7 +121,7 @@ class LaunchTaskSessionJob implements ShouldQueue
         $session->markLaunchStage(null);
         PollHarnessSessionJob::dispatch($this->app, $session->getId());
 
-        if ($session->isAttended()) {
+        if (! new FollowHarnessEventsAction($session)->execute() && $session->isAttended()) {
             RelayHarnessEventsJob::dispatch($this->app, $session->getId());
         }
     }
