@@ -50,6 +50,13 @@ class CloneAgentForCompanyAction
             isSubAgent: (bool) $this->source->is_sub_agent,
         );
 
-        return new CreateAgentAction($data)->execute();
+        $clone = new CreateAgentAction($data)->execute();
+
+        // Created without tools it gets its type's; a source that only had sub-agents never held those.
+        if ($tools === [] && $this->source->selectedTools()->exists()) {
+            $clone->selectedTools()->sync([]);
+        }
+
+        return $clone;
     }
 }

@@ -100,6 +100,22 @@ class SubAgentToolCompanyTest extends TestCase
         $this->assertSame([$plain->getId()], $clone->selectedTools()->pluck('nervous_system_tools.id')->all());
     }
 
+    public function testACloneOfAnAgentWithOnlySubAgentsHasNoTools(): void
+    {
+        $type = $this->makeType('neuron', SalesAgent::class);
+        $type->tools()->sync([$this->makeTool('neuron')->getId()]);
+        $source = $this->makeAgent($type, $this->company(), [$this->makeSubAgentTool($type, $this->company())]);
+
+        $clone = new CloneAgentForCompanyAction(
+            source: $source,
+            app: app(Apps::class),
+            company: $this->otherCompany(),
+            owner: auth()->user(),
+        )->execute();
+
+        $this->assertSame([], $clone->selectedTools()->pluck('nervous_system_tools.id')->all());
+    }
+
     private function company(): Companies
     {
         return auth()->user()->getCurrentCompany();
