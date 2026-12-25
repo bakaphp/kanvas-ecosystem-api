@@ -189,7 +189,8 @@ class SessionContextBuilder
             '',
             'These commands run without asking (`*` is anything): `' . implode('`, `', $allowed) . '`.',
             '',
-            '- Run one command per call. A line that joins several is refused whole when any one of them is not allowed.',
+            '- Run one command per call. A line that joins several is refused whole when any one of them is not '
+                . 'allowed.',
             '- "Permission denied: shell" is about that line only. Run the allowed commands by themselves and go on.',
             '- If the task needs a command you cannot run, do the rest and say in your report which command it was. '
                 . 'Never guess its output.',

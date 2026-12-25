@@ -144,13 +144,14 @@ class FinalizeHarnessSessionAction
         }
 
         $runnable = $this->runnableCommands();
+        $mayRun = $runnable === []
+            ? ''
+            : 'It may run `' . implode('`, `', $runnable) . '`: those were refused only for sharing a line with it, '
+                . 'and each has to be run by itself. ';
 
         return 'No file in the workspace changed, so nothing was committed or pushed. The job was not allowed to '
             . 'run: `' . implode('`, `', $refused) . '`. '
-            . ($runnable !== []
-                ? 'It may run `' . implode('`, `', $runnable) . '`: those were refused only for sharing a line with it, '
-                    . 'and each has to be run by itself. '
-                : '')
+            . $mayRun
             . 'Its other work and commands are not affected: ask for the work without the refused ones, or have an '
             . 'admin allow them.';
     }

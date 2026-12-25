@@ -4,8 +4,8 @@ declare(strict_types=1);
 
 namespace Kanvas\Connectors\OpenCode\Support;
 
+use Baka\Support\Str;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Str;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 
@@ -57,7 +57,9 @@ final readonly class ShellRules
             $pattern = (string) $pattern;
 
             // `ls *` also covers a bare `ls`.
-            if (Str::is($pattern, $command) || (str_ends_with($pattern, ' *') && $command === substr($pattern, 0, -2))) {
+            $isBareCommand = str_ends_with($pattern, ' *') && $command === substr($pattern, 0, -2);
+
+            if ($isBareCommand || Str::is($pattern, $command)) {
                 $verdict = $rule;
             }
         }
@@ -89,7 +91,9 @@ final readonly class ShellRules
         $allowed = array_values(array_filter($commands, $this->allows(...)));
         $refused = array_values(array_diff($commands, $allowed));
 
-        return $refused === [] ? ['refused' => [$line], 'allowed' => []] : ['refused' => $refused, 'allowed' => $allowed];
+        return $refused === []
+            ? ['refused' => [$line], 'allowed' => []]
+            : ['refused' => $refused, 'allowed' => $allowed];
     }
 
     private static function key(AgentTaskSession $session): string
