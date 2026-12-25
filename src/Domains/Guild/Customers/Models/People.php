@@ -448,6 +448,7 @@ class People extends BaseModel implements ExposesTemplateData
                 'address_2' => $address->address_2,
                 'address_type_id' => $typeId, // @todo move to search
                 'is_default' => (int) $address->is_default,
+                ...($address->county === null ? [] : ['county' => $address->county]),
             ]
         );
 

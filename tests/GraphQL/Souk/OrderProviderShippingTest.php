@@ -191,6 +191,15 @@ class OrderProviderShippingTest extends ShippingOrderBase
         $this->assertEquals($quotedAmount, (float) $order->shipping_price_net_amount);
     }
 
+    public function testTheCheckoutCountyIsStoredOnTheOrderAddress(): void
+    {
+        $this->addToCart()->assertSuccessful();
+
+        $order = $this->orderFromResponse($this->placeOrderFromCart(address: ['county' => 'Los Prados']));
+
+        $this->assertSame('Los Prados', $order->shippingAddress->county);
+    }
+
     public function testUnsupportedServiceFailsOrderCreation(): void
     {
         $this->addToCart()->assertSuccessful();

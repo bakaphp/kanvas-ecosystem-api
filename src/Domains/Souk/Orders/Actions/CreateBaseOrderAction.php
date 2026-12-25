@@ -90,6 +90,7 @@ class CreateBaseOrderAction
                 address: $this->shippingAddress->address,
                 address_2: $this->shippingAddress->address_2,
                 city: $this->shippingAddress->city,
+                county: Str::trimToNull($this->shippingAddress->county),
                 state: $this->shippingAddress->state,
                 country: Str::trimToNull($this->shippingAddress->country) ?? $this->countryById()?->name,
                 zip: $this->shippingAddress->zip,

@@ -13,9 +13,9 @@ use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Dhl\Actions\SyncDhlTrackingAction;
-use Kanvas\Connectors\Dhl\Enums\BookingStateEnum;
 use Kanvas\Connectors\Dhl\Enums\CustomFieldEnum;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Shipping\Booking\Enums\BookingStateEnum;
 use PHPUnit\Framework\Attributes\Group;
 use Tests\Connectors\Traits\CreatesDhlOrder;
 use Tests\TestCase;
@@ -38,7 +38,7 @@ final class SyncDhlTrackingTest extends TestCase
         $this->company = Companies::factory()->create();
         $this->configureDhl($this->company);
         $this->setUpDhlOrderStatuses();
-        $this->documents = $this->fakeDhlDocuments();
+        $this->documents = $this->fakeShipmentDocuments();
         Notification::fake();
     }
 
@@ -129,6 +129,39 @@ final class SyncDhlTrackingTest extends TestCase
         $this->assertSame(0, $first['epod_stored']);
     }
 
+    public function testAProofOfDeliveryErrorDoesNotStopThePoll(): void
+    {
+        $delivered = $this->dispatchedOrder('7171717171');
+        $inTransit = $this->dispatchedOrder('7272727272');
+        $deliveredScan = $this->dhlTrackingResponse('7171717171', [$this->dhlEvent('OK', '2026-11-11', '14:30:00')]);
+        $returnedScan = $this->dhlTrackingResponse('7272727272', [$this->dhlEvent('RT', '2026-11-11', '15:00:00')]);
+        Http::fake([
+            self::DHL_HOST . '/tracking*' => Http::response([
+                'shipments' => [...$deliveredScan['shipments'], ...$returnedScan['shipments']],
+            ]),
+            self::DHL_HOST . '/shipments/7171717171/proof-of-delivery*' => Http::response(['title' => 'Error'], 500),
+        ]);
+
+        $summary = $this->sync();
+
+        $this->assertSame(2, $summary['transitioned']);
+        $this->assertSame('delivered', $this->statusSlugOf($delivered));
+        $this->assertSame('returned', $this->statusSlugOf($inTransit));
+    }
+
+    public function testAnOrderQuotedWithAnotherCarrierIsNotPolled(): void
+    {
+        $this->dhlOrder($this->company, 'dispatched', [
+            'tracking_client_id' => 'WR000000000010',
+            'shipped_date' => now()->toDateTimeString(),
+            'metadata' => ['shipping' => [...$this->dhlShippingMetadata(), 'provider' => 'domex']],
+        ]);
+        Http::fake();
+
+        $this->assertSame(0, $this->sync()['polled']);
+        Http::assertNothingSent();
+    }
+
     public function testAnAwbDhlHasNotScannedYetDoesNotStopThePoll(): void
     {
         $booked = $this->dispatchedOrder('9090909090');
@@ -174,8 +207,12 @@ final class SyncDhlTrackingTest extends TestCase
         ]);
     }
 
-    private function fakeTracking(string $awb, array $events, ?string $secondAwb = null, array $secondEvents = []): void
-    {
+    private function fakeTracking(
+        string $awb,
+        array $events,
+        ?string $secondAwb = null,
+        array $secondEvents = []
+    ): void {
         $shipments = $this->dhlTrackingResponse($awb, $events)['shipments'];
 
         if ($secondAwb !== null) {

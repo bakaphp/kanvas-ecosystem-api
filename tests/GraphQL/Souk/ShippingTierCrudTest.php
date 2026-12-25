@@ -231,6 +231,27 @@ class ShippingTierCrudTest extends TestCase
         $this->assertSame([], $offer['destinations']);
     }
 
+    public function testACarrierWithoutPricesOnlyTakesAFixedOffer(): void
+    {
+        $tier = $this->createShippingTier($this->company);
+
+        $carrier = $this->createOffer([
+            'shipping_tier_id' => (string) $tier->getId(),
+            'services' => ['domex:7'],
+            'pricing_mode' => 'CARRIER',
+        ]);
+        $fixed = $this->graphQLData($this->createOffer([
+            'shipping_tier_id' => (string) $tier->getId(),
+            'services' => ['domex:7'],
+            'pricing_mode' => 'FIXED',
+            'prices' => [['currency' => 'DOP', 'amount' => 300]],
+            'is_default' => true,
+        ]), 'createShippingTierOffer');
+
+        $this->assertStringContainsString('use fixed pricing', (string) $carrier->json('errors.0.message'));
+        $this->assertSame(['domex:7'], $fixed['services']);
+    }
+
     public function testUpdateReplacesTheDestinationsAndPricesItIsGiven(): void
     {
         $tier = $this->createShippingTier($this->company);

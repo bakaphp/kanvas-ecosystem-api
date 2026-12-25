@@ -45,6 +45,18 @@ final class PeopleCurrentAddressTest extends TestCase
      * peoples_address.is_default defaults to 1 in the DB, so a previous-home row written
      * without the flag used to come back as the person's current address.
      */
+    public function testTheCountyIsStoredAndKeptWhenTheAddressComesBackWithoutIt(): void
+    {
+        $people = $this->makePeople();
+        $address = ['address' => 'Calle El Sol 12', 'city' => 'Santo Domingo', 'state' => 'Distrito Nacional'];
+
+        $stored = $people->addAddress(AddressData::from([...$address, 'county' => 'Los Prados']));
+        $again = $people->addAddress(AddressData::from($address));
+
+        $this->assertSame($stored->getKey(), $again->getKey());
+        $this->assertSame('Los Prados', $again->county);
+    }
+
     public function testAPreviousAddressNeverBecomesTheCurrentOne(): void
     {
         $people = $this->makePeople();

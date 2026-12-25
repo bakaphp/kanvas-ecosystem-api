@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Connectors\Dhl\Enums;
+namespace Kanvas\Souk\Shipping\Booking\Enums;
 
 enum BookingStateEnum: string
 {

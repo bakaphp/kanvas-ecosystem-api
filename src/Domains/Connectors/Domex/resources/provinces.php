@@ -1,0 +1,38 @@
+<?php
+
+declare(strict_types=1);
+
+return [
+    '1' => ['Distrito Nacional'],
+    '2' => ['La Altagracia'],
+    '3' => ['Azua'],
+    '4' => ['Bahoruco'],
+    '5' => ['Barahona'],
+    '6' => ['Dajabón'],
+    '7' => ['Duarte'],
+    '8' => ['El Seibo'],
+    '9' => ['Elías Piña'],
+    '10' => ['Espaillat'],
+    '11' => ['Hato Mayor'],
+    '12' => ['Independencia'],
+    '13' => ['La Romana'],
+    '14' => ['La Vega'],
+    '15' => ['María Trinidad Sánchez'],
+    '16' => ['Monseñor Nouel'],
+    '17' => ['Monte Cristi'],
+    '18' => ['Monte Plata'],
+    '19' => ['Pedernales'],
+    '20' => ['Peravia'],
+    '21' => ['Puerto Plata'],
+    '22' => ['Hermanas Mirabal', 'Salcedo'],
+    '23' => ['Samaná'],
+    '24' => ['San Cristóbal'],
+    '25' => ['San Juan'],
+    '26' => ['San Pedro de Macorís'],
+    '27' => ['Sánchez Ramírez'],
+    '28' => ['Santiago'],
+    '29' => ['Santiago Rodríguez'],
+    '30' => ['Valverde'],
+    '31' => ['San José de Ocoa'],
+    '32' => ['Santo Domingo'],
+];

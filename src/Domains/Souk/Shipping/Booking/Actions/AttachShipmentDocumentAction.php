@@ -2,12 +2,12 @@
 
 declare(strict_types=1);
 
-namespace Kanvas\Connectors\Dhl\Actions;
+namespace Kanvas\Souk\Shipping\Booking\Actions;
 
 use Kanvas\Filesystem\Services\FilesystemServices;
 use Kanvas\Souk\Orders\Models\Order;
 
-class AttachDhlDocumentAction
+class AttachShipmentDocumentAction
 {
     public function execute(
         Order $order,
