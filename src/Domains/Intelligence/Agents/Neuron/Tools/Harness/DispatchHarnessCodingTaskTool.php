@@ -18,6 +18,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\SplitsReferenceSlugs;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
 use Kanvas\NervousSystem\Plan\Models\Task;
+use Kanvas\NervousSystem\Plan\Support\DelegationOrigin;
 use Kanvas\Users\Models\Users;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -125,6 +126,13 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
                     . 'failure and retried. Default true.',
                 required: false,
             ),
+            new ToolProperty(
+                name: 'for_task',
+                type: PropertyType::INTEGER,
+                description: 'Only when you are working a plan with several open tasks: the id of the plan task '
+                    . 'this job is for. That task then waits for the job and you are told when it ends.',
+                required: false,
+            ),
         ];
     }
 
@@ -138,8 +146,19 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
         ?string $attachments = null,
         ?bool $expects_changes = null,
         ?bool $plan_only = null,
-        ?int $approved_plan_of = null
+        ?int $approved_plan_of = null,
+        ?int $for_task = null
     ): array {
+        // A model fills an optional id it has no value for with 0.
+        $forTask = $for_task ?: null;
+        $question = $forTask === null
+            ? DelegationOrigin::fromSession($this->session)->whichTask($this->agent)
+            : null;
+
+        if ($question !== null) {
+            return $this->failed($question, guidance: 'Nothing was started. Call this again with for_task set.');
+        }
+
         $planOnly = (bool) $plan_only;
         $expectsChanges = $expects_changes ?? true;
 
@@ -175,6 +194,7 @@ class DispatchHarnessCodingTaskTool extends Tool implements RequiresSystemAgent
             attachmentIds: $this->splitAttachmentIds($attachments),
             expectsChanges: $expectsChanges,
             planOnly: $planOnly,
+            forTaskId: $forTask,
         )->execute();
 
         try {
