@@ -164,6 +164,35 @@ final class PayWayClientTest extends TestCase
         $this->assertNotEmpty($result->message);
     }
 
+    public function testReturnCodeIsReadFromAnHttpErrorResponse(): void
+    {
+        $http = $this->buildMockClient([
+            new Response(400, [], json_encode([
+                'returnCode' => '02',
+                'message' => 'Transaccion Fallida',
+                'success' => false,
+            ])),
+        ]);
+
+        $client = new PayWayClient($this->currentApp, $this->currentCompany, $http);
+        $result = $client->traceTransaction('a1b2c3d4-e5f6-4789-8abc-def012345678');
+
+        $this->assertTrue($result->isDeclined());
+        $this->assertSame('Transaccion Fallida', $result->message);
+    }
+
+    public function testHttpErrorWithoutAReturnCodeIsANetworkFailure(): void
+    {
+        $http = $this->buildMockClient([new Response(502, [], '<html>Bad Gateway</html>')]);
+
+        $client = new PayWayClient($this->currentApp, $this->currentCompany, $http);
+        $result = $client->traceTransaction('a1b2c3d4-e5f6-4789-8abc-def012345678');
+
+        $this->assertSame('98', $result->returnCode);
+        $this->assertFalse($result->isDeclined());
+        $this->assertStringContainsString('502', $result->message);
+    }
+
     public function testGetTransactionRejectsPathTraversal(): void
     {
         $this->expectException(ValidationException::class);
