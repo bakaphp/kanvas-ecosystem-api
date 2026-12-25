@@ -161,6 +161,21 @@ class Tool extends BaseModel
             || ($this->agent !== null && (int) $this->agent->companies_id === (int) $agent->companies_id);
     }
 
+    /**
+     * The query form of isAvailableTo(), for listing and looking tools up before any agent holds them.
+     */
+    public function scopeAvailableToCompany(Builder $query, int $companyId): Builder
+    {
+        return $query->where(
+            fn (Builder $available) => $available
+                ->whereNull('agents_id')
+                ->orWhereHas(
+                    'agent',
+                    fn (Builder $agent) => $agent->where('companies_id', $companyId)
+                )
+        );
+    }
+
     public function scopeInCategory(Builder $query, mixed $category): Builder
     {
         // Accept either a category id (int / string) or a slug. Slug lookups

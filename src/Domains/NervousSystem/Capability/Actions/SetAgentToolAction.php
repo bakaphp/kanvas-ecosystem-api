@@ -47,6 +47,14 @@ class SetAgentToolAction
             ));
         }
 
+        if (! $tool->isAvailableTo($agent)) {
+            throw new ValidationException(sprintf(
+                'Tool "%s" is a sub-agent of another company, so agent "%s" cannot use it.',
+                $tool->name,
+                $agent->name,
+            ));
+        }
+
         // Refused unless the agent is positively an internal system agent — "not marked
         // customer-facing" is not good enough when the thing being handed over is a shell, source
         // access, or the staff directory.
