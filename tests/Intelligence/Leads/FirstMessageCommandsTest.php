@@ -13,6 +13,8 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Workflow\StopResponseClockActivity;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Actions\SendFirstMessageReportAction;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
@@ -23,6 +25,7 @@ use Kanvas\Intelligence\Leads\Services\UnsentFirstMessageService;
 use Kanvas\Notifications\Templates\Blank;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Support\TemplateSandbox;
+use Kanvas\Workflow\Enums\WorkflowEnum;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
 use ReflectionMethod;
@@ -30,9 +33,11 @@ use Symfony\Component\Console\Input\ArrayInput;
 use Symfony\Component\Console\Output\NullOutput;
 use Tests\Concerns\SeedsUnsentFirstMessages;
 use Tests\TestCase;
+use Tests\Workflow\Support\BuildsSyncRules;
 
 final class FirstMessageCommandsTest extends TestCase
 {
+    use BuildsSyncRules;
     use DatabaseTransactions;
     use SeedsUnsentFirstMessages;
 
@@ -94,6 +99,33 @@ final class FirstMessageCommandsTest extends TestCase
 
         $this->assertSame(['one@example.com', 'two@example.com'], $this->emailed());
         $this->assertSame(['saved@example.com'], $this->savedRecipients());
+    }
+
+    public function testAClockLeftRunningIsEmailedEvenWhenEveryLeadGotItsMessage(): void
+    {
+        $this->createSyncRule(
+            app: $this->kanvasApp,
+            event: WorkflowEnum::LEAD_FIRST_ANSWERED->value,
+            modelClass: Lead::class,
+            activityClass: StopResponseClockActivity::class,
+            company: $this->dealer,
+        );
+        $lead = $this->answeredVinLead();
+
+        $output = $this->reportCommand(['--email' => 'typed@example.com']);
+
+        $this->assertStringContainsString('stopped: 0 | NOT stopped: 1', $output);
+        $this->assertStringContainsString('it never ran', $output);
+        $data = $this->emailData('typed@example.com');
+        $this->assertSame([$lead->getId()], array_column($data['clocks'], 'lead_id'));
+
+        $html = TemplateSandbox::renderHtml(
+            file_get_contents(resource_path('views/emails/firstMessageReport.twig')),
+            $data
+        );
+        $this->assertStringContainsString('1 not stopped', $html);
+        $this->assertStringContainsString('it never ran', $html);
+        $this->assertStringNotContainsString('AI on arrival', $html, 'no empty table of unsent leads');
     }
 
     public function testRecipientsAreAddedOnceAndRemoved(): void
