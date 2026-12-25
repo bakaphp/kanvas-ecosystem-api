@@ -730,6 +730,21 @@ that picks the destination can be prompt-injected into mailing a quote to `attac
 If you need a genuinely new "send to X" capability, the recipient must be entity-derived or closed-set-verified.
 There is no approved path for a free-text external recipient.
 
+### A write on another customer's lead waits for the person (`ConfirmsLeadOutsideConversation`)
+
+`lead_id` is the model's to fill, and a search made mid-conversation hands it other leads: a rep asked,
+in one customer's AI Assist chat, to follow up with whoever wanted a vehicle, and the plan landed on
+another customer's lead with nothing said (lead 873301, 2026-12-23). The owner check passed, since the
+rep owned both. A tool on `Neuron/Tools/Concerns/ConfirmsLeadOutsideConversation` gets the record the
+conversation is on from the agent (`conversationRecord()`, through `fillKanvasContext()`), and when the
+lead belongs to another person it answers `confirmation_required` with both names and acts only on a
+later turn that carries the token (`RequiresTurnConfirmation`, bound to the lead and the action). A
+lead of the same person is never asked about, a tool with no conversation record acts as before, and a
+customer-facing agent is refused outright with no names. On it today: `set_lead_follow_up_plan`,
+`cancel_lead_follow_up_plan`, `set_lead_follow_up_enabled`, `send_lead_sms`, `send_lead_email`. A new
+tool that writes on a lead or messages its customer calls `confirmLeadOutsideConversation()` after its
+other checks. `LeadOutsideConversationConfirmationTest`.
+
 ### Which email tool — each one has exactly one kind of recipient
 
 | Tool | Recipient | History it leaves |
