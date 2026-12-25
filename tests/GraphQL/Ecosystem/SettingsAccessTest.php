@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\GraphQL\Ecosystem;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Testing\TestResponse;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Users\Actions\SwitchCompanyBranchAction;
 use Kanvas\Users\Models\Users;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Silber\Bouncer\BouncerFacade as Bouncer;
@@ -15,6 +17,10 @@ use Tests\TestCase;
 
 class SettingsAccessTest extends TestCase
 {
+    use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'ecosystem', 'crm', 'social', 'inventory', 'event', 'workflow'];
+
     private Users $owner;
     private Companies $company;
     private string $name;
@@ -85,6 +91,20 @@ class SettingsAccessTest extends TestCase
         $this->assertManages($this->owner);
     }
 
+    public function testOnlyAnAppOwnerChangesTheSettingsOfAnAppOwner(): void
+    {
+        $appOwner = $this->member(RolesEnums::OWNER);
+        $appOwner->set($this->name, 'kept');
+
+        $this->actingAs($this->member(RolesEnums::ADMIN), 'api');
+        $this->assertRefused($this->setField($appOwner));
+        $this->assertRefused($this->deleteField($appOwner));
+        $this->assertSame('kept', $appOwner->get($this->name));
+
+        $this->actingAs($this->member(RolesEnums::OWNER), 'api');
+        $this->assertManages($appOwner);
+    }
+
     public static function authorityProvider(): array
     {
         return ['owner' => [true], 'admin' => [false]];
@@ -117,11 +137,7 @@ class SettingsAccessTest extends TestCase
         $user = $this->userWithRole($role);
         $branch = $this->company->defaultBranch;
         $this->company->associateUser($user, 1, $branch);
-        $user->default_company = $this->company->getId();
-        $user->default_company_branch = $branch->getId();
-        $user->saveOrFail();
-        $user->set(Companies::cacheKey(), $this->company->getId());
-        $user->set($this->company->branchCacheKey(), $branch->getId());
+        new SwitchCompanyBranchAction($user, $branch->getId())->execute();
         $this->assertSame($this->company->getId(), $user->getCurrentCompany()->getId());
 
         return $user;
