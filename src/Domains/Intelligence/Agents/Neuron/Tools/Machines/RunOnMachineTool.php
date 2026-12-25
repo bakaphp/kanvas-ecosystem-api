@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\Machines;
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\SessionSecretRedactor;
 use Kanvas\Intelligence\AgentRuntime\Runner\Enums\ScriptInterpreterEnum;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineShellService;
 use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
@@ -34,6 +35,14 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
     public const string LEDGER_EVENT = 'machine.script_run';
 
     private const int RECORDED_SCRIPT_LIMIT = 2000;
+
+    /** What a credential written into a script looks like; the group is the part that is kept. */
+    private const array SECRETS = [
+        '/((?:bearer|basic)\s+)[^\s"\']{6,}/i',
+        '/((?:token|secret|passw(?:or)?d|api[_-]?key|credential)\w*["\']?\s*(?:=>|[=:\s])\s*["\']?)[^\s"\']{6,}/i',
+        '#(://[^\s/:@]*:)[^\s/@]+(?=@)#',
+        '/()\b(?:gh[a-z]_|github_pat_|sk-|xox[a-z]-|AKIA)[\w-]{10,}/',
+    ];
 
     protected string $name = 'run_on_machine';
 
@@ -178,6 +187,11 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
             );
     }
 
+    private function withoutSecrets(string $script): string
+    {
+        return (string) preg_replace(self::SECRETS, '$1' . SessionSecretRedactor::MASK, $script);
+    }
+
     /**
      * Best-effort: a record that cannot be written never undoes a script that already ran.
      *
@@ -196,7 +210,7 @@ class RunOnMachineTool extends Tool implements RequiresSystemAgent
                 payload: [
                     'agent_id' => $this->agent->getId(),
                     'interpreter' => $interpreter->value,
-                    'script' => mb_substr($script, 0, self::RECORDED_SCRIPT_LIMIT),
+                    'script' => mb_substr($this->withoutSecrets($script), 0, self::RECORDED_SCRIPT_LIMIT),
                     'saved_as' => $result['saved_as'] ?? null,
                     'exit_code' => $result['exit_code'] ?? null,
                     'error' => $result['error'] ?? null,

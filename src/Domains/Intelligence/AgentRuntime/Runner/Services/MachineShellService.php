@@ -58,18 +58,18 @@ class MachineShellService
 
         $commands = $this->commands ?? new RunnerCommandService($this->machine);
         $directory = self::toolsDirectory($agent);
-        $file = $saveAs ?? '.run-' . Str::ulid();
+        // Every run has a file of its own: two conversations saving under one name must not run each other's script.
+        $file = '.run-' . Str::ulid();
+        $path = escapeshellarg('./' . $file);
         $timeoutSeconds = max(1, min(self::MAX_TIMEOUT_SECONDS, $timeoutSeconds));
 
         $commands->writeFile($directory . '/' . $file, $script);
 
-        $path = escapeshellarg('./' . $file);
-        $run = 'cd "$HOME"/' . escapeshellarg(substr($directory, 2)) . ' && ' . $interpreter->value . ' ' . $path;
-
-        if ($saveAs === null) {
+        $run = 'cd "$HOME"/' . escapeshellarg(substr($directory, 2))
+            . ($saveAs !== null ? ' && cp ' . $path . ' ' . escapeshellarg('./' . $saveAs) : '')
+            . ' && ' . $interpreter->value . ' ' . $path
             // A run killed at its time limit never reaches its own rm, so each one also clears what is left over.
-            $run .= '; s=$?; rm -f ' . $path . '; find . -name ".run-*" -mmin +60 -delete; exit $s';
-        }
+            . '; s=$?; rm -f ' . $path . '; find . -maxdepth 1 -type f -name ".run-*" -mmin +60 -delete; exit $s';
 
         $result = $commands->send(
             'shell.exec',

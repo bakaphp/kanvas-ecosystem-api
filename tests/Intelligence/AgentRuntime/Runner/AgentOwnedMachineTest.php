@@ -7,6 +7,7 @@ namespace Tests\Intelligence\AgentRuntime\Runner;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Connectors\OpenCode\DataTransferObject\AgentBrowser;
 use Kanvas\Connectors\OpenCode\Enums\AgentCustomFieldEnum;
+use Kanvas\Connectors\OpenCode\Services\CodingHostToolsService;
 use Kanvas\Connectors\OpenCode\Services\CodingRecipe;
 use Kanvas\Connectors\OpenCode\Services\SessionConfigBuilder;
 use Kanvas\Connectors\OpenCode\Services\SessionContextBuilder;
@@ -68,7 +69,7 @@ final class AgentOwnedMachineTest extends TestCase
         $result = new RunOnMachineTool($agent, $commands)('echo ok', save_as: 'hello.sh');
 
         $this->assertSame('~/.kanvas/agents/' . $agent->getId() . '/tools/hello.sh', $result['saved_as']);
-        $this->assertStringNotContainsString('rm -f', $commands->scripts[0]);
+        $this->assertStringContainsString("' './hello.sh' && bash './.run-", $commands->scripts[0]);
 
         $outside = new RunOnMachineTool($agent, $commands)('echo ok', save_as: '../../../.zshrc');
         $this->assertFalse($outside['success']);
@@ -173,6 +174,55 @@ final class AgentOwnedMachineTest extends TestCase
         $this->assertStringContainsString('offline', $result['error']);
     }
 
+    public function testAMachineThatIsOffIsNotAssignedAndANewOneReplacesIt(): void
+    {
+        $agent = $this->agentOf(new OperatorAgent());
+        $old = $this->machine($agent);
+        $old->is_active = false;
+        $old->saveOrFail();
+        $probe = "account:bot\ngroups:staff\nsudo:no\n";
+
+        try {
+            new AssignMachineOwnerAction($old, $agent, commands: $this->fakeCommands($old, $probe))->execute();
+            $this->fail('a machine that is off must be refused');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('turned off', $e->getMessage());
+        }
+
+        $new = $this->machine();
+        new AssignMachineOwnerAction($new, $agent, commands: $this->fakeCommands($new, $probe))->execute();
+
+        $this->assertNull($old->refresh()->owner_agent_id);
+        $this->assertTrue($new->isOwnedBy($agent));
+    }
+
+    public function testCredentialsInAScriptAreNotRecorded(): void
+    {
+        $agent = $this->agentOf(new OperatorAgent());
+        $machine = $this->machine($agent);
+        $script = <<<'SH'
+            curl -H "Authorization: Bearer abc123def456" https://bot:hunter2x@example.com/files
+            export API_KEY="k-998877665544"
+            deploy --password correcthorse
+            echo done
+            SH;
+
+        new RunOnMachineTool($agent, $this->fakeCommands($machine, 'done'))($script);
+
+        $recorded = Event::query()
+            ->where('event_type', RunOnMachineTool::LEDGER_EVENT)
+            ->where('source_entity_id', $machine->getId())
+            ->firstOrFail()
+            ->payload['script'];
+
+        foreach (['abc123def456', 'hunter2x', 'k-998877665544', 'correcthorse'] as $secret) {
+            $this->assertStringNotContainsString($secret, $recorded);
+        }
+
+        $this->assertStringContainsString('example.com/files', $recorded);
+        $this->assertStringContainsString('echo done', $recorded);
+    }
+
     public function testAMachineHasOneOwner(): void
     {
         $machine = $this->machine($this->agentOf(new OperatorAgent()));
@@ -190,9 +240,12 @@ final class AgentOwnedMachineTest extends TestCase
     {
         $agent = $this->agentOf(new OperatorAgent());
         $machine = $this->machine($agent);
+        $agent->set(AgentCustomFieldEnum::MACHINE_ID->value, $machine->getId());
 
         $this->artisan('kanvas:coding:machine-owner', ['--machine' => $machine->getId(), '--off' => true])
             ->assertSuccessful();
+
+        $this->assertEmpty(Agent::query()->find($agent->getId())->get(AgentCustomFieldEnum::MACHINE_ID->value));
 
         $this->assertNull(AgentMachine::ownedBy($agent));
         $this->assertTrue(
@@ -237,16 +290,31 @@ final class AgentOwnedMachineTest extends TestCase
         [$app] = $this->context();
         $own = new SessionConfigBuilder($app, ownsMachine: true);
 
-        foreach (['sw_vers', 'python3 fix.py', 'curl https://example.com', 'bash run.sh'] as $command) {
+        foreach (['sw_vers', 'python3 fix.py', 'curl https://example.com', 'bash run.sh', 'sudo ls'] as $command) {
             $this->assertTrue($own->shellRules()->allows($command), $command);
             $this->assertFalse(new SessionConfigBuilder($app)->shellRules()->allows($command), $command);
         }
 
-        foreach (['sudo ls', 'git push origin main', 'gh pr merge 1'] as $command) {
+        $refused = [
+            'git push origin main',
+            'git -C . push origin main',
+            'gh pr merge 1',
+            'gh --repo owner/repo pr merge 1',
+        ];
+
+        foreach ($refused as $command) {
             $this->assertFalse($own->shellRules()->allows($command), $command);
         }
 
         $this->assertSame('allow', $own->toArray()['permission']['external_directory']);
+
+        $withStoreTools = new SessionConfigBuilder(
+            $app,
+            hostTools: [CodingHostToolsService::APP_STORE_CONNECT],
+            ownsMachine: true
+        );
+        $this->assertFalse($withStoreTools->shellRules()->allows('asc auth login'));
+        $this->assertTrue($withStoreTools->shellRules()->allows('sw_vers'));
     }
 
     public function testAPlanRunAndABrowserJobKeepTheShortListOnAnOwnMachine(): void

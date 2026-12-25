@@ -104,9 +104,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   with the ones that are, so a yes never covers a request the person did not see.
 - **A machine can belong to an agent** (`agent_machines.owner_agent_id`, set only by `kanvas:coding:machine-owner`,
   never by GraphQL or a custom field). There its coding jobs run `SessionConfigBuilder::OWN_MACHINE_BASH_RULES` (everything
-  but administrator rights, pushing and merging), and the Engineer and the Operator get `run_on_machine`
+  but pushing and merging), and the Engineer and the Operator get `run_on_machine`
   (`MachineShellService`): their own scripts through kanvas-agent, kept in `~/.kanvas/agents/<id>/tools`, outside every
-  checkout, each run in the ledger as `machine.script_run`. The limit is the account kanvas-agent runs under, not the
+  checkout, each run written to the ledger as `machine.script_run`, best-effort and with credentials masked. The limit is the account kanvas-agent runs under, not the
   list, so the command refuses an administrator account unless `--accept-admin-account`. Plan runs and jobs with a
   browser keep the short list. Every other machine is unchanged.
 - **A plan run agrees the change before any code** (`plan_only` on `dispatch_self_hosted_coding_task`,

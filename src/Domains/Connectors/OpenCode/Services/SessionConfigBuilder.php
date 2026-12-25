@@ -64,15 +64,15 @@ class SessionConfigBuilder
     ];
 
     /**
-     * On a machine the agent owns: everything but administrator rights, which are not the agent's, and
-     * pushing or merging, which Kanvas and a person do.
+     * On a machine the agent owns: anything on that machine. Pushing and merging reach outside it, and are
+     * done by Kanvas and by a person.
      */
     public const array OWN_MACHINE_BASH_RULES = [
         '*' => 'allow',
-        'sudo *' => 'deny',
-        'su *' => 'deny',
         'git push*' => 'deny',
+        'git -* push*' => 'deny',
         'gh pr merge*' => 'deny',
+        'gh -* pr merge*' => 'deny',
     ];
 
     /**
@@ -289,10 +289,11 @@ class SessionConfigBuilder
     private function permissions(): array
     {
         $openShell = $this->hasOpenShell();
+        $hostRules = CodingHostToolsService::bashRules($this->hostTools);
         $bash = match (true) {
             $this->planOnly => self::PLAN_BASH_RULES,
-            $openShell => self::OWN_MACHINE_BASH_RULES,
-            default => [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)],
+            $openShell => [...self::OWN_MACHINE_BASH_RULES, ...$hostRules],
+            default => [...self::DEFAULT_BASH_RULES, ...$hostRules],
         };
 
         // Setting a project up, or working on one that has a recipe, needs more than reading and the

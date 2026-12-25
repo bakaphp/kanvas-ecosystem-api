@@ -22,7 +22,7 @@ class SetMachineOwnerCommand extends Command
         {--machine= : The kanvas-agent machine id}
         {--agent= : The agent that gets the machine as its own}
         {--accept-admin-account : Allow it although kanvas-agent runs under an administrator account}
-        {--off : Take the machine back; its agent returns to the short command list}';
+        {--off : Take the machine back; its agent stops running commands and new coding jobs there}';
 
     protected $description = 'Give an agent its own machine: any command or script there, through kanvas-agent.';
 
@@ -40,11 +40,11 @@ class SetMachineOwnerCommand extends Command
         $this->overwriteAppService($machine->app);
 
         if ($this->option('off')) {
-            $previousOwner = $machine->owner_agent_id;
-            $machine->owner_agent_id = null;
-            $machine->saveOrFail();
-            $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $previousOwner]);
-            $this->info($machine->name . ' has no owner now. Jobs already running keep the shell they started with.');
+            $this->takeBack($machine);
+            $this->info(
+                $machine->name . ' has no owner now. Jobs already running keep the shell they started with, and the '
+                . 'agent\'s files stay on the machine: remove them before giving it to another agent.'
+            );
 
             return self::SUCCESS;
         }
@@ -85,5 +85,19 @@ class SetMachineOwnerCommand extends Command
         $this->info($agent->name . ' owns ' . $machine->name . ' and works there as "' . $account . '".');
 
         return self::SUCCESS;
+    }
+
+    private function takeBack(AgentMachine $machine): void
+    {
+        /** @var Agent|null $owner */
+        $owner = Agent::query()->where('id', $machine->owner_agent_id)->first();
+
+        $machine->emitLedgerEvent('machine.owner_removed', payload: ['agent_id' => $machine->owner_agent_id]);
+        $machine->owner_agent_id = null;
+        $machine->saveOrFail();
+
+        if ((int) $owner?->get(AgentCustomFieldEnum::MACHINE_ID->value) === $machine->getId()) {
+            $owner->del(AgentCustomFieldEnum::MACHINE_ID->value);
+        }
     }
 }
