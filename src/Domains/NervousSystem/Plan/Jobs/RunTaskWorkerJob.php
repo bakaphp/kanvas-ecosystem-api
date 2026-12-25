@@ -18,6 +18,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Actions\OpenCodingChatAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Services\CodingChatCheckouts;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingTaskAttempt;
 use Kanvas\Intelligence\AgentRuntime\Harness\Support\TaskDirectives;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Models\Agent;
@@ -116,15 +117,7 @@ class RunTaskWorkerJob implements ShouldQueue
         try {
             $response = $inTheFactory
                 ? $this->workInTheFactory($agent, $owner)
-                : WorkerToolPolicy::within(fn (): string => new AgentChatKernel(
-                    agent: $agent,
-                    session: $this->workerSession(),
-                    message: $this->resumeFact !== null ? $this->resumeBrief() : $this->brief(),
-                    user: $owner,
-                    persistConversation: false,
-                    // A worker runs as the plan's owner, who is not there.
-                    unattended: true,
-                )->execute());
+                : $this->workInKanvas($agent, $owner);
         } catch (Throwable $e) {
             $this->markBlocked($e->getMessage());
 
@@ -209,6 +202,65 @@ class RunTaskWorkerJob implements ShouldQueue
 
         $this->startNextInLine();
         $this->wakeOrchestratorIfUnbatched();
+    }
+
+    private function workInKanvas(Agent $agent, Users $owner): string
+    {
+        $response = $this->ask($agent, $owner, $this->resumeFact !== null ? $this->resumeBrief() : $this->brief());
+
+        if (! TaskDirectives::reportsItselfBlocked($response)) {
+            return $response;
+        }
+
+        $untried = CodingTaskAttempt::missingReason($this->task);
+
+        if ($untried === null) {
+            return $response;
+        }
+
+        // Failing loudly: the fallback sentence for a dead provider does not read as blocked, and would close the task.
+        $response = $this->ask(
+            $agent,
+            $owner,
+            $this->tryFirstBrief($untried),
+            fallbackOnFailure: false
+        );
+        $stillUntried = TaskDirectives::reportsItselfBlocked($response)
+            ? CodingTaskAttempt::missingReason($this->task)
+            : null;
+
+        // Whoever reads the reason has to know that nothing ran, or an old error passes for a new one.
+        return $stillUntried !== null ? 'BLOCKED — ' . $stillUntried . ' It said: ' . $response : $response;
+    }
+
+    protected function ask(
+        Agent $agent,
+        Users $owner,
+        string $message,
+        bool $fallbackOnFailure = true
+    ): string {
+        return WorkerToolPolicy::within(fn (): string => new AgentChatKernel(
+            agent: $agent,
+            session: $this->workerSession(),
+            message: $message,
+            user: $owner,
+            persistConversation: false,
+            fallbackOnFailure: $fallbackOnFailure,
+            // A worker runs as the plan's owner, who is not there.
+            unattended: true,
+        )->execute());
+    }
+
+    private function tryFirstBrief(string $untried): string
+    {
+        return sprintf(
+            "[NS:task_worker] task_id=%d plan_id=%d not_tried=1\n\n"
+            . '%s An error from an earlier job is not a reason to block: it may be fixed since. Start a coding '
+            . 'job for this task now. Only if that job cannot be started, answer BLOCKED with the reason you were given.',
+            $this->task->getId(),
+            $this->task->plan->getId(),
+            $untried,
+        );
     }
 
     /**

@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\NervousSystem;
 
 use Baka\Support\Str;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingTaskAttempt;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
@@ -117,6 +118,18 @@ class UpdateNervousSystemTaskStatusTool extends Tool implements RequiresSystemAg
                     . 'If it has to stop, tell the person who asked for the work.',
                 $task->getId()
             )];
+        }
+
+        $untried = $newStatus === TaskStatusEnum::BLOCKED ? CodingTaskAttempt::missingReason($task) : null;
+
+        if ($untried !== null) {
+            return $this->invalidArgs(
+                $untried . ' Nothing changed.',
+                guidance: 'Its agent starts one now (dispatch_self_hosted_coding_task, or '
+                    . 'continue_self_hosted_coding_job for an existing pull request). An error from an earlier job '
+                    . 'is not a reason to block: it may be fixed since. If the new job fails or is refused, block '
+                    . 'the task with that reason. Anyone else leaves the task pending for its agent.'
+            );
         }
 
         // Sending a task back with what to fix has to be able to change what it says.
