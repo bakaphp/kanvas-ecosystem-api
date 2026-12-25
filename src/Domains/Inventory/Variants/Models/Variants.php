@@ -402,7 +402,8 @@ class Variants extends BaseModel implements EntityIntegrationInterface, ProductI
             'warehouses_id',
             'channels_id',
             'config'
-        );
+        )
+        ->wherePivot('is_deleted', 0);
     }
 
     /**
