@@ -100,6 +100,16 @@ final class CheckoutChargeTest extends ShippingOrderBase
         $this->assertSame($intentId, $order->payment_intent_id);
     }
 
+    public function testAPriceSentByTheClientIsIgnored(): void
+    {
+        $intentId = $this->charge(2);
+
+        $this->assertStringContainsString(
+            'The payment does not cover the order total',
+            (string) $this->checkout($intentId, price: 0.01)->getContent()
+        );
+    }
+
     public function testAPaymentInAnotherCurrencyIsRefused(): void
     {
         $intentId = $this->charge(100_000_000, 'jpy');
@@ -133,8 +143,12 @@ final class CheckoutChargeTest extends ShippingOrderBase
         return $intent->id;
     }
 
-    private function checkout(string $intentId, array $headers = [], string $currency = 'USD'): TestResponse
-    {
+    private function checkout(
+        string $intentId,
+        array $headers = [],
+        string $currency = 'USD',
+        ?float $price = null
+    ): TestResponse {
         return $this->graphQL(
             'mutation ($input: OrderCartInput!) {
                 createOrderFromCart(input: $input) { order { id } message }
@@ -144,7 +158,7 @@ final class CheckoutChargeTest extends ShippingOrderBase
                 'metadata' => ['paymentIntent' => ['id' => $intentId]],
                 'customer' => ['email' => fake()->email()],
                 'currency' => $currency,
-                'items' => [['variant_id' => $this->variantId, 'quantity' => 2]],
+                'items' => [['variant_id' => $this->variantId, 'quantity' => 2, 'price' => $price]],
             ]],
             [],
             ['X-Kanvas-Location' => $this->company->branch->uuid, ...$headers]

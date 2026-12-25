@@ -6,8 +6,10 @@ namespace App\GraphQL\Workflow\Mutations\Receivers;
 
 use Baka\Support\AllowedClass;
 use Exception;
+use Illuminate\Support\Str;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\Agents\Jobs\AgentReceiverJob;
 use Kanvas\Workflow\Actions\CreateReceiverWebhookAction;
 use Kanvas\Workflow\Actions\RetryWebhookCallAction;
 use Kanvas\Workflow\Actions\UpdateReceiverWebhookAction;
@@ -37,7 +39,7 @@ class ReceiverWebhookMutationManagement
                 action: $action,
                 name: $input['name'],
                 description: $input['description'] ?? null,
-                configuration: $input['configuration'] ?? null,
+                configuration: $this->withAgentSecret($action, $input['configuration'] ?? null, Str::random(40)),
                 is_active: $input['is_active'] ?? true,
                 run_async: $input['run_async'] ?? true,
             ),
@@ -65,7 +67,11 @@ class ReceiverWebhookMutationManagement
                 action: $action,
                 name: $input['name'] ?? $receiver->name,
                 description: $input['description'] ?? $receiver->description,
-                configuration: $input['configuration'] ?? $receiver->configuration,
+                configuration: $this->withAgentSecret(
+                    $action,
+                    $input['configuration'] ?? $receiver->configuration,
+                    $receiver->configuration['shared_secret'] ?? null
+                ),
                 is_active: $input['is_active'] ?? $receiver->is_active,
                 run_async: $input['run_async'] ?? $receiver->run_async,
             ),
@@ -105,6 +111,20 @@ class ReceiverWebhookMutationManagement
         $action->execute();
 
         return true;
+    }
+
+    /**
+     * Whoever posts to an agent receiver talks to the agent, so it carries a secret, and an edit that
+     * leaves the secret out does not drop it.
+     */
+    private function withAgentSecret(WorkflowAction $action, ?array $configuration, ?string $secret): ?array
+    {
+        $needsSecret = is_a($action->model_name, AgentReceiverJob::class, true)
+            && blank($configuration['shared_secret'] ?? null);
+
+        return $secret !== null && $needsSecret
+            ? [...($configuration ?? []), 'shared_secret' => $secret]
+            : $configuration;
     }
 
     /**
