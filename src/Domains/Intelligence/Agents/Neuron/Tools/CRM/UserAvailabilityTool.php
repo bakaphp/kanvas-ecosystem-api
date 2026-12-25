@@ -6,6 +6,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 
 use Carbon\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Event\Events\Repositories\EventScheduleRepository;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesLeadForTool;
@@ -92,12 +93,13 @@ class UserAvailabilityTool extends Tool
         $tz = $company->timezone ?? 'UTC';
 
         try {
+            // A value that carries its own offset keeps it when parsed, and the slots are built on this clock.
             $fromCarbon = $from !== null
-                ? Carbon::parse($from, $tz)
+                ? Carbon::parse($from, $tz)->setTimezone($tz)
                 : Carbon::now($tz);
 
             $toCarbon = $to !== null
-                ? Carbon::parse($to, $tz)
+                ? Carbon::parse($to, $tz)->setTimezone($tz)
                 : $fromCarbon->copy()->addWeekdays(10)->endOfDay();
         } catch (Throwable $e) {
             return [
@@ -163,10 +165,17 @@ class UserAvailabilityTool extends Tool
             'end' => $b->end->toIso8601String(),
         ])->all();
 
+        $lastDay = $toCarbon->format('Y-m-d');
+        $closedDates = array_values(array_filter(
+            new BusinessHours($company)->closedDatesFrom($fromCarbon),
+            fn (array $closed): bool => $closed['date'] <= $lastDay
+        ));
+
         $interpretation = $this->buildInterpretation(
             slotsCount: count($slots),
             scheduledCount: $busy->count(),
             workHoursSource: $workHoursSource,
+            closedDates: array_column($closedDates, 'date'),
         );
 
         return [
@@ -179,6 +188,7 @@ class UserAvailabilityTool extends Tool
                 'to' => $toCarbon->toIso8601String(),
             ],
             'work_hours_source' => $workHoursSource,
+            'closed_dates' => $closedDates,
             'scheduled_events_count' => $busy->count(),
             'scheduled_events' => $scheduledEvents,
             'slots' => $slots,
@@ -187,10 +197,23 @@ class UserAvailabilityTool extends Tool
         ];
     }
 
-    private function buildInterpretation(int $slotsCount, int $scheduledCount, string $workHoursSource): string
-    {
+    /**
+     * @param list<string> $closedDates
+     */
+    private function buildInterpretation(
+        int $slotsCount,
+        int $scheduledCount,
+        string $workHoursSource,
+        array $closedDates,
+    ): string {
         if ($slotsCount > 0) {
             return 'Owner has open slots — propose 2-3 from the slots array to the prospect.';
+        }
+
+        if ($closedDates !== []) {
+            return 'The company is closed all day on ' . implode(', ', $closedDates) . ' and this window has no other '
+                . 'free slot. Do not propose those dates or ask the prospect for a time on them. Call this tool again '
+                . 'with a later window and offer a day the company opens.';
         }
 
         if ($scheduledCount === 0) {

@@ -9,6 +9,8 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Enums\ConfigurationEnum as CompanyConfigurationEnum;
+use Kanvas\Companies\Enums\SpecialDayTypeEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Event\Events\Actions\SendEventEmailsAction;
 use Kanvas\Event\Events\Enums\ConfigurationEnum;
@@ -617,6 +619,80 @@ class RescheduleCalendarEventToolTest extends TestCase
             ->create(['leads_owner_id' => $owner->getId()]);
 
         return [$app, $company, $lead];
+    }
+
+    public function testADateTheCompanyClosedIsNeitherOfferedNorBooked(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap('America/New_York');
+        $booked = $this->createAppointment($lead, '2026-06-20 10:00', '2026-06-20 10:30');
+        $company->set(CompanyConfigurationEnum::SPECIAL_DAYS->value, [
+            ['date' => '2026-06-19', 'type' => SpecialDayTypeEnum::FULL_DAY->value, 'name' => 'Inventory count'],
+        ]);
+
+        try {
+            $availability = $this->withTenant(new UserAvailabilityTool())->__invoke(
+                lead_id: $lead->getId(),
+                from: '2026-06-19 00:00',
+                to: '2026-06-19 23:00',
+            );
+            $created = $this->createAppointment(
+                $this->leadForSameOwner($lead),
+                '2026-06-19 10:00',
+                '2026-06-19 10:30'
+            );
+            $moved = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
+                lead_id: $lead->getId(),
+                event_uuid: $booked['event']['uuid'],
+                start_datetime: '2026-06-19 14:00',
+                end_datetime: '2026-06-19 14:30',
+            );
+        } finally {
+            // The company is shared and its settings are also in Redis, which no rollback clears.
+            $company->del(CompanyConfigurationEnum::SPECIAL_DAYS->value);
+        }
+
+        $this->assertSame(0, $availability['slots_count']);
+        $this->assertSame([['date' => '2026-06-19', 'name' => 'Inventory count']], $availability['closed_dates']);
+        $this->assertStringContainsString('closed all day on 2026-06-19', $availability['interpretation']);
+        $this->assertStringContainsString('closed all day', $created['message']);
+        $this->assertStringContainsString('closed all day', $moved['message']);
+
+        $busy = $this->ownerBusy($app, $company, $lead);
+        $this->assertCount(1, $busy);
+        $this->assertSame('2026-06-20 10:00', $busy->first()->start->format('Y-m-d H:i'));
+    }
+
+    public function testAWindowWithItsOwnOffsetIsReadOnTheCompanysClock(): void
+    {
+        [, , $lead] = $this->bootstrap('America/New_York');
+
+        $window = $this->withTenant(new UserAvailabilityTool())->__invoke(
+            lead_id: $lead->getId(),
+            from: '2026-06-17T04:00:00Z',
+            to: '2026-06-18T03:00:00Z',
+        )['window'];
+
+        $this->assertSame('2026-06-17T00:00:00-04:00', $window['from']);
+        $this->assertSame('2026-06-17T23:00:00-04:00', $window['to']);
+    }
+
+    public function testATimeWithItsOwnOffsetIsSavedOnTheCompanysClock(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap('America/New_York');
+        $savedAt = fn (): string => $this->ownerBusy($app, $company, $lead)->first()->start->format('Y-m-d H:i');
+
+        $booked = $this->createAppointment($lead, '2026-06-20T19:00:00Z', '2026-06-20T19:30:00Z');
+        $this->assertSame('success', $booked['status'], json_encode($booked));
+        $this->assertSame('2026-06-20 15:00', $savedAt());
+
+        $moved = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            event_uuid: $booked['event']['uuid'],
+            start_datetime: '2026-06-21T14:00:00Z',
+            end_datetime: '2026-06-21T14:30:00Z',
+        );
+        $this->assertSame('success', $moved['status'], json_encode($moved));
+        $this->assertSame('2026-06-21 10:00', $savedAt());
     }
 
     private function leadForSameOwner(Lead $lead): Lead
