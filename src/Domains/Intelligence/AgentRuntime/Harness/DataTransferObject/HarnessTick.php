@@ -33,6 +33,8 @@ class HarnessTick extends Data
      *                                                         was written
      * @param list<string>                     $refusedCommands shell commands of the current turn that the
      *                                                         runtime's permissions refused
+     * @param list<string>                     $runnableCommands allowed commands refused only because they shared
+     *                                                         a line with a refused one
      * @param string|null                      $turnReply      the agent's last text in the CURRENT turn
      *                                                         only — what a coding chat posts back. Null
      *                                                         when the turn said nothing, rather than
@@ -54,6 +56,7 @@ class HarnessTick extends Data
         public readonly ?string $activity = null,
         public readonly ?int $turnStartedAt = null,
         public readonly array $refusedCommands = [],
+        public readonly array $runnableCommands = [],
     ) {
     }
 

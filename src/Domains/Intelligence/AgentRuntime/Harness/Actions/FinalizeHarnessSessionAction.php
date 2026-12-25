@@ -57,6 +57,8 @@ class FinalizeHarnessSessionAction
         private readonly bool $silence = false,
         /** @var list<string> what the parked run was refused, when there is no tick to read it from */
         private readonly array $refusedCommands = [],
+        /** @var list<string> what it could have run alone, from the same parked run */
+        private readonly array $runnableCommands = [],
     ) {
     }
 
@@ -141,21 +143,46 @@ class FinalizeHarnessSessionAction
             return null;
         }
 
+        $runnable = $this->runnableCommands();
+        $mayRun = $runnable === []
+            ? ''
+            : 'It may run `' . implode('`, `', $runnable) . '`: those were refused only for sharing a line with it, '
+                . 'and each has to be run by itself. ';
+
         return 'No file in the workspace changed, so nothing was committed or pushed. The job was not allowed to '
-            . 'run: `' . implode('`, `', $refused) . '`. Running it again changes nothing: ask for the work without '
-            . 'them, or have an admin allow them.';
+            . 'run: `' . implode('`, `', $refused) . '`. '
+            . $mayRun
+            . 'Its other work and commands are not affected: ask for the work without the refused ones, or have an '
+            . 'admin allow them.';
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function refusedCommands(): array
+    {
+        return $this->shownCommands($this->tick?->refusedCommands ?? $this->refusedCommands);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function runnableCommands(): array
+    {
+        return $this->shownCommands($this->tick?->runnableCommands ?? $this->runnableCommands);
     }
 
     /**
      * Redacted before it is cut or respaced: a changed secret no longer matches the one to hide.
      *
+     * @param list<string> $commands
      * @return list<string>
      */
-    private function refusedCommands(): array
+    private function shownCommands(array $commands): array
     {
         return array_map(
             fn (string $command): string => Str::limit(Str::squish($this->redacted($this->session, $command)), 120),
-            array_slice($this->tick?->refusedCommands ?? $this->refusedCommands, 0, self::REFUSED_COMMANDS_SHOWN)
+            array_slice($commands, 0, self::REFUSED_COMMANDS_SHOWN)
         );
     }
 
@@ -171,8 +198,8 @@ class FinalizeHarnessSessionAction
             return false;
         }
 
-        // The same command would be refused again.
-        if ($this->refusedCommands() !== []) {
+        // The same command would be refused again, unless some of what it wanted was allowed all along.
+        if ($this->refusedCommands() !== [] && $this->runnableCommands() === []) {
             return false;
         }
 
@@ -186,7 +213,7 @@ class FinalizeHarnessSessionAction
     private function retry(): bool
     {
         try {
-            new RetryHarnessSessionAction($this->session)->execute();
+            new RetryHarnessSessionAction($this->session, note: $this->refusedCommandsReason())->execute();
 
             return true;
         } catch (Throwable $e) {
@@ -259,6 +286,7 @@ class FinalizeHarnessSessionAction
             $this->session->app,
             $this->session->getId(),
             refusedCommands: $this->refusedCommands(),
+            runnableCommands: $this->runnableCommands(),
         )
             ->delay(Carbon::now()->addSeconds(VerifyHarnessDiffJob::INTERVAL_SECONDS));
     }
