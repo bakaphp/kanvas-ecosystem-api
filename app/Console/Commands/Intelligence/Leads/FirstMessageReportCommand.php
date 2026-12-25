@@ -34,7 +34,11 @@ class FirstMessageReportCommand extends Command
         $this->overwriteAppService($app);
 
         $company = $this->option('company_id') ? Companies::getById((int) $this->option('company_id')) : null;
-        $report = new UnsentFirstMessageService($app)->report(max(1, (int) $this->option('days')), $company);
+        $report = new UnsentFirstMessageService($app)->report(
+            days: max(1, (int) $this->option('days')),
+            company: $company,
+            onlyAiActive: true,
+        );
 
         $this->printReport($report);
 
@@ -60,11 +64,12 @@ class FirstMessageReportCommand extends Command
         $notActive = $report->notActiveByStatus();
 
         $this->info(sprintf(
-            'Active internet leads, last %d days: %d | sent: %d | NOT sent: %d',
+            'Active internet leads, last %d days: %d | sent: %d | NOT sent: %d | to review: %d',
             $report->days,
             $report->totalSent() + $report->unsent->count(),
             $report->totalSent(),
-            $report->unsent->count()
+            $report->unsent->count(),
+            $report->totalToReview()
         ));
         $this->line(sprintf(
             'Left out, not active: %d (%s)',
@@ -81,7 +86,7 @@ class FirstMessageReportCommand extends Command
         $this->table(['Dealer', 'Not sent', 'Total', 'Top reason'], $report->byDealer());
         $this->table(
             ['Lead', 'Name', 'Dealer', 'Source', 'In Kanvas', 'In CRM', 'Came by', 'Status', 'Reach-out', 'Email',
-                'Cell', 'Channel', 'Salesperson', 'Follow-up', 'Reason'],
+                'Cell', 'Channel', 'Salesperson', 'Follow-up', 'AI on arrival', 'Reason', 'Review'],
             $report->rows()->map(fn (UnsentFirstMessage $row): array => $this->cells($row))->all()
         );
     }
@@ -96,6 +101,8 @@ class FirstMessageReportCommand extends Command
         foreach (['name', 'dealer', 'source', 'status'] as $column) {
             $cells[$column] = mb_strimwidth((string) $cells[$column], 0, self::CELL_WIDTH);
         }
+
+        $cells['needs_review'] = $row->needsReview ? 'YES' : '-';
 
         return $cells;
     }

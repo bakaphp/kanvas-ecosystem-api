@@ -37,7 +37,8 @@ final readonly class UnsentFirstMessageReport
     }
 
     /**
-     * The leads worth a look: a dealer that never set first messages up buries the rest.
+     * The leads worth a look, those to review first: a dealer that never set first messages up buries
+     * the rest.
      *
      * @return Collection<int, UnsentFirstMessage>
      */
@@ -45,7 +46,7 @@ final readonly class UnsentFirstMessageReport
     {
         return $this->unsent
             ->filter(fn (UnsentFirstMessage $row): bool => $row->configured)
-            ->sortBy(fn (UnsentFirstMessage $row): string => $row->reason)
+            ->sortBy(fn (UnsentFirstMessage $row): string => ($row->needsReview ? '0' : '1') . $row->reason)
             ->values();
     }
 
@@ -58,6 +59,11 @@ final readonly class UnsentFirstMessageReport
             ->map(fn (UnsentFirstMessage $row): Companies => $row->lead->company)
             ->unique(fn (Companies $company): int => $company->getId())
             ->values();
+    }
+
+    public function totalToReview(): int
+    {
+        return $this->rows()->filter(fn (UnsentFirstMessage $row): bool => $row->needsReview)->count();
     }
 
     public function totalSent(): int

@@ -942,7 +942,7 @@ marked `is_repeat`. No ledger event is written for a handoff, so `read_my_ledger
 ### First messages that never went out
 
 `UnsentFirstMessageService` is the one place that says why a lead got no first message (saved outcome, else the
-workflow run, else what blocks it now); the report command and `list_leads_without_first_message` both read it.
+workflow run, else what stood in the way when it came in, by the AI mode of that hour); the report command and `list_leads_without_first_message` both read it.
 A send by hand (`kanvas:intelligence:send-first-message`, `send_first_message`) goes through
 `SendFirstMessageAction`, never `AgentReachOutAction` directly: the action does not know a salesperson already
 wrote, and it refuses a lead whose worker died `in_progress` for good. Support mode does not hold a manual send.
