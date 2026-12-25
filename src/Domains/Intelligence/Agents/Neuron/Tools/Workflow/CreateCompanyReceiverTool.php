@@ -157,9 +157,13 @@ class CreateCompanyReceiverTool extends Tool
             'receiver' => $action->name,
             'url' => $this->urlFor($created),
             'scope' => 'company:' . $this->company->name,
-            'message' => 'Give this URL to whoever sends the data; they POST to it. It is not password '
-                . 'protected — anyone holding the URL can post to it, so treat it like a secret and do not '
-                . 'publish it anywhere public.',
+            'message' => filled($created->configuration['shared_secret'] ?? null)
+                ? 'Give this URL to whoever sends the data; they POST to it with the header X-Webhook-Secret. '
+                    . 'Its value is shared_secret in this receiver\'s configuration, which an admin can read in '
+                    . 'the admin panel. A call without it is refused.'
+                : 'Give this URL to whoever sends the data; they POST to it. It is not password '
+                    . 'protected — anyone holding the URL can post to it, so treat it like a secret and do not '
+                    . 'publish it anywhere public.',
         ];
     }
 

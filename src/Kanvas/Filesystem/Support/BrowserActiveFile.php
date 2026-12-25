@@ -45,9 +45,12 @@ final class BrowserActiveFile
      */
     public function storageOptions(): array
     {
-        $downloads = ! $this->isSvg() && (
-            in_array($this->mimeType, self::DOWNLOAD_MIME_TYPES, true)
-            || array_intersect($this->extensions, self::DOWNLOAD_EXTENSIONS) !== []
+        $clientExtension = $this->extensions[0];
+        $downloads = in_array($clientExtension, self::DOWNLOAD_EXTENSIONS, true) || (
+            ! $this->isSvg() && (
+                in_array($this->mimeType, self::DOWNLOAD_MIME_TYPES, true)
+                || array_intersect($this->extensions, self::DOWNLOAD_EXTENSIONS) !== []
+            )
         );
 
         return $downloads
@@ -62,9 +65,15 @@ final class BrowserActiveFile
 
     private function svgCarriesCode(): bool
     {
+        $content = (string) $this->file->getContent();
+
+        if ($content === '') {
+            return true;
+        }
+
         $document = new DOMDocument();
         $previous = libxml_use_internal_errors(true);
-        $loaded = $document->loadXML((string) $this->file->getContent(), LIBXML_NONET);
+        $loaded = $document->loadXML($content, LIBXML_NONET);
         libxml_clear_errors();
         libxml_use_internal_errors($previous);
 

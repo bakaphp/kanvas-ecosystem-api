@@ -30,6 +30,15 @@ class AgentReceiverJob extends ProcessWebhookJob
             || self::hasValidSharedSecret($request, $receiver);
     }
 
+    /**
+     * Whoever posts to an agent receiver talks to the agent.
+     */
+    #[Override]
+    public static function createsWithSharedSecret(): bool
+    {
+        return true;
+    }
+
     #[Override]
     public function execute(): array
     {

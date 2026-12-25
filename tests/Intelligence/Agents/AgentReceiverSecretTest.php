@@ -9,6 +9,7 @@ use Illuminate\Http\Request;
 use Illuminate\Testing\TestResponse;
 use Kanvas\Intelligence\Agents\Jobs\AgentReceiverJob;
 use Kanvas\Workflow\Models\ReceiverWebhook;
+use Kanvas\Workflow\Models\ReceiverWebhookCall;
 use Kanvas\Workflow\Models\WorkflowAction;
 use Tests\TestCase;
 
@@ -37,6 +38,23 @@ final class AgentReceiverSecretTest extends TestCase
         );
     }
 
+    public function testAnEditTurnsAStoredNumberIntoText(): void
+    {
+        $receiver = $this->createReceiver(['agent_id' => 1, 'shared_secret' => 12345678]);
+
+        $this->graphQL(
+            'mutation ($id: ID!, $input: UpdateReceiverWebhookInput!) {
+                updateReceiverWebhook(id: $id, input: $input) { id }
+            }',
+            ['id' => $receiver->getId(), 'input' => ['configuration' => ['agent_id' => 2]]]
+        )->assertGraphQLErrorFree();
+
+        $this->assertSame(
+            '12345678',
+            ReceiverWebhook::find($receiver->getId())->configuration['shared_secret']
+        );
+    }
+
     public function testACallNeedsTheSecret(): void
     {
         $receiver = $this->createReceiver();
@@ -58,8 +76,18 @@ final class AgentReceiverSecretTest extends TestCase
 
     public function testOnlyAnAdminReadsTheSecret(): void
     {
-        $receiver = $this->createReceiver();
+        $receiver = $this->createReceiver(['agent_id' => 1, 'mail' => ['host' => 'a', 'api_key' => 'b']]);
         $this->assertArrayHasKey('shared_secret', $this->listed($receiver)->json('data.receiverWebhooks.data.0.configuration'));
+        ReceiverWebhookCall::create([
+            'receiver_webhooks_id' => $receiver->getId(),
+            'url' => 'https://example.com',
+            'headers' => ['x-webhook-secret' => ['b'], 'accept' => ['text/html']],
+            'payload' => [],
+        ]);
+        $this->assertArrayHasKey(
+            'x-webhook-secret',
+            $this->listed($receiver)->json('data.receiverWebhooks.data.0.webhookCalls.0.headers')
+        );
 
         $company = auth()->user()->getCurrentCompany();
         $member = $this->createUser();
@@ -69,17 +97,16 @@ final class AgentReceiverSecretTest extends TestCase
         $receiver->saveOrFail();
         $this->assertNotSame($company->getId(), $receiver->companies_id);
 
-        $this->assertSame(
-            ['agent_id' => 1],
-            $this->listed($receiver)->json('data.receiverWebhooks.data.0.configuration')
-        );
+        $seen = $this->listed($receiver)->json('data.receiverWebhooks.data.0');
+        $this->assertEquals(['agent_id' => 1, 'mail' => ['host' => 'a']], $seen['configuration']);
+        $this->assertSame(['accept' => ['text/html']], $seen['webhookCalls'][0]['headers']);
     }
 
     private function listed(ReceiverWebhook $receiver): TestResponse
     {
         return $this->graphQL(
             'query ($id: Mixed!) {
-                receiverWebhooks(where: { column: ID, operator: EQ, value: $id }) { data { configuration } }
+                receiverWebhooks(where: { column: ID, operator: EQ, value: $id }) { data { configuration webhookCalls { headers } } }
             }',
             ['id' => $receiver->getId()]
         )->assertGraphQLErrorFree();
@@ -93,7 +120,7 @@ final class AgentReceiverSecretTest extends TestCase
         return $request;
     }
 
-    private function createReceiver(): ReceiverWebhook
+    private function createReceiver(array $configuration = ['agent_id' => 1]): ReceiverWebhook
     {
         $action = WorkflowAction::firstOrCreate(['model_name' => AgentReceiverJob::class], ['name' => 'Agent Receiver']);
         $id = $this->graphQL(
@@ -101,7 +128,7 @@ final class AgentReceiverSecretTest extends TestCase
             ['input' => [
                 'action_id' => $action->getId(),
                 'name' => 'agent-receiver-' . uniqid(),
-                'configuration' => ['agent_id' => 1],
+                'configuration' => $configuration,
             ]]
         )->assertGraphQLErrorFree()->json('data.createReceiverWebhook.id');
 
