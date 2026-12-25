@@ -8,6 +8,7 @@ use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\Bus;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Models\Event;
@@ -17,6 +18,7 @@ use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
 use Kanvas\NervousSystem\Plan\DataTransferObject\Plan as PlanData;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Project\Actions\CreateProjectAction;
@@ -369,6 +371,134 @@ final class DelegatedPlanOutcomeWakeTest extends TestCase
         $this->complete($plan->refresh(), PlanStatusEnum::BLOCKED);
 
         Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 2);
+    }
+
+    /**
+     * A worker that blocks its task and leaves the plan open: nothing on the plan can move, the plan's own
+     * status never changes, and the agent that asked for the work was only told when a person asked it.
+     */
+    public function testATaskBlockedOnAnOpenPlanWakesWhoeverAskedForIt(): void
+    {
+        Bus::fake();
+
+        [$project, $plan] = $this->delegatedPlan();
+        $task = $this->taskOn($plan);
+        $this->block($task);
+
+        $this->stuckReport()->handle();
+
+        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 1);
+        Bus::assertDispatched(
+            WakeAgentForProjectJob::class,
+            fn (WakeAgentForProjectJob $job): bool => $job->reason === WakeAgentForProjectJob::REASON_PLAN_OUTCOME
+                && $job->wakeAgent?->getId() === $project->pmAgent?->getId()
+                && $job->aboutPlan?->getId() === $plan->getId()
+                && str_contains((string) $job->triggerMessage, 'The shell refused the command.')
+        );
+    }
+
+    /** Workers record their result as a sync, a block included. */
+    public function testABlockRecordedAsASyncIsReportedToo(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $this->block($this->taskOn($plan), fromSync: true);
+
+        Bus::assertDispatchedTimes(ReportStuckPlanJob::class, 1);
+    }
+
+    public function testABlockedTaskBesideWorkThatCanMoveIsNotAStuckPlan(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $this->taskOn($plan);
+        $this->block($this->taskOn($plan));
+
+        Bus::assertNotDispatched(ReportStuckPlanJob::class);
+    }
+
+    /** The block came first and was not news while other work went on; the last of that work makes it news. */
+    public function testTheLastMovableTaskFinishingLeavesAnEarlierBlockToReport(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $last = $this->taskOn($plan);
+        $this->block($this->taskOn($plan));
+
+        new UpdateTaskStatusAction($last, TaskStatusEnum::DONE)->execute();
+
+        Bus::assertDispatchedTimes(ReportStuckPlanJob::class, 1);
+    }
+
+    /** A worker usually blocks the plan right after its task, and that block already wakes the creator. */
+    public function testAPlanBlockedRightAfterItsTaskIsReportedOnce(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $this->block($this->taskOn($plan));
+        $this->complete($plan->refresh(), PlanStatusEnum::BLOCKED);
+
+        $this->stuckReport()->handle();
+
+        Bus::assertDispatchedTimes(WakeAgentForProjectJob::class, 1);
+    }
+
+    public function testABlockClearedBeforeTheReportSaysNothing(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $task = $this->taskOn($plan);
+        $this->block($task);
+        new UpdateTaskStatusAction($task->refresh(), TaskStatusEnum::IN_PROGRESS)->execute();
+
+        $this->stuckReport()->handle();
+
+        Bus::assertNotDispatched(WakeAgentForProjectJob::class);
+    }
+
+    public function testAnAgentIsNotToldItsOwnPlanIsStuck(): void
+    {
+        Bus::fake();
+
+        $project = $this->project();
+        $this->block($this->taskOn($this->planFor($project, $project->pmAgent)));
+
+        Bus::assertNotDispatched(ReportStuckPlanJob::class);
+    }
+
+    /** `WakeAgentForPlanJob` already hands a factory agent's blocked task to whoever asked for the plan. */
+    public function testAFactoryAgentsBlockIsNotReportedASecondTime(): void
+    {
+        Bus::fake();
+
+        [, $plan] = $this->delegatedPlan();
+        $plan->agent->set(CodingChatSettingEnum::MODE->value, 1);
+        $this->block($this->taskOn($plan));
+
+        Bus::assertNotDispatched(ReportStuckPlanJob::class);
+    }
+
+    private function block(Task $task, bool $fromSync = false): void
+    {
+        new UpdateTaskStatusAction(
+            task: $task,
+            newStatus: TaskStatusEnum::BLOCKED,
+            blockedReason: 'The shell refused the command.',
+            fromSync: $fromSync,
+        )->execute();
+    }
+
+    private function stuckReport(): ReportStuckPlanJob
+    {
+        $job = Bus::dispatched(ReportStuckPlanJob::class)->first();
+        $this->assertInstanceOf(ReportStuckPlanJob::class, $job, 'nobody was going to be told the plan is stuck');
+
+        return $job;
     }
 
     /**

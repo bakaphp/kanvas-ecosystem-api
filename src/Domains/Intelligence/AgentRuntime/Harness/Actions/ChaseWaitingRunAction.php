@@ -12,6 +12,7 @@ use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Connectors\OpenCode\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\AgentRuntime\Harness\Concerns\PostsSessionActivity;
+use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\CodingOutcome;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessPermissionRequest;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessQuestion;
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\HarnessTick;
@@ -301,6 +302,10 @@ final class ChaseWaitingRunAction
         }
 
         $result = new PushSessionAction($this->session, workInProgress: $workInProgress)->execute();
+
+        if (CodingOutcome::hadNothingToPush($result)) {
+            return 'It had no uncommitted changes, so branch ' . $this->session->branch . ' was not updated.';
+        }
 
         return $result['pushed']
             ? 'Its unfinished work was pushed to branch ' . $this->session->branch . '.'

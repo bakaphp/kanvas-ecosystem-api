@@ -56,6 +56,10 @@ class SessionConfigBuilder
         'node *' => 'allow',
         './vendor/bin/*' => 'allow',
         'vendor/bin/*' => 'allow',
+        // Exact on purpose: with an argument, `hostname` renames the machine and `date` sets its clock.
+        'hostname' => 'allow',
+        'date' => 'allow',
+        'pwd' => 'allow',
     ];
 
     /**

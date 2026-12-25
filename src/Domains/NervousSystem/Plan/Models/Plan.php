@@ -184,6 +184,25 @@ class Plan extends BaseModel implements HandlesAgentMention
             && ! $steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
     }
 
+    /** The plan's own steps that are blocked; a question a step delegated is that step's business. */
+    public function blockedSteps(): HasMany
+    {
+        return $this->tasks()
+            ->whereNull('parent_task_id')
+            ->where('status', TaskStatusEnum::BLOCKED->value);
+    }
+
+    /** Still open, and every step left on it is blocked, so nothing on it moves until somebody acts. */
+    public function isStuck(): bool
+    {
+        return in_array($this->status, [PlanStatusEnum::DRAFT->value, PlanStatusEnum::ACTIVE->value], true)
+            && $this->blockedSteps()->exists()
+            && ! $this->tasks()
+                ->whereNull('parent_task_id')
+                ->whereNotIn('status', TaskStatusEnum::terminalStatusValues())
+                ->exists();
+    }
+
     /**
      * A blocked or finished plan whose work was sent back to run again. Left blocked, it is invisible to
      * the still-working updates and to the every-task-finished wake, so it would finish with nobody told;
