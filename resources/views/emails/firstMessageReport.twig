@@ -44,6 +44,7 @@
             </p>
         {% endif %}
         {% if clocks ?? [] %}
+            <p style="margin: 0 0 8px; font-size: 14px;"><strong>&#9989; First message sent, &#10060; CRM clock not stopped</strong></p>
             <div style="width: 100%; overflow-x: auto; margin-bottom: 22px;">
                 <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; font-size: 12px;">
                     <thead>
@@ -60,9 +61,9 @@
                                     <strong>{% if lead['url'] %}<a href="{{ lead['url'] }}" style="color: #263238;">{{ lead['name'] }}</a>{% else %}{{ lead['name'] }}{% endif %}</strong><br>
                                     <span style="color: #667085;">{{ lead['dealer'] }} · {{ lead['lead_id'] }}</span>
                                 </td>
-                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['answered_at'] }}</td>
+                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">&#9989; {{ lead['answered_at'] }}</td>
                                 <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['answered_by'] }}</td>
-                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['reason'] }}</td>
+                                <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">&#10060; {{ lead['reason'] }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -74,7 +75,7 @@
         {% endif %}
 
         {% if leads ?? [] %}
-        <h2 style="margin: 0 0 8px; font-size: 16px;">Leads with no first message</h2>
+        <h2 style="margin: 0 0 8px; font-size: 16px;">&#10060; No first message from the AI</h2>
         <div style="width: 100%; overflow-x: auto;">
             <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; font-size: 12px;">
                 <thead>
@@ -98,7 +99,7 @@
                             <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['salesperson'] }}</td>
                             <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['ai_mode'] }}</td>
                             <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
-                                {{ lead['reason'] }}<br>
+                                &#10060; {{ lead['reason'] }}<br>
                                 <span style="color: {{ lead['needs_review'] ? '#b42318' : '#667085' }};">{{ lead['needs_review'] ? 'To review' : 'Not a system problem' }}</span>
                             </td>
                         </tr>
