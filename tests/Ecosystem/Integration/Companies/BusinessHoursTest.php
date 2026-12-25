@@ -6,6 +6,7 @@ namespace Tests\Ecosystem\Integration\Companies;
 
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Enums\SpecialDayTypeEnum;
 use Kanvas\Companies\Models\Companies;
@@ -91,7 +92,7 @@ final class BusinessHoursTest extends TestCase
         $this->company->timezone = 'UTC +1';
         $this->company->saveOrFail();
 
-        $result = new NeuronCompanyWorkHoursTool()->__invoke($this->company->getId());
+        $result = $this->withTenant(new NeuronCompanyWorkHoursTool())->__invoke($this->company->getId());
 
         $this->assertSame('UTC', $result['company_timezone']);
     }
@@ -466,8 +467,8 @@ final class BusinessHoursTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-01-07 10:00:00', 'America/New_York'));
 
         try {
-            $workHours = new NeuronCompanyWorkHoursTool()->__invoke($this->company->getId());
-            $information = new CompanyInformationTool()->__invoke($this->company->getId());
+            $workHours = $this->withTenant(new NeuronCompanyWorkHoursTool())->__invoke($this->company->getId());
+            $information = $this->withTenant(new CompanyInformationTool())->__invoke($this->company->getId());
         } finally {
             Carbon::setTestNow();
         }
@@ -484,6 +485,46 @@ final class BusinessHoursTest extends TestCase
             $information['work_schedule']['closed_dates'],
             'past closed dates are left out'
         );
+    }
+
+    public function testTheHolidayCalendarShowsAWorkedHolidayTheCompanyClosedAsClosed(): void
+    {
+        $this->company->saveOrFail();
+        $this->company->set(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value, ['Thanksgiving Day', 'Christmas Eve']);
+        $this->closeOn('2026-11-26');
+        Carbon::setTestNow(Carbon::parse('2026-11-26 12:00:00', 'America/New_York'));
+
+        try {
+            $holidays = $this->withTenant(new CompanyInformationTool())->__invoke($this->company->getId())['holidays'];
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertFalse($holidays['today']['company_open']);
+        $this->assertTrue(
+            collect($holidays['calendar'])->firstWhere('name', 'Christmas Eve')['company_observes_as_working_day'],
+            'the other worked holiday stays open'
+        );
+    }
+
+    public function testTheCompanyToolsAnswerOnlyForTheAgentsCompany(): void
+    {
+        $this->company->saveOrFail();
+        $other = Companies::factory()->create();
+
+        foreach ([new NeuronCompanyWorkHoursTool(), new CompanyInformationTool()] as $tool) {
+            $this->assertSame('error', $this->withTenant($tool)->__invoke($other->getId())['status']);
+        }
+
+        foreach ([new NeuronCompanyWorkHoursTool(), new CompanyInformationTool()] as $tool) {
+            $this->assertSame('no_tenant_context', $tool->__invoke($this->company->getId())['reason']);
+        }
+    }
+
+    private function withTenant(
+        NeuronCompanyWorkHoursTool|CompanyInformationTool $tool
+    ): NeuronCompanyWorkHoursTool|CompanyInformationTool {
+        return $tool->withContext(app(Apps::class), $this->company, auth()->user());
     }
 
     private function closeOn(string $date, ?string $name = null): void
