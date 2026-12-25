@@ -242,20 +242,24 @@ final class UnsentFirstMessageServiceTest extends TestCase
         $this->assertFalse($row->needsReview);
     }
 
-    public function testLeadsToReviewComeFirst(): void
+    public function testLeadsAreListedNewestFirst(): void
     {
         $this->firstMessageAgent();
         $status = AgentReachOutConfigEnum::STATUS->value;
-        $this->unsentLead([
+        $newest = $this->unsentLead([
             $status => AgentReachOutConfigEnum::STATUS_SKIPPED,
             AgentReachOutConfigEnum::REASON->value => 'first_message_disabled',
         ]);
         $failed = $this->unsentLead([$status => AgentReachOutConfigEnum::STATUS_FAILED]);
+        Lead::query()->whereKey($failed->getId())->update(['created_at' => now()->subHours(5)]);
 
         $report = $this->report();
 
         $this->assertSame(1, $report->totalToReview());
-        $this->assertSame($failed->getId(), $report->rows()->first()->lead->getId());
+        $this->assertSame(
+            [$newest->getId(), $failed->getId()],
+            $report->rows()->map(fn (UnsentFirstMessage $row): int => $row->lead->getId())->all()
+        );
     }
 
     public function testAHoldPastTheDealersDelayIsToReview(): void

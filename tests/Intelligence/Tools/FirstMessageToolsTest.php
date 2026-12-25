@@ -7,6 +7,7 @@ namespace Tests\Intelligence\Tools;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListLeadsWithoutFirstMessageTool;
@@ -56,6 +57,18 @@ final class FirstMessageToolsTest extends TestCase
         $this->assertTrue($leads[$ready->getId()]['can_send']);
         $this->assertFalse($leads[$held->getId()]['can_send']);
         $this->assertSame(UnsentFirstMessageReasonEnum::HELD->value, $leads[$held->getId()]['blocked_by']);
+    }
+
+    public function testAShortListKeepsTheLeadsToReviewOverNewerOnes(): void
+    {
+        $status = AgentReachOutConfigEnum::STATUS->value;
+        $failed = $this->unsentLead([$status => AgentReachOutConfigEnum::STATUS_FAILED]);
+        Lead::query()->whereKey($failed->getId())->update(['created_at' => now()->subHours(5)]);
+        $this->unsentLead([$status => AgentReachOutConfigEnum::STATUS_SCHEDULED]);
+
+        $result = $this->listTool()->__invoke(limit: 1);
+
+        $this->assertSame([$failed->getId()], array_column($result['leads'], 'lead_id'));
     }
 
     public function testTheListIsRefusedOnACustomerFacingAgent(): void

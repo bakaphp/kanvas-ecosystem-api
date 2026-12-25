@@ -152,7 +152,9 @@ final class UnsentFirstMessageService
             unsent: $unsent,
             sent: $sent,
             notActive: $notActive,
-            clocksRunning: $clocksRunning,
+            clocksRunning: $clocksRunning
+                ->sortByDesc(fn (RunningResponseClock $row): int => (int) $row->lead->created_at->getTimestamp())
+                ->values(),
             clocksStopped: $clocksStopped,
         );
     }

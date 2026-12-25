@@ -90,18 +90,23 @@ class FirstMessageReportCommand extends Command
         $this->newLine();
         $this->table(['Leads', 'Reason', 'Came by', 'Old in CRM', 'CRM date unknown'], $report->byReason());
         $this->table(['Dealer', 'Not sent', 'Total', 'Top reason', 'Clock not stopped'], $report->byDealer());
+        $this->line('❌ No first message from the AI:');
         $this->table(
-            ['Lead', 'Name', 'Dealer', 'Source', 'In Kanvas', 'In CRM', 'Came by', 'Status', 'Reach-out', 'Email',
-                'Cell', 'Channel', 'Salesperson', 'Follow-up', 'AI on arrival', 'Reason', 'Review'],
+            ['Message', 'Lead', 'Name', 'Dealer', 'Source', 'In Kanvas', 'In CRM', 'Came by', 'Status',
+                'Reach-out', 'Email', 'Cell', 'Channel', 'Salesperson', 'Follow-up', 'AI on arrival', 'Reason', 'Review'],
             $report->rows()->map(fn (UnsentFirstMessage $row): array => $this->cells($row))->all()
         );
 
         if ($report->clocksRunning->isNotEmpty()) {
-            $this->line('Got a message, but the CRM clock was not stopped:');
+            $this->line('✅ First message sent, ❌ CRM clock not stopped:');
             $this->table(
-                ['Lead', 'Name', 'Dealer', 'First message', 'Sent by', 'Reason'],
+                ['Message', 'Clock', 'Lead', 'Name', 'Dealer', 'First message', 'Sent by', 'Why not stopped'],
                 $report->clocksRunning
-                    ->map(fn (RunningResponseClock $row): array => $this->shorten($row->toArray(), ['name', 'dealer']))
+                    ->map(fn (RunningResponseClock $row): array => [
+                        'message' => '✅ sent',
+                        'clock' => '❌ not stopped',
+                        ...$this->shorten($row->toArray(), ['name', 'dealer']),
+                    ])
                     ->all()
             );
         }
@@ -113,6 +118,7 @@ class FirstMessageReportCommand extends Command
     private function cells(UnsentFirstMessage $row): array
     {
         return [
+            'message' => '❌ not sent',
             ...$this->shorten($row->toArray(), ['name', 'dealer', 'source', 'status']),
             'needs_review' => $row->needsReview ? 'YES' : '-',
         ];

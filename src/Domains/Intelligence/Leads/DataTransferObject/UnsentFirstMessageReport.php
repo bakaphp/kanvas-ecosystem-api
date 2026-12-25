@@ -45,8 +45,7 @@ final readonly class UnsentFirstMessageReport
     }
 
     /**
-     * The leads worth a look, those to review first: a dealer that never set first messages up buries
-     * the rest.
+     * The leads worth a look, newest first: a dealer that never set first messages up buries the rest.
      *
      * @return Collection<int, UnsentFirstMessage>
      */
@@ -54,7 +53,7 @@ final readonly class UnsentFirstMessageReport
     {
         return $this->unsent
             ->filter(fn (UnsentFirstMessage $row): bool => $row->configured)
-            ->sortBy(fn (UnsentFirstMessage $row): string => ($row->needsReview ? '0' : '1') . $row->reason)
+            ->sortByDesc(fn (UnsentFirstMessage $row): int => (int) $row->lead->created_at->getTimestamp())
             ->values();
     }
 

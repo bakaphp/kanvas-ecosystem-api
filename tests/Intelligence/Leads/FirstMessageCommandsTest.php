@@ -62,6 +62,8 @@ final class FirstMessageCommandsTest extends TestCase
 
         $this->assertStringContainsString((string) $lead->getId(), $output);
         $this->assertStringContainsString('NOT sent: 1', $output);
+        $this->assertStringContainsString('❌ not sent', $output);
+        $this->assertStringNotContainsString('✅', $output);
         $this->assertSame([], $this->emailed());
     }
 
@@ -116,6 +118,8 @@ final class FirstMessageCommandsTest extends TestCase
 
         $this->assertStringContainsString('stopped: 0 | NOT stopped: 1', $output);
         $this->assertStringContainsString('it never ran', $output);
+        $this->assertStringContainsString('✅ sent', $output);
+        $this->assertStringNotContainsString('❌ not sent', $output);
         $data = $this->emailData('typed@example.com');
         $this->assertSame([$lead->getId()], array_column($data['clocks'], 'lead_id'));
 
@@ -124,6 +128,8 @@ final class FirstMessageCommandsTest extends TestCase
             $data
         );
         $this->assertStringContainsString('1 not stopped', $html);
+        $this->assertStringContainsString('&#9989; First message sent', $html);
+        $this->assertStringNotContainsString('No first message from the AI', $html);
         $this->assertStringContainsString('it never ran', $html);
         $this->assertStringNotContainsString('AI on arrival', $html, 'no empty table of unsent leads');
     }
