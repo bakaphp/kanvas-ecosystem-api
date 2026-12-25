@@ -11,6 +11,7 @@ use Kanvas\Guild\Leads\Services\NotifyLeadStakeholdersService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\ListLeadsWithoutFirstMessageTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\CRM\SendFirstMessageTool;
+use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
 use Kanvas\Intelligence\Leads\Enums\UnsentFirstMessageReasonEnum;
 use Kanvas\Intelligence\Leads\Jobs\SendFirstMessageJob;
@@ -56,6 +57,17 @@ final class FirstMessageToolsTest extends TestCase
         $this->assertTrue($leads[$ready->getId()]['can_send']);
         $this->assertFalse($leads[$held->getId()]['can_send']);
         $this->assertSame(UnsentFirstMessageReasonEnum::HELD->value, $leads[$held->getId()]['blocked_by']);
+    }
+
+    public function testTheListSaysWhenTheCompanyHasNoAi(): void
+    {
+        $this->unsentLead();
+        $this->dealer->set(ConfigurationEnum::AI_ENABLE->value, 0);
+
+        $result = $this->listTool()->__invoke();
+
+        $this->assertSame([], $result['leads']);
+        $this->assertStringContainsString('AI is not active', $result['message']);
     }
 
     public function testTheListIsRefusedOnACustomerFacingAgent(): void

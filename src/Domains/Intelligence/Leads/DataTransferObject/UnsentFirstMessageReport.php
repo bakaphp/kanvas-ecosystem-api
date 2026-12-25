@@ -13,12 +13,14 @@ final readonly class UnsentFirstMessageReport
      * @param Collection<int, UnsentFirstMessage> $unsent
      * @param array<int, int> $sent leads that got their message, by company id
      * @param array<int, array<string, int>> $notActive leads left out for their status, by company id
+     * @param array<int, array{dealer: string, leads: int}> $aiOff dealers left out whole, by company id
      */
     public function __construct(
         public int $days,
         public Collection $unsent,
         public array $sent,
         public array $notActive,
+        public array $aiOff = [],
     ) {
     }
 
@@ -33,6 +35,7 @@ final readonly class UnsentFirstMessageReport
                 ->values(),
             sent: array_intersect_key($this->sent, $only),
             notActive: array_intersect_key($this->notActive, $only),
+            aiOff: array_intersect_key($this->aiOff, $only),
         );
     }
 
@@ -63,6 +66,14 @@ final readonly class UnsentFirstMessageReport
     public function totalSent(): int
     {
         return array_sum($this->sent);
+    }
+
+    public function aiOffByDealer(): string
+    {
+        return implode(', ', array_map(
+            fn (array $dealer): string => $dealer['dealer'] . ' ' . $dealer['leads'],
+            $this->aiOff
+        ));
     }
 
     /**

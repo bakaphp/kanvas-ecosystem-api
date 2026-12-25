@@ -75,6 +75,14 @@ class ListLeadsWithoutFirstMessageTool extends Tool
             $this->company
         );
 
+        if ($report->aiOff !== []) {
+            return [
+                'status' => 'success',
+                'leads' => [],
+                'message' => 'AI is not active for this company, so no lead gets a first message.',
+            ];
+        }
+
         if ($report->unsent->isNotEmpty() && $report->rows()->isEmpty()) {
             return [
                 'status' => 'success',

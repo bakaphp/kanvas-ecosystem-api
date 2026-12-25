@@ -99,6 +99,7 @@ final class SendFirstMessageReportAction
                 'days' => $report->days,
                 'sent' => $report->totalSent(),
                 'not_sent' => $rows->count(),
+                'ai_off' => $report->aiOffByDealer(),
                 'reasons' => $rows
                     ->countBy(fn (UnsentFirstMessage $row): string => $row->reason)
                     ->sortDesc()

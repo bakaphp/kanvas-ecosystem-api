@@ -55,6 +55,7 @@ trait SeedsUnsentFirstMessages
         $dealer = Companies::factory()->create(['users_id' => auth()->user()->getId()]);
         $dealer->associateApp($this->kanvasApp);
         $dealer->set(ConfigurationEnum::AI_AGENT_USER_ID->value, auth()->user()->getId());
+        $dealer->set(ConfigurationEnum::AI_ENABLE->value, 1);
 
         return $dealer;
     }

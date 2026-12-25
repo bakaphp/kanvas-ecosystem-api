@@ -76,6 +76,10 @@ class FirstMessageReportCommand extends Command
             ))
         ));
 
+        if ($report->aiOff !== []) {
+            $this->line('Left out, AI not active for the dealer: ' . $report->aiOffByDealer());
+        }
+
         $this->newLine();
         $this->table(['Leads', 'Reason', 'Came by', 'Old in CRM', 'CRM date unknown'], $report->byReason());
         $this->table(['Dealer', 'Not sent', 'Total', 'Top reason'], $report->byDealer());
