@@ -52,6 +52,7 @@ use Kanvas\Social\Models\BaseModel;
 use Kanvas\Social\Tags\Traits\HasTagsTrait;
 use Kanvas\Users\Models\UserFullTableName;
 use Kanvas\Users\Models\Users;
+use Kanvas\Users\Repositories\UsersRepository;
 use Kanvas\Workflow\Traits\CanUseWorkflow;
 use Nevadskiy\Tree\AsTree;
 use Override;
@@ -1110,5 +1111,15 @@ class Message extends BaseModel
         }
 
         return $searchQuery;
+    }
+
+    /**
+     * Admin is a role in the whole app, so an admin manages the messages of the companies they belong to.
+     */
+    protected function isManagedBy(UserInterface $user): bool
+    {
+        return $user instanceof Users
+            && $user->isAdmin()
+            && UsersRepository::worksInCompany($user, $this->app, $this->company);
     }
 }

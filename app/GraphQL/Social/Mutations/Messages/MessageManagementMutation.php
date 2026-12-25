@@ -247,7 +247,7 @@ class MessageManagementMutation
         $app = app(Apps::class);
         $message = Message::getById((int)$request['message_id'], $app);
 
-        if (($message->user->getId() !== auth()->user()->getId()) && ! auth()->user()->isAdmin()) {
+        if (! $message->canEdit(auth()->user())) {
             throw new Exception('The message does not belong to the authenticated user');
         }
 

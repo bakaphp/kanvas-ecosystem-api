@@ -12,12 +12,12 @@ use Illuminate\Support\Str;
  */
 final class PasswordResetToken
 {
-    private const int LIFETIME_HOURS = 24;
+    private const int LIFETIME_MINUTES = 60;
     private const int TIMESTAMP_LENGTH = 10;
 
     public static function issue(): string
     {
-        return now()->addHours(self::LIFETIME_HOURS)->getTimestamp() . Str::random(50);
+        return now()->addMinutes(self::LIFETIME_MINUTES)->getTimestamp() . Str::random(50);
     }
 
     public static function hash(string $token): string

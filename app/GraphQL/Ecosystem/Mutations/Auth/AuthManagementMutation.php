@@ -43,6 +43,8 @@ class AuthManagementMutation
     use AuthTrait;
     use RunsOncePerRequest;
 
+    private const int RESET_EMAILS_PER_HOUR = 5;
+
     public function loginMutation(
         mixed $rootValue,
         array $request,
@@ -234,6 +236,10 @@ class AuthManagementMutation
         $app = app(Apps::class);
         $companyBranch = AuthenticationService::getAppDefaultAssignCompanyBranch($app) ?? app(CompaniesBranches::class);
 
+        if (! $this->mayEmailReset($app, $request['data']['email'])) {
+            return true;
+        }
+
         try {
             $registeredUser = $user->forgot($request['data']['email']);
         } catch (EloquentModelNotFoundException | ModelNotFoundException) {
@@ -295,6 +301,19 @@ class AuthManagementMutation
         RateLimiter::hit($rateLimitKey, $decaySeconds);
 
         return new EmailVerification($app)->send($user);
+    }
+
+    /**
+     * False once an address had its reset emails for the hour, known or not.
+     */
+    protected function mayEmailReset(Apps $app, string $email): bool
+    {
+        return RateLimiter::attempt(
+            'password_reset_email:' . $app->getId() . ':' . sha1(strtolower(trim($email))),
+            self::RESET_EMAILS_PER_HOUR,
+            static fn (): bool => true,
+            3600
+        );
     }
 
     protected function enforceRegistrationRateLimit(Apps $app): void
