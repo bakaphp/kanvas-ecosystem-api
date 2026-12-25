@@ -168,6 +168,8 @@ final class FirstMessageCommandsTest extends TestCase
         $this->assertStringContainsString(e($data['reasons'][0]['reason']), $html);
         $this->assertStringContainsString('1 to review.', $html);
         $this->assertStringContainsString('To review', $html);
+        $this->assertStringContainsString('Came by: <strong>' . $data['leads'][0]['came_by'] . '</strong>', $html);
+        $this->assertStringContainsString('Follow-up: <strong>' . $data['leads'][0]['follow_up'] . '</strong>', $html);
     }
 
     #[Group('serial')]
