@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\NervousSystem\Plan\Listeners;
 
 use Kanvas\Intelligence\AgentRuntime\Harness\DataTransferObject\FactoryStage;
+use Kanvas\Intelligence\AgentRuntime\Harness\Enums\CodingChatSettingEnum;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\NervousSystem\Plan\Enums\PlanChangeTypeEnum;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
 use Kanvas\NervousSystem\Plan\Events\PlanBroadcast;
+use Kanvas\NervousSystem\Plan\Jobs\ReportStuckPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Services\BlockOutcomeDeliveryService;
@@ -19,7 +21,8 @@ use Throwable;
 
 /**
  * Close the delegation loop at the PLAN level: when a plan a PM handed off finishes, wake the PM —
- * and when its last task finishes but the worker leaves the plan open, wake it then.
+ * and when its last task finishes, or all that is left is blocked, but the worker leaves the plan open,
+ * wake it then.
  *
  * Nothing else covers it. `WakeAgentOnPlanChangeListener` wakes the plan's OWN agent and skips tasks
  * assigned to it — and delegating a whole plan makes the worker that agent, so every task wake is
@@ -33,6 +36,12 @@ class WakeProjectManagerOnPlanOutcomeListener
 
     public function handle(PlanBroadcast $event): void
     {
+        if ($this->leftThePlanStuck($event)) {
+            $this->reportStuckPlan($event);
+
+            return;
+        }
+
         // A worker records its own result as a sync (RunTaskWorkerJob), so that is how most delegated
         // tasks finish. The wake goes to the creator, never the agent that wrote the change, so a sync
         // cannot loop it back on itself here.
@@ -176,6 +185,40 @@ class WakeProjectManagerOnPlanOutcomeListener
             && $plan->everyTaskFinished();
     }
 
+    /** A task just ended and all that is left on the open plan is blocked, a status change the plan never makes. */
+    private function leftThePlanStuck(PlanBroadcast $event): bool
+    {
+        $task = $event->task;
+
+        return $event->changeType === PlanChangeTypeEnum::TASK_STATUS_CHANGED
+            && $task !== null
+            && $task->parent_task_id === null
+            && in_array((string) $task->status, TaskStatusEnum::terminalStatusValues(), true)
+            && (string) $task->status !== (string) $event->previousStatus
+            && $event->plan->isStuck();
+    }
+
+    private function reportStuckPlan(PlanBroadcast $event): void
+    {
+        $worker = $event->plan->agent;
+
+        // `WakeAgentForPlanJob` already hands a factory agent's blocked tasks to the creator.
+        if ($worker !== null && CodingChatSettingEnum::isEnabledFor($worker)) {
+            return;
+        }
+
+        $target = $this->wakeTarget($event);
+
+        if ($target === null) {
+            return;
+        }
+
+        [, $creator] = $target;
+
+        ReportStuckPlanJob::dispatch($event->plan, $creator)
+            ->delay(now()->addSeconds(ReportStuckPlanJob::DELAY_SECONDS));
+    }
+
     /**
      * Who should hear about this plan: the agent that asked for it, preferred over the project's
      * current PM. That is right for a plan whose project has since changed hands, and it is the only
@@ -223,7 +266,7 @@ class WakeProjectManagerOnPlanOutcomeListener
      */
     private function nextFactoryStage(Plan $plan): string
     {
-        $landed = $plan->tasks()->whereNull('parent_task_id')->get()->contains(
+        $landed = $plan->steps()->get()->contains(
             fn (Task $task): bool => FactoryStage::landsOnIntegration($task->fullText())
         );
 

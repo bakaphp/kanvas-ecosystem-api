@@ -66,6 +66,17 @@ final readonly class CodingOutcome
     ): self {
         $branch = $push['branch'] ?? $fallbackBranch;
 
+        if (self::hadNothingToPush($push)) {
+            return new self(
+                CodingOutcomeEnum::NOTHING_TO_PUSH,
+                $diff,
+                reason: 'The run left no uncommitted changes in its folder, so nothing was pushed.'
+                    . ($branch !== null ? ' Branch `' . $branch . '` was not updated.' : ''),
+                branch: $branch,
+                decidedByUserId: $decidedByUserId,
+            );
+        }
+
         if (($push['pushed'] ?? false) !== true) {
             return new self(
                 CodingOutcomeEnum::PUSH_FAILED,
@@ -85,6 +96,14 @@ final readonly class CodingOutcome
             pullRequestError: $push['pull_request_error'] ?? null,
             decidedByUserId: $decidedByUserId,
         );
+    }
+
+    /**
+     * @param array{pushed: bool, files?: int, error?: string} $push
+     */
+    public static function hadNothingToPush(array $push): bool
+    {
+        return ($push['pushed'] ?? false) !== true && ! isset($push['error']) && ($push['files'] ?? null) === 0;
     }
 
     public static function pushRejected(?string $reason, ?int $decidedByUserId, ?string $branch): self

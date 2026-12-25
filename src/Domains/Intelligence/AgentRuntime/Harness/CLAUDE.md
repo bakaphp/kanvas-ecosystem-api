@@ -65,6 +65,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   but never the plan's status, and `saveQuietly()` fires no events — hence the explicit
   `broadcastChange()` in `FinalizeHarnessSessionAction`, without which the board shows a done task under
   an active plan.
+- **A blocked task leaves its plan open too.** When every step left on an open plan is blocked,
+  `ReportStuckPlanJob` wakes the agent that asked for the work a minute later, if it is still stuck. A plan
+  its worker blocks itself is not reported twice.
 - **A run waiting on a person is chased, never left forever** (`ChaseWaitingRunAction`). Waiting ticks
   do not count toward the time limit and keep the heartbeat fresh, so before this an unanswered question
   held the run with no end. On first sight of an ask (`AbsorbHarnessTickAction`, once per ask id) the

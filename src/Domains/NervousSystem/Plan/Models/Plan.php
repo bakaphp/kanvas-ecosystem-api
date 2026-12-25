@@ -176,12 +176,28 @@ class Plan extends BaseModel implements HandlesAgentMention
      * The plan's own steps, not the questions they delegated: a sub-task's ending belongs to the task
      * that asked it, so a question left blocked never keeps a finished plan from reporting.
      */
+    public function steps(): HasMany
+    {
+        return $this->tasks()->whereNull('parent_task_id');
+    }
+
     public function everyTaskFinished(): bool
     {
-        $steps = fn () => $this->tasks()->whereNull('parent_task_id');
+        return $this->steps()->exists()
+            && ! $this->steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    }
 
-        return $steps()->exists()
-            && ! $steps()->whereNotIn('status', TaskStatusEnum::completedStatusValues())->exists();
+    public function blockedSteps(): HasMany
+    {
+        return $this->steps()->where('status', TaskStatusEnum::BLOCKED->value);
+    }
+
+    /** Still open, and every step left on it is blocked or held behind one that is, so nothing moves until somebody acts. */
+    public function isStuck(): bool
+    {
+        return in_array($this->status, [PlanStatusEnum::DRAFT->value, PlanStatusEnum::ACTIVE->value], true)
+            && $this->blockedSteps()->exists()
+            && $this->steps()->open()->get()->every(fn (Task $step): bool => $step->isHeldByEarlierSteps());
     }
 
     /**
