@@ -27,6 +27,7 @@ class GetShippingQuotesAction
         protected CompanyInterface $company,
         protected Regions $region,
         protected ?ShipmentRequest $request,
+        protected array $onlyProviders = [],
     ) {
     }
 
@@ -58,6 +59,10 @@ class GetShippingQuotesAction
         $quotes = [];
 
         foreach (ShippingProviderFactory::forCompany($this->app, $this->company) as $provider) {
+            if ($this->onlyProviders !== [] && ! in_array(strtolower($provider->name()), $this->onlyProviders, true)) {
+                continue;
+            }
+
             array_push($quotes, ...$this->quoteProvider($provider, $this->request));
         }
 

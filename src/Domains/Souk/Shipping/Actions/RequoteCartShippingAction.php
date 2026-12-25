@@ -9,6 +9,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Regions\Models\Regions;
 use Kanvas\Souk\Shipping\DataTransferObject\ShippingDestination;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
+use Kanvas\Souk\Shipping\Tiers\Actions\ApplyShippingTierToCartAction;
 use Wearepixel\Cart\Cart;
 
 class RequoteCartShippingAction
@@ -45,6 +46,12 @@ class RequoteCartShippingAction
             return;
         }
 
+        if (isset($attributes[ShippingConditionEnum::TIER->value])) {
+            $this->requoteTier($attributes);
+
+            return;
+        }
+
         new ApplyShippingQuoteToCartAction(
             app: $this->app,
             company: $this->company,
@@ -52,6 +59,20 @@ class RequoteCartShippingAction
             cart: $this->cart,
             provider: (string) $attributes[ShippingConditionEnum::PROVIDER->value],
             service: (string) ($attributes[ShippingConditionEnum::SERVICE->value] ?? ''),
+            destination: ShippingDestination::forInput($attributes[ShippingConditionEnum::DESTINATION->value] ?? []),
+            unavailableMessage: self::UNAVAILABLE_MESSAGE,
+            fallBackToCheapest: $this->fallBackToCheapest,
+        )->execute();
+    }
+
+    private function requoteTier(array $attributes): void
+    {
+        new ApplyShippingTierToCartAction(
+            app: $this->app,
+            company: $this->company,
+            region: $this->region,
+            cart: $this->cart,
+            tier: (string) $attributes[ShippingConditionEnum::TIER->value],
             destination: ShippingDestination::forInput($attributes[ShippingConditionEnum::DESTINATION->value] ?? []),
             unavailableMessage: self::UNAVAILABLE_MESSAGE,
             fallBackToCheapest: $this->fallBackToCheapest,

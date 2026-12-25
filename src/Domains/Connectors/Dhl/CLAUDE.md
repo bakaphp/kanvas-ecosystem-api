@@ -10,7 +10,7 @@ DHL owns the booking, the cancel flag and tracking. Connecting DHL creates two d
 
 - **Booking** is `Activities/CreateDhlShipmentActivity`: `STATUS_TRANSITION` on `Order` with condition `to_status == ready-for-dispatch`. The activity re-checks the status as a backup. It stores `tracking_client_id` and the `tracking_url` custom field before moving the order to `dispatched`, so Souk's shipped email carries them. The booking sends no email itself.
 - **Cancel after booking** is `Activities/FlagCancelledDhlShipmentActivity`: `to_status == cancelled` on a booked shipment flips the booking state to `manual_review` and emails the owner. MyDHL has no void endpoint, staff cancel the pickup in MyDHL.
-- **Tracking** is polled hourly by `kanvas:dhl-poll-tracking` (MyDHL has no webhooks). It overwrites the `dhl_tracking` custom field with the last response and lets the latest mapped event code drive the transition (`DhlTrackingEventEnum`). Unmapped codes only update the snapshot.
+- **Tracking** is polled hourly by `kanvas:dhl-poll-tracking` (MyDHL has no webhooks). It overwrites the `dhl_tracking` custom field with the last response and lets the latest mapped event code drive the transition (`DhlTrackingEventEnum`). Unmapped codes only update the snapshot. Every event is also appended to Souk's `order_shipping_events` and the booking fills `order_shipping_details` (tracking, URL, billed charge from `shipmentCharges`, `BILLC` first); the custom fields stay until the emails read the row. The poller creates the row when an older order has none.
 
 ## Foot-guns
 

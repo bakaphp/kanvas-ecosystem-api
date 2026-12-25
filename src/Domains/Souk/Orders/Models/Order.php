@@ -10,6 +10,7 @@ use Baka\Support\Money;
 use Baka\Traits\DynamicSearchableTrait;
 use Baka\Traits\UuidTrait;
 use Baka\Users\Contracts\UserInterface;
+use Dyrynda\Database\Support\CascadeSoftDeletes;
 use Illuminate\Database\Eloquent\Attributes\ObservedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Casts\Attribute;
@@ -48,6 +49,7 @@ use Kanvas\Souk\Orders\Factories\OrderFactory;
 use Kanvas\Souk\Orders\Observers\OrderObserver;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Souk\Services\B2BConfigurationService;
+use Kanvas\Souk\Shipping\Details\Models\OrderShippingDetail;
 use Kanvas\Souk\Shipping\Enums\ShippingConditionEnum;
 use Kanvas\Souk\Taxes\Enums\TaxStatusEnum;
 use Kanvas\Souk\Taxes\Jobs\CommitTaxTransactionJob;
@@ -125,6 +127,7 @@ use function Sentry\captureMessage;
 #[ObservedBy(OrderObserver::class)]
 class Order extends BaseModel implements PayableInterface, ExposesTemplateData, ReadableAtLocation
 {
+    use CascadeSoftDeletes;
     use HasAdminLink;
     use UuidTrait;
     use DynamicSearchableTrait {
@@ -139,6 +142,8 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
 
     protected $table = 'orders';
     protected $guarded = [];
+
+    protected $cascadeDeletes = ['shippingDetails'];
 
     /**
      * `is_deleted` is SoftDeletes' DELETED_AT here, which Laravel casts to a date unless told
@@ -225,6 +230,11 @@ class Order extends BaseModel implements PayableInterface, ExposesTemplateData, 
     public function shippingAddress(): BelongsTo
     {
         return $this->belongsTo(Address::class, 'shipping_address_id', 'id');
+    }
+
+    public function shippingDetails(): HasMany
+    {
+        return $this->hasMany(OrderShippingDetail::class, 'orders_id', 'id');
     }
 
     public function orderDiscounts(): HasMany

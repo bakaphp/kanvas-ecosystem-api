@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Connectors\Dhl\Actions;
 
 use Baka\Contracts\AppInterface;
+use Baka\Support\Str;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Companies\Models\Companies;
@@ -12,8 +13,11 @@ use Kanvas\Connectors\Dhl\Client;
 use Kanvas\Connectors\Dhl\Enums\BookingStateEnum;
 use Kanvas\Connectors\Dhl\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Dhl\Enums\DhlTrackingEventEnum;
+use Kanvas\Connectors\Dhl\Providers\DhlShippingProvider;
 use Kanvas\Souk\Orders\Enums\DeliveryOrderStatusEnum;
 use Kanvas\Souk\Orders\Models\Order;
+use Kanvas\Souk\Shipping\Details\Actions\RecordShippingEventAction;
+use Kanvas\Souk\Shipping\Details\Actions\ResolveOrderShippingDetailAction;
 use Throwable;
 
 class SyncDhlTrackingAction
@@ -68,7 +72,38 @@ class SyncDhlTrackingAction
             } catch (Throwable $exception) {
                 report($exception);
             }
+
+            $this->recordShippingEvents($order, $shipment['events'] ?? []);
         }
+    }
+
+    private function recordShippingEvents(Order $order, array $events): void
+    {
+        try {
+            $detail = new ResolveOrderShippingDetailAction($order, DhlShippingProvider::NAME)->execute();
+
+            $dated = collect($events)
+                ->filter(fn (array $event): bool => ! empty($event['date']))
+                ->sortBy(fn (array $event): string => $this->occurredAt($event)->toIso8601String());
+
+            foreach ($dated as $event) {
+                new RecordShippingEventAction(
+                    detail: $detail,
+                    status: DhlTrackingEventEnum::tryFrom((string) ($event['typeCode'] ?? ''))?->shippingStatus(),
+                    rawCode: (string) ($event['typeCode'] ?? ''),
+                    description: Str::trimToNull($event['description'] ?? null),
+                    location: Str::trimToNull($event['serviceArea'][0]['description'] ?? null),
+                    occurredAt: $this->occurredAt($event),
+                )->execute();
+            }
+        } catch (Throwable $exception) {
+            report($exception);
+        }
+    }
+
+    private function occurredAt(array $event): Carbon
+    {
+        return Carbon::parse(trim(($event['date'] ?? '') . ' ' . ($event['time'] ?? '') . ' ' . ($event['GMTOffset'] ?? '')))->utc();
     }
 
     private function applyLatestEvent(Order $order, array $events): bool

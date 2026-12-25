@@ -1,0 +1,267 @@
+enum ShippingTierPricingMode {
+    CARRIER @enum(value: "carrier")
+    CARRIER_PLUS @enum(value: "carrier_plus")
+    FIXED @enum(value: "fixed")
+}
+
+enum ShippingTierDestinationType {
+    COUNTRY @enum(value: "country")
+    REGION @enum(value: "region")
+}
+
+type ShippingTier {
+    id: ID!
+    uuid: String!
+    code: String!
+    name: String!
+    position: Int!
+    is_active: Boolean!
+    offers: [ShippingTierOffer!]! @hasMany(relation: "offers")
+    created_at: DateTime!
+    updated_at: DateTime!
+}
+
+type ShippingTierOfferDestination {
+    id: ID!
+    type: ShippingTierDestinationType!
+    value: String!
+}
+
+type ShippingTierOfferPrice {
+    id: ID!
+    currency: String!
+    amount: Float!
+}
+
+type ShippingTierOffer {
+    id: ID!
+    uuid: String!
+    tier: ShippingTier! @belongsTo(relation: "tier")
+    services: [String!]!
+    pricing_mode: ShippingTierPricingMode!
+    markup_percent: Float
+    markup_amount: Float
+    markup_currency: String
+    reference_weight: Float!
+    is_default: Boolean!
+    destinations: [ShippingTierOfferDestination!]!
+        @hasMany(relation: "destinations")
+    prices: [ShippingTierOfferPrice!]! @hasMany(relation: "prices")
+    created_at: DateTime!
+    updated_at: DateTime!
+}
+
+input ShippingTierInput {
+    code: String!
+    name: String!
+    position: Int = 0
+    is_active: Boolean = true
+}
+
+input UpdateShippingTierInput {
+    code: String
+    name: String
+    position: Int
+    is_active: Boolean
+}
+
+input ShippingTierDestinationInput {
+    type: ShippingTierDestinationType!
+    value: String!
+}
+
+input ShippingTierPriceInput {
+    currency: String!
+    amount: Float!
+}
+
+input ShippingTierOfferInput {
+    shipping_tier_id: ID!
+    services: [String!]!
+    pricing_mode: ShippingTierPricingMode = CARRIER
+    markup_percent: Float
+    markup_amount: Float
+    markup_currency: String
+    reference_weight: Float = 1
+    is_default: Boolean = false
+    destinations: [ShippingTierDestinationInput!] = []
+    prices: [ShippingTierPriceInput!] = []
+}
+
+input UpdateShippingTierOfferInput {
+    services: [String!]
+    pricing_mode: ShippingTierPricingMode
+    markup_percent: Float
+    markup_amount: Float
+    markup_currency: String
+    reference_weight: Float
+    is_default: Boolean
+    destinations: [ShippingTierDestinationInput!]
+    prices: [ShippingTierPriceInput!]
+}
+
+input ShippingTierOfferPreviewInput {
+    services: [String!]!
+    pricing_mode: ShippingTierPricingMode = CARRIER
+    markup_percent: Float
+    markup_amount: Float
+    markup_currency: String
+    prices: [ShippingTierPriceInput!] = []
+    reference_weight: Float = 1
+    destination: ShippingDestinationInput!
+    region_id: ID
+}
+
+type ShippingTierOfferPreviewService {
+    service: String!
+    service_name: String
+    carrier_amount: Float
+    currency: String
+    transit_min_days: Int
+    transit_max_days: Int
+    chosen: Boolean!
+}
+
+type ShippingTierOfferPreview {
+    currency: String!
+    services: [ShippingTierOfferPreviewService!]!
+    chosen_service: String
+    carrier_amount: Float
+    customer_amount: Float
+    margin: Float
+}
+
+type ShippingTierQuote {
+    tier: String!
+    tier_name: String!
+    amount: Float!
+    currency: String!
+    transit_min_days: Int
+    transit_max_days: Int
+}
+
+extend type Query @guard {
+    shippingTiers(
+        where: _
+            @whereConditions(
+                columns: ["id", "uuid", "code", "name", "is_active"]
+            )
+        orderBy: _
+            @orderBy(columns: ["id", "code", "name", "position", "created_at"])
+    ): [ShippingTier!]!
+        @can(
+            ability: "view"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTier"
+        )
+        @paginate(
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTier"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+
+    shippingTierOffers(
+        where: _
+            @whereConditions(
+                columns: ["id", "uuid", "shipping_tiers_id", "is_default"]
+            )
+        orderBy: _ @orderBy(columns: ["id", "created_at"])
+    ): [ShippingTierOffer!]!
+        @can(
+            ability: "view"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+        )
+        @paginate(
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+            scopes: ["fromApp", "fromCompany", "notDeleted"]
+            defaultCount: 25
+        )
+
+    shippingTierOfferPreview(
+        input: ShippingTierOfferPreviewInput!
+    ): ShippingTierOfferPreview!
+        @can(
+            ability: "view"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\ShippingQuery@previewTierOffer"
+        )
+}
+
+extend type Mutation @guard {
+    createShippingTier(input: ShippingTierInput!): ShippingTier!
+        @can(
+            ability: "create"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTier"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@create"
+        )
+
+    updateShippingTier(id: ID!, input: UpdateShippingTierInput!): ShippingTier!
+        @can(
+            ability: "edit"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTier"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@update"
+        )
+
+    deleteShippingTier(id: ID!): Boolean!
+        @can(
+            ability: "delete"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTier"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@delete"
+        )
+
+    createShippingTierOffer(input: ShippingTierOfferInput!): ShippingTierOffer!
+        @can(
+            ability: "create"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@createOffer"
+        )
+
+    updateShippingTierOffer(
+        id: ID!
+        input: UpdateShippingTierOfferInput!
+    ): ShippingTierOffer!
+        @can(
+            ability: "edit"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@updateOffer"
+        )
+
+    deleteShippingTierOffer(id: ID!): Boolean!
+        @can(
+            ability: "delete"
+            model: "Kanvas\\Souk\\Shipping\\Tiers\\Models\\ShippingTierOffer"
+        )
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\Shipping\\ShippingTierMutation@deleteOffer"
+        )
+}
+
+extend type Query @guardByKanvasIdentifier {
+    shippingTierQuotes(
+        destination: ShippingDestinationInput!
+    ): [ShippingTierQuote!]!
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Queries\\ShippingQuery@tierQuotes"
+        )
+}
+
+extend type Mutation @guardByKanvasIdentifier {
+    applyShippingTier(
+        tier: String!
+        destination: ShippingDestinationInput!
+    ): Cart!
+        @field(
+            resolver: "App\\GraphQL\\Souk\\Mutations\\ShippingMutation@applyTier"
+        )
+}

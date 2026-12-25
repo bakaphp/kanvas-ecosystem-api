@@ -72,20 +72,11 @@ type Order {
     is_duplicate: Boolean! @method(name: "isDuplicate")
     duplicate_of_order_number: String @method(name: "getDuplicateOfOrderNumber")
     activityLogs(
-        where: _@whereConditions(
-            columns: [
-                "log_name"
-                "description"
-                "event"
-                "causer_id"
-            ]
-        )
-        orderBy: _@orderBy(
-            columns: [
-                "id"
-                "created_at"
-            ]
-        )
+        where: _
+            @whereConditions(
+                columns: ["log_name", "description", "event", "causer_id"]
+            )
+        orderBy: _ @orderBy(columns: ["id", "created_at"])
     ): [ActivityLog!]!
         @paginate(
             defaultCount: 25
@@ -687,6 +678,11 @@ extend type Query @guard {
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
             )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
+            )
         hasPeople: _
             @whereHasConditions(
                 handler: "App\\GraphQL\\Souk\\Handlers\\HasPeopleHandler"
@@ -775,6 +771,11 @@ extend type Query @guard {
             @whereHasConditions(
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
+            )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
             )
         hasPeople: _
             @whereHasConditions(
@@ -928,6 +929,11 @@ extend type Query @guard {
             @whereHasConditions(
                 relation: "allItems"
                 columns: ["product_name", "product_sku", "variant_id"]
+            )
+        hasShippingDetails: _
+            @whereHasConditions(
+                relation: "shippingDetails"
+                columns: ["status", "shipping_service", "shipping_tiers_id"]
             )
         hasPeople: _
             @whereHasConditions(
