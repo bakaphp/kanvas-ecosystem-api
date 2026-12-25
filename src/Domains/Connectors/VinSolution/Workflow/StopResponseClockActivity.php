@@ -19,7 +19,7 @@ use Kanvas\Workflow\KanvasActivity;
     name: 'VinSolution Stop Response Clock',
     description: 'Logs our first message to a lead, from the AI or a person, on its VinSolutions record as an outbound call '
         . 'marked not contacted, which stops VinSolutions\' response-time clock. Needs the company\'s '
-        . 'VinSolutions browser session; a lead that did not come from VinSolutions is skipped '
+        . 'VinSolutions browser session; a lead with no VinSolutions lead id is skipped '
         . '(runs on lead-first-answered, whose agent_id or user_id is named in the note; optional param note '
         . 'replaces that note)',
     integration: IntegrationsEnum::VIN_SOLUTION,

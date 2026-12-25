@@ -7,6 +7,7 @@ namespace Kanvas\Connectors\VinSolution\Workflow\Concerns;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Connectors\VinSolution\Session\SessionTokenService;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Guild\Leads\Models\Lead;
@@ -15,8 +16,8 @@ use Kanvas\Workflow\KanvasActivity;
 
 /**
  * A call is logged through the dealer's CarDashboard browser session, which most dealers never
- * stored: that is a skip. A lead missing its VinSolutions ids or a session that died is a FAILED run
- * for someone to fix, not a Sentry report.
+ * stored: that is a skip, like a lead with no VinSolutions lead id. A lead missing its other ids or
+ * a session that died is a FAILED run for someone to fix, not a Sentry report.
  *
  * @phpstan-require-extends KanvasActivity
  */
@@ -33,7 +34,7 @@ trait LogsCallOnVinSolutionsLead
     ): array {
         $this->overwriteAppService($app);
 
-        if (! $entity instanceof Lead || ! $entity->get('downloaded_from_vin_solution')) {
+        if (! $entity instanceof Lead || empty($entity->get(CustomFieldEnum::LEADS->value))) {
             return $this->skipWorkflow('Not a VinSolutions lead; no call to log');
         }
 
