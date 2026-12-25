@@ -408,7 +408,7 @@ final class UnsentFirstMessageServiceTest extends TestCase
         $eleadRule = $this->clockRule(EleadStopResponseClockActivity::class);
         $lead = $this->answeredVinLead();
         $this->runSaid($lead, $vinRule, 'Company has no VinSolutions browser session', 'response');
-        $this->runSaid($lead, $eleadRule, 'Lead was not downloaded from Elead', 'response');
+        $this->runSaid($lead, $eleadRule, 'Not a lead Elead is timing; nothing to stop', 'response');
 
         $report = new UnsentFirstMessageService($this->kanvasApp)->report(1, $this->dealer);
 
