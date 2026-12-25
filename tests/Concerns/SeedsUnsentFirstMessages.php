@@ -8,7 +8,9 @@ use Illuminate\Support\Carbon;
 use Kanvas\AccessControlList\Enums\RolesEnums;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
 use Kanvas\Guild\Customers\Enums\ContactTypeEnum;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Guild\Leads\Models\LeadAttempt;
 use Kanvas\Guild\Leads\Models\LeadStatus;
@@ -131,6 +133,25 @@ trait SeedsUnsentFirstMessages
         }
 
         return $lead->refresh();
+    }
+
+    /**
+     * A VinSolutions lead that got its first message an hour ago, from the AI unless told otherwise.
+     *
+     * @param array<string, int|string> $answer
+     */
+    protected function answeredVinLead(array $answer = []): Lead
+    {
+        return $this->unsentLead([
+            CustomFieldEnum::LEADS->value => '700200300',
+            LeadConfigurationEnum::FIRST_ANSWER->value => [
+                'at' => now()->subHour()->toIso8601String(),
+                'message_id' => 1,
+                'agent_id' => null,
+                'user_id' => null,
+                ...$answer,
+            ],
+        ]);
     }
 
     protected function reachOutStatusOf(Lead $lead): string

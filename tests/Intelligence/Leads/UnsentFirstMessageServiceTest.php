@@ -6,12 +6,17 @@ namespace Tests\Intelligence\Leads;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
+use Kanvas\Connectors\Elead\Activities\StopResponseClockActivity as EleadStopResponseClockActivity;
+use Kanvas\Connectors\VinSolution\Enums\CustomFieldEnum;
+use Kanvas\Connectors\VinSolution\Workflow\StopResponseClockActivity;
 use Kanvas\CustomFields\Models\AppsCustomFields;
 use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
+use Kanvas\Guild\Leads\Enums\LeadGroupStatusEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Activities\AgentReachOutActivity;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Enums\IntelligenceModeEnum;
+use Kanvas\Intelligence\Leads\DataTransferObject\RunningResponseClock;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessage;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
 use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
@@ -20,6 +25,7 @@ use Kanvas\Intelligence\Leads\Services\UnsentFirstMessageService;
 use Kanvas\Intelligence\Services\LeadConfigurationService;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Kanvas\Workflow\Integrations\Models\EntityIntegrationHistory;
+use Kanvas\Workflow\Rules\Models\Rule;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Concerns\SeedsUnsentFirstMessages;
@@ -302,6 +308,17 @@ final class UnsentFirstMessageServiceTest extends TestCase
             params: ['agent_id' => $agent->getId()],
         );
         $lead = $this->unsentLead();
+        $this->runSaid($lead, $rule, $message, $column);
+
+        return $lead;
+    }
+
+    private function runSaid(
+        Lead $lead,
+        Rule $rule,
+        string $message,
+        string $column,
+    ): void {
         EntityIntegrationHistory::query()->insert([
             'entity_namespace' => Lead::class,
             'entity_id' => $lead->getId(),
@@ -314,8 +331,115 @@ final class UnsentFirstMessageServiceTest extends TestCase
             $column => json_encode(['error' => $message]),
             'created_at' => now(),
         ]);
+    }
 
-        return $lead;
+    public function testSaysWhetherTheSalespersonSentAMessage(): void
+    {
+        $this->firstMessageAgent();
+        $contacted = [LeadConfigurationEnum::CONTACTED->value => LeadGroupStatusEnum::CONTACTED->value];
+        $sentAt = now()->subHour();
+        $wrote = $this->unsentLead([
+            ...$contacted,
+            LeadConfigurationEnum::FIRST_ANSWER->value => [
+                'at' => $sentAt->toIso8601String(),
+                'message_id' => 1,
+                'agent_id' => null,
+                'user_id' => auth()->user()->getId(),
+            ],
+        ]);
+        $marked = $this->unsentLead($contacted);
+        $beforeMessagesWereRecorded = $this->unsentLead($contacted);
+        Lead::query()
+            ->whereKey($beforeMessagesWereRecorded->getId())
+            ->update(['created_at' => '2026-12-23 12:00:00']);
+
+        $said = new UnsentFirstMessageService($this->kanvasApp)
+            ->report(3650, $this->dealer)
+            ->unsent
+            ->mapWithKeys(fn (UnsentFirstMessage $row): array => [$row->lead->getId() => $row->salesperson]);
+
+        $this->assertSame(
+            'sent a message ' . $sentAt->setTimezone($this->dealer->getTimezoneOrUtc())->format('m-d H:i'),
+            $said[$wrote->getId()]
+        );
+        $this->assertSame('contacted, no message', $said[$marked->getId()]);
+        $this->assertSame('contacted', $said[$beforeMessagesWereRecorded->getId()]);
+    }
+
+    public function testAClockLeftRunningIsListedWithWhatItsRunSaid(): void
+    {
+        $rule = $this->clockRule();
+        $byAi = $this->answeredVinLead();
+        $byPerson = $this->answeredVinLead(['user_id' => auth()->user()->getId()]);
+        $this->runSaid($byAi, $rule, 'Company has no VinSolutions browser session', 'response');
+
+        $report = new UnsentFirstMessageService($this->kanvasApp)->report(1, $this->dealer);
+        $clocks = $report->clocksRunning->keyBy(fn (RunningResponseClock $row): int => $row->lead->getId());
+
+        $this->assertCount(2, $clocks);
+        $this->assertSame('Company has no VinSolutions browser session', $clocks[$byAi->getId()]->reason);
+        $this->assertSame('AI', $clocks[$byAi->getId()]->answeredBy);
+        $this->assertSame('it never ran', $clocks[$byPerson->getId()]->reason);
+        $this->assertSame('salesperson', $clocks[$byPerson->getId()]->answeredBy);
+        $this->assertSame(2, $report->byDealer()[0]['clock_not_stopped']);
+    }
+
+    public function testAClockIsCountedOnlyWhenThereIsOneToStop(): void
+    {
+        $this->clockRule();
+        $stopped = $this->answeredVinLead();
+        $stopped->set(CustomFieldEnum::RESPONSE_CLOCK_STOPPED_AT->value, now()->toDateTimeString());
+        $this->answeredVinLead(['at' => now()->subMinutes(2)->toIso8601String()]);
+        $this->unsentLead([CustomFieldEnum::LEADS->value => '700200300']);
+        $notInTheCrm = $this->answeredVinLead();
+        $notInTheCrm->del(CustomFieldEnum::LEADS->value);
+        $old = $this->answeredVinLead();
+        Lead::query()->whereKey($old->getId())->update(['created_at' => '2026-12-23 12:00:00']);
+
+        $report = new UnsentFirstMessageService($this->kanvasApp)->report(3650, $this->dealer);
+
+        $this->assertSame(1, $report->totalClocksStopped());
+        $this->assertCount(0, $report->clocksRunning);
+    }
+
+    public function testAnotherCrmsSkippedRunIsNotTheReason(): void
+    {
+        $vinRule = $this->clockRule();
+        $eleadRule = $this->clockRule(EleadStopResponseClockActivity::class);
+        $lead = $this->answeredVinLead();
+        $this->runSaid($lead, $vinRule, 'Company has no VinSolutions browser session', 'response');
+        $this->runSaid($lead, $eleadRule, 'Not a lead Elead is timing; nothing to stop', 'response');
+
+        $report = new UnsentFirstMessageService($this->kanvasApp)->report(1, $this->dealer);
+
+        $this->assertSame(
+            ['Company has no VinSolutions browser session'],
+            $report->clocksRunning->pluck('reason')->all()
+        );
+    }
+
+    public function testADealerWithNoClockRuleIsNotReported(): void
+    {
+        $this->answeredVinLead();
+
+        $report = new UnsentFirstMessageService($this->kanvasApp)->report(1, $this->dealer);
+
+        $this->assertCount(0, $report->clocksRunning);
+        $this->assertSame(0, $report->totalClocksStopped());
+    }
+
+    /**
+     * @param class-string $activity
+     */
+    private function clockRule(string $activity = StopResponseClockActivity::class): Rule
+    {
+        return $this->createSyncRule(
+            app: $this->kanvasApp,
+            event: WorkflowEnum::LEAD_FIRST_ANSWERED->value,
+            modelClass: Lead::class,
+            activityClass: $activity,
+            company: $this->dealer,
+        );
     }
 
     public function testCountsSentAndInactiveLeadsWithoutListingThem(): void

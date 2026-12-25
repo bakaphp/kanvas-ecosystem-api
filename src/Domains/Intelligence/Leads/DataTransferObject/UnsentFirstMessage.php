@@ -6,12 +6,15 @@ namespace Kanvas\Intelligence\Leads\DataTransferObject;
 
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Leads\Concerns\DescribesReportedLead;
 
 /**
  * One active lead that never got a first message.
  */
 final readonly class UnsentFirstMessage
 {
+    use DescribesReportedLead;
+
     /**
      * @param string $cameBy how the lead got in: `live pull`, `command`, or `no mark`
      * @param string $email whether there is an address to write to: `yes`, `no`, `opted out`
@@ -67,11 +70,11 @@ final readonly class UnsentFirstMessage
     {
         return [
             'lead_id' => $this->lead->getId(),
-            'name' => $this->lead->people?->name ?: trim($this->lead->firstname . ' ' . $this->lead->lastname),
+            'name' => $this->leadName($this->lead),
             'dealer' => $this->lead->company->name,
             'source' => (string) $this->lead->source?->name,
-            'in_kanvas' => $this->local($this->lead->created_at),
-            'in_crm' => $this->local($this->crmCreatedAt) . ($this->isOldInCrm() ? ' OLD' : ''),
+            'in_kanvas' => $this->onDealersClock($this->lead, $this->lead->created_at),
+            'in_crm' => $this->onDealersClock($this->lead, $this->crmCreatedAt) . ($this->isOldInCrm() ? ' OLD' : ''),
             'came_by' => $this->cameBy,
             'status' => $this->status,
             'reach_out' => $this->reachOutStatus,
@@ -84,10 +87,5 @@ final readonly class UnsentFirstMessage
             'reason' => $this->reason,
             'needs_review' => $this->needsReview,
         ];
-    }
-
-    private function local(?Carbon $at): string
-    {
-        return $at?->copy()->setTimezone($this->lead->company->getTimezoneOrUtc())->format('m-d H:i') ?? '-';
     }
 }
