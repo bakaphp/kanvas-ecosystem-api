@@ -12,6 +12,7 @@ use Kanvas\Connectors\OpenCode\Support\ShellRules;
 use Kanvas\Intelligence\AgentRuntime\Harness\Actions\CollectSessionScreenshotsAction;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\AgentTaskSession;
 use Kanvas\Intelligence\AgentRuntime\Harness\Models\CodingRepositoryMemory;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineShellService;
 use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
@@ -177,6 +178,10 @@ class SessionContextBuilder
      */
     private function shellSection(): array
     {
+        if ($this->shellRules?->isOpen() ?? false) {
+            return $this->ownMachineSection($this->shellRules);
+        }
+
         $allowed = $this->shellRules?->allowed() ?? [];
 
         if ($allowed === []) {
@@ -194,6 +199,28 @@ class SessionContextBuilder
             '- "Permission denied: shell" is about that line only. Run the allowed commands by themselves and go on.',
             '- If the task needs a command you cannot run, do the rest and say in your report which command it was. '
                 . 'Never guess its output.',
+        ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function ownMachineSection(ShellRules $rules): array
+    {
+        $tools = MachineShellService::toolsDirectory($this->agent);
+
+        return [
+            '',
+            '## Your machine',
+            '',
+            'This computer is yours. Run any command, install what you need in your own account, and write a script '
+                . 'when that gets the work done.',
+            '',
+            '- Keep helper scripts in `' . $tools . '`, never in this checkout, so they stay out of the change. Look '
+                . 'there first: you may have written it already.',
+            '- Refused: `' . implode('`, `', $rules->refused()) . '`. A refusal is an answer: never reach the same '
+                . 'thing another way. Report it.',
+            '- Never guess the output of something you did not run.',
         ];
     }
 
@@ -219,8 +246,11 @@ class SessionContextBuilder
                 . 'change touches) and report the result truthfully: a failing suite is reported as failing.',
             '- If the setup itself is broken (a new dependency, a migration), fix `.kanvas-setup/` in the same change '
                 . 'and say so.',
-            '- A command outside what this project allows asks a person first. Ask only when you need it.',
         ];
+
+        if (! ($this->shellRules?->isOpen() ?? false)) {
+            $lines[] = '- A command outside what this project allows asks a person first. Ask only when you need it.';
+        }
 
         if ($this->composeProject !== null) {
             $lines[] = '- Services run under the Docker Compose project `' . $this->composeProject . '`: always '

@@ -27,6 +27,7 @@ use Override;
  * @property int $apps_id
  * @property int $companies_id
  * @property int|null $users_id
+ * @property int|null $owner_agent_id
  * @property string $scope
  * @property string $name
  * @property string $slug
@@ -91,6 +92,7 @@ class AgentMachine extends BaseModel
     protected function casts(): array
     {
         return [
+            'owner_agent_id' => 'integer',
             'is_active' => 'boolean',
             'is_connected' => 'boolean',
             'runner_capabilities' => Json::class,
@@ -182,6 +184,25 @@ class AgentMachine extends BaseModel
     public function machineScope(): MachineScopeEnum
     {
         return MachineScopeEnum::tryFrom((string) $this->scope) ?? MachineScopeEnum::COMPANY;
+    }
+
+    public function isOwnedBy(Agent $agent): bool
+    {
+        return self::ownedBy($agent)?->getId() === $this->getId();
+    }
+
+    public static function ownedBy(Agent $agent): ?self
+    {
+        /** @var self|null $machine */
+        $machine = self::query()
+            ->fromApp($agent->app)
+            ->where('companies_id', $agent->companies_id)
+            ->where('owner_agent_id', $agent->getId())
+            ->where('is_active', 1)
+            ->notDeleted()
+            ->first();
+
+        return $machine;
     }
 
     public static function hashRunnerToken(string $token): string

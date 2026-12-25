@@ -255,7 +255,7 @@ class SelfHostedProgrammingAgent extends SystemUserAgent
 
         $prompt = str_replace('{COMPUTERS}', trim($this->computersPromptBlock()), $base);
 
-        return $prompt . $this->platformContextBlock();
+        return $prompt . $this->ownMachinePromptBlock() . $this->platformContextBlock();
     }
 
     /**
