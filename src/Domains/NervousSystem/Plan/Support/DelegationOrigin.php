@@ -119,14 +119,18 @@ final readonly class DelegationOrigin
      */
     private function openTasksFor(Agent $agent): Collection
     {
-        if ($this->plan === null || ! $this->isAPlanWithTasksToPick()) {
+        if (! $this->isAPlanWithTasksToPick()) {
             return new Collection();
         }
 
         return $this->plan->steps()
             ->open()
-            ->where('is_deleted', 0)
-            ->where(fn (Builder $query): Builder => $query->whereNull('agent_id')->orWhere('agent_id', $agent->getId()))
+            ->notDeleted()
+            ->where(
+                fn (Builder $query): Builder => $query
+                    ->whereNull('agent_id')
+                    ->orWhere('agent_id', $agent->getId())
+            )
             ->orderBy('sequence')
             ->orderBy('id')
             ->get();
@@ -137,6 +141,8 @@ final readonly class DelegationOrigin
      */
     private static function describe(Collection $tasks): string
     {
-        return $tasks->map(fn (Task $task): string => sprintf('#%d "%s"', $task->getId(), $task->title))->implode(', ');
+        return $tasks
+            ->map(fn (Task $task): string => sprintf('#%d "%s"', $task->getId(), $task->title))
+            ->implode(', ');
     }
 }

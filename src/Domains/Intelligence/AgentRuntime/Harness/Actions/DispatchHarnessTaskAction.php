@@ -143,26 +143,31 @@ class DispatchHarnessTaskAction
 
     /**
      * Left pending, the task reads as not started and is handed out again. Read again on the writer: the job may
-     * have ended, or someone closed the task, while it was being dispatched.
+     * have ended, or someone closed the task, while it was being dispatched. A failure is only reported: the job
+     * is already running, and an error here would tell the agent it never started.
      */
     private function parkPlanTask(Task $planTask, Task $job): void
     {
-        $open = Task::query()
-            ->useWritePdo()
-            ->whereKey([$planTask->getId(), $job->getId()])
-            ->open()
-            ->get();
-        $current = $open->find($planTask->getId());
+        try {
+            $open = Task::query()
+                ->useWritePdo()
+                ->whereKey([$planTask->getId(), $job->getId()])
+                ->open()
+                ->get();
+            $current = $open->find($planTask->getId());
 
-        if ($current === null || $open->count() < 2) {
-            return;
+            if ($current === null || $open->count() < 2) {
+                return;
+            }
+
+            new WaitOnDelegatedWorkAction(
+                task: $current,
+                titles: [$job->title],
+                worker: $this->agent,
+            )->execute();
+        } catch (Throwable $e) {
+            report($e);
         }
-
-        new WaitOnDelegatedWorkAction(
-            task: $current,
-            titles: [$job->title],
-            worker: $this->agent,
-        )->execute();
     }
 
     private function dispatch(DelegationOrigin $origin): Task
@@ -178,7 +183,9 @@ class DispatchHarnessTaskAction
         $repository = $this->resolveRepository();
         $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
-        $task = $this->retryOf === null ? $this->recordAsTask($brief, $attachmentIds, $origin) : $this->taskToRetry($this->retryOf);
+        $task = $this->retryOf === null
+            ? $this->recordAsTask($brief, $attachmentIds, $origin)
+            : $this->taskToRetry($this->retryOf);
         $session = $this->newSession($task);
 
         if ($this->launchesItsOwnContainer()) {

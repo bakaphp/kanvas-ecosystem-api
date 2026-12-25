@@ -16,6 +16,7 @@ use Kanvas\NervousSystem\Plan\Jobs\WakeAgentForPlanJob;
 use Kanvas\NervousSystem\Plan\Models\Plan;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Models\TaskChildOutcome;
+use RuntimeException;
 use Tests\TestCase;
 use Tests\Traits\MakesPlans;
 
@@ -118,14 +119,21 @@ class CodingJobFromAPlanTest extends TestCase
             fn () => Task::query()->whereKey($task->getId())->update(['status' => TaskStatusEnum::SKIPPED->value])
         );
 
-        try {
-            $this->start($plan);
-        } finally {
-            AgentTaskSession::flushEventListeners();
-            AgentTaskSession::clearBootedModels();
-        }
+        $this->start($plan);
 
         $this->assertSame(TaskStatusEnum::SKIPPED->value, $task->refresh()->status);
+    }
+
+    public function testAJobThatStartedIsReportedAsStartedWhenItsTaskCannotBeParked(): void
+    {
+        $plan = $this->makePlan();
+        $task = $this->makeTask($plan);
+        Task::updating(
+            fn (Task $updating) => $updating->is($task) ? throw new RuntimeException('Lock wait timeout') : null
+        );
+
+        $this->assertSame($task->getId(), $this->start($plan)->parent_task_id);
+        $this->assertSame(TaskStatusEnum::PENDING->value, $task->refresh()->status);
     }
 
     public function testAJobStartedFromACodingJobsOwnPlanIsNotItsChild(): void
