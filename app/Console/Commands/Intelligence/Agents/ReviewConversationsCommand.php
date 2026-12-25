@@ -20,6 +20,7 @@ use Kanvas\Intelligence\ConversationReview\Enums\ConversationProblemEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 use Kanvas\Intelligence\ConversationReview\Repositories\ConversationReviewRepository;
 use Kanvas\Intelligence\ConversationReview\Services\AgentPromptService;
+use Kanvas\Intelligence\ConversationReview\Services\ConversationRulesService;
 use Kanvas\Intelligence\ConversationReview\Services\LeadConversationReader;
 use Symfony\Component\Console\Output\OutputInterface;
 
@@ -41,7 +42,7 @@ class ReviewConversationsCommand extends Command
                             {--lead_ids= : Only these leads, separated by commas}
                             {--from= : First day, Y-m-d in the company time zone. Default: yesterday}
                             {--to= : Last day, included. Default: today}
-                            {--ai : Also have the AI read the conversations where the customer wrote. Costs one call each}
+                            {--ai : Also have the AI read the conversations where the customer wrote or the agent sent its first message. Costs one call each}
                             {--model= : Model for the AI read, instead of the app\'s own}
                             {--save : Keep the results, for kanvas:intelligence:conversation-reviews}
                             {--again : Also review what has a saved review and no new message. With --save, as a new row}';
@@ -108,7 +109,9 @@ class ReviewConversationsCommand extends Command
             $before = ConversationReviewRepository::latestFor($conversation);
             $needsAi = $this->option('ai') && $conversation->isWorthReading();
 
-            $alreadyReviewed = $before !== null && ($before->model !== null || ! $needsAi);
+            $alreadyReviewed = $before !== null
+                && ($before->model !== null || ! $needsAi)
+                && $before->hasEvery(new ConversationRulesService()->findings($conversation));
 
             if ($alreadyReviewed && ! $this->option('again')) {
                 $this->skipped++;

@@ -12,15 +12,19 @@ use Illuminate\Support\Collection;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Communication\Messages\Enums\DeliveryStatusEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Guild\Leads\Enums\ConfigurationEnum as LeadConfigurationEnum;
 use Kanvas\Guild\Leads\Enums\LeadMessageTypeEnum;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Enums\AgentMessageTypeEnum;
 use Kanvas\Intelligence\Agents\Neuron\Stores\EntityRollupMessageStore;
 use Kanvas\Intelligence\Agents\Repositories\AgentsRepository;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ToolRun;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Leads\Services\FirstMessageEligibilityService;
 use Kanvas\Social\Channels\Models\Channel;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\AppModuleMessage;
@@ -35,6 +39,9 @@ final class LeadConversationReader
 
     /** Widest distance between a dealer's day and the UTC one. */
     private const int MAX_OFFSET_HOURS = 14;
+
+    private const int MAX_NOTES = 20;
+    private const int MAX_NOTE = 500;
 
     public function __construct(
         private readonly Apps $app
@@ -179,7 +186,47 @@ final class LeadConversationReader
             to: $end,
             handedOff: (bool) $lead->get(ConfigurationEnum::AGENT_HAND_OFF->value),
             aiOn: ! $lead->isAiMuted(),
+            answerTimes: AnswerTimes::for($lead),
+            firstMessageDueFrom: $this->gotFirstMessage($lead) ? $lead->created_at : null,
+            notes: $this->notes($messages, $end, $lead->company->getTimezoneOrUtc()),
         );
+    }
+
+    /**
+     * Not by its first answer: that one is also written by a follow-up on an old lead.
+     */
+    private function gotFirstMessage(Lead $lead): bool
+    {
+        return FirstMessageEligibilityService::wasSent(
+            $lead->get(AgentReachOutConfigEnum::STATUS->value),
+            $lead->get(LeadConfigurationEnum::SENT_FIRST_MESSAGE_AT->value),
+            null
+        );
+    }
+
+    /**
+     * Not the agents' own: a message that was not sent is kept as a note too, and instructs nobody.
+     *
+     * @param Collection<int, Message> $messages
+     * @return list<string>
+     */
+    private function notes(Collection $messages, Carbon $end, string $timezone): array
+    {
+        return $messages
+            ->filter(fn (Message $message): bool => $message->messageType?->verb === LeadMessageTypeEnum::NOTES->value
+                && $message->created_at->lte($end)
+                && MessageSenderTypeEnum::fromPayload($message->getMessage()) !== MessageSenderTypeEnum::AGENT)
+            // A note imported from a CRM keeps its own date.
+            ->sortBy('created_at')
+            ->take(-self::MAX_NOTES)
+            ->map(
+                fn (Message $message): string => $message->created_at->copy()
+                    ->setTimezone($timezone)
+                    ->format('Y-m-d H:i')
+                    . ' ' . Str::limit(Str::squish(Str::htmlToText($message->contentText())), self::MAX_NOTE)
+            )
+            ->values()
+            ->all();
     }
 
     /**

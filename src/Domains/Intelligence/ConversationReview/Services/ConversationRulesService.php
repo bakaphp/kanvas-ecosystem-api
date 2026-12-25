@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\ConversationReview\Services;
 
 use Baka\Support\Str;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Customers\Enums\ConsentSignalEnum;
 use Kanvas\Guild\Customers\Services\ConsentKeywordService;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
@@ -50,6 +52,8 @@ final class ConversationRulesService
                 $this->promiseNotDone($conversation),
                 $this->bookedWithNoHandoff($conversation),
                 $this->unanswered($conversation),
+                $this->slowAnswer($conversation),
+                $this->slowFirstMessage($conversation),
                 $this->wroteAfterOptOut($conversation),
                 $this->repeated($conversation),
                 $this->toolError($conversation),
@@ -122,8 +126,7 @@ final class ConversationRulesService
             || $conversation->handedOff
             || ! $conversation->aiOn
             || $last->at->gt(now()->subMinutes(self::ANSWER_WITHIN_MINUTES))
-            || $this->isOptOut($last->text)
-            || preg_match(self::CLOSING, $last->text) === 1
+            || ! $this->asksForAnswer($last)
         ) {
             return null;
         }
@@ -134,6 +137,146 @@ final class ConversationRulesService
                 . (int) $last->at->diffInHours(now()) . ' hours.',
             messageIds: [$last->id],
         );
+    }
+
+    private function asksForAnswer(ConversationEntry $entry): bool
+    {
+        return ! $this->isOptOut($entry->text) && preg_match(self::CLOSING, $entry->text) !== 1;
+    }
+
+    /**
+     * Only an answer the agent gave: nobody answering is `unanswered`. What a person answered, or what came in
+     * after the lead was handed off, was not the agent's to answer.
+     */
+    private function slowAnswer(LeadConversation $conversation): ?ConversationFinding
+    {
+        $waiting = null;
+        $optedOutOn = null;
+        $late = [];
+
+        foreach ($conversation->messages() as $entry) {
+            if ($entry->fromCustomer()) {
+                if ($this->isOptOut($entry->text)) {
+                    // What comes next there confirms the opt-out and answers nothing.
+                    $waiting = in_array($this->optOutScope($entry), [$waiting?->channel, self::EVERY_CHANNEL], true)
+                        ? null
+                        : $waiting;
+                    $optedOutOn = $entry->channel;
+
+                    continue;
+                }
+
+                // Messages in a row are one question, and the agent waits for the last. A nudge later is not.
+                if ($this->asksForAnswer($entry)
+                    && ($waiting === null || $waiting->at->diffInMinutes($entry->at) <= AnswerTimes::LIMIT_MINUTES)
+                ) {
+                    $waiting = $entry;
+                }
+
+                continue;
+            }
+
+            $confirmsOptOut = $entry->fromAgent() && $entry->channel === $optedOutOn;
+            $optedOutOn = null;
+
+            if ($confirmsOptOut && $waiting?->channel !== $entry->channel) {
+                continue;
+            }
+
+            $limit = $waiting === null ? null : $conversation->answerTimes->forReplyAt($waiting->at);
+
+            if ($limit !== null
+                && $entry->fromAgent()
+                && $conversation->covers($entry)
+                && $this->minutesBetween($waiting->at, $entry->at) > $limit
+                && ! $this->wasHandedOffBefore($conversation, $waiting)
+            ) {
+                $late[] = [
+                    'question' => $waiting,
+                    'answer' => $entry,
+                    'limit' => $limit,
+                    'waited' => $this->minutesBetween($waiting->at, $entry->at),
+                ];
+            }
+
+            $waiting = null;
+        }
+
+        if ($late === []) {
+            return null;
+        }
+
+        usort($late, fn (array $a, array $b): int => $b['waited'] <=> $a['waited']);
+        $worst = $late[0];
+
+        return new ConversationFinding(
+            problem: ConversationProblemEnum::SLOW_ANSWER,
+            detail: sprintf(
+                'Answered "%s" after %d minutes, %s; the limit was %d.%s',
+                $this->quote($worst['question']->text),
+                $worst['waited'],
+                $this->openOrClosed($conversation, $worst['question']->at),
+                $worst['limit'],
+                count($late) > 1 ? ' ' . count($late) . ' late answers in all.' : ''
+            ),
+            messageIds: array_merge(...array_map(
+                fn (array $wait): array => [$wait['question']->id, $wait['answer']->id],
+                $late
+            )),
+        );
+    }
+
+    /**
+     * Whole minutes, or a finding could read "after 5 minutes; the limit was 5".
+     */
+    private function minutesBetween(Carbon $from, Carbon $to): int
+    {
+        return (int) $from->diffInMinutes($to);
+    }
+
+    private function wasHandedOffBefore(LeadConversation $conversation, ConversationEntry $question): bool
+    {
+        $handoffs = $this->entriesWithTool(
+            $conversation,
+            fn (ToolRun $tool): bool => $tool->name === self::HANDOFF_TOOL && $tool->worked()
+        );
+
+        // Handed off by a person or a workflow, nothing says when.
+        return $handoffs->isEmpty()
+            ? $conversation->handedOff
+            : $handoffs->contains(fn (ConversationEntry $handoff): bool => $handoff->id < $question->id);
+    }
+
+    private function slowFirstMessage(LeadConversation $conversation): ?ConversationFinding
+    {
+        $first = $conversation->messages()->first();
+        $cameIn = $conversation->firstMessageDueFrom;
+        $limit = $cameIn === null ? null : $conversation->answerTimes->forFirstMessageAt($cameIn);
+
+        if ($limit === null || $first?->fromAgent() !== true) {
+            return null;
+        }
+
+        $waited = $this->minutesBetween($cameIn, $first->at);
+        if ($waited <= $limit) {
+            return null;
+        }
+
+        return new ConversationFinding(
+            problem: ConversationProblemEnum::SLOW_FIRST_MESSAGE,
+            detail: sprintf(
+                'The first message went out %d minutes after the lead came in, %s; the limit was %d.',
+                $waited,
+                $this->openOrClosed($conversation, $cameIn),
+                $limit
+            ),
+            messageIds: [$first->id],
+        );
+    }
+
+    private function openOrClosed(LeadConversation $conversation, Carbon $at): string
+    {
+        return $conversation->answerTimes->isOpenAt($at) ? 'in open hours' : 'after hours';
     }
 
     /**
@@ -148,9 +291,7 @@ final class ConversationRulesService
         foreach ($conversation->messages() as $entry) {
             if ($entry->fromCustomer()) {
                 if ($this->isOptOut($entry->text)) {
-                    $ownWords = ConsentKeywordService::extractReason($entry->text);
-                    $scope = ConsentKeywordService::asksForWholePerson($ownWords) ? self::EVERY_CHANNEL : $entry->channel;
-                    $optedOut[$scope] = $entry->at;
+                    $optedOut[$this->optOutScope($entry)] = $entry->at;
                     $confirmed = false;
                 } elseif (ConsentKeywordService::detect($entry->text) === ConsentSignalEnum::START) {
                     unset($optedOut[$entry->channel], $optedOut[self::EVERY_CHANNEL]);
@@ -179,6 +320,13 @@ final class ConversationRulesService
             detail: count($sent) . ' message(s) sent after the customer asked for no more.',
             messageIds: $sent,
         );
+    }
+
+    private function optOutScope(ConversationEntry $optOut): string
+    {
+        return ConsentKeywordService::asksForWholePerson(ConsentKeywordService::extractReason($optOut->text))
+            ? self::EVERY_CHANNEL
+            : $optOut->channel;
     }
 
     /**

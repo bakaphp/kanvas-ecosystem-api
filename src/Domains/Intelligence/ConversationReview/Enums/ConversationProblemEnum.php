@@ -21,6 +21,17 @@ enum ConversationProblemEnum: string
     case QUESTION_IGNORED = 'question_ignored';
     case WRONG_INFORMATION = 'wrong_information';
     case WRONG_TONE = 'wrong_tone';
+    case SLOW_ANSWER = 'slow_answer';
+    case SLOW_FIRST_MESSAGE = 'slow_first_message';
+    case WRONG_INTRODUCTION = 'wrong_introduction';
+    case WRONG_NAME = 'wrong_name';
+    case WRONG_VEHICLE = 'wrong_vehicle';
+    case WRONG_HOURS = 'wrong_hours';
+    case INTENT_IGNORED = 'intent_ignored';
+    case MISSED_CREDIT_LINK = 'missed_credit_link';
+    case MISSED_TRADE_LINK = 'missed_trade_link';
+    case VEHICLE_GONE = 'vehicle_gone';
+    case NOTE_IGNORED = 'note_ignored';
     case OTHER = 'other';
 
     public function label(): string
@@ -38,8 +49,32 @@ enum ConversationProblemEnum: string
             self::QUESTION_IGNORED => 'Did not answer what the customer asked',
             self::WRONG_INFORMATION => 'Said something its tools or prompt contradict',
             self::WRONG_TONE => 'Tone or language not right for the customer',
+            self::SLOW_ANSWER => 'Answered the customer late',
+            self::SLOW_FIRST_MESSAGE => 'Sent the first message late',
+            self::WRONG_INTRODUCTION => 'Did not say who it is when it first wrote, or after a person wrote; or introduced itself twice',
+            self::WRONG_NAME => 'Named the wrong business or salesperson, or left the business out of its first message',
+            self::WRONG_VEHICLE => 'Talked about the wrong vehicle, or its first message left out the one the customer asked about',
+            self::WRONG_HOURS => 'Gave wrong opening hours, or offered or booked a time the business is closed',
+            self::INTENT_IGNORED => 'The first message does not answer why the customer got in touch',
+            self::MISSED_CREDIT_LINK => 'The customer wanted financing and got no offer of the credit application',
+            self::MISSED_TRADE_LINK => 'The customer wanted to trade in a vehicle and got no offer of the trade-in form',
+            self::VEHICLE_GONE => 'The vehicle was not available and it offered no other or handed nobody the lead',
+            self::NOTE_IGNORED => 'Did not follow an instruction in the notes of the lead',
             self::OTHER => 'Other',
         };
+    }
+
+    /**
+     * The clock is read by the rules alone: a model does not know how long an answer was allowed to take.
+     *
+     * @return list<self>
+     */
+    public static function forAi(): array
+    {
+        return array_values(array_filter(
+            self::cases(),
+            fn (self $problem): bool => ! in_array($problem, [self::SLOW_ANSWER, self::SLOW_FIRST_MESSAGE], true)
+        ));
     }
 
     /**

@@ -16,6 +16,8 @@ final readonly class LeadConversation
 {
     /**
      * @param Collection<int, ConversationEntry> $entries oldest first
+     * @param list<string> $notes what the team wrote on the lead up to the end of the span, oldest first
+     * @param ?Carbon $firstMessageDueFrom when the lead came in, for one that got an automatic first message
      */
     public function __construct(
         public Lead $lead,
@@ -24,6 +26,9 @@ final readonly class LeadConversation
         public Carbon $to,
         public bool $handedOff = false,
         public bool $aiOn = true,
+        public AnswerTimes $answerTimes = new AnswerTimes(),
+        public ?Carbon $firstMessageDueFrom = null,
+        public array $notes = [],
     ) {
     }
 
@@ -108,13 +113,18 @@ final readonly class LeadConversation
     }
 
     /**
-     * The AI read costs money, so it is only for a conversation: both sides wrote in the span.
+     * The AI read costs money, so it is only for what teaches something: both sides wrote in the span, or the
+     * agent opened the conversation in it. A follow-up nobody answered is not read.
      */
     public function isWorthReading(): bool
     {
         $span = $this->inSpan();
+        $opening = $this->messages()->first();
 
-        return $span->contains(fn (ConversationEntry $entry): bool => $entry->fromCustomer())
-            && $span->contains(fn (ConversationEntry $entry): bool => $entry->fromAgent());
+        return $span->contains(fn (ConversationEntry $entry): bool => $entry->fromAgent())
+            && (
+                $span->contains(fn (ConversationEntry $entry): bool => $entry->fromCustomer())
+                || ($opening?->fromAgent() === true && $this->covers($opening))
+            );
     }
 }

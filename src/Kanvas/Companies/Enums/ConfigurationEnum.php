@@ -31,9 +31,12 @@ enum ConfigurationEnum: string
     case CREATE_SOCIAL_CHANNELS_ON_CONTACT_SAVE = 'guild_create_social_channels_on_contact_save';
 
     /**
-     * How long support mode waits for a human before the agent answers. Two sites read it — the
-     * dispatch delay and the CRM note that tells the salesperson how long we waited — and a note
-     * quoting a different number than the wait it describes is worse than no note.
+     * How long support mode waits for a human before the agent answers. Read by the dispatch delay, the
+     * conversation review and the CRM note that tells the salesperson how long we waited: a note quoting
+     * a different number than the wait it describes is worse than no note.
      */
     public const int UN_RESPONDED_SALESPERSON_MESSAGES_DEFAULT = 10;
+
+    /** How long support mode holds a lead's first message, for a company that set nothing. */
+    public const int MESSAGE_MINUTES_INTERVAL_DEFAULT = 60;
 }

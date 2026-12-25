@@ -68,7 +68,8 @@ class SendDelayMessageCommand extends Command
             $this->newLine();
             $this->info('Processing company: ' . $company->name);
 
-            $delayMinutes = $company->get(CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value) ?? 60;
+            $delayMinutes = $company->get(CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL->value)
+                ?? CompanyConfigurationEnum::MESSAGE_MINUTES_INTERVAL_DEFAULT;
             $messages = $this->getLockedFirstMessages($app, $company, $delayMinutes);
 
             foreach ($messages as $message) {

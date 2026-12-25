@@ -8,7 +8,6 @@ use Baka\Support\Str;
 use Baka\Traits\KanvasJobsTrait;
 use Illuminate\Console\Command;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Intelligence\ConversationReview\Actions\ResolveConversationReviewAction;
@@ -131,17 +130,7 @@ class ConversationReviewsCommand extends Command
         $reviews = $this->saved($app)
             ->where('verdict', '!=', ConversationVerdictEnum::GOOD->value)
             ->where('status', '!=', ReviewStatusEnum::DISMISSED->value)
-            // A conversation reviewed again counts by its newest review, unless that one looked at fewer days.
-            ->whereNotExists(
-                fn (QueryBuilder $query) => $query
-                    ->from('conversation_reviews as newer')
-                    ->whereColumn('newer.apps_id', 'conversation_reviews.apps_id')
-                    ->whereColumn('newer.leads_id', 'conversation_reviews.leads_id')
-                    ->whereColumn('newer.last_message_id', 'conversation_reviews.last_message_id')
-                    ->whereColumn('newer.period_from', '<=', 'conversation_reviews.period_from')
-                    ->whereColumn('newer.id', '>', 'conversation_reviews.id')
-                    ->where('newer.is_deleted', 0)
-            )
+            ->newestPerConversation()
             ->orderBy('score')
             ->orderByDesc('id')
             ->limit(max(1, (int) $this->option('limit')))

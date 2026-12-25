@@ -944,6 +944,12 @@ A send by hand (`kanvas:intelligence:send-first-message`, `send_first_message`) 
 `SendFirstMessageAction`, never `AgentReachOutAction` directly: the action does not know a salesperson already
 wrote, and it refuses a lead whose worker died `in_progress` for good. Support mode does not hold a manual send.
 
+### How the agents did in their conversations
+
+`conversation_review_report` reads the saved `conversation_reviews` rows (`kanvas:intelligence:review-conversations
+--save` writes them). No agent class lists it on purpose: assign it per agent from the catalog, and never to a
+customer-facing one. A lead reviewed on several days counts once, by its lowest score.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else

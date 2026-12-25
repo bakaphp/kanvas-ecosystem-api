@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\ConversationReview\Models;
 
 use Baka\Casts\Json;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Carbon;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationFinding;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
 use Kanvas\Intelligence\ConversationReview\Enums\ReviewStatusEnum;
 use Kanvas\Intelligence\Models\BaseModel;
@@ -83,5 +86,46 @@ class ConversationReview extends BaseModel
     public function reviewer(): BelongsTo
     {
         return $this->belongsTo(Users::class, 'reviewed_by');
+    }
+
+    /**
+     * A finding can appear with no new message: a customer left waiting, a tool that failed after the last reply.
+     *
+     * @param list<ConversationFinding> $findings what the rules see now
+     */
+    public function hasEvery(array $findings): bool
+    {
+        $saved = array_column(
+            array_filter($this->findings, fn (array $finding): bool => $finding['source'] === 'rule'),
+            'problem'
+        );
+
+        return array_all(
+            $findings,
+            fn (ConversationFinding $finding): bool => in_array($finding->problem->value, $saved, true)
+        );
+    }
+
+    /**
+     * A conversation reviewed again counts by its newest review, unless that one saw less: fewer days, or
+     * the rules alone where the AI had read it.
+     */
+    public function scopeNewestPerConversation(Builder $query): Builder
+    {
+        return $query->whereNotExists(
+            fn (QueryBuilder $newer): QueryBuilder => $newer
+                ->from('conversation_reviews as newer')
+                ->whereColumn('newer.apps_id', 'conversation_reviews.apps_id')
+                ->whereColumn('newer.leads_id', 'conversation_reviews.leads_id')
+                ->whereColumn('newer.period_from', '<=', 'conversation_reviews.period_from')
+                ->whereColumn('newer.period_to', '>=', 'conversation_reviews.period_to')
+                ->whereColumn('newer.id', '>', 'conversation_reviews.id')
+                ->where('newer.is_deleted', 0)
+                ->where(
+                    fn (QueryBuilder $read): QueryBuilder => $read
+                        ->whereNotNull('newer.model')
+                        ->orWhereNull('conversation_reviews.model')
+                )
+        );
     }
 }

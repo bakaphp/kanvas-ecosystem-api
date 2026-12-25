@@ -10,11 +10,13 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Guild\Leads\Models\Lead;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Agents\Models\AgentType;
 use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\ConversationReview\Actions\ReadConversationAction;
+use Kanvas\Intelligence\ConversationReview\DataTransferObject\AnswerTimes;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
 use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
@@ -26,6 +28,7 @@ use Kanvas\Social\Messages\DataTransferObject\MessageInput;
 use Kanvas\Social\Messages\Enums\MessageSenderTypeEnum;
 use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Social\MessagesTypes\Services\MessageTypeService;
+use Kanvas\Users\Models\Users;
 use Laravel\Ai\Prompts\AgentPrompt;
 use RuntimeException;
 use Tests\TestCase;
@@ -46,6 +49,8 @@ final class ReviewConversationsCommandTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->freezeTime();
 
         $this->kanvasApp = app(Apps::class);
         $this->dealer = Companies::factory()->create(['users_id' => auth()->user()->getId(), 'timezone' => 'America/New_York']);
@@ -210,10 +215,100 @@ final class ReviewConversationsCommandTest extends TestCase
         $this->assertSame([], $this->read());
     }
 
-    public function testAConversationTheCustomerNeverJoinedIsNotReadByTheAi(): void
+    public function testAFirstMessageIsReadByTheAiBeforeTheCustomerAnswers(): void
+    {
+        StructuredRead::fake([['verdict' => 'good', 'problems' => []]]);
+        $this->message($this->fromAgent('Hi! Thanks for reaching out.'));
+
+        $this->assertStringContainsString('Read by the AI: 1 of 1', $this->runReview(['--ai' => true]));
+    }
+
+    public function testTheAiReadGetsTheLeadItsNotesAndTheHours(): void
+    {
+        $owner = Users::factory()->create(['firstname' => 'Casey', 'lastname' => 'Rivers']);
+        $this->lead->update(['leads_owner_id' => $owner->getId(), 'description' => 'Wants the blue one']);
+        $this->lead->set('vehicle_of_interest', ['isNew' => false, 'year' => 2024, 'make' => 'Acme', 'model' => 'Roadster']);
+        $closedDay = now('America/New_York')->subHours(3);
+        $this->dealer->set('work_hours', ['opens_at_local' => '09:00', 'closes_at_local' => '18:00']);
+        $this->dealer->set('special_days', [
+            ['type' => 'full_day', 'date' => $closedDay->toDateString(), 'name' => 'Inventory day'],
+        ]);
+        $this->message(['from_me' => true, 'content' => 'Only write in Spanish'], verb: 'notes', isPublic: false);
+        $this->message($this->fromAgent('First sms message not sent.'), verb: 'notes', isPublic: false);
+        $this->message($this->fromAgent('Hi! Thanks for reaching out.'));
+        StructuredRead::fake([['verdict' => 'good', 'problems' => []]]);
+
+        $this->runReview(['--ai' => true]);
+
+        StructuredRead::assertPrompted(function (AgentPrompt $prompt) use ($closedDay): bool {
+            foreach ([
+                $this->dealer->name,
+                'Casey Rivers',
+                'Wants the blue one',
+                '"condition":"used"',
+                'Roadster',
+                'Only write in Spanish',
+                $closedDay->toDateString() . ': closed (Inventory day)',
+                ' (closed) AI Agent',
+            ] as $fact) {
+                $this->assertStringContainsString($fact, $prompt->prompt);
+            }
+
+            $this->assertStringNotContainsString('First sms message not sent', $prompt->prompt);
+            $this->assertStringNotContainsString('- slow_answer', $prompt->prompt);
+
+            return true;
+        });
+    }
+
+    public function testSupportModeGetsTheTimeTheCompanyGivesAPerson(): void
+    {
+        $this->dealer->set('un_responded_salesperson_messages', 20);
+        $minutes = function (string $mode): ?int {
+            $this->lead->set('ai_mode', $mode);
+            $this->lead->set('lead_ai_mode_is_manual', 1);
+
+            return $this->times()->forReplyAt(now());
+        };
+
+        $this->assertSame(5, $minutes('FULL_ON'));
+        $this->assertSame(25, $minutes('SUPPORT'));
+        $this->assertNull($minutes('APPROVAL'));
+        $this->assertNull($minutes('IDLE'));
+    }
+
+    public function testAQuestionDueAfterClosingIsNotJudgedWhenTheAgentIsOffByThen(): void
+    {
+        $this->dealer->set('work_hours', ['opens_at_local' => '09:00', 'closes_at_local' => '18:00']);
+        $hours = new BusinessHours($this->dealer);
+        $at = fn (string $time): Carbon => Carbon::parse('2026-12-21 ' . $time, 'America/New_York');
+
+        $offAtNight = new AnswerTimes(replyClosed: null, hours: $hours);
+        $this->assertSame(5, $offAtNight->forReplyAt($at('17:00')));
+        $this->assertNull($offAtNight->forReplyAt($at('17:58')));
+        $this->assertNull($offAtNight->forReplyAt($at('20:00')));
+
+        $waitsByDay = new AnswerTimes(replyOpen: 15, hours: $hours);
+        $this->assertSame(15, $waitsByDay->forReplyAt($at('08:58')));
+        $this->assertSame(5, $waitsByDay->forReplyAt($at('20:00')));
+    }
+
+    public function testTheFirstMessageIsTimedFromWhenTheLeadCameIn(): void
+    {
+        Lead::query()->whereKey($this->lead->getId())->update(['created_at' => now()->subHours(4)]);
+        $this->message($this->fromAgent('Hi! Thanks for reaching out.'));
+
+        $this->assertStringNotContainsString('after the lead came in', $this->runReview());
+
+        $this->lead->set('agent_reach_out_status', 'sent');
+        $this->assertStringContainsString('went out 60 minutes after the lead came in', $this->runReview());
+    }
+
+    public function testAFollowUpTheCustomerNeverAnsweredIsNotReadByTheAi(): void
     {
         StructuredRead::fake([]);
-        $this->message($this->fromAgent('Hi! Thanks for reaching out.'));
+        $this->message($this->fromAgent('Hi! Thanks for reaching out.'), at: now()->subDays(9));
+        $this->message($this->fromAgent('Still interested?'));
 
         $this->assertStringContainsString('Read by the AI: 0 of 0', $this->runReview(['--ai' => true]));
         StructuredRead::assertNeverPrompted();
@@ -302,6 +397,41 @@ final class ReviewConversationsCommandTest extends TestCase
 
         $this->runReview(['--save' => true, '--again' => true]);
         $this->assertStringContainsString("I've passed your request", $this->runSaved());
+    }
+
+    public function testACustomerLeftWaitingIsReportedWithNoNewMessage(): void
+    {
+        $this->message($this->fromAgent('Hi, how can I help?'));
+        $this->message(['from_me' => false, 'content' => 'Can you call me?'], at: now()->subMinutes(10));
+        $this->runReview(['--save' => true]);
+        $this->assertSame([], $this->saved()->sole()->findings);
+
+        $this->travel(3)->hours();
+        $this->runReview(['--save' => true, '--from' => now()->subDays(2)->toDateString()]);
+
+        $this->assertSame(['customer_unanswered'], array_column(
+            $this->saved()->latest('id')->first()->findings,
+            'problem'
+        ));
+        $this->assertSame(2, $this->saved()->count());
+    }
+
+    public function testANewerReviewReplacesTheOldOneOnlyWhenItSawAsMuch(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $reply = $this->message($this->fromAgent('Sure, noon works.'));
+        StructuredRead::fake([
+            ['verdict' => 'bad', 'problems' => [$this->problem('missed_handoff', [$reply->getId()], 'Nobody will call.')]],
+            ['verdict' => 'good', 'problems' => []],
+        ]);
+        $this->runReview(['--ai' => true, '--save' => true]);
+        $this->message($this->fromAgent('See you then.'));
+
+        $this->runReview(['--save' => true]);
+        $this->assertStringContainsString('with problems: 1', $this->runSaved(), 'the rules alone do not clear it');
+
+        $this->runReview(['--ai' => true, '--save' => true]);
+        $this->assertStringContainsString('with problems: 0', $this->runSaved());
     }
 
     public function testTheListFiltersByTheDealersOwnDays(): void
@@ -444,7 +574,10 @@ final class ReviewConversationsCommandTest extends TestCase
         return ConversationReview::query()->create([
             'apps_id' => $this->kanvasApp->getId(),
             'companies_id' => $companyId ?? $this->dealer->getId(),
-            'leads_id' => $this->lead->getId(),
+            'leads_id' => Lead::factory()
+                ->withAppAndCompany($this->kanvasApp->getId(), $this->dealer->getId())
+                ->create()
+                ->getId(),
             'last_message_id' => 900000000 + $score,
             'score' => $score,
             'verdict' => $verdict,
@@ -452,6 +585,11 @@ final class ReviewConversationsCommandTest extends TestCase
             'period_from' => now()->subDay(),
             'period_to' => now(),
         ]);
+    }
+
+    private function times(): AnswerTimes
+    {
+        return AnswerTimes::for(Lead::getById($this->lead->getId(), $this->kanvasApp));
     }
 
     /**
