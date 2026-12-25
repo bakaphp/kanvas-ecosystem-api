@@ -9,6 +9,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\HasKanvasContext;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Traits\ResolvesPlanForTool;
 use Kanvas\NervousSystem\Plan\Actions\PostPlanActivityMessageAction;
 use Kanvas\NervousSystem\Plan\Models\Plan as PlanModel;
+use Kanvas\NervousSystem\Plan\Support\MentionHandle;
 use Kanvas\Social\Messages\Models\Message;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -129,7 +130,36 @@ class CommentOnNervousSystemPlanTool extends Tool
             'message_id' => $message?->getId(),
             'posted' => $message !== null,
             'in_reply_to' => $replyTo?->getId(),
+            ...($message !== null ? $this->whoWasNotTold($plan, $comment) : []),
         ];
+    }
+
+    /**
+     * An agent that reads "posted" as "asked" waits for an answer nobody was asked for.
+     *
+     * @return array<string, string>
+     */
+    private function whoWasNotTold(PlanModel $plan, string $comment): array
+    {
+        $assignee = $plan->agent;
+
+        if ($assignee === null
+            || (int) $assignee->user_id === (int) $this->user->getId()
+            || MentionHandle::isNamedIn($comment, $assignee->user, $this->app)
+        ) {
+            return [];
+        }
+
+        $handle = MentionHandle::forUser($assignee->user, $this->app);
+
+        return ['note' => sprintf(
+            'Saved on the plan as a note. %s, who works this plan, was NOT notified and will not answer it. If you '
+                . 'need an answer or an action, %s.',
+            $assignee->name,
+            $handle !== null
+                ? 'comment again and write @' . $handle . ' in the text'
+                : 'give it a task with assign_nervous_system_task; it has no handle to mention',
+        )];
     }
 
     /**

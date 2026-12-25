@@ -346,6 +346,26 @@ class OpenCodeHarnessTest extends TestCase
         $this->assertSame('test added', $done->turnReply);
     }
 
+    public function testTheTickNamesTheCommandsTheRuntimeRefusedThisTurn(): void
+    {
+        $step = fn (string $command, array $state): array => [
+            ...$this->assistantMessage(createdAt: 2_000, text: ''),
+            'content' => [['type' => 'tool', 'name' => 'shell', 'state' => ['input' => ['command' => $command], ...$state]]],
+        ];
+        $refused = ['status' => 'error', 'error' => ['type' => 'permission.rejected', 'message' => 'Permission denied: shell']];
+
+        $tick = $this->harness([
+            'message' => $this->page([
+                $step('sw_vers', $refused),
+                $step('sw_vers', $refused),
+                $step('npm test', ['status' => 'error', 'error' => ['type' => 'unknown', 'message' => 'exit 1']]),
+                $step('git status', ['status' => 'completed']),
+            ], idle: null),
+        ])->poll($this->taskSession());
+
+        $this->assertSame(['sw_vers'], $tick->refusedCommands);
+    }
+
     public function testTheTickSaysTheCurrentTurnsLatestStepAndWhenTheTurnStarted(): void
     {
         $session = $this->taskSession();

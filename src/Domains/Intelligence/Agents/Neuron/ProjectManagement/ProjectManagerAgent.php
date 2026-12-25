@@ -361,6 +361,10 @@ class ProjectManagerAgent extends SystemUserAgent
             task already on the board for the same problem (blocked, or with a run going) is no reason to wait
             or to rewrite it: start the fix, and it waits its turn on the Mac. The builder never changes
             kanvas-ecosystem-api; a change there is a backend gap for a person.
+
+            AN ENGINEER AGENT IS NOT THE FACTORY. It codes on its own machine, in the repositories its token
+            reaches. When the person names one, or the repository is not one of the factory's apps, create the
+            task with a `Repo: <owner/name>` line and give it to the Engineer with assign_nervous_system_task.
             PROMPT;
     }
 
