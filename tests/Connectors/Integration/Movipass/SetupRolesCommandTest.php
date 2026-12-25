@@ -59,6 +59,17 @@ final class SetupRolesCommandTest extends TestCase
         }
     }
 
+    public function testOnlyOperationsIsGrantedPaymentValidation(): void
+    {
+        foreach (MovipassRolesEnum::cases() as $role) {
+            $this->assertSame(
+                $role === MovipassRolesEnum::OPERATIONS,
+                in_array('validate-payments', $this->abilitiesOf($role), true),
+                $role->value
+            );
+        }
+    }
+
     public function testRerunRevokesAGrantThatLeftTheMatrix(): void
     {
         Bouncer::allow(MovipassRolesEnum::PARKING_OPERATOR->value)->to('wallet-configure');

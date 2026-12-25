@@ -26,6 +26,7 @@ use Kanvas\Souk\Payments\Enums\PaymentMethodTypesEnum;
 use Kanvas\Souk\Payments\Enums\PaymentStatusEnum;
 use Kanvas\Souk\Payments\Models\Payments;
 use Kanvas\Souk\Payments\Providers\PortalPaymentProcessor;
+use Kanvas\Users\Models\Users;
 use Throwable;
 
 class PaymentMutation
@@ -498,6 +499,10 @@ class PaymentMutation
 
         $payment = Payments::getForShopper($paymentId, $user, $app);
 
+        if (! $this->canValidatePayment($user, $payment)) {
+            return self::validationNotAllowed();
+        }
+
         $order = $payment->payable;
 
         if (! $order) {
@@ -517,9 +522,10 @@ class PaymentMutation
     {
         $app = app(Apps::class);
         $orderId = (int) $request['orderId'];
+        $user = auth()->user();
 
         try {
-            $order = Order::getPayableById($orderId, auth()->user(), $app);
+            $order = Order::getPayableById($orderId, $user, $app);
         } catch (ModelNotFoundException $e) {
             return [
                 'status' => 'error',
@@ -536,6 +542,10 @@ class PaymentMutation
                 'status' => 'error',
                 'message' => 'No authorized payment found for this order',
             ];
+        }
+
+        if (! $this->canValidatePayment($user, $payment)) {
+            return self::validationNotAllowed();
         }
 
         $validateAction = new ValidatePaymentAction($app, $payment, $order);
@@ -671,6 +681,27 @@ class PaymentMutation
                 'message' => 'Error reversing payment: ' . $e->getMessage(),
             ];
         }
+    }
+
+    private function canValidatePayment(Users $user, Payments $payment): bool
+    {
+        if ($user->isOwnerOf($payment->app)) {
+            return true;
+        }
+
+        if ($user->isAdmin()) {
+            return $user->currentCompanyId() === (int) $payment->companies_id;
+        }
+
+        return $user->can('validate-payments');
+    }
+
+    private static function validationNotAllowed(): array
+    {
+        return [
+            'status' => 'error',
+            'message' => 'Unauthorized. Only administrators and operations can validate payments.',
+        ];
     }
 
     private function failUnexpectedly(Payments $payment, string $stage, Throwable $e): void

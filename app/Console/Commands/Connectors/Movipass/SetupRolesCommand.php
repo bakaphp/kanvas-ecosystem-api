@@ -187,6 +187,9 @@ class SetupRolesCommand extends Command
                 MovipassRolesEnum::PARKING_MANAGER,
                 MovipassRolesEnum::PARKING_OPERATOR,
             ],
+            'validate-payments' => [
+                MovipassRolesEnum::OPERATIONS,
+            ],
             'relocate' => [
                 RolesEnums::OWNER,
                 RolesEnums::ADMIN,
