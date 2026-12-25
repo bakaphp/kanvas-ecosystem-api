@@ -43,6 +43,7 @@ return new class () extends Migration {
             $table->index(['apps_id', 'leads_id', 'last_message_id'], 'conversation_review_lead_message');
             $table->index(['apps_id', 'companies_id', 'score'], 'conversation_review_company_score');
             $table->index(['apps_id', 'agent_id', 'score'], 'conversation_review_agent_score');
+            $table->index(['apps_id', 'period_to'], 'conversation_review_period');
         });
     }
 
