@@ -72,6 +72,9 @@ parent keeps waiting. Same model unless the tenant set `coding_fallback_model`.
   coding job, and no refused dispatch (`coding.job.refused`), since the task was handed over is refused by
   `update_nervous_system_task_status`, and `RunTaskWorkerJob` asks the worker once more. Setting the task
   back to pending asks for a new attempt.
+- **A job started from a plan belongs to one of its tasks** (`DelegationOrigin::forTask()`). An agent handed a
+  whole plan is woken on the plan, whose session names no task; a job with no parent task ends without telling
+  anyone. The plan's only open task is taken, and with several `for_task` says which.
 - **A run waiting on a person is chased, never left forever** (`ChaseWaitingRunAction`). Waiting ticks
   do not count toward the time limit and keep the heartbeat fresh, so before this an unanswered question
   held the run with no end. On first sight of an ask (`AbsorbHarnessTickAction`, once per ask id) the

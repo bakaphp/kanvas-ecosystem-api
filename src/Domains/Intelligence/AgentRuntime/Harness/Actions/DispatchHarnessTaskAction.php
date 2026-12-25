@@ -31,6 +31,7 @@ use Kanvas\Intelligence\AgentRuntime\Harness\Support\CodingTaskAttempt;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Plan\Actions\CreateAgentRunPlanAction;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnDelegatedWorkAction;
 use Kanvas\NervousSystem\Plan\Models\Task;
 use Kanvas\NervousSystem\Plan\Support\DelegationOrigin;
 use Kanvas\Users\Models\Users;
@@ -113,25 +114,58 @@ class DispatchHarnessTaskAction
          * the wider setup shell (`AgentTaskSession::isSetup()`).
          */
         private readonly bool $setup = false,
+        /** The plan's task this job is for, when it is started from a plan with several (`DelegationOrigin`). */
+        private readonly ?int $forTaskId = null,
     ) {
     }
 
     public function execute(): Task
     {
+        // The session is the only record of what this was started from, and its outcome has to resume that.
+        $session = DelegationOrigin::fromSession($this->session);
+        $origin = $session->forTask($this->agent, $this->forTaskId);
+
         try {
-            return $this->dispatch();
+            $job = $this->dispatch($origin);
         } catch (Throwable $e) {
-            CodingTaskAttempt::recordRefusal(
-                $this->agent,
-                DelegationOrigin::fromSession($this->session)->task,
-                $e
-            );
+            CodingTaskAttempt::recordRefusal($this->agent, $origin->task, $e);
 
             throw $e;
         }
+
+        // A task's own worker parks it when its turn ends; a plan's turn has no task to park.
+        if ($session->task === null && $origin->task !== null) {
+            $this->parkPlanTask($origin->task, $job);
+        }
+
+        return $job;
     }
 
-    private function dispatch(): Task
+    /**
+     * Left pending, the task reads as not started and is handed out again. Read again on the writer: the job may
+     * have ended, or someone closed the task, while it was being dispatched.
+     */
+    private function parkPlanTask(Task $planTask, Task $job): void
+    {
+        $open = Task::query()
+            ->useWritePdo()
+            ->whereKey([$planTask->getId(), $job->getId()])
+            ->open()
+            ->get();
+        $current = $open->find($planTask->getId());
+
+        if ($current === null || $open->count() < 2) {
+            return;
+        }
+
+        new WaitOnDelegatedWorkAction(
+            task: $current,
+            titles: [$job->title],
+            worker: $this->agent,
+        )->execute();
+    }
+
+    private function dispatch(DelegationOrigin $origin): Task
     {
         $brief = trim($this->task);
 
@@ -144,7 +178,7 @@ class DispatchHarnessTaskAction
         $repository = $this->resolveRepository();
         $this->assertCanPush($repository);
         $attachmentIds = $this->resolveAttachmentIds();
-        $task = $this->retryOf === null ? $this->recordAsTask($brief, $attachmentIds) : $this->taskToRetry($this->retryOf);
+        $task = $this->retryOf === null ? $this->recordAsTask($brief, $attachmentIds, $origin) : $this->taskToRetry($this->retryOf);
         $session = $this->newSession($task);
 
         if ($this->launchesItsOwnContainer()) {
@@ -233,12 +267,8 @@ class DispatchHarnessTaskAction
     /**
      * @param list<int> $attachmentIds
      */
-    private function recordAsTask(string $brief, array $attachmentIds): Task
+    private function recordAsTask(string $brief, array $attachmentIds, DelegationOrigin $origin): Task
     {
-        // A dispatch made while working a task is that task delegating: the job's outcome has to
-        // resume it, not just land on a board. The session is the only record of which task that is.
-        $origin = DelegationOrigin::fromSession($this->session);
-
         return new CreateAgentRunPlanAction(
             agent: $this->agent,
             brief: $brief,

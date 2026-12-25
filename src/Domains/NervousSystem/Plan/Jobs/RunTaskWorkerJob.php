@@ -25,6 +25,7 @@ use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Intelligence\Sessions\Models\Session;
 use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
 use Kanvas\NervousSystem\Plan\Actions\UpdateTaskStatusAction;
+use Kanvas\NervousSystem\Plan\Actions\WaitOnDelegatedWorkAction;
 use Kanvas\NervousSystem\Plan\Enums\PlanStatusEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskProgressEnum;
 use Kanvas\NervousSystem\Plan\Enums\TaskStatusEnum;
@@ -513,17 +514,10 @@ class RunTaskWorkerJob implements ShouldQueue
      */
     private function markWaitingOnChildren(string $response, array $childTitles): void
     {
-        $titles = implode(', ', array_map(
-            static fn (string $title): string => '"' . Str::limit($title, 80) . '"',
-            $childTitles,
-        ));
-
-        new UpdateTaskStatusAction(
+        new WaitOnDelegatedWorkAction(
             task: $this->task,
-            newStatus: TaskStatusEnum::WAITING,
+            titles: $childTitles,
             result: $this->resultWithSummary($response),
-            blockedReason: Str::limit('Waiting on delegated work: ' . $titles, 500),
-            fromSync: true,
         )->execute();
     }
 
