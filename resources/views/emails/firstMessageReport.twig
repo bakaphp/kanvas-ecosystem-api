@@ -88,19 +88,24 @@
                 <tbody>
                     {% for lead in leads ?? [] %}
                         <tr>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
+                            <td style="padding: 9px 6px 0;">
                                 <strong>{% if lead['url'] %}<a href="{{ lead['url'] }}" style="color: #263238;">{{ lead['name'] }}</a>{% else %}{{ lead['name'] }}{% endif %}</strong><br>
                                 <span style="color: #667085;">{{ lead['dealer'] }} · {{ lead['lead_id'] }}</span>
                             </td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['source'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['in_kanvas'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['in_crm'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['status'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['salesperson'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['ai_mode'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
+                            <td style="padding: 9px 6px 0;">{{ lead['source'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['in_kanvas'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['in_crm'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['status'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['salesperson'] }}</td>
+                            <td style="padding: 9px 6px 0;">{{ lead['ai_mode'] }}</td>
+                            <td style="padding: 9px 6px 0;">
                                 &#10060; {{ lead['reason'] }}<br>
                                 <span style="color: {{ lead['needs_review'] ? '#b42318' : '#667085' }};">{{ lead['needs_review'] ? 'To review' : 'Not a system problem' }}</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td colspan="8" style="padding: 3px 6px 9px; border-bottom: 1px solid #edf0f2; color: #667085;">
+                                {% for label, field in {'Came by': 'came_by', 'Reach-out': 'reach_out', 'Email': 'email', 'Cell': 'cell', 'Channel': 'channel', 'Follow-up': 'follow_up'} %}{{ loop.first ? '' : ' · ' }}{{ label }}: <strong>{{ lead[field] }}</strong>{% endfor %}
                             </td>
                         </tr>
                     {% endfor %}
