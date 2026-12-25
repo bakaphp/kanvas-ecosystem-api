@@ -4,16 +4,24 @@
         <p style="margin: 0 0 22px; color: #667085; font-size: 14px;">
             {{ dealer ?? 'All dealers' }} · last {{ days ?? 0 }} days · {{ not_sent ?? 0 }} not sent, {{ sent ?? 0 }} sent
         </p>
+        <p style="margin: 0 0 22px; font-size: 14px;">
+            <strong>{{ to_review ?? 0 }} to review.</strong>
+            Not a system problem: {{ (not_sent ?? 0) - (to_review ?? 0) }} (the dealer's setup, the customer or a salesperson is why).
+        </p>
 
-        <h2 style="margin: 0 0 8px; font-size: 16px;">Why</h2>
-        <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; margin-bottom: 22px; font-size: 13px;">
-            {% for item in reasons ?? [] %}
-                <tr>
-                    <td style="width: 48px; padding: 5px 6px; border-bottom: 1px solid #edf0f2;"><strong>{{ item['count'] }}</strong></td>
-                    <td style="padding: 5px 6px; border-bottom: 1px solid #edf0f2;">{{ item['reason'] }}</td>
-                </tr>
-            {% endfor %}
-        </table>
+        {% for review in [true, false] %}
+            {% if review ? (to_review ?? 0) > 0 : (not_sent ?? 0) > (to_review ?? 0) %}
+                <h2 style="margin: 0 0 8px; font-size: 16px;">{{ review ? 'To review' : 'Not a system problem' }}</h2>
+                <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; margin-bottom: 22px; font-size: 13px;">
+                    {% for item in reasons ?? [] %}{% if item['needs_review'] == review %}
+                        <tr>
+                            <td style="width: 48px; padding: 5px 6px; border-bottom: 1px solid #edf0f2;"><strong>{{ item['count'] }}</strong></td>
+                            <td style="padding: 5px 6px; border-bottom: 1px solid #edf0f2;">{{ item['reason'] }}</td>
+                        </tr>
+                    {% endif %}{% endfor %}
+                </table>
+            {% endif %}
+        {% endfor %}
 
         {% if dealers ?? [] %}
             <h2 style="margin: 0 0 8px; font-size: 16px;">By dealer</h2>
@@ -33,7 +41,7 @@
             <table cellpadding="0" cellspacing="0" width="100%" style="border-collapse: collapse; font-size: 12px;">
                 <thead>
                     <tr>
-                        {% for title in ['Lead', 'Source', 'In Kanvas', 'In CRM', 'Status', 'Salesperson', 'Reason'] %}
+                        {% for title in ['Lead', 'Source', 'In Kanvas', 'In CRM', 'Status', 'Salesperson', 'AI on arrival', 'Reason'] %}
                             <th style="padding: 9px 6px; text-align: left; border-bottom: 1px solid #d9e0e7;">{{ title }}</th>
                         {% endfor %}
                     </tr>
@@ -50,7 +58,11 @@
                             <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['in_crm'] }}</td>
                             <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['status'] }}</td>
                             <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['salesperson'] }}</td>
-                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['reason'] }}</td>
+                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">{{ lead['ai_mode'] }}</td>
+                            <td style="padding: 9px 6px; border-bottom: 1px solid #edf0f2;">
+                                {{ lead['reason'] }}<br>
+                                <span style="color: {{ lead['needs_review'] ? '#b42318' : '#667085' }};">{{ lead['needs_review'] ? 'To review' : 'Not a system problem' }}</span>
+                            </td>
                         </tr>
                     {% endfor %}
                 </tbody>

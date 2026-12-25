@@ -153,8 +153,14 @@ class SendDelayMessageCommand extends Command
         if ($this->hasBeenContactedBySalesAgent($lead, $company)) {
             $message->setUnlock();
             $lead->set(AgentReachOutConfigEnum::STATUS->value, AgentReachOutConfigEnum::STATUS_SKIPPED);
-            $lead->set(AgentReachOutConfigEnum::REASON->value, 'contacted_by_salesperson_before_delay');
-            $this->info('Lead ID ' . $lead->getId() . ' has already been contacted by sales agent. Skipping.');
+            $crmIdMissing = ! $lead->hasBeenContacted() && $this->isMissingOpportunityId($lead, $company);
+            $lead->set(
+                AgentReachOutConfigEnum::REASON->value,
+                $crmIdMissing ? 'crm_id_missing' : 'contacted_by_salesperson_before_delay'
+            );
+            $this->info('Lead ID ' . $lead->getId() . ($crmIdMissing
+                ? ' cannot be checked in the CRM. Skipping.'
+                : ' has already been contacted by sales agent. Skipping.'));
 
             return;
         }
@@ -179,13 +185,12 @@ class SendDelayMessageCommand extends Command
     protected function hasBeenContactedBySalesAgent(Lead $lead, Companies $company): bool
     {
         $hasBeenContacted = $lead->hasBeenContacted();
-        $isElead = $company->get(CustomFieldEnum::COMPANY->value) !== null;
 
-        if (! $isElead) {
+        if (! $this->isElead($company)) {
             return $hasBeenContacted;
         }
 
-        if (empty($lead->get(CustomFieldEnum::OPPORTUNITY_ID->value))) {
+        if ($this->isMissingOpportunityId($lead, $company)) {
             $this->info('Lead ID ' . $lead->getId() . ' does not have an Opportunity ID. Skipping.');
 
             return true;
@@ -202,6 +207,16 @@ class SendDelayMessageCommand extends Command
 
             return $hasBeenContacted;
         }
+    }
+
+    private function isElead(Companies $company): bool
+    {
+        return $company->get(CustomFieldEnum::COMPANY->value) !== null;
+    }
+
+    private function isMissingOpportunityId(Lead $lead, Companies $company): bool
+    {
+        return $this->isElead($company) && empty($lead->get(CustomFieldEnum::OPPORTUNITY_ID->value));
     }
 
     protected function sendCrmDelayNote(

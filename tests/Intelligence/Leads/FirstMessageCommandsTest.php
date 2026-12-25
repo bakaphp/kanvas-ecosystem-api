@@ -4,21 +4,30 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\Leads;
 
+use App\Console\Commands\Intelligence\Messaging\SendDelayMessageCommand;
+use Illuminate\Console\OutputStyle;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Connectors\Elead\Enums\CustomFieldEnum;
 use Kanvas\Intelligence\Enums\ConfigurationEnum;
 use Kanvas\Intelligence\Leads\Actions\SendFirstMessageReportAction;
 use Kanvas\Intelligence\Leads\DataTransferObject\UnsentFirstMessageReport;
+use Kanvas\Intelligence\Leads\Enums\AgentReachOutConfigEnum;
+use Kanvas\Intelligence\Leads\Enums\UnsentFirstMessageReasonEnum;
 use Kanvas\Intelligence\Leads\Jobs\SendFirstMessageJob;
 use Kanvas\Intelligence\Leads\Services\UnsentFirstMessageService;
 use Kanvas\Notifications\Templates\Blank;
+use Kanvas\Social\Messages\Models\Message;
 use Kanvas\Templates\Support\TemplateSandbox;
 use Override;
 use PHPUnit\Framework\Attributes\Group;
+use ReflectionMethod;
+use Symfony\Component\Console\Input\ArrayInput;
+use Symfony\Component\Console\Output\NullOutput;
 use Tests\Concerns\SeedsUnsentFirstMessages;
 use Tests\TestCase;
 
@@ -119,6 +128,8 @@ final class FirstMessageCommandsTest extends TestCase
         );
         $this->assertStringContainsString((string) $mine->getId(), $html);
         $this->assertStringContainsString(e($data['reasons'][0]['reason']), $html);
+        $this->assertStringContainsString('1 to review.', $html);
+        $this->assertStringContainsString('To review', $html);
     }
 
     #[Group('serial')]
@@ -162,6 +173,26 @@ final class FirstMessageCommandsTest extends TestCase
 
         $this->assertSame(['group@example.com', 'group@example.com'], $this->emailed());
         $this->assertSame(['group@example.com'], $sent);
+    }
+
+    public function testAHeldLeadWithNoCrmIdIsNotBlamedOnASalesperson(): void
+    {
+        $this->firstMessageAgent();
+        $this->dealer->set(CustomFieldEnum::COMPANY->value, 'test-subscription');
+        $lead = $this->unsentLead([
+            AgentReachOutConfigEnum::STATUS->value => AgentReachOutConfigEnum::STATUS_SCHEDULED,
+        ]);
+        $message = $this->createStub(Message::class);
+        $message->method('preferredEntity')->willReturn($lead);
+        $message->method('hasTag')->willReturn(true);
+        $command = new SendDelayMessageCommand();
+        $command->setOutput(new OutputStyle(new ArrayInput([]), new NullOutput()));
+
+        new ReflectionMethod($command, 'processMessage')->invoke($command, $this->dealer, $message, 60);
+
+        $row = new UnsentFirstMessageService($this->kanvasApp)->report(1, $this->dealer)->rows()->sole();
+        $this->assertSame(UnsentFirstMessageReasonEnum::NOT_IN_CRM->value, $row->reason);
+        $this->assertTrue($row->needsReview);
     }
 
     public function testTheSendCommandSendsNothingWithoutSend(): void
