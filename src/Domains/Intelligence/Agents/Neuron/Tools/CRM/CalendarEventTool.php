@@ -182,8 +182,9 @@ class CalendarEventTool extends Tool
         $tz = $company->timezone ?? 'UTC';
 
         try {
-            $start = Carbon::parse($start_datetime, $tz);
-            $end = Carbon::parse($end_datetime, $tz);
+            // A value that carries its own offset keeps it when parsed, and the calendar stores the company's clock.
+            $start = Carbon::parse($start_datetime, $tz)->setTimezone($tz);
+            $end = Carbon::parse($end_datetime, $tz)->setTimezone($tz);
         } catch (Throwable $e) {
             return [
                 'status' => 'error',

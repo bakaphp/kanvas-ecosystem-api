@@ -676,6 +676,25 @@ class RescheduleCalendarEventToolTest extends TestCase
         $this->assertSame('2026-06-17T23:00:00-04:00', $window['to']);
     }
 
+    public function testATimeWithItsOwnOffsetIsSavedOnTheCompanysClock(): void
+    {
+        [$app, $company, $lead] = $this->bootstrap('America/New_York');
+        $savedAt = fn (): string => $this->ownerBusy($app, $company, $lead)->first()->start->format('Y-m-d H:i');
+
+        $booked = $this->createAppointment($lead, '2026-06-20T19:00:00Z', '2026-06-20T19:30:00Z');
+        $this->assertSame('success', $booked['status'], json_encode($booked));
+        $this->assertSame('2026-06-20 15:00', $savedAt());
+
+        $moved = $this->withTenant(new RescheduleCalendarEventTool())->__invoke(
+            lead_id: $lead->getId(),
+            event_uuid: $booked['event']['uuid'],
+            start_datetime: '2026-06-21T14:00:00Z',
+            end_datetime: '2026-06-21T14:30:00Z',
+        );
+        $this->assertSame('success', $moved['status'], json_encode($moved));
+        $this->assertSame('2026-06-21 10:00', $savedAt());
+    }
+
     private function leadForSameOwner(Lead $lead): Lead
     {
         return Lead::factory()
