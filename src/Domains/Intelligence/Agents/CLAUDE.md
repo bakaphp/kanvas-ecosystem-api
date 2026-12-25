@@ -76,7 +76,8 @@ What the customer marker actually gates today (add to this list, don't invent a 
   a prospect who talks the agent into a `filesystem_id` reads another prospect's quote. These are
   **granted per agent from the catalog**, never universal baseline. The task-level pair
   (`attach_file_to_task`, `list_task_files`) rides on every `SystemUserAgent` through
-  `followThroughTools()` so a teammate's reply can be filed on the task it answers; they and the other
+  `taskTools()` so a teammate's reply can be filed on the task it answers. A handler that builds its own
+  list without `followThroughTools()` adds `taskTools()` itself, or it cannot close its work. They and the other
   follow-through tools implement `RequiresSystemAgent`, so a customer-facing agent is refused them at
   grant and at runtime. The plan-level pair stays PM-only; `ProjectManagerAgent` holds it
   intrinsically. Do not add them to `universalTools()` — a baseline addition silently rewrites the
