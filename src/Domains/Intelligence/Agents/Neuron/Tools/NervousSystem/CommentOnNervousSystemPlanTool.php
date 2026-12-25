@@ -144,7 +144,7 @@ class CommentOnNervousSystemPlanTool extends Tool
         $assignee = $plan->agent;
 
         if ($assignee === null
-            || $assignee->user_id === $this->user->getId()
+            || (int) $assignee->user_id === (int) $this->user->getId()
             || MentionHandle::isNamedIn($comment, $assignee->user, $this->app)
         ) {
             return [];

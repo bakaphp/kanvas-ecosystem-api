@@ -151,7 +151,7 @@ class OpenCodeHarness implements CodingHarness
                 $command = $part['state']['input']['command'] ?? null;
 
                 if (is_string($command) && ($part['state']['error']['type'] ?? null) === 'permission.rejected') {
-                    $refused[] = Str::limit(trim($command), 120);
+                    $refused[] = $command;
                 }
             }
         }

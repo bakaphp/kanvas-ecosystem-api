@@ -55,6 +55,8 @@ class FinalizeHarnessSessionAction
         private readonly ?HarnessDiff $diff = null,
         /** The runtime went quiet and was given up on: not a verdict on the work, so it may be retried. */
         private readonly bool $silence = false,
+        /** @var list<string> what the parked run was refused, when there is no tick to read it from */
+        private readonly array $refusedCommands = [],
     ) {
     }
 
@@ -123,17 +125,38 @@ class FinalizeHarnessSessionAction
      */
     private function failEmptyRun(): HarnessStatusEnum
     {
-        $refused = array_slice($this->tick?->refusedCommands ?? [], 0, self::REFUSED_COMMANDS_SHOWN);
-
-        $this->session->error_message = $refused !== []
-            ? $this->redacted($this->session, 'No file in the workspace changed, so nothing was committed or '
-                . 'pushed. The job was not allowed to run: `' . implode('`, `', $refused) . '`. Running it again '
-                . 'changes nothing: ask for the work without them, or have an admin allow them.')
-            : 'The agent reported its work as done, but no file in the '
+        $this->session->error_message = $this->refusedCommandsReason()
+            ?? 'The agent reported its work as done, but no file in the '
                 . 'workspace changed. Nothing was committed or pushed. This is usually the model answering '
                 . 'in prose instead of calling its editing tools — re-run it, and say only what to change.';
 
         return HarnessStatusEnum::FAILED;
+    }
+
+    private function refusedCommandsReason(): ?string
+    {
+        $refused = $this->refusedCommands();
+
+        if ($refused === []) {
+            return null;
+        }
+
+        return 'No file in the workspace changed, so nothing was committed or pushed. The job was not allowed to '
+            . 'run: `' . implode('`, `', $refused) . '`. Running it again changes nothing: ask for the work without '
+            . 'them, or have an admin allow them.';
+    }
+
+    /**
+     * Redacted before it is cut or respaced: a changed secret no longer matches the one to hide.
+     *
+     * @return list<string>
+     */
+    private function refusedCommands(): array
+    {
+        return array_map(
+            fn (string $command): string => Str::limit(Str::squish($this->redacted($this->session, $command)), 120),
+            array_slice($this->tick?->refusedCommands ?? $this->refusedCommands, 0, self::REFUSED_COMMANDS_SHOWN)
+        );
     }
 
     /**
@@ -149,7 +172,7 @@ class FinalizeHarnessSessionAction
         }
 
         // The same command would be refused again.
-        if ($this->tick?->refusedCommands) {
+        if ($this->refusedCommands() !== []) {
             return false;
         }
 
@@ -232,7 +255,11 @@ class FinalizeHarnessSessionAction
             'coding_job_verifying_diff',
         );
 
-        VerifyHarnessDiffJob::dispatch($this->session->app, $this->session->getId())
+        VerifyHarnessDiffJob::dispatch(
+            $this->session->app,
+            $this->session->getId(),
+            refusedCommands: $this->refusedCommands(),
+        )
             ->delay(Carbon::now()->addSeconds(VerifyHarnessDiffJob::INTERVAL_SECONDS));
     }
 

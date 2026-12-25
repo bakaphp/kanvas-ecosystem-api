@@ -39,6 +39,8 @@ class VerifyHarnessDiffJob implements ShouldQueue
         public readonly Apps $app,
         public readonly int $sessionId,
         public readonly int $attempt = 1,
+        /** @var list<string> */
+        public readonly array $refusedCommands = [],
     ) {
         $this->onQueue('coding');
     }
@@ -54,9 +56,11 @@ class VerifyHarnessDiffJob implements ShouldQueue
         }
 
         $diff = HarnessFactory::diffOrNull($session);
+        // A job queued before this property existed comes back without it.
+        $refusedCommands = $this->refusedCommands ?? [];
 
         if ($diff !== null) {
-            new FinalizeHarnessSessionAction($session, diff: $diff)->execute();
+            new FinalizeHarnessSessionAction($session, diff: $diff, refusedCommands: $refusedCommands)->execute();
 
             return;
         }
@@ -75,7 +79,11 @@ class VerifyHarnessDiffJob implements ShouldQueue
         $session->touchHeartbeat();
         $session->saveOrFail();
 
-        self::dispatch($this->app, $this->sessionId, $this->attempt + 1)
-            ->delay(Carbon::now()->addSeconds(self::INTERVAL_SECONDS));
+        self::dispatch(
+            $this->app,
+            $this->sessionId,
+            $this->attempt + 1,
+            $refusedCommands,
+        )->delay(Carbon::now()->addSeconds(self::INTERVAL_SECONDS));
     }
 }
