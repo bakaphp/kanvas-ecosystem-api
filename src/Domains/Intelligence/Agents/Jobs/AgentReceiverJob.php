@@ -4,17 +4,32 @@ declare(strict_types=1);
 
 namespace Kanvas\Intelligence\Agents\Jobs;
 
+use Illuminate\Http\Request;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Intelligence\Agents\Actions\Chat\AgentChatKernel;
 use Kanvas\Intelligence\Agents\Exceptions\AgentReplySkippedException;
 use Kanvas\Intelligence\Agents\Models\Agent;
 use Kanvas\Workflow\Attributes\WorkflowAction;
+use Kanvas\Workflow\Concerns\AuthenticatesWithSharedSecret;
 use Kanvas\Workflow\Jobs\ProcessWebhookJob;
+use Kanvas\Workflow\Models\ReceiverWebhook;
 use Override;
 
 #[WorkflowAction]
 class AgentReceiverJob extends ProcessWebhookJob
 {
+    use AuthenticatesWithSharedSecret;
+
+    /**
+     * Receivers are created with a secret; one without it is matched by its uuid alone, as any receiver.
+     */
+    #[Override]
+    public static function authenticateRequest(Request $request, ReceiverWebhook $receiver): bool
+    {
+        return blank($receiver->configuration['shared_secret'] ?? null)
+            || self::hasValidSharedSecret($request, $receiver);
+    }
+
     #[Override]
     public function execute(): array
     {
@@ -46,6 +61,7 @@ class AgentReceiverJob extends ProcessWebhookJob
                 user: $this->receiver->user,
                 // A webhook payload, run as whoever set the receiver up: nobody is asking.
                 unattended: true,
+                outsideContent: true,
             )->execute();
         } catch (AgentReplySkippedException $e) {
             return [

@@ -142,6 +142,7 @@ trait HasKanvasAgentBehavior
     protected array $turnMedia = [];
     protected bool $privateUserTurn = false;
     protected bool $unattendedTurn = false;
+    protected bool $outsideContentTurn = false;
     protected bool $rendersArtifacts = false;
     protected ?int $inboundMessageId = null;
     protected ?string $turnId = null;
@@ -262,7 +263,7 @@ trait HasKanvasAgentBehavior
      */
     public function requestingHuman(): ?Users
     {
-        return $this->conversationHuman ?? $this->user;
+        return $this->outsideContentTurn ? null : $this->conversationHuman ?? $this->user;
     }
 
     /**
@@ -400,6 +401,11 @@ trait HasKanvasAgentBehavior
         $this->unattendedTurn = $unattended;
     }
 
+    public function setOutsideContentTurn(bool $outsideContent): void
+    {
+        $this->outsideContentTurn = $outsideContent;
+    }
+
     public function isUnattendedTurn(): bool
     {
         return $this->unattendedTurn;
@@ -457,6 +463,10 @@ trait HasKanvasAgentBehavior
             $tools[] = $skills;
         }
 
+        if ($this->outsideContentTurn) {
+            $this->withholdAdminRights($tools);
+        }
+
         if ($this->rendersArtifacts) {
             return $tools;
         }
@@ -468,6 +478,20 @@ trait HasKanvasAgentBehavior
                 fn (object $tool): bool => ! $tool instanceof RenderArtifactTool
             )
         );
+    }
+
+    /**
+     * Applied to the finished list because agents hand their hardcoded tools the turn's user directly.
+     *
+     * @param array<int, object> $tools
+     */
+    private function withholdAdminRights(array $tools): void
+    {
+        foreach ($tools as $tool) {
+            if (method_exists($tool, 'forUnidentifiedRequester')) {
+                $tool->forUnidentifiedRequester();
+            }
+        }
     }
 
     private function skillsToolkit(): ?SkillsToolkit

@@ -19,7 +19,7 @@ class ResetPassword extends Notification
 
         return [
            ...parent::getData(),
-            'resetUrl' => $resetUrl . '/' . $this->toUser->getAppProfile($this->app)->user_activation_forgot,
+            'resetUrl' => $resetUrl . '/' . $this->data['options']['reset_token'],
         ];
     }
 }

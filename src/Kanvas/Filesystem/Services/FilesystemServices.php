@@ -22,6 +22,7 @@ use Kanvas\Apps\Models\Apps;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Filesystem\Actions\CreateFilesystemAction;
 use Kanvas\Filesystem\Models\Filesystem as ModelsFilesystem;
+use Kanvas\Filesystem\Support\BrowserActiveFile;
 use Kanvas\Users\Models\Users;
 use League\Flysystem\GoogleCloudStorage\UniformBucketLevelAccessVisibility;
 use RuntimeException;
@@ -51,6 +52,10 @@ class FilesystemServices
      */
     public function upload(UploadedFile $file, Users $user): ModelsFilesystem
     {
+        $browserFile = new BrowserActiveFile($file);
+        $browserFile->assertSafe();
+        $storageOptions = ['visibility' => 'public', ...$browserFile->storageOptions()];
+
         $file = $this->optimizeBeforeUpload($file);
 
         $path = $this->uploadPath();
@@ -74,18 +79,14 @@ class FilesystemServices
                 $path,
                 $file,
                 $filename,
-                [
-                    'visibility' => 'public',
-                ]
+                $storageOptions
             );
         } else {
             // Keep existing behavior (generates unique filename)
             $uploadedFile = $this->storage->put(
                 $path,
                 $file,
-                [
-                    'visibility' => 'public',
-                ]
+                $storageOptions
             );
         }
 
@@ -288,8 +289,11 @@ class FilesystemServices
         return $localPath;
     }
 
-    public function createFileSystemFromBase64(string $base64String, string $originalName, Users $user): ModelsFilesystem
-    {
+    public function createFileSystemFromBase64(
+        string $base64String,
+        string $originalName,
+        Users $user
+    ): ModelsFilesystem {
         /**
          * @todo should we cache the decoded content? to avoid decoding it again
          */

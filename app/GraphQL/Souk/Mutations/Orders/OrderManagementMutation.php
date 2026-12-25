@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Souk\Mutations\Orders;
 
+use App\GraphQL\Souk\Concerns\PricesLineItems;
 use Baka\Support\IPInfo;
 use Illuminate\Auth\Access\AuthorizationException;
 use Kanvas\Apps\Models\Apps;
@@ -34,6 +35,8 @@ use Throwable;
 
 class OrderManagementMutation
 {
+    use PricesLineItems;
+
     public function create(mixed $root, array $request): array
     {
         $user = auth()->user();
@@ -178,6 +181,10 @@ class OrderManagementMutation
             $existingMetadata = is_array($order->metadata) ? $order->metadata : [];
             $orderData['metadata'] = $existingMetadata;
             $orderData['metadata']['new_data'] = $newMetadata;
+        }
+
+        if (isset($orderData['items'])) {
+            $orderData['items'] = $this->withAllowedPrices($orderData['items'], $user, $order);
         }
 
         $updateOrder = new UpdateOrderAction(

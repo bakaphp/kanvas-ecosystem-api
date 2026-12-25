@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\GraphQL\Guild\Subscriptions;
 
-use Exception;
+use App\GraphQL\Concerns\ChecksSubscriberCompany;
 use Illuminate\Http\Request;
-use Kanvas\Users\Repositories\UsersRepository;
+use Illuminate\Support\Arr;
+use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Models\Companies;
 use Nuwave\Lighthouse\Execution\ResolveInfo;
 use Nuwave\Lighthouse\Schema\Types\GraphQLSubscription;
 use Nuwave\Lighthouse\Subscriptions\Subscriber;
@@ -14,6 +16,8 @@ use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
 
 class ImporterJobSubscription extends GraphQLSubscription
 {
+    use ChecksSubscriberCompany;
+
     public function authorize(Subscriber $subscriber, Request $request): bool
     {
         return true;
@@ -21,15 +25,13 @@ class ImporterJobSubscription extends GraphQLSubscription
 
     public function filter(Subscriber $subscriber, mixed $root): bool
     {
-        return true;
-
-        try {
-            UsersRepository::belongsToThisApp($subscriber->context->user, $root->app, $root->company);
-        } catch (Exception $e) {
-            return false;
-        }
-
-        return true;
+        return is_array($root)
+            && (string) ($root['jobUuid'] ?? '') === (string) ($subscriber->args['jobUuid'] ?? '')
+            && $this->subscriberSeesCompany(
+                $subscriber,
+                Apps::find($root['apps_id'] ?? 0),
+                Companies::find($root['companies_id'] ?? 0)
+            );
     }
 
     public function resolve(
@@ -38,6 +40,6 @@ class ImporterJobSubscription extends GraphQLSubscription
         GraphQLContext $context,
         ResolveInfo $resolveInfo
     ): array {
-        return $root;
+        return Arr::except($root, ['apps_id', 'companies_id']);
     }
 }
