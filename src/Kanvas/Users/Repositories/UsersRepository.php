@@ -213,6 +213,31 @@ class UsersRepository
     }
 
     /**
+     * An app owner works in every company of the app, anyone else in the companies they belong to.
+     */
+    public static function worksInCompany(
+        Users $user,
+        ?Apps $app,
+        ?CompanyInterface $company
+    ): bool {
+        if ($app === null || $company === null) {
+            return false;
+        }
+
+        if ($user->isOwnerOf($app)) {
+            return true;
+        }
+
+        try {
+            self::belongsToThisApp($user, $app, $company);
+        } catch (ExceptionsModelNotFoundException) {
+            return false;
+        }
+
+        return true;
+    }
+
+    /**
      * Is this user owner of the app?
      * @psalm-suppress MixedReturnStatement
      * @throws ExceptionsModelNotFoundException

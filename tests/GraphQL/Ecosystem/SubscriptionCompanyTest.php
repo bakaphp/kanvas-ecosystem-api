@@ -22,6 +22,8 @@ final class SubscriptionCompanyTest extends TestCase
 {
     use DatabaseTransactions;
 
+    protected array $connectionsToTransact = [null, 'ecosystem'];
+
     private Users $member;
     private Users $outsider;
 

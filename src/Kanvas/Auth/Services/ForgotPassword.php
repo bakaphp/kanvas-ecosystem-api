@@ -99,6 +99,10 @@ class ForgotPassword
             throw new ExceptionsModelNotFoundException('Password reset link has expired, request a new link.');
         }
 
-        return $recoverUser->user()->firstOrFail()->resetPassword($newPassword, $this->app);
+        $user = $recoverUser->user()->firstOrFail();
+        $user->resetPassword($newPassword, $this->app);
+        AuthenticationService::logoutFromAllDevices($user, $this->app);
+
+        return true;
     }
 }

@@ -32,6 +32,7 @@ final class BrowserActiveFileTest extends TestCase
             'outside entity' => ['<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///etc/hostname">]>' . $svg('&x;'), 'a.svg'],
             'stylesheet' => ['<?xml-stylesheet href="https://example.com/a.xsl" type="text/xsl"?>' . $svg(''), 'a.svg'],
             'another extension' => [$svg('<script>alert(1)</script>'), 'a.png'],
+            'empty file' => ['', 'a.svg'],
             'broken file' => ['<svg><script>', 'a.svg'],
         ];
     }
@@ -72,6 +73,10 @@ final class BrowserActiveFileTest extends TestCase
         }
 
         $this->assertArrayHasKey('ContentDisposition', $this->file('<a/>', 'feed.xml')->storageOptions());
+        $this->assertArrayHasKey(
+            'ContentDisposition',
+            $this->file('<svg xmlns="http://www.w3.org/2000/svg"/>', 'drawing.html')->storageOptions()
+        );
     }
 
     public function testOtherFilesAreUntouched(): void

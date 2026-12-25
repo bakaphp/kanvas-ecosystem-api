@@ -379,6 +379,52 @@ final class TenantScopeTest extends TestCase
         $this->assertSame(0, $topic->entities()->count());
     }
 
+    public function testAnAdminChangesTheMessagesOfTheirCompanies(): void
+    {
+        $id = $this->message(isPublic: 1)->getId();
+        $update = 'mutation ($id: ID!) { updateMessage(id: $id, input: { is_locked: 0 }) { id } }';
+        $delete = 'mutation ($ids: [ID!]!) { deleteMultipleMessages(ids: $ids) }';
+        $admin = $this->customer(RolesEnums::ADMIN);
+
+        $this->assertRefused($this->as($admin)->graphQL($update, ['id' => $id]));
+        $this->assertRefused($this->graphQL($delete, ['ids' => [$id]]));
+
+        $this->company->associateUserApp($admin, app(Apps::class), 1);
+        $this->as($admin)->graphQL($update, ['id' => $id])->assertGraphQLErrorFree();
+    }
+
+    public function testAConversionIsCreatedForTheCompanyOfItsAffiliate(): void
+    {
+        $program = $this->catalogRecord(AffiliateProgram::class);
+        $affiliate = new Affiliate();
+        $affiliate->forceFill([
+            'apps_id' => app(Apps::class)->getId(),
+            'companies_id' => $this->company->getId(),
+            'users_id' => $this->owner->getId(),
+            'uuid' => (string) Str::uuid(),
+            'name' => 'Scope',
+            'email' => 'scope@kanvas.dev',
+            'affiliate_programs_id' => $program->getId(),
+            'unique_identifier' => Str::random(12),
+        ])->saveQuietly();
+        $variables = ['input' => [
+            'affiliate_id' => $affiliate->getId(),
+            'order_id' => $this->draftOrder()->getId(),
+            'order_total' => 1,
+            'eligible_amount' => 1,
+            'commission_type' => 'PERCENTAGE',
+            'commission_rate' => 1,
+            'commission_amount' => 1,
+        ]];
+        $create = 'mutation ($input: AffiliateConversionInput!) { createAffiliateConversion(input: $input) { id } }';
+
+        Bouncer::sync($this->owner)->roles([RolesEnums::ADMIN->value]);
+        Bouncer::refreshFor($this->owner);
+
+        $this->assertRefused($this->as($this->customer(RolesEnums::ADMIN))->graphQL($create, $variables));
+        $this->as($this->owner)->graphQL($create, $variables)->assertGraphQLErrorFree();
+    }
+
     public function testAPrivateMessageIsOnlyCommentedByThoseWhoSeeIt(): void
     {
         $private = $this->message(isPublic: 0);
