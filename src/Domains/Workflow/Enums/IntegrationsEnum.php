@@ -77,6 +77,7 @@ enum IntegrationsEnum: string
     case WEBPOS = 'webpos';
     case SHORTIO = 'shortio';
     case DHL = 'dhl';
+    case DOMEX = 'domex';
     case READ_AI = 'read_ai';
     case GRANOLA = 'granola';
     case HUBSPOT = 'hubspot';

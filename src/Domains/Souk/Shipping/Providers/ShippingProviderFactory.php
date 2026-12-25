@@ -15,9 +15,18 @@ use Kanvas\Souk\Shipping\RateCards\RateCardShippingProvider;
 class ShippingProviderFactory
 {
     public const API_PROVIDER_NAMES = 'shipping.api_providers';
+    public const UNPRICED_PROVIDER_NAMES = 'shipping.unpriced_providers';
 
-    public static function make(string $name, AppInterface $app, CompanyInterface $company): ShippingRateProviderInterface
+    public static function unpricedProviders(): array
     {
+        return app()->bound(self::UNPRICED_PROVIDER_NAMES) ? app(self::UNPRICED_PROVIDER_NAMES) : [];
+    }
+
+    public static function make(
+        string $name,
+        AppInterface $app,
+        CompanyInterface $company
+    ): ShippingRateProviderInterface {
         $binding = "shipping_provider.{$name}";
 
         if (! app()->bound($binding)) {

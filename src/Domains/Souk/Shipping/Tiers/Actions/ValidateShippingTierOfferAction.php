@@ -8,6 +8,7 @@ use Baka\Support\Money;
 use Illuminate\Support\Collection;
 use Kanvas\Exceptions\ValidationException;
 use Kanvas\Regions\Services\RegionResolutionService;
+use Kanvas\Souk\Shipping\Providers\ShippingProviderFactory;
 use Kanvas\Souk\Shipping\Support\ShippingServiceKey;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierDestination;
 use Kanvas\Souk\Shipping\Tiers\DataTransferObject\ShippingTierOffer as ShippingTierOfferData;
@@ -38,6 +39,7 @@ class ValidateShippingTierOfferAction
         self::assertValidServices($this->data->services);
         self::assertValidReferenceWeight($this->data->referenceWeight);
         $this->assertPricing();
+        $this->assertUnpricedProvidersAreFixed();
         $this->assertDestinationShape();
 
         $others = $this->otherOffers();
@@ -85,6 +87,24 @@ class ValidateShippingTierOfferAction
             ShippingTierPricingModeEnum::CARRIER_PLUS => $this->assertCarrierPlusPricing(),
             ShippingTierPricingModeEnum::FIXED => $this->assertFixedPricing(),
         };
+    }
+
+    private function assertUnpricedProvidersAreFixed(): void
+    {
+        if ($this->data->pricingMode === ShippingTierPricingModeEnum::FIXED) {
+            return;
+        }
+
+        $unpriced = array_intersect(
+            ShippingServiceKey::providersOf($this->data->services),
+            ShippingProviderFactory::unpricedProviders()
+        );
+
+        if ($unpriced !== []) {
+            throw new ValidationException(
+                implode(', ', $unpriced) . ' gives no carrier price: use fixed pricing for this offer'
+            );
+        }
     }
 
     private function assertCarrierPricing(): void

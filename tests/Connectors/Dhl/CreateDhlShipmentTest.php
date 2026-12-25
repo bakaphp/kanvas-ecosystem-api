@@ -13,11 +13,10 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Notification;
 use Kanvas\Apps\Models\Apps;
 use Kanvas\Companies\Models\Companies;
-use Kanvas\Connectors\Dhl\Actions\AttachDhlDocumentAction;
 use Kanvas\Connectors\Dhl\Actions\CreateDhlShipmentAction;
 use Kanvas\Connectors\Dhl\Activities\CreateDhlShipmentActivity;
 use Kanvas\Connectors\Dhl\Activities\FlagCancelledDhlShipmentActivity;
-use Kanvas\Connectors\Dhl\Enums\BookingStateEnum;
+use Kanvas\Connectors\Dhl\Booking\DhlShippingCarrier;
 use Kanvas\Connectors\Dhl\Enums\ConfigurationEnum;
 use Kanvas\Connectors\Dhl\Enums\CustomFieldEnum;
 use Kanvas\Connectors\Dhl\Enums\CustomsAttributeEnum;
@@ -30,6 +29,9 @@ use Kanvas\Souk\Orders\Models\Order;
 use Kanvas\Souk\Orders\Models\OrderItem;
 use Kanvas\Souk\Orders\Models\OrderTransitionHistory;
 use Kanvas\Souk\Orders\Notifications\OrderNotification;
+use Kanvas\Souk\Shipping\Booking\Actions\AttachShipmentDocumentAction;
+use Kanvas\Souk\Shipping\Booking\Actions\BookShipmentAction;
+use Kanvas\Souk\Shipping\Booking\Enums\BookingStateEnum;
 use Kanvas\Souk\Shipping\Enums\ConfigurationEnum as ShippingConfigurationEnum;
 use Kanvas\Workflow\Enums\StatusEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
@@ -78,7 +80,7 @@ final class CreateDhlShipmentTest extends TestCase
     public function testBookingStoresTheTrackingNumberLabelAndMovesTheOrderToDispatched(): void
     {
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
-        $documents = $this->fakeDhlDocuments();
+        $documents = $this->fakeShipmentDocuments();
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
 
         $result = new CreateDhlShipmentAction($order)->execute();
@@ -111,7 +113,7 @@ final class CreateDhlShipmentTest extends TestCase
     public function testAFreeShippingOrderIsBookedWithTheQuotedProductCode(): void
     {
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch', [
             'metadata' => [
                 'shipping' => $this->dhlShippingMetadata() + [
@@ -133,7 +135,7 @@ final class CreateDhlShipmentTest extends TestCase
     public function testADocumentThatCannotBeStoredStillDispatchesTheOrder(): void
     {
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
-        app()->bind(AttachDhlDocumentAction::class, fn (): AttachDhlDocumentAction => new class () extends AttachDhlDocumentAction {
+        app()->bind(AttachShipmentDocumentAction::class, fn (): AttachShipmentDocumentAction => new class () extends AttachShipmentDocumentAction {
             public function execute(
                 Order $order,
                 string $base64Content,
@@ -168,7 +170,7 @@ final class CreateDhlShipmentTest extends TestCase
     {
         $this->fakeDhl();
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
-        $running = Cache::lock(CreateDhlShipmentAction::LOCK_PREFIX . $order->uuid, 60);
+        $running = Cache::lock(BookShipmentAction::lockKey(new DhlShippingCarrier(), $order), 60);
         $running->get();
 
         try {
@@ -224,7 +226,7 @@ final class CreateDhlShipmentTest extends TestCase
 
     public function testARevertedOrderIsBookedWhenItReachesReadyForDispatchAgain(): void
     {
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::sequence()
             ->push(['detail' => 'Booking Pickup Failed'], 422)
             ->push($this->dhlShipmentResponse(), 201)]);
@@ -272,7 +274,7 @@ final class CreateDhlShipmentTest extends TestCase
     public function testARefusedBookingIsNotRevertedWhileAnotherRunHoldsTheBookingLock(): void
     {
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
-        $lockKey = CreateDhlShipmentAction::LOCK_PREFIX . $order->uuid;
+        $lockKey = BookShipmentAction::lockKey(new DhlShippingCarrier(), $order);
         Http::fake([self::DHL_HOST . '/shipments' => function () use ($lockKey) {
             Cache::lock($lockKey)->forceRelease();
             Cache::lock($lockKey, 60)->get();
@@ -306,7 +308,7 @@ final class CreateDhlShipmentTest extends TestCase
 
     public function testASecondRunDoesNotBookAgain(): void
     {
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
 
@@ -354,7 +356,7 @@ final class CreateDhlShipmentTest extends TestCase
         $response = $this->dhlShipmentResponse();
         $response['documents'][] = ['imageFormat' => 'PDF', 'content' => base64_encode('%PDF-1.4 fake invoice'), 'typeCode' => 'invoice'];
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($response, 201)]);
-        $documents = $this->fakeDhlDocuments();
+        $documents = $this->fakeShipmentDocuments();
         $order = $this->internationalOrder([
             $this->orderLine('Robusto box', 60.0, 2, $this->customsVariant('Robusto', $this->completeCustomsData(), weight: 0.3)),
             $this->orderLine('Torpedo', 25.5, 1, $this->customsVariant('Torpedo', [
@@ -418,7 +420,7 @@ final class CreateDhlShipmentTest extends TestCase
         Carbon::setTestNow(Carbon::parse($nowUtc, 'UTC'));
         $this->company->timezone = '';
         $this->company->saveQuietly();
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
 
@@ -433,7 +435,7 @@ final class CreateDhlShipmentTest extends TestCase
         Carbon::setTestNow(Carbon::parse('2026-11-12 17:06:00', 'UTC'));
         $this->company->timezone = 'America/Santo_Domingo';
         $this->company->saveQuietly();
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $this->fakeDhl([
             self::DHL_HOST . '/shipments' => Http::sequence()
                 ->push([
@@ -493,7 +495,7 @@ final class CreateDhlShipmentTest extends TestCase
 
     public function testAnAddressWithoutPostalCodeBooksWithAnEmptyOne(): void
     {
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
         $origin = $this->company->get(ConfigurationEnum::ORIGIN->value);
         unset($origin['postal_code']);
@@ -564,7 +566,7 @@ final class CreateDhlShipmentTest extends TestCase
 
     public function testTheActivityBooksOnReadyForDispatchAndIgnoresOtherTransitions(): void
     {
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         $this->fakeDhl([self::DHL_HOST . '/shipments' => Http::response($this->dhlShipmentResponse(), 201)]);
         $order = $this->dhlOrder($this->company, 'ready-for-dispatch');
 

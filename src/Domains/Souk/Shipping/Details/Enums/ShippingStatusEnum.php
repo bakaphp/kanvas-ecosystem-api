@@ -7,6 +7,7 @@ namespace Kanvas\Souk\Shipping\Details\Enums;
 enum ShippingStatusEnum: string
 {
     case PENDING = 'pending';
+    case BOOKING = 'booking';
     case BOOKED = 'booked';
     case IN_TRANSIT = 'in_transit';
     case OUT_FOR_DELIVERY = 'out_for_delivery';

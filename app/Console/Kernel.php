@@ -9,6 +9,7 @@ use App\Console\Commands\Connectors\Acumatica\ScheduledAcumaticaSyncCommand;
 use App\Console\Commands\Connectors\Brex\PullBrexCommand;
 use App\Console\Commands\Connectors\BrushCrazy\Schedules\BrushCrazySchedule;
 use App\Console\Commands\Connectors\Dhl\PollDhlTrackingCommand;
+use App\Console\Commands\Connectors\Domex\PollDomexTrackingCommand;
 use App\Console\Commands\Connectors\HubSpot\ReconcileHubSpotCommand;
 use App\Console\Commands\Connectors\Mercury\PullMercuryCommand;
 use App\Console\Commands\Connectors\Movipass\ChargeLateOrdersCommand;
@@ -94,6 +95,7 @@ class Kernel extends ConsoleKernel
         $schedule->command(DetectSignupAnomalyCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(AlertUnverifiedDeliveryOrdersCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(PollDhlTrackingCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
+        $schedule->command(PollDomexTrackingCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(ReconcileHubSpotCommand::class)->hourly()->withoutOverlapping(120)->onOneServer();
         $schedule->command(CheckSessionHealthCommand::class)->everyThirtyMinutes()->withoutOverlapping(30)->onOneServer()
             ->runInBackground();

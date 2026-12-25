@@ -47,7 +47,7 @@ final class DhlShippingDetailsTest extends TestCase
         $this->connectDhlIntegration($this->company, $this->region);
         $this->setUpDhlOrderStatuses();
         app(Apps::class)->set(ShippingConfigurationEnum::DEFAULT_BOX_CM->value, ['length' => 30, 'width' => 20, 'height' => 10]);
-        $this->fakeDhlDocuments();
+        $this->fakeShipmentDocuments();
         Notification::fake();
     }
 
