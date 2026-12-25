@@ -36,6 +36,7 @@ use Kanvas\Users\Enums\UserConfigEnum;
 use Kanvas\Workflow\Enums\WorkflowEnum;
 use Nuwave\Lighthouse\Exceptions\AuthorizationException;
 use Nuwave\Lighthouse\Support\Contracts\GraphQLContext;
+use Throwable;
 
 class AuthManagementMutation
 {
@@ -241,21 +242,20 @@ class AuthManagementMutation
         }
 
         try {
-            $registeredUser = $user->forgot($request['data']['email']);
+            $user->forgot($request['data']['email'])->fireWorkflow(
+                WorkflowEnum::REQUEST_FORGOT_PASSWORD->value,
+                true,
+                [
+                    'app' => $app,
+                    'profile' => $user,
+                    'company' => $companyBranch?->company,
+                ]
+            );
         } catch (EloquentModelNotFoundException | ModelNotFoundException) {
             // Same answer as a known email, so the form doesn't say who has an account.
-            return true;
+        } catch (Throwable $e) {
+            report($e);
         }
-
-        $registeredUser->fireWorkflow(
-            WorkflowEnum::REQUEST_FORGOT_PASSWORD->value,
-            true,
-            [
-                'app' => $app,
-                'profile' => $user,
-                'company' => $companyBranch?->company,
-            ]
-        );
 
         return true;
     }

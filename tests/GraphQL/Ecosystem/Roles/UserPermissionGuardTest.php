@@ -44,6 +44,24 @@ final class UserPermissionGuardTest extends TestCase
         $this->grant($this->member, $target, 'view-all-user-profile');
     }
 
+    public function testAPermissionChangeCountsRightAway(): void
+    {
+        $user = auth()->user();
+        $permission = 'test-' . uniqid();
+        $this->assertFalse($user->can($permission));
+
+        foreach (['givePermissionToUser' => true, 'removePermissionToUser' => false] as $mutation => $allowed) {
+            $this->graphQL(
+                "mutation (\$userId: ID!, \$permission: String!) {
+                    {$mutation}(userId: \$userId, permission: \$permission)
+                }",
+                ['userId' => $user->getId(), 'permission' => $permission]
+            )->assertGraphQLErrorFree();
+
+            $this->assertSame($allowed, $user->can($permission), $mutation);
+        }
+    }
+
     public function testAnAppOwnerGivesAnyPermission(): void
     {
         $this->expectNotToPerformAssertions();
