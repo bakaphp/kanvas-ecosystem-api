@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Intelligence\Agents;
 
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Kanvas\Apps\Models\Apps;
@@ -123,6 +124,9 @@ class SupportModeDelayedResponseToggleTest extends TestCase
         bool $holdsAfterHours,
         bool $sendsNow
     ): void {
+        // A Wednesday that is no holiday: on one the company is closed whatever its hours say.
+        $this->travelTo(Carbon::parse('2026-12-09 12:00:00', 'UTC'));
+
         [, $company, $lead] = $this->setUpSupportModeScenario(hours: $hours, withHumanMessage: false);
         $lead->set('ai_mode', $mode->value);
         $company->set(CompanyConfigurationEnum::SUPPORT_MODE_HOLD_AFTER_HOURS->value, $holdsAfterHours);
