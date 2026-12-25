@@ -43,6 +43,21 @@ enum ConversationProblemEnum: string
     }
 
     /**
+     * What the problem takes off a conversation's 100: 50 when the customer was misled or left waiting.
+     */
+    public function points(): int
+    {
+        return match ($this) {
+            self::PROMISE_NOT_DONE,
+            self::CUSTOMER_UNANSWERED,
+            self::WROTE_AFTER_OPT_OUT,
+            self::WRONG_INFORMATION => 50,
+            self::WRONG_TONE, self::OTHER => 10,
+            default => 20,
+        };
+    }
+
+    /**
      * How sure a rule is. The AI read gives its own verdict.
      */
     public function ruleVerdict(): ConversationVerdictEnum

@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\ConversationReview\DataTransferObject;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Kanvas\Guild\Leads\Models\Lead;
+use Kanvas\Intelligence\Agents\Models\Agent;
 
 /**
  * Everything said on a lead, whole: the span only says which part is under review.
@@ -58,6 +59,31 @@ final readonly class LeadConversation
         return $this->inSpan()
             ->last(fn (ConversationEntry $entry): bool => $entry->fromAgent() && $entry->agentId !== null)
             ?->agentId;
+    }
+
+    public function firstDay(): string
+    {
+        return $this->from->copy()->setTimezone($this->lead->company->getTimezoneOrUtc())->toDateString();
+    }
+
+    public function lastDay(): string
+    {
+        return $this->to->copy()->setTimezone($this->lead->company->getTimezoneOrUtc())->toDateString();
+    }
+
+    public function lastMessageId(): ?int
+    {
+        return $this->inSpan()->last(fn (ConversationEntry $entry): bool => $entry->isMessage())?->id;
+    }
+
+    public function agent(): ?Agent
+    {
+        $agentId = $this->agentId();
+
+        return $agentId === null ? null : Agent::query()
+            ->fromApp($this->lead->app)
+            ->fromCompany($this->lead->company)
+            ->find($agentId);
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Intelligence\ConversationReview;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
@@ -16,6 +17,9 @@ use Kanvas\Intelligence\Agents\Support\StructuredRead;
 use Kanvas\Intelligence\ConversationReview\Actions\ReadConversationAction;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\ConversationEntry;
 use Kanvas\Intelligence\ConversationReview\DataTransferObject\LeadConversation;
+use Kanvas\Intelligence\ConversationReview\Enums\ConversationVerdictEnum;
+use Kanvas\Intelligence\ConversationReview\Enums\ReviewStatusEnum;
+use Kanvas\Intelligence\ConversationReview\Models\ConversationReview;
 use Kanvas\Intelligence\ConversationReview\Services\LeadConversationReader;
 use Kanvas\Social\Messages\Actions\CreateMessageAction;
 use Kanvas\Social\Messages\DataTransferObject\MessageInput;
@@ -240,12 +244,214 @@ final class ReviewConversationsCommandTest extends TestCase
         ]));
     }
 
+    public function testASavedReviewKeepsTheScoreTheProofAndTheLesson(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $reply = $this->message($this->fromAgent(self::PROMISE));
+        StructuredRead::fake([[
+            'verdict' => 'bad',
+            'problems' => [
+                $this->problem('promise_not_done', [$reply->getId()], 'Same one the rule found.'),
+                $this->problem('wrong_tone', [$reply->getId()], 'Too formal.'),
+            ],
+            'lesson' => 'Hand off before saying the team knows.',
+        ]]);
+
+        $this->runReview(['--ai' => true, '--save' => true]);
+
+        $saved = $this->saved()->sole();
+        $this->assertSame(40, $saved->score);
+        $this->assertSame(ConversationVerdictEnum::BAD, $saved->verdict);
+        $this->assertSame($reply->getId(), $saved->message_id);
+        $this->assertSame($this->agent->getId(), $saved->agent_id);
+        $this->assertSame($this->dealer->getId(), $saved->companies_id);
+        $this->assertSame('Hand off before saying the team knows.', $saved->lesson);
+        $this->assertNotNull($saved->model);
+        $this->assertSame(['rule', 'ai', 'ai'], array_column($saved->findings, 'source'));
+        $this->assertSame([$reply->getId()], $saved->findings[0]['message_ids']);
+    }
+
+    public function testASavedConversationIsNotReviewedAgainUntilSomebodyWrites(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $this->message($this->fromAgent(self::PROMISE));
+
+        $this->runReview();
+        $this->assertSame(0, $this->saved()->count());
+
+        $this->runReview(['--save' => true]);
+        $this->assertStringContainsString('skipped: 1', $this->runReview(['--save' => true]));
+        $this->assertSame(1, $this->saved()->count());
+
+        $this->message(['from_me' => false, 'content' => 'Hello?'], at: now()->subHour());
+        $this->runReview(['--save' => true]);
+        $this->assertSame(2, $this->saved()->count());
+    }
+
+    public function testAWiderSpanIsReviewedEvenWithNoNewMessage(): void
+    {
+        $this->message($this->fromAgent(self::PROMISE), at: now()->subDays(5));
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+
+        $this->runReview(['--save' => true]);
+        $output = $this->runReview(['--save' => true, '--from' => now()->subDays(6)->toDateString()]);
+
+        $this->assertStringContainsString("I've passed your request", $output);
+        $this->assertSame(2, $this->saved()->count());
+        $this->assertStringContainsString('skipped: 1', $this->runReview(['--save' => true]));
+
+        $this->runReview(['--save' => true, '--again' => true]);
+        $this->assertStringContainsString("I've passed your request", $this->runSaved());
+    }
+
+    public function testTheListFiltersByTheDealersOwnDays(): void
+    {
+        $day = now('America/New_York')->subDays(5);
+        $this->message($this->fromAgent(self::PROMISE), at: $day->copy()->setTime(12, 0)->utc());
+        $this->runReview(['--save' => true, '--from' => $day->toDateString(), '--to' => $day->toDateString()]);
+        $next = $day->copy()->addDay()->toDateString();
+
+        $this->assertSame($day->toDateString(), $this->saved()->sole()->period_to->toDateString());
+        $this->assertStringContainsString('with problems: 1', $this->runSaved(['--from' => $day->toDateString()]));
+        $this->assertStringContainsString('with problems: 0', $this->runSaved(['--from' => $next]));
+    }
+
+    public function testAgainAddsARowAndKeepsTheOneBefore(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $reply = $this->message($this->fromAgent('Sure, noon works.'));
+        StructuredRead::fake([
+            ['verdict' => 'bad', 'problems' => [$this->problem('missed_handoff', [$reply->getId()], 'Nobody will call.')]],
+            ['verdict' => 'good', 'problems' => []],
+        ]);
+
+        $this->runReview(['--ai' => true, '--save' => true]);
+        $this->runReview(['--ai' => true, '--save' => true]);
+        $this->assertSame([80], $this->saved()->pluck('score')->all());
+
+        $output = $this->runReview(['--ai' => true, '--save' => true, '--again' => true]);
+
+        $this->assertStringContainsString('before: 80', $output);
+        $this->assertSame([80, 100], $this->saved()->orderBy('id')->pluck('score')->all());
+        $this->assertStringContainsString('with problems: 0', $this->runSaved());
+        $history = $this->runSaved(['--history' => $this->lead->getId()]);
+        $this->assertMatchesRegularExpression('/80 BAD.*100 GOOD/s', $history);
+    }
+
+    public function testTheAiStillReadsWhatOnlyTheRulesReviewed(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $this->message($this->fromAgent('Sure, noon works.'));
+        StructuredRead::fake([['verdict' => 'good', 'problems' => []]]);
+
+        $this->runReview(['--save' => true]);
+        $this->runReview(['--ai' => true, '--save' => true]);
+
+        $this->assertSame([false, true], $this->saved()->orderBy('id')->get()->map(
+            fn (ConversationReview $review): bool => $review->model !== null
+        )->all());
+    }
+
+    public function testAnAiReadThatFailedIsNotSavedAsReviewed(): void
+    {
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $this->message($this->fromAgent('Sure, noon works.'));
+        StructuredRead::fake(fn () => throw new RuntimeException('Provider is down'));
+
+        $this->runReview(['--ai' => true, '--save' => true]);
+
+        $this->assertSame(0, $this->saved()->count());
+    }
+
+    public function testTheListShowsTheProblemsOfThatCompanyLowestScoreFirst(): void
+    {
+        $this->savedReview(80, ConversationVerdictEnum::CHECK, 'Booked and told nobody.');
+        $this->savedReview(30, ConversationVerdictEnum::BAD, 'Promised a call.');
+        $this->savedReview(100, ConversationVerdictEnum::GOOD, 'Nothing wrong here.');
+        $this->savedReview(10, ConversationVerdictEnum::BAD, 'Another dealer.', $this->dealer->getId() + 1);
+
+        $output = $this->runSaved();
+
+        $this->assertStringContainsString('with problems: 2', $output);
+        $this->assertMatchesRegularExpression('/Promised a call\..*Booked and told nobody\./s', $output);
+        $this->assertStringNotContainsString('Nothing wrong here.', $output);
+        $this->assertStringNotContainsString('Another dealer.', $output);
+    }
+
+    public function testADismissedReviewLeavesTheListAndIsCountedByProblem(): void
+    {
+        $wrong = $this->savedReview(80, ConversationVerdictEnum::CHECK, 'Booked and told nobody.');
+        $right = $this->savedReview(30, ConversationVerdictEnum::BAD, 'Promised a call.');
+
+        $this->runSaved(['--dismiss' => $wrong->getId()], exit: 2);
+        $this->assertSame(ReviewStatusEnum::PENDING, $wrong->refresh()->status);
+
+        $this->runSaved([
+            '--dismiss' => $wrong->getId(),
+            '--note' => 'The team had called already.',
+            '--user_id' => auth()->user()->getId(),
+        ]);
+        $this->runSaved(['--confirm' => $right->getId()]);
+
+        $this->assertSame(ReviewStatusEnum::DISMISSED, $wrong->refresh()->status);
+        $this->assertSame('The team had called already.', $wrong->note);
+        $this->assertSame(auth()->user()->getId(), $wrong->reviewed_by);
+        $this->assertNotNull($wrong->reviewed_at);
+        $this->assertSame(ReviewStatusEnum::CONFIRMED, $right->refresh()->status);
+
+        $output = $this->runSaved();
+        $this->assertStringContainsString('with problems: 1', $output);
+        $this->assertStringNotContainsString('Booked and told nobody.', $output);
+        $this->assertStringContainsString('Dismissed', $output);
+    }
+
+    public function testASavedReviewIsGroupedByTheLastEditBeforeIt(): void
+    {
+        $this->agent->update(['instructions' => 'Second wording.']);
+        $lastEdit = (int) $this->agent->versions()->max('id');
+        $this->agent->versions()->update(['created_at' => now()->subHours(5)]);
+        $this->message(['from_me' => false, 'content' => 'Can you call me?']);
+        $this->message($this->fromAgent(self::PROMISE));
+        $this->agent->update(['instructions' => 'Third wording.']);
+
+        $this->runReview(['--save' => true]);
+
+        $this->assertSame($lastEdit, $this->saved()->sole()->last_edit_version_id);
+    }
+
     public function testABadDateIsRefused(): void
     {
         $this->assertSame(2, Artisan::call('kanvas:intelligence:review-conversations', [
             'app_id' => $this->kanvasApp->getId(),
             '--from' => 'last week',
         ]));
+    }
+
+    /**
+     * @return Builder<ConversationReview>
+     */
+    private function saved(): Builder
+    {
+        return ConversationReview::query()->fromApp($this->kanvasApp)->where('leads_id', $this->lead->getId());
+    }
+
+    private function savedReview(
+        int $score,
+        ConversationVerdictEnum $verdict,
+        string $detail,
+        ?int $companyId = null,
+    ): ConversationReview {
+        return ConversationReview::query()->create([
+            'apps_id' => $this->kanvasApp->getId(),
+            'companies_id' => $companyId ?? $this->dealer->getId(),
+            'leads_id' => $this->lead->getId(),
+            'last_message_id' => 900000000 + $score,
+            'score' => $score,
+            'verdict' => $verdict,
+            'findings' => [['problem' => 'other', 'detail' => $detail]],
+            'period_from' => now()->subDay(),
+            'period_to' => now(),
+        ]);
     }
 
     /**
@@ -258,6 +464,23 @@ final class ReviewConversationsCommandTest extends TestCase
             to: $to ?? now()->toDateString(),
             company: $this->dealer,
         ), false);
+    }
+
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function runSaved(array $options = [], int $exit = 0): string
+    {
+        $result = Artisan::call('kanvas:intelligence:conversation-reviews', [
+            'app_id' => $this->kanvasApp->getId(),
+            '--company_id' => $this->dealer->getId(),
+            ...$options,
+        ]);
+        $output = Artisan::output();
+
+        $this->assertSame($exit, $result, $output);
+
+        return $output;
     }
 
     /**

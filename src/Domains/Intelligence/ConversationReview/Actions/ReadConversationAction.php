@@ -55,13 +55,20 @@ final class ReadConversationAction
     }
 
     /**
-     * @return array{verdict: ConversationVerdictEnum, findings: list<ConversationFinding>}
+     * @return array{
+     *     verdict: ConversationVerdictEnum,
+     *     findings: list<ConversationFinding>,
+     *     lesson: ?string,
+     *     model: string
+     * }
      */
     public function execute(): array
     {
         $app = $this->conversation->lead->app;
 
-        $answer = StructuredRead::of(
+        $llm = AgentProviderService::llmForApp($app, $this->model);
+
+        $response = StructuredRead::of(
             fn ($schema): array => [
                 'verdict' => $schema->string()
                     ->enum(array_column(ConversationVerdictEnum::cases(), 'value'))
@@ -85,13 +92,19 @@ final class ReadConversationAction
                             ->required(),
                     ]))
                     ->required(),
+                'lesson' => $schema->string()
+                    ->description('One general sentence other conversations can learn from this one: what to repeat '
+                        . 'when it went well, what to avoid when it did not. No names, phones, vehicles or other '
+                        . 'customer details. Empty when it teaches nothing.')
+                    ->required(),
             ],
             $app,
         )->promptOn(
-            AgentProviderService::llmForApp($app, $this->model),
+            $llm,
             $this->prompt(),
             timeout: self::TIMEOUT_SECONDS,
-        )->structured;
+        );
+        $answer = $response->structured;
 
         $findings = $this->findings((array) ($answer['problems'] ?? []));
         $verdict = ConversationVerdictEnum::tryFrom((string) ($answer['verdict'] ?? ''))
@@ -103,6 +116,9 @@ final class ReadConversationAction
                 ? ConversationVerdictEnum::CHECK
                 : $verdict,
             'findings' => $findings,
+            'lesson' => Str::trimToNull((string) ($answer['lesson'] ?? '')),
+            // The fallback may be the one that answered.
+            'model' => $response->meta->model ?? $llm->model,
         ];
     }
 
