@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Kanvas\Intelligence\Agents\Neuron\Concerns;
 
 use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentMachine;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerClickTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerKeysTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScreenshotTool;
@@ -12,6 +13,7 @@ use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerScrollTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ComputerTypeTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\ListMachinesTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\OpenOnMachineTool;
+use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\RunOnMachineTool;
 use Kanvas\Intelligence\Agents\Neuron\Tools\Machines\TakeMachineScreenshotTool;
 
 trait UsesComputers
@@ -35,7 +37,29 @@ trait UsesComputers
             new ComputerTypeTool($agent, $person),
             new ComputerKeysTool($agent, $person),
             new ComputerScrollTool($agent, $person),
+            ...(AgentMachine::ownedBy($agent) !== null ? [new RunOnMachineTool($agent)] : []),
         ];
+    }
+
+    protected function ownMachinePromptBlock(): string
+    {
+        $machine = $this->agent !== null ? AgentMachine::ownedBy($this->agent) : null;
+
+        if ($machine === null) {
+            return '';
+        }
+
+        return "\n\n" . <<<PROMPT
+            YOUR OWN COMPUTER:
+            - {$machine->name} is yours, the way a work computer is a person's. run_on_machine runs any command or script
+              on it, also when nobody is in the conversation. This replaces anything above that says you cannot run
+              commands or use a terminal; repository changes still go through a coding job.
+            - When no tool does what the work needs, write a script. If it fails, read the output, fix it and run it
+              again. Save the ones worth keeping, and look in your tools folder before writing a new one.
+            - A refusal is an answer: never use a script to get around one. Merging, deploying to production, opening
+              accounts, spending money and writing to customers or in public stay a person's.
+            - Report only what a script printed.
+            PROMPT;
     }
 
     protected function computersPromptBlock(): string

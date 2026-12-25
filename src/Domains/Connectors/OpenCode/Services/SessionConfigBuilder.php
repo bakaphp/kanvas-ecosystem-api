@@ -64,6 +64,18 @@ class SessionConfigBuilder
     ];
 
     /**
+     * On a machine the agent owns: everything but administrator rights, which are not the agent's, and
+     * pushing or merging, which Kanvas and a person do.
+     */
+    public const array OWN_MACHINE_BASH_RULES = [
+        '*' => 'allow',
+        'sudo *' => 'deny',
+        'su *' => 'deny',
+        'git push*' => 'deny',
+        'gh pr merge*' => 'deny',
+    ];
+
+    /**
      * A plan run reads and answers; nothing it may run writes a file. The repository's own toolchain
      * (php, composer, npm) is left out with everything else, since any of them can.
      *
@@ -112,6 +124,7 @@ class SessionConfigBuilder
         private readonly bool $planOnly = false,
         private readonly ?CodingRecipe $recipe = null,
         private readonly bool $setup = false,
+        private readonly bool $ownsMachine = false,
     ) {
     }
 
@@ -261,18 +274,31 @@ class SessionConfigBuilder
     }
 
     /**
+     * A job driving a browser keeps the short list: the pages it reads are not the agent's own instructions.
+     */
+    private function hasOpenShell(): bool
+    {
+        return $this->ownsMachine
+            && ! $this->planOnly
+            && ! array_key_exists(AgentBrowser::SERVER_NAME, $this->mcpServers);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function permissions(): array
     {
-        $bash = $this->planOnly
-            ? self::PLAN_BASH_RULES
-            : [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)];
+        $openShell = $this->hasOpenShell();
+        $bash = match (true) {
+            $this->planOnly => self::PLAN_BASH_RULES,
+            $openShell => self::OWN_MACHINE_BASH_RULES,
+            default => [...self::DEFAULT_BASH_RULES, ...CodingHostToolsService::bashRules($this->hostTools)],
+        };
 
         // Setting a project up, or working on one that has a recipe, needs more than reading and the
         // toolchain: what is listed runs, anything else asks a person instead of failing, and the never
         // list comes last so no recipe line can reopen it.
-        if (! $this->planOnly && ($this->setup || ($this->recipe?->exists ?? false))) {
+        if (! $this->planOnly && ! $openShell && ($this->setup || ($this->recipe?->exists ?? false))) {
             $bash['*'] = 'ask';
             $bash = [...$bash, ...CodingRecipe::SETUP_BASH_RULES];
 
@@ -302,9 +328,13 @@ class SessionConfigBuilder
         $permission = [
             'edit' => $this->planOnly ? 'deny' : 'allow',
             // The container has no egress restrictions yet, so the agent does not get a fetch tool.
-            'webfetch' => 'deny',
+            'webfetch' => $openShell ? 'allow' : 'deny',
             'bash' => $bash,
         ];
+
+        if ($openShell) {
+            $permission['external_directory'] = 'allow';
+        }
 
         $read = CodingHostToolsService::readRules($this->hostTools);
 

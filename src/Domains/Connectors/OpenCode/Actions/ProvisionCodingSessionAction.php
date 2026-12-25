@@ -126,6 +126,7 @@ class ProvisionCodingSessionAction
                 hostTools: $hostTools,
                 browser: $browser,
                 recipe: $recipe,
+                ownsMachine: $machine->isOwnedBy($agent),
             );
         } finally {
             $client->disconnect();
@@ -218,6 +219,7 @@ class ProvisionCodingSessionAction
         array $hostTools,
         ?AgentBrowser $browser,
         CodingRecipe $recipe,
+        bool $ownsMachine,
     ): void {
         if ($browser?->token !== null) {
             $this->writeBrowserToken($client, $browser);
@@ -232,6 +234,7 @@ class ProvisionCodingSessionAction
             planOnly: $this->session->isPlanOnly(),
             recipe: $recipe,
             setup: $this->session->isSetup(),
+            ownsMachine: $ownsMachine,
         );
 
         $client->writeFile($workspace . '/opencode.json', $config->toJson());

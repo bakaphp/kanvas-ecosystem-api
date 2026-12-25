@@ -1,0 +1,200 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Kanvas\Intelligence\Agents\Neuron\Tools\Machines;
+
+use Baka\Support\Str;
+use Kanvas\Exceptions\ValidationException;
+use Kanvas\Intelligence\AgentRuntime\Exceptions\AgentRuntimeUnreachableException;
+use Kanvas\Intelligence\AgentRuntime\Runner\Enums\ScriptInterpreterEnum;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\MachineShellService;
+use Kanvas\Intelligence\AgentRuntime\Runner\Services\RunnerCommandService;
+use Kanvas\Intelligence\Agents\Attributes\AgentTool;
+use Kanvas\Intelligence\Agents\Contracts\RequiresSystemAgent;
+use Kanvas\Intelligence\Agents\Enums\ToolOutcomeEnum;
+use Kanvas\Intelligence\Agents\Models\Agent;
+use Kanvas\Intelligence\Agents\Models\AgentMachine;
+use Kanvas\Intelligence\Tools\Traits\ReportsToolOutcome;
+use Kanvas\NervousSystem\Ledger\Enums\EventStatusEnum;
+use NeuronAI\Tools\PropertyType;
+use NeuronAI\Tools\Tool;
+use NeuronAI\Tools\ToolProperty;
+use NeuronAI\Tools\TrackByInputs;
+use Override;
+use RuntimeException;
+use Throwable;
+
+#[AgentTool(name: 'Run On Machine', category: 'machines')]
+class RunOnMachineTool extends Tool implements RequiresSystemAgent
+{
+    use ReportsToolOutcome;
+    use TrackByInputs;
+
+    public const string LEDGER_EVENT = 'machine.script_run';
+
+    private const int RECORDED_SCRIPT_LIMIT = 2000;
+
+    protected string $name = 'run_on_machine';
+
+    protected ?string $description = 'Run a command or a script you write on your own computer and get its output and '
+        . 'exit code. Use any program installed there. It starts in your tools folder: give save_as to keep a script '
+        . 'there and run it again later with a one-line script such as "python3 resize.py photo.png". For changes to '
+        . 'a repository, dispatch a coding job instead.';
+
+    /** Writing a script, running it and fixing it takes many runs in one turn. */
+    protected ?int $maxRuns = 30;
+
+    public function __construct(
+        private readonly Agent $agent,
+        private readonly ?RunnerCommandService $commands = null,
+    ) {
+    }
+
+    /**
+     * @return array<int, ToolProperty>
+     */
+    #[Override]
+    protected function properties(): array
+    {
+        return [
+            new ToolProperty(
+                name: 'script',
+                type: PropertyType::STRING,
+                description: 'The command or the whole script.',
+                required: true,
+            ),
+            new ToolProperty(
+                name: 'interpreter',
+                type: PropertyType::STRING,
+                description: 'What runs it. Default bash.',
+                required: false,
+                enum: array_column(ScriptInterpreterEnum::cases(), 'value'),
+            ),
+            new ToolProperty(
+                name: 'save_as',
+                type: PropertyType::STRING,
+                description: 'A file name to keep the script under, e.g. "resize.py". Leave out for a one-off.',
+                required: false,
+            ),
+            new ToolProperty(
+                name: 'timeout_seconds',
+                type: PropertyType::INTEGER,
+                description: 'Default 60, at most 300. Start anything longer in the background, writing to a log file.',
+                required: false,
+            ),
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function __invoke(
+        ?string $script = null,
+        ?string $interpreter = null,
+        ?string $save_as = null,
+        ?int $timeout_seconds = null,
+    ): array {
+        if (Str::trimToNull($script) === null) {
+            return $this->invalidArgs('Give the script to run.');
+        }
+
+        $runs = ScriptInterpreterEnum::tryFrom(Str::trimToNull($interpreter) ?? ScriptInterpreterEnum::BASH->value);
+
+        if ($runs === null) {
+            return $this->invalidArgs('Use bash, python3 or node; start any other program from a bash script.');
+        }
+
+        $machine = AgentMachine::ownedBy($this->agent);
+
+        if ($machine === null) {
+            return $this->denied(
+                'You do not own a computer, so there is nowhere to run this. Nothing was run.',
+                guidance: 'An admin gives an agent its own machine.'
+            );
+        }
+
+        $result = $this->runOn($machine, $script, $runs, $save_as, $timeout_seconds);
+        $this->record($machine, $script, $runs, $result);
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function runOn(
+        AgentMachine $machine,
+        string $script,
+        ScriptInterpreterEnum $interpreter,
+        ?string $saveAs,
+        ?int $timeoutSeconds,
+    ): array {
+        try {
+            $run = new MachineShellService($machine, $this->commands)->run(
+                agent: $this->agent,
+                script: $script,
+                interpreter: $interpreter,
+                saveAs: Str::trimToNull($saveAs),
+                timeoutSeconds: $timeoutSeconds ?? MachineShellService::DEFAULT_TIMEOUT_SECONDS,
+            );
+        } catch (AgentRuntimeUnreachableException $e) {
+            return $this->failed($e->getMessage(), guidance: 'Say that your machine did not answer.');
+        } catch (ValidationException $e) {
+            return $this->invalidArgs($e->getMessage());
+        } catch (RuntimeException $e) {
+            report($e);
+
+            return $this->failed('The machine could not run it: ' . $e->getMessage());
+        }
+
+        $payload = ['machine' => $machine->name, ...$run];
+
+        if ($run['timed_out']) {
+            return $this->withOutcome(
+                ToolOutcomeEnum::TIMEOUT,
+                [...$payload, 'success' => false, 'error' => 'It was stopped at the time limit.']
+            );
+        }
+
+        // The machine did its part: the script is what has to change, and that is the agent's to fix.
+        return $run['exit_code'] === 0
+            ? $this->ok($payload)
+            : $this->invalidArgs(
+                'The script failed with exit code ' . $run['exit_code'] . '.',
+                $payload,
+                'Read its output, fix it and run it again.'
+            );
+    }
+
+    /**
+     * Best-effort: a record that cannot be written never undoes a script that already ran.
+     *
+     * @param array<string, mixed> $result
+     */
+    private function record(
+        AgentMachine $machine,
+        string $script,
+        ScriptInterpreterEnum $interpreter,
+        array $result
+    ): void {
+        try {
+            $machine->emitLedgerEvent(
+                self::LEDGER_EVENT,
+                status: $result['success'] === true ? EventStatusEnum::SUCCESS : EventStatusEnum::ERROR,
+                payload: [
+                    'agent_id' => $this->agent->getId(),
+                    'interpreter' => $interpreter->value,
+                    'script' => mb_substr($script, 0, self::RECORDED_SCRIPT_LIMIT),
+                    'saved_as' => $result['saved_as'] ?? null,
+                    'exit_code' => $result['exit_code'] ?? null,
+                    'error' => $result['error'] ?? null,
+                ],
+                actorType: 'Agent',
+                actorId: $this->agent->getId(),
+            );
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+}
