@@ -10,6 +10,7 @@ use Kanvas\Inventory\Channels\Models\Channels;
 use Kanvas\Inventory\Variants\Models\Variants;
 use Kanvas\Inventory\Variants\Models\VariantsChannels;
 use Kanvas\Inventory\Variants\Models\VariantsWarehouses;
+use Kanvas\Inventory\Variants\Services\VariantPriceService;
 use Kanvas\Souk\Orders\Models\Order;
 use PHPUnit\Framework\Attributes\Group;
 use Silber\Bouncer\BouncerFacade as Bouncer;
@@ -73,6 +74,19 @@ final class LineItemPriceTest extends ShippingOrderBase
         $this->actAsCustomer();
 
         $this->assertEquals(9.5, $this->linePrice($this->draft(null)));
+    }
+
+    public function testADeletedChannelPriceIsNotCharged(): void
+    {
+        $variant = Variants::findOrFail($this->variantId);
+        $variant->variantWarehouses()->update(['price' => 9.5]);
+        $prices = new VariantPriceService($this->apps, $this->company);
+        $this->assertEquals(100, $prices->getPrice($variant));
+
+        $variant->variantChannels()->delete();
+
+        $this->assertFalse($variant->channels()->exists());
+        $this->assertEquals(9.5, $prices->getPrice($variant));
     }
 
     public function testACustomerEditKeepsThePriceStaffSet(): void
