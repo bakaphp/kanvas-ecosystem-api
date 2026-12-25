@@ -7,6 +7,7 @@ namespace Kanvas\Intelligence\Agents\Neuron\Tools\CRM;
 use Carbon\Carbon;
 use Kanvas\Companies\Enums\ConfigurationEnum;
 use Kanvas\Companies\Models\Companies;
+use Kanvas\Companies\Support\BusinessHours;
 use Kanvas\Intelligence\Agents\Attributes\AgentTool;
 use NeuronAI\Tools\PropertyType;
 use NeuronAI\Tools\Tool;
@@ -21,7 +22,9 @@ class CompanyInformationTool extends Tool
 
     protected ?string $description = 'Get the full company profile (name, contact details, address, timezone, language, photo) '
         . 'together with the work schedule: weekly hours, working days, observed holidays, '
-        . 'current open/closed status, next open time, and the holiday calendar for the current year '
+        . 'the dates the company closed outside its schedule (closed_dates; on one of them closed_today is true '
+        . 'and the whole day is after hours), current open/closed status, next open time, '
+        . 'and the holiday calendar for the current year '
         . '(federal holidays + whether the company stays open on each).';
 
     #[Override]
@@ -74,6 +77,8 @@ class CompanyInformationTool extends Tool
             'photo' => $company->getPhoto()?->url,
             'work_schedule' => [
                 'status' => $workSchedule['status'],
+                'closed_today' => $workSchedule['closed_today'],
+                'closed_reason' => $workSchedule['closed_reason'],
                 'weekday' => $workSchedule['weekday'],
                 'opens_at_local' => $workSchedule['opens_at_local'],
                 'closes_at_local' => $workSchedule['closes_at_local'],
@@ -84,6 +89,7 @@ class CompanyInformationTool extends Tool
                 'weekly_hours' => $company->get(ConfigurationEnum::WORKING_HOURS->value) ?? null,
                 'working_days' => $company->get(ConfigurationEnum::WORKING_DAYS->value) ?? [],
                 'observed_holidays' => $observedHolidays,
+                'closed_dates' => new BusinessHours($company)->closedDatesFrom(Carbon::now()),
             ],
             'holidays' => [
                 'today' => $todayHoliday,

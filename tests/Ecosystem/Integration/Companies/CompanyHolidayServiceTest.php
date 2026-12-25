@@ -7,6 +7,7 @@ namespace Tests\Ecosystem\Integration\Companies;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Companies\Enums\SpecialDayTypeEnum;
 use Kanvas\Companies\Models\Companies;
 use Kanvas\Companies\Services\CompanyHolidayService;
 use Tests\TestCase;
@@ -99,6 +100,46 @@ class CompanyHolidayServiceTest extends TestCase
         $result = new CompanyHolidayService($company)->check(Carbon::parse('2026-07-04', 'America/New_York'));
 
         $this->assertFalse($result['is_a_working_day']);
+    }
+
+    public function testADateTheCompanyClosedIsNotAWorkingDayAndNotAHoliday(): void
+    {
+        $company = $this->companyOpenOnSaturdays();
+        $company->set(ConfigurationEnum::SPECIAL_DAYS->value, [
+            ['date' => '2026-12-19', 'type' => SpecialDayTypeEnum::FULL_DAY->value, 'name' => 'Inventory count'],
+        ]);
+
+        // Saturday 2026-12-19: no holiday, and the schedule has 08:00 - 16:00 for it.
+        $result = new CompanyHolidayService($company)->check(Carbon::parse('2026-12-19', 'America/New_York'));
+
+        $this->assertFalse($result['is_a_working_day']);
+        $this->assertTrue($result['is_closed_date']);
+        $this->assertSame('Inventory count', $result['closed_date_reason']);
+        $this->assertFalse($result['is_holiday']);
+
+        $nextSaturday = new CompanyHolidayService($company)->check(Carbon::parse('2026-12-26', 'America/New_York'));
+
+        $this->assertTrue($nextSaturday['is_a_working_day']);
+        $this->assertFalse($nextSaturday['is_closed_date']);
+        $this->assertNull($nextSaturday['closed_date_reason']);
+    }
+
+    public function testADateTheCompanyClosedWinsOverAHolidayItWorks(): void
+    {
+        $company = $this->companyOpenOnSaturdays();
+        $company->set(ConfigurationEnum::WORKING_HOLIDAY_DAYS->value, ['Independence Day']);
+        $independenceDay = Carbon::parse('2026-07-04', 'America/New_York');
+
+        $this->assertTrue(new CompanyHolidayService($company)->check($independenceDay)['is_a_working_day']);
+
+        $company->set(ConfigurationEnum::SPECIAL_DAYS->value, [
+            ['date' => '2026-07-04', 'type' => SpecialDayTypeEnum::FULL_DAY->value],
+        ]);
+
+        $result = new CompanyHolidayService($company)->check($independenceDay);
+
+        $this->assertFalse($result['is_a_working_day']);
+        $this->assertSame('Closed for the day', $result['closed_date_reason']);
     }
 
     public function testEpiphanyTurnedOnClosesTheCompanyUnlessItWorksIt(): void

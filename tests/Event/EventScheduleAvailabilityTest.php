@@ -7,6 +7,9 @@ namespace Tests\Event;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Kanvas\Apps\Models\Apps;
+use Kanvas\Companies\Enums\ConfigurationEnum;
+use Kanvas\Companies\Enums\SpecialDayTypeEnum;
+use Kanvas\Companies\Models\Companies;
 use Kanvas\Event\Events\Repositories\EventScheduleRepository;
 use Kanvas\Users\Models\Users;
 use Tests\TestCase;
@@ -20,6 +23,8 @@ use Tests\TestCase;
 class EventScheduleAvailabilityTest extends TestCase
 {
     use DatabaseTransactions;
+
+    protected $connectionsToTransact = [null, 'ecosystem'];
 
     public function testCapitalizedWeeklyMapYieldsSlotsForEmptyCalendarAndHonorsWorkingDays(): void
     {
@@ -66,6 +71,37 @@ class EventScheduleAvailabilityTest extends TestCase
                 'WORKING_DAYS must exclude weekend slots',
             );
         }
+    }
+
+    public function testADateTheCompanyClosedOffersNoSlots(): void
+    {
+        // A dedicated company: the closed date is a persisted setting.
+        $company = Companies::factory()->create();
+        $company->timezone = 'America/New_York';
+        $company->set(ConfigurationEnum::SPECIAL_DAYS->value, [
+            ['date' => '2026-06-16', 'type' => SpecialDayTypeEnum::FULL_DAY->value, 'name' => 'Inventory count'],
+        ]);
+
+        // 2026-06-15 is a Monday; Tuesday the 16th is closed.
+        $from = Carbon::parse('2026-06-15 00:00', 'America/New_York');
+
+        $slots = new EventScheduleRepository()->getAvailableSlotsForUser(
+            app: app(Apps::class),
+            company: $company,
+            user: Users::factory()->create(),
+            from: $from,
+            to: $from->copy()->addDays(2)->endOfDay(),
+            durationMinutes: 60,
+            workingHours: ['opens_at_local' => '09:00', 'closes_at_local' => '17:00'],
+            limit: 100,
+        );
+
+        $days = array_values(array_unique(array_map(
+            static fn (array $slot): string => Carbon::parse($slot['start'])->format('Y-m-d'),
+            $slots,
+        )));
+
+        $this->assertSame(['2026-06-15', '2026-06-17'], $days);
     }
 
     public function testUnreadableWorkHoursStillReturnsZeroRatherThanCrash(): void

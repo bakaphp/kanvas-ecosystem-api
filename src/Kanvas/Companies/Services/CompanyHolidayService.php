@@ -26,7 +26,8 @@ class CompanyHolidayService
      * (recognized_holiday_days).
      *
      * Agents read `is_a_working_day: false` as "closed today", so it is false only when the company
-     * is: on a holiday it closes for (BusinessHours' list, plus Epiphany when turned on), or a day the
+     * is: on a date it closed in `special_days` (`is_closed_date`, which wins over a working holiday),
+     * on a holiday it closes for (BusinessHours' list, plus Epiphany when turned on), or a day the
      * schedule leaves out. The other named days (Halloween, Valentine's Day) follow the schedule.
      *
      * @param Carbon|null $date read as a calendar date, whatever its timezone; today on the company's clock when null
@@ -41,8 +42,9 @@ class CompanyHolidayService
 
         $holidayName = $this->resolveHolidayName($date);
         $closesForTheHoliday = $hours->holidayOn($date)['is_holiday'] || $holidayName === self::EPIPHANY;
-        $isWorkingDay = $this->matches($holidayName, $workingHolidays)
-            || (! $closesForTheHoliday && $hours->isOpenOn($date));
+        $isClosedDate = $hours->isClosedDate($date);
+        $isWorkingDay = ! $isClosedDate
+            && ($this->matches($holidayName, $workingHolidays) || (! $closesForTheHoliday && $hours->isOpenOn($date)));
         $isRecognizedHoliday = $this->matches($holidayName, $recognizedHolidays);
 
         //@todo this is a temp solution till frontend changes to use is_recognized
@@ -52,6 +54,8 @@ class CompanyHolidayService
             'is_holiday' => $isHoliday,
             'is_a_working_day' => $isWorkingDay,
             'is_recognized_holiday' => $isRecognizedHoliday,
+            'is_closed_date' => $isClosedDate,
+            'closed_date_reason' => $isClosedDate ? $hours->closedAllDayReason($date) : null,
             'holiday_info' => $isHoliday ? [
                 'holiday' => $holidayName,
                 'company_observes' => $isWorkingDay,
