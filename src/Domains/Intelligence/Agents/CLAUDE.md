@@ -936,6 +936,14 @@ every CRM note push skips a message that is not public. A call that notifies nob
 `list_handoffs` reads those rows for internal agents ("any handoffs today?"): one line per lead, a resend
 marked `is_repeat`. No ledger event is written for a handoff, so `read_my_ledger` cannot answer that.
 
+### First messages that never went out
+
+`UnsentFirstMessageService` is the one place that says why a lead got no first message (saved outcome, else the
+workflow run, else what blocks it now); the report command and `list_leads_without_first_message` both read it.
+A send by hand (`kanvas:intelligence:send-first-message`, `send_first_message`) goes through
+`SendFirstMessageAction`, never `AgentReachOutAction` directly: the action does not know a salesperson already
+wrote, and it refuses a lead whose worker died `in_progress` for good. Support mode does not hold a manual send.
+
 ### A read whose answer can't change in a turn should answer the repeat, not re-run it
 
 `TrackByInputs` bounds the waste; it never tells the model *why* it stopped, so a model with nothing else
